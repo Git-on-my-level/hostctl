@@ -33,13 +33,34 @@ hostctl storage status
 hostctl storage inventory
 hostctl storage doctor
 hostctl storage plan
+hostctl config source init --remote GIT_URL --ref REF --plan
+hostctl config source init --remote GIT_URL --ref REF
+hostctl config source status
+hostctl config source update --plan
+hostctl config source update
 hostctl schema
 hostctl version
 ```
 
-Select a local prescription checkout with `--config DIR`. Without a ready
-config, factual status and inventory remain available and prescription fields
-are `null`; doctor and plan refuse prescription agreement. Planning emits a
-frozen, digested artifact but never writes it; `apply`, secrets, and a Linux
-adapter are not implemented. See [SPEC.md](SPEC.md) and
-[PLAN.md](PLAN.md).
+An explicit `--config DIR` always wins. Otherwise, a configured source selects
+this host's prescription by its probed `host_id` from
+`hosts/<name>/storage/ephemeral.{json,yaml,yml}`. The managed checkout is a
+cache: edit and review in the private authoring repository, then run `config
+source update`. Status and context expose the applied/checkout commits,
+cleanliness, selected file, and content digests. Read-only commands never
+fetch. Update is explicit and fast-forward only.
+
+`make release VERSION=vX.Y.Z` builds stamped `darwin/arm64` and `linux/amd64`
+binaries plus `SHA256SUMS`. Install without a target Go toolchain using:
+
+```text
+scripts/install.sh --binary dist/hostctl_vX.Y.Z_darwin_arm64 --plan
+scripts/install.sh --binary dist/hostctl_vX.Y.Z_darwin_arm64
+```
+
+The installer writes every release to a new immutable path, atomically swaps a
+symlink, and preserves the previous install as `hostctl.old`. Its default
+prefix is `~/.local`; use an explicit absolute `--prefix` for a system install.
+
+Planning emits a frozen, digested artifact but never writes it. `apply` and
+secrets are not implemented. See [SPEC.md](SPEC.md) and [PLAN.md](PLAN.md).

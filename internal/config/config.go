@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"hostctl/internal/configsource"
 	"hostctl/internal/contract"
 )
 
@@ -244,6 +245,54 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 	}
 	identity.State = "ready"
 	return Source{Identity: identity, Storage: &storage}
+}
+
+// ResolveWithManaged preserves the explicit path as the highest authority. When no
+// explicit path is supplied, a configured managed source is authoritative and no
+// legacy pointer fallback is allowed for a missing host prescription.
+func ResolveWithManaged(explicit string, liveHostID *string, now time.Time, paths configsource.Paths) (Source, configsource.Status) {
+	status := configsource.Inspect(paths, liveHostID)
+	if explicit != "" {
+		return Resolve(explicit, liveHostID, now), status
+	}
+	if !status.Configured {
+		return Resolve("", liveHostID, now), status
+	}
+	if status.State == "malformed" {
+		return Source{Identity: contract.Config{State: "malformed", Source: pointer(paths.Checkout), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout could not be verified", "/source", safeValue(paths.Checkout))}}}, status
+	}
+	if liveHostID == nil {
+		return Source{Identity: contract.Config{State: "host_mismatch", Source: pointer(paths.Checkout), RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("live_host_id_unavailable", "live host identity could not be verified for managed source selection", "/host/id", nil)}}}, status
+	}
+	if status.PrescriptionPath == nil {
+		if status.State == "dirty" {
+			return Source{Identity: contract.Config{State: "dirty", Source: pointer(paths.Checkout), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_source_dirty", "managed config source checkout has uncommitted changes", "/clean", false)}}}, status
+		}
+		if status.State == "unapplied_checkout" {
+			return Source{Identity: contract.Config{State: "malformed", Source: pointer(paths.Checkout), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_source_unapplied_checkout", "managed checkout commit differs from its applied provenance record", "/commit", safeValue(pointerString(status.CheckoutCommit)))}}}, status
+		}
+		return Source{Identity: contract.Config{State: "host_mismatch", Source: pointer(paths.Checkout), HostID: pointer(*liveHostID), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_host_not_enrolled", fmt.Sprintf("managed config source has no prescription for host id %s", *liveHostID), "/host/id", safeValue(*liveHostID))}}}, status
+	}
+	hostRoot := filepath.Dir(filepath.Dir(*status.PrescriptionPath))
+	source := Resolve(hostRoot, liveHostID, now)
+	switch status.State {
+	case "dirty":
+		// Resolve observes repository-wide cleanliness and normally reaches this
+		// state itself. Keep the override as a fail-closed cross-check.
+		source.Identity.State = "dirty"
+		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_dirty", "managed config source checkout has uncommitted changes", "/clean", false)})
+	case "unapplied_checkout":
+		source.Identity.State = "malformed"
+		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_unapplied_checkout", "managed checkout commit differs from its applied provenance record", "/commit", safeValue(pointerString(status.CheckoutCommit)))})
+	case "malformed":
+		source.Identity.State = "malformed"
+		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout could not be verified", "/source", safeValue(paths.Checkout))})
+	}
+	if status.State == "ready" && !status.InSync {
+		source.Identity.State = "malformed"
+		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_reviewed_ref_mismatch", "managed checkout differs from the last explicitly fetched reviewed ref", "/commit", safeValue(pointerString(status.CheckoutCommit)))})
+	}
+	return source, status
 }
 
 func absent(source *string) Source {
@@ -860,6 +909,7 @@ func safeName(name string) bool {
 	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
 }
 
+
 func stringSliceContains(values []string, wanted string) bool {
 	for _, value := range values {
 		if value == wanted {
@@ -912,11 +962,12 @@ func contentDigest(root string) (string, error) {
 }
 
 func gitIdentity(root string) (*bool, *string, error) {
-	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, nil
-		}
+	insideGit, err := hasGitMarker(root)
+	if err != nil {
 		return nil, nil, err
+	}
+	if !insideGit {
+		return nil, nil, nil
 	}
 	cmd := exec.Command("git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", root, "status", "--porcelain=v1", "--untracked-files=all")
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
@@ -933,4 +984,30 @@ func gitIdentity(root string) (*bool, *string, error) {
 	}
 	commit := strings.TrimSpace(string(headOut))
 	return &clean, &commit, nil
+}
+
+func hasGitMarker(root string) (bool, error) {
+	current, err := filepath.Abs(root)
+	if err != nil {
+		return false, fmt.Errorf("resolve config path for Git detection: %w", err)
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
+			return true, nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("inspect Git marker: %w", err)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return false, nil
+		}
+		current = parent
+	}
+}
+
+func pointerString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }

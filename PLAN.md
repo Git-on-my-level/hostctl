@@ -231,6 +231,16 @@ an explicit unsupported finding, never a false healthy result.
 
 ## Deferred
 
+- Managed root directory. Config-source state currently lives entirely in the
+  platform local-share cache area: on macOS under
+  `~/Library/Application Support/hostctl/config-source/{checkout,state.json}`
+  and on Linux under
+  `${XDG_DATA_HOME:-~/.local/share}/hostctl/config-source/{checkout,state.json}`.
+  `state.json` is operational provenance (remote, ref, applied commit and time),
+  not desired state. A future managed root can absorb the whole `config-source/`
+  directory as one unit; its checkout and state paths plus the context schema
+  are the migration seam. This milestone does not choose a root for locks,
+  notes, scratch, journals, or any other tool state.
 - `secrets` class. It is specified only when headed and headless adapters are
   designed together (SPEC §11).
 - `network`, `services`. No second implementation exists yet to define either

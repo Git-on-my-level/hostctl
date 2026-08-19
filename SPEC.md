@@ -381,10 +381,18 @@ split.
 - **`machine-config-<host>`** holds the desired state: class definitions,
   thresholds, roots, markers, pins.
 - Config resolution is deterministic: explicit `--config <dir>` first, then the
-  single host-local source pointer reported by `context`; there is no cwd search.
-  Config sources MUST be local, explicit, and activated fast-forward only by the
-  host's existing config authority. Hostctl does not fetch, pull, repair,
-  materialise, or activate config.
+  configured managed source, then the legacy host-local source pointer when no
+  managed source is configured; there is no cwd search. A configured managed
+  source with no matching host prescription is a refusal and MUST NOT fall back.
+- The managed source is a cache of a private reviewed Git repository. Init and
+  update are explicit local-operational-write commands; read-only commands never
+  fetch, pull, repair, materialise, or activate config. Update fetches only the
+  configured ref, requires a clean checkout and a fast-forward transition, and
+  records the applied commit atomically. A clean checkout at a different commit
+  is not called dirty, but it is unapplied and cannot authorise planning.
+- Managed host selection scans only
+  `hosts/<name>/storage/ephemeral.{json,yaml,yml}` and binds the file's `host_id`
+  to the live probed host identity. Human host names are labels, not authority.
 - The source identity includes canonical path, host id, commit (when Git-backed),
   cleanliness, content digest, `reviewed_at`, and `valid_until`. Its state is
   exactly one of `ready`, `absent`, `malformed`, `host_mismatch`, `dirty`, or
@@ -407,6 +415,13 @@ split.
   `capabilities --require` is instead a gate refusal (`2`).
 - A dirty source can be inspected by read-only commands but never authorises a
   plan or apply. A plan binds the complete content digest, not merely Git HEAD.
+
+`config source init --plan` and `config source update --plan` are read-only and
+list their complete intended local operations without creating the cache or
+contacting the remote. Actual init/update are `local_operational_write`; Git
+authentication remains owned by native Git/SSH. Source status compares against
+the last explicitly fetched reviewed ref and therefore reports network remote
+freshness as `unknown`.
 
 ## 10. Class: storage (schema v2)
 

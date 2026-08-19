@@ -52,7 +52,7 @@ func (f *fakeStorage) Observe() (model.Observation, error) {
 func TestPlatformAdaptersShareCommandAndResultShape(t *testing.T) {
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
 	wantKeys := map[string][]string{
-		"context":              {"config_pointer", "host_summary", "human_gates", "runtime_lock"},
+		"context":              {"config_pointer", "config_source", "host_summary", "human_gates", "runtime_lock"},
 		"capabilities.storage": {"adapter", "capabilities", "class", "requirements"},
 		"storage.status":       {"adapter", "capacity", "growth", "headroom"},
 		"storage.inventory":    {"adapter", "capacity", "devices", "observed_at"},
@@ -513,6 +513,16 @@ func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	}
 	if _, err := a.Parse([]string{"--output", "xml", "version"}); err == nil {
 		t.Fatal("unsupported output format succeeded")
+	}
+	initRequest, err := a.Parse([]string{"config", "source", "init", "--remote", "/tmp/repo", "--ref", "main", "--plan"})
+	if err != nil || initRequest.Command != "config.source.init" || initRequest.Remote != "/tmp/repo" || initRequest.Ref != "main" || !initRequest.Plan {
+		t.Fatalf("config source init parse=%+v err=%v", initRequest, err)
+	}
+	if _, err := a.Parse([]string{"config", "source", "init", "--remote", "/tmp/repo"}); err == nil {
+		t.Fatal("config source init accepted a missing ref")
+	}
+	if _, err := a.Parse([]string{"config", "source", "status", "--plan"}); err == nil {
+		t.Fatal("config source status accepted --plan")
 	}
 }
 

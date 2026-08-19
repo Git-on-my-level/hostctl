@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"hostctl/internal/config"
+	"hostctl/internal/configsource"
 	"hostctl/internal/contract"
 	"hostctl/internal/host"
 	"hostctl/internal/lock"
@@ -18,7 +20,7 @@ import (
 	storageplan "hostctl/internal/storage/plan"
 )
 
-const Version = "0.2.0-m1"
+var Version = "0.3.0-dev"
 
 type StorageAdapter interface {
 	AdapterID() string
@@ -28,14 +30,15 @@ type StorageAdapter interface {
 }
 
 type App struct {
-	Now     func() time.Time
-	Sleep   func(time.Duration)
-	Storage StorageAdapter
-	Host    func() contract.Host
+	Now         func() time.Time
+	Sleep       func(time.Duration)
+	Storage     StorageAdapter
+	Host        func() contract.Host
+	SourcePaths func() (configsource.Paths, error)
 }
 
 func New() *App {
-	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Host: host.Identity}
+	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Host: host.Identity, SourcePaths: configsource.DefaultPaths}
 }
 
 type Request struct {
@@ -44,12 +47,18 @@ type Request struct {
 	Class        string
 	Requirements []string
 	Output       string
+	Remote       string
+	Ref          string
+	Plan         bool
 }
 
 func (a *App) Run(request Request) (contract.Envelope, int) {
 	now := a.Now()
 	hostIdentity := a.Host()
-	source := config.Resolve(request.ConfigPath, hostIdentity.ID, now)
+	if strings.HasPrefix(request.Command, "config.source.") {
+		return a.runConfigSource(request, hostIdentity, now)
+	}
+	source, sourceStatus := a.resolveConfig(request.ConfigPath, hostIdentity.ID, now)
 	envelope := contract.NewEnvelope(request.Command, now, hostIdentity, source.Identity)
 	switch request.Command {
 	case "version":
@@ -66,6 +75,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		executable, _ := os.Executable()
 		envelope.Result = map[string]any{
 			"config_pointer": config.DefaultPointer,
+			"config_source":  sourceStatus,
 			"runtime_lock":   map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false},
 			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": a.Storage.AdapterID()},
 			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "storage apply is not implemented", "evidence": "m1-read-only-scope"}},
@@ -79,6 +89,77 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 	default:
 		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "command is not implemented", map[string]any{"command": request.Command})
 	}
+}
+
+func (a *App) resolveConfig(explicit string, hostID *string, now time.Time) (config.Source, configsource.Status) {
+	if a.SourcePaths == nil {
+		return config.Resolve(explicit, hostID, now), configsource.Status{State: "absent", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Diagnostics: []string{}}
+	}
+	paths, err := a.SourcePaths()
+	if err != nil {
+		status := configsource.Status{State: "malformed", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Diagnostics: []string{err.Error()}}
+		if explicit != "" {
+			return config.Resolve(explicit, hostID, now), status
+		}
+		return config.Source{Identity: contract.Config{State: "malformed", RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{{Code: "config_source_paths_unavailable", Message: "managed config source paths could not be resolved", Path: "/source"}}}}, status
+	}
+	return config.ResolveWithManaged(explicit, hostID, now, paths)
+}
+
+func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now time.Time) (contract.Envelope, int) {
+	paths, err := a.SourcePaths()
+	absent := contract.Config{State: "absent", RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{}}
+	envelope := contract.NewEnvelope(request.Command, now, hostIdentity, absent)
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "config_source_paths_unavailable", "config source paths could not be resolved", map[string]any{"error": err.Error()})
+	}
+	switch request.Command {
+	case "config.source.status":
+		envelope.Result = configsource.Inspect(paths, hostIdentity.ID)
+		return envelope, contract.ExitOK
+	case "config.source.init":
+		if request.Plan {
+			envelope.Result = configsource.InitPlan(paths, request.Remote, request.Ref)
+			return envelope, contract.ExitOK
+		}
+		envelope.SideEffectClass = "local_operational_write"
+		status, initErr := configsource.Init(paths, request.Remote, request.Ref, now)
+		if initErr != nil {
+			return configSourceFailure(envelope, initErr)
+		}
+		envelope.Result = status
+		return envelope, contract.ExitOK
+	case "config.source.update":
+		state, stateErr := configsource.ReadState(paths)
+		if stateErr != nil {
+			return envelope, envelope.Fail(contract.ExitConfig, "config_source_not_configured", "config source state is unavailable", map[string]any{"error": stateErr.Error()})
+		}
+		if request.Plan {
+			envelope.Result = configsource.UpdatePlan(paths, state)
+			return envelope, contract.ExitOK
+		}
+		envelope.SideEffectClass = "local_operational_write"
+		status, updateErr := configsource.Update(paths, now)
+		if updateErr != nil {
+			return configSourceFailure(envelope, updateErr)
+		}
+		envelope.Result = status
+		return envelope, contract.ExitOK
+	default:
+		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "config source command is not implemented", nil)
+	}
+}
+
+func configSourceFailure(envelope contract.Envelope, err error) (contract.Envelope, int) {
+	var sourceErr *configsource.Error
+	if errors.As(err, &sourceErr) {
+		exit := contract.ExitOperational
+		if sourceErr.Refusal {
+			exit = contract.ExitRefusal
+		}
+		return envelope, envelope.Fail(exit, sourceErr.Code, sourceErr.Message, map[string]any{"error": err.Error()})
+	}
+	return envelope, envelope.Fail(contract.ExitOperational, "config_source_operation_failed", "config source operation failed", map[string]any{"error": err.Error()})
 }
 
 func (a *App) runStorage(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
@@ -117,7 +198,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			results = append(results, result)
 			matched = matched && result.Matched
 		}
-		if changed := configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())); changed {
+		after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+		if changed := configChanged(source, after); changed {
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
 		}
 		envelope.Result = map[string]any{"class": "storage", "adapter": a.Storage.AdapterID(), "capabilities": set, "requirements": results}
@@ -148,7 +230,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 				return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", map[string]any{"class": name, "state": report.State, "report": report})
 			}
 		}
-		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+		after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+		if configChanged(source, after) {
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the plan was frozen", nil)
 		}
 		envelope.Result = planning.Artifact
@@ -162,7 +245,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		return envelope, contract.ExitOK
 	}
 	if request.Command == "storage.inventory" {
-		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+		after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+		if configChanged(source, after) {
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
 		}
 		envelope.Result = inventoryResult(first)
@@ -178,7 +262,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		return envelope, envelope.Fail(contract.ExitOperational, "growth_probe_failed", "growth rate could not be derived from a stable window", map[string]any{"error": err.Error()})
 	}
 	if request.Command == "storage.status" {
-		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+		after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+		if configChanged(source, after) {
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
 		}
 		prescription := source.Storage
@@ -188,7 +273,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		envelope.Result = statusResult(second, growth, prescription)
 		return envelope, contract.ExitOK
 	}
-	if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+	after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+	if configChanged(source, after) {
 		return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
 	}
 	var planLimits *storageplan.Limits
@@ -421,6 +507,23 @@ func (a *App) Parse(args []string) (Request, error) {
 			}
 			i++
 			request.Class = args[i]
+		case "--remote":
+			if i+1 >= len(args) || request.Remote != "" {
+				return Request{}, fmt.Errorf("--remote requires exactly one git URL")
+			}
+			i++
+			request.Remote = args[i]
+		case "--ref":
+			if i+1 >= len(args) || request.Ref != "" {
+				return Request{}, fmt.Errorf("--ref requires exactly one git ref")
+			}
+			i++
+			request.Ref = args[i]
+		case "--plan":
+			if request.Plan {
+				return Request{}, fmt.Errorf("--plan may be specified once")
+			}
+			request.Plan = true
 		default:
 			positionals = append(positionals, args[i])
 		}
@@ -432,14 +535,29 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "capabilities.storage"
 	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan"):
 		request.Command = "storage." + positionals[1]
+	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
+		request.Command = "config.source." + positionals[2]
 	default:
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan|config source init|status|update}")
 	}
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
 	}
 	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" {
 		return Request{}, fmt.Errorf("--class is valid only for storage plan and storage doctor")
+	}
+	if request.Command == "config.source.init" {
+		if request.Remote == "" || request.Ref == "" {
+			return Request{}, fmt.Errorf("config source init requires --remote and --ref")
+		}
+	} else if request.Remote != "" || request.Ref != "" {
+		return Request{}, fmt.Errorf("--remote and --ref are valid only for config source init")
+	}
+	if request.Plan && request.Command != "config.source.init" && request.Command != "config.source.update" {
+		return Request{}, fmt.Errorf("--plan is valid only for config source init and update")
+	}
+	if request.ConfigPath != "" && strings.HasPrefix(request.Command, "config.source.") {
+		return Request{}, fmt.Errorf("--config is not valid for config source commands")
 	}
 	return request, nil
 }

@@ -12,8 +12,84 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/configsource"
 	"hostctl/internal/contract"
 )
+
+func TestResolveWithManagedSelectsHostAndPreservesExplicitOverride(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	live := "darwin:LIVE"
+	base := t.TempDir()
+	paths := configsource.Paths{Base: filepath.Join(base, "source"), Checkout: filepath.Join(base, "source", "checkout"), State: filepath.Join(base, "source", "state.json")}
+	hostRoot := filepath.Join(paths.Checkout, "hosts", "named-host")
+	writeConfig(t, hostRoot, configJSON(live, now.Add(-time.Hour), now.Add(time.Hour), ""))
+	initGit(t, paths.Checkout)
+	gitRun(t, paths.Checkout, "remote", "add", "origin", "example.invalid/repo")
+	commit := gitValue(t, paths.Checkout, "rev-parse", "HEAD")
+	gitRun(t, paths.Checkout, "update-ref", "refs/remotes/origin/hostctl-reviewed", commit)
+	if err := configsource.WriteState(paths, configsource.State{SchemaVersion: configsource.StateSchemaVersion, Remote: "example.invalid/repo", Ref: "main", AppliedCommit: commit, AppliedAt: now.Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	source, status := ResolveWithManaged("", &live, now, paths)
+	if source.Identity.State != "ready" || source.Identity.Commit == nil || *source.Identity.Commit != commit || source.Identity.Clean == nil || !*source.Identity.Clean || status.PrescriptionPath == nil {
+		t.Fatalf("managed source=%+v status=%+v", source.Identity, status)
+	}
+
+	missing := "darwin:MISSING"
+	source, _ = ResolveWithManaged("", &missing, now, paths)
+	if source.Identity.State != "host_mismatch" || len(source.Identity.Diagnostics) != 1 || source.Identity.Diagnostics[0].Code != "config_host_not_enrolled" || !strings.Contains(source.Identity.Diagnostics[0].Message, missing) {
+		t.Fatalf("missing source=%+v", source.Identity)
+	}
+
+	explicit := filepath.Join(base, "explicit")
+	writeConfig(t, explicit, configJSON(live, now.Add(-time.Hour), now.Add(time.Hour), ""))
+	initGit(t, explicit)
+	source, _ = ResolveWithManaged(explicit, &live, now, paths)
+	if source.Identity.Source == nil || *source.Identity.Source != explicit || source.Identity.State != "ready" {
+		t.Fatalf("explicit did not win: %+v", source.Identity)
+	}
+}
+
+func TestResolveWithManagedRejectsCleanUnappliedCommit(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	live := "linux:LIVE"
+	base := t.TempDir()
+	paths := configsource.Paths{Base: filepath.Join(base, "source"), Checkout: filepath.Join(base, "source", "checkout"), State: filepath.Join(base, "source", "state.json")}
+	hostRoot := filepath.Join(paths.Checkout, "hosts", "linux")
+	writeConfig(t, hostRoot, configJSON(live, now.Add(-time.Hour), now.Add(time.Hour), ""))
+	initGit(t, paths.Checkout)
+	gitRun(t, paths.Checkout, "remote", "add", "origin", "example.invalid/repo")
+	applied := gitValue(t, paths.Checkout, "rev-parse", "HEAD")
+	gitRun(t, paths.Checkout, "update-ref", "refs/remotes/origin/hostctl-reviewed", applied)
+	if err := configsource.WriteState(paths, configsource.State{SchemaVersion: configsource.StateSchemaVersion, Remote: "example.invalid/repo", Ref: "main", AppliedCommit: applied, AppliedAt: now.Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(paths.Checkout, "README.md"), []byte("clean local commit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, paths.Checkout, "add", ".")
+	gitRun(t, paths.Checkout, "-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "commit", "-qm", "unapplied")
+	source, status := ResolveWithManaged("", &live, now, paths)
+	if status.CheckoutClean == nil || !*status.CheckoutClean || status.State != "unapplied_checkout" || source.Identity.State != "malformed" || source.Identity.Diagnostics[0].Code != "config_source_unapplied_checkout" {
+		t.Fatalf("source=%+v status=%+v", source.Identity, status)
+	}
+}
+
+func TestResolveWithManagedTreatsMalformedStateAsConfigured(t *testing.T) {
+	base := t.TempDir()
+	paths := configsource.Paths{Base: filepath.Join(base, "source"), Checkout: filepath.Join(base, "source", "checkout"), State: filepath.Join(base, "source", "state.json")}
+	if err := os.MkdirAll(paths.Base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.State, []byte(`{"schema_version":"broken"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	live := "darwin:LIVE"
+	source, status := ResolveWithManaged("", &live, time.Now(), paths)
+	if !status.Configured || status.State != "malformed" || source.Identity.State != "malformed" || source.Identity.Diagnostics[0].Code != "config_source_state_invalid" {
+		t.Fatalf("source=%+v status=%+v", source.Identity, status)
+	}
+}
 
 func TestConfigSourceStatesAndAllowedFields(t *testing.T) {
 	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
@@ -362,6 +438,24 @@ func initGit(t *testing.T, root string) {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
 	}
+}
+
+func gitRun(t *testing.T, root string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+func gitValue(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
 }
 func snapshot(t *testing.T, root string) string {
 	t.Helper()

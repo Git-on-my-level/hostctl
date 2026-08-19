@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/config-source-status/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["configured", "in_sync", "state", "remote", "ref", "applied_commit", "checkout_commit", "checkout_clean", "checkout_ref_relation", "remote_freshness", "bundle_sha256", "live_config_sha256", "prescription_path", "host_id", "paths", "diagnostics"],
+  "properties": {
+    "configured": {"type": "boolean"},
+    "in_sync": {"type": "boolean"},
+    "state": {"enum": ["absent", "ready", "dirty", "unapplied_checkout", "malformed"]},
+    "remote": {"type": ["string", "null"]},
+    "ref": {"type": ["string", "null"]},
+    "applied_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
+    "checkout_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
+    "checkout_clean": {"type": ["boolean", "null"]},
+    "checkout_ref_relation": {"enum": ["equal", "behind_reviewed_ref", "ahead_of_reviewed_ref", "diverged", "unknown"]},
+    "remote_freshness": {"const": "unknown"},
+    "bundle_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "live_config_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "prescription_path": {"type": ["string", "null"]},
+    "host_id": {"type": ["string", "null"]},
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_path", "checkout_path", "state_path"],
+      "properties": {
+        "base_path": {"type": "string"},
+        "checkout_path": {"type": "string"},
+        "state_path": {"type": "string"}
+      }
+    },
+    "diagnostics": {"type": "array", "items": {"type": "string"}}
+  }
+}
