@@ -1,0 +1,303 @@
+package app
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"sort"
+	"time"
+
+	"hostctl/internal/config"
+	"hostctl/internal/contract"
+	"hostctl/internal/host"
+	"hostctl/internal/lock"
+	"hostctl/internal/schema"
+	"hostctl/internal/storage/darwinapfs"
+)
+
+const Version = "0.1.0-m0"
+
+type StorageAdapter interface {
+	Observe() (darwinapfs.Observation, error)
+	Growth(darwinapfs.Observation, darwinapfs.Observation) (darwinapfs.Growth, error)
+	Capabilities(*darwinapfs.Observation, error, time.Time) contract.CapabilitySet
+}
+
+type App struct {
+	Now     func() time.Time
+	Sleep   func(time.Duration)
+	Storage StorageAdapter
+	Host    func() contract.Host
+}
+
+func New() *App {
+	return &App{Now: time.Now, Sleep: time.Sleep, Storage: darwinapfs.New(), Host: host.Identity}
+}
+
+type Request struct {
+	Command      string
+	ConfigPath   string
+	Requirements []string
+	Output       string
+}
+
+func (a *App) Run(request Request) (contract.Envelope, int) {
+	now := a.Now()
+	hostIdentity := a.Host()
+	source := config.Resolve(request.ConfigPath, hostIdentity.ID, now)
+	envelope := contract.NewEnvelope(request.Command, now, hostIdentity, source.Identity)
+	switch request.Command {
+	case "version":
+		envelope.Result = versionResult()
+		return envelope, contract.ExitOK
+	case "schema":
+		entries, err := schema.List()
+		if err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "schema_bundle_unavailable", "bundled schemas could not be read", map[string]any{"error": err.Error()})
+		}
+		envelope.Result = map[string]any{"schemas": entries, "exit_codes": exitTable()}
+		return envelope, contract.ExitOK
+	case "context":
+		executable, _ := os.Executable()
+		envelope.Result = map[string]any{
+			"config_pointer": config.DefaultPointer,
+			"runtime_lock":   map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false},
+			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": darwinapfs.AdapterID},
+			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "M0 has no mutating command", "evidence": "m0-scope-hard-stop"}},
+		}
+		if source.Identity.State != "ready" {
+			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity.State))
+		}
+		return envelope, contract.ExitOK
+	case "capabilities.storage", "storage.status", "storage.inventory", "storage.doctor":
+		return a.runStorage(request, source, envelope)
+	default:
+		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "command is not part of M0", map[string]any{"command": request.Command})
+	}
+}
+
+func (a *App) runStorage(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
+	if request.Command == "storage.doctor" && source.Identity.State != "ready" {
+		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "prescription agreement requires a ready config source", map[string]any{"state": source.Identity.State})
+	}
+	shared, err := lock.AcquireShared()
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "shared_lock_unavailable", "M0 shared advisory lock could not be acquired", map[string]any{"error": err.Error()})
+	}
+	defer shared.Close()
+	first, probeErr := a.Storage.Observe()
+	if request.Command == "capabilities.storage" {
+		set := a.Storage.Capabilities(observationPointer(first, probeErr), probeErr, a.Now())
+		if validationErr := contract.ValidateCapabilities(set, contract.StorageBaselines, a.Now()); validationErr != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
+		}
+		results := make([]contract.RequirementResult, 0, len(request.Requirements))
+		matched := true
+		for _, expression := range request.Requirements {
+			result, requirementErr := contract.MatchRequirement(set, expression)
+			if requirementErr != nil {
+				return envelope, envelope.Fail(contract.ExitUsage, "requirement_invalid", requirementErr.Error(), map[string]any{"requirement": expression})
+			}
+			results = append(results, result)
+			matched = matched && result.Matched
+		}
+		if changed := configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())); changed {
+			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+		}
+		envelope.Result = map[string]any{"class": "storage", "adapter": darwinapfs.AdapterID, "capabilities": set, "requirements": results}
+		if source.Identity.State != "ready" {
+			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity.State))
+		}
+		if !matched {
+			envelope.OK = false
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "capability_requirement_unsatisfied", Message: "one or more capability requirements were not satisfied", Details: map[string]any{"requirements": results}})
+			return envelope, contract.ExitRefusal
+		}
+		return envelope, contract.ExitOK
+	}
+	if probeErr != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "Darwin APFS facts could not be verified", map[string]any{"adapter": darwinapfs.AdapterID, "evidence": "diskutil-apfs-list-plist-v1", "error": probeErr.Error()})
+	}
+	if request.Command == "storage.inventory" {
+		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+		}
+		envelope.Result = inventoryResult(first)
+		if source.Identity.State != "ready" {
+			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity.State))
+		}
+		return envelope, contract.ExitOK
+	}
+	a.Sleep(time.Second)
+	second, err := a.Storage.Observe()
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "the second growth sample could not be verified", map[string]any{"adapter": darwinapfs.AdapterID, "evidence": "diskutil-apfs-list-plist-v1", "error": err.Error()})
+	}
+	growth, err := a.Storage.Growth(first, second)
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "growth_probe_failed", "growth rate could not be derived from a stable window", map[string]any{"error": err.Error()})
+	}
+	if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+		return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+	}
+	if request.Command == "storage.status" {
+		prescription := source.Storage
+		if source.Identity.State != "ready" {
+			prescription = nil
+		}
+		envelope.Result = statusResult(second, growth, prescription)
+		if source.Identity.State != "ready" {
+			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity.State))
+		}
+		return envelope, contract.ExitOK
+	}
+	result, healthy := doctorResult(second, growth, source.Storage)
+	envelope.Result = result
+	if !healthy {
+		envelope.OK = false
+		envelope.Errors = append(envelope.Errors, contract.Message{Code: "storage_prescription_drift", Message: "host facts do not satisfy the storage prescription", Details: map[string]any{}})
+		return envelope, contract.ExitRefusal
+	}
+	return envelope, contract.ExitOK
+}
+
+func observationPointer(observation darwinapfs.Observation, err error) *darwinapfs.Observation {
+	if err != nil {
+		return nil
+	}
+	return &observation
+}
+
+func configChanged(before config.Source, after config.Source) bool {
+	return before.Identity.State != after.Identity.State || pointerValue(before.Identity.Digest) != pointerValue(after.Identity.Digest)
+}
+
+func pointerValue(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+func nullableString(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
+func inventoryResult(o darwinapfs.Observation) map[string]any {
+	return map[string]any{
+		"adapter": map[string]any{"id": o.AdapterID, "version": o.AdapterVersion}, "observed_at": o.ObservedAt,
+		"container": map[string]any{"reference": o.ContainerReference, "uuid": o.ContainerUUID, "total_bytes": o.TotalBytes, "free_bytes": o.FreeBytes, "used_bytes": o.UsedBytes, "allocation_unit_bytes": o.AllocationUnit, "evidence": o.Evidence},
+		"volumes":   o.Volumes,
+	}
+}
+
+func statusResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *config.Storage) map[string]any {
+	volumeIDs := make([]string, 0, len(o.Volumes))
+	for _, volume := range o.Volumes {
+		volumeIDs = append(volumeIDs, volume.DeviceIdentifier)
+	}
+	sort.Strings(volumeIDs)
+	headroom := map[string]any{"warn_free_bytes": nil, "critical_free_bytes": nil, "protected_reserve_bytes": nil, "growth_warn_bytes_per_hour": nil}
+	if storage != nil {
+		headroom["warn_free_bytes"] = gibBytes(storage.Headroom.WarnFreeGiB)
+		headroom["critical_free_bytes"] = gibBytes(storage.Headroom.CriticalFreeGiB)
+		headroom["protected_reserve_bytes"] = gibBytes(storage.Headroom.ProtectedReserveGiB)
+		headroom["growth_warn_bytes_per_hour"] = float64(1<<30) * storage.Headroom.GrowthWarnGiBHour
+	}
+	return map[string]any{
+		"adapter":   map[string]any{"id": o.AdapterID, "version": o.AdapterVersion},
+		"container": map[string]any{"reference": o.ContainerReference, "uuid": o.ContainerUUID, "total_bytes": o.TotalBytes, "free_bytes": o.FreeBytes, "used_bytes": o.UsedBytes, "allocation_unit_bytes": o.AllocationUnit, "volume_membership": volumeIDs, "evidence": o.Evidence},
+		"headroom":  headroom, "growth": growth,
+	}
+}
+
+type finding struct {
+	Code     string         `json:"code"`
+	Severity string         `json:"severity"`
+	Message  string         `json:"message"`
+	Evidence map[string]any `json:"evidence"`
+}
+
+func doctorResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *config.Storage) (map[string]any, bool) {
+	findings := []finding{}
+	healthy := true
+	critical := gibBytes(storage.Headroom.CriticalFreeGiB)
+	warn := gibBytes(storage.Headroom.WarnFreeGiB)
+	if o.FreeBytes <= critical {
+		findings = append(findings, finding{"storage_critical_free_space", "critical", "APFS container free space is at or below the critical threshold", map[string]any{"free_bytes": o.FreeBytes, "threshold_bytes": critical}})
+		healthy = false
+	} else if o.FreeBytes <= warn {
+		findings = append(findings, finding{"storage_warn_free_space", "warning", "APFS container free space is at or below the warning threshold", map[string]any{"free_bytes": o.FreeBytes, "threshold_bytes": warn}})
+		healthy = false
+	}
+	growthWarn := float64(1<<30) * storage.Headroom.GrowthWarnGiBHour
+	if growth.Quality == "short_noisy" {
+		code, severity := "storage_growth_short_window", "information"
+		if growth.BytesPerHour >= growthWarn {
+			code, severity, healthy = "storage_growth_rate_noisy_high", "warning", false
+		}
+		findings = append(findings, finding{code, severity, "growth rate comes from a short, noise-sensitive observation window", map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds, "quality": growth.Quality}})
+	} else if growth.BytesPerHour >= growthWarn {
+		findings = append(findings, finding{"storage_growth_rate_high", "warning", "measured storage growth is at or above the warning threshold", map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds}})
+		healthy = false
+	}
+	result := map[string]any{"direction": "host_from_prescription", "prescription_checked": true, "healthy": healthy, "findings": findings, "observation": statusResult(o, growth, storage)}
+	return result, healthy
+}
+
+func gibBytes(gib float64) int64 { return int64(gib * float64(uint64(1)<<30)) }
+
+func exitTable() map[string]int {
+	return map[string]int{"success": 0, "usage": 1, "refusal": 2, "partial": 3, "config": 4, "operational": 5}
+}
+func versionResult() map[string]any {
+	return map[string]any{"version": Version, "schema_version": contract.SchemaVersion, "go_version": runtime.Version(), "target": runtime.GOOS + "/" + runtime.GOARCH, "exit_codes": exitTable()}
+}
+
+func (a *App) Parse(args []string) (Request, error) {
+	request := Request{Output: "json"}
+	var positionals []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--config":
+			if i+1 >= len(args) || request.ConfigPath != "" {
+				return Request{}, fmt.Errorf("--config requires exactly one directory")
+			}
+			i++
+			request.ConfigPath = args[i]
+		case "--output":
+			if i+1 >= len(args) {
+				return Request{}, fmt.Errorf("--output requires json or text")
+			}
+			i++
+			if args[i] != "json" && args[i] != "text" {
+				return Request{}, fmt.Errorf("--output requires json or text")
+			}
+			request.Output = args[i]
+		case "--require":
+			if i+1 >= len(args) {
+				return Request{}, fmt.Errorf("--require needs an expression")
+			}
+			i++
+			request.Requirements = append(request.Requirements, args[i])
+		default:
+			positionals = append(positionals, args[i])
+		}
+	}
+	switch {
+	case len(positionals) == 1 && (positionals[0] == "context" || positionals[0] == "schema" || positionals[0] == "version"):
+		request.Command = positionals[0]
+	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "storage":
+		request.Command = "capabilities.storage"
+	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor"):
+		request.Command = "storage." + positionals[1]
+	default:
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {context|schema|version|capabilities storage|storage status|storage inventory|storage doctor}")
+	}
+	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
+		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
+	}
+	return request, nil
+}

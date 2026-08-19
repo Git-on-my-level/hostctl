@@ -84,3 +84,57 @@ it should be a separate decision.
   pairing it later with interactive Keychain would bake the weaker first
   abstraction into the interface. Secrets remain deferred until both are
   designed together.
+
+## M0 implementation
+
+- Built the Go M0 command surface: `context`, `capabilities storage`, `storage
+  status`, `storage inventory`, direction-1 `storage doctor`, `schema`, and
+  `version`. `plan`, `apply`, secrets, and Linux adapters are absent from the
+  grammar and implementation.
+- Added the v1 envelope and exit table, bundled closed JSON schemas with
+  SHA-256 listing, strict config-source resolution for all six states, exact
+  capability requirements, and adversarial assurance validation. Config reads
+  use Git's no-optional-lock mode with fsmonitor and untracked-cache refreshes
+  disabled; production code contains no filesystem-writing call.
+- Added `storage/darwin-apfs` with XML plist fixture parsing for `diskutil apfs
+  list -plist`, root-container selection, container capacity and volume
+  membership, `statfs` allocation units, directly evidenced APFS shared-pool
+  assurance, and implementation-evidenced clonefile same-device constraints.
+- Growth is two explicit free-space samples one second apart. The result always
+  includes the window and sample endpoints; windows below 300 seconds are
+  labelled `short_noisy`, and doctor never presents a threshold crossing from
+  such a window as an unqualified measured fact.
+- M0 shared reads flock the already-existing executable inode. This creates no
+  lock artifact and is sufficient while M0 has no mutator. A future apply
+  milestone must switch to the specification's pre-provisioned per-class inode
+  before adding an exclusive lock; the choice and limitation are also recorded
+  in code and capability output.
+- Judgment calls: the host-local config pointer is `/etc/hostctl/config-source`;
+  JSON and a deliberately closed YAML subset are accepted without a third-party
+  dependency; non-Git explicit sources use a content digest with nullable Git
+  identity, while Git-backed sources fail closed if commit or cleanliness
+  cannot be read.
+- Could not verify m5 parity, its config checkout, incumbent finding equality,
+  codesigning/shipping, or the required m5 before/after snapshot from this
+  host. This sandbox also denies DiskManagement and process-list access, so the
+  live adapter correctly returned `storage_probe_failed`; plist fixtures cover
+  the adapter facts, and a local real-binary repository snapshot showed no path
+  creation, removal, metadata change, or content change. Process-state parity
+  remains for the external m5 acceptance harness.
+
+## M0 defect fix
+
+- Fixed `storage/darwin-apfs` root-container selection to read the root mount
+  source with `statfs("/")`, reduce snapshot devices such as
+  `/dev/disk3s1s1` to their `disk3` container reference, and match that exact
+  reference in the APFS plist. Plist `MountPoint` remains optional reporting
+  data and is no longer used for selection.
+- Root-device lookup is injectable for deterministic tests and fails closed
+  with distinct errors when the mount source cannot be read or is not an APFS
+  volume device. No fallback container is selected.
+- Added regression coverage for the observed seven-volume disk3 layout with no
+  plist mount points, sealed-system snapshot identity, complete sibling-volume
+  membership, and unresolved root devices. `shared_free_pool` remains a direct
+  probe constraint backed by the selected container's plist membership.
+- Verification: `make ci` passes, as do a fresh focused adapter test and a
+  Linux/amd64 compile check for the platform-gated root-device lookup.

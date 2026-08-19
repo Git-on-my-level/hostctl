@@ -23,4 +23,21 @@ identical to call and honest about what it can actually guarantee.
 observes and reports; `hostctl` acts and answers; `hostctl`'s structured output
 is what `fleetctl` reads.
 
-Status: pre-alpha. See [SPEC.md](SPEC.md) and [PLAN.md](PLAN.md).
+Status: M0 implements the read-only Darwin/APFS contract kernel. Available
+commands are:
+
+```text
+hostctl context
+hostctl capabilities storage [--require capability.constraint=JSON]
+hostctl storage status
+hostctl storage inventory
+hostctl storage doctor
+hostctl schema
+hostctl version
+```
+
+Select a local prescription checkout with `--config DIR`. Without a ready
+config, factual status and inventory remain available and prescription fields
+are `null`; doctor refuses prescription agreement. M0 does not contain `plan`,
+`apply`, secrets, or a Linux adapter. See [SPEC.md](SPEC.md) and
+[PLAN.md](PLAN.md).

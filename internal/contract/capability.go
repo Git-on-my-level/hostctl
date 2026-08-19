@@ -1,0 +1,162 @@
+package contract
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+)
+
+type Constraint struct {
+	Value        any     `json:"value"`
+	Basis        string  `json:"basis"`
+	Evidence     *string `json:"evidence"`
+	EvidenceKind string  `json:"evidence_kind"`
+}
+
+func jsonUnmarshalExact(data []byte, dst any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("trailing JSON")
+	}
+	return nil
+}
+
+type Capability struct {
+	Status      string                `json:"status"`
+	Executable  bool                  `json:"executable"`
+	Constraints map[string]Constraint `json:"constraints"`
+	ProbedAt    string                `json:"probed_at"`
+	ValidUntil  string                `json:"valid_until"`
+	ProbeState  string                `json:"probe_state"`
+}
+
+type CapabilitySet map[string]Capability
+
+var StorageBaselines = map[string][]string{
+	"free_space":        {"measurement_scope", "shared_free_pool", "allocation_unit_bytes", "lock_coverage"},
+	"growth_rate":       {"observation_window", "noise_classification", "history_persistence", "lock_coverage"},
+	"class_plan":        {"target_identity", "filesystem_boundary", "open_handle_probe", "tracked_content_probe", "ignored_content_probe", "reclaim_recoverability", "lock_coverage"},
+	"class_apply":       {"target_identity", "filesystem_boundary", "open_handle_probe", "tracked_content_probe", "ignored_content_probe", "reclaim_recoverability", "lock_coverage"},
+	"worktree_reclaim":  {"registered_worktree_probe", "tracked_content_probe", "ignored_content_probe", "open_handle_probe", "lock_coverage"},
+	"clone_backed_copy": {"clonefile", "same_device_required", "device_identity", "lock_coverage"},
+}
+
+func ValidateCapabilities(set CapabilitySet, baselines map[string][]string, now time.Time) error {
+	for name, required := range baselines {
+		capability, ok := set[name]
+		if !ok {
+			return fmt.Errorf("missing capability %q", name)
+		}
+		if capability.Status != "supported" && capability.Status != "degraded" && capability.Status != "unavailable" {
+			return fmt.Errorf("capability %s has invalid status", name)
+		}
+		for key, c := range capability.Constraints {
+			switch c.Basis {
+			case "probe":
+				if c.Evidence == nil || *c.Evidence == "" || c.EvidenceKind != "direct" {
+					return fmt.Errorf("capability %s constraint %s labels %s evidence as probed", name, key, c.EvidenceKind)
+				}
+			case "implementation":
+				if c.Evidence == nil || *c.Evidence == "" || c.EvidenceKind != "guarantee" {
+					return fmt.Errorf("capability %s constraint %s lacks implementation guarantee", name, key)
+				}
+			case "config":
+				if c.Evidence == nil || c.EvidenceKind != "config" {
+					return fmt.Errorf("capability %s constraint %s has invalid config evidence", name, key)
+				}
+			case "inferred":
+				if c.EvidenceKind != "inferred" {
+					return fmt.Errorf("capability %s constraint %s has invalid inferred evidence", name, key)
+				}
+			case "unknown":
+				if c.Evidence != nil || c.EvidenceKind != "unknown" {
+					return fmt.Errorf("capability %s constraint %s has invalid unknown evidence", name, key)
+				}
+			default:
+				return fmt.Errorf("capability %s constraint %s has invalid basis %s", name, key, c.Basis)
+			}
+		}
+		probed, err := time.Parse(time.RFC3339, capability.ProbedAt)
+		if err != nil {
+			return fmt.Errorf("capability %s has invalid probed_at", name)
+		}
+		until, err := time.Parse(time.RFC3339, capability.ValidUntil)
+		if err != nil || !until.After(probed) {
+			return fmt.Errorf("capability %s has invalid evidence interval", name)
+		}
+		if capability.Status == "supported" {
+			if !capability.Executable {
+				return fmt.Errorf("capability %s is supported but not executable", name)
+			}
+			if capability.ProbeState != "complete" {
+				return fmt.Errorf("capability %s is supported after probe %s", name, capability.ProbeState)
+			}
+			if !now.Before(until) {
+				return fmt.Errorf("capability %s uses expired evidence", name)
+			}
+			for _, key := range required {
+				c, exists := capability.Constraints[key]
+				if !exists {
+					return fmt.Errorf("capability %s omits baseline assurance %s", name, key)
+				}
+				if c.Basis != "probe" && c.Basis != "implementation" {
+					return fmt.Errorf("capability %s baseline %s has weak basis %s", name, key, c.Basis)
+				}
+				if c.Evidence == nil || *c.Evidence == "" {
+					return fmt.Errorf("capability %s baseline %s lacks evidence", name, key)
+				}
+				if c.Basis == "probe" && c.EvidenceKind != "direct" {
+					return fmt.Errorf("capability %s baseline %s labels %s evidence as probed", name, key, c.EvidenceKind)
+				}
+				if c.Basis == "implementation" && c.EvidenceKind != "guarantee" {
+					return fmt.Errorf("capability %s baseline %s lacks implementation guarantee", name, key)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+type RequirementResult struct {
+	Requirement string  `json:"requirement"`
+	Matched     bool    `json:"matched"`
+	Actual      any     `json:"actual"`
+	Basis       *string `json:"basis"`
+}
+
+func MatchRequirement(set CapabilitySet, expression string) (RequirementResult, error) {
+	parts := strings.SplitN(expression, "=", 2)
+	if len(parts) != 2 {
+		return RequirementResult{}, fmt.Errorf("requirement must be capability.constraint=JSON-value")
+	}
+	path := strings.Split(parts[0], ".")
+	if len(path) != 2 || path[0] == "" || path[1] == "" {
+		return RequirementResult{}, fmt.Errorf("requirement path must name one capability and constraint")
+	}
+	var wanted any
+	if err := jsonUnmarshalExact([]byte(parts[1]), &wanted); err != nil {
+		return RequirementResult{}, fmt.Errorf("requirement value is not valid JSON: %w", err)
+	}
+	r := RequirementResult{Requirement: expression}
+	capability, ok := set[path[0]]
+	if !ok {
+		return r, nil
+	}
+	c, ok := capability.Constraints[path[1]]
+	if !ok {
+		return r, nil
+	}
+	r.Actual = c.Value
+	r.Basis = &c.Basis
+	actualJSON, actualErr := json.Marshal(c.Value)
+	wantedJSON, wantedErr := json.Marshal(wanted)
+	r.Matched = actualErr == nil && wantedErr == nil && (c.Basis == "probe" || c.Basis == "implementation") && bytes.Equal(actualJSON, wantedJSON)
+	return r, nil
+}

@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"hostctl/exit-codes/1.0","type":"object","additionalProperties":false,"required":["success","usage","refusal","partial","config","operational"],"properties":{"success":{"const":0},"usage":{"const":1},"refusal":{"const":2},"partial":{"const":3},"config":{"const":4},"operational":{"const":5}}}
