@@ -121,30 +121,29 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 	if probeErr != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "Darwin APFS facts could not be verified", map[string]any{"adapter": darwinapfs.AdapterID, "evidence": "diskutil-apfs-list-plist-v1", "error": probeErr.Error()})
 	}
-	if request.Command == "storage.plan" {
+	var planning storagePlanningProjection
+	if request.Command == "storage.plan" || request.Command == "storage.doctor" {
 		capabilities := a.Storage.Capabilities(&first, nil, a.Now())
 		if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 		}
-		reports := evaluateClasses(source.Storage, a.Now())
-		for name, report := range reports {
+		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: source.Storage, Capabilities: capabilities})
+		if planning.Err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be projected", map[string]any{"error": planning.Err.Error()})
+		}
+	}
+	if request.Command == "storage.plan" {
+		for name, report := range planning.Reports {
 			if report.State != "healthy" {
 				return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", map[string]any{"class": name, "state": report.State, "report": report})
 			}
 		}
 		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
-			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
-		}
-		artifact, err := storageplan.Build(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: source.Storage, Capabilities: capabilities, Reports: reports})
-		if err != nil {
-			return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be produced", map[string]any{"error": err.Error()})
-		}
-		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the plan was frozen", nil)
 		}
-		envelope.Result = artifact
-		if artifact.Limits.Truncated {
-			reason := strings.Join(artifact.Limits.Reasons, ",")
+		envelope.Result = planning.Artifact
+		if planning.Artifact.Limits.Truncated {
+			reason := strings.Join(planning.Artifact.Limits.Reasons, ",")
 			envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
 		}
 		return envelope, contract.ExitOK
@@ -176,24 +175,18 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		envelope.Result = statusResult(second, growth, prescription)
 		return envelope, contract.ExitOK
 	}
-	classReports := evaluateClasses(source.Storage, a.Now())
-	for name, report := range classReports {
-		report.Planned = 0
-		classReports[name] = report
-	}
-	capabilities := a.Storage.Capabilities(&first, nil, a.Now())
-	projection, projectionErr := storageplan.Build(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: source.Storage, Capabilities: capabilities, Reports: classReports})
-	if projectionErr == nil {
-		for name, count := range projection.PlannedByClass {
-			report := classReports[name]
-			report.Planned = count
-			classReports[name] = report
-		}
-	}
 	if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
 		return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
 	}
-	result, healthy := doctorResult(second, growth, source.Storage, classReports)
+	var planLimits *storageplan.Limits
+	if planning.Available {
+		planLimits = &planning.Artifact.Limits
+		if planning.Artifact.Limits.Truncated {
+			reason := strings.Join(planning.Artifact.Limits.Reasons, ",")
+			envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
+		}
+	}
+	result, healthy := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
 	envelope.Result = result
 	if !healthy {
 		envelope.OK = false
@@ -201,6 +194,40 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		return envelope, contract.ExitRefusal
 	}
 	return envelope, contract.ExitOK
+}
+
+type storagePlanningProjection struct {
+	Artifact  storageplan.Artifact
+	Reports   map[string]storageeval.Report
+	Err       error
+	Available bool
+}
+
+// projectStoragePlan is the sole answer to "what would be planned" for both
+// storage plan and storage doctor. It evaluates every class once, applies the
+// single global plan budget, then projects the artifact's literal action counts
+// back into the doctor reports.
+func projectStoragePlan(input storageplan.BuildInput) storagePlanningProjection {
+	reports := evaluateClasses(input.Storage, input.Now)
+	projection := storagePlanningProjection{Reports: reports}
+	for _, report := range reports {
+		if report.State != "healthy" {
+			return projection
+		}
+	}
+	input.Reports = reports
+	artifact, err := storageplan.Build(input)
+	projection.Artifact, projection.Err = artifact, err
+	if err != nil {
+		return projection
+	}
+	for name, counts := range artifact.ClassCounts {
+		report := reports[name]
+		report.Planned = counts.Planned
+		reports[name] = report
+	}
+	projection.Available = true
+	return projection
 }
 
 func observationPointer(observation darwinapfs.Observation, err error) *darwinapfs.Observation {
@@ -262,7 +289,7 @@ type finding struct {
 	Evidence map[string]any `json:"evidence"`
 }
 
-func doctorResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *config.Storage, classes map[string]storageeval.Report) (map[string]any, bool) {
+func doctorResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *config.Storage, classes map[string]storageeval.Report, planLimits *storageplan.Limits) (map[string]any, bool) {
 	findings := []finding{}
 	healthy := true
 	critical := gibBytes(storage.Headroom.CriticalFreeGiB)
@@ -304,6 +331,9 @@ func doctorResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *c
 		"direction": "both", "prescription_checked": true, "healthy": healthy, "findings": findings, "classes": classList,
 		"doctor_state": map[string]any{"ineffective_reclaim_streak": map[string]any{"status": "unavailable", "consecutive": nil, "reason": "storage apply and its durable operational journal are not implemented in this pass"}},
 		"observation":  statusResult(o, growth, storage),
+	}
+	if planLimits != nil {
+		result["plan_limits"] = *planLimits
 	}
 	return result, healthy
 }

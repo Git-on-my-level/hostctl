@@ -160,7 +160,6 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		return report.Candidates[i].AgeTime.Before(report.Candidates[j].AgeTime)
 	})
 	report.Eligible = len(report.Candidates)
-	report.Planned = report.Eligible
 	coverageAssertions(class, now, &report)
 	return report
 }

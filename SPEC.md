@@ -169,7 +169,8 @@ A plan MUST be:
 The plan artifact contains `schema_version`, `host_id`, class and adapter id and
 version, hostctl major version, `created_at`, `expires_at`, prescription source
 identity and content digest, the capability projection digest, ordered actions,
-limits and truncation state, and its digest. Each action contains the literal
+per-class `matched`, `eligible`, and `planned` counts, limits and truncation
+state, and its digest. Each action contains the literal
 path, operation, expected filesystem/device identity, and target identity and
 metadata observed by `lstat`; it contains no glob or selector. The digest is
 `sha256:<lowercase-hex>` over RFC 8785 JSON Canonicalization Scheme bytes with
@@ -261,6 +262,15 @@ before age, size, pressure eligibility, and destructive gates; `eligible` and
 `planned` are reported separately. Doctor reports all counts, including entries
 that vanished during evaluation, roots, selector digest, assertions, and an
 evidence sample.
+
+`planned` has one meaning in both `doctor` and `plan`: the number of literal
+filesystem actions for that class after applying the single global plan budget.
+It is not the number of candidate roots. A recursive eligible directory can
+therefore contribute multiple planned actions. The plan artifact's per-class
+planned counts sum exactly to `limits.planned_items`; doctor reports those same
+per-class counts and the same limit/truncation projection. `matched` and
+`eligible` in both outputs come from the same class evaluation used to build
+that projection.
 
 An expired exception, a missing root, discovery below its floor, or a selector
 that cannot be evaluated is direction-2 drift. Matches below their floor are

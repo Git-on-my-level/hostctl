@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/darwinapfs"
 	storageeval "hostctl/internal/storage/eval"
+	storageplan "hostctl/internal/storage/plan"
 )
 
 type fakeStorage struct{ calls int }
@@ -138,7 +140,7 @@ func TestDoctorShortNoisyGrowthCannotRaiseWarning(t *testing.T) {
 	storage.Headroom.GrowthWarnGiBHour = 8
 	observation := darwinapfs.Observation{FreeBytes: 500 << 30}
 	growth := darwinapfs.Growth{BytesPerHour: 58 << 30, WindowSeconds: 1.151, Quality: "short_noisy"}
-	result, healthy := doctorResult(observation, growth, storage, map[string]storageeval.Report{})
+	result, healthy := doctorResult(observation, growth, storage, map[string]storageeval.Report{}, nil)
 	if !healthy {
 		t.Fatal("short noisy growth made doctor unhealthy")
 	}
@@ -148,6 +150,80 @@ func TestDoctorShortNoisyGrowthCannotRaiseWarning(t *testing.T) {
 	}
 	if !strings.Contains(findings[0].Message, "too short") {
 		t.Fatalf("finding did not explain threshold was unevaluable: %+v", findings[0])
+	}
+}
+
+func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	hostID := "darwin:LIVE"
+	targetRoot := t.TempDir()
+	classRoots := map[string]string{
+		"alpha": filepath.Join(targetRoot, "alpha"),
+		"beta":  filepath.Join(targetRoot, "beta"),
+		"gamma": filepath.Join(targetRoot, "gamma"),
+	}
+	for className, count := range map[string]int{"alpha": 2, "beta": 2, "gamma": 4} {
+		for i := 0; i < count; i++ {
+			candidate := filepath.Join(classRoots[className], fmt.Sprintf("candidate-%02d", i))
+			if err := os.MkdirAll(candidate, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(candidate, "leaf"), []byte("payload"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	classJSON := func(root string, minMatched int) string {
+		return fmt.Sprintf(`{"eligibility":"auto","handler":"bounded_tree","handler_parameters":{"discovery":{"mode":"bounded"},"sub_actions":[]},"roots":[{"path":%q,"max_depth":1,"all_children":true,"exclude_names":[]}],"name_globs":[],"protect_markers":[],"disposable_markers":[],"sentinels":{},"require_sentinels":[],"age":{"source":"self","min_age_hours":0,"exclude_globs":[]},"exact_pins":[],"coverage":{"min_discovered_items":%d,"min_matched_items":%d},"description":"projection fixture"}`, root, minMatched, minMatched)
+	}
+	contents := fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},"plans":{"max_age_minutes":30},"automatic":{"max_items":7,"max_bytes_gib":1},"classes":{"alpha":%s,"beta":%s,"gamma":%s}}`, hostID, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339), classJSON(classRoots["alpha"], 2), classJSON(classRoots["beta"], 2), classJSON(classRoots["gamma"], 4))
+	configRoot := t.TempDir()
+	appWriteConfig(t, configRoot, contents)
+	appInitGit(t, configRoot)
+	before := appSnapshot(t, targetRoot)
+	newApp := func() *App {
+		return &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: &fakeStorage{}, Host: func() contract.Host {
+			evidence := "fixture"
+			return contract.Host{ID: &hostID, Basis: "probe", Evidence: &evidence}
+		}}
+	}
+	planEnvelope, planExit := newApp().Run(Request{Command: "storage.plan", ConfigPath: configRoot})
+	if planExit != contract.ExitOK {
+		t.Fatalf("plan exit=%d envelope=%+v", planExit, planEnvelope)
+	}
+	doctorEnvelope, doctorExit := newApp().Run(Request{Command: "storage.doctor", ConfigPath: configRoot})
+	if doctorExit != contract.ExitOK {
+		t.Fatalf("doctor exit=%d envelope=%+v", doctorExit, doctorEnvelope)
+	}
+	artifact := planEnvelope.Result.(storageplan.Artifact)
+	if !artifact.Limits.Truncated || artifact.Limits.PlannedItems != 7 || !reflect.DeepEqual(artifact.Limits.Reasons, []string{"max_items"}) {
+		t.Fatalf("plan limits=%+v", artifact.Limits)
+	}
+	if artifact.ClassCounts["alpha"].Planned != 4 || artifact.ClassCounts["beta"].Planned != 3 {
+		t.Fatalf("planned class counts=%+v", artifact.ClassCounts)
+	}
+	if counts, ok := artifact.ClassCounts["gamma"]; !ok || counts.Matched != 4 || counts.Eligible != 4 || counts.Planned != 0 {
+		t.Fatalf("post-truncation class counts=%+v", artifact.ClassCounts)
+	}
+	doctorResult := doctorEnvelope.Result.(map[string]any)
+	doctorReports := map[string]storageeval.Report{}
+	for _, report := range doctorResult["classes"].([]storageeval.Report) {
+		doctorReports[report.Name] = report
+	}
+	for name, counts := range artifact.ClassCounts {
+		report := doctorReports[name]
+		if report.Matched != counts.Matched || report.Eligible != counts.Eligible || report.Planned != counts.Planned {
+			t.Fatalf("class %s doctor=%+v plan=%+v", name, report, counts)
+		}
+	}
+	if got := doctorResult["plan_limits"].(storageplan.Limits); !reflect.DeepEqual(got, artifact.Limits) {
+		t.Fatalf("doctor limits=%+v plan limits=%+v", got, artifact.Limits)
+	}
+	if !doctorEnvelope.Limits.Limited || doctorEnvelope.Limits.Reason == nil || *doctorEnvelope.Limits.Reason != "max_items" || !reflect.DeepEqual(doctorEnvelope.Limits, planEnvelope.Limits) {
+		t.Fatalf("doctor envelope limits=%+v plan=%+v", doctorEnvelope.Limits, planEnvelope.Limits)
+	}
+	if after := appSnapshot(t, targetRoot); after != before {
+		t.Fatalf("read-only projection mutated targets\nbefore=%s\nafter=%s", before, after)
 	}
 }
 

@@ -48,6 +48,9 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	if len(artifact.Actions) != 2 || artifact.Actions[0].Path != filepath.Join(target, "leaf") || artifact.Actions[1].Path != target {
 		t.Fatalf("actions are not literal post-order: %+v", artifact.Actions)
 	}
+	if counts := artifact.ClassCounts["cache"]; counts.Matched != 1 || counts.Eligible != 1 || counts.Planned != 2 {
+		t.Fatalf("class counts do not use literal action units: %+v", counts)
+	}
 	if artifact.HostID != input.HostID || artifact.Prescription.Digest != sourceDigest || artifact.CapabilityDigest == "" || artifact.Digest == "" {
 		t.Fatalf("plan bindings incomplete: %+v", artifact)
 	}
@@ -62,6 +65,9 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	}
 	if !truncated.Limits.Truncated || len(truncated.Limits.Reasons) != 1 || truncated.Limits.Reasons[0] != "max_items" || len(truncated.Actions) != 1 {
 		t.Fatalf("max_items truncation was silent: %+v", truncated.Limits)
+	}
+	if counts := truncated.ClassCounts["cache"]; counts.Planned != truncated.Limits.PlannedItems {
+		t.Fatalf("class planned=%d artifact planned_items=%d", counts.Planned, truncated.Limits.PlannedItems)
 	}
 	storage.Automatic.MaxItems = 100
 	storage.Automatic.MaxBytesGiB = 1 / float64(uint64(1)<<30)
