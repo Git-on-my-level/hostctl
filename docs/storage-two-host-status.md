@@ -83,3 +83,62 @@ rather than omitted.
 - **No Linux adapter.** The contract is still Darwin-proven only.
 - **Coverage floors are placeholders** on m4-air (`min_matched_items: 1`). Real
   floors need a period of observation to set honestly.
+
+---
+
+# Update — three hosts, 2026-08-19
+
+## Linux pilot: pve1 (Debian 13, x86_64, ext4 on LVM)
+
+`storage/linux-fs` runs the same read-only slice as Darwin. Platform difference
+appears only as adapter id and capability constraints; grammar, envelope, exit
+codes, config states, doctor, coverage, and plan machinery are shared.
+
+The pilot justified itself immediately. On pve1 the **filesystem** has 73.4 GiB
+free while its **LVM volume group** has 8.5 GB. A tool reading only `statfs`
+would report a comfortable host; the root logical volume cannot actually grow
+past the VG. `backing_pool` now carries `{kind: lvm_volume_group, reference:
+pve, ...}` beside the APFS container case, so the distinction is in the contract
+rather than in a Mac-shaped assumption.
+
+Capability honesty held under a real filesystem: `clone_backed_copy` is
+`unavailable` with reason `filesystem_does_not_support_reflink` on ext4, and
+every constraint carries `basis` (probe or implementation) and `evidence_kind`
+(direct or guarantee). Finding `/usr/sbin/zfs` on the box is explicitly not
+treated as evidence that an ext4 root is ZFS.
+
+Building the Linux adapter before freezing v1 replaced the Darwin-only container
+result with a typed `capacity` plus optional `backing_pool`. That generalisation
+would have been a breaking change a month later.
+
+## doctor and plan now agree by construction
+
+Root cause was a unit mismatch, not duplicated logic: both already called
+`storageplan.Build`, but the per-class counter incremented once per candidate
+root while the artifact counted literal filesystem actions. Verified on m4-air
+with `max_items` forced to 25 — doctor's per-class counts, doctor's sum, plan's
+action count and `planned_items` all read 25 with truncation reported.
+
+## Zero mutation, three hosts
+
+| Probe | m4-air | m5-mbp | pve1 |
+|---|---|---|---|
+| config repo / `/etc` digest | unchanged | unchanged | identical |
+| service units | — | 548→546 (session churn) | 239→239 |
+| hostctl paths created | none | none | none |
+| incumbent authority | reapers untouched | `macctl` untouched | n/a |
+
+## Known gaps
+
+- **Units are mixed within a doctor row.** `matched` and `eligible` count
+  candidates; `planned` counts literal actions. On pve1, `eligible=5,
+  planned=10` is correct — five `systemd-private-*` directories expand to ten
+  post-order actions — but a row that mixes units is the same confusion that
+  produced the divergence bug. The fields should be named or unit-tagged.
+- The pve1 prescription written for this pilot targets live
+  `systemd-private-*` service directories under `/var/tmp`. It was `review`
+  eligibility and there is no `apply`, so nothing was at risk — but it is a
+  reminder that a plausible TTL prescription can be wrong, and that `review`
+  and the absent `apply` are load-bearing.
+- Still no `apply` anywhere. Gap 8 still `unavailable`. Coverage floors on
+  m4-air are still placeholders.
