@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -16,23 +17,71 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/darwinapfs"
 	storageeval "hostctl/internal/storage/eval"
+	"hostctl/internal/storage/model"
 )
 
-type fakeStorage struct{ calls int }
+type fakeStorage struct {
+	calls     int
+	adapterID string
+}
 
-func (f *fakeStorage) Observe() (darwinapfs.Observation, error) {
+func (f *fakeStorage) AdapterID() string {
+	if f.adapterID != "" {
+		return f.adapterID
+	}
+	return darwinapfs.AdapterID
+}
+
+func (f *fakeStorage) Observe() (model.Observation, error) {
 	t := time.Date(2026, 8, 18, 12, 0, f.calls, 0, time.UTC)
 	f.calls++
 	uuid := "container-uuid"
 	mount := "/"
 	volumeUUID := "volume-uuid"
 	volumeUsed := int64(100 << 30)
-	return darwinapfs.Observation{AdapterID: darwinapfs.AdapterID, AdapterVersion: darwinapfs.AdapterVersion, ObservedAt: t.Format(time.RFC3339Nano), ContainerReference: "disk3", ContainerUUID: &uuid, TotalBytes: 1000 << 30, FreeBytes: 500 << 30, UsedBytes: 500 << 30, AllocationUnit: 4096, Volumes: []darwinapfs.Volume{{DeviceIdentifier: "disk3s1", UUID: &volumeUUID, Name: "Root", MountPoint: &mount, UsedBytes: &volumeUsed}}, Evidence: []string{"fixture"}}, nil
+	fsType := "apfs"
+	kind, reference := "apfs_container", "disk3"
+	if f.AdapterID() == "storage/linux-fs" {
+		kind, reference, fsType = "filesystem", "253:0", "ext4"
+	}
+	return model.Observation{AdapterID: f.AdapterID(), AdapterVersion: darwinapfs.AdapterVersion, ObservedAt: t.Format(time.RFC3339Nano), CapacityKind: kind, CapacityReference: reference, CapacityUUID: &uuid, TotalBytes: 1000 << 30, FreeBytes: 500 << 30, UsedBytes: 500 << 30, AllocationUnit: 4096, Devices: []model.Device{{DeviceIdentifier: "disk3s1", UUID: &volumeUUID, Name: "Root", MountPoint: &mount, FilesystemType: &fsType, UsedBytes: &volumeUsed}}, Evidence: []string{"fixture"}}, nil
+}
+
+func TestPlatformAdaptersShareCommandAndResultShape(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	wantKeys := map[string][]string{
+		"context":              {"config_pointer", "host_summary", "human_gates", "runtime_lock"},
+		"capabilities.storage": {"adapter", "capabilities", "class", "requirements"},
+		"storage.status":       {"adapter", "capacity", "growth", "headroom"},
+		"storage.inventory":    {"adapter", "capacity", "devices", "observed_at"},
+	}
+	for _, adapterID := range []string{"storage/darwin-apfs", "storage/linux-fs"} {
+		t.Run(adapterID, func(t *testing.T) {
+			hostID := strings.TrimPrefix(adapterID, "storage/") + ":fixture"
+			for command, keys := range wantKeys {
+				storage := &fakeStorage{adapterID: adapterID}
+				a := &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: storage, Host: func() contract.Host { return contract.Host{ID: &hostID, Basis: "probe"} }}
+				envelope, exit := a.Run(Request{Command: command, ConfigPath: filepath.Join(t.TempDir(), "absent")})
+				if exit != contract.ExitOK || !envelope.OK || envelope.Command != command || envelope.SideEffectClass != "read_only" {
+					t.Fatalf("command=%s exit=%d envelope=%+v", command, exit, envelope)
+				}
+				result := envelope.Result.(map[string]any)
+				got := make([]string, 0, len(result))
+				for key := range result {
+					got = append(got, key)
+				}
+				sort.Strings(got)
+				if !reflect.DeepEqual(got, keys) {
+					t.Fatalf("command=%s keys=%v want=%v", command, got, keys)
+				}
+			}
+		})
+	}
 }
 
 func TestV2HostFixturesParseAndEvaluate(t *testing.T) {
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
-	for _, fixture := range []string{"storage-m5-v2.json", "storage-m4-air-v2.json"} {
+	for _, fixture := range []string{"storage-m5-v2.json", "storage-m4-air-v2.json", "storage-linux-v2.json"} {
 		t.Run(fixture, func(t *testing.T) {
 			target := t.TempDir()
 			prepareHostFixture(t, target, fixture)
@@ -45,6 +94,9 @@ func TestV2HostFixturesParseAndEvaluate(t *testing.T) {
 			appWriteConfig(t, configRoot, contents)
 			appInitGit(t, configRoot)
 			host := "darwin:LIVE"
+			if fixture == "storage-linux-v2.json" {
+				host = "linux:LIVE"
+			}
 			source := config.Resolve(configRoot, &host, now)
 			if source.Identity.State != "ready" || source.Storage == nil {
 				t.Fatalf("fixture did not parse: %+v", source.Identity)
@@ -68,12 +120,43 @@ func TestV2HostFixturesParseAndEvaluate(t *testing.T) {
 					}
 				}
 			}
+			if fixture == "storage-linux-v2.json" {
+				report := reports["linux_ephemeral"]
+				if report.Discovered != 4 || report.Matched != 3 || report.Eligible != 3 {
+					t.Fatalf("Linux bounded discovery counts=%d/%d/%d", report.Discovered, report.Matched, report.Eligible)
+				}
+				outside := filepath.Join(target, "outside")
+				for _, candidate := range report.Candidates {
+					if candidate.Path == outside || strings.HasPrefix(candidate.Path, outside+string(filepath.Separator)) {
+						t.Fatalf("bounded discovery followed symlink outside root: %+v", candidate)
+					}
+				}
+			}
 		})
 	}
 }
 
 func prepareHostFixture(t *testing.T, root, fixture string) {
 	t.Helper()
+	if fixture == "storage-linux-v2.json" {
+		linuxRoot := filepath.Join(root, "linux")
+		for _, path := range []string{filepath.Join(linuxRoot, "cache-apt"), filepath.Join(linuxRoot, "marked"), filepath.Join(linuxRoot, "protected", "cache-hidden")} {
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(linuxRoot, "marked", "HOSTCTL_DISPOSABLE"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(root, "outside")
+		if err := os.Mkdir(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(linuxRoot, "cache-link")); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if fixture == "storage-m5-v2.json" {
 		for _, path := range []string{filepath.Join(root, "m5", "cache-one"), filepath.Join(root, "m5", "marked")} {
 			if err := os.MkdirAll(path, 0o755); err != nil {
@@ -124,10 +207,10 @@ func prepareHostFixture(t *testing.T, root, fixture string) {
 		}
 	}
 }
-func (f *fakeStorage) Growth(start, end darwinapfs.Observation) (darwinapfs.Growth, error) {
+func (f *fakeStorage) Growth(start, end model.Observation) (model.Growth, error) {
 	return darwinapfs.New().Growth(start, end)
 }
-func (f *fakeStorage) Capabilities(o *darwinapfs.Observation, err error, now time.Time) contract.CapabilitySet {
+func (f *fakeStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
 	return darwinapfs.New().Capabilities(o, err, now)
 }
 
@@ -136,8 +219,8 @@ func TestDoctorShortNoisyGrowthCannotRaiseWarning(t *testing.T) {
 	storage.Headroom.WarnFreeGiB = 300
 	storage.Headroom.CriticalFreeGiB = 150
 	storage.Headroom.GrowthWarnGiBHour = 8
-	observation := darwinapfs.Observation{FreeBytes: 500 << 30}
-	growth := darwinapfs.Growth{BytesPerHour: 58 << 30, WindowSeconds: 1.151, Quality: "short_noisy"}
+	observation := model.Observation{FreeBytes: 500 << 30}
+	growth := model.Growth{BytesPerHour: 58 << 30, WindowSeconds: 1.151, Quality: "short_noisy"}
 	result, healthy := doctorResult(observation, growth, storage, map[string]storageeval.Report{})
 	if !healthy {
 		t.Fatal("short noisy growth made doctor unhealthy")

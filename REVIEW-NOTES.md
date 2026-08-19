@@ -202,3 +202,71 @@ it should be a separate decision.
   probe constraint backed by the selected container's plist membership.
 - Verification: `make ci` passes, as do a fresh focused adapter test and a
   Linux/amd64 compile check for the platform-gated root-device lookup.
+
+## Linux adapter
+
+- Added the headless `storage/linux-fs` adapter and selected it at compile time
+  with build tags. Linux host identity is `linux:<machine-id>`, read from the
+  exact `/etc/machine-id` OS authority with evidence
+  `etc-machine-id-v1`; malformed, missing, or unreadable identity remains null.
+  Darwin keeps its existing `ioreg-IOPlatformUUID-v1` authority.
+- Removed the Darwin-only result shape before schema freeze. Shared storage
+  observations now describe a typed `capacity` domain, optional typed
+  `backing_pool`, and devices. APFS still reports its container and sibling
+  volumes; Linux reports root filesystem `statfs` capacity separately from an
+  LVM VG, LVM thin pool, ZFS pool, or Btrfs filesystem. Adapter ids are the only
+  platform-specific command selection; command grammar, envelope, exits,
+  config states, doctor evaluation, coverage, and frozen plan machinery remain
+  shared.
+- The Linux root authority is an exact, uniquely parsed `/proc/self/mountinfo`
+  `/` record bound to its major:minor device identity. Available capacity and
+  allocation unit come from `statfs`. A changed device identity between growth
+  samples, ambiguous root record, invalid capacity, permission failure, or a
+  disappearing mount fails closed.
+- Linux allocation probes are filesystem-specific and bounded by a timeout.
+  Block roots use exact major:minor matching in `lsblk`; LVM then uses `lvs` and
+  `vgs` JSON. The LVM commands use their read-only/no-lock mode, disable hints
+  and journal reporting through command configuration, and never run an LVM
+  mutation. ZFS requires a matching root dataset plus `zpool list`; Btrfs
+  requires `btrfs filesystem show`. Merely finding `/usr/sbin/zfs` is never
+  evidence that an ext4 root uses ZFS.
+- Added Linux fixtures for the pilot ext4-on-LVM shape, plain partition ext4,
+  LVM thin provisioning, ZFS, Btrfs, `mountinfo`, `lsblk`, `lvs`, `vgs`, XFS
+  reflink output, permission denial, ambiguous and disappearing mounts, probe
+  timeout, and device replacement. A `storage-linux-v2.json` prescription
+  exercises bounded discovery, exclusions, disposable markers, coverage, and
+  a symlink whose target is outside the configured root; the shared evaluator
+  proves it never traverses that target.
+- Capability choices where evidence mattered:
+  - Plain ext4 is `shared_free_pool: false` only when the exact root device is
+    directly observed by `lsblk` as a partition or disk. Unknown device-mapper,
+    overlay, encrypted, or other topology is degraded rather than classified.
+  - A normal LVM root is `shared_free_pool: true` only after `lvs` maps the root
+    source to one VG and `vgs` reports that exact VG's size and free bytes. A
+    missing, timed-out, malformed, or permission-denied tool degrades the
+    capability. Thin LVs are reported as `lvm_thin_pool`, not flattened into
+    VG free extents; thin-pool free allocation is currently degraded because it
+    is not yet directly probed.
+  - ZFS and Btrfs sharing are supported only after their own filesystem tools
+    identify the root's pool/filesystem. Tool presence or filesystem-name
+    inference alone is insufficient.
+  - ext2/3/4 report `clone_backed_copy` unavailable. Btrfs reports FICLONE
+    copy-on-write support only after its filesystem identity probe; XFS requires
+    an unambiguous `xfs_info reflink=1`. Every other filesystem remains
+    unavailable with an explicit unverified-reflink reason.
+  - Open-handle assurance is still unknown in this read-only milestone, so
+    `class_plan` remains degraded and `class_apply`/`worktree_reclaim` remain
+    unavailable. No Linux command claims apply-time safety that was not built.
+- Production Linux adapter and identity paths contain no filesystem write
+  primitive, cache, receipt, lock-file creation, or network operation. The
+  existing shared advisory lock continues to use the already-open executable
+  inode and creates no artifact. `make ci` now cross-compiles
+  `linux/amd64` with cgo disabled in addition to the Darwin build.
+- Could not run the binary or the before/after acceptance snapshot on the pilot
+  host from this sandbox: SSH attempts to the configured Proxmox/Linux aliases
+  were denied locally with `Operation not permitted`. The real Debian 13
+  command paths, LVM output, machine id, read-only snapshot, and runtime command
+  envelopes therefore remain unverified here. Cross-compilation and all
+  parser, assurance, config-state, doctor, plan, no-mutation, and platform-shape
+  fixtures pass locally; they do not substitute for the required real-host
+  acceptance run.

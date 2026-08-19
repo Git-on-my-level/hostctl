@@ -1,0 +1,10 @@
+{
+  "blockdevices": [
+    {"name":"nvme0n1","path":"/dev/nvme0n1","type":"disk","fstype":null,"uuid":null,"maj:min":"259:0","children":[
+      {"name":"nvme0n1p3","path":"/dev/nvme0n1p3","type":"part","fstype":"LVM2_member","uuid":"PV-UUID","maj:min":"259:3","children":[
+        {"name":"pve-root","path":"/dev/mapper/pve-root","type":"lvm","fstype":"ext4","uuid":"FS-UUID","maj:min":"253:0"},
+        {"name":"pve-swap","path":"/dev/mapper/pve-swap","type":"lvm","fstype":"swap","uuid":"SWAP-UUID","maj:min":"253:1"}
+      ]}
+    ]}
+  ]
+}

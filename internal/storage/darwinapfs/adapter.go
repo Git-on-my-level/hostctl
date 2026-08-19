@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hostctl/internal/contract"
+	"hostctl/internal/storage/model"
 )
 
 const (
@@ -28,36 +29,9 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 	return exec.CommandContext(ctx, name, args...).Output()
 }
 
-type Volume struct {
-	DeviceIdentifier string  `json:"device_identifier"`
-	UUID             *string `json:"uuid"`
-	Name             string  `json:"name"`
-	MountPoint       *string `json:"mount_point"`
-	UsedBytes        *int64  `json:"used_bytes"`
-}
-
-type Observation struct {
-	AdapterID          string   `json:"adapter_id"`
-	AdapterVersion     string   `json:"adapter_version"`
-	ObservedAt         string   `json:"observed_at"`
-	ContainerReference string   `json:"container_reference"`
-	ContainerUUID      *string  `json:"container_uuid"`
-	TotalBytes         int64    `json:"total_bytes"`
-	FreeBytes          int64    `json:"free_bytes"`
-	UsedBytes          int64    `json:"used_bytes"`
-	AllocationUnit     int64    `json:"allocation_unit_bytes"`
-	Volumes            []Volume `json:"volumes"`
-	Evidence           []string `json:"evidence"`
-}
-
-type Growth struct {
-	BytesPerHour   float64 `json:"bytes_per_hour"`
-	WindowSeconds  float64 `json:"window_seconds"`
-	StartFreeBytes int64   `json:"start_free_bytes"`
-	EndFreeBytes   int64   `json:"end_free_bytes"`
-	Quality        string  `json:"quality"`
-	Evidence       string  `json:"evidence"`
-}
+type Device = model.Device
+type Observation = model.Observation
+type Growth = model.Growth
 
 type Adapter struct {
 	Runner     Runner
@@ -70,6 +44,8 @@ type Adapter struct {
 func New() *Adapter {
 	return &Adapter{Runner: ExecRunner{}, Now: time.Now, Timeout: 5 * time.Second, AllocUnit: statfsAllocationUnit, RootDevice: statfsRootDevice}
 }
+
+func (*Adapter) AdapterID() string { return AdapterID }
 
 func statfsAllocationUnit(path string) (int64, error) {
 	var stat syscall.Statfs_t
@@ -122,8 +98,13 @@ func (a *Adapter) Observe() (Observation, error) {
 	observation.AllocationUnit = unit
 	observation.AdapterID = AdapterID
 	observation.AdapterVersion = AdapterVersion
+	observation.CapacityKind = "apfs_container"
 	observation.ObservedAt = a.Now().UTC().Format(time.RFC3339Nano)
 	observation.Evidence = []string{"diskutil-apfs-list-plist-v1", "statfs-root-v1"}
+	shared := model.Fact{Known: true, Value: true, Evidence: fmt.Sprintf("diskutil-apfs-container-membership-v1:%s:%d", observation.CapacityReference, len(observation.Devices)), ProbeState: "complete"}
+	observation.Facts = map[string]model.Fact{"shared_free_pool": shared}
+	poolTotal, poolFree := observation.TotalBytes, observation.FreeBytes
+	observation.BackingPool = &model.Pool{Kind: "apfs_container", Reference: observation.CapacityReference, UUID: observation.CapacityUUID, TotalBytes: &poolTotal, FreeBytes: &poolFree, Members: deviceIdentifiers(observation.Devices), Evidence: []string{"diskutil-apfs-list-plist-v1"}}
 	return observation, nil
 }
 
@@ -148,7 +129,7 @@ func observationForRoot(root map[string]any, rootContainer string) (Observation,
 		if reference != rootContainer {
 			continue
 		}
-		var volumes []Volume
+		var devices []Device
 		for _, rawVolume := range volumesRaw {
 			volumeMap, ok := rawVolume.(map[string]any)
 			if !ok {
@@ -174,7 +155,8 @@ func observationForRoot(root map[string]any, rootContainer string) (Observation,
 			if device == "" {
 				return Observation{}, fmt.Errorf("diskutil volume omitted device identifier")
 			}
-			volumes = append(volumes, Volume{DeviceIdentifier: device, UUID: uuidPtr, Name: name, MountPoint: mountPtr, UsedBytes: usedPtr})
+			filesystemType := "apfs"
+			devices = append(devices, Device{DeviceIdentifier: device, UUID: uuidPtr, Name: name, MountPoint: mountPtr, FilesystemType: &filesystemType, UsedBytes: usedPtr})
 		}
 		total, ok := firstInt(container, "CapacityCeiling")
 		if !ok || total < 0 {
@@ -189,15 +171,15 @@ func observationForRoot(root map[string]any, rootContainer string) (Observation,
 		if hasUUID {
 			uuidPtr = &uuid
 		}
-		sort.Slice(volumes, func(i, j int) bool { return volumes[i].DeviceIdentifier < volumes[j].DeviceIdentifier })
-		return Observation{ContainerReference: reference, ContainerUUID: uuidPtr, TotalBytes: total, FreeBytes: free, UsedBytes: total - free, Volumes: volumes}, nil
+		sort.Slice(devices, func(i, j int) bool { return devices[i].DeviceIdentifier < devices[j].DeviceIdentifier })
+		return Observation{CapacityReference: reference, CapacityUUID: uuidPtr, TotalBytes: total, FreeBytes: free, UsedBytes: total - free, Devices: devices}, nil
 	}
 	return Observation{}, fmt.Errorf("root APFS container %q is absent from diskutil plist", rootContainer)
 }
 
 func (a *Adapter) Growth(start Observation, end Observation) (Growth, error) {
-	if start.ContainerReference != end.ContainerReference {
-		return Growth{}, fmt.Errorf("container changed during growth window")
+	if start.CapacityReference != end.CapacityReference || start.CapacityKind != end.CapacityKind {
+		return Growth{}, fmt.Errorf("capacity domain changed during growth window")
 	}
 	startTime, err := time.Parse(time.RFC3339Nano, start.ObservedAt)
 	if err != nil {
@@ -257,9 +239,9 @@ func (a *Adapter) Capabilities(observation *Observation, probeErr error, now tim
 		return constraint(value, "probe", evidence, "direct")
 	}
 	set["free_space"] = contract.Capability{Status: "supported", Executable: true, ProbedAt: probed, ValidUntil: valid, ProbeState: "complete", Constraints: map[string]contract.Constraint{
-		"measurement_scope":     probe("apfs_container", "diskutil-apfs-list-plist-v1:"+observation.ContainerReference),
-		"shared_free_pool":      probe(true, fmt.Sprintf("diskutil-apfs-container-membership-v1:%s:%d", observation.ContainerReference, len(observation.Volumes))),
-		"volume_membership":     probe(volumeIdentifiers(observation.Volumes), "diskutil-apfs-container-membership-v1:"+observation.ContainerReference),
+		"measurement_scope":     probe("apfs_container", "diskutil-apfs-list-plist-v1:"+observation.CapacityReference),
+		"shared_free_pool":      probe(true, fmt.Sprintf("diskutil-apfs-container-membership-v1:%s:%d", observation.CapacityReference, len(observation.Devices))),
+		"volume_membership":     probe(deviceIdentifiers(observation.Devices), "diskutil-apfs-container-membership-v1:"+observation.CapacityReference),
 		"allocation_unit_bytes": probe(observation.AllocationUnit, "statfs-root-v1"),
 		"lock_coverage":         impl("m0_readers", "hostctl-executable-shared-flock@1"),
 	}}
@@ -270,10 +252,11 @@ func (a *Adapter) Capabilities(observation *Observation, probeErr error, now tim
 		"lock_coverage":        impl("m0_readers", "hostctl-executable-shared-flock@1"),
 	}}
 	set["clone_backed_copy"] = contract.Capability{Status: "supported", Executable: true, ProbedAt: probed, ValidUntil: valid, ProbeState: "complete", Constraints: map[string]contract.Constraint{
-		"clonefile":            impl(true, "darwin-clonefile-syscall@1"),
-		"same_device_required": impl(true, "darwin-clonefile-exdev@1"),
-		"device_identity":      probe(observation.ContainerReference, "diskutil-apfs-list-plist-v1"),
-		"lock_coverage":        impl("m0_readers", "hostctl-executable-shared-flock@1"),
+		"mechanism":                impl("clonefile", "darwin-clonefile-syscall@1"),
+		"copy_on_write":            impl(true, "darwin-clonefile-syscall@1"),
+		"same_filesystem_required": impl(true, "darwin-clonefile-exdev@1"),
+		"device_identity":          probe(observation.CapacityReference, "diskutil-apfs-list-plist-v1"),
+		"lock_coverage":            impl("m0_readers", "hostctl-executable-shared-flock@1"),
 	}}
 	return set
 }
@@ -281,10 +264,10 @@ func (a *Adapter) Capabilities(observation *Observation, probeErr error, now tim
 func constraint(value any, basis, evidence, kind string) contract.Constraint {
 	return contract.Constraint{Value: value, Basis: basis, Evidence: &evidence, EvidenceKind: kind}
 }
-func volumeIdentifiers(volumes []Volume) []string {
-	ids := make([]string, 0, len(volumes))
-	for _, volume := range volumes {
-		ids = append(ids, volume.DeviceIdentifier)
+func deviceIdentifiers(devices []Device) []string {
+	ids := make([]string, 0, len(devices))
+	for _, device := range devices {
+		ids = append(ids, device.DeviceIdentifier)
 	}
 	sort.Strings(ids)
 	return ids

@@ -1,29 +1,20 @@
 package host
 
 import (
-	"context"
-	"os/exec"
+	"fmt"
 	"regexp"
 	"strings"
-	"time"
-
-	"hostctl/internal/contract"
 )
 
-var platformUUID = regexp.MustCompile(`"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]+)"`)
+var (
+	platformUUID = regexp.MustCompile(`"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]+)"`)
+	machineID    = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+)
 
-func Identity() contract.Host {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
-	if err != nil {
-		return contract.Host{ID: nil, Basis: "unknown"}
+func parseMachineID(data []byte) (string, error) {
+	value := strings.TrimSpace(string(data))
+	if !machineID.MatchString(value) || strings.EqualFold(value, "uninitialized") {
+		return "", fmt.Errorf("machine-id is not exactly 32 hexadecimal characters")
 	}
-	match := platformUUID.FindSubmatch(out)
-	if len(match) != 2 {
-		return contract.Host{ID: nil, Basis: "unknown"}
-	}
-	id := "darwin:" + strings.ToUpper(string(match[1]))
-	evidence := "ioreg-IOPlatformUUID-v1"
-	return contract.Host{ID: &id, Basis: "probe", Evidence: &evidence}
+	return strings.ToLower(value), nil
 }

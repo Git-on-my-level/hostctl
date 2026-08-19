@@ -1,0 +1,2 @@
+24 1 253:0 / / rw,relatime - ext4 /dev/mapper/pve-root rw,errors=remount-ro
+31 24 0:29 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw,size=41943040k

@@ -13,17 +13,18 @@ import (
 	"hostctl/internal/host"
 	"hostctl/internal/lock"
 	"hostctl/internal/schema"
-	"hostctl/internal/storage/darwinapfs"
 	storageeval "hostctl/internal/storage/eval"
+	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 )
 
 const Version = "0.2.0-m1"
 
 type StorageAdapter interface {
-	Observe() (darwinapfs.Observation, error)
-	Growth(darwinapfs.Observation, darwinapfs.Observation) (darwinapfs.Growth, error)
-	Capabilities(*darwinapfs.Observation, error, time.Time) contract.CapabilitySet
+	AdapterID() string
+	Observe() (model.Observation, error)
+	Growth(model.Observation, model.Observation) (model.Growth, error)
+	Capabilities(*model.Observation, error, time.Time) contract.CapabilitySet
 }
 
 type App struct {
@@ -34,7 +35,7 @@ type App struct {
 }
 
 func New() *App {
-	return &App{Now: time.Now, Sleep: time.Sleep, Storage: darwinapfs.New(), Host: host.Identity}
+	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Host: host.Identity}
 }
 
 type Request struct {
@@ -65,7 +66,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		envelope.Result = map[string]any{
 			"config_pointer": config.DefaultPointer,
 			"runtime_lock":   map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false},
-			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": darwinapfs.AdapterID},
+			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": a.Storage.AdapterID()},
 			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "storage apply is not implemented", "evidence": "m1-read-only-scope"}},
 		}
 		if source.Identity.State != "ready" {
@@ -110,7 +111,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		if changed := configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())); changed {
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
 		}
-		envelope.Result = map[string]any{"class": "storage", "adapter": darwinapfs.AdapterID, "capabilities": set, "requirements": results}
+		envelope.Result = map[string]any{"class": "storage", "adapter": a.Storage.AdapterID(), "capabilities": set, "requirements": results}
 		if !matched {
 			envelope.OK = false
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "capability_requirement_unsatisfied", Message: "one or more capability requirements were not satisfied", Details: map[string]any{"requirements": results}})
@@ -119,7 +120,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		return envelope, contract.ExitOK
 	}
 	if probeErr != nil {
-		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "Darwin APFS facts could not be verified", map[string]any{"adapter": darwinapfs.AdapterID, "evidence": "diskutil-apfs-list-plist-v1", "error": probeErr.Error()})
+		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "storage capacity facts could not be verified", map[string]any{"adapter": a.Storage.AdapterID(), "error": probeErr.Error()})
 	}
 	if request.Command == "storage.plan" {
 		capabilities := a.Storage.Capabilities(&first, nil, a.Now())
@@ -159,7 +160,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 	a.Sleep(time.Second)
 	second, err := a.Storage.Observe()
 	if err != nil {
-		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "the second growth sample could not be verified", map[string]any{"adapter": darwinapfs.AdapterID, "evidence": "diskutil-apfs-list-plist-v1", "error": err.Error()})
+		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "the second growth sample could not be verified", map[string]any{"adapter": a.Storage.AdapterID(), "error": err.Error()})
 	}
 	growth, err := a.Storage.Growth(first, second)
 	if err != nil {
@@ -203,7 +204,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 	return envelope, contract.ExitOK
 }
 
-func observationPointer(observation darwinapfs.Observation, err error) *darwinapfs.Observation {
+func observationPointer(observation model.Observation, err error) *model.Observation {
 	if err != nil {
 		return nil
 	}
@@ -227,20 +228,20 @@ func nullableString(v string) any {
 	return v
 }
 
-func inventoryResult(o darwinapfs.Observation) map[string]any {
+func inventoryResult(o model.Observation) map[string]any {
 	return map[string]any{
 		"adapter": map[string]any{"id": o.AdapterID, "version": o.AdapterVersion}, "observed_at": o.ObservedAt,
-		"container": map[string]any{"reference": o.ContainerReference, "uuid": o.ContainerUUID, "total_bytes": o.TotalBytes, "free_bytes": o.FreeBytes, "used_bytes": o.UsedBytes, "allocation_unit_bytes": o.AllocationUnit, "evidence": o.Evidence},
-		"volumes":   o.Volumes,
+		"capacity": map[string]any{"kind": o.CapacityKind, "reference": o.CapacityReference, "uuid": o.CapacityUUID, "total_bytes": o.TotalBytes, "free_bytes": o.FreeBytes, "used_bytes": o.UsedBytes, "allocation_unit_bytes": o.AllocationUnit, "backing_pool": o.BackingPool, "evidence": o.Evidence},
+		"devices":  o.Devices,
 	}
 }
 
-func statusResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *config.Storage) map[string]any {
-	volumeIDs := make([]string, 0, len(o.Volumes))
-	for _, volume := range o.Volumes {
-		volumeIDs = append(volumeIDs, volume.DeviceIdentifier)
+func statusResult(o model.Observation, growth model.Growth, storage *config.Storage) map[string]any {
+	deviceIDs := make([]string, 0, len(o.Devices))
+	for _, device := range o.Devices {
+		deviceIDs = append(deviceIDs, device.DeviceIdentifier)
 	}
-	sort.Strings(volumeIDs)
+	sort.Strings(deviceIDs)
 	headroom := map[string]any{"warn_free_bytes": nil, "critical_free_bytes": nil, "protected_reserve_bytes": nil, "growth_warn_bytes_per_hour": nil}
 	if storage != nil {
 		headroom["warn_free_bytes"] = gibBytes(storage.Headroom.WarnFreeGiB)
@@ -249,9 +250,9 @@ func statusResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *c
 		headroom["growth_warn_bytes_per_hour"] = float64(1<<30) * storage.Headroom.GrowthWarnGiBHour
 	}
 	return map[string]any{
-		"adapter":   map[string]any{"id": o.AdapterID, "version": o.AdapterVersion},
-		"container": map[string]any{"reference": o.ContainerReference, "uuid": o.ContainerUUID, "total_bytes": o.TotalBytes, "free_bytes": o.FreeBytes, "used_bytes": o.UsedBytes, "allocation_unit_bytes": o.AllocationUnit, "volume_membership": volumeIDs, "evidence": o.Evidence},
-		"headroom":  headroom, "growth": growth,
+		"adapter":  map[string]any{"id": o.AdapterID, "version": o.AdapterVersion},
+		"capacity": map[string]any{"kind": o.CapacityKind, "reference": o.CapacityReference, "uuid": o.CapacityUUID, "total_bytes": o.TotalBytes, "free_bytes": o.FreeBytes, "used_bytes": o.UsedBytes, "allocation_unit_bytes": o.AllocationUnit, "device_membership": deviceIDs, "backing_pool": o.BackingPool, "evidence": o.Evidence},
+		"headroom": headroom, "growth": growth,
 	}
 }
 
@@ -262,16 +263,16 @@ type finding struct {
 	Evidence map[string]any `json:"evidence"`
 }
 
-func doctorResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *config.Storage, classes map[string]storageeval.Report) (map[string]any, bool) {
+func doctorResult(o model.Observation, growth model.Growth, storage *config.Storage, classes map[string]storageeval.Report) (map[string]any, bool) {
 	findings := []finding{}
 	healthy := true
 	critical := gibBytes(storage.Headroom.CriticalFreeGiB)
 	warn := gibBytes(storage.Headroom.WarnFreeGiB)
 	if o.FreeBytes <= critical {
-		findings = append(findings, finding{"storage_critical_free_space", "critical", "APFS container free space is at or below the critical threshold", map[string]any{"free_bytes": o.FreeBytes, "threshold_bytes": critical}})
+		findings = append(findings, finding{"storage_critical_free_space", "critical", "measured capacity free space is at or below the critical threshold", map[string]any{"free_bytes": o.FreeBytes, "threshold_bytes": critical, "capacity_kind": o.CapacityKind}})
 		healthy = false
 	} else if o.FreeBytes <= warn {
-		findings = append(findings, finding{"storage_warn_free_space", "warning", "APFS container free space is at or below the warning threshold", map[string]any{"free_bytes": o.FreeBytes, "threshold_bytes": warn}})
+		findings = append(findings, finding{"storage_warn_free_space", "warning", "measured capacity free space is at or below the warning threshold", map[string]any{"free_bytes": o.FreeBytes, "threshold_bytes": warn, "capacity_kind": o.CapacityKind}})
 		healthy = false
 	}
 	growthWarn := float64(1<<30) * storage.Headroom.GrowthWarnGiBHour

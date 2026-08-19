@@ -1,1 +1,49 @@
-{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"hostctl/storage-inventory-result/1.0","type":"object","additionalProperties":false,"required":["adapter","observed_at","container","volumes"],"properties":{"adapter":{"type":"object","additionalProperties":false,"required":["id","version"],"properties":{"id":{"const":"storage/darwin-apfs"},"version":{"type":"string"}}},"observed_at":{"type":"string","format":"date-time"},"container":{"type":"object","additionalProperties":false,"required":["reference","uuid","total_bytes","free_bytes","used_bytes","allocation_unit_bytes","evidence"],"properties":{"reference":{"type":"string"},"uuid":{"type":["string","null"]},"total_bytes":{"type":"integer","minimum":0},"free_bytes":{"type":"integer","minimum":0},"used_bytes":{"type":"integer","minimum":0},"allocation_unit_bytes":{"type":"integer","minimum":1},"evidence":{"type":"array","minItems":1,"items":{"type":"string"}}}},"volumes":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,"required":["device_identifier","uuid","name","mount_point","used_bytes"],"properties":{"device_identifier":{"type":"string","minLength":1},"uuid":{"type":["string","null"]},"name":{"type":"string"},"mount_point":{"type":["string","null"]},"used_bytes":{"type":["integer","null"],"minimum":0}}}}}}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-inventory-result/1.0",
+  "type": "object", "additionalProperties": false,
+  "required": ["adapter", "observed_at", "capacity", "devices"],
+  "properties": {
+    "adapter": {
+      "type": "object", "additionalProperties": false, "required": ["id", "version"],
+      "properties": {"id": {"enum": ["storage/darwin-apfs", "storage/linux-fs"]}, "version": {"type": "string"}}
+    },
+    "observed_at": {"type": "string", "format": "date-time"},
+    "capacity": {"$ref": "#/$defs/capacity"},
+    "devices": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["device_identifier", "uuid", "name", "mount_point", "filesystem_type", "used_bytes"],
+        "properties": {
+          "device_identifier": {"type": "string", "minLength": 1}, "uuid": {"type": ["string", "null"]},
+          "name": {"type": "string"}, "mount_point": {"type": ["string", "null"]},
+          "filesystem_type": {"type": ["string", "null"]}, "used_bytes": {"type": ["integer", "null"], "minimum": 0}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "pool": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "reference", "uuid", "total_bytes", "free_bytes", "members", "evidence"],
+      "properties": {
+        "kind": {"enum": ["apfs_container", "lvm_volume_group", "lvm_thin_pool", "zfs_pool", "btrfs_filesystem"]},
+        "reference": {"type": "string"}, "uuid": {"type": ["string", "null"]},
+        "total_bytes": {"type": ["integer", "null"], "minimum": 0}, "free_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "members": {"type": "array", "items": {"type": "string"}}, "evidence": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "capacity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "reference", "uuid", "total_bytes", "free_bytes", "used_bytes", "allocation_unit_bytes", "backing_pool", "evidence"],
+      "properties": {
+        "kind": {"enum": ["filesystem", "apfs_container"]}, "reference": {"type": "string"}, "uuid": {"type": ["string", "null"]},
+        "total_bytes": {"type": "integer", "minimum": 0}, "free_bytes": {"type": "integer", "minimum": 0},
+        "used_bytes": {"type": "integer", "minimum": 0}, "allocation_unit_bytes": {"type": "integer", "minimum": 1},
+        "backing_pool": {"oneOf": [{"$ref": "#/$defs/pool"}, {"type": "null"}]},
+        "evidence": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+      }
+    }
+  }
+}

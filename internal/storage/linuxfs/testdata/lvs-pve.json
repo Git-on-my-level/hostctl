@@ -1,0 +1,1 @@
+{"report":[{"lv":[{"lv_name":"root","lv_path":"/dev/pve/root","lv_dm_path":"/dev/mapper/pve-root","vg_name":"pve","lv_uuid":"LV-ROOT","lv_size":"100931731456","pool_lv":"","lv_layout":"linear"},{"lv_name":"swap","lv_path":"/dev/pve/swap","lv_dm_path":"/dev/mapper/pve-swap","vg_name":"pve","lv_uuid":"LV-SWAP","lv_size":"8589934592","pool_lv":"","lv_layout":"linear"}]}]}

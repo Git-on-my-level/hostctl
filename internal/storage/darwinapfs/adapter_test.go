@@ -39,14 +39,14 @@ func TestObserveAPFSContainerFactsAndAssurance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.ContainerReference != "disk3" || o.FreeBytes != 250000 || o.UsedBytes != 750000 || len(o.Volumes) != 7 {
+	if o.CapacityReference != "disk3" || o.CapacityKind != "apfs_container" || o.FreeBytes != 250000 || o.UsedBytes != 750000 || len(o.Devices) != 7 {
 		t.Fatalf("unexpected observation: %+v", o)
 	}
 	wantDevices := []string{"disk3s1", "disk3s2", "disk3s3", "disk3s4", "disk3s5", "disk3s6", "disk3s7"}
-	if got := volumeIdentifiers(o.Volumes); !reflect.DeepEqual(got, wantDevices) {
+	if got := deviceIdentifiers(o.Devices); !reflect.DeepEqual(got, wantDevices) {
 		t.Fatalf("volume identifiers = %v, want %v", got, wantDevices)
 	}
-	for _, volume := range o.Volumes {
+	for _, volume := range o.Devices {
 		if volume.MountPoint != nil {
 			t.Fatalf("volume %s unexpectedly has mount point %q", volume.DeviceIdentifier, *volume.MountPoint)
 		}
@@ -60,7 +60,7 @@ func TestObserveAPFSContainerFactsAndAssurance(t *testing.T) {
 		t.Fatalf("shared_free_pool = %+v", shared)
 	}
 	clone := set["clone_backed_copy"].Constraints
-	if clone["same_device_required"].Value != true || clone["same_device_required"].Basis != "implementation" {
+	if clone["same_filesystem_required"].Value != true || clone["same_filesystem_required"].Basis != "implementation" {
 		t.Fatalf("clone constraints = %+v", clone)
 	}
 }
@@ -78,13 +78,13 @@ func TestSnapshotDeviceDoesNotRequireMatchingVolumeIdentifier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, volume := range o.Volumes {
+	for _, volume := range o.Devices {
 		if volume.DeviceIdentifier == "disk3s1s1" {
 			t.Fatal("fixture unexpectedly contains the full snapshot device")
 		}
 	}
-	if o.ContainerReference != "disk3" {
-		t.Fatalf("container reference = %q, want disk3", o.ContainerReference)
+	if o.CapacityReference != "disk3" {
+		t.Fatalf("capacity reference = %q, want disk3", o.CapacityReference)
 	}
 }
 
@@ -121,8 +121,8 @@ func TestProbeTimeoutCannotProduceSupportedCapability(t *testing.T) {
 
 func TestGrowthLabelsShortWindow(t *testing.T) {
 	a := New()
-	start := Observation{ContainerReference: "disk3", FreeBytes: 1000, ObservedAt: "2026-08-18T12:00:00Z"}
-	end := Observation{ContainerReference: "disk3", FreeBytes: 900, ObservedAt: "2026-08-18T12:00:01Z"}
+	start := Observation{CapacityKind: "apfs_container", CapacityReference: "disk3", FreeBytes: 1000, ObservedAt: "2026-08-18T12:00:00Z"}
+	end := Observation{CapacityKind: "apfs_container", CapacityReference: "disk3", FreeBytes: 900, ObservedAt: "2026-08-18T12:00:01Z"}
 	growth, err := a.Growth(start, end)
 	if err != nil {
 		t.Fatal(err)

@@ -1,0 +1,1 @@
+{"blockdevices":[{"name":"nvme0n1","path":"/dev/nvme0n1","type":"disk","fstype":null,"uuid":null,"maj:min":"259:0","children":[{"name":"nvme0n1p3","path":"/dev/nvme0n1p3","type":"part","fstype":"ext4","uuid":"PLAIN-FS-UUID","maj:min":"259:3"}]}]}

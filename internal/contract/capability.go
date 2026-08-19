@@ -45,7 +45,7 @@ var StorageBaselines = map[string][]string{
 	"class_plan":        {"target_identity", "filesystem_boundary", "open_handle_probe", "tracked_content_probe", "ignored_content_probe", "reclaim_recoverability", "lock_coverage"},
 	"class_apply":       {"target_identity", "filesystem_boundary", "open_handle_probe", "tracked_content_probe", "ignored_content_probe", "reclaim_recoverability", "lock_coverage"},
 	"worktree_reclaim":  {"registered_worktree_probe", "tracked_content_probe", "ignored_content_probe", "open_handle_probe", "lock_coverage"},
-	"clone_backed_copy": {"clonefile", "same_device_required", "device_identity", "lock_coverage"},
+	"clone_backed_copy": {"mechanism", "copy_on_write", "same_filesystem_required", "device_identity", "lock_coverage"},
 }
 
 func ValidateCapabilities(set CapabilitySet, baselines map[string][]string, now time.Time) error {

@@ -1,0 +1,4 @@
+meta-data=/dev/sda1 isize=512 agcount=4, agsize=65536 blks
+data     = bsize=4096 blocks=262144, imaxpct=25
+naming   =version 2 bsize=4096 ascii-ci=0, ftype=1
+reflink=1 bigtime=1 inobtcount=1 nrext64=0

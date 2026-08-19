@@ -1,0 +1,1 @@
+24 1 259:3 / / rw,relatime - ext4 /dev/nvme0n1p3 rw,errors=remount-ro

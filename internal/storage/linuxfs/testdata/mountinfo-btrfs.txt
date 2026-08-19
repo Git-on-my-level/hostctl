@@ -1,0 +1,1 @@
+24 1 259:2 /@root / rw,relatime - btrfs /dev/nvme0n1p2 rw,ssd,subvolid=256,subvol=/@root
