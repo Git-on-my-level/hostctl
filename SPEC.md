@@ -163,14 +163,22 @@ A plan MUST be:
   at apply time,
 - **addressable** — identified by a digest over its own content,
 - **perishable** — invalid after `plans.max_age_minutes` (default 30),
-- **bounded** — subject to `automatic.max_items` and
-  `automatic.max_bytes_gib`, and any truncation MUST be stated in the output.
+- **bounded** — subject to per-class `automatic.max_items` and
+  `automatic.max_bytes_gib`. Those ceilings apply independently to each storage
+  policy class in the plan. A plan covering N classes MAY contain up to
+  N times `max_items` actions. Truncation is attributed to the class that hit
+  the budget and MUST NOT skip later classes. `storage plan --class NAME` and
+  `storage doctor --class NAME` restrict evaluation to one policy class; the
+  plan artifact's `class` remains `storage`, and `storage_classes` lists the
+  included policy classes. Any truncation MUST be stated in the output.
 
 The plan artifact contains `schema_version`, `host_id`, class and adapter id and
 version, hostctl major version, `created_at`, `expires_at`, prescription source
-identity and content digest, the capability projection digest, ordered actions,
+identity and content digest, the capability projection digest, `storage_classes`,
+ordered actions,
 per-class `matched_candidates`, `eligible_candidates`, `planned_candidates`,
-and `planned_actions` counts, limits and truncation state, and its digest. Each
+`planned_actions`, `vanished_candidates`, and truncation counts, limits and
+truncation state, and its digest. Each
 action contains the literal
 path, operation, expected filesystem/device identity, and target identity and
 metadata observed by `lstat`; it contains no glob or selector. The digest is
@@ -178,6 +186,18 @@ metadata observed by `lstat`; it contains no glob or selector. The digest is
 the `digest` member omitted. The plan schema requires UTC RFC 3339 timestamps,
 sets `expires_at` from the configured TTL, and permits at most 300 seconds of
 future clock skew. These rules are not adapter choices.
+
+`capability_digest` binds stable assurance: capability status, executability,
+and constraint values/bases/evidence. It MUST NOT include `probed_at` or
+`valid_until`. Probe freshness and plan perishability are different clocks.
+Adapters today set `valid_until` to now+30s because free-space and similar
+probes go stale that fast. `plans.max_age_minutes` defaults to 30. Stretching
+probe TTL to the plan TTL would claim those facts remain true for half an hour;
+comparing a later probe's digest while timestamps are inside it would make every
+human-approved plan stale within 30 seconds, and even within one second.
+Apply MUST re-probe and require (1) the stable digest still matches, (2) live
+probes are unexpired at apply time, (3) status remains satisfactory. Apply is
+not implemented in this milestone; this is the contract it will have to keep.
 
 A recursive reclaim is expanded at plan time into literal leaf and directory
 actions in safe post-order. Every filesystem entry that a destructive syscall
@@ -262,7 +282,7 @@ never intermediate paths traversed to find them. `matched_candidates` means
 entries selected by names/markers before age, size, pressure eligibility, and
 destructive gates. `eligible_candidates` counts candidates that pass those
 gates. `planned_candidates` counts eligible candidate roots that contribute at
-least one action after applying the single global plan budget, while
+least one action after applying that class's plan budget, while
 `planned_actions` counts the literal filesystem actions contributed by the
 class. Doctor also reports `vanished_candidates`, roots, selector digest,
 assertions, and an evidence sample.
@@ -270,17 +290,28 @@ assertions, and an evidence sample.
 Both `doctor` and `plan` report `planned_candidates` and `planned_actions`. A
 recursive eligible directory can therefore make `planned_actions` greater than
 `planned_candidates`. The plan artifact's per-class `planned_actions` counts
-sum exactly to `limits.planned_action_items`; doctor reports those same
+sum exactly to `limits.planned_action_items`; `limits.max_action_items` and
+`limits.max_action_bytes` are the per-class ceilings. Doctor reports those same
 per-class counts and the same limit/truncation projection. Candidate counts in
 both outputs come from the same class evaluation used to build that projection.
 
+A name listed in `artifact_names` that has no corresponding rule in a required
+`parent_has_file` sentinel is a prescription bug: config validation MUST reject
+it. The same basename, if it still reaches evaluation, is `unselectable`: it is
+visible in evidence and MUST NOT count toward `matched_candidates`. Matches that
+can never pass a required sentinel must not satisfy a coverage floor.
+
 An expired exception, a missing root, discovery below its floor, or a selector
 that cannot be evaluated is direction-2 drift. Matches below their floor are
-drift; zero eligible candidates or planned actions can still be healthy. A probe error or
-insufficient permission is `indeterminate`, not healthy, and makes doctor fail
-closed. This makes the motivating 2-of-76 layout change expressible and testable
-as, for example, `min_discovered_items: 60` and `min_matched_items: 60`; merely
-checking that one root exists would not catch it.
+drift. Zero eligible candidates or planned actions can still be healthy: age,
+retention, and protect gates are expected to admit nothing. A class MAY set
+`min_eligible_items` (>= 1) when empty admission is itself a failure; omitting
+it preserves the zero-eligible-healthy default. There is no `allow_no_eligible`
+exception — that would force expiry paperwork onto every age-gated class. A
+probe error or insufficient permission is `indeterminate`, not healthy, and
+makes doctor fail closed. This makes the motivating 2-of-76 layout change
+expressible and testable as, for example, `min_discovered_items: 60` and
+`min_matched_items: 60`; merely checking that one root exists would not catch it.
 
 An apply that reclaims nothing while headroom is below the prescribed reserve,
 or whose measured reclaimed bytes materially disagree with successful action
@@ -414,7 +445,8 @@ typed algorithms an adapter executes:
                                       "below_floor_min_age_hours": 1440},
                         "exact_pins": [],
                         "coverage": {"min_discovered_items": 1,
-                                     "min_matched_items": 1},
+                                     "min_matched_items": 1,
+                                     "min_eligible_items": 1},
                         "description": "..."}}}
 ```
 
@@ -423,7 +455,11 @@ Named sentinels are composed as a fail-closed conjunction by
 basename and carry `all_of` and `any_of` file sets. Exact pins are equality-only
 identifiers. Retention ranks by the configured age source. Staged worktree
 walking and retained-item sub-actions remain typed handler parameters because
-they define algorithms rather than deletion safety.
+they define algorithms rather than deletion safety. `eligibility` is `auto` or
+`review`. A `review` class is evaluated for coverage and appears in doctor and
+plan counts, but it is never auto-eligible: candidates that pass every other
+gate are retained with reason `eligibility_review`, and the class contributes
+no plan actions.
 
 Capabilities: `free_space`, `growth_rate`, `class_plan`, `class_apply`,
 `worktree_reclaim`, `clone_backed_copy`.

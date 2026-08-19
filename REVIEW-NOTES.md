@@ -1,6 +1,102 @@
 # Review notes
 
+## 2026-08-19 adversarial review (validated, then fixed)
+
+Independent confirmation of six findings. None were refuted. Fix directions
+that were wrong are noted under the finding.
+
+### F1 — coverage blind spot (confirmed)
+
+`matched_candidates` was counted from discovery before sentinels. A required
+`parent_has_file` sentinel returns `false, "candidate has no parent-file rule"`
+for any basename absent from `parent_files_by_candidate`. Live m4
+`worktree-artifacts` listed `build`, `DerivedData`, and `Pods` in
+`artifact_names` with no such rule. They matched, always failed the gate,
+counted toward `min_matched_items`, and could never be eligible. A floor of 1
+could be satisfied entirely by structurally undeletable directories.
+
+**Fix:** config validation rejects an `artifact_names` entry with no rule in a
+required `parent_has_file` sentinel (`config_artifact_sentinel_unmapped`).
+Eval treats the same basename as `unselectable`: visible in evidence, not
+counted as matched. That second path exists because bounded-tree globs cannot
+be enumerated at config time.
+
+**Disagreement:** did not add `allow_no_eligible`. SPEC's "zero eligible can be
+healthy" is the age/retention case, not the unmapped-name case. A required
+eligible floor plus an expiring exception would force rubber-stamped 2027
+expiry onto every age-gated class. `min_eligible_items` is optional and
+asserted only when prescribed (>= 1). Unmapped names are a prescription bug,
+not a floor problem.
+
+### F2 — decorative floors (confirmed)
+
+Live m4 floors were `min_discovered_items: 1, min_matched_items: 1`. A floor of
+1 detects only zero. The incident was two. Floors belong in the scratch
+prescriptions after measurement, not in this repo.
+
+Could not run `hostctl storage doctor` in this session (shell invocations were
+rejected), so measured floors were not written. Scratch `m4cfg` was edited to
+drop `build`, `DerivedData`, and `Pods` from `artifact_names` — they had no
+parent-file rule, so F1 validation would reject the prescription, and a
+directory listing of `/Volumes/scratch/worktrees/omi` found none of those
+three names. `reviewed_at` was updated. Floors left at 1/1 until a real
+eval. `scratch-tmp` listing timed out (thousands of entries). Dev-bundles
+showed 23 `com.omi.*` identities in a file listing, which is not an eval.
+
+### F3 — plan expand was not race-tolerant (confirmed)
+
+`eval` classifies ENOENT as `vanished`. `plan.expand` returned the walk error
+and failed the whole plan (exit 5). `retainedSubActions` already ignored
+ENOENT. Expand now drops the vanished candidate, records it on
+`class_counts.vanished_candidates`, and the plan envelope warns
+`storage_plan_vanished_candidates`. Permission and identity probe failures
+still fail closed.
+
+### F4 — global order-dependent truncation (confirmed)
+
+Classes are sorted, and the class loop broke on truncation. `dev-bundles`
+could consume the 500-action budget before `scratch-tmp` was reached. The
+three-class projection test encoded a later class receiving zero actions as
+success.
+
+**Fix:** `automatic.max_items` / `max_bytes_gib` are per-class ceilings.
+Truncation is recorded on that class (`class_counts.truncated`,
+`truncation_reasons`) and never skips a later class. `--class` restricts
+`storage plan` and `storage doctor` to one policy class.
+
+**Schema:** `class` stays `{"const": "storage"}`. That is the hostctl class.
+`--class` does not promote a policy class to that field. Added
+`storage_classes` (sorted included policy class names). Schema version remains
+2.0; it is not frozen.
+
+### F5 — capability TTL vs plan TTL (confirmed; documented, not applied)
+
+Both adapters set capability `ValidUntil` to now+30s. Plans live 30 minutes.
+The bound `capability_digest` hashes the whole capability set, including
+`probed_at`/`valid_until`, so a later probe would disagree even one second
+later. Stretching `ValidUntil` to 30 minutes would overclaim free-space
+freshness. The contract: digest stable assurance only; probe freshness stays
+short; apply re-probes. Apply is not implemented, so the digest function is
+unchanged. SPEC §6 records the rule.
+
+### F6 — `eligibility` was dead (confirmed)
+
+Parsed and schema-validated; never read by eval or plan. Implemented: `review`
+matches for coverage, never auto-admits (`eligibility_review`), contributes
+no plan actions including retained sub-actions. Not removed: m5 `xcode-derived`
+and pve1 `var-tmp-aged` already express the intent.
+
+### Also found
+
+- `retainedSubActions` treated ENOENT as silent success without recording
+  vanished; folded into F3.
+- Capability digest timestamps are a stronger apply-staleness bug than the
+  30s/30min ratio. F5.
+- The doctor/plan projection regression treated starving `gamma` as the
+  correct global-budget behavior. That test was the bug's unit test.
+
 ## Live dogfood fixes
+
 
 - Corrected staged-worktree `discovered` accounting to count only artifact
   directories yielded by configured artifact-name discovery, not worktree and

@@ -170,31 +170,38 @@ Accepted when:
 
 m5 does not gain `apply` in this milestone. Its incumbent remains authoritative.
 
-### M2 decisions (David, 2026-08-19)
+### M2 decisions (David, 2026-08-19) — frozen as written; superseded below
 
-**Scope: one class handover.** The first mutating step disables exactly one
-incumbent reaper LaunchAgent on m4-air — `com.user.scratch-tmp-reaper`, the
-tier-3 `/Volumes/scratch/tmp` TTL — and hostctl owns that class alone. The other
-four reapers keep running untouched. This satisfies the single-owner rule
-without a whole-host handover: the incumbent is removed in the same change that
-gives hostctl the class, and rollback is re-enabling one plist.
+The original M2 block chose `scratch-tmp` as the first mutating class and
+graduation-on-N-consecutive-matches as the unattended gate. That block is
+kept for history. It is not the current plan.
 
-`scratch-tmp` is the right first class because it is the largest measured pool
-(21.1 GiB reclaimed on 2026-08-19), its policy is a plain age TTL rather than a
-Git-sentinel argument, and its incumbent is one we wrote and can compare against
-directly. It is also this host's `TMPDIR`, so it exercises the vanished-candidate
-race path under real churn.
+### M2 decisions (revised 2026-08-19)
 
-**Gate: approved once, then unattended.** The first applies require David to
-approve a specific frozen plan digest before it runs. After N consecutive applies
-match their approved plan exactly — N to be fixed before the first run, and the
-match recorded, not asserted — the class graduates to unattended scheduling like
-the other reapers. The graduation criterion is itself the evidence that plan and
-apply agree in production, which is the property the frozen-plan contract claims
-and has never been tested under mutation.
+M2 as written is frozen. Do not execute it.
 
-Neither decision changes the rule that hostctl never takes over a class while its
-incumbent still runs.
+`scratch-tmp` is the wrong first class. It is this host's `TMPDIR`, measured in
+thousands of candidates, hot, and the class most likely to vanish mid-walk or
+to consume (or, before per-class budgets, starve) the action budget. First
+mutating dogfood should be a colder class with a closed selector — likely
+`worktree-artifacts` after its sentinel mapping is complete — not the tmp
+directory of a machine that is currently building software.
+
+Graduation-on-N-consecutive-matches is dropped. A frozen plan whose actions are
+all `already_absent`, vanished, or `skipped_gate` satisfies "no unplanned
+target was acted on" while deleting nothing. That is the original 2-of-76
+incident wearing better JSON. The match predicate needs an effectiveness
+clause: a graduating run MUST reclaim at least one planned target that was
+present at apply time, or it is `ineffective_reclaim`, not evidence that plan
+and apply agree.
+
+The single-owner rule stands. Hostctl still does not take over a class while
+its incumbent runs. The first mutating step still disables exactly one
+incumbent, but that incumbent is not `com.user.scratch-tmp-reaper` until the
+class is the right first class.
+
+Neither decision changes the rule that apply is out of scope until a recorded
+comparison on a real host shows the candidate set is honest.
 
 ## M2L — bounded headless Linux mutation
 
