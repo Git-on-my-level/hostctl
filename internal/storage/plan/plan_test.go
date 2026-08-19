@@ -9,16 +9,28 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/canonical"
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/eval"
 )
 
-func TestCanonicalJSONUsesUTF16PropertyOrder(t *testing.T) {
+// TestPlanCanonicalizationIsTheSharedRule proves this package's digest is the
+// shared internal/canonical rule and not a second implementation that could
+// drift from the one apply re-derives with. The RFC 8785 unit tests themselves
+// live in internal/canonical; this pins only the wiring.
+func TestPlanCanonicalizationIsTheSharedRule(t *testing.T) {
 	var out bytes.Buffer
 	value := map[string]any{"\ue000": json.Number("1"), "😀": json.Number("2")}
 	if err := writeCanonical(&out, value); err != nil {
 		t.Fatal(err)
+	}
+	shared, err := canonical.Bytes(map[string]any{"\ue000": 1, "😀": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), string(shared); got != want {
+		t.Fatalf("plan canonicalization diverged from internal/canonical: %q vs %q", got, want)
 	}
 	if got, want := out.String(), `{"😀":2,"":1}`; got != want {
 		t.Fatalf("canonical JSON=%q want=%q", got, want)

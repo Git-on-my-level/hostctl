@@ -2,12 +2,13 @@
 set -eu
 
 usage() {
-  echo "usage: install.sh --binary PATH [--prefix DIR] [--plan]" >&2
+  echo "usage: install.sh --binary PATH [--prefix DIR] [--runtime-dir DIR] [--plan]" >&2
   exit 1
 }
 
 binary=
 prefix=
+runtime_dir=
 plan=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -19,6 +20,11 @@ while [ "$#" -gt 0 ]; do
     --prefix)
       [ "$#" -ge 2 ] || usage
       prefix=$2
+      shift 2
+      ;;
+    --runtime-dir)
+      [ "$#" -ge 2 ] || usage
+      runtime_dir=$2
       shift 2
       ;;
     --plan)
@@ -43,6 +49,40 @@ case "$prefix" in
   /*) ;;
   *) echo "install: --prefix must be absolute" >&2; exit 2 ;;
 esac
+
+# The runtime directory holds hostctl's pre-provisioned inodes -- today, the
+# per-class advisory lock files. It is NOT under --prefix: the prefix holds
+# immutable installed artifacts that an upgrade replaces, while a lock inode must
+# keep its identity across upgrades or two hostctl builds would lock different
+# files and both believe they hold the class exclusively.
+#
+# The scheme must stay identical to internal/lock.RuntimeDir, which resolves the
+# same path at run time and which `context` reports:
+#   darwin: ~/Library/Application Support/hostctl/runtime
+#   linux:  ${XDG_STATE_HOME:-~/.local/state}/hostctl/runtime
+if [ -z "$runtime_dir" ]; then
+  [ -n "${HOME:-}" ] || { echo "install: HOME is required to resolve the runtime directory" >&2; exit 2; }
+  case "$(uname -s)" in
+    Darwin) runtime_dir="$HOME/Library/Application Support/hostctl/runtime" ;;
+    Linux)
+      if [ -n "${XDG_STATE_HOME:-}" ]; then
+        case "$XDG_STATE_HOME" in
+          /*) runtime_dir="$XDG_STATE_HOME/hostctl/runtime" ;;
+          *) echo "install: XDG_STATE_HOME must be absolute" >&2; exit 2 ;;
+        esac
+      else
+        runtime_dir="$HOME/.local/state/hostctl/runtime"
+      fi
+      ;;
+    *) echo "install: no hostctl runtime directory scheme for $(uname -s)" >&2; exit 2 ;;
+  esac
+fi
+case "$runtime_dir" in
+  /*) ;;
+  *) echo "install: --runtime-dir must be absolute" >&2; exit 2 ;;
+esac
+lockdir=$runtime_dir/locks
+storage_lock=$lockdir/storage.lock
 
 version_json=$("$binary" version) || { echo "install: binary did not run on this host" >&2; exit 2; }
 version=$(printf '%s\n' "$version_json" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
@@ -76,14 +116,34 @@ if [ -f "$sentinel" ] && [ "$(sed -n '1p' "$sentinel")" != "schema_version=1" ];
   exit 2
 fi
 
-if [ -f "$sentinel" ] && [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ] && [ -f "$target" ]; then
-  echo "install: already installed $version at $target"
-  exit 0
-fi
-
 if [ ! -f "$sentinel" ] && [ -d "$store" ] && [ -n "$(find "$store" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
   echo "install: $store exists without the hostctl sentinel and is not empty; refusing to adopt it" >&2
   exit 2
+fi
+
+# provision_runtime creates the pre-provisioned runtime inodes. hostctl itself
+# never creates them: a read-only command must create nothing, and a mutator that
+# created its own lock inode could not tell a broken installation from a healthy
+# one -- it would make a fresh inode, lock that, and mutate the host while another
+# process held the real lock. Provisioning is idempotent and never truncates an
+# existing lock inode, because truncating it would not release anyone's flock but
+# would change the file another process is holding.
+provision_runtime() {
+  mkdir -p "$lockdir"
+  chmod 0700 "$lockdir"
+  if [ ! -e "$storage_lock" ]; then
+    : > "$storage_lock"
+  fi
+  chmod 0600 "$storage_lock"
+}
+
+if [ "$plan" = false ]; then
+  provision_runtime
+fi
+
+if [ -f "$sentinel" ] && [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ] && [ -f "$target" ]; then
+  echo "install: already installed $version at $target"
+  exit 0
 fi
 
 if [ "$plan" = true ]; then
@@ -98,6 +158,8 @@ if [ "$plan" = true ]; then
   fi
   echo "  atomically replace $link with a symlink to $target"
   echo "  write sentinel $sentinel"
+  echo "  create owner-only runtime lock directory $lockdir (mode 0700)"
+  echo "  provision storage class lock inode $storage_lock (mode 0600)"
   exit 0
 fi
 

@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M0",
+  "host_id": "darwin:00000000-0000-4000-8000-000000000001",
+  "interval": {
+    "started_at": "2026-08-19T12:00:00Z",
+    "ended_at": "2026-08-19T12:04:30Z"
+  },
+  "hostctl": {
+    "version": "0.2.0-m0",
+    "binary_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "2.1.0"
+  },
+  "config": {
+    "path": "/Users/operator/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/storage/ephemeral.yaml",
+    "commit": "9f2c0b1d4e5a6b7c8d9e0f1a2b3c4d5e6f708192",
+    "content_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": ["hostctl", "storage", "status", "--json"],
+      "exit_code": 0,
+      "stdout_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-19T12:00:05Z",
+        "ended_at": "2026-08-19T12:00:06Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": ["macctl", "cleanup", "status", "--json"],
+      "exit_code": 0,
+      "stdout_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-19T12:00:07Z",
+        "ended_at": "2026-08-19T12:00:09Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "container.identity",
+      "finding": "equal",
+      "hostctl_value": "disk3s1s1",
+      "incumbent_value": "disk3s1s1",
+      "evidence": "both read the container identity from the same APFS container"
+    },
+    {
+      "field": "free_bytes",
+      "finding": "within_tolerance",
+      "hostctl_value": 214748364800,
+      "incumbent_value": 214748360704,
+      "tolerance": {
+        "value": 4096,
+        "basis": "one filesystem allocation unit plus the measured intervening allocation delta of 0 bytes",
+        "fixed_before_run": true
+      },
+      "evidence": "statfs(2) readings 2 seconds apart in a verified quiescent window"
+    },
+    {
+      "field": "growth_rate.window",
+      "finding": "unavailable_incumbent",
+      "hostctl_value": "PT24H",
+      "incumbent_value": null,
+      "evidence": "macctl cleanup status does not report a growth-rate window; omission recorded rather than treated as agreement"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "config repo, configured storage roots, hostctl state and runtime paths",
+        "path": "/var/tmp/hostctl-comparison/before.snapshot",
+        "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "captured_at": "2026-08-19T12:00:00Z"
+      },
+      {
+        "kind": "launchd_domain",
+        "description": "gui/501 and system launchd domain listing",
+        "path": null,
+        "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+        "captured_at": "2026-08-19T12:00:01Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "config repo, configured storage roots, hostctl state and runtime paths",
+        "path": "/var/tmp/hostctl-comparison/after.snapshot",
+        "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "captured_at": "2026-08-19T12:04:30Z"
+      },
+      {
+        "kind": "launchd_domain",
+        "description": "gui/501 and system launchd domain listing",
+        "path": null,
+        "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+        "captured_at": "2026-08-19T12:04:29Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw output contains user home paths; only its digest is recorded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "The before and after filesystem snapshot digests are equal, which is the checked form of the no-mutation claim."
+  ]
+}

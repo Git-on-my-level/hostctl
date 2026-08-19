@@ -10,11 +10,21 @@
     "runtime_lock": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "path", "artifact_created"],
+      "required": ["mode", "path", "artifact_created", "exclusive"],
       "properties": {
         "mode": {"const": "shared_executable_inode"},
         "path": {"type": ["string", "null"]},
-        "artifact_created": {"const": false}
+        "artifact_created": {"const": false},
+        "exclusive": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["class", "path", "provisioned"],
+          "properties": {
+            "class": {"const": "storage"},
+            "path": {"type": ["string", "null"]},
+            "provisioned": {"type": "boolean"}
+          }
+        }
       }
     },
     "host_summary": {

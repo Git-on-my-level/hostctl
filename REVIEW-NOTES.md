@@ -411,3 +411,13 @@ it should be a separate decision.
 - The doctor/plan projection regression asserts equality for both planned-unit
   fields. The post-order fixture separately pins that one recursive directory
   candidate yields one `planned_candidates` count and two `planned_actions`.
+
+## F5 applied (2026-08-19, apply substrate)
+
+F5's fix direction is now applied, not merely documented: `storageplan.Build`
+binds `CapabilitySet.StableDigest()` — status, executability, and constraint
+values/bases/evidence only, never `probed_at`/`valid_until` — as SPEC §6
+requires. The old whole-set digest could never have matched a re-probe at
+apply time. No recorded plan artifact existed to invalidate; the plan-digest
+golden is unaffected because capability digests are an input binding, not part
+of the canonicalization rule.

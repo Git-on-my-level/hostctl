@@ -2,9 +2,6 @@ package plan
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,8 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf16"
 
+	"hostctl/internal/canonical"
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/eval"
@@ -105,7 +102,7 @@ func Build(input BuildInput) (Artifact, error) {
 		return Artifact{}, fmt.Errorf("plan binding is incomplete")
 	}
 	created := input.Now.UTC().Truncate(time.Second)
-	capabilityDigest, err := digest(input.Capabilities)
+	capabilityDigest, err := input.Capabilities.StableDigest()
 	if err != nil {
 		return Artifact{}, fmt.Errorf("canonicalize capabilities: %w", err)
 	}
@@ -296,122 +293,23 @@ func retainedSubActions(root string, subActions []config.SubAction, report *eval
 	return unique(paths), nil
 }
 
-func digest(value any) (string, error) {
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return "", err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(buffer.Bytes()))
-	decoder.UseNumber()
-	var decoded any
-	if err := decoder.Decode(&decoded); err != nil {
-		return "", err
-	}
-	buffer.Reset()
-	if err := writeCanonical(&buffer, decoded); err != nil {
-		return "", err
-	}
-	data := buffer.Bytes()
-	sum := sha256.Sum256(data)
-	return "sha256:" + hex.EncodeToString(sum[:]), nil
-}
+// digest and writeCanonical delegate to internal/canonical, which owns the RFC
+// 8785 rule for both sides of the plan/apply boundary. They stay here as named
+// package functions because the canonicalization contract is pinned from this
+// package's tests (golden_test.go).
+func digest(value any) (string, error) { return canonical.Digest(value) }
 
-// writeCanonical implements RFC 8785 object ordering and string serialization.
-// Plan and capability schemas use integral JSON numbers only, so their ECMAScript
-// and decimal encodings are identical; non-integral numbers fail closed.
-func writeCanonical(out *bytes.Buffer, value any) error {
-	switch v := value.(type) {
-	case nil:
-		out.WriteString("null")
-	case bool:
-		if v {
-			out.WriteString("true")
-		} else {
-			out.WriteString("false")
-		}
-	case string:
-		encoded, err := canonicalString(v)
-		if err != nil {
-			return err
-		}
-		out.Write(encoded)
-	case json.Number:
-		text := v.String()
-		if strings.ContainsAny(text, ".eE") {
-			return fmt.Errorf("non-integral number %q is outside the plan canonicalization domain", text)
-		}
-		if _, err := strconv.ParseInt(text, 10, 64); err != nil {
-			return fmt.Errorf("invalid integral number %q: %w", text, err)
-		}
-		out.WriteString(text)
-	case []any:
-		out.WriteByte('[')
-		for i, item := range v {
-			if i > 0 {
-				out.WriteByte(',')
-			}
-			if err := writeCanonical(out, item); err != nil {
-				return err
-			}
-		}
-		out.WriteByte(']')
-	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for key := range v {
-			keys = append(keys, key)
-		}
-		sort.Slice(keys, func(i, j int) bool { return utf16Less(keys[i], keys[j]) })
-		out.WriteByte('{')
-		for i, key := range keys {
-			if i > 0 {
-				out.WriteByte(',')
-			}
-			encoded, err := canonicalString(key)
-			if err != nil {
-				return err
-			}
-			out.Write(encoded)
-			out.WriteByte(':')
-			if err := writeCanonical(out, v[key]); err != nil {
-				return err
-			}
-		}
-		out.WriteByte('}')
-	default:
-		return fmt.Errorf("unsupported canonical JSON value %T", value)
-	}
-	return nil
-}
+func writeCanonical(out *bytes.Buffer, value any) error { return canonical.Write(out, value) }
 
-func canonicalString(value string) ([]byte, error) {
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, err
-	}
-	encoded := bytes.TrimSpace(out.Bytes())
-	encoded = bytes.ReplaceAll(encoded, []byte(`\u2028`), []byte("\u2028"))
-	encoded = bytes.ReplaceAll(encoded, []byte(`\u2029`), []byte("\u2029"))
-	return encoded, nil
-}
-
-func utf16Less(left, right string) bool {
-	a, b := utf16.Encode([]rune(left)), utf16.Encode([]rune(right))
-	for i := 0; i < len(a) && i < len(b); i++ {
-		if a[i] != b[i] {
-			return a[i] < b[i]
-		}
-	}
-	return len(a) < len(b)
-}
-
-func digestWithoutArtifactDigest(artifact Artifact) (string, error) {
+// Digest recomputes an artifact's digest over its own content with the digest
+// member omitted, which is exactly what apply must do to a plan it read off
+// disk. Exported so validation cannot reimplement it.
+func Digest(artifact Artifact) (string, error) {
 	artifact.Digest = ""
 	return digest(artifact)
 }
+
+func digestWithoutArtifactDigest(artifact Artifact) (string, error) { return Digest(artifact) }
 
 func limitClass(artifact *Artifact, className, reason string) {
 	limit(&artifact.Limits, reason)

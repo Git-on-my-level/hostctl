@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"hostctl/internal/storage/apply"
 )
 
 const (
@@ -31,6 +33,12 @@ const (
 	// next_action codes are envelope next_actions entries: a suggested command,
 	// carrying the argv to run, appended to Envelope.NextActions.
 	kindNextAction = "next_action"
+	// refusal codes are apply-substrate plan refusals. They are enumerated by
+	// internal/storage/apply.Codes() and checked against that enumerator in
+	// TestApplyRefusalCodesAreRegistered, not by the AST walker: the package
+	// emits them through named constants the walker's function-scoped
+	// identifier resolution cannot see.
+	kindRefusal = "refusal"
 )
 
 // registry mirrors internal/schema/json/codes.json.
@@ -444,7 +452,16 @@ func extract(t *testing.T, root string) *extractor {
 			if err != nil {
 				return err
 			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if d.IsDir() {
+				// internal/storage/apply emits refusal codes through its own
+				// exported enumerator, never through envelopes; it is checked by
+				// TestApplyRefusalCodesAreRegistered instead of this walk.
+				if filepath.Base(path) == "apply" && strings.Contains(path, filepath.Join("internal", "storage")) {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
 			rel, relErr := filepath.Rel(root, path)
@@ -514,7 +531,7 @@ func TestCodeRegistryIsExhaustive(t *testing.T) {
 		}
 		for _, kind := range kinds {
 			switch kind {
-			case kindError, kindWarning, kindFinding, kindConfigDiagnostic, kindNextAction:
+			case kindError, kindWarning, kindFinding, kindConfigDiagnostic, kindNextAction, kindRefusal:
 			default:
 				t.Errorf("codes.json: %s has unknown kind %q", code, kind)
 			}
@@ -588,6 +605,11 @@ func TestCodeRegistryIsExhaustive(t *testing.T) {
 			}
 		}
 		for _, kind := range kinds {
+			if kind == kindRefusal {
+				// Checked against apply.Codes() in
+				// TestApplyRefusalCodesAreRegistered.
+				continue
+			}
 			if _, ok := extracted[code][kind]; !ok && !isDynamicExpansion(reg, code) {
 				t.Errorf("codes.json registers %q with kind %q but no source site emits it with that kind", code, kind)
 			}
@@ -595,7 +617,8 @@ func TestCodeRegistryIsExhaustive(t *testing.T) {
 	}
 
 	// Direction 2: every registered code is either emitted or a documented
-	// dynamic expansion.
+	// dynamic expansion. Refusal-only codes are covered by their own enumerator
+	// test instead of the walker.
 	for _, code := range sortedKeys(reg.Codes) {
 		if _, ok := extracted[code]; ok {
 			continue
@@ -603,7 +626,45 @@ func TestCodeRegistryIsExhaustive(t *testing.T) {
 		if isDynamicExpansion(reg, code) {
 			continue
 		}
+		if kinds, err := reg.Codes[code].kinds(); err == nil && len(kinds) == 1 && kinds[0] == kindRefusal {
+			continue
+		}
 		t.Errorf("codes.json registers %q but no production source site emits it; remove it or point dynamic_codes at the site that constructs it", code)
+	}
+}
+
+// TestApplyRefusalCodesAreRegistered is the refusal-kind counterpart of the AST
+// walk: internal/storage/apply enumerates its own refusal codes, and the
+// registry must agree with that enumerator in both directions.
+func TestApplyRefusalCodesAreRegistered(t *testing.T) {
+	reg := loadRegistry(t, repoRoot(t))
+	emitted := map[string]bool{}
+	for _, code := range apply.Codes() {
+		emitted[code] = true
+		entry, ok := reg.Codes[code]
+		if !ok {
+			t.Errorf("apply.Codes() emits %q but codes.json does not register it", code)
+			continue
+		}
+		kinds, err := entry.kinds()
+		if err != nil {
+			t.Errorf("codes.json: %s: %v", code, err)
+			continue
+		}
+		if len(kinds) != 1 || kinds[0] != kindRefusal {
+			t.Errorf("codes.json registers %q with kinds %v, want exactly [%q]", code, kinds, kindRefusal)
+		}
+	}
+	for _, code := range sortedKeys(reg.Codes) {
+		kinds, err := reg.Codes[code].kinds()
+		if err != nil {
+			continue
+		}
+		for _, kind := range kinds {
+			if kind == kindRefusal && !emitted[code] {
+				t.Errorf("codes.json registers %q as a refusal but apply.Codes() does not enumerate it", code)
+			}
+		}
 	}
 }
 

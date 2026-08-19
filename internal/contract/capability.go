@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"hostctl/internal/canonical"
 )
 
 type Constraint struct {
@@ -38,6 +40,32 @@ type Capability struct {
 }
 
 type CapabilitySet map[string]Capability
+
+// stableCapability is the digest-bound projection of a capability: status,
+// executability, and constraint values/bases/evidence, and nothing else.
+type stableCapability struct {
+	Status      string                `json:"status"`
+	Executable  bool                  `json:"executable"`
+	Constraints map[string]Constraint `json:"constraints"`
+}
+
+// StableDigest returns the capability projection digest a plan binds and apply
+// re-derives. Per SPEC section 6 it MUST NOT cover probe_at, valid_until, or
+// probe_state: probe freshness and plan perishability are different clocks, and
+// binding a 30-second probe TTL into a 30-minute plan would make every
+// human-approved plan unverifiable within seconds of being written. Freshness is
+// checked separately, against the live probe, at apply time.
+func (set CapabilitySet) StableDigest() (string, error) {
+	stable := make(map[string]stableCapability, len(set))
+	for name, capability := range set {
+		constraints := capability.Constraints
+		if constraints == nil {
+			constraints = map[string]Constraint{}
+		}
+		stable[name] = stableCapability{Status: capability.Status, Executable: capability.Executable, Constraints: constraints}
+	}
+	return canonical.Digest(stable)
+}
 
 var StorageBaselines = map[string][]string{
 	"free_space":        {"measurement_scope", "shared_free_pool", "allocation_unit_bytes", "lock_coverage"},

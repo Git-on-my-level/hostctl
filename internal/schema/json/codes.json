@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics; 'next_action' appears in envelope next_actions, where each message's details.argv carries the exact argv the caller should run next. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
+  "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics; 'next_action' appears in envelope next_actions; 'refusal' codes are apply-substrate plan refusals (internal/storage/apply Codes()), checked against that enumerator rather than the AST walker, where each message's details.argv carries the exact argv the caller should run next. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
   "dynamic_codes": {
     "config_warning_state": {
       "site": "internal/contract/contract.go ConfigWarning",
@@ -478,6 +478,86 @@
       "kind": "next_action",
       "meaning": "Suggested next command: re-plan a single class, because the plan stopped early at that class's budget and its full action set was never projected. details.class names the truncated class.",
       "remediation": "Run the argv in details.argv: `hostctl storage plan --class <name>`, or raise that class's plan budget in the prescription."
+    },
+    "plan_action_count_mismatch": {
+      "kind": "refusal",
+      "meaning": "The plan's action count disagrees with limits.planned_action_items or exceeds its own declared ceiling.",
+      "remediation": "Regenerate the plan; the counts are digest-bound and cannot be reconciled by hand."
+    },
+    "plan_adapter_mismatch": {
+      "kind": "refusal",
+      "meaning": "The plan's adapter id or adapter major version is not the adapter that would execute it.",
+      "remediation": "Regenerate the plan with the current binary so plan and executor agree."
+    },
+    "plan_capability_mismatch": {
+      "kind": "refusal",
+      "meaning": "The stable capability projection digest at apply time differs from the one the plan bound.",
+      "remediation": "Re-run `hostctl capabilities storage` to see what changed, then regenerate the plan."
+    },
+    "plan_capability_unsatisfactory": {
+      "kind": "refusal",
+      "meaning": "A capability the plan depends on is absent, degraded, unavailable, not executable, incompletely probed, or its probe evidence has expired.",
+      "remediation": "Run `hostctl capabilities storage` for the live projection and evidence; re-plan when the capability is satisfactory again."
+    },
+    "plan_class_mismatch": {
+      "kind": "refusal",
+      "meaning": "The plan is for a different hostctl class.",
+      "remediation": "Pass a storage plan to storage apply; regenerate if the artifact was mislabelled."
+    },
+    "plan_config_changed": {
+      "kind": "refusal",
+      "meaning": "The prescription content digest changed after the plan was frozen.",
+      "remediation": "Re-run `hostctl storage plan` against the current prescription and review the new plan."
+    },
+    "plan_config_not_ready": {
+      "kind": "refusal",
+      "meaning": "The live config source is not ready, so no prescription can authorise mutation.",
+      "remediation": "Run `hostctl config source status` and repair the source, then re-plan."
+    },
+    "plan_digest_mismatch": {
+      "kind": "refusal",
+      "meaning": "The plan artifact does not hash to the digest it carries, so it was altered after it was frozen.",
+      "remediation": "Regenerate the plan with `hostctl storage plan`; never edit a plan artifact by hand."
+    },
+    "plan_expired": {
+      "kind": "refusal",
+      "meaning": "The plan is past its expires_at and is no longer fresh.",
+      "remediation": "Re-run `hostctl storage plan`, review, and apply the fresh artifact within its TTL."
+    },
+    "plan_future_dated": {
+      "kind": "refusal",
+      "meaning": "The plan's created_at is further ahead of this host's clock than the 300-second skew allowance.",
+      "remediation": "Check both hosts' clocks; regenerate the plan once time agrees."
+    },
+    "plan_host_mismatch": {
+      "kind": "refusal",
+      "meaning": "The plan was frozen for a different host id.",
+      "remediation": "Run apply on the host the plan names, or regenerate the plan on this host."
+    },
+    "plan_hostctl_version_mismatch": {
+      "kind": "refusal",
+      "meaning": "The plan was produced by a different hostctl major version.",
+      "remediation": "Regenerate the plan with the installed hostctl."
+    },
+    "plan_malformed_action": {
+      "kind": "refusal",
+      "meaning": "An action is not a literal, resolvable, bounded target (bad path, identity, operation, or metadata).",
+      "remediation": "Regenerate the plan; a plan whose actions cannot be re-checked exactly must never be applied."
+    },
+    "plan_schema_unsupported": {
+      "kind": "refusal",
+      "meaning": "The plan's schema_version is not the version this binary implements.",
+      "remediation": "Regenerate the plan with the same hostctl build that will apply it."
+    },
+    "plan_timestamp_malformed": {
+      "kind": "refusal",
+      "meaning": "A plan timestamp is not a UTC RFC 3339 value, or expires_at does not follow created_at.",
+      "remediation": "Regenerate the plan; hand-edited or truncated artifacts are not applyable."
+    },
+    "plan_truncated": {
+      "kind": "refusal",
+      "meaning": "The plan hit an item or byte budget and is an incomplete description of the reviewed change; it can be reviewed but never applied.",
+      "remediation": "Re-plan with `--class` to narrow scope, or raise the class budget in the prescription and re-plan."
     },
     "requirement_invalid": {
       "kind": "error",

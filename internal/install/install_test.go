@@ -4,8 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"hostctl/internal/lock"
 )
 
 func TestInstallerPlanIdempotencyUpgradeAndLegacyMigration(t *testing.T) {
@@ -93,6 +96,7 @@ func TestInstallerRefusesNonemptyStoreWithoutSentinel(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("sh", script, "--binary", binary, "--prefix", prefix)
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "without the hostctl sentinel") {
 		t.Fatalf("err=%v out=%s", err, out)
@@ -115,9 +119,124 @@ func fakeBinary(t *testing.T, dir, name, version string) string {
 func run(t *testing.T, script string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("sh", append([]string{script}, args...)...)
+	// The installer resolves its runtime directory from HOME when
+	// --runtime-dir is not given. Point HOME at a scratch directory so a test
+	// run never provisions anything in the developer's real home.
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("install %v: %v: %s", args, err, out)
 	}
 	return string(out)
+}
+
+// TestInstallerProvisionsTheRuntimeLockInode covers the half of the exclusive
+// locking contract that lives outside hostctl. SPEC section 6 requires the
+// per-class lock inode to be pre-provisioned: hostctl never creates it, so if
+// the installer does not, every apply refuses with an installation defect and
+// `context` reports a broken host. The modes are part of the contract too -- an
+// advisory lock on a file other users can replace is not a lock.
+func TestInstallerProvisionsTheRuntimeLockInode(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "scripts", "install.sh")
+	binary := fakeBinary(t, t.TempDir(), "hostctl", "v1.0.0")
+	prefix := filepath.Join(t.TempDir(), "prefix")
+	runtimeDir := filepath.Join(t.TempDir(), "runtime")
+	lockDir := filepath.Join(runtimeDir, "locks")
+	lockPath := filepath.Join(lockDir, "storage.lock")
+
+	plan := run(t, script, "--binary", binary, "--prefix", prefix, "--runtime-dir", runtimeDir, "--plan")
+	if !strings.Contains(plan, lockDir) || !strings.Contains(plan, lockPath) {
+		t.Fatalf("plan does not state the runtime lock provisioning: %s", plan)
+	}
+	if _, err := os.Stat(runtimeDir); !os.IsNotExist(err) {
+		t.Fatalf("--plan created the runtime directory: %v", err)
+	}
+
+	run(t, script, "--binary", binary, "--prefix", prefix, "--runtime-dir", runtimeDir)
+	dirInfo, err := os.Stat(lockDir)
+	if err != nil {
+		t.Fatalf("install did not create the lock directory: %v", err)
+	}
+	if !dirInfo.IsDir() || dirInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("lock directory mode is %v, want drwx------", dirInfo.Mode())
+	}
+	lockInfo, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatalf("install did not provision the storage class lock inode: %v", err)
+	}
+	if !lockInfo.Mode().IsRegular() || lockInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("lock inode mode is %v, want -rw-------", lockInfo.Mode())
+	}
+
+	// The provisioned inode is what internal/lock will flock, so it must
+	// satisfy the runtime's own acceptance rules.
+	held, err := lock.AcquireExclusiveAt(lockPath)
+	if err != nil {
+		t.Fatalf("the provisioned inode was not lockable by internal/lock: %v", err)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reinstalling must keep the same inode: a lock file replaced under a
+	// running holder would leave two processes locking different files.
+	run(t, script, "--binary", binary, "--prefix", prefix, "--runtime-dir", runtimeDir)
+	again, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(lockInfo, again) {
+		t.Fatal("reinstalling replaced the lock inode")
+	}
+}
+
+// TestInstallerRuntimeDirDefaultMatchesTheRuntimeScheme proves the installer and
+// internal/lock resolve the same path from the same environment. If they ever
+// disagree, apply refuses on every host with an installation defect that is
+// really a path bug, and no test of either side alone would notice.
+func TestInstallerRuntimeDirDefaultMatchesTheRuntimeScheme(t *testing.T) {
+	if goos := runtime.GOOS; goos != "darwin" && goos != "linux" {
+		t.Skipf("no runtime directory scheme for %s", goos)
+	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "scripts", "install.sh")
+	binary := fakeBinary(t, t.TempDir(), "hostctl", "v1.0.0")
+	prefix := filepath.Join(t.TempDir(), "prefix")
+	home := t.TempDir()
+
+	cmd := exec.Command("sh", script, "--binary", binary, "--prefix", prefix)
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	if runtime.GOOS == "linux" {
+		cmd.Env = append(cmd.Env, "XDG_STATE_HOME="+filepath.Join(home, ".local", "state"))
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install: %v: %s", err, out)
+	}
+
+	// Ask internal/lock where it would look, from the same environment the
+	// installer just ran under. This is the actual cross-check: not "the
+	// installer created some file" but "the installer created the file the
+	// runtime will open".
+	t.Setenv("HOME", home)
+	if runtime.GOOS == "linux" {
+		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	}
+	want, err := lock.LockPath("storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(want)
+	if err != nil {
+		t.Fatalf("the installer's default scheme did not provision the inode internal/lock resolves (%s): %v", want, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Fatalf("provisioned lock inode mode is %v", info.Mode())
+	}
 }

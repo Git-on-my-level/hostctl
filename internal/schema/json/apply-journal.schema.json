@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/apply-journal/1.0",
+  "title": "hostctl apply journal record",
+  "description": "One record of the write-ahead operational journal apply maintains (SPEC §6). The journal is not desired state: it exists so that a run interrupted between a destructive syscall and its outcome can be replayed as uncertain rather than assumed applied. One record per line; a file is a sequence of these.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "plan_digest",
+    "action_index",
+    "action_digest",
+    "path",
+    "kind",
+    "result",
+    "measured_bytes",
+    "detail",
+    "recorded_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "plan_digest": {
+      "description": "Digest of the plan that authorised this action. Every record in one journal names the same plan.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "action_index": {
+      "description": "Position of the action in the plan's frozen action list.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "action_digest": {
+      "description": "Canonical digest of the action itself, so a record names the action by content and not only by position.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "path": {
+      "description": "The exact absolute path the action addresses.",
+      "type": "string",
+      "pattern": "^/",
+      "minLength": 1
+    },
+    "kind": {
+      "description": "started is durably recorded before the destructive syscall; outcome after it.",
+      "enum": ["started", "outcome"]
+    },
+    "result": {
+      "description": "null on a started record. On an outcome record, the reported per-action result; the allOf branches below narrow it per kind.",
+      "type": ["string", "null"]
+    },
+    "measured_bytes": {
+      "description": "Bytes this action actually reclaimed, measured rather than planned. Zero on a started record.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "detail": {
+      "description": "Gate reason or failure message. Empty on a started record.",
+      "type": "string"
+    },
+    "recorded_at": {
+      "description": "UTC RFC 3339 timestamp.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    }
+  },
+  "allOf": [
+    {
+      "description": "A started record asserts nothing about what happened: it carries no result and no measured bytes.",
+      "if": {
+        "type": "object",
+        "properties": { "kind": { "const": "started" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "result": { "type": "null" },
+          "measured_bytes": { "const": 0 }
+        }
+      }
+    },
+    {
+      "description": "An outcome record must state a result.",
+      "if": {
+        "type": "object",
+        "properties": { "kind": { "const": "outcome" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "enum": ["applied", "already_absent", "skipped_gate", "uncertain", "failed"]
+          }
+        }
+      }
+    }
+  ]
+}

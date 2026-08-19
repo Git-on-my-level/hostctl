@@ -85,7 +85,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		envelope.Result = map[string]any{
 			"config_pointer": config.DefaultPointer,
 			"config_source":  sourceStatus,
-			"runtime_lock":   map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false},
+			"runtime_lock":   runtimeLockResult(executable),
 			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": a.Storage.AdapterID()},
 			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "storage apply is not implemented", "evidence": "m1-read-only-scope"}},
 		}
@@ -164,6 +164,22 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 	default:
 		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "config source command is not implemented", nil)
 	}
+}
+
+// runtimeLockResult reports the shared M0 lock plus the pre-provisioned
+// exclusive-lock inode for the storage class. It only ever stats the inode; a
+// read-only command never creates it (SPEC §6). provisioned false is the
+// installation state `context` is required to surface — apply will refuse
+// until the installer has provisioned the inode.
+func runtimeLockResult(executable string) map[string]any {
+	exclusive := map[string]any{"class": "storage", "path": nil, "provisioned": false}
+	if path, err := lock.LockPath("storage"); err == nil {
+		exclusive["path"] = path
+		if info, statErr := os.Lstat(path); statErr == nil && info.Mode().IsRegular() {
+			exclusive["provisioned"] = true
+		}
+	}
+	return map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false, "exclusive": exclusive}
 }
 
 func configSourceFailure(envelope contract.Envelope, err error) (contract.Envelope, int) {
