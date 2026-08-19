@@ -1,0 +1,69 @@
+{
+  "schema_version": "2.0",
+  "host_id": "darwin:AGREEMENT",
+  "reviewed_at": "2026-08-01T00:00:00Z",
+  "valid_until": "2027-08-01T00:00:00Z",
+  "headroom": {
+    "warn_free_gib": 120,
+    "critical_free_gib": 60,
+    "protected_reserve_gib": 60,
+    "growth_warn_gib_per_hour": 8
+  },
+  "plans": {
+    "max_age_minutes": 30
+  },
+  "automatic": {
+    "max_items": 500,
+    "max_bytes_gib": 200
+  },
+  "classes": {
+    "cache": {
+      "eligibility": "auto",
+      "handler": "bounded_tree",
+      "handler_parameters": {
+        "discovery": {
+          "mode": "bounded"
+        },
+        "sub_actions": []
+      },
+      "roots": [
+        {
+          "path": "/var/tmp/hostctl-cache",
+          "max_depth": 2,
+          "all_children": false,
+          "exclude_names": [
+            "keep"
+          ]
+        }
+      ],
+      "name_globs": [
+        "cache-*"
+      ],
+      "protect_markers": [
+        "KEEP"
+      ],
+      "disposable_markers": [
+        ".disposable"
+      ],
+      "sentinels": {
+        "magic": {
+          "type": "moon_phase"
+        }
+      },
+      "require_sentinels": [],
+      "age": {
+        "source": "self",
+        "min_age_hours": 24,
+        "exclude_globs": []
+      },
+      "exact_pins": [
+        "pinned"
+      ],
+      "coverage": {
+        "min_discovered_items": 1,
+        "min_matched_items": 1
+      },
+      "description": "bounded-tree cache class"
+    }
+  }
+}

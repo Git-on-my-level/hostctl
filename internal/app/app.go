@@ -110,6 +110,11 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 	paths, err := a.SourcePaths()
 	absent := contract.Config{State: "absent", RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{}}
 	envelope := contract.NewEnvelope(request.Command, now, hostIdentity, absent)
+	// The side-effect class is declared by the command shape, not by whether a
+	// write happened before a refusal (SPEC §8).
+	if !request.Plan && (request.Command == "config.source.init" || request.Command == "config.source.update") {
+		envelope.SideEffectClass = "local_operational_write"
+	}
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "config_source_paths_unavailable", "config source paths could not be resolved", map[string]any{"error": err.Error()})
 	}
@@ -122,7 +127,6 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 			envelope.Result = configsource.InitPlan(paths, request.Remote, request.Ref)
 			return envelope, contract.ExitOK
 		}
-		envelope.SideEffectClass = "local_operational_write"
 		status, initErr := configsource.Init(paths, request.Remote, request.Ref, now)
 		if initErr != nil {
 			return configSourceFailure(envelope, initErr)
@@ -138,7 +142,6 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 			envelope.Result = configsource.UpdatePlan(paths, state)
 			return envelope, contract.ExitOK
 		}
-		envelope.SideEffectClass = "local_operational_write"
 		status, updateErr := configsource.Update(paths, now)
 		if updateErr != nil {
 			return configSourceFailure(envelope, updateErr)

@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0",
+  "description": "Normative command contract. Single source for the conformance suite, hostctl schema, and consumers. Every command hostctl accepts appears here; a command absent from this table is a parse failure. Argv parse failures emit no envelope: usage text on stderr, empty stdout, exit 1. Every other outcome emits exactly one JSON envelope on stdout with an empty stderr.",
+  "argv_parse_failure": {"exit": 1, "stdout": "empty", "stderr": "usage"},
+  "global_flags": ["--output"],
+  "commands": {
+    "version": {
+      "argv": ["version"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0],
+      "flags": ["--config"],
+      "result_schema": "version.schema.json"
+    },
+    "schema": {
+      "argv": ["schema"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 5],
+      "flags": ["--config"],
+      "result_schema": "schema-list.schema.json"
+    },
+    "context": {
+      "argv": ["context"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0],
+      "flags": ["--config"],
+      "result_schema": "context.schema.json"
+    },
+    "capabilities.storage": {
+      "argv": ["capabilities", "storage"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 2, 4, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "capabilities.schema.json"
+    },
+    "storage.status": {
+      "argv": ["storage", "status"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "storage-status.schema.json"
+    },
+    "storage.inventory": {
+      "argv": ["storage", "inventory"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "storage-inventory.schema.json"
+    },
+    "storage.doctor": {
+      "argv": ["storage", "doctor"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--class"],
+      "result_schema": "storage-doctor.schema.json"
+    },
+    "storage.plan": {
+      "argv": ["storage", "plan"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--class"],
+      "result_schema": "storage-plan.schema.json"
+    },
+    "config.source.status": {
+      "argv": ["config", "source", "status"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 5],
+      "flags": [],
+      "result_schema": "config-source-status.schema.json"
+    },
+    "config.source.init": {
+      "argv": ["config", "source", "init"],
+      "side_effect_class": "local_operational_write",
+      "plan_flag_side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 2, 5],
+      "flags": ["--remote", "--ref", "--plan"],
+      "required_flags": ["--remote", "--ref"],
+      "result_schema": "config-source-status.schema.json",
+      "plan_flag_result_schema": "config-source-plan.schema.json"
+    },
+    "config.source.update": {
+      "argv": ["config", "source", "update"],
+      "side_effect_class": "local_operational_write",
+      "plan_flag_side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--plan"],
+      "result_schema": "config-source-status.schema.json",
+      "plan_flag_result_schema": "config-source-plan.schema.json"
+    }
+  }
+}

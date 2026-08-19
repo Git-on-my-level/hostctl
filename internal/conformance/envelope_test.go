@@ -1,0 +1,343 @@
+package conformance
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"hostctl/internal/app"
+	"hostctl/internal/configsource"
+	"hostctl/internal/contract"
+)
+
+// TestParsedGrammarMatchesContractTable proves the accepted grammar and the
+// normative table are the same set.
+//
+// Direction 1: every table argv parses to the command it is filed under.
+// Direction 2: every argv drawn from the table's own token vocabulary (all
+// sequences of length 1..3) that the parser accepts must be in the table. That
+// is what makes a command added to the CLI but not to the table a suite failure,
+// rather than something the suite silently ignores.
+func TestParsedGrammarMatchesContractTable(t *testing.T) {
+	table := harnessLoadContract(t)
+	a := app.New()
+
+	accepted := map[string]string{}
+	for _, name := range harnessCommandNames(table) {
+		command := table.Commands[name]
+		argv := append([]string{}, command.Argv...)
+		argv = append(argv, harnessRequiredFlagArgs(command)...)
+		request, err := a.Parse(argv)
+		if err != nil {
+			t.Errorf("table argv %v does not parse: %v", argv, err)
+			continue
+		}
+		if request.Command != name {
+			t.Errorf("table argv %v parsed to %q, filed under %q", argv, request.Command, name)
+		}
+		if len(command.RequiredFlags) == 0 {
+			accepted[strings.Join(command.Argv, " ")] = name
+		}
+	}
+
+	vocabulary := map[string]bool{}
+	for _, command := range table.Commands {
+		for _, token := range command.Argv {
+			vocabulary[token] = true
+		}
+	}
+	tokens := make([]string, 0, len(vocabulary))
+	for token := range vocabulary {
+		tokens = append(tokens, token)
+	}
+	var probe func(prefix []string)
+	surprises := 0
+	probe = func(prefix []string) {
+		if len(prefix) > 0 {
+			request, err := a.Parse(prefix)
+			key := strings.Join(prefix, " ")
+			if err == nil {
+				if name, ok := accepted[key]; !ok {
+					surprises++
+					t.Errorf("parser accepts %v as %q but the contract table does not list it", prefix, request.Command)
+				} else if request.Command != name {
+					t.Errorf("parser maps %v to %q, table says %q", prefix, request.Command, name)
+				}
+			} else if _, ok := accepted[key]; ok {
+				t.Errorf("parser rejects table argv %v: %v", prefix, err)
+			}
+		}
+		if len(prefix) == 3 {
+			return
+		}
+		for _, token := range tokens {
+			probe(append(append([]string{}, prefix...), token))
+		}
+	}
+	probe(nil)
+	if surprises > 0 {
+		t.Logf("token vocabulary: %v", tokens)
+	}
+
+	// Near-miss argvs outside the table vocabulary must also be refused.
+	for _, argv := range [][]string{
+		{}, {"storage", "apply"}, {"secrets", "status"}, {"storage", "status", "--config"},
+		{"--output", "xml", "version"}, {"config", "source", "fetch"}, {"Version"},
+		{"storage", "doctor", "extra"}, {"--class", "cache", "storage", "status"},
+		{"--require", "class_plan.status=supported", "version"},
+		{"--plan", "config", "source", "status"},
+		{"--config", "/tmp/x", "config", "source", "status"},
+		{"config", "source", "init", "--remote", "/tmp/repo"},
+		{"config", "source", "init", "--ref", "main"},
+	} {
+		if request, err := a.Parse(argv); err == nil {
+			t.Errorf("parser accepted out-of-contract argv %v as %q", argv, request.Command)
+		}
+	}
+}
+
+// harnessRequiredFlagArgs supplies placeholder values for a command's mandatory
+// flags so the table argv can be parsed at all.
+func harnessRequiredFlagArgs(command harnessCommand) []string {
+	var args []string
+	for _, flag := range command.RequiredFlags {
+		switch flag {
+		case "--remote":
+			args = append(args, "--remote", "/nonexistent/conformance-remote.git")
+		case "--ref":
+			args = append(args, "--ref", "main")
+		default:
+			args = append(args, flag)
+		}
+	}
+	return args
+}
+
+// harnessInvocation is one cell of the conformance matrix.
+type harnessInvocation struct {
+	command harnessCommand
+	plan    bool
+	state   string // config state, or "" when the command takes no --config
+	probeOK bool
+}
+
+func (i harnessInvocation) label() string {
+	parts := []string{i.command.name}
+	if i.plan {
+		parts = append(parts, "plan")
+	}
+	if i.state != "" {
+		parts = append(parts, i.state)
+	}
+	if i.probeOK {
+		parts = append(parts, "probe_ok")
+	} else {
+		parts = append(parts, "probe_fail")
+	}
+	return strings.Join(parts, "/")
+}
+
+// TestEnvelopeConformanceMatrix runs every table command against every config
+// state and both probe outcomes, asserting the whole SPEC §8 envelope contract
+// in-process.
+func TestEnvelopeConformanceMatrix(t *testing.T) {
+	table := harnessLoadContract(t)
+	if table.SchemaVersion != contract.SchemaVersion {
+		t.Fatalf("contract table schema_version=%q want %q", table.SchemaVersion, contract.SchemaVersion)
+	}
+
+	// Fixtures are expensive (git); build one per state and share them, which is
+	// safe because every command under test is read-only against --config.
+	fixtures := map[string]string{}
+	for _, state := range harnessConfigStates {
+		fixtures[state] = harnessFixture(t, state)
+	}
+
+	var invocations []harnessInvocation
+	for _, name := range harnessCommandNames(table) {
+		command := table.Commands[name]
+		planVariants := []bool{false}
+		if command.supportsPlan() {
+			planVariants = append(planVariants, true)
+		}
+		states := []string{""}
+		if command.allows("--config") {
+			states = harnessConfigStates
+		}
+		for _, plan := range planVariants {
+			for _, state := range states {
+				for _, probeOK := range []bool{true, false} {
+					invocations = append(invocations, harnessInvocation{command: command, plan: plan, state: state, probeOK: probeOK})
+				}
+			}
+		}
+	}
+
+	requestIDs := map[string]string{}
+	for _, invocation := range invocations {
+		t.Run(invocation.label(), func(t *testing.T) {
+			command := invocation.command
+			configPath := ""
+			if invocation.state != "" {
+				configPath = fixtures[invocation.state]
+			}
+			argv := harnessArgv(command, invocation.plan, configPath)
+
+			// SourcePaths always points inside a private temp dir so the managed
+			// config source can never be the host's real one.
+			sandbox := t.TempDir()
+			paths := configsource.Paths{
+				Base:     filepath.Join(sandbox, "config-source"),
+				Checkout: filepath.Join(sandbox, "config-source", "checkout"),
+				State:    filepath.Join(sandbox, "config-source", "state.json"),
+			}
+			a := &app.App{
+				Now:         func() time.Time { return harnessNow() },
+				Sleep:       func(time.Duration) {}, // determinism: no wall-clock waits
+				Storage:     &harnessStorage{failProbe: !invocation.probeOK},
+				Host:        harnessHost,
+				SourcePaths: func() (configsource.Paths, error) { return paths, nil },
+			}
+			request, err := a.Parse(argv)
+			if err != nil {
+				t.Fatalf("argv %v did not parse: %v", argv, err)
+			}
+			if request.Command != command.name {
+				t.Fatalf("argv %v parsed to %q", argv, request.Command)
+			}
+
+			envelope, exit := a.Run(request)
+			t.Logf("argv=%v exit=%d ok=%v side_effect=%s config_state=%s", argv, exit, envelope.OK, envelope.SideEffectClass, envelope.Config.State)
+
+			resultRequired := command.ResultSchema != ""
+			if invocation.plan {
+				resultRequired = command.PlanResultSchema != ""
+			}
+			harnessAssertEnvelope(t, command, envelope, exit, invocation.plan, resultRequired)
+
+			// requires_ready_config is a fail-closed promise: outside the ready
+			// state the command must refuse with the config exit and no result.
+			if command.RequiresReadyConfig && invocation.state != "" && invocation.state != "ready" {
+				if exit != contract.ExitConfig || envelope.OK {
+					t.Errorf("requires_ready_config command in state %s: exit=%d ok=%v errors=%+v", invocation.state, exit, envelope.OK, envelope.Errors)
+				}
+				if envelope.Result != nil {
+					t.Errorf("config refusal carried a result: %+v", envelope.Result)
+				}
+			}
+			if invocation.state != "" && envelope.Config.State != harnessExpectedConfigState(invocation.state) {
+				t.Errorf("config.state=%q want %q", envelope.Config.State, harnessExpectedConfigState(invocation.state))
+			}
+			if envelope.Config.Diagnostics == nil {
+				t.Error("config.diagnostics must never be null")
+			}
+
+			data, err := contract.Marshal(envelope)
+			if err != nil {
+				t.Fatalf("marshal envelope: %v", err)
+			}
+			object := harnessAssertSingleJSONObject(t, invocation.label(), data)
+			for _, key := range []string{"schema_version", "command", "request_id", "generated_at", "host", "config", "side_effect_class", "ok", "result", "warnings", "errors", "next_actions", "limits"} {
+				if _, ok := object[key]; !ok {
+					t.Errorf("marshalled envelope is missing %q", key)
+				}
+			}
+			if object["ok"] != (exit == contract.ExitOK) {
+				t.Errorf("marshalled ok=%v exit=%d", object["ok"], exit)
+			}
+			if previous, clash := requestIDs[envelope.RequestID]; clash {
+				t.Errorf("request_id %s reused by %s and %s", envelope.RequestID, previous, invocation.label())
+			}
+			requestIDs[envelope.RequestID] = invocation.label()
+		})
+	}
+}
+
+// harnessArgv builds a full command line for one table entry.
+func harnessArgv(command harnessCommand, plan bool, configPath string) []string {
+	argv := append([]string{}, command.Argv...)
+	argv = append(argv, harnessRequiredFlagArgs(command)...)
+	if plan && command.allows("--plan") {
+		argv = append(argv, "--plan")
+	}
+	if configPath != "" && command.allows("--config") {
+		argv = append(argv, "--config", configPath)
+	}
+	return argv
+}
+
+// harnessExpectedConfigState maps a fixture name to the state the resolver must
+// report for it.
+func harnessExpectedConfigState(fixture string) string { return fixture }
+
+// TestDoctorDriftFailureKeepsItsResult pins the exact shape of the "result is
+// null iff ok is false" question. It is NOT an invariant: Envelope.Fail nils the
+// result, but the prescription-drift refusal deliberately reports ok=false with a
+// full doctor result so an agent can see what drifted. The contract the suite
+// enforces is therefore the weaker pair: errors non-empty iff ok is false, and a
+// result present whenever ok is true.
+func TestDoctorDriftFailureKeepsItsResult(t *testing.T) {
+	table := harnessLoadContract(t)
+	command := table.Commands["storage.doctor"]
+	now := harnessNow()
+	root := t.TempDir()
+	// critical_free_gib above the fake adapter's 500 GiB free forces drift.
+	harnessWriteConfig(t, root, strings.Replace(
+		harnessConfigJSON(harnessHostID, now.Add(-time.Hour), now.Add(time.Hour), ""),
+		`"critical_free_gib":150`, `"critical_free_gib":900`, 1))
+	harnessInitGit(t, root)
+
+	a := &app.App{
+		Now:     func() time.Time { return now },
+		Sleep:   func(time.Duration) {},
+		Storage: &harnessStorage{},
+		Host:    harnessHost,
+	}
+	request, err := a.Parse([]string{"storage", "doctor", "--config", root})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	envelope, exit := a.Run(request)
+	if exit != contract.ExitRefusal {
+		t.Fatalf("drift exit=%d want %d errors=%+v", exit, contract.ExitRefusal, envelope.Errors)
+	}
+	harnessAssertEnvelope(t, command, envelope, exit, false, false)
+	if envelope.Result == nil {
+		t.Error("drift refusal dropped its doctor result")
+	}
+	if _, err := contract.Marshal(envelope); err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+}
+
+// TestEnvelopeFailurePathsStillCarryTheEnvelope pins the two envelope shapes the
+// matrix cannot reach through --config alone: an unresolvable managed config
+// source, and a probe denial on a command that requires a ready config.
+func TestEnvelopeFailurePathsStillCarryTheEnvelope(t *testing.T) {
+	table := harnessLoadContract(t)
+	for _, name := range harnessCommandNames(table) {
+		command := table.Commands[name]
+		t.Run(name, func(t *testing.T) {
+			a := &app.App{
+				Now:     func() time.Time { return harnessNow() },
+				Sleep:   func(time.Duration) {},
+				Storage: &harnessStorage{},
+				Host:    harnessHost,
+				SourcePaths: func() (configsource.Paths, error) {
+					return configsource.Paths{}, fmt.Errorf("conformance: managed source paths unavailable")
+				},
+			}
+			request, err := a.Parse(harnessArgv(command, false, ""))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			envelope, exit := a.Run(request)
+			harnessAssertEnvelope(t, command, envelope, exit, false, command.ResultSchema != "")
+			if _, err := contract.Marshal(envelope); err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+		})
+	}
+}

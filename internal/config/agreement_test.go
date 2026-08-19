@@ -1,0 +1,245 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"hostctl/internal/contract"
+	"hostctl/internal/schema"
+)
+
+// hostctl has two authorities over a storage prescription: the hand-written Go
+// validator in config.go (which produces ConfigDiagnostic codes) and the bundled
+// normative JSON Schema storage-config/2.0. Nothing in the product wires them
+// together, so they can drift. This corpus runs every fixture through both and
+// asserts the accept/reject verdicts agree.
+//
+// Where they do not agree, the disagreement must be listed in knownDivergences
+// with a reason. That map is the only way this test passes on a disagreement, so
+// new drift fails loudly.
+
+const storageConfigSchemaID = "hostctl/storage-config/2.0"
+
+// knownDivergences names fixtures where the Go validator and storage-config/2.0
+// reach different verdicts and the gap was NOT closed by editing the schema.
+//
+// direction "go-stricter": the Go validator rejects, the schema accepts, and the
+// rule is not expressible in JSON Schema draft 2020-12 (cross-field ordering,
+// cross-field reference, or path canonicalization). The schema is knowingly the
+// weaker authority for these; anything that trusts the schema alone will admit
+// documents hostctl rejects.
+//
+// direction "schema-stricter": the schema rejects, the Go validator ACCEPTS.
+// These are the dangerous ones — hostctl will load and act on a prescription its
+// own normative schema forbids. They are recorded, not papered over, and need
+// human review.
+var knownDivergences = map[string]string{
+	"divergent-valid-until-before-reviewed-at":    "go-stricter: valid_until > reviewed_at is a cross-field ordering rule; JSON Schema cannot compare two instance values",
+	"divergent-root-not-canonical":                "go-stricter: filepath.Clean(path) == path is not expressible as an ECMA-262 pattern without negative lookahead",
+	"divergent-marker-both-polarities":            "go-stricter: disjointness of protect_markers and disposable_markers compares two arrays against each other",
+	"divergent-require-undefined-sentinel":        "go-stricter: require_sentinels entries must be keys of the sibling sentinels object; JSON Schema has no cross-member key reference",
+	"divergent-artifact-name-without-parent-rule": "go-stricter: every discovery.artifact_names entry must be a key of a required parent_has_file sentinel's parent_files_by_candidate, two levels away",
+}
+
+type agreementCase struct {
+	fixture string
+	accept  bool
+	code    string // expected ConfigDiagnostic code when the Go validator rejects
+}
+
+var agreementCorpus = []agreementCase{
+	{fixture: "valid-bounded-tree", accept: true},
+	{fixture: "valid-worktree-artifacts", accept: true},
+	{fixture: "valid-review-retention-exception", accept: true},
+
+	{fixture: "invalid-unknown-top-level-field", code: "config_unknown_field"},
+	{fixture: "invalid-unknown-class-field", code: "config_unknown_field"},
+	{fixture: "invalid-schema-version", code: "config_schema_version_invalid"},
+	{fixture: "invalid-missing-required-headroom", code: "config_required_field_missing"},
+	{fixture: "invalid-missing-required-class-description", code: "config_required_field_missing"},
+	{fixture: "invalid-host-id-wrong-type", code: "config_type_invalid"},
+	{fixture: "invalid-host-id-empty", code: "config_value_required"},
+	{fixture: "invalid-roots-wrong-type", code: "config_roots_invalid"},
+	{fixture: "invalid-name-glob-item-wrong-type", code: "config_type_invalid"},
+	{fixture: "invalid-max-items-below-range", code: "config_value_out_of_range"},
+	{fixture: "invalid-max-bytes-above-range", code: "config_value_out_of_range"},
+	{fixture: "invalid-max-age-minutes-not-positive", code: "config_value_out_of_range"},
+	{fixture: "invalid-headroom-negative", code: "config_value_out_of_range"},
+	{fixture: "invalid-classes-empty", code: "config_classes_invalid"},
+	{fixture: "invalid-roots-empty", code: "config_roots_invalid"},
+	{fixture: "invalid-eligibility-value", code: "config_eligibility_invalid"},
+	{fixture: "invalid-handler-value", code: "config_handler_invalid"},
+	{fixture: "invalid-age-source-value", code: "config_age_source_invalid"},
+	{fixture: "invalid-handler-discovery-mismatch", code: "config_handler_discovery_mismatch"},
+	{fixture: "invalid-sub-action-type", code: "config_sub_action_type_invalid"},
+	{fixture: "invalid-sub-action-empty-globs", code: "config_value_required"},
+	{fixture: "invalid-sentinel-type", code: "config_sentinel_type_invalid"},
+	{fixture: "invalid-root-not-absolute", code: "config_root_not_absolute"},
+	{fixture: "invalid-root-negative-depth", code: "config_value_out_of_range"},
+	{fixture: "invalid-protect-marker-unsafe-name", code: "config_name_invalid"},
+	{fixture: "invalid-matched-floor-zero", code: "config_matched_floor_invalid"},
+	{fixture: "invalid-coverage-both-choices", code: "config_coverage_choice_invalid"},
+	{fixture: "invalid-coverage-neither-choice", code: "config_coverage_choice_invalid"},
+	{fixture: "invalid-no-match-expiry-not-timestamp", code: "config_no_match_expiry_invalid"},
+	{fixture: "invalid-no-match-reason-empty", code: "config_value_required"},
+	{fixture: "invalid-reviewed-at-not-timestamp", code: "config_time_invalid"},
+	{fixture: "invalid-prune-at-artifact-match-false", code: "config_value_invalid"},
+	{fixture: "invalid-worktree-marker-missing", code: "config_value_required"},
+	{fixture: "invalid-artifact-names-empty", code: "config_value_required"},
+	{fixture: "invalid-age-exclusions-without-recursive-excluding", code: "config_age_exclusions_invalid"},
+
+	{fixture: "divergent-valid-until-before-reviewed-at", code: "config_time_order_invalid"},
+	{fixture: "divergent-root-not-canonical", code: "config_root_not_canonical"},
+	{fixture: "divergent-marker-both-polarities", code: "config_marker_polarity_conflict"},
+	{fixture: "divergent-require-undefined-sentinel", code: "config_sentinel_undefined"},
+	{fixture: "divergent-artifact-name-without-parent-rule", code: "config_artifact_sentinel_unmapped"},
+	{fixture: "divergent-empty-candidate-parent-files", code: "config_candidate_mapping_empty"},
+	// Formerly schema-stricter divergences, closed by adding the matching
+	// fail-closed checks to validateStorage.
+	{fixture: "divergent-duplicate-exact-pins", code: "config_value_invalid"},
+	{fixture: "divergent-eligible-floor-zero", code: "config_value_out_of_range"},
+}
+
+func TestGoValidatorAndStorageConfigSchemaAgree(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, testCase := range agreementCorpus {
+		t.Run(testCase.fixture, func(t *testing.T) {
+			data := readAgreementFixture(t, testCase.fixture)
+			goDiagnostics := goVerdict(data)
+			schemaViolations := validator.ValidateJSON(storageConfigSchemaID, data)
+			goAccepts := len(goDiagnostics) == 0
+			schemaAccepts := len(schemaViolations) == 0
+
+			if goAccepts != testCase.accept {
+				t.Fatalf("Go verdict accept=%v want=%v; diagnostics=%s", goAccepts, testCase.accept, formatDiagnostics(goDiagnostics))
+			}
+			if !testCase.accept && testCase.code != "" && !hasDiagnosticCode(goDiagnostics, testCase.code) {
+				t.Fatalf("Go verdict is missing code %q; diagnostics=%s", testCase.code, formatDiagnostics(goDiagnostics))
+			}
+
+			reason, divergent := knownDivergences[testCase.fixture]
+			switch {
+			case goAccepts == schemaAccepts && divergent:
+				t.Fatalf("stale knownDivergences entry: the authorities now agree (both %s) but the map still claims %q", verdictWord(goAccepts), reason)
+			case goAccepts != schemaAccepts && !divergent:
+				t.Fatalf("undeclared divergence: Go %s, storage-config/2.0 %s.\n  Go diagnostics: %s\n  schema violations: %s\nTighten the schema if it is the looser side, otherwise add a knownDivergences entry.",
+					verdictWord(goAccepts), verdictWord(schemaAccepts), formatDiagnostics(goDiagnostics), strings.Join(schemaViolations, "; "))
+			case goAccepts != schemaAccepts:
+				t.Logf("known divergence (%s): Go %s, schema %s", reason, verdictWord(goAccepts), verdictWord(schemaAccepts))
+			}
+		})
+	}
+}
+
+// TestAgreementCorpusIsComplete keeps the fixture directory and the expectation
+// table in lockstep, so a fixture cannot be added without a declared verdict.
+func TestAgreementCorpusIsComplete(t *testing.T) {
+	declared := map[string]bool{}
+	for _, testCase := range agreementCorpus {
+		if declared[testCase.fixture] {
+			t.Fatalf("fixture %s is declared twice", testCase.fixture)
+		}
+		declared[testCase.fixture] = true
+	}
+	entries, err := filepath.Glob(filepath.Join("testdata", "agreement", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("no agreement fixtures found")
+	}
+	present := map[string]bool{}
+	for _, entry := range entries {
+		name := strings.TrimSuffix(filepath.Base(entry), ".json")
+		present[name] = true
+		if !declared[name] {
+			t.Errorf("fixture %s has no entry in agreementCorpus", name)
+		}
+	}
+	for name := range declared {
+		if !present[name] {
+			t.Errorf("agreementCorpus names fixture %s, which does not exist", name)
+		}
+	}
+	for name := range knownDivergences {
+		if !present[name] {
+			t.Errorf("knownDivergences names fixture %s, which does not exist", name)
+		}
+	}
+}
+
+// TestKnownDivergencesAreDocumented keeps every divergence reason self-describing.
+func TestKnownDivergencesAreDocumented(t *testing.T) {
+	names := make([]string, 0, len(knownDivergences))
+	for name := range knownDivergences {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		reason := knownDivergences[name]
+		if !strings.HasPrefix(reason, "go-stricter: ") && !strings.HasPrefix(reason, "schema-stricter: ") {
+			t.Errorf("divergence %s must state its direction as go-stricter or schema-stricter: %q", name, reason)
+		}
+		t.Logf("%s -> %s", name, reason)
+	}
+}
+
+// goVerdict runs a prescription document through the same document-level
+// validation Resolve applies to an explicit config directory: decodeStorage
+// (parse, unknown-field and shape checks), then validateStorage (semantic
+// checks), then validityDiagnostics (the prescription window). Resolve's
+// remaining work -- symlink resolution, content digesting, Git identity, live
+// host-id comparison, expiry against wall-clock now -- inspects the environment,
+// not the document, and has no counterpart in storage-config/2.0.
+func goVerdict(data []byte) []contract.ConfigDiagnostic {
+	storage, diagnostics := decodeStorage(data)
+	if len(diagnostics) == 0 {
+		diagnostics = validateStorage(&storage)
+	}
+	if len(diagnostics) != 0 {
+		return diagnostics
+	}
+	return validityDiagnostics(&storage)
+}
+
+func readAgreementFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "agreement", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func hasDiagnosticCode(diagnostics []contract.ConfigDiagnostic, code string) bool {
+	for _, item := range diagnostics {
+		if item.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func formatDiagnostics(diagnostics []contract.ConfigDiagnostic) string {
+	if len(diagnostics) == 0 {
+		return "(none)"
+	}
+	parts := make([]string, 0, len(diagnostics))
+	for _, item := range diagnostics {
+		parts = append(parts, item.Code+"@"+item.Path)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func verdictWord(accepts bool) string {
+	if accepts {
+		return "accepts"
+	}
+	return "rejects"
+}

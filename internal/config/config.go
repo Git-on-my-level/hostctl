@@ -205,22 +205,13 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 		identity.Diagnostics = boundedDiagnostics(diagnostics)
 		return Source{Identity: identity}
 	}
-	reviewed, reviewedErr := time.Parse(time.RFC3339, storage.ReviewedAt)
-	validUntil, validErr := time.Parse(time.RFC3339, storage.ValidUntil)
-	var timeDiagnostics []contract.ConfigDiagnostic
-	if reviewedErr != nil || !strings.HasSuffix(storage.ReviewedAt, "Z") {
-		timeDiagnostics = append(timeDiagnostics, diagnostic("config_time_invalid", "reviewed_at must be a UTC RFC 3339 timestamp", "/reviewed_at", safeValue(storage.ReviewedAt)))
-	}
-	if validErr != nil || !strings.HasSuffix(storage.ValidUntil, "Z") {
-		timeDiagnostics = append(timeDiagnostics, diagnostic("config_time_invalid", "valid_until must be a UTC RFC 3339 timestamp", "/valid_until", safeValue(storage.ValidUntil)))
-	}
-	if reviewedErr == nil && validErr == nil && !validUntil.After(reviewed) {
-		timeDiagnostics = append(timeDiagnostics, diagnostic("config_time_order_invalid", "valid_until must be later than reviewed_at", "/valid_until", safeValue(storage.ValidUntil)))
-	}
+	timeDiagnostics := validityDiagnostics(&storage)
 	if len(timeDiagnostics) != 0 {
 		identity.Diagnostics = boundedDiagnostics(timeDiagnostics)
 		return Source{Identity: identity}
 	}
+	// validityDiagnostics has already proven both timestamps parse.
+	validUntil, _ := time.Parse(time.RFC3339, storage.ValidUntil)
 	identity.HostID = pointer(storage.HostID)
 	identity.ReviewedAt = pointer(storage.ReviewedAt)
 	identity.ValidUntil = pointer(storage.ValidUntil)
@@ -347,6 +338,27 @@ func decodeStorage(data []byte) (Storage, []contract.ConfigDiagnostic) {
 	return out, nil
 }
 
+// validityDiagnostics holds the prescription-window checks Resolve applies after
+// decodeStorage and validateStorage succeed. It was extracted verbatim from
+// Resolve so the schema-agreement corpus can exercise the same document-level
+// validation Resolve performs, without also invoking Resolve's filesystem, Git,
+// and live-host-identity checks. No behavior change.
+func validityDiagnostics(storage *Storage) []contract.ConfigDiagnostic {
+	reviewed, reviewedErr := time.Parse(time.RFC3339, storage.ReviewedAt)
+	validUntil, validErr := time.Parse(time.RFC3339, storage.ValidUntil)
+	var diagnostics []contract.ConfigDiagnostic
+	if reviewedErr != nil || !strings.HasSuffix(storage.ReviewedAt, "Z") {
+		diagnostics = append(diagnostics, diagnostic("config_time_invalid", "reviewed_at must be a UTC RFC 3339 timestamp", "/reviewed_at", safeValue(storage.ReviewedAt)))
+	}
+	if validErr != nil || !strings.HasSuffix(storage.ValidUntil, "Z") {
+		diagnostics = append(diagnostics, diagnostic("config_time_invalid", "valid_until must be a UTC RFC 3339 timestamp", "/valid_until", safeValue(storage.ValidUntil)))
+	}
+	if reviewedErr == nil && validErr == nil && !validUntil.After(reviewed) {
+		diagnostics = append(diagnostics, diagnostic("config_time_order_invalid", "valid_until must be later than reviewed_at", "/valid_until", safeValue(storage.ValidUntil)))
+	}
+	return diagnostics
+}
+
 func validateConfigShape(value any) []contract.ConfigDiagnostic {
 	c := newDiagnosticCollector()
 	top, ok := value.(map[string]any)
@@ -437,6 +449,14 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			requireKeys(c, coverage, classPath+"/coverage", "min_discovered_items")
 			rejectUnknown(c, coverage, classPath+"/coverage", "min_discovered_items", "min_matched_items", "min_eligible_items", "allow_no_matches")
 			checkIntegers(c, coverage, classPath+"/coverage", "min_discovered_items", "min_matched_items", "min_eligible_items")
+			// SPEC §7: min_eligible_items is optional and >= 1 when prescribed. The
+			// decoded struct cannot distinguish an explicit 0 from absence, so the
+			// raw document is the only place this rule can be enforced.
+			if raw, exists := coverage["min_eligible_items"]; exists {
+				if value, ok := raw.(float64); ok && value < 1 {
+					c.add("config_value_out_of_range", fmt.Sprintf("class %s min_eligible_items must be at least 1 when present", name), classPath+"/coverage/min_eligible_items", safeValue(raw))
+				}
+			}
 			_, hasFloor := coverage["min_matched_items"]
 			_, hasException := coverage["allow_no_matches"]
 			if hasFloor == hasException {
@@ -805,6 +825,9 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		check(len(class.Roots) == 0, "config_roots_invalid", fmt.Sprintf("class %s roots must be a non-empty array", name), classPath+"/roots", nil)
 		check(class.Age.Source != "self" && class.Age.Source != "recursive" && class.Age.Source != "recursive_excluding", "config_age_source_invalid", fmt.Sprintf("class %s age source is not supported", name), classPath+"/age/source", class.Age.Source)
 		check(class.Age.Source != "recursive_excluding" && len(class.Age.ExcludeGlobs) != 0, "config_age_exclusions_invalid", fmt.Sprintf("class %s age exclusions require recursive_excluding", name), classPath+"/age/exclude_globs", nil)
+		check(hasDuplicates(class.ExactPins), "config_value_invalid", fmt.Sprintf("class %s exact_pins entries must be unique", name), classPath+"/exact_pins", nil)
+		check(hasDuplicates(class.ProtectMarkers), "config_value_invalid", fmt.Sprintf("class %s protect_markers entries must be unique", name), classPath+"/protect_markers", nil)
+		check(hasDuplicates(class.DisposableMarkers), "config_value_invalid", fmt.Sprintf("class %s disposable_markers entries must be unique", name), classPath+"/disposable_markers", nil)
 
 		discovery := class.HandlerParameters.Discovery
 		discoveryPath := classPath + "/handler_parameters/discovery"
@@ -909,6 +932,16 @@ func safeName(name string) bool {
 	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
 }
 
+func hasDuplicates(values []string) bool {
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if _, ok := seen[value]; ok {
+			return true
+		}
+		seen[value] = struct{}{}
+	}
+	return false
+}
 
 func stringSliceContains(values []string, wanted string) bool {
 	for _, value := range values {

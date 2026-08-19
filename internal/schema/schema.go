@@ -19,6 +19,11 @@ type Entry struct {
 	Bytes  int    `json:"bytes"`
 }
 
+// Read returns the bytes of one bundled schema file by its listed name.
+func Read(name string) ([]byte, error) {
+	return bundled.ReadFile("json/" + name)
+}
+
 func List() ([]Entry, error) {
 	paths, err := fs.Glob(bundled, "json/*")
 	if err != nil {

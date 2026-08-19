@@ -63,19 +63,34 @@
             "worktree_marker": {"type": "string"}, "worktree_max_depth": {"type": "integer", "minimum": 0},
             "artifact_names": {"type": "array", "items": {"type": "string"}}, "artifact_max_depth": {"type": "integer", "minimum": 0},
             "prune_at_artifact_match": {"type": "boolean"}
-          }
+          },
+          "allOf": [
+            {"if": {"required": ["mode"], "properties": {"mode": {"const": "staged_worktrees"}}},
+             "then": {"required": ["worktree_marker", "artifact_names", "prune_at_artifact_match"],
+                      "properties": {"worktree_marker": {"minLength": 1, "pattern": "^[^/]+$"},
+                                     "artifact_names": {"minItems": 1, "items": {"type": "string", "pattern": "^[^/]+$"}},
+                                     "prune_at_artifact_match": {"const": true}}}}
+          ]
         },
-        "sub_actions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["type", "relative_globs"], "properties": {"type": {"const": "prune_matching_descendants"}, "relative_globs": {"type": "array", "minItems": 1, "items": {"type": "string"}}}}
+        "sub_actions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["type", "relative_globs"], "properties": {"type": {"const": "prune_matching_descendants"}, "relative_globs": {"type": "array", "minItems": 1, "items": {"type": "string"}}}}}
       }
     },
     "sentinel": {
       "type": "object", "additionalProperties": false, "required": ["type"],
       "properties": {
         "type": {"enum": ["git_ignored", "git_tracked_empty", "parent_has_file"]},
-        "parent_files_by_candidate": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["all_of", "any_of"], "properties": {"all_of": {"type": "array", "items": {"type": "string"}}, "any_of": {"type": "array", "items": {"type": "string"}}}}}
-      }
+        "parent_files_by_candidate": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["all_of", "any_of"], "properties": {"all_of": {"type": "array", "items": {"type": "string", "pattern": "^[^/]+$"}}, "any_of": {"type": "array", "items": {"type": "string", "pattern": "^[^/]+$"}}}, "anyOf": [{"properties": {"all_of": {"minItems": 1}}}, {"properties": {"any_of": {"minItems": 1}}}]}}
+      },
+      "allOf": [
+        {"if": {"required": ["type"], "properties": {"type": {"const": "parent_has_file"}}},
+         "then": {"required": ["parent_files_by_candidate"], "properties": {"parent_files_by_candidate": {"minProperties": 1}}}}
+      ]
     },
-    "age": {"type": "object", "additionalProperties": false, "required": ["source", "min_age_hours", "exclude_globs"], "properties": {"source": {"enum": ["self", "recursive", "recursive_excluding"]}, "min_age_hours": {"type": "number", "minimum": 0}, "exclude_globs": {"type": "array", "items": {"type": "string"}}}},
+    "age": {"type": "object", "additionalProperties": false, "required": ["source", "min_age_hours", "exclude_globs"], "properties": {"source": {"enum": ["self", "recursive", "recursive_excluding"]}, "min_age_hours": {"type": "number", "minimum": 0}, "exclude_globs": {"type": "array", "items": {"type": "string"}}},
+      "allOf": [
+        {"if": {"required": ["source"], "properties": {"source": {"enum": ["self", "recursive"]}}},
+         "then": {"properties": {"exclude_globs": {"maxItems": 0}}}}
+      ]},
     "retention": {"type": "object", "additionalProperties": false, "required": ["keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"], "properties": {"keep_most_recent": {"type": "integer", "minimum": 0}, "size_floor_mib": {"type": "number", "minimum": 0}, "below_floor_min_age_hours": {"type": "number", "minimum": 0}}},
     "coverage": {
       "type": "object", "additionalProperties": false, "required": ["min_discovered_items"],
@@ -88,5 +103,4 @@
       "oneOf": [{"required": ["min_matched_items"]}, {"required": ["allow_no_matches"]}]
     }
   }
-}
 }

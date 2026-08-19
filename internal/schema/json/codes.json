@@ -1,0 +1,516 @@
+{
+  "schema_version": "1.0",
+  "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
+  "dynamic_codes": {
+    "config_warning_state": {
+      "site": "internal/contract/contract.go ConfigWarning",
+      "match": "internal/contract/contract.go#ConfigWarning#Warn",
+      "pattern": "config_<state>",
+      "expansions": ["config_absent", "config_malformed", "config_host_mismatch", "config_dirty", "config_stale"]
+    },
+    "envelope_fail_parameter": {
+      "site": "internal/contract/contract.go Envelope.Fail",
+      "match": "internal/contract/contract.go#Fail#Message",
+      "pattern": "Message{Code: code} from the Fail parameter",
+      "forwarded": true
+    },
+    "envelope_warn_parameter": {
+      "site": "internal/contract/contract.go Warn",
+      "match": "internal/contract/contract.go#Warn#Message",
+      "pattern": "Message{Code: code} from the Warn parameter",
+      "forwarded": true
+    },
+    "config_source_error_relay": {
+      "site": "internal/app/app.go configSourceFailure",
+      "match": "internal/app/app.go#configSourceFailure#Fail",
+      "pattern": "envelope.Fail(exit, sourceErr.Code, ...) relaying a configsource.Error",
+      "forwarded": true
+    },
+    "config_diagnostic_constructor": {
+      "site": "internal/config/config.go diagnostic",
+      "match": "internal/config/config.go#diagnostic#ConfigDiagnostic",
+      "pattern": "ConfigDiagnostic{Code: code} from the diagnostic parameter",
+      "forwarded": true
+    },
+    "config_diagnostic_collector_add": {
+      "site": "internal/config/config.go (*diagnosticCollector).add",
+      "match": "internal/config/config.go#add#diagnostic",
+      "pattern": "diagnostic(code, ...) from the add parameter",
+      "forwarded": true
+    },
+    "config_diagnostic_rebound": {
+      "site": "internal/config/config.go boundedDiagnostics",
+      "match": "internal/config/config.go#boundedDiagnostics#add",
+      "pattern": "c.add(value.Code, ...) re-adding an already constructed diagnostic",
+      "forwarded": true
+    },
+    "config_validate_check_closure": {
+      "site": "internal/config/config.go validateStorage",
+      "match": "internal/config/config.go#validateStorage#add",
+      "pattern": "c.add(code, ...) from the check closure parameter",
+      "forwarded": true
+    }
+  },
+  "codes": {
+    "capability_requirement_unsatisfied": {
+      "kind": "error",
+      "meaning": "One or more --require capability expressions were not satisfied by the adapter's capability projection. A requirement naming a capability or constraint absent from the projection is unsatisfied by definition (missing never satisfies, SPEC §4), so a misspelled name also lands here with actual and basis null.",
+      "remediation": "Inspect result.requirements for the unmatched expressions; if actual and basis are null the name does not exist in this adapter's projection (check spelling), otherwise the host really lacks the assurance. Run `hostctl capabilities storage` without --require to see the full projection."
+    },
+    "capability_schema_invalid": {
+      "kind": "error",
+      "meaning": "The storage adapter's capability projection violated its assurance schema, so no capability claim can be trusted.",
+      "remediation": "This is an adapter defect, not a host condition; report the error detail with `hostctl version` output and do not treat any capability as available."
+    },
+    "config_absent": {
+      "kind": "warning",
+      "meaning": "No prescription source is configured, so only factual host fields are available and no prescription is enforced.",
+      "remediation": "Run `hostctl config source init --remote <git-url> --ref <reviewed-ref>` or pass --config with a prescription directory."
+    },
+    "config_age_exclusions_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class declares age exclude_globs while its age source is not recursive_excluding, so the exclusions would be silently ignored.",
+      "remediation": "In the prescription, either set the class age.source to recursive_excluding or remove age.exclude_globs."
+    },
+    "config_age_source_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class age source is not one of self, recursive, or recursive_excluding.",
+      "remediation": "Set the class age.source in the prescription to self, recursive, or recursive_excluding."
+    },
+    "config_artifact_sentinel_unmapped": {
+      "kind": "config_diagnostic",
+      "meaning": "A staged-worktree artifact name has no parent-file rule in a required parent_has_file sentinel, so that artifact could never be proven disposable.",
+      "remediation": "Add a parent_files_by_candidate entry for the artifact name to the required sentinel, or remove the artifact name from discovery.artifact_names."
+    },
+    "config_candidate_mapping_empty": {
+      "kind": "config_diagnostic",
+      "meaning": "A parent_has_file sentinel candidate mapping names no parent file in either all_of or any_of.",
+      "remediation": "Give the candidate mapping at least one file under all_of or any_of in the prescription."
+    },
+    "config_candidate_mapping_missing": {
+      "kind": "config_diagnostic",
+      "meaning": "A parent_has_file sentinel has no parent_files_by_candidate mapping at all.",
+      "remediation": "Add a parent_files_by_candidate object to the sentinel, or change the sentinel type."
+    },
+    "config_changed_during_probe": {
+      "kind": "error",
+      "meaning": "The config source state or digest changed while the host was being probed, so the answer could mix two prescriptions.",
+      "remediation": "Stop editing or updating the config source and re-run the command; it is safe to retry once the source is quiescent."
+    },
+    "config_class_name_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A storage class is declared with an empty name.",
+      "remediation": "Give every entry under /classes a non-empty name in the prescription."
+    },
+    "config_classes_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "The classes field is missing, is not an object, or is empty, so the prescription selects nothing.",
+      "remediation": "Declare at least one storage class under /classes in the prescription."
+    },
+    "config_coverage_choice_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class coverage block sets both min_matched_items and allow_no_matches, or neither; exactly one is required.",
+      "remediation": "In the class coverage block keep either min_matched_items or allow_no_matches, and delete the other."
+    },
+    "config_decode_failed": {
+      "kind": "config_diagnostic",
+      "meaning": "The prescription document parsed but could not be decoded into the storage prescription structure.",
+      "remediation": "Correct the document at the reported path so it matches the storage prescription schema, then re-run `hostctl storage doctor`."
+    },
+    "config_diagnostics_truncated": {
+      "kind": "config_diagnostic",
+      "meaning": "More than 50 diagnostics were produced and the remainder were omitted; the reported list is incomplete.",
+      "remediation": "Fix the reported diagnostics and re-run the command to reveal the omitted ones."
+    },
+    "config_dirty": {
+      "kind": "warning",
+      "meaning": "The config source has uncommitted or untracked content, so the prescription has no reviewable provenance and is not enforced.",
+      "remediation": "Commit or discard the local changes in the config source checkout, then re-run the command; `hostctl config source status` shows the checkout state."
+    },
+    "config_discovery_mode_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class handler_parameters.discovery.mode is not one of bounded or staged_worktrees.",
+      "remediation": "Set the class discovery mode to bounded or staged_worktrees in the prescription."
+    },
+    "config_eligibility_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class eligibility value is not auto or review.",
+      "remediation": "Set the class eligibility to auto or review in the prescription."
+    },
+    "config_expired": {
+      "kind": "config_diagnostic",
+      "meaning": "The prescription's valid_until has passed, so its review is no longer current.",
+      "remediation": "Have the prescription re-reviewed with a new reviewed_at and valid_until, then run `hostctl config source update`."
+    },
+    "config_file_ambiguous": {
+      "kind": "config_diagnostic",
+      "meaning": "The config source contains more than one storage/ephemeral prescription file, so the authoritative one is undecidable.",
+      "remediation": "Keep exactly one of storage/ephemeral.yaml, .yml, or .json in the config source and delete the others."
+    },
+    "config_file_missing": {
+      "kind": "config_diagnostic",
+      "meaning": "The config source directory contains no storage prescription file.",
+      "remediation": "Add storage/ephemeral.json (or .yaml/.yml) to the config source directory for this host."
+    },
+    "config_file_unreadable": {
+      "kind": "config_diagnostic",
+      "meaning": "The storage prescription file exists but could not be read.",
+      "remediation": "Fix the file's permissions or ownership so the invoking user can read it, then re-run the command."
+    },
+    "config_git_identity_unavailable": {
+      "kind": "config_diagnostic",
+      "meaning": "The config source is inside a Git repository whose cleanliness or commit could not be determined, so provenance cannot be proven.",
+      "remediation": "Repair the Git repository at the config source path (for example run `git status` there) so its state and HEAD can be read."
+    },
+    "config_handler_discovery_mismatch": {
+      "kind": "config_diagnostic",
+      "meaning": "A class handler and its discovery mode disagree; bounded_tree requires bounded discovery and worktree_artifacts requires staged_worktrees.",
+      "remediation": "Make the class handler and handler_parameters.discovery.mode agree in the prescription."
+    },
+    "config_handler_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class handler is not one of the supported handlers bounded_tree or worktree_artifacts.",
+      "remediation": "Set the class handler to bounded_tree or worktree_artifacts in the prescription."
+    },
+    "config_host_mismatch": {
+      "kind": ["warning", "config_diagnostic"],
+      "meaning": "The prescription's host_id does not match the live host identity, so this prescription does not govern this host.",
+      "remediation": "Use the prescription whose host_id equals the id reported by `hostctl context`, or correct host_id in the prescription."
+    },
+    "config_host_not_enrolled": {
+      "kind": "config_diagnostic",
+      "meaning": "The managed config source checkout contains no prescription for this host's id.",
+      "remediation": "Add hosts/<host>/storage/ephemeral.json with this host's id to the config source repository, get it reviewed, then run `hostctl config source update`."
+    },
+    "config_json_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "The prescription is not valid JSON, or contains a duplicate object key at the reported path.",
+      "remediation": "Fix the JSON syntax or remove the duplicate key at the reported path in the prescription."
+    },
+    "config_malformed": {
+      "kind": "warning",
+      "meaning": "The prescription source could not be parsed or its provenance could not be verified, so it is not enforced; config.diagnostics names the specific defect.",
+      "remediation": "Read config.diagnostics in the same envelope and fix the reported defect, then re-run the command."
+    },
+    "config_marker_polarity_conflict": {
+      "kind": "config_diagnostic",
+      "meaning": "A class lists the same marker in both protect_markers and disposable_markers, which is contradictory.",
+      "remediation": "Remove the marker from either protect_markers or disposable_markers in the prescription."
+    },
+    "config_matched_floor_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class has neither a positive min_matched_items nor an explicit allow_no_matches exception, so an empty match could not be distinguished from a broken selector.",
+      "remediation": "Set coverage.min_matched_items to a positive number, or add an allow_no_matches exception with a reason and expiry."
+    },
+    "config_multiple_documents": {
+      "kind": "config_diagnostic",
+      "meaning": "The prescription file contains more than one document, so the authoritative one is undecidable.",
+      "remediation": "Keep exactly one document in the prescription file."
+    },
+    "config_name_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A marker, pin, artifact, candidate, parent file, or excluded root name is not a single safe path element (it is empty, '.', '..', or contains a separator).",
+      "remediation": "Replace the value at the reported path with a single safe file or directory name."
+    },
+    "config_no_match_expiry_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class allow_no_matches exception has an expires_at that is not a UTC RFC 3339 timestamp.",
+      "remediation": "Set coverage.allow_no_matches.expires_at to a UTC RFC 3339 timestamp ending in Z."
+    },
+    "config_not_ready": {
+      "kind": "error",
+      "meaning": "storage doctor or storage plan was invoked while the config source state was not ready, and prescription agreement cannot be evaluated without one.",
+      "remediation": "Read config.state and config.diagnostics in the same envelope, fix the source (often `hostctl config source update`), then re-run; `hostctl storage status` still returns facts meanwhile."
+    },
+    "config_pointer_empty": {
+      "kind": "config_diagnostic",
+      "meaning": "The /etc/hostctl/config-source pointer file is empty.",
+      "remediation": "Write the absolute path of the config source directory into /etc/hostctl/config-source, or use the managed source via `hostctl config source init`."
+    },
+    "config_pointer_multiline": {
+      "kind": "config_diagnostic",
+      "meaning": "The config source pointer file contains more than one line, so the intended path is ambiguous.",
+      "remediation": "Reduce /etc/hostctl/config-source to exactly one absolute path with no embedded newlines."
+    },
+    "config_pointer_not_absolute": {
+      "kind": "config_diagnostic",
+      "meaning": "The config source pointer file contains a relative path, which cannot be resolved deterministically.",
+      "remediation": "Replace the contents of /etc/hostctl/config-source with an absolute path."
+    },
+    "config_pointer_unreadable": {
+      "kind": "config_diagnostic",
+      "meaning": "The config source pointer file exists but could not be read.",
+      "remediation": "Fix the permissions or ownership of /etc/hostctl/config-source so the invoking user can read it."
+    },
+    "config_required_field_missing": {
+      "kind": "config_diagnostic",
+      "meaning": "A field the prescription schema requires is absent at the reported path.",
+      "remediation": "Add the missing field named by the diagnostic path to the prescription."
+    },
+    "config_root_not_absolute": {
+      "kind": "config_diagnostic",
+      "meaning": "A class root path is not absolute, so it cannot be bounded safely.",
+      "remediation": "Rewrite the class root path in the prescription as an absolute path."
+    },
+    "config_root_not_canonical": {
+      "kind": "config_diagnostic",
+      "meaning": "A class root path is not in canonical form (it contains '.', '..', or redundant separators).",
+      "remediation": "Rewrite the class root path in its cleaned canonical form."
+    },
+    "config_roots_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class roots field is missing, is not an array, or is empty, so the class scopes nothing.",
+      "remediation": "Give the class at least one root object with an absolute path in the prescription."
+    },
+    "config_schema_version_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "The prescription schema_version is not 2.0, the only version this build accepts.",
+      "remediation": "Set schema_version to \"2.0\" in the prescription, or use a hostctl build that accepts the version in use."
+    },
+    "config_sentinel_type_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A sentinel type is not one of git_ignored, git_tracked_empty, or parent_has_file.",
+      "remediation": "Set the sentinel type to git_ignored, git_tracked_empty, or parent_has_file."
+    },
+    "config_sentinel_undefined": {
+      "kind": "config_diagnostic",
+      "meaning": "A class requires a sentinel name that is not defined in its sentinels map.",
+      "remediation": "Define the named sentinel in the class sentinels map, or remove it from require_sentinels."
+    },
+    "config_source_already_configured": {
+      "kind": "error",
+      "meaning": "config source init refused because a different or unhealthy managed source is already configured.",
+      "remediation": "Run `hostctl config source status` to see the configured remote and ref; use `hostctl config source update` to advance it rather than re-initialising."
+    },
+    "config_source_arguments_invalid": {
+      "kind": "error",
+      "meaning": "config source init was called with an empty remote or ref.",
+      "remediation": "Re-run `hostctl config source init --remote <git-url> --ref <reviewed-ref>` with both values non-empty."
+    },
+    "config_source_checkout_dirty": {
+      "kind": "error",
+      "meaning": "config source update refused because the managed checkout has uncommitted or untracked content that an update would clobber.",
+      "remediation": "Inspect the managed checkout path from `hostctl config source status`, commit or remove the local edits, then re-run `hostctl config source update`."
+    },
+    "config_source_checkout_exists": {
+      "kind": "error",
+      "meaning": "config source init refused because a checkout directory exists without valid source state, and adopting or overwriting it would erase unknown content.",
+      "remediation": "Inspect the checkout path reported by `hostctl config source status` and move or delete it yourself, then re-run `hostctl config source init`."
+    },
+    "config_source_checkout_invalid": {
+      "kind": "error",
+      "meaning": "config source update could not verify the managed checkout's current commit.",
+      "remediation": "Inspect the managed checkout with `git -C <checkout> rev-parse HEAD`; repair or remove and re-initialise the source."
+    },
+    "config_source_checkout_untrusted": {
+      "kind": "error",
+      "meaning": "config source update refused because the managed checkout is not ready or has diverged from or moved ahead of the reviewed ref.",
+      "remediation": "Run `hostctl config source status` and restore the checkout to the reviewed ref before updating."
+    },
+    "config_source_dirty": {
+      "kind": "config_diagnostic",
+      "meaning": "The config source checkout has uncommitted or untracked changes, so the prescription's provenance cannot be proven.",
+      "remediation": "Commit or discard the local changes in the config source checkout, then re-run the command."
+    },
+    "config_source_non_fast_forward": {
+      "kind": "error",
+      "meaning": "config source update refused because the fetched reviewed ref does not fast-forward the managed checkout.",
+      "remediation": "Investigate the divergence in the config source repository; if the history was intentionally rewritten, remove and re-initialise the managed source."
+    },
+    "config_source_not_configured": {
+      "kind": "error",
+      "meaning": "config source update was invoked but no valid managed source state exists.",
+      "remediation": "Run `hostctl config source init --remote <git-url> --ref <reviewed-ref>` first."
+    },
+    "config_source_not_directory": {
+      "kind": "config_diagnostic",
+      "meaning": "The resolved config source path exists but is not a directory.",
+      "remediation": "Point --config or /etc/hostctl/config-source at the prescription directory rather than a file."
+    },
+    "config_source_operation_failed": {
+      "kind": "error",
+      "meaning": "A config source init or update operation failed for a reason with no more specific code, such as a failing git invocation or filesystem error.",
+      "remediation": "Read the error detail, resolve the underlying git or filesystem failure, then re-run the command."
+    },
+    "config_source_paths_unavailable": {
+      "kind": ["error", "config_diagnostic"],
+      "meaning": "The managed config-source data directory could not be resolved for this user and platform, so no managed source can be read or written.",
+      "remediation": "Ensure the invoking user has a home directory (and an absolute XDG_DATA_HOME on Linux); pass --config to bypass the managed source for read-only commands."
+    },
+    "config_source_ref_invalid": {
+      "kind": "error",
+      "meaning": "config source init refused because the supplied ref is not a valid Git ref name.",
+      "remediation": "Re-run `hostctl config source init` with a valid ref name, for example refs/heads/main or a tag name."
+    },
+    "config_source_reviewed_ref_mismatch": {
+      "kind": "config_diagnostic",
+      "meaning": "The managed checkout differs from the last explicitly fetched reviewed ref, so the prescription in use is not the reviewed one.",
+      "remediation": "Run `hostctl config source update` to fetch and apply the reviewed ref."
+    },
+    "config_source_state_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "The managed config source state file or its checkout could not be verified, so no prescription can be trusted from it.",
+      "remediation": "Run `hostctl config source status` for the specific defect; repair or remove and re-initialise the managed source."
+    },
+    "config_source_unapplied_checkout": {
+      "kind": "config_diagnostic",
+      "meaning": "The managed checkout's commit differs from the commit recorded as applied, so the active content has no provenance record.",
+      "remediation": "Run `hostctl config source update` to re-apply and record the reviewed commit."
+    },
+    "config_source_unreadable": {
+      "kind": "config_diagnostic",
+      "meaning": "The config source directory could not be inspected or its contents could not be read deterministically (for example it contains a symlink or a non-regular file).",
+      "remediation": "Fix the permissions and remove symlinks or special files from the config source directory, then re-run the command."
+    },
+    "config_source_unresolvable": {
+      "kind": "config_diagnostic",
+      "meaning": "The config source path could not be resolved to a canonical absolute path, for example because of a broken or looping symlink.",
+      "remediation": "Repair the path that --config or /etc/hostctl/config-source points at so it resolves to a real directory."
+    },
+    "config_stale": {
+      "kind": "warning",
+      "meaning": "The prescription's review validity has expired, so it is no longer enforced.",
+      "remediation": "Have the prescription re-reviewed with a fresh valid_until and run `hostctl config source update`."
+    },
+    "config_sub_action_type_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A retained-item sub-action type is not the supported prune_matching_descendants.",
+      "remediation": "Set the sub-action type to prune_matching_descendants or remove the sub-action."
+    },
+    "config_time_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "reviewed_at or valid_until is not a UTC RFC 3339 timestamp ending in Z.",
+      "remediation": "Rewrite the timestamp at the reported path in the form 2026-01-31T12:00:00Z."
+    },
+    "config_time_order_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "The prescription's valid_until is not later than its reviewed_at.",
+      "remediation": "Set valid_until to a timestamp strictly after reviewed_at in the prescription."
+    },
+    "config_type_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A prescription value has the wrong JSON type at the reported path.",
+      "remediation": "Change the value at the reported path to the type named in the diagnostic message."
+    },
+    "config_unknown_field": {
+      "kind": "config_diagnostic",
+      "meaning": "The prescription contains a field the schema does not define; unknown fields are rejected rather than ignored so a typo cannot silently disable a rule.",
+      "remediation": "Remove or correct the spelling of the field at the reported path."
+    },
+    "config_value_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A prescription value is well-typed but not the value the contract requires, such as prune_at_artifact_match being false.",
+      "remediation": "Set the value at the reported path to the value named in the diagnostic message."
+    },
+    "config_value_out_of_range": {
+      "kind": "config_diagnostic",
+      "meaning": "A numeric prescription value is outside its permitted range, for example a negative threshold or a non-positive max_age_minutes.",
+      "remediation": "Bring the value at the reported path within the range named in the diagnostic message."
+    },
+    "config_value_required": {
+      "kind": "config_diagnostic",
+      "meaning": "A prescription value that must be non-empty is empty, such as host_id, worktree_marker, artifact_names, or an exception reason.",
+      "remediation": "Supply a non-empty value at the reported path in the prescription."
+    },
+    "config_yaml_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "The prescription is not valid YAML in the supported subset.",
+      "remediation": "Fix the YAML syntax reported in the message, or convert the prescription to JSON."
+    },
+    "growth_probe_failed": {
+      "kind": "error",
+      "meaning": "A storage growth rate could not be derived from a stable observation window.",
+      "remediation": "Re-run the command when the host is quiescent; `hostctl storage inventory` still reports point-in-time capacity facts."
+    },
+    "live_host_id_unavailable": {
+      "kind": "config_diagnostic",
+      "meaning": "The live host identity could not be established, so no prescription can be proven to govern this host.",
+      "remediation": "Run `hostctl context` to see the host identity basis and repair the underlying identity source before relying on prescriptions."
+    },
+    "requirement_invalid": {
+      "kind": "error",
+      "meaning": "A --require expression is syntactically malformed: it is missing the capability.constraint=value shape or its value is not exact JSON.",
+      "remediation": "Fix the expression syntax (for example free_space.shared_free_pool=true); a well-formed expression naming an unknown capability is not this error — per SPEC §4 a missing capability or constraint never satisfies a requirement and is reported as capability_requirement_unsatisfied."
+    },
+    "schema_bundle_unavailable": {
+      "kind": "error",
+      "meaning": "The schemas bundled into this binary could not be read, which indicates a corrupted build.",
+      "remediation": "Reinstall or rebuild hostctl; this is not a host condition and cannot be fixed by configuration."
+    },
+    "shared_lock_unavailable": {
+      "kind": "error",
+      "meaning": "The shared advisory lock that serialises hostctl against destructive operations could not be acquired.",
+      "remediation": "Wait for any concurrent hostctl operation to finish and re-run; investigate the error detail if no other invocation is running."
+    },
+    "storage_class_coverage_drift": {
+      "kind": "finding",
+      "meaning": "A storage class evaluation did not prove its prescribed coverage; the class's discovery or matching floors were not met.",
+      "remediation": "Compare the class report in result.classes against the prescription's coverage floors and correct whichever is wrong before planning any reclaim."
+    },
+    "storage_class_indeterminate": {
+      "kind": "finding",
+      "meaning": "A storage class could not be evaluated to a decidable state, so neither coverage nor safety can be asserted for it.",
+      "remediation": "Read the class report in result.classes for the blocking reason (usually unreadable roots) and fix the host or prescription; do not plan reclaim for this class."
+    },
+    "storage_class_not_plannable": {
+      "kind": "error",
+      "meaning": "storage plan refused because a selected class evaluation did not satisfy its coverage and safety contract.",
+      "remediation": "Run `hostctl storage doctor` to see the class findings, fix the cause, then re-run `hostctl storage plan`; use --class to scope to a healthy class."
+    },
+    "storage_class_unknown": {
+      "kind": "error",
+      "meaning": "The --class name given is not present in the active prescription.",
+      "remediation": "Run `hostctl storage doctor` without --class to list the prescribed class names and re-run with one of them."
+    },
+    "storage_critical_free_space": {
+      "kind": "finding",
+      "meaning": "Measured free space on the capacity is at or below the prescription's critical threshold.",
+      "remediation": "Free space on this host now; `hostctl storage plan` shows the reclaim actions the prescription permits."
+    },
+    "storage_growth_rate_high": {
+      "kind": "finding",
+      "meaning": "Measured storage growth is at or above the prescription's warning rate over a window good enough to judge it.",
+      "remediation": "Identify the growing consumer before headroom is exhausted; `hostctl storage plan` shows the reclaim actions the prescription permits."
+    },
+    "storage_growth_rate_noisy_high": {
+      "kind": "finding",
+      "meaning": "The growth sample window was too short and noisy to judge the threshold, and the noisy rate is nonetheless at or above the warning rate; the reading is informational, not a verdict.",
+      "remediation": "Re-run `hostctl storage doctor` on a quiescent host to obtain a trustworthy growth window before acting on the rate."
+    },
+    "storage_growth_short_window": {
+      "kind": "finding",
+      "meaning": "The growth sample window was too short and noise-sensitive to evaluate the warning threshold, so growth was not judged.",
+      "remediation": "Re-run `hostctl storage doctor` on a quiescent host if a growth verdict is needed."
+    },
+    "storage_plan_failed": {
+      "kind": "error",
+      "meaning": "A frozen storage plan could not be projected even though the classes evaluated healthy.",
+      "remediation": "Read the error detail; re-run `hostctl storage plan` once the reported filesystem or evaluation failure is resolved."
+    },
+    "storage_plan_vanished_candidates": {
+      "kind": "warning",
+      "meaning": "One or more candidates disappeared from the host while the plan was being frozen, so the plan covers fewer items than were discovered.",
+      "remediation": "Treat the plan as still valid but incomplete; re-run `hostctl storage plan` for a full picture if the count matters."
+    },
+    "storage_prescription_drift": {
+      "kind": "error",
+      "meaning": "storage doctor found that host facts do not satisfy the storage prescription; at least one finding is not healthy.",
+      "remediation": "Read result.findings for the specific codes and act on each; the envelope's exit code 2 means refusal, not a probe failure."
+    },
+    "storage_probe_failed": {
+      "kind": "error",
+      "meaning": "Storage capacity facts could not be verified by the adapter, so no capacity claim is made.",
+      "remediation": "Read the error detail for the failing adapter command, resolve it on the host, then re-run; never infer capacity from a previous run."
+    },
+    "storage_warn_free_space": {
+      "kind": "finding",
+      "meaning": "Measured free space on the capacity is at or below the prescription's warning threshold.",
+      "remediation": "Plan reclaim before the critical threshold is reached; `hostctl storage plan` shows the actions the prescription permits."
+    },
+    "usage_error": {
+      "kind": "error",
+      "meaning": "The requested command is not implemented in this build.",
+      "remediation": "Run `hostctl version` and `hostctl schema` to see the commands and exit codes this build supports."
+    }
+  }
+}

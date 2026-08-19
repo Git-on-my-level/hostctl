@@ -34,3 +34,38 @@ prompt is not done.
 
 Run `make ci`. Do not claim parity with an existing tool without a recorded
 comparison run on a real host.
+
+## Enforced contract gates
+
+The rules above are not review guidance; the load-bearing ones are executable.
+If your change needs an exception to one of these tests, you are changing the
+contract, not the code — update the normative document and the gate together.
+
+- **Command surface and grammar** are declared in
+  `internal/schema/json/command-contract.json`, enforced from both sides in
+  `internal/conformance`: `TestParsedGrammarMatchesContractTable` proves every
+  table entry parses and fuzzes recombinations of the table's own tokens, and
+  `TestParseComparisonLiteralsAreDeclaredInContractTable` extracts every string
+  literal `App.Parse` compares argv against, so a brand-new verb or flag token
+  the fuzzer could never generate still fails until the table declares it.
+- **Envelope shape, exit codes, ok/exit agreement, side-effect class, and
+  ready-config refusals** for every command in every config state are enforced
+  by `TestEnvelopeConformanceMatrix` in `internal/conformance`.
+- **Read-only commands mutate nothing**: `TestRealBinaryReadOnlyCommandsMutateNothing`
+  runs the real binary in a sandbox and fails on any created, removed, or
+  changed path. `TestRealBinaryParseFailureEmitsUsageOnly` pins the argv
+  parse-failure exception (usage on stderr, empty stdout, exit 1).
+- **Every emitted code is registered** in `internal/schema/json/codes.json`
+  with meaning and remediation, both directions, via
+  `TestCodeRegistryIsExhaustive` in `internal/conformance`. New dynamic code
+  construction fails closed until declared in the registry's `dynamic_codes`.
+- **The Go config validator and the bundled storage-config schema agree** on a
+  fixture corpus (`TestGoValidatorAndStorageConfigSchemaAgree` in
+  `internal/config`); a divergence passes only through the reviewed
+  `knownDivergences` map. `TestValidatorCoversEveryBundledKeyword` in
+  `internal/schema` fails closed on any schema keyword the test validator
+  cannot assert.
+- **Plan canonicalization is pinned**: `TestPlanDigestGolden` in
+  `internal/storage/plan` fixes the digest of a golden artifact. Re-pinning it
+  is a breaking change to every recorded plan digest and must be treated as
+  one.

@@ -1,0 +1,198 @@
+package conformance
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"hostctl/internal/contract"
+)
+
+var (
+	harnessBuildOnce sync.Once
+	harnessBinary    string
+	harnessBuildErr  string
+)
+
+// harnessBuild compiles the real CLI once per test run. A build failure is an
+// environmental skip (no toolchain, no network for the module cache, sandboxed
+// GOCACHE) and always reports the compiler's own words.
+func harnessBuild(t *testing.T) string {
+	t.Helper()
+	harnessBuildOnce.Do(func() {
+		root := harnessRepoRoot(t)
+		out := filepath.Join(os.TempDir(), "hostctl-conformance-bin", "hostctl")
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			harnessBuildErr = "create build dir: " + err.Error()
+			return
+		}
+		cmd := exec.Command("go", "build", "-o", out, "./cmd/hostctl")
+		cmd.Dir = root
+		if combined, err := cmd.CombinedOutput(); err != nil {
+			harnessBuildErr = err.Error() + ": " + string(combined)
+			return
+		}
+		harnessBinary = out
+	})
+	if harnessBinary == "" {
+		t.Skipf("real-binary conformance skipped: go build ./cmd/hostctl failed: %s", harnessBuildErr)
+	}
+	return harnessBinary
+}
+
+// harnessRun executes the real binary with a hermetic environment: HOME and
+// TMPDIR inside the sandbox, and a PATH holding only the system tool
+// directories the adapters shell out to (git, diskutil, lsblk).
+func harnessRun(t *testing.T, binary, home, tmp string, argv []string) (string, string, int) {
+	t.Helper()
+	cmd := exec.Command(binary, argv...)
+	cmd.Dir = home
+	cmd.Env = []string{
+		"HOME=" + home,
+		"TMPDIR=" + tmp,
+		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+		"LANG=C",
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	exit := 0
+	if err != nil {
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("run %v: %v", argv, err)
+		}
+		exit = exitErr.ExitCode()
+	}
+	return stdout.String(), stderr.String(), exit
+}
+
+// TestRealBinaryReadOnlyCommandsMutateNothing is the no-mutation proof. For every
+// table command whose effective side effect class is read_only, the real binary
+// runs against a sandboxed HOME/TMPDIR and a ready --config fixture, and both
+// trees must be byte-identical before and after.
+//
+// config.source.init and config.source.update are local_operational_write without
+// --plan and are therefore only run in their --plan form.
+func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
+	binary := harnessBuild(t)
+	table := harnessLoadContract(t)
+
+	type realCase struct {
+		command harnessCommand
+		plan    bool
+	}
+	var cases []realCase
+	for _, name := range harnessCommandNames(table) {
+		command := table.Commands[name]
+		if command.effectiveSideEffectClass(false) == "read_only" {
+			cases = append(cases, realCase{command: command})
+		}
+		if command.supportsPlan() && command.effectiveSideEffectClass(true) == "read_only" && command.effectiveSideEffectClass(false) != "read_only" {
+			cases = append(cases, realCase{command: command, plan: true})
+		}
+	}
+	if len(cases) == 0 {
+		t.Fatal("no read_only commands found in the contract table")
+	}
+
+	for _, testCase := range cases {
+		label := testCase.command.name
+		if testCase.plan {
+			label += "/plan"
+		}
+		t.Run(label, func(t *testing.T) {
+			// Safe in parallel: every case owns its sandbox and its fixture, and
+			// every command under test is proven not to write to either.
+			t.Parallel()
+			sandbox := t.TempDir()
+			home := filepath.Join(sandbox, "home")
+			tmp := filepath.Join(sandbox, "tmp")
+			for _, dir := range []string{home, tmp} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fixture := harnessFixture(t, "ready")
+
+			argv := harnessArgv(testCase.command, testCase.plan, fixture)
+			beforeSandbox := harnessSnapshot(t, sandbox)
+			beforeFixture := harnessSnapshot(t, fixture)
+
+			started := time.Now()
+			stdout, stderr, exit := harnessRun(t, binary, home, tmp, argv)
+			t.Logf("argv=%v exit=%d in %s", argv, exit, time.Since(started).Round(time.Millisecond))
+
+			harnessAssertNoDelta(t, label+" sandbox", beforeSandbox, harnessSnapshot(t, sandbox))
+			harnessAssertNoDelta(t, label+" config fixture", beforeFixture, harnessSnapshot(t, fixture))
+
+			if stderr != "" {
+				t.Errorf("stderr must be empty for an envelope-producing run, got %q", stderr)
+			}
+			if !testCase.command.exitAllowed(exit) {
+				t.Errorf("exit=%d not in allowed_exits=%v stdout=%s", exit, testCase.command.AllowedExits, harnessTrim([]byte(stdout)))
+			}
+			object := harnessAssertSingleJSONObject(t, label, []byte(stdout))
+
+			// The envelope contract holds regardless of whether the sandboxed
+			// host let the storage probe run; storage commands may legitimately
+			// exit 5 here, so nothing asserts exit 0.
+			var envelope contract.Envelope
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+				t.Fatalf("decode envelope: %v", err)
+			}
+			harnessAssertEnvelope(t, testCase.command, envelope, exit, testCase.plan, testCase.command.ResultSchema != "" && !testCase.plan || testCase.plan && testCase.command.PlanResultSchema != "")
+			if object["side_effect_class"] != "read_only" {
+				t.Errorf("read_only invocation declared side_effect_class=%v", object["side_effect_class"])
+			}
+		})
+	}
+}
+
+// TestRealBinaryParseFailureEmitsUsageOnly pins the one documented exception to
+// "an envelope on stdout": an argv parse failure writes usage to stderr, nothing
+// to stdout, exits 1, and touches no file.
+func TestRealBinaryParseFailureEmitsUsageOnly(t *testing.T) {
+	binary := harnessBuild(t)
+	table := harnessLoadContract(t)
+	t.Parallel()
+
+	sandbox := t.TempDir()
+	home := filepath.Join(sandbox, "home")
+	tmp := filepath.Join(sandbox, "tmp")
+	for _, dir := range []string{home, tmp} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture := harnessFixture(t, "ready")
+	beforeSandbox := harnessSnapshot(t, sandbox)
+	beforeFixture := harnessSnapshot(t, fixture)
+
+	for _, argv := range [][]string{
+		{"storage", "apply", "--config", fixture},
+		{"not-a-command"},
+		{"--output", "xml", "version"},
+		{"config", "source", "init"},
+	} {
+		stdout, stderr, exit := harnessRun(t, binary, home, tmp, argv)
+		if exit != table.ArgvParseFailure.Exit {
+			t.Errorf("argv %v: exit=%d want %d", argv, exit, table.ArgvParseFailure.Exit)
+		}
+		if stdout != "" {
+			t.Errorf("argv %v: stdout must be empty on a parse failure, got %q", argv, stdout)
+		}
+		if strings.TrimSpace(stderr) == "" {
+			t.Errorf("argv %v: parse failure wrote no usage to stderr", argv)
+		}
+	}
+
+	harnessAssertNoDelta(t, "parse failure sandbox", beforeSandbox, harnessSnapshot(t, sandbox))
+	harnessAssertNoDelta(t, "parse failure fixture", beforeFixture, harnessSnapshot(t, fixture))
+}

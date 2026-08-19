@@ -3,6 +3,7 @@ package schema
 import (
 	"encoding/json"
 	"io/fs"
+	"strings"
 	"testing"
 )
 
@@ -11,8 +12,8 @@ func TestBundledSchemasAreJSONObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 14 {
-		t.Fatalf("bundled schema count=%d want=14", len(paths))
+	if len(paths) != 16 {
+		t.Fatalf("bundled document count=%d want=16", len(paths))
 	}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
@@ -24,8 +25,16 @@ func TestBundledSchemasAreJSONObjects(t *testing.T) {
 			if err := json.Unmarshal(data, &value); err != nil {
 				t.Fatalf("invalid JSON: %v", err)
 			}
-			if value["$schema"] != "https://json-schema.org/draft/2020-12/schema" || value["$id"] == nil {
-				t.Fatalf("missing schema identity: %v", value)
+			if strings.HasSuffix(path, ".schema.json") {
+				if value["$schema"] != "https://json-schema.org/draft/2020-12/schema" || value["$id"] == nil {
+					t.Fatalf("missing schema identity: %v", value)
+				}
+				return
+			}
+			// Non-schema bundled documents (command-contract.json, codes.json) are
+			// normative data and carry their own schema_version.
+			if value["schema_version"] != "1.0" {
+				t.Fatalf("bundled data document missing schema_version: %v", path)
 			}
 		})
 	}
