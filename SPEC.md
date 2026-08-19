@@ -43,14 +43,17 @@ Division of labour with existing tools:
 | `agentctl` | delegates and observes agent work | yes, on agents |
 | `machine-config-<host>` | this host's desired state | data only |
 
-`fleetctl` SHOULD consume `hostctl <class> status --json` instead of grepping
-host config files. Replacing inference with a typed read is the main reason
+`fleetctl` SHOULD consume `hostctl <class> status --output json` instead of
+grepping host config files. Replacing inference with a typed read is the main reason
 `hostctl` earns its existence beyond any single host.
 
 ## 3. Model
 
-**Host.** One machine. Identified by a stable id, never inferred from
-`ComputerName`.
+**Host.** One machine. Its canonical id is live-read from an adapter-declared OS
+identity authority (for example IOPlatformUUID or `/etc/machine-id`) with an
+evidence basis. It is never supplied by config or inferred from ComputerName,
+hostname, GUI state, or a network lookup. If no stable authority can be verified,
+factual reads report `host.id: null`; plan and apply are unavailable.
 
 **Class.** A domain of host state with its own prescription: `storage`,
 `secrets`, `network`, `services`. Classes are independent by construction (§2).
@@ -64,9 +67,17 @@ benefit is wanted, the plugin-versioning tax is not.
 **Capability.** A named thing an adapter can do for a class, with a status and
 structured constraints.
 
+**Prescription source.** The explicitly selected, locally materialised
+`machine-config-<host>` checkout. It is the only desired-state authority.
+Operational receipts, locks, and apply journals are evidence about execution;
+they MUST NOT contain desired state or override the prescription source.
+
 ## 4. Capability projection
 
-`hostctl capabilities <class> [--require <name[:constraint]>...]`
+```
+hostctl capabilities <class> \
+  [--require <capability>.<constraint>=<JSON-value>...]
+```
 
 Every capability MUST report one of three statuses:
 
@@ -75,37 +86,59 @@ Every capability MUST report one of three statuses:
 - `unavailable` — it cannot.
 
 Constraints MUST carry **assurance**, not merely availability. This is the
-central safety rule of the design. Two adapters that both "support"
-`secret_get` with materially different security properties MUST be
-distinguishable without reading source:
+central safety rule of the design. Each security-, durability-, or
+correctness-relevant constraint is a typed value with a `basis` of `probe`
+(directly observed now), `implementation` (guaranteed by this adapter version),
+`config` (prescribed but not observed), `inferred`, or `unknown`. `evidence`
+identifies the probe or implementation guarantee without exposing secret data.
+Two adapters that can both execute `secret_get` but provide materially
+different protection MUST be distinguishable without reading source:
 
 ```json
-{"secret_get": {"status": "supported",
-                "constraints": {"backing": "keychain",
-                                "hardware_backed": true,
-                                "requires_interactive_session": true,
-                                "readable_over_ssh": false}}}
-{"secret_get": {"status": "degraded",
-                "constraints": {"backing": "file",
-                                "hardware_backed": false,
-                                "mode": "0600",
-                                "encrypted_at_rest": false}}}
+{"secret_get": {"status": "degraded", "constraints": {
+  "backing": {"value": "keychain", "basis": "probe", "evidence": "keychain-domain-v1"},
+  "hardware_backed": {"value": true, "basis": "probe", "evidence": "keychain-acl-v1"},
+  "requires_interactive_session": {"value": true, "basis": "implementation",
+                                   "evidence": "darwin-keychain@1"}}}}
+{"secret_get": {"status": "degraded", "constraints": {
+  "backing": {"value": "file", "basis": "probe", "evidence": "lstat-v1"},
+  "mode": {"value": "0600", "basis": "probe", "evidence": "lstat-v1"},
+  "encrypted_at_rest": {"value": false, "basis": "unknown", "evidence": null}}}}
 ```
 
 A caller that needs a hardware-backed secret store MUST be able to demand it and
 receive a clean refusal rather than a silent downgrade:
 
 ```
-hostctl capabilities secrets --require secret_get:hardware_backed
+hostctl capabilities secrets --require secret_get.hardware_backed=true
 ```
 
-Projections MUST be live-probed and carry `probed_at` and `fresh_for_seconds`.
-An adapter MUST NOT report `supported` for anything it can only infer.
+Missing constraints never satisfy a requirement. Requirements compare the
+typed JSON value exactly; v1 has no ranges or implication rules. A requirement
+also fails unless its basis is `probe` or `implementation`. The response MUST
+show every requirement and whether it matched.
+
+Each capability carries `probed_at` and `valid_until`. The top-level status is
+`supported` only when the operation is executable and every baseline assurance
+constraint defined by its schema has a satisfactory `probe` or
+`implementation` basis. It is `degraded` when the operation is executable but
+an assurance is weaker, unverified, or interactive; otherwise it is
+`unavailable`. Configured intent and platform inference are never host facts.
+Timeout, permission denial, ambiguous output, or an expired probe fails closed.
+
+Assurance is not secrets-specific. Storage capabilities MUST expose, where
+relevant, the basis and limits of target identity, filesystem-boundary checks,
+open-handle detection, tracked/ignored-content inspection, reclaim
+recoverability, free-space measurement, and lock coverage. Supervisor
+capabilities must distinguish "unit file exists" from "loaded", "running", and
+"will survive reboot". An adapter schema fixes the required constraint keys;
+adapters cannot omit an inconvenient assurance and still report `supported`.
 
 ## 5. Verbs
 
-Per class: `status`, `plan`, `apply`, `doctor`, `inventory`.
-Global: `context`, `capabilities`, `schema`, `version`.
+Canonical grammar is `hostctl <class> <verb>`. Per class: `status`, `plan`,
+`apply`, `doctor`, `inventory`.
+Global read-only commands: `context`, `capabilities`, `schema`, `version`.
 
 | Verb | Mutates | Meaning |
 |---|---|---|
@@ -117,8 +150,10 @@ Global: `context`, `capabilities`, `schema`, `version`.
 | `context` | no | paths, config repo state, host summary, human gates |
 
 **Dry run is the default.** `plan` is what a bare class invocation does. `apply`
-MUST refuse to run without an explicit plan reference. There is no `--yes` that
-skips planning.
+MUST receive exactly one explicit `--plan <path>` reference to a complete plan
+artifact. It does not accept a digest alone, "latest", or an implicit cached
+plan. `plan` writes no file: its JSON result contains the artifact for the
+caller to save. There is no `--yes` that skips planning.
 
 ## 6. Plan and apply
 
@@ -128,8 +163,39 @@ A plan MUST be:
   at apply time,
 - **addressable** — identified by a digest over its own content,
 - **perishable** — invalid after `plans.max_age_minutes` (default 30),
-- **bounded** — subject to `automatic.max_items` and `automatic.max_bytes`, and
-  any truncation MUST be stated in the output.
+- **bounded** — subject to `automatic.max_items` and
+  `automatic.max_bytes_gib`, and any truncation MUST be stated in the output.
+
+The plan artifact contains `schema_version`, `host_id`, class and adapter id and
+version, hostctl major version, `created_at`, `expires_at`, prescription source
+identity and content digest, the capability projection digest, ordered actions,
+limits and truncation state, and its digest. Each action contains the literal
+path, operation, expected filesystem/device identity, and target identity and
+metadata observed by `lstat`; it contains no glob or selector. The digest is
+`sha256:<lowercase-hex>` over RFC 8785 JSON Canonicalization Scheme bytes with
+the `digest` member omitted. The plan schema requires UTC RFC 3339 timestamps,
+sets `expires_at` from the configured TTL, and permits at most 300 seconds of
+future clock skew. These rules are not adapter choices.
+
+A recursive reclaim is expanded at plan time into literal leaf and directory
+actions in safe post-order. Every filesystem entry that a destructive syscall
+may remove counts toward `max_items`; an adapter MUST NOT pass a planned parent
+path to an unbounded recursive-delete primitive. Apply never follows symlinks.
+An unplanned child appearing later is left intact and causes its parent removal
+to fail partial rather than being swept into the approved action.
+
+`apply` MUST reject the whole plan before acting when its digest is wrong; its
+host, class, adapter major version, or config digest differs; its timestamps are
+expired or implausibly in the future; it was truncated; required capabilities
+are no longer satisfactory; or the current config source is not `ready` (§9).
+There is no override. A bounded but truncated plan is useful for review but is
+not authorisation to mutate.
+
+Apply reads the plan file once into memory before validation and never follows
+changes to that file. Immediately before each destructive action it rechecks
+the source content digest and every target gate as one precondition set. A
+config change, path substitution, mount change, or newly indeterminate probe
+therefore rejects that action.
 
 `apply` MUST re-verify every gate for each target immediately before acting on
 that target, on the exact path it is about to touch. A target failing re-check is
@@ -139,6 +205,38 @@ where re-check rejected everything is a failure signal, not a quiet success.
 This is deliberately macctl's plan/apply discipline, generalised. The
 `max_age_minutes` TTL and the frozen-manifest-plus-digest approval shape are
 taken directly from it.
+
+Apply is idempotent per action: the exact target already being absent is
+`already_absent`, not an error; the target path resolving to a different object
+is `skipped_gate`, never a deletion. Successes are not rolled back when a later
+action fails. The result reports every action as `applied`, `already_absent`,
+`skipped_gate`, `uncertain`, or `failed`. Any `failed`, `skipped_gate`, or
+`uncertain` result makes the run partial; a replay can safely finish remaining
+actions while the plan is fresh.
+
+Apply maintains an owner-only operational journal, not desired state. Before a
+destructive syscall it durably records the plan/action digest and `started`;
+afterward it durably records the outcome and measured bytes. On restart, a
+`started` action without an outcome is reported as `uncertain` and is resolved
+only by the same exact-target re-check; it is never assumed applied. Journal
+write or sync failure prevents the destructive syscall and is an operational
+failure.
+
+Any command that combines config with a host probe reads and hashes the config
+before and after the probe. A change produces no plan and no prescription-health
+claim. This detects non-hostctl edits that advisory locking cannot prevent.
+
+Status, capabilities, plans, inventory, and doctor take a shared
+per-host/per-class advisory lock; apply takes it exclusively from preflight
+through its final journal record. Locks use a fixed, owner-only, pre-provisioned
+runtime inode reported by `context`, work without a GUI on Darwin and Linux, and
+are released by the kernel on process death. A read-only command never creates
+the inode; if it is absent, consistency-sensitive commands fail and context
+reports the installation defect. The default is no waiting. Lock contention or
+a lock timeout is a reported refusal, including holder metadata when safely
+available. This lock only coordinates hostctl; applying while an incumbent
+actor can mutate the same class is forbidden unless that actor participates in
+the same lock protocol.
 
 ## 7. Doctor, and the two directions of drift
 
@@ -151,23 +249,81 @@ taken directly from it.
    that matches nothing, a path that no longer exists, a rule whose selector has
    silently stopped selecting.
 
-Direction 2 is the failure mode this project was created by. A class MUST provide
-at least one assertion that fails when its own selectors have gone vacuous — for
-`storage`, that a class whose roots exist and whose eligibility is `auto` matches
-zero candidates across repeated runs while pressure is rising.
+Direction 2 is the failure mode this project was created by. It cannot be
+derived from "zero eligible deletions": an empty class may be healthy. Every
+automatic storage class therefore MUST declare a measurable coverage contract:
+`min_discovered_items`, plus either a positive `min_matched_items` or an
+explicit `allow_no_matches` exception with a reason and expiry. `discovered`
+means all entries reached by the bounded root traversal; `matched` means entries
+selected by names/markers before age, size, pressure eligibility, and destructive
+gates; `eligible` and `planned` are reported separately. Doctor reports all
+counts, roots, selector digest, assertions, and an evidence sample.
 
-An escalation that reclaims nothing while headroom is short is an alarm, not a
+An expired exception, a missing root, discovery below its floor, or a selector
+that cannot be evaluated is direction-2 drift. Matches below their floor are
+drift; zero eligible or planned items can still be healthy. A probe error or
+insufficient permission is `indeterminate`, not healthy, and makes doctor fail
+closed. This makes the motivating 2-of-76 layout change expressible and testable
+as, for example, `min_discovered_items: 60` and `min_matched_items: 60`; merely
+checking that one root exists would not catch it.
+
+An apply that reclaims nothing while headroom is below the prescribed reserve,
+or whose measured reclaimed bytes materially disagree with successful action
+records, is a named `ineffective_reclaim` finding and a partial failure, not a
 quiet success.
 
-## 8. Output contract
+## 8. Output and failure contract
 
-- Default output is JSON with `schema_version`, `ok`, `result`, `warnings`,
-  `next_actions`. `--output text` gives compact agent-facing text.
-- Every command declares a `side_effect_class`: `read_only`,
-  `local_operational_write`, `external_side_effect`.
-- Exit codes: `0` success, `1` usage/config error, `2` gate refusal (the tool
-  worked and declined), `3` partial completion with reported failures.
-- `schema` lists normative JSON schema files.
+Stdout contains exactly one JSON document by default, including on failure.
+Diagnostics that cannot be represented because argument parsing failed go to
+stderr; otherwise stderr is empty. `--output text` changes presentation, not
+meaning or exit status. The normative envelope is:
+
+```json
+{"schema_version":"1.0","command":"storage.status","request_id":"...",
+ "generated_at":"...","host":{"id":"..."},
+ "config":{"state":"ready","source":"...","digest":"..."},
+ "side_effect_class":"read_only","ok":true,"result":{},
+ "warnings":[],"errors":[],"next_actions":[],
+ "limits":{"limited":false,"reason":null}}
+```
+
+`warnings`, `errors`, and `next_actions` are arrays of objects with stable
+`code`, human-readable `message`, and structured `details`; consumers MUST use
+codes, not messages. `result` is a command-specific object or `null` on failure.
+`limits.limited` is true for any item, byte, time, or probe budget that stopped
+work, and says which budget was hit. Unknown fields may be ignored; missing
+required fields are a schema violation. Paths and secret values are redacted
+according to the command schema, never opportunistically.
+
+`request_id` is a UUID generated in memory for the invocation, and all envelope
+timestamps are UTC RFC 3339. Command schemas state which result fields may be
+`null`; JSON `null`, an absent field, and an empty collection are not
+interchangeable.
+
+`context.result.human_gates` is an array of `{id, status, reason, evidence}`.
+Status is `satisfied`, `required`, or `unavailable`. A plan names every human
+gate its handler requires; apply re-probes each one and refuses unless all are
+`satisfied`. A TTY or GUI process existing is not evidence that a human approved
+the requested action.
+
+Every command declares one `side_effect_class`: `read_only`,
+`local_operational_write`, or `external_side_effect`. `storage.apply` is
+`local_operational_write`; deletion is not mislabeled merely because it has no
+network effect. Read-only commands do not refresh config, create locks or cache
+files, update access times intentionally, or append observation history.
+
+Exit codes are stable: `0` complete success; `1` CLI usage error; `2` safety or
+capability refusal with no requested action performed; `3` partial completion;
+`4` absent, stale, host-mismatched, or malformed config/input; `5` operational
+or internal failure. A limit before any action is a refusal (`2`); a limit after
+some actions is partial (`3`). Multiple failures use the most severe outcome in
+the order `5`, `3`, `4`, `2`, `1`. `ok` is true only for exit `0`. A signal or
+crash may prevent an envelope; apply's journal must make the uncertain action
+visible to the next run.
+
+`hostctl schema` lists bundled normative JSON schemas and their digests. All
+examples in this document are illustrative subsets unless labelled normative.
 
 ## 9. Configuration
 
@@ -178,10 +334,33 @@ split.
   facts.
 - **`machine-config-<host>`** holds the desired state: class definitions,
   thresholds, roots, markers, pins.
-- Config sources MUST be explicit and fast-forward only. `hostctl config source`
-  materialises a reviewed config; it never fetches implicitly.
-- A host with no config repo MUST still work read-only, reporting `unconfigured`
-  rather than assuming defaults that could authorise deletion.
+- Config resolution is deterministic: explicit `--config <dir>` first, then the
+  single host-local source pointer reported by `context`; there is no cwd search.
+  Config sources MUST be local, explicit, and activated fast-forward only by the
+  host's existing config authority. Hostctl does not fetch, pull, repair,
+  materialise, or activate config.
+- The source identity includes canonical path, host id, commit (when Git-backed),
+  cleanliness, content digest, `reviewed_at`, and `valid_until`. Its state is
+  exactly one of `ready`, `absent`, `malformed`, `host_mismatch`, `dirty`, or
+  `stale`. `stale` means `valid_until` has passed; lack of network knowledge is
+  reported separately as `remote_freshness: unknown`, never guessed to be
+  current or stale. Activation receipts are operational provenance, not a
+  second desired-state source.
+- `reviewed_at` and `valid_until` are required UTC RFC 3339 values, and
+  `valid_until` MUST be later. A missing or invalid value is `malformed`, not an
+  infinite validity period.
+- `version`, `schema`, `context`, `capabilities`, and factual inventory/status
+  probes work without config and report `config.state`. Prescription-derived
+  fields are `null` with a stable warning, not filled by defaults. `plan`,
+  `apply`, and prescription agreement in `doctor` require `ready` config;
+  otherwise they make no mutation and exit `4`. Malformed or unknown fields,
+  duplicate class names, non-canonical roots, and host-id mismatch fail closed.
+- Successful factual `status`, `inventory`, and `capabilities` probes without
+  ready config exit `0` with a config warning; they do not claim prescription
+  health. `doctor`, `plan`, and `apply` exit `4` in that state. A failed
+  `capabilities --require` is instead a gate refusal (`2`).
+- A dirty source can be inspected by read-only commands but never authorises a
+  plan or apply. A plan binds the complete content digest, not merely Git HEAD.
 
 ## 10. Class: storage (v1)
 
@@ -193,7 +372,8 @@ implementation's shape wearing a costume.
 Config shape, generalised from `machine-config/storage/ephemeral.yaml`:
 
 ```json
-{"headroom": {"warn_free_gib": 300, "critical_free_gib": 150,
+{"host_id": "darwin:4F...", "reviewed_at": "...", "valid_until": "...",
+ "headroom": {"warn_free_gib": 300, "critical_free_gib": 150,
               "protected_reserve_gib": 150, "growth_warn_gib_per_hour": 100},
  "plans": {"max_age_minutes": 30},
  "automatic": {"max_items": 500, "max_bytes_gib": 200},
@@ -204,11 +384,13 @@ Config shape, generalised from `machine-config/storage/ephemeral.yaml`:
                                    "all_children": false,
                                    "exclude_names": []}],
                         "name_globs": [], "marker_names": [],
+                        "coverage": {"min_discovered_items": 1,
+                                     "min_matched_items": 1},
                         "description": "..."}}}
 ```
 
 Capabilities: `free_space`, `growth_rate`, `class_plan`, `class_apply`,
-`protect`, `worktree_reclaim`, `clone_backed_copy`.
+`worktree_reclaim`, `clone_backed_copy`.
 
 Adapter constraints that MUST be reported rather than assumed:
 
@@ -223,7 +405,16 @@ Adapter constraints that MUST be reported rather than assumed:
 
 Non-negotiable gates for any storage handler: never remove tracked files, never
 force-remove a registered worktree, never tolerate ignored content that could be
-a credential, and re-verify open handles immediately before deletion.
+a credential, and re-verify open handles immediately before deletion. In v1,
+ignored content blocks deletion unless every ignored path matches a closed,
+adapter-versioned allowlist of known generated artifacts and no credential
+marker or secret-pattern probe matches. The allowlist is executable behavior,
+not per-host desired state. An unavailable, partial, timed-out, or
+permission-denied Git, credential, or open-handle probe rejects the target.
+
+Protection remains an existing on-disk authority in v1. Adapters recognize the
+configured marker names, report their evidence, and refuse marked targets;
+hostctl does not add `protect`/`unprotect` verbs or relocate markers into config.
 
 ## 11. Class: secrets (v2, sketch)
 
@@ -245,7 +436,3 @@ merely because the CLI accepts the verb.
 2. Does `hostctl` own scheduling (loading launchd/systemd units), or only
    describe and verify them? Draft: describes and verifies; the host's own
    supervisor remains the authority.
-3. How does a class express "this needs a human"? macctl has explicit human
-   gates in `context`; the draft keeps that but has not typed it.
-4. Whether `protect`/`unprotect` markers live in config or on disk. macctl uses
-   on-disk markers; m4-air uses `DISK_SPACE_KEEP` files. Draft keeps on-disk.
