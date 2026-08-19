@@ -1,1 +1,91 @@
-{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"hostctl/storage-config/1.0","type":"object","additionalProperties":false,"required":["host_id","reviewed_at","valid_until","headroom","plans","automatic","classes"],"properties":{"host_id":{"type":"string","minLength":1},"reviewed_at":{"type":"string","format":"date-time"},"valid_until":{"type":"string","format":"date-time"},"headroom":{"type":"object","additionalProperties":false,"required":["warn_free_gib","critical_free_gib","protected_reserve_gib","growth_warn_gib_per_hour"],"properties":{"warn_free_gib":{"type":"number","minimum":0},"critical_free_gib":{"type":"number","minimum":0},"protected_reserve_gib":{"type":"number","minimum":0},"growth_warn_gib_per_hour":{"type":"number","minimum":0}}},"plans":{"type":"object","additionalProperties":false,"required":["max_age_minutes"],"properties":{"max_age_minutes":{"type":"integer","minimum":1}}},"automatic":{"type":"object","additionalProperties":false,"required":["max_items","max_bytes_gib"],"properties":{"max_items":{"type":"integer","minimum":1},"max_bytes_gib":{"type":"number","minimum":0}}},"classes":{"type":"object","minProperties":1,"additionalProperties":{"$ref":"#/$defs/class"}}},"$defs":{"class":{"type":"object","additionalProperties":false,"required":["eligibility","handler","min_age_hours","min_size_mib","roots","name_globs","marker_names","coverage","description"],"properties":{"eligibility":{"enum":["auto","review"]},"handler":{"type":"string","minLength":1},"min_age_hours":{"type":"number","minimum":0},"min_size_mib":{"type":"number","minimum":0},"roots":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/root"}},"name_globs":{"type":"array","items":{"type":"string"}},"marker_names":{"type":"array","items":{"type":"string"}},"coverage":{"type":"object","additionalProperties":false,"required":["min_discovered_items","min_matched_items"],"properties":{"min_discovered_items":{"type":"integer","minimum":0},"min_matched_items":{"type":"integer","minimum":0}}},"description":{"type":"string"}}},"root":{"type":"object","additionalProperties":false,"required":["path","max_depth","all_children","exclude_names"],"properties":{"path":{"type":"string","pattern":"^/"},"max_depth":{"type":"integer","minimum":0},"all_children":{"type":"boolean"},"exclude_names":{"type":"array","items":{"type":"string"}}}}}}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-config/2.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes"],
+  "properties": {
+    "schema_version": {"const": "2.0"},
+    "host_id": {"type": "string", "minLength": 1},
+    "reviewed_at": {"type": "string", "format": "date-time"},
+    "valid_until": {"type": "string", "format": "date-time"},
+    "headroom": {
+      "type": "object", "additionalProperties": false,
+      "required": ["warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour"],
+      "properties": {
+        "warn_free_gib": {"type": "number", "minimum": 0},
+        "critical_free_gib": {"type": "number", "minimum": 0},
+        "protected_reserve_gib": {"type": "number", "minimum": 0},
+        "growth_warn_gib_per_hour": {"type": "number", "minimum": 0}
+      }
+    },
+    "plans": {"type": "object", "additionalProperties": false, "required": ["max_age_minutes"], "properties": {"max_age_minutes": {"type": "integer", "minimum": 1}}},
+    "automatic": {"type": "object", "additionalProperties": false, "required": ["max_items", "max_bytes_gib"], "properties": {"max_items": {"type": "integer", "minimum": 1, "maximum": 10000000}, "max_bytes_gib": {"type": "number", "minimum": 0, "maximum": 8388607}}},
+    "classes": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/class"}}
+  },
+  "$defs": {
+    "class": {
+      "type": "object", "additionalProperties": false,
+      "required": ["eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description"],
+      "properties": {
+        "eligibility": {"enum": ["auto", "review"]},
+        "handler": {"enum": ["bounded_tree", "worktree_artifacts"]},
+        "handler_parameters": {"$ref": "#/$defs/handler_parameters"},
+        "roots": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/root"}},
+        "name_globs": {"type": "array", "items": {"type": "string"}},
+        "protect_markers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}},
+        "disposable_markers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}},
+        "sentinels": {"type": "object", "additionalProperties": {"$ref": "#/$defs/sentinel"}},
+        "require_sentinels": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "age": {"$ref": "#/$defs/age"},
+        "retention": {"$ref": "#/$defs/retention"},
+        "exact_pins": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}},
+        "coverage": {"$ref": "#/$defs/coverage"},
+        "description": {"type": "string"}
+      },
+      "allOf": [
+        {"if": {"properties": {"handler": {"const": "bounded_tree"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "bounded"}}}}}}}},
+        {"if": {"properties": {"handler": {"const": "worktree_artifacts"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "staged_worktrees"}}}}}}}}
+      ]
+    },
+    "root": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "max_depth", "all_children", "exclude_names"],
+      "properties": {"path": {"type": "string", "pattern": "^/"}, "max_depth": {"type": "integer", "minimum": 0}, "all_children": {"type": "boolean"}, "exclude_names": {"type": "array", "items": {"type": "string"}}}
+    },
+    "handler_parameters": {
+      "type": "object", "additionalProperties": false, "required": ["discovery", "sub_actions"],
+      "properties": {
+        "discovery": {
+          "type": "object", "additionalProperties": false, "required": ["mode"],
+          "properties": {
+            "mode": {"enum": ["bounded", "staged_worktrees"]},
+            "worktree_marker": {"type": "string"}, "worktree_max_depth": {"type": "integer", "minimum": 0},
+            "artifact_names": {"type": "array", "items": {"type": "string"}}, "artifact_max_depth": {"type": "integer", "minimum": 0},
+            "prune_at_artifact_match": {"type": "boolean"}
+          }
+        },
+        "sub_actions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["type", "relative_globs"], "properties": {"type": {"const": "prune_matching_descendants"}, "relative_globs": {"type": "array", "minItems": 1, "items": {"type": "string"}}}}
+      }
+    },
+    "sentinel": {
+      "type": "object", "additionalProperties": false, "required": ["type"],
+      "properties": {
+        "type": {"enum": ["git_ignored", "git_tracked_empty", "parent_has_file"]},
+        "parent_files_by_candidate": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["all_of", "any_of"], "properties": {"all_of": {"type": "array", "items": {"type": "string"}}, "any_of": {"type": "array", "items": {"type": "string"}}}}}
+      }
+    },
+    "age": {"type": "object", "additionalProperties": false, "required": ["source", "min_age_hours", "exclude_globs"], "properties": {"source": {"enum": ["self", "recursive", "recursive_excluding"]}, "min_age_hours": {"type": "number", "minimum": 0}, "exclude_globs": {"type": "array", "items": {"type": "string"}}}},
+    "retention": {"type": "object", "additionalProperties": false, "required": ["keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"], "properties": {"keep_most_recent": {"type": "integer", "minimum": 0}, "size_floor_mib": {"type": "number", "minimum": 0}, "below_floor_min_age_hours": {"type": "number", "minimum": 0}}},
+    "coverage": {
+      "type": "object", "additionalProperties": false, "required": ["min_discovered_items"],
+      "properties": {
+        "min_discovered_items": {"type": "integer", "minimum": 0},
+        "min_matched_items": {"type": "integer", "minimum": 1},
+        "allow_no_matches": {"type": "object", "additionalProperties": false, "required": ["reason", "expires_at"], "properties": {"reason": {"type": "string", "minLength": 1}, "expires_at": {"type": "string", "format": "date-time"}}}
+      },
+      "oneOf": [{"required": ["min_matched_items"]}, {"required": ["allow_no_matches"]}]
+    }
+  }
+}
+}

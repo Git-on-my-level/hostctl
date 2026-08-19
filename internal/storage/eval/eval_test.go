@@ -1,0 +1,159 @@
+package eval
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"hostctl/internal/config"
+)
+
+func TestDirection2CatchesTwoOfSeventySixLayoutChange(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 76; i++ {
+		name := filepath.Join(root, "artifact-"+twoDigits(i))
+		if i >= 2 {
+			name = filepath.Join(root, "new-layout-"+twoDigits(i))
+		}
+		if err := os.Mkdir(name, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := basicClass(root)
+	class.NameGlobs = []string{"artifact-*"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 60, MinMatchedItems: 60}
+	report := Evaluate("artifacts", class, time.Now().Add(time.Second))
+	if report.Discovered != 76 || report.Matched != 2 || report.State != "drift" {
+		t.Fatalf("report discovered=%d matched=%d state=%s", report.Discovered, report.Matched, report.State)
+	}
+	if report.Roots[0].Status != "present" {
+		t.Fatalf("motivating failure must retain an existing root: %+v", report.Roots)
+	}
+}
+
+func TestMarkerPolarityExactPinsRankAndRecursiveExclusion(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"com.omi.omi-beta", "com.omi.omi-beta156-deadzone", "recent", "protected"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "protected", "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-72 * time.Hour)
+	for _, name := range []string{"com.omi.omi-beta", "com.omi.omi-beta156-deadzone"} {
+		if err := os.Chtimes(filepath.Join(root, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	contaminated := filepath.Join(root, "com.omi.omi-beta156-deadzone", "state.db-shm")
+	if err := os.WriteFile(contaminated, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Dir(contaminated), old, old); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Roots[0].AllChildren = true
+	class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	class.Age = config.AgePolicy{Source: "recursive_excluding", MinAgeHours: 24, ExcludeGlobs: []string{"*.db-shm"}}
+	class.Retention = &config.RetentionPolicy{KeepMostRecent: 1, SizeFloorMiB: 0, BelowFloorMinAgeHours: 1440}
+	class.ExactPins = []string{"com.omi.omi-beta"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 4, MinMatchedItems: 4}
+	report := Evaluate("identities", class, time.Now().Add(time.Second))
+	if report.State != "healthy" {
+		t.Fatalf("report=%+v", report)
+	}
+	eligible := map[string]bool{}
+	for _, candidate := range report.Candidates {
+		eligible[candidate.Identifier] = true
+	}
+	if !eligible["com.omi.omi-beta156-deadzone"] {
+		t.Fatalf("exact beta pin behaved as substring/glob: %+v", report.Candidates)
+	}
+	if eligible["com.omi.omi-beta"] || eligible["protected"] {
+		t.Fatalf("pin or protect marker failed: %+v", report.Candidates)
+	}
+	ranked := 0
+	for _, retained := range report.Retained {
+		if retained.Reason == "retained_by_rank" {
+			ranked++
+		}
+	}
+	if ranked != 1 {
+		t.Fatalf("rank retention kept %d candidates want 1: %+v", ranked, report.Retained)
+	}
+}
+
+func TestDirection2FailureModesAndAgeSources(t *testing.T) {
+	now := time.Now().Add(time.Second)
+	missing := basicClass(filepath.Join(t.TempDir(), "missing"))
+	missing.Coverage = config.Coverage{MinDiscoveredItems: 0, MinMatchedItems: 1}
+	if report := Evaluate("missing", missing, now); report.State != "drift" {
+		t.Fatalf("missing root state=%s", report.State)
+	}
+	emptyRoot := t.TempDir()
+	expired := basicClass(emptyRoot)
+	expired.Coverage = config.Coverage{MinDiscoveredItems: 0, AllowNoMatches: &config.NoMatchesException{Reason: "temporary", ExpiresAt: now.Add(-time.Hour).Format(time.RFC3339)}}
+	if report := Evaluate("expired", expired, now); report.State != "drift" {
+		t.Fatalf("expired exception state=%s", report.State)
+	}
+	invalid := basicClass(emptyRoot)
+	invalid.NameGlobs = []string{"["}
+	invalid.Coverage = config.Coverage{MinDiscoveredItems: 0, MinMatchedItems: 1}
+	if report := Evaluate("invalid", invalid, now); report.State != "drift" {
+		t.Fatalf("invalid selector state=%s", report.State)
+	}
+	nonRepo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(nonRepo, "artifact"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	indeterminate := basicClass(nonRepo)
+	indeterminate.Roots[0].AllChildren = true
+	indeterminate.Sentinels = map[string]config.Sentinel{"ignored": {Type: "git_ignored"}}
+	indeterminate.RequireSentinels = []string{"ignored"}
+	indeterminate.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	if report := Evaluate("git", indeterminate, now); report.State != "indeterminate" {
+		t.Fatalf("probe error state=%s evidence=%+v", report.State, report.EvidenceSample)
+	}
+
+	ageRoot := t.TempDir()
+	candidate := filepath.Join(ageRoot, "identity")
+	if err := os.Mkdir(candidate, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-72 * time.Hour)
+	oldFile := filepath.Join(candidate, "old")
+	if err := os.WriteFile(oldFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	contaminated := filepath.Join(candidate, "state.db-shm")
+	if err := os.WriteFile(contaminated, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(oldFile, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(candidate, old, old); err != nil {
+		t.Fatal(err)
+	}
+	base := basicClass(ageRoot)
+	base.Roots[0].AllChildren = true
+	base.Age = config.AgePolicy{Source: "recursive", MinAgeHours: 24, ExcludeGlobs: []string{}}
+	base.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	if report := Evaluate("recursive", base, now); report.Eligible != 0 {
+		t.Fatalf("recursive age ignored newest contaminated file: %+v", report)
+	}
+	base.Age = config.AgePolicy{Source: "recursive_excluding", MinAgeHours: 24, ExcludeGlobs: []string{"*.db-shm"}}
+	if report := Evaluate("excluding", base, now); report.Eligible != 1 {
+		t.Fatalf("recursive exclusion did not restore real age: %+v", report)
+	}
+}
+
+func basicClass(root string) config.Class {
+	return config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Description: "fixture"}
+}
+
+func twoDigits(value int) string { return string(rune('0'+value/10)) + string(rune('0'+value%10)) }

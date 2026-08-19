@@ -241,10 +241,12 @@ func (a *Adapter) Capabilities(observation *Observation, probeErr error, now tim
 	impl := func(value any, evidence string) contract.Constraint {
 		return constraint(value, "implementation", evidence, "guarantee")
 	}
-	set["class_plan"] = contract.Capability{Status: "unavailable", Executable: false, ProbedAt: probed, ValidUntil: valid, ProbeState: probeState(probeErr), Constraints: map[string]contract.Constraint{
-		"target_identity": impl("lstat_device_inode", "darwin-apfs-target-identity@1"), "filesystem_boundary": impl("statfs_device", "darwin-apfs-filesystem-boundary@1"), "open_handle_probe": unknown(), "tracked_content_probe": unknown(), "ignored_content_probe": unknown(), "reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"), "lock_coverage": impl("m0_readers_only", "hostctl-executable-shared-flock@1"), "availability_reason": impl("outside_m0", "hostctl-m0-scope@1"),
+	set["class_plan"] = contract.Capability{Status: "degraded", Executable: true, ProbedAt: probed, ValidUntil: valid, ProbeState: probeState(probeErr), Constraints: map[string]contract.Constraint{
+		"target_identity": impl("lstat_device_inode", "darwin-apfs-target-identity@2"), "filesystem_boundary": impl("lstat_device", "darwin-apfs-filesystem-boundary@2"), "open_handle_probe": unknown(), "tracked_content_probe": impl("config_named_git_sentinel", "storage-evaluator@2"), "ignored_content_probe": impl("config_named_git_sentinel", "storage-evaluator@2"), "reclaim_recoverability": impl("plan_only_no_reclaim", "storage-plan-read-only@2"), "lock_coverage": impl("readers_only", "hostctl-executable-shared-flock@1"), "degradation_reason": impl("open_handles_are_apply_time_only_and_apply_is_unavailable", "storage-plan-read-only@2"),
 	}}
-	set["class_apply"] = set["class_plan"]
+	set["class_apply"] = contract.Capability{Status: "unavailable", Executable: false, ProbedAt: probed, ValidUntil: valid, ProbeState: probeState(probeErr), Constraints: map[string]contract.Constraint{
+		"target_identity": impl("lstat_device_inode", "darwin-apfs-target-identity@2"), "filesystem_boundary": impl("lstat_device", "darwin-apfs-filesystem-boundary@2"), "open_handle_probe": unknown(), "tracked_content_probe": unknown(), "ignored_content_probe": unknown(), "reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"), "lock_coverage": impl("readers_only", "hostctl-executable-shared-flock@1"), "availability_reason": impl("not_implemented", "hostctl-m1-scope@1"),
+	}}
 	set["worktree_reclaim"] = contract.Capability{Status: "unavailable", Executable: false, ProbedAt: probed, ValidUntil: valid, ProbeState: probeState(probeErr), Constraints: map[string]contract.Constraint{
 		"registered_worktree_probe": unknown(), "tracked_content_probe": unknown(), "ignored_content_probe": unknown(), "open_handle_probe": unknown(), "lock_coverage": impl("m0_readers_only", "hostctl-executable-shared-flock@1"), "availability_reason": impl("outside_m0", "hostctl-m0-scope@1"),
 	}}

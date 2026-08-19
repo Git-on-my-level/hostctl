@@ -1,0 +1,623 @@
+package eval
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"hostctl/internal/config"
+)
+
+const evidenceLimit = 8
+
+type Candidate struct {
+	Path       string    `json:"path"`
+	Identifier string    `json:"identifier"`
+	AgeTime    time.Time `json:"-"`
+	AgeAt      string    `json:"age_at"`
+	SizeBytes  int64     `json:"size_bytes"`
+	Reason     string    `json:"reason"`
+}
+
+type Assertion struct {
+	Name     string `json:"name"`
+	Expected any    `json:"expected"`
+	Actual   any    `json:"actual"`
+	Status   string `json:"status"`
+}
+
+type Evidence struct {
+	Path    string   `json:"path"`
+	Outcome string   `json:"outcome"`
+	Details []string `json:"details"`
+}
+
+type RootReport struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+type Report struct {
+	Name           string       `json:"name"`
+	State          string       `json:"state"`
+	Discovered     int          `json:"discovered"`
+	Matched        int          `json:"matched"`
+	Eligible       int          `json:"eligible"`
+	Planned        int          `json:"planned"`
+	Roots          []RootReport `json:"roots"`
+	SelectorDigest string       `json:"selector_digest"`
+	Assertions     []Assertion  `json:"assertions"`
+	EvidenceSample []Evidence   `json:"evidence_sample"`
+	Candidates     []Candidate  `json:"-"`
+	Retained       []Candidate  `json:"-"`
+}
+
+type evaluatedCandidate struct {
+	candidate Candidate
+	safe      bool
+	pinned    bool
+}
+
+func Evaluate(name string, class config.Class, now time.Time) Report {
+	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}}
+	report.SelectorDigest = selectorDigest(class)
+	if err := validateGlobs(class); err != nil {
+		report.State = "drift"
+		report.Assertions = append(report.Assertions, Assertion{"selector_evaluable", true, err.Error(), "failed"})
+		return report
+	}
+	report.Assertions = append(report.Assertions, Assertion{"selector_evaluable", true, true, "passed"})
+
+	var matched []string
+	seen := map[string]bool{}
+	for _, root := range class.Roots {
+		rr := RootReport{Path: root.Path, Status: "present"}
+		info, err := os.Stat(root.Path)
+		if err != nil {
+			rr.Error = err.Error()
+			if errors.Is(err, fs.ErrNotExist) {
+				rr.Status, report.State = "missing", "drift"
+			} else {
+				rr.Status, report.State = "indeterminate", "indeterminate"
+			}
+			report.Roots = append(report.Roots, rr)
+			continue
+		}
+		if !info.IsDir() {
+			rr.Status, rr.Error, report.State = "invalid", "root is not a directory", "drift"
+			report.Roots = append(report.Roots, rr)
+			continue
+		}
+		var found []string
+		if class.HandlerParameters.Discovery.Mode == "staged_worktrees" {
+			found, err = discoverStaged(root, class, &report)
+		} else {
+			found, err = discoverBounded(root, class, &report)
+		}
+		if err != nil {
+			rr.Status, rr.Error, report.State = "indeterminate", err.Error(), "indeterminate"
+		}
+		report.Roots = append(report.Roots, rr)
+		for _, path := range found {
+			if !seen[path] {
+				seen[path] = true
+				matched = append(matched, path)
+			}
+		}
+	}
+	sort.Strings(matched)
+	report.Matched = len(matched)
+
+	items := make([]evaluatedCandidate, 0, len(matched))
+	for _, path := range matched {
+		candidate, safe, pinned, err := evaluateCandidate(path, class, now)
+		if err != nil {
+			report.State = "indeterminate"
+			addEvidence(&report, path, "indeterminate", err.Error())
+			continue
+		}
+		items = append(items, evaluatedCandidate{candidate, safe, pinned})
+		if !safe {
+			addEvidence(&report, path, "ineligible", candidate.Reason)
+		}
+	}
+
+	if class.Retention == nil {
+		for _, item := range items {
+			if item.safe && !item.pinned && oldEnough(item.candidate.AgeTime, now, class.Age.MinAgeHours) {
+				item.candidate.Reason = "eligible"
+				report.Candidates = append(report.Candidates, item.candidate)
+				addEvidence(&report, item.candidate.Path, "eligible", candidateEvidence(item.candidate, class)...)
+			} else if item.safe {
+				item.candidate.Reason = firstReason(item.pinned, "exact_pin", "age_below_minimum")
+				report.Retained = append(report.Retained, item.candidate)
+				addEvidence(&report, item.candidate.Path, "retained", item.candidate.Reason)
+			}
+		}
+	} else {
+		applyRetention(class, now, items, &report)
+	}
+	sort.Slice(report.Candidates, func(i, j int) bool {
+		if report.Candidates[i].AgeTime.Equal(report.Candidates[j].AgeTime) {
+			return report.Candidates[i].Path < report.Candidates[j].Path
+		}
+		return report.Candidates[i].AgeTime.Before(report.Candidates[j].AgeTime)
+	})
+	report.Eligible = len(report.Candidates)
+	report.Planned = report.Eligible
+	coverageAssertions(class, now, &report)
+	return report
+}
+
+func discoverBounded(root config.Root, class config.Class, report *Report) ([]string, error) {
+	var matches []string
+	err := filepath.WalkDir(root.Path, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == root.Path {
+			return nil
+		}
+		rel, err := filepath.Rel(root.Path, path)
+		if err != nil {
+			return err
+		}
+		depth := pathDepth(rel)
+		if contains(root.ExcludeNames, entry.Name()) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if depth > root.MaxDepth {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		report.Discovered++
+		matched, err := selectorMatches(path, entry.Name(), entry.IsDir(), depth == 1 && root.AllChildren, class)
+		if err != nil {
+			return err
+		}
+		if matched {
+			matches = append(matches, path)
+		}
+		return nil
+	})
+	return matches, err
+}
+
+func discoverStaged(root config.Root, class config.Class, report *Report) ([]string, error) {
+	d := class.HandlerParameters.Discovery
+	if d.WorktreeMarker == "" || len(d.ArtifactNames) == 0 || d.WorktreeMaxDepth < 0 || d.ArtifactMaxDepth < 0 {
+		return nil, fmt.Errorf("invalid staged discovery parameters")
+	}
+	var worktrees []string
+	err := filepath.WalkDir(root.Path, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == root.Path {
+			return nil
+		}
+		rel, _ := filepath.Rel(root.Path, path)
+		depth := pathDepth(rel)
+		if depth > d.WorktreeMaxDepth {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		report.Discovered++
+		if entry.IsDir() {
+			if _, err := os.Lstat(filepath.Join(path, d.WorktreeMarker)); err == nil {
+				worktrees = append(worktrees, path)
+				return filepath.SkipDir
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var matches []string
+	for _, worktree := range worktrees {
+		err = filepath.WalkDir(worktree, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if path == worktree {
+				return nil
+			}
+			rel, _ := filepath.Rel(worktree, path)
+			if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			depth := pathDepth(rel)
+			if depth > d.ArtifactMaxDepth {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			report.Discovered++
+			if entry.IsDir() && contains(d.ArtifactNames, entry.Name()) {
+				matches = append(matches, path)
+				if d.PruneAtArtifactMatch {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return matches, nil
+}
+
+func selectorMatches(path, name string, isDir, allChildren bool, class config.Class) (bool, error) {
+	matched := allChildren
+	for _, pattern := range class.NameGlobs {
+		ok, err := filepath.Match(pattern, name)
+		if err != nil {
+			return false, err
+		}
+		matched = matched || ok
+	}
+	for _, marker := range class.DisposableMarkers {
+		if !isDir {
+			continue
+		}
+		_, err := os.Lstat(filepath.Join(path, marker))
+		if err == nil {
+			matched = true
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+	return matched, nil
+}
+
+func evaluateCandidate(path string, class config.Class, now time.Time) (Candidate, bool, bool, error) {
+	c := Candidate{Path: path, Identifier: filepath.Base(path)}
+	pathInfo, err := os.Lstat(path)
+	if err != nil {
+		return c, false, false, err
+	}
+	for _, marker := range class.ProtectMarkers {
+		if !pathInfo.IsDir() {
+			break
+		}
+		_, err := os.Lstat(filepath.Join(path, marker))
+		if err == nil {
+			c.Reason = "protect_marker:" + marker
+			return c, false, false, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return c, false, false, err
+		}
+	}
+	for _, name := range class.RequireSentinels {
+		ok, detail, err := evaluateSentinel(path, class.Sentinels[name])
+		if err != nil {
+			return c, false, false, fmt.Errorf("sentinel %s: %w", name, err)
+		}
+		if !ok {
+			c.Reason = "sentinel_failed:" + name + ":" + detail
+			return c, false, false, nil
+		}
+	}
+	ageAt, size, err := ageAndSize(path, class.Age)
+	if err != nil {
+		return c, false, false, err
+	}
+	c.AgeTime, c.AgeAt, c.SizeBytes = ageAt, ageAt.UTC().Format(time.RFC3339Nano), size
+	pinned := contains(class.ExactPins, c.Identifier)
+	return c, true, pinned, nil
+}
+
+func evaluateSentinel(path string, sentinel config.Sentinel) (bool, string, error) {
+	switch sentinel.Type {
+	case "git_ignored":
+		out, code, err := git(path, "check-ignore", "--quiet", "--", filepath.Base(path))
+		_ = out
+		if err != nil && code != 1 {
+			return false, "", err
+		}
+		return code == 0, "not ignored", nil
+	case "git_tracked_empty":
+		out, code, err := git(path, "ls-files", "--", filepath.Base(path))
+		if err != nil || code != 0 {
+			return false, "", err
+		}
+		return len(strings.TrimSpace(string(out))) == 0, "tracked paths present", nil
+	case "parent_has_file":
+		requirements, ok := sentinel.ParentFilesByCandidate[filepath.Base(path)]
+		if !ok {
+			return false, "candidate has no parent-file rule", nil
+		}
+		parent := filepath.Dir(path)
+		for _, name := range requirements.AllOf {
+			present, err := regularFile(filepath.Join(parent, name))
+			if err != nil {
+				return false, "", err
+			}
+			if !present {
+				return false, "missing " + name, nil
+			}
+		}
+		if len(requirements.AnyOf) > 0 {
+			one := false
+			for _, name := range requirements.AnyOf {
+				present, err := regularFile(filepath.Join(parent, name))
+				if err != nil {
+					return false, "", err
+				}
+				one = one || present
+			}
+			if !one {
+				return false, "none of any_of exists", nil
+			}
+		}
+		return true, "parent files present", nil
+	default:
+		return false, "", fmt.Errorf("unknown sentinel type %q", sentinel.Type)
+	}
+}
+
+func git(path string, args ...string) ([]byte, int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	base := append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", filepath.Dir(path)}, args...)
+	cmd := exec.CommandContext(ctx, "git", base...)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, -1, fmt.Errorf("git probe timeout")
+	}
+	if err == nil {
+		return out, 0, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return out, exitErr.ExitCode(), err
+	}
+	return out, -1, err
+}
+
+func ageAndSize(path string, policy config.AgePolicy) (time.Time, int64, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	newest := info.ModTime()
+	if policy.Source == "self" && !info.IsDir() {
+		if changed := changeTime(info); changed.After(newest) {
+			newest = changed
+		}
+		return newest, info.Size(), nil
+	}
+	selfAge := newest
+	if changed := changeTime(info); changed.After(selfAge) {
+		selfAge = changed
+	}
+	var size int64
+	err = filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, _ := filepath.Rel(path, current)
+		entryInfo, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		size += entryInfo.Size()
+		excludedFromAge := current != path && policy.Source == "recursive_excluding" && matchesAny(policy.ExcludeGlobs, rel, entry.Name())
+		if !excludedFromAge && entryInfo.ModTime().After(newest) {
+			newest = entryInfo.ModTime()
+		}
+		return nil
+	})
+	if policy.Source == "self" {
+		newest = selfAge
+	}
+	return newest, size, err
+}
+
+func applyRetention(class config.Class, now time.Time, items []evaluatedCandidate, report *Report) {
+	retention := class.Retention
+	floor := int64(retention.SizeFloorMiB * (1 << 20))
+	var above []int
+	for i, item := range items {
+		if item.safe && !item.pinned && item.candidate.SizeBytes >= floor {
+			above = append(above, i)
+		}
+	}
+	sort.Slice(above, func(i, j int) bool {
+		a, b := items[above[i]].candidate, items[above[j]].candidate
+		if a.AgeTime.Equal(b.AgeTime) {
+			return a.Path < b.Path
+		}
+		return a.AgeTime.After(b.AgeTime)
+	})
+	keptByRank := map[int]bool{}
+	for i := 0; i < len(above) && i < retention.KeepMostRecent; i++ {
+		keptByRank[above[i]] = true
+	}
+	for i, item := range items {
+		if !item.safe {
+			continue
+		}
+		reason := ""
+		eligible := false
+		switch {
+		case item.pinned:
+			reason = "exact_pin"
+		case keptByRank[i]:
+			reason = "retained_by_rank"
+		case item.candidate.SizeBytes < floor:
+			eligible = oldEnough(item.candidate.AgeTime, now, retention.BelowFloorMinAgeHours)
+			reason = "below_floor_age"
+		default:
+			eligible = oldEnough(item.candidate.AgeTime, now, class.Age.MinAgeHours)
+			reason = "age_below_minimum"
+		}
+		if eligible {
+			item.candidate.Reason = "eligible"
+			report.Candidates = append(report.Candidates, item.candidate)
+			addEvidence(report, item.candidate.Path, "eligible", candidateEvidence(item.candidate, class)...)
+		} else {
+			item.candidate.Reason = reason
+			report.Retained = append(report.Retained, item.candidate)
+			addEvidence(report, item.candidate.Path, "retained", reason)
+		}
+	}
+}
+
+func coverageAssertions(class config.Class, now time.Time, report *Report) {
+	addAssertion(report, "all_roots_present", true, rootsHealthy(report.Roots))
+	addAssertion(report, "min_discovered_items", class.Coverage.MinDiscoveredItems, report.Discovered)
+	if class.Coverage.AllowNoMatches != nil {
+		expires, _ := time.Parse(time.RFC3339, class.Coverage.AllowNoMatches.ExpiresAt)
+		valid := now.Before(expires)
+		addAssertion(report, "allow_no_matches_not_expired", true, valid)
+		report.Assertions = append(report.Assertions, Assertion{"allow_no_matches_exception", map[string]any{"reason": class.Coverage.AllowNoMatches.Reason, "expires_at": class.Coverage.AllowNoMatches.ExpiresAt}, map[string]any{"matched": report.Matched, "evaluated_at": now.UTC().Format(time.RFC3339)}, map[bool]string{true: "passed", false: "failed"}[valid]})
+	} else {
+		addAssertion(report, "min_matched_items", class.Coverage.MinMatchedItems, report.Matched)
+	}
+}
+
+func addAssertion(report *Report, name string, expected, actual any) {
+	status := "passed"
+	switch e := expected.(type) {
+	case int:
+		if actual.(int) < e {
+			status = "failed"
+		}
+	case bool:
+		if actual.(bool) != e {
+			status = "failed"
+		}
+	}
+	report.Assertions = append(report.Assertions, Assertion{name, expected, actual, status})
+	if status == "failed" && report.State != "indeterminate" {
+		report.State = "drift"
+	}
+}
+
+func selectorDigest(class config.Class) string {
+	value := struct {
+		HandlerParameters config.HandlerParameters   `json:"handler_parameters"`
+		Roots             []config.Root              `json:"roots"`
+		NameGlobs         []string                   `json:"name_globs"`
+		ProtectMarkers    []string                   `json:"protect_markers"`
+		DisposableMarkers []string                   `json:"disposable_markers"`
+		Sentinels         map[string]config.Sentinel `json:"sentinels"`
+		RequireSentinels  []string                   `json:"require_sentinels"`
+	}{class.HandlerParameters, class.Roots, class.NameGlobs, class.ProtectMarkers, class.DisposableMarkers, class.Sentinels, class.RequireSentinels}
+	data, _ := json.Marshal(value)
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func validateGlobs(class config.Class) error {
+	patterns := append([]string{}, class.NameGlobs...)
+	patterns = append(patterns, class.Age.ExcludeGlobs...)
+	for _, action := range class.HandlerParameters.SubActions {
+		patterns = append(patterns, action.RelativeGlobs...)
+	}
+	for _, pattern := range patterns {
+		if _, err := filepath.Match(pattern, "probe"); err != nil {
+			return fmt.Errorf("invalid glob %q: %w", pattern, err)
+		}
+	}
+	return nil
+}
+
+func regularFile(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if err == nil {
+		return info.Mode().IsRegular(), nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
+
+func rootsHealthy(roots []RootReport) bool {
+	for _, root := range roots {
+		if root.Status != "present" {
+			return false
+		}
+	}
+	return true
+}
+
+func addEvidence(report *Report, path, outcome string, details ...string) {
+	if len(report.EvidenceSample) < evidenceLimit {
+		report.EvidenceSample = append(report.EvidenceSample, Evidence{path, outcome, details})
+	}
+}
+
+func matchesAny(patterns []string, rel, name string) bool {
+	for _, pattern := range patterns {
+		if ok, _ := filepath.Match(pattern, name); ok {
+			return true
+		}
+		if ok, _ := filepath.Match(pattern, rel); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func pathDepth(rel string) int {
+	return len(strings.Split(filepath.Clean(rel), string(filepath.Separator)))
+}
+func oldEnough(t, now time.Time, hours float64) bool {
+	return !t.After(now.Add(-time.Duration(hours * float64(time.Hour))))
+}
+func firstReason(condition bool, whenTrue, whenFalse string) string {
+	if condition {
+		return whenTrue
+	}
+	return whenFalse
+}
+
+func candidateEvidence(candidate Candidate, class config.Class) []string {
+	return []string{
+		"safety_gates=passed",
+		"required_sentinels=" + strings.Join(class.RequireSentinels, ","),
+		"age_source=" + class.Age.Source,
+		"age_at=" + candidate.AgeAt,
+		fmt.Sprintf("size_bytes=%d", candidate.SizeBytes),
+	}
+}

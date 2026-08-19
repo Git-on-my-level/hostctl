@@ -32,12 +32,14 @@ hostctl capabilities storage [--require capability.constraint=JSON]
 hostctl storage status
 hostctl storage inventory
 hostctl storage doctor
+hostctl storage plan
 hostctl schema
 hostctl version
 ```
 
 Select a local prescription checkout with `--config DIR`. Without a ready
 config, factual status and inventory remain available and prescription fields
-are `null`; doctor refuses prescription agreement. M0 does not contain `plan`,
-`apply`, secrets, or a Linux adapter. See [SPEC.md](SPEC.md) and
+are `null`; doctor and plan refuse prescription agreement. Planning emits a
+frozen, digested artifact but never writes it; `apply`, secrets, and a Linux
+adapter are not implemented. See [SPEC.md](SPEC.md) and
 [PLAN.md](PLAN.md).

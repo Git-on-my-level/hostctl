@@ -27,28 +27,81 @@ type Root struct {
 	ExcludeNames []string `json:"exclude_names"`
 }
 
+type NoMatchesException struct {
+	Reason    string `json:"reason"`
+	ExpiresAt string `json:"expires_at"`
+}
+
 type Coverage struct {
-	MinDiscoveredItems int `json:"min_discovered_items"`
-	MinMatchedItems    int `json:"min_matched_items"`
+	MinDiscoveredItems int                 `json:"min_discovered_items"`
+	MinMatchedItems    int                 `json:"min_matched_items,omitempty"`
+	AllowNoMatches     *NoMatchesException `json:"allow_no_matches,omitempty"`
+}
+
+type AgePolicy struct {
+	Source       string   `json:"source"`
+	MinAgeHours  float64  `json:"min_age_hours"`
+	ExcludeGlobs []string `json:"exclude_globs"`
+}
+
+type RetentionPolicy struct {
+	KeepMostRecent        int     `json:"keep_most_recent"`
+	SizeFloorMiB          float64 `json:"size_floor_mib"`
+	BelowFloorMinAgeHours float64 `json:"below_floor_min_age_hours"`
+}
+
+type ParentFiles struct {
+	AllOf []string `json:"all_of"`
+	AnyOf []string `json:"any_of"`
+}
+
+type Sentinel struct {
+	Type                   string                 `json:"type"`
+	ParentFilesByCandidate map[string]ParentFiles `json:"parent_files_by_candidate,omitempty"`
+}
+
+type Discovery struct {
+	Mode                 string   `json:"mode"`
+	WorktreeMarker       string   `json:"worktree_marker,omitempty"`
+	WorktreeMaxDepth     int      `json:"worktree_max_depth,omitempty"`
+	ArtifactNames        []string `json:"artifact_names,omitempty"`
+	ArtifactMaxDepth     int      `json:"artifact_max_depth,omitempty"`
+	PruneAtArtifactMatch bool     `json:"prune_at_artifact_match,omitempty"`
+}
+
+type SubAction struct {
+	Type          string   `json:"type"`
+	RelativeGlobs []string `json:"relative_globs"`
+}
+
+type HandlerParameters struct {
+	Discovery  Discovery   `json:"discovery"`
+	SubActions []SubAction `json:"sub_actions"`
 }
 
 type Class struct {
-	Eligibility string   `json:"eligibility"`
-	Handler     string   `json:"handler"`
-	MinAgeHours float64  `json:"min_age_hours"`
-	MinSizeMiB  float64  `json:"min_size_mib"`
-	Roots       []Root   `json:"roots"`
-	NameGlobs   []string `json:"name_globs"`
-	MarkerNames []string `json:"marker_names"`
-	Coverage    Coverage `json:"coverage"`
-	Description string   `json:"description"`
+	Eligibility       string              `json:"eligibility"`
+	Handler           string              `json:"handler"`
+	HandlerParameters HandlerParameters   `json:"handler_parameters"`
+	Roots             []Root              `json:"roots"`
+	NameGlobs         []string            `json:"name_globs"`
+	ProtectMarkers    []string            `json:"protect_markers"`
+	DisposableMarkers []string            `json:"disposable_markers"`
+	Sentinels         map[string]Sentinel `json:"sentinels"`
+	RequireSentinels  []string            `json:"require_sentinels"`
+	Age               AgePolicy           `json:"age"`
+	Retention         *RetentionPolicy    `json:"retention,omitempty"`
+	ExactPins         []string            `json:"exact_pins"`
+	Coverage          Coverage            `json:"coverage"`
+	Description       string              `json:"description"`
 }
 
 type Storage struct {
-	HostID     string `json:"host_id"`
-	ReviewedAt string `json:"reviewed_at"`
-	ValidUntil string `json:"valid_until"`
-	Headroom   struct {
+	SchemaVersion string `json:"schema_version"`
+	HostID        string `json:"host_id"`
+	ReviewedAt    string `json:"reviewed_at"`
+	ValidUntil    string `json:"valid_until"`
+	Headroom      struct {
 		WarnFreeGiB         float64 `json:"warn_free_gib"`
 		CriticalFreeGiB     float64 `json:"critical_free_gib"`
 		ProtectedReserveGiB float64 `json:"protected_reserve_gib"`
@@ -207,7 +260,7 @@ func validateConfigShape(value any) error {
 	if !ok {
 		return fmt.Errorf("config root must be an object")
 	}
-	if err := requireKeys(top, "config", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes"); err != nil {
+	if err := requireKeys(top, "config", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes"); err != nil {
 		return err
 	}
 	headroom, ok := top["headroom"].(map[string]any)
@@ -240,7 +293,7 @@ func validateConfigShape(value any) error {
 		if !ok {
 			return fmt.Errorf("class %s must be an object", name)
 		}
-		if err := requireKeys(class, "class "+name, "eligibility", "handler", "min_age_hours", "min_size_mib", "roots", "name_globs", "marker_names", "coverage", "description"); err != nil {
+		if err := requireKeys(class, "class "+name, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description"); err != nil {
 			return err
 		}
 		roots, ok := class["roots"].([]any)
@@ -260,8 +313,13 @@ func validateConfigShape(value any) error {
 		if !ok {
 			return fmt.Errorf("class %s coverage must be an object", name)
 		}
-		if err := requireKeys(coverage, "class "+name+" coverage", "min_discovered_items", "min_matched_items"); err != nil {
+		if err := requireKeys(coverage, "class "+name+" coverage", "min_discovered_items"); err != nil {
 			return err
+		}
+		_, hasFloor := coverage["min_matched_items"]
+		_, hasException := coverage["allow_no_matches"]
+		if hasFloor == hasException {
+			return fmt.Errorf("class %s coverage must contain exactly one of min_matched_items or allow_no_matches", name)
 		}
 	}
 	return nil
@@ -335,20 +393,121 @@ func firstNonSpace(data []byte) byte {
 }
 
 func validateStorage(s *Storage) error {
-	if s.HostID == "" || len(s.Classes) == 0 || s.Plans.MaxAgeMinutes <= 0 || s.Automatic.MaxItems <= 0 || s.Automatic.MaxBytesGiB < 0 || s.Headroom.WarnFreeGiB < 0 || s.Headroom.CriticalFreeGiB < 0 || s.Headroom.ProtectedReserveGiB < 0 || s.Headroom.GrowthWarnGiBHour < 0 {
+	if s.SchemaVersion != "2.0" || s.HostID == "" || len(s.Classes) == 0 || s.Plans.MaxAgeMinutes <= 0 || s.Automatic.MaxItems <= 0 || s.Automatic.MaxItems > 10_000_000 || s.Automatic.MaxBytesGiB < 0 || s.Automatic.MaxBytesGiB > 8_388_607 || s.Headroom.WarnFreeGiB < 0 || s.Headroom.CriticalFreeGiB < 0 || s.Headroom.ProtectedReserveGiB < 0 || s.Headroom.GrowthWarnGiBHour < 0 {
 		return fmt.Errorf("missing host_id or classes")
 	}
 	for name, class := range s.Classes {
-		if name == "" || (class.Eligibility != "auto" && class.Eligibility != "review") || class.Handler == "" || class.MinAgeHours < 0 || class.MinSizeMiB < 0 || class.Coverage.MinDiscoveredItems < 0 || class.Coverage.MinMatchedItems < 0 || len(class.Roots) == 0 {
+		if name == "" || (class.Eligibility != "auto" && class.Eligibility != "review") || (class.Handler != "bounded_tree" && class.Handler != "worktree_artifacts") || class.Age.MinAgeHours < 0 || class.Coverage.MinDiscoveredItems < 0 || class.Coverage.MinMatchedItems < 0 || len(class.Roots) == 0 {
 			return fmt.Errorf("invalid class")
+		}
+		if class.Age.Source != "self" && class.Age.Source != "recursive" && class.Age.Source != "recursive_excluding" {
+			return fmt.Errorf("class %s has invalid age source", name)
+		}
+		if class.Age.Source != "recursive_excluding" && len(class.Age.ExcludeGlobs) != 0 {
+			return fmt.Errorf("class %s age exclusions require recursive_excluding", name)
+		}
+		if class.HandlerParameters.Discovery.Mode != "bounded" && class.HandlerParameters.Discovery.Mode != "staged_worktrees" {
+			return fmt.Errorf("class %s has invalid discovery mode", name)
+		}
+		discovery := class.HandlerParameters.Discovery
+		if (class.Handler == "bounded_tree") != (discovery.Mode == "bounded") {
+			return fmt.Errorf("class %s handler and discovery mode disagree", name)
+		}
+		if discovery.Mode == "staged_worktrees" && (discovery.WorktreeMarker == "" || discovery.WorktreeMaxDepth < 0 || len(discovery.ArtifactNames) == 0 || discovery.ArtifactMaxDepth < 0 || !discovery.PruneAtArtifactMatch) {
+			return fmt.Errorf("class %s has incomplete staged discovery", name)
+		}
+		if discovery.Mode == "staged_worktrees" {
+			if !safeName(discovery.WorktreeMarker) {
+				return fmt.Errorf("class %s has invalid worktree marker", name)
+			}
+			for _, artifact := range discovery.ArtifactNames {
+				if !safeName(artifact) {
+					return fmt.Errorf("class %s has invalid artifact name", name)
+				}
+			}
+		}
+		for _, action := range class.HandlerParameters.SubActions {
+			if action.Type != "prune_matching_descendants" || len(action.RelativeGlobs) == 0 {
+				return fmt.Errorf("class %s has invalid retained-item sub-action", name)
+			}
+		}
+		if class.Retention != nil && (class.Retention.KeepMostRecent < 0 || class.Retention.SizeFloorMiB < 0 || class.Retention.BelowFloorMinAgeHours < 0) {
+			return fmt.Errorf("class %s has invalid retention", name)
+		}
+		if class.Coverage.AllowNoMatches != nil {
+			expires, err := time.Parse(time.RFC3339, class.Coverage.AllowNoMatches.ExpiresAt)
+			if err != nil || !strings.HasSuffix(class.Coverage.AllowNoMatches.ExpiresAt, "Z") || class.Coverage.AllowNoMatches.Reason == "" || expires.IsZero() {
+				return fmt.Errorf("class %s has invalid no-match exception", name)
+			}
+		} else if class.Coverage.MinMatchedItems <= 0 {
+			return fmt.Errorf("class %s requires a positive matched floor", name)
+		}
+		for _, required := range class.RequireSentinels {
+			if _, ok := class.Sentinels[required]; !ok {
+				return fmt.Errorf("class %s requires undefined sentinel %s", name, required)
+			}
+		}
+		for sentinelName, sentinel := range class.Sentinels {
+			switch sentinel.Type {
+			case "git_ignored", "git_tracked_empty":
+			case "parent_has_file":
+				if len(sentinel.ParentFilesByCandidate) == 0 {
+					return fmt.Errorf("class %s sentinel %s has no candidate mapping", name, sentinelName)
+				}
+				for candidate, files := range sentinel.ParentFilesByCandidate {
+					if !safeName(candidate) || (len(files.AllOf) == 0 && len(files.AnyOf) == 0) {
+						return fmt.Errorf("class %s sentinel %s has invalid candidate mapping", name, sentinelName)
+					}
+					for _, file := range append(append([]string{}, files.AllOf...), files.AnyOf...) {
+						if !safeName(file) {
+							return fmt.Errorf("class %s sentinel %s has invalid parent file", name, sentinelName)
+						}
+					}
+				}
+			default:
+				return fmt.Errorf("class %s sentinel %s has invalid type", name, sentinelName)
+			}
+		}
+		for _, marker := range append(append([]string{}, class.ProtectMarkers...), class.DisposableMarkers...) {
+			if !safeName(marker) {
+				return fmt.Errorf("class %s has invalid marker name", name)
+			}
+		}
+		for _, marker := range class.ProtectMarkers {
+			if stringSliceContains(class.DisposableMarkers, marker) {
+				return fmt.Errorf("class %s gives marker %s both polarities", name, marker)
+			}
+		}
+		for _, pin := range class.ExactPins {
+			if !safeName(pin) {
+				return fmt.Errorf("class %s has invalid exact pin", name)
+			}
 		}
 		for _, root := range class.Roots {
 			if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path || root.MaxDepth < 0 {
 				return fmt.Errorf("non-canonical root")
 			}
+			for _, excluded := range root.ExcludeNames {
+				if !safeName(excluded) {
+					return fmt.Errorf("class %s has invalid excluded name", name)
+				}
+			}
 		}
 	}
 	return nil
+}
+
+func safeName(name string) bool {
+	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
+}
+
+func stringSliceContains(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 func contentDigest(root string) (string, error) {

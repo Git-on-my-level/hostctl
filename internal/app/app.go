@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 
 	"hostctl/internal/config"
@@ -13,9 +14,11 @@ import (
 	"hostctl/internal/lock"
 	"hostctl/internal/schema"
 	"hostctl/internal/storage/darwinapfs"
+	storageeval "hostctl/internal/storage/eval"
+	storageplan "hostctl/internal/storage/plan"
 )
 
-const Version = "0.1.0-m0"
+const Version = "0.2.0-m1"
 
 type StorageAdapter interface {
 	Observe() (darwinapfs.Observation, error)
@@ -63,21 +66,21 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 			"config_pointer": config.DefaultPointer,
 			"runtime_lock":   map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false},
 			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": darwinapfs.AdapterID},
-			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "M0 has no mutating command", "evidence": "m0-scope-hard-stop"}},
+			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "storage apply is not implemented", "evidence": "m1-read-only-scope"}},
 		}
 		if source.Identity.State != "ready" {
 			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity.State))
 		}
 		return envelope, contract.ExitOK
-	case "capabilities.storage", "storage.status", "storage.inventory", "storage.doctor":
+	case "capabilities.storage", "storage.status", "storage.inventory", "storage.doctor", "storage.plan":
 		return a.runStorage(request, source, envelope)
 	default:
-		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "command is not part of M0", map[string]any{"command": request.Command})
+		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "command is not implemented", map[string]any{"command": request.Command})
 	}
 }
 
 func (a *App) runStorage(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
-	if request.Command == "storage.doctor" && source.Identity.State != "ready" {
+	if (request.Command == "storage.doctor" || request.Command == "storage.plan") && source.Identity.State != "ready" {
 		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "prescription agreement requires a ready config source", map[string]any{"state": source.Identity.State})
 	}
 	shared, err := lock.AcquireShared()
@@ -118,6 +121,34 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 	if probeErr != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "Darwin APFS facts could not be verified", map[string]any{"adapter": darwinapfs.AdapterID, "evidence": "diskutil-apfs-list-plist-v1", "error": probeErr.Error()})
 	}
+	if request.Command == "storage.plan" {
+		capabilities := a.Storage.Capabilities(&first, nil, a.Now())
+		if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
+		}
+		reports := evaluateClasses(source.Storage, a.Now())
+		for name, report := range reports {
+			if report.State != "healthy" {
+				return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", map[string]any{"class": name, "state": report.State, "report": report})
+			}
+		}
+		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+		}
+		artifact, err := storageplan.Build(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: source.Storage, Capabilities: capabilities, Reports: reports})
+		if err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be produced", map[string]any{"error": err.Error()})
+		}
+		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the plan was frozen", nil)
+		}
+		envelope.Result = artifact
+		if artifact.Limits.Truncated {
+			reason := strings.Join(artifact.Limits.Reasons, ",")
+			envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
+		}
+		return envelope, contract.ExitOK
+	}
 	if request.Command == "storage.inventory" {
 		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
@@ -137,10 +168,10 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "growth_probe_failed", "growth rate could not be derived from a stable window", map[string]any{"error": err.Error()})
 	}
-	if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
-		return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
-	}
 	if request.Command == "storage.status" {
+		if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+		}
 		prescription := source.Storage
 		if source.Identity.State != "ready" {
 			prescription = nil
@@ -151,7 +182,24 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 		return envelope, contract.ExitOK
 	}
-	result, healthy := doctorResult(second, growth, source.Storage)
+	classReports := evaluateClasses(source.Storage, a.Now())
+	for name, report := range classReports {
+		report.Planned = 0
+		classReports[name] = report
+	}
+	capabilities := a.Storage.Capabilities(&first, nil, a.Now())
+	projection, projectionErr := storageplan.Build(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: source.Storage, Capabilities: capabilities, Reports: classReports})
+	if projectionErr == nil {
+		for name, count := range projection.PlannedByClass {
+			report := classReports[name]
+			report.Planned = count
+			classReports[name] = report
+		}
+	}
+	if configChanged(source, config.Resolve(request.ConfigPath, envelope.Host.ID, a.Now())) {
+		return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+	}
+	result, healthy := doctorResult(second, growth, source.Storage, classReports)
 	envelope.Result = result
 	if !healthy {
 		envelope.OK = false
@@ -220,7 +268,7 @@ type finding struct {
 	Evidence map[string]any `json:"evidence"`
 }
 
-func doctorResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *config.Storage) (map[string]any, bool) {
+func doctorResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *config.Storage, classes map[string]storageeval.Report) (map[string]any, bool) {
 	findings := []finding{}
 	healthy := true
 	critical := gibBytes(storage.Headroom.CriticalFreeGiB)
@@ -243,8 +291,35 @@ func doctorResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *c
 		findings = append(findings, finding{"storage_growth_rate_high", "warning", "measured storage growth is at or above the warning threshold", map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds}})
 		healthy = false
 	}
-	result := map[string]any{"direction": "host_from_prescription", "prescription_checked": true, "healthy": healthy, "findings": findings, "observation": statusResult(o, growth, storage)}
+	for name, report := range classes {
+		if report.State != "healthy" {
+			healthy = false
+			code := "storage_class_coverage_drift"
+			if report.State == "indeterminate" {
+				code = "storage_class_indeterminate"
+			}
+			findings = append(findings, finding{code, "critical", "storage class evaluation did not prove prescription coverage", map[string]any{"class": name, "state": report.State}})
+		}
+	}
+	classList := make([]storageeval.Report, 0, len(classes))
+	for _, report := range classes {
+		classList = append(classList, report)
+	}
+	sort.Slice(classList, func(i, j int) bool { return classList[i].Name < classList[j].Name })
+	result := map[string]any{
+		"direction": "both", "prescription_checked": true, "healthy": healthy, "findings": findings, "classes": classList,
+		"doctor_state": map[string]any{"ineffective_reclaim_streak": map[string]any{"status": "unavailable", "consecutive": nil, "reason": "storage apply and its durable operational journal are not implemented in this pass"}},
+		"observation":  statusResult(o, growth, storage),
+	}
 	return result, healthy
+}
+
+func evaluateClasses(storage *config.Storage, now time.Time) map[string]storageeval.Report {
+	reports := make(map[string]storageeval.Report, len(storage.Classes))
+	for name, class := range storage.Classes {
+		reports[name] = storageeval.Evaluate(name, class, now)
+	}
+	return reports
 }
 
 func gibBytes(gib float64) int64 { return int64(gib * float64(uint64(1)<<30)) }
@@ -291,10 +366,10 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = positionals[0]
 	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "storage":
 		request.Command = "capabilities.storage"
-	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor"):
+	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan"):
 		request.Command = "storage." + positionals[1]
 	default:
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {context|schema|version|capabilities storage|storage status|storage inventory|storage doctor}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan}")
 	}
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")

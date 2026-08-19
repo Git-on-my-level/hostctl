@@ -362,32 +362,53 @@ split.
 - A dirty source can be inspected by read-only commands but never authorises a
   plan or apply. A plan binds the complete content digest, not merely Git HEAD.
 
-## 10. Class: storage (v1)
+## 10. Class: storage (schema v2)
 
 The first class, chosen because two independent implementations already exist to
 define the interface against — macctl `cleanup` on m5-mbp, and the five-tier
 reaper set on m4-air. An interface derived from one implementation is that
 implementation's shape wearing a costume.
 
-Config shape, generalised from `machine-config/storage/ephemeral.yaml`:
+The closed normative shape is bundled as `storage-config.schema.json`. Its class
+policy separates the safety gates a reviewer must be able to audit from the
+typed algorithms an adapter executes:
 
 ```json
-{"host_id": "darwin:4F...", "reviewed_at": "...", "valid_until": "...",
+{"schema_version": "2.0", "host_id": "darwin:4F...", "reviewed_at": "...", "valid_until": "...",
  "headroom": {"warn_free_gib": 300, "critical_free_gib": 150,
               "protected_reserve_gib": 150, "growth_warn_gib_per_hour": 100},
  "plans": {"max_age_minutes": 30},
  "automatic": {"max_items": 500, "max_bytes_gib": 200},
  "classes": {"<name>": {"eligibility": "auto|review",
                         "handler": "<adapter handler>",
-                        "min_age_hours": 24, "min_size_mib": 1,
+                        "handler_parameters": {
+                          "discovery": {"mode": "bounded|staged_worktrees"},
+                          "sub_actions": []},
                         "roots": [{"path": "...", "max_depth": 5,
                                    "all_children": false,
                                    "exclude_names": []}],
-                        "name_globs": [], "marker_names": [],
+                        "name_globs": [],
+                        "protect_markers": [],
+                        "disposable_markers": [],
+                        "sentinels": {}, "require_sentinels": [],
+                        "age": {"source": "self|recursive|recursive_excluding",
+                                "min_age_hours": 24,
+                                "exclude_globs": []},
+                        "retention": {"keep_most_recent": 3,
+                                      "size_floor_mib": 1024,
+                                      "below_floor_min_age_hours": 1440},
+                        "exact_pins": [],
                         "coverage": {"min_discovered_items": 1,
                                      "min_matched_items": 1},
                         "description": "..."}}}
 ```
+
+Named sentinels are composed as a fail-closed conjunction by
+`require_sentinels`. `parent_has_file` rules are keyed by the candidate's exact
+basename and carry `all_of` and `any_of` file sets. Exact pins are equality-only
+identifiers. Retention ranks by the configured age source. Staged worktree
+walking and retained-item sub-actions remain typed handler parameters because
+they define algorithms rather than deletion safety.
 
 Capabilities: `free_space`, `growth_rate`, `class_plan`, `class_apply`,
 `worktree_reclaim`, `clone_backed_copy`.
@@ -412,8 +433,9 @@ marker or secret-pattern probe matches. The allowlist is executable behavior,
 not per-host desired state. An unavailable, partial, timed-out, or
 permission-denied Git, credential, or open-handle probe rejects the target.
 
-Protection remains an existing on-disk authority in v1. Adapters recognize the
-configured marker names, report their evidence, and refuse marked targets;
+Protection remains an existing on-disk authority. Adapters recognize configured
+protect and disposable marker polarities, report their evidence, and refuse
+protect-marked targets;
 hostctl does not add `protect`/`unprotect` verbs or relocate markers into config.
 
 ## 11. Class: secrets (v2, sketch)

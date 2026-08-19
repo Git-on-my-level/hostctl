@@ -1,5 +1,35 @@
 # Review notes
 
+## Schema v2
+
+- Replaced the macctl-shaped class fields with a closed v2 policy: independent
+  protect/disposable markers, named fail-closed Git and parent-file sentinels,
+  explicit self/recursive/recursive-excluding age, rank retention with a size
+  floor and separate stub age, and equality-only exact pins. Typed handler
+  parameters now carry staged worktree discovery and survivor sub-actions.
+- Added one shared read-only evaluator for doctor and plan. Direction-2 doctor
+  reports per-class discovered, matched, eligible, and planned counts, roots,
+  selector digest, assertions, and evidence; missing roots, expired exceptions,
+  coverage shortfalls, invalid selectors, and probe errors fail closed. The
+  regression suite includes the live motivating shape: an existing tree with
+  76 discovered artifacts but only 2 selector matches fails 60/60 coverage.
+- Added `storage plan` without `apply`. It emits a caller-saved v2 artifact with
+  literal post-order actions, lstat device/inode metadata, UTC lifetime, config
+  content and capability bindings, selector digests, an RFC 8785 content
+  digest, and explicit max-item/max-byte truncation. Production paths still
+  contain no filesystem write primitive.
+- Added evaluable m5 and m4-air fixtures. The m5 fixture uses simple bounded
+  roots, globs, and disposable markers; the five-class m4-air fixture exercises
+  Git sentinels, protect markers, all age modes, rank retention, exact pins,
+  staged discovery, survivor sub-actions, and an expiring no-match exception.
+- Could not evaluate gap 8's consecutive ineffective-reclaim streak: this pass
+  deliberately has no `apply` or durable operational journal, and inventing a
+  count or a second state store would violate the host-authority and no-write
+  constraints. Doctor exposes that state as `unavailable` with a reason instead
+  of presenting it as healthy. The config/handler split otherwise held: safety
+  and retention decisions stayed declarative; only traversal and survivor
+  action mechanics remained in typed handler parameters.
+
 ## Applied
 
 - Made `hostctl <class> <verb>` the canonical grammar and reconciled the

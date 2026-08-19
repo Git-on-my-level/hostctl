@@ -1,0 +1,49 @@
+{
+  "schema_version": "2.0",
+  "host_id": "darwin:LIVE",
+  "reviewed_at": "2026-08-01T00:00:00Z",
+  "valid_until": "2027-08-01T00:00:00Z",
+  "headroom": {"warn_free_gib": 300, "critical_free_gib": 150, "protected_reserve_gib": 150, "growth_warn_gib_per_hour": 100},
+  "plans": {"max_age_minutes": 30},
+  "automatic": {"max_items": 5000, "max_bytes_gib": 200},
+  "classes": {
+    "tier1_artifacts": {
+      "eligibility": "auto", "handler": "worktree_artifacts",
+      "handler_parameters": {"discovery": {"mode": "staged_worktrees", "worktree_marker": ".git", "worktree_max_depth": 2, "artifact_names": [".build", "node_modules"], "artifact_max_depth": 6, "prune_at_artifact_match": true}, "sub_actions": []},
+      "roots": [{"path": "__ROOT__/tier1", "max_depth": 2, "all_children": false, "exclude_names": []}],
+      "name_globs": [], "protect_markers": ["DISK_SPACE_KEEP"], "disposable_markers": [],
+      "sentinels": {"ignored": {"type": "git_ignored"}, "untracked": {"type": "git_tracked_empty"}, "parent_manifest": {"type": "parent_has_file", "parent_files_by_candidate": {".build": {"all_of": ["Package.swift"], "any_of": []}, "node_modules": {"all_of": ["package.json"], "any_of": ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"]}}}},
+      "require_sentinels": ["ignored", "untracked", "parent_manifest"],
+      "age": {"source": "self", "min_age_hours": 0, "exclude_globs": []}, "exact_pins": [],
+      "coverage": {"min_discovered_items": 2, "min_matched_items": 1}, "description": "staged worktree artifact discovery with Git and manifest sentinels"
+    },
+    "tier2_scratch": {
+      "eligibility": "auto", "handler": "bounded_tree", "handler_parameters": {"discovery": {"mode": "bounded"}, "sub_actions": []},
+      "roots": [{"path": "__ROOT__/tier2", "max_depth": 1, "all_children": true, "exclude_names": []}],
+      "name_globs": [], "protect_markers": ["DISK_SPACE_KEEP"], "disposable_markers": [], "sentinels": {}, "require_sentinels": [],
+      "age": {"source": "self", "min_age_hours": 0, "exclude_globs": []}, "exact_pins": [], "coverage": {"min_discovered_items": 1, "min_matched_items": 1}, "description": "protect-marker scratch"
+    },
+    "tier3_containers": {
+      "eligibility": "auto", "handler": "bounded_tree", "handler_parameters": {"discovery": {"mode": "bounded"}, "sub_actions": []},
+      "roots": [{"path": "__ROOT__/tier3", "max_depth": 1, "all_children": true, "exclude_names": []}],
+      "name_globs": [], "protect_markers": ["DISK_SPACE_KEEP"], "disposable_markers": [], "sentinels": {}, "require_sentinels": [],
+      "age": {"source": "recursive", "min_age_hours": 0, "exclude_globs": []}, "exact_pins": [], "coverage": {"min_discovered_items": 1, "min_matched_items": 1}, "description": "recursive newest activity"
+    },
+    "tier4_identities": {
+      "eligibility": "auto", "handler": "bounded_tree",
+      "handler_parameters": {"discovery": {"mode": "bounded"}, "sub_actions": [{"type": "prune_matching_descendants", "relative_globs": ["*/CrashRecovery/*"]}]},
+      "roots": [{"path": "__ROOT__/tier4", "max_depth": 1, "all_children": true, "exclude_names": []}],
+      "name_globs": [], "protect_markers": ["DISK_SPACE_KEEP"], "disposable_markers": [], "sentinels": {}, "require_sentinels": [],
+      "age": {"source": "recursive_excluding", "min_age_hours": 0, "exclude_globs": ["*.db-shm"]},
+      "retention": {"keep_most_recent": 1, "size_floor_mib": 0, "below_floor_min_age_hours": 1440},
+      "exact_pins": ["com.omi.omi-beta"], "coverage": {"min_discovered_items": 3, "min_matched_items": 3}, "description": "rank retention, contaminated-age exclusion, exact pins, and survivor sub-actions"
+    },
+    "tier5_review": {
+      "eligibility": "review", "handler": "bounded_tree", "handler_parameters": {"discovery": {"mode": "bounded"}, "sub_actions": []},
+      "roots": [{"path": "__ROOT__/tier5", "max_depth": 1, "all_children": false, "exclude_names": []}],
+      "name_globs": ["retired-*"], "protect_markers": ["DISK_SPACE_KEEP"], "disposable_markers": [], "sentinels": {}, "require_sentinels": [],
+      "age": {"source": "recursive", "min_age_hours": 0, "exclude_globs": []}, "exact_pins": [],
+      "coverage": {"min_discovered_items": 0, "allow_no_matches": {"reason": "review tier may be empty between release trains", "expires_at": "2027-01-01T00:00:00Z"}}, "description": "explicit expiring empty-class exception"
+    }
+  }
+}

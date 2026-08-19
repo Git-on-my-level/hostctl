@@ -72,7 +72,8 @@ func TestYAMLConfigAndDuplicateKeys(t *testing.T) {
 	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
 	live := "darwin:LIVE"
 	root := t.TempDir()
-	yaml := fmt.Sprintf(`host_id: %s
+	yaml := fmt.Sprintf(`schema_version: "2.0"
+host_id: %s
 reviewed_at: %s
 valid_until: %s
 headroom:
@@ -88,16 +89,26 @@ automatic:
 classes:
   cache:
     eligibility: auto
-    handler: cache
-    min_age_hours: 24
-    min_size_mib: 1
+    handler: bounded_tree
+    handler_parameters:
+      discovery:
+        mode: bounded
+      sub_actions: []
     roots:
       - path: /tmp/cache
         max_depth: 5
         all_children: false
         exclude_names: []
     name_globs: []
-    marker_names: []
+    protect_markers: []
+    disposable_markers: []
+    sentinels: {}
+    require_sentinels: []
+    age:
+      source: self
+      min_age_hours: 24
+      exclude_globs: []
+    exact_pins: []
     coverage:
       min_discovered_items: 1
       min_matched_items: 1
@@ -111,6 +122,11 @@ classes:
 	writeConfig(t, root, duplicate)
 	if got := Resolve(root, &live, now).Identity.State; got != "malformed" {
 		t.Fatalf("duplicate-key state=%s", got)
+	}
+	v1 := strings.Replace(yaml, "schema_version: \"2.0\"\n", "", 1)
+	writeConfig(t, root, v1)
+	if got := Resolve(root, &live, now).Identity.State; got != "malformed" {
+		t.Fatalf("unversioned v1-shaped state=%s", got)
 	}
 }
 
@@ -140,6 +156,7 @@ func assertAllowedFields(t *testing.T, c contract.Config, state string) {
 
 func writeConfig(t *testing.T, root, contents string) {
 	t.Helper()
+	contents = strings.ReplaceAll(contents, `"handler":"cache"`, `"handler":"bounded_tree"`)
 	if err := os.MkdirAll(filepath.Join(root, "storage"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +165,7 @@ func writeConfig(t *testing.T, root, contents string) {
 	}
 }
 func configJSON(host string, reviewed, valid time.Time, extra string) string {
-	return fmt.Sprintf(`{"host_id":%q,"reviewed_at":%q,"valid_until":%q,"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},"plans":{"max_age_minutes":30},"automatic":{"max_items":500,"max_bytes_gib":200},"classes":{"cache":{"eligibility":"auto","handler":"cache","min_age_hours":24,"min_size_mib":1,"roots":[{"path":"/tmp/cache","max_depth":5,"all_children":false,"exclude_names":[]}],"name_globs":[],"marker_names":[],"coverage":{"min_discovered_items":1,"min_matched_items":1},"description":"cache"}}%s}`, host, reviewed.Format(time.RFC3339), valid.Format(time.RFC3339), extra)
+	return fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},"plans":{"max_age_minutes":30},"automatic":{"max_items":500,"max_bytes_gib":200},"classes":{"cache":{"eligibility":"auto","handler":"cache","handler_parameters":{"discovery":{"mode":"bounded"},"sub_actions":[]},"roots":[{"path":"/tmp/cache","max_depth":5,"all_children":false,"exclude_names":[]}],"name_globs":[],"protect_markers":[],"disposable_markers":[],"sentinels":{},"require_sentinels":[],"age":{"source":"self","min_age_hours":24,"exclude_globs":[]},"exact_pins":[],"coverage":{"min_discovered_items":1,"min_matched_items":1},"description":"cache"}}%s}`, host, reviewed.Format(time.RFC3339), valid.Format(time.RFC3339), extra)
 }
 func initGit(t *testing.T, root string) {
 	t.Helper()
