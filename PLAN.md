@@ -52,6 +52,16 @@ M0 is accepted when all of the following are recorded on m5-mbp:
    storage roots, hostctl state/runtime paths, or launchd domains. The allowlist
    contains only artifacts created by the external test harness.
 
+### M0 delivery constraint (m5 has no Go toolchain)
+
+m5-mbp has no `go`, and both hosts are `darwin/arm64`, so the M0 binary is built
+on m4-air and shipped. Shipping it MUST follow the sequence: copy to a temporary
+path, remove the old file, move the new one into place, then
+`codesign --force -s -`. macOS caches code signatures per inode and sends
+`SIGKILL`/`OS_REASON_CODESIGNING` to processes spawned from a binary that was
+overwritten in place -- this already cost a debugging cycle on `com.fleet.serve`.
+Overwriting in place is not a valid deploy step.
+
 M0 does not modify `macctl`; it remains m5's acting authority.
 
 ## M0L — headless Linux contract check
