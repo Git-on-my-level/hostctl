@@ -28,6 +28,9 @@ const (
 	kindWarning          = "warning"
 	kindFinding          = "finding"
 	kindConfigDiagnostic = "config_diagnostic"
+	// next_action codes are envelope next_actions entries: a suggested command,
+	// carrying the argv to run, appended to Envelope.NextActions.
+	kindNextAction = "next_action"
 )
 
 // registry mirrors internal/schema/json/codes.json.
@@ -258,6 +261,8 @@ func appendKind(call *ast.CallExpr) string {
 		return kindError
 	case "Warnings":
 		return kindWarning
+	case "NextActions":
+		return kindNextAction
 	}
 	return ""
 }
@@ -509,7 +514,7 @@ func TestCodeRegistryIsExhaustive(t *testing.T) {
 		}
 		for _, kind := range kinds {
 			switch kind {
-			case kindError, kindWarning, kindFinding, kindConfigDiagnostic:
+			case kindError, kindWarning, kindFinding, kindConfigDiagnostic, kindNextAction:
 			default:
 				t.Errorf("codes.json: %s has unknown kind %q", code, kind)
 			}

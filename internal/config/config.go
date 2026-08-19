@@ -177,19 +177,9 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_git_identity_unavailable", fmt.Sprintf("config source Git identity could not be verified: %v", gitErr), "/source", safeValue(canonical))})
 		return Source{Identity: identity}
 	}
-	configPath := ""
-	for _, candidate := range []string{"storage/ephemeral.yaml", "storage/ephemeral.yml", "storage/ephemeral.json"} {
-		candidatePath := filepath.Join(canonical, candidate)
-		if st, statErr := os.Stat(candidatePath); statErr == nil && st.Mode().IsRegular() {
-			if configPath != "" {
-				identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_file_ambiguous", "config source contains more than one storage prescription", "/storage", nil)})
-				return Source{Identity: identity}
-			}
-			configPath = candidatePath
-		}
-	}
-	if configPath == "" {
-		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_file_missing", "config source has no storage prescription", "/storage", nil)})
+	configPath, prescriptionDiagnostics := prescriptionFile(canonical)
+	if len(prescriptionDiagnostics) != 0 {
+		identity.Diagnostics = boundedDiagnostics(prescriptionDiagnostics)
 		return Source{Identity: identity}
 	}
 	data, err := os.ReadFile(configPath)
@@ -357,6 +347,130 @@ func validityDiagnostics(storage *Storage) []contract.ConfigDiagnostic {
 		diagnostics = append(diagnostics, diagnostic("config_time_order_invalid", "valid_until must be later than reviewed_at", "/valid_until", safeValue(storage.ValidUntil)))
 	}
 	return diagnostics
+}
+
+// prescriptionFile returns the single storage prescription inside a resolved
+// config source directory. Exactly one of the accepted names may exist; zero and
+// more than one are both fail-closed conditions with their own diagnostics.
+func prescriptionFile(canonical string) (string, []contract.ConfigDiagnostic) {
+	configPath := ""
+	for _, candidate := range []string{"storage/ephemeral.yaml", "storage/ephemeral.yml", "storage/ephemeral.json"} {
+		candidatePath := filepath.Join(canonical, candidate)
+		if st, statErr := os.Stat(candidatePath); statErr == nil && st.Mode().IsRegular() {
+			if configPath != "" {
+				return "", []contract.ConfigDiagnostic{diagnostic("config_file_ambiguous", "config source contains more than one storage prescription", "/storage", nil)}
+			}
+			configPath = candidatePath
+		}
+	}
+	if configPath == "" {
+		return "", []contract.ConfigDiagnostic{diagnostic("config_file_missing", "config source has no storage prescription", "/storage", nil)}
+	}
+	return configPath, nil
+}
+
+// LintClass is the per-class summary a clean lint reports.
+type LintClass struct {
+	Name        string `json:"name"`
+	Eligibility string `json:"eligibility"`
+	Handler     string `json:"handler"`
+	RootCount   int    `json:"root_count"`
+}
+
+// LintReport is the verdict of an off-host prescription lint. Diagnostics are
+// the failures that make the document invalid anywhere; Warnings are conditions
+// that are true only of this moment (an elapsed validity window) and therefore
+// never fail a document review.
+type LintReport struct {
+	Directory     string                      `json:"directory"`
+	Prescription  string                      `json:"prescription_path"`
+	SchemaVersion string                      `json:"schema_version"`
+	HostID        string                      `json:"host_id"`
+	ReviewedAt    string                      `json:"reviewed_at"`
+	ValidUntil    string                      `json:"valid_until"`
+	Expired       bool                        `json:"expired"`
+	ClassCount    int                         `json:"class_count"`
+	Classes       []LintClass                 `json:"classes"`
+	Warnings      []contract.ConfigDiagnostic `json:"warnings"`
+	Diagnostics   []contract.ConfigDiagnostic `json:"-"`
+}
+
+// Lint runs the full document-level validation pipeline against an explicit
+// config directory without binding it to a live host: the same decodeStorage,
+// validateStorage and validityDiagnostics Resolve applies, with no host_id
+// comparison, no Git identity, and no wall-clock expiry failure. host_id must
+// still be present (validateStorage's config_value_required), because a
+// prescription that names no host is invalid in any repository. An elapsed
+// valid_until is reported as a config_expired warning: lint judges the document,
+// not the moment.
+func Lint(dir string, now time.Time) LintReport {
+	report := LintReport{Directory: dir, Classes: []LintClass{}, Warnings: []contract.ConfigDiagnostic{}}
+	fail := func(diagnostics ...contract.ConfigDiagnostic) LintReport {
+		report.Diagnostics = boundedDiagnostics(diagnostics)
+		return report
+	}
+	if strings.TrimSpace(dir) == "" {
+		return fail(diagnostic("config_value_required", "config lint requires an explicit config directory", "/source", nil))
+	}
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fail(diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be resolved: %v", err), "/source", safeValue(dir)))
+	}
+	canonical, err = filepath.Abs(canonical)
+	if err != nil {
+		return fail(diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be made absolute: %v", err), "/source", safeValue(dir)))
+	}
+	info, err := os.Stat(canonical)
+	if err != nil {
+		return fail(diagnostic("config_source_unreadable", fmt.Sprintf("config source could not be inspected: %v", err), "/source", safeValue(canonical)))
+	}
+	if !info.IsDir() {
+		return fail(diagnostic("config_source_not_directory", "config source must be a directory", "/source", safeValue(canonical)))
+	}
+	configPath, prescriptionDiagnostics := prescriptionFile(canonical)
+	if len(prescriptionDiagnostics) != 0 {
+		return fail(prescriptionDiagnostics...)
+	}
+	report.Prescription = configPath
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return fail(diagnostic("config_file_unreadable", fmt.Sprintf("storage prescription could not be read: %v", err), "/storage", nil))
+	}
+	storage, diagnostics := decodeStorage(data)
+	if len(diagnostics) == 0 {
+		diagnostics = validateStorage(&storage)
+	}
+	if len(diagnostics) != 0 {
+		return fail(diagnostics...)
+	}
+	if timeDiagnostics := validityDiagnostics(&storage); len(timeDiagnostics) != 0 {
+		return fail(timeDiagnostics...)
+	}
+	// validityDiagnostics has already proven both timestamps parse.
+	validUntil, _ := time.Parse(time.RFC3339, storage.ValidUntil)
+	if !now.Before(validUntil) {
+		report.Expired = true
+		report.Warnings = append(report.Warnings, diagnostic("config_expired", "prescription validity has expired; lint reports this as a warning because it judges the document, not the moment", "/valid_until", safeValue(storage.ValidUntil)))
+	}
+	report.SchemaVersion = storage.SchemaVersion
+	report.HostID = storage.HostID
+	report.ReviewedAt = storage.ReviewedAt
+	report.ValidUntil = storage.ValidUntil
+	report.ClassCount = len(storage.Classes)
+	for _, name := range sortedClassNames(storage.Classes) {
+		class := storage.Classes[name]
+		report.Classes = append(report.Classes, LintClass{Name: name, Eligibility: class.Eligibility, Handler: class.Handler, RootCount: len(class.Roots)})
+	}
+	return report
+}
+
+func sortedClassNames(classes map[string]Class) []string {
+	names := make([]string, 0, len(classes))
+	for name := range classes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func validateConfigShape(value any) []contract.ConfigDiagnostic {

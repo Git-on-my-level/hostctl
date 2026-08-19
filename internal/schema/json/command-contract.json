@@ -1,8 +1,9 @@
 {
   "schema_version": "1.0",
   "description": "Normative command contract. Single source for the conformance suite, hostctl schema, and consumers. Every command hostctl accepts appears here; a command absent from this table is a parse failure. Argv parse failures emit no envelope: usage text on stderr, empty stdout, exit 1. Every other outcome emits exactly one JSON envelope on stdout with an empty stderr.",
-  "argv_parse_failure": {"exit": 1, "stdout": "empty", "stderr": "usage"},
+  "argv_parse_failure": {"exit": 1, "stdout": "empty", "stderr": "usage", "note": "An argv that does not match a command in this table is the one outcome that produces no envelope: hostctl writes a single usage line to stderr, nothing to stdout, and exits 1. Bare `hostctl`, `hostctl --help` and `hostctl -h` are all argv parse failures and take this path; the structured, machine-readable form of this table is `hostctl help`."},
   "global_flags": ["--output"],
+  "output_text": "--output text is presentation only: it renders the same envelope as one 'field: value' line per top-level envelope field, in a fixed order, with each value JSON-encoded. It never adds, removes, or reshapes a field, so a consumer that keys on codes reads the same contract in either mode. --output json remains the default and the machine-readable form.",
   "commands": {
     "version": {
       "argv": ["version"],
@@ -27,6 +28,32 @@
       "allowed_exits": [0],
       "flags": ["--config"],
       "result_schema": "context.schema.json"
+    },
+    "help": {
+      "argv": ["help"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 5],
+      "flags": ["--topic"],
+      "result_schema": "help.schema.json"
+    },
+    "explain": {
+      "argv": ["explain"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 5],
+      "flags": ["--code"],
+      "required_flags": ["--code"],
+      "result_schema": "explain.schema.json"
+    },
+    "config.lint": {
+      "argv": ["config", "lint"],
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 4],
+      "flags": ["--config"],
+      "required_flags": ["--config"],
+      "result_schema": "config-lint.schema.json"
     },
     "capabilities.storage": {
       "argv": ["capabilities", "storage"],

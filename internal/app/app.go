@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -49,6 +50,8 @@ type Request struct {
 	Output       string
 	Remote       string
 	Ref          string
+	Topic        string
+	Code         string
 	Plan         bool
 }
 
@@ -64,6 +67,12 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 	case "version":
 		envelope.Result = versionResult()
 		return envelope, contract.ExitOK
+	case "help":
+		return runHelp(request, envelope)
+	case "explain":
+		return runExplain(request, envelope)
+	case "config.lint":
+		return runConfigLint(request, envelope, now)
 	case "schema":
 		entries, err := schema.List()
 		if err != nil {
@@ -87,6 +96,9 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 	case "capabilities.storage", "storage.status", "storage.inventory", "storage.doctor", "storage.plan":
 		return a.runStorage(request, source, envelope)
 	default:
+		// Unreachable through Parse, which only ever produces commands declared in
+		// command-contract.json; kept as the fail-closed answer for a programmatic
+		// caller that builds a Request and calls Run directly.
 		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "command is not implemented", map[string]any{"command": request.Command})
 	}
 }
@@ -136,6 +148,7 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 	case "config.source.update":
 		state, stateErr := configsource.ReadState(paths)
 		if stateErr != nil {
+			nextConfigSourceInit(&envelope)
 			return envelope, envelope.Fail(contract.ExitConfig, "config_source_not_configured", "config source state is unavailable", map[string]any{"error": stateErr.Error()})
 		}
 		if request.Plan {
@@ -167,6 +180,7 @@ func configSourceFailure(envelope contract.Envelope, err error) (contract.Envelo
 
 func (a *App) runStorage(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
 	if (request.Command == "storage.doctor" || request.Command == "storage.plan") && source.Identity.State != "ready" {
+		notReadyNextActions(&envelope, request, source, true)
 		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "prescription agreement requires a ready config source", contract.ConfigStateDetails(source.Identity))
 	}
 	storage := source.Storage
@@ -179,6 +193,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 	}
 	if source.Identity.State != "ready" {
 		envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity))
+		notReadyNextActions(&envelope, request, source, false)
 	}
 	shared, err := lock.AcquireShared()
 	if err != nil {
@@ -201,13 +216,13 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			results = append(results, result)
 			matched = matched && result.Matched
 		}
-		after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
-		if changed := configChanged(source, after); changed {
-			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+		if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the host was probed"); changed {
+			return envelope, exit
 		}
 		envelope.Result = map[string]any{"class": "storage", "adapter": a.Storage.AdapterID(), "capabilities": set, "requirements": results}
 		if !matched {
 			envelope.OK = false
+			nextCapabilitiesStorage(&envelope)
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "capability_requirement_unsatisfied", Message: "one or more capability requirements were not satisfied", Details: map[string]any{"requirements": results}})
 			return envelope, contract.ExitRefusal
 		}
@@ -233,9 +248,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 				return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", map[string]any{"class": name, "state": report.State, "report": report})
 			}
 		}
-		after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
-		if configChanged(source, after) {
-			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the plan was frozen", nil)
+		if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the plan was frozen"); changed {
+			return envelope, exit
 		}
 		envelope.Result = planning.Artifact
 		if vanished := vanishedCount(planning.Artifact); vanished > 0 {
@@ -244,13 +258,15 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		if planning.Artifact.Limits.Truncated {
 			reason := strings.Join(planning.Artifact.Limits.Reasons, ",")
 			envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
+			for _, class := range truncatedClasses(planning.Artifact) {
+				nextStoragePlanClass(&envelope, class)
+			}
 		}
 		return envelope, contract.ExitOK
 	}
 	if request.Command == "storage.inventory" {
-		after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
-		if configChanged(source, after) {
-			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+		if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the host was probed"); changed {
+			return envelope, exit
 		}
 		envelope.Result = inventoryResult(first)
 		return envelope, contract.ExitOK
@@ -265,9 +281,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		return envelope, envelope.Fail(contract.ExitOperational, "growth_probe_failed", "growth rate could not be derived from a stable window", map[string]any{"error": err.Error()})
 	}
 	if request.Command == "storage.status" {
-		after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
-		if configChanged(source, after) {
-			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+		if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the host was probed"); changed {
+			return envelope, exit
 		}
 		prescription := source.Storage
 		if source.Identity.State != "ready" {
@@ -276,9 +291,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		envelope.Result = statusResult(second, growth, prescription)
 		return envelope, contract.ExitOK
 	}
-	after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
-	if configChanged(source, after) {
-		return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
+	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the host was probed"); changed {
+		return envelope, exit
 	}
 	var planLimits *storageplan.Limits
 	if planning.Available {
@@ -286,6 +300,9 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		if planning.Artifact.Limits.Truncated {
 			reason := strings.Join(planning.Artifact.Limits.Reasons, ",")
 			envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
+			for _, class := range truncatedClasses(planning.Artifact) {
+				nextStoragePlanClass(&envelope, class)
+			}
 		}
 	}
 	result, healthy := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
@@ -340,6 +357,18 @@ func observationPointer(observation model.Observation, err error) *model.Observa
 		return nil
 	}
 	return &observation
+}
+
+// confirmConfigUnchanged re-resolves the prescription source after the host has
+// been probed and refuses if it moved underneath the run. Every probe-then-report
+// path funnels through this one helper so the re-verification cannot drift
+// between commands or be forgotten by a new one.
+func (a *App) confirmConfigUnchanged(envelope *contract.Envelope, request Request, source config.Source, during string) (int, bool) {
+	after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+	if !configChanged(source, after) {
+		return contract.ExitOK, false
+	}
+	return envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while "+during, nil), true
 }
 
 func configChanged(before config.Source, after config.Source) bool {
@@ -478,6 +507,268 @@ func versionResult() map[string]any {
 	return map[string]any{"version": Version, "schema_version": contract.SchemaVersion, "go_version": runtime.Version(), "target": runtime.GOOS + "/" + runtime.GOARCH, "exit_codes": exitTable()}
 }
 
+// ----------------------------------------------------------- self-description
+//
+// help and explain render the two normative documents the binary already
+// embeds -- the command table and the code registry. They hold no second copy of
+// that data as prose, so the caller-facing surface cannot drift from the
+// artifacts the conformance suite enforces.
+
+type contractTable struct {
+	SchemaVersion    string                  `json:"schema_version"`
+	OutputText       string                  `json:"output_text"`
+	ArgvParseFailure map[string]any          `json:"argv_parse_failure"`
+	GlobalFlags      []string                `json:"global_flags"`
+	Commands         map[string]tableCommand `json:"commands"`
+}
+
+type tableCommand struct {
+	Argv                []string `json:"argv"`
+	Flags               []string `json:"flags"`
+	RequiredFlags       []string `json:"required_flags"`
+	SideEffectClass     string   `json:"side_effect_class"`
+	PlanSideEffectClass *string  `json:"plan_flag_side_effect_class"`
+	RequiresReadyConfig bool     `json:"requires_ready_config"`
+	AllowedExits        []int    `json:"allowed_exits"`
+	ResultSchema        *string  `json:"result_schema"`
+	PlanResultSchema    *string  `json:"plan_flag_result_schema"`
+}
+
+type helpCommand struct {
+	Name string `json:"name"`
+	tableCommand
+}
+
+func loadContractTable() (contractTable, error) {
+	var table contractTable
+	data, err := schema.Read("command-contract.json")
+	if err != nil {
+		return table, err
+	}
+	if err := json.Unmarshal(data, &table); err != nil {
+		return table, err
+	}
+	if len(table.Commands) == 0 {
+		return table, fmt.Errorf("bundled command contract declares no commands")
+	}
+	return table, nil
+}
+
+func runHelp(request Request, envelope contract.Envelope) (contract.Envelope, int) {
+	table, err := loadContractTable()
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "schema_bundle_unavailable", "the bundled command contract could not be read", map[string]any{"error": err.Error()})
+	}
+	names := sortedNames(table.Commands)
+	if request.Topic != "" {
+		if _, ok := table.Commands[request.Topic]; !ok {
+			return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "unknown help topic", map[string]any{"topic": request.Topic, "known_topics": names})
+		}
+		names = []string{request.Topic}
+	}
+	commands := make([]helpCommand, 0, len(names))
+	for _, name := range names {
+		entry := table.Commands[name]
+		entry.Argv = nonNilStrings(entry.Argv)
+		entry.Flags = nonNilStrings(entry.Flags)
+		entry.RequiredFlags = nonNilStrings(entry.RequiredFlags)
+		commands = append(commands, helpCommand{Name: name, tableCommand: entry})
+	}
+	envelope.Result = map[string]any{
+		"contract_schema_version": table.SchemaVersion,
+		"topic":                   nullableString(request.Topic),
+		"commands":                commands,
+		"global_flags":            nonNilStrings(table.GlobalFlags),
+		"exit_codes":              exitTable(),
+		"argv_parse_failure":      table.ArgvParseFailure,
+		"output_text":             table.OutputText,
+	}
+	return envelope, contract.ExitOK
+}
+
+type codeRegistry struct {
+	DynamicCodes map[string]dynamicCodeEntry `json:"dynamic_codes"`
+	Codes        map[string]codeEntry        `json:"codes"`
+}
+
+type dynamicCodeEntry struct {
+	Site       string   `json:"site"`
+	Pattern    string   `json:"pattern"`
+	Expansions []string `json:"expansions"`
+}
+
+type codeEntry struct {
+	Kind        json.RawMessage `json:"kind"`
+	Meaning     string          `json:"meaning"`
+	Remediation string          `json:"remediation"`
+}
+
+// kinds accepts the registry's single-kind string or its multi-kind array.
+func (e codeEntry) kinds() ([]string, error) {
+	var single string
+	if err := json.Unmarshal(e.Kind, &single); err == nil {
+		return []string{single}, nil
+	}
+	var many []string
+	if err := json.Unmarshal(e.Kind, &many); err != nil {
+		return nil, fmt.Errorf("registry kind is neither a string nor an array of strings")
+	}
+	return many, nil
+}
+
+func loadCodeRegistry() (codeRegistry, error) {
+	var registry codeRegistry
+	data, err := schema.Read("codes.json")
+	if err != nil {
+		return registry, err
+	}
+	if err := json.Unmarshal(data, &registry); err != nil {
+		return registry, err
+	}
+	if len(registry.Codes) == 0 {
+		return registry, fmt.Errorf("bundled code registry declares no codes")
+	}
+	return registry, nil
+}
+
+func runExplain(request Request, envelope contract.Envelope) (contract.Envelope, int) {
+	registry, err := loadCodeRegistry()
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "schema_bundle_unavailable", "the bundled code registry could not be read", map[string]any{"error": err.Error()})
+	}
+	entry, known := registry.Codes[request.Code]
+	if !known {
+		// Deliberately says nothing about the argument beyond the fact that it is
+		// not a registered code: an unknown --code is a caller mistake, not a host
+		// condition, and the registry is enumerable through `hostctl help`.
+		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "the requested code is not in the hostctl code registry", map[string]any{
+			"registered_code_count": len(registry.Codes),
+			"next":                  []string{"hostctl", "help"},
+		})
+	}
+	kinds, err := entry.kinds()
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "schema_bundle_unavailable", "the bundled code registry entry could not be decoded", map[string]any{"error": err.Error()})
+	}
+	sites := []map[string]any{}
+	for _, name := range sortedNames(registry.DynamicCodes) {
+		dynamic := registry.DynamicCodes[name]
+		if stringSliceContains(dynamic.Expansions, request.Code) {
+			sites = append(sites, map[string]any{"name": name, "site": dynamic.Site, "pattern": dynamic.Pattern})
+		}
+	}
+	envelope.Result = map[string]any{
+		"code": request.Code, "kinds": kinds, "meaning": entry.Meaning, "remediation": entry.Remediation,
+		"dynamic_sites": sites, "registered_code_count": len(registry.Codes),
+	}
+	return envelope, contract.ExitOK
+}
+
+// runConfigLint is the off-host half of prescription validation: the document is
+// judged on its own terms so a config repository can gate its own CI without a
+// host to bind to.
+func runConfigLint(request Request, envelope contract.Envelope, now time.Time) (contract.Envelope, int) {
+	report := config.Lint(request.ConfigPath, now)
+	if len(report.Diagnostics) != 0 {
+		return envelope, envelope.Fail(contract.ExitConfig, "config_lint_failed", "storage prescription did not pass off-host validation", map[string]any{"directory": request.ConfigPath, "diagnostics": report.Diagnostics})
+	}
+	if len(report.Warnings) != 0 {
+		envelope.Warnings = append(envelope.Warnings, contract.Message{Code: "config_lint_warnings", Message: "storage prescription is valid as a document but carries lint warnings", Details: map[string]any{"warnings": report.Warnings}})
+	}
+	envelope.Result = report
+	return envelope, contract.ExitOK
+}
+
+func sortedNames[V any](m map[string]V) []string {
+	names := make([]string, 0, len(m))
+	for name := range m {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func nonNilStrings(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}
+
+func stringSliceContains(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+// ------------------------------------------------------------- next actions
+//
+// Every next action is a registered code carrying the exact argv a caller should
+// run next, so an agent never has to reconstruct a command from prose.
+
+func nextConfigSourceStatus(envelope *contract.Envelope) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_config_source_status", Message: "inspect the managed config source before trusting or acting on this result", Details: map[string]any{"argv": []string{"hostctl", "config", "source", "status"}}})
+}
+
+func nextConfigSourceUpdate(envelope *contract.Envelope) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_config_source_update", Message: "the prescription in use is no longer current; plan a config source update", Details: map[string]any{"argv": []string{"hostctl", "config", "source", "update", "--plan"}}})
+}
+
+func nextConfigSourceInit(envelope *contract.Envelope) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_config_source_init", Message: "no config source is configured; plan an init against the host's config repository", Details: map[string]any{"argv": []string{"hostctl", "config", "source", "init", "--remote", "<git-url>", "--ref", "<ref>", "--plan"}}})
+}
+
+func nextConfigLint(envelope *contract.Envelope, directory string) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_config_lint", Message: "validate the prescription document itself, off-host and without a host binding", Details: map[string]any{"argv": []string{"hostctl", "config", "lint", "--config", directory}}})
+}
+
+func nextCapabilitiesStorage(envelope *contract.Envelope) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_capabilities_storage", Message: "read the adapter's full capability projection to see which assurance is missing", Details: map[string]any{"argv": []string{"hostctl", "capabilities", "storage"}}})
+}
+
+func nextStoragePlanClass(envelope *contract.Envelope, class string) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan_class", Message: "the plan stopped early at a class budget; re-plan that class alone to see its full action set", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan", "--class", class}, "class": class}})
+}
+
+// configDirectory is the directory a caller can point `config lint` at: the
+// explicit --config path when given, otherwise the source the resolver actually
+// read. Empty means no directory is known and no lint action is suggested.
+func configDirectory(request Request, source config.Source) string {
+	if request.ConfigPath != "" {
+		return request.ConfigPath
+	}
+	return pointerValue(source.Identity.Source)
+}
+
+// notReadyNextActions is the shared response to a prescription source that is
+// not ready, whether that ended the command or only warned.
+// notReadyNextActions is the shared response to a prescription source that is
+// not ready, whether that refused the command (includeLint: the caller needs to
+// know what is wrong with the document) or only warned.
+func notReadyNextActions(envelope *contract.Envelope, request Request, source config.Source, includeLint bool) {
+	nextConfigSourceStatus(envelope)
+	if source.Identity.State == "stale" {
+		nextConfigSourceUpdate(envelope)
+	}
+	if directory := configDirectory(request, source); includeLint && directory != "" {
+		nextConfigLint(envelope, directory)
+	}
+}
+
+func truncatedClasses(artifact storageplan.Artifact) []string {
+	var names []string
+	for name, counts := range artifact.ClassCounts {
+		if counts.Truncated {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 func (a *App) Parse(args []string) (Request, error) {
 	request := Request{Output: "json"}
 	var positionals []string
@@ -522,6 +813,18 @@ func (a *App) Parse(args []string) (Request, error) {
 			}
 			i++
 			request.Ref = args[i]
+		case "--topic":
+			if i+1 >= len(args) || request.Topic != "" {
+				return Request{}, fmt.Errorf("--topic requires exactly one command name")
+			}
+			i++
+			request.Topic = args[i]
+		case "--code":
+			if i+1 >= len(args) || request.Code != "" {
+				return Request{}, fmt.Errorf("--code requires exactly one code")
+			}
+			i++
+			request.Code = args[i]
 		case "--plan":
 			if request.Plan {
 				return Request{}, fmt.Errorf("--plan may be specified once")
@@ -532,8 +835,10 @@ func (a *App) Parse(args []string) (Request, error) {
 		}
 	}
 	switch {
-	case len(positionals) == 1 && (positionals[0] == "context" || positionals[0] == "schema" || positionals[0] == "version"):
+	case len(positionals) == 1 && (positionals[0] == "context" || positionals[0] == "schema" || positionals[0] == "version" || positionals[0] == "help" || positionals[0] == "explain"):
 		request.Command = positionals[0]
+	case len(positionals) == 2 && positionals[0] == "config" && positionals[1] == "lint":
+		request.Command = "config.lint"
 	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "storage":
 		request.Command = "capabilities.storage"
 	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan"):
@@ -541,7 +846,11 @@ func (a *App) Parse(args []string) (Request, error) {
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
 		request.Command = "config.source." + positionals[2]
 	default:
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan|config source init|status|update}")
+		// Bare `hostctl`, `hostctl --help` and `hostctl -h` all land here: the
+		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
+		// documented no-envelope exception, and `hostctl help` is its structured
+		// counterpart.
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {help [--topic NAME]|explain --code CODE|context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan|config lint --config DIR|config source init|status|update}")
 	}
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
@@ -561,6 +870,20 @@ func (a *App) Parse(args []string) (Request, error) {
 	}
 	if request.ConfigPath != "" && strings.HasPrefix(request.Command, "config.source.") {
 		return Request{}, fmt.Errorf("--config is not valid for config source commands")
+	}
+	if request.Topic != "" && request.Command != "help" {
+		return Request{}, fmt.Errorf("--topic is valid only for help")
+	}
+	if request.Command == "explain" && request.Code == "" {
+		return Request{}, fmt.Errorf("explain requires --code")
+	}
+	if request.Code != "" && request.Command != "explain" {
+		return Request{}, fmt.Errorf("--code is valid only for explain")
+	}
+	// config lint is deliberately not served by the managed source fallback: it
+	// validates a document a caller names, off-host, so the directory is required.
+	if request.Command == "config.lint" && request.ConfigPath == "" {
+		return Request{}, fmt.Errorf("config lint requires --config DIR")
 	}
 	return request, nil
 }

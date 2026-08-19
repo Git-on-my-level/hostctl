@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/explain/1.0",
+  "title": "hostctl explain result",
+  "description": "Rendering of one entry of the closed code registry (codes.json) that the binary embeds, plus the dynamic construction sites that can produce the code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "kinds", "meaning", "remediation", "dynamic_sites", "registered_code_count"],
+  "properties": {
+    "code": {"type": "string", "minLength": 1},
+    "kinds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["error", "warning", "finding", "config_diagnostic", "next_action"]}
+    },
+    "meaning": {"type": "string", "minLength": 1},
+    "remediation": {"type": "string", "minLength": 1},
+    "registered_code_count": {"type": "integer", "minimum": 1},
+    "dynamic_sites": {
+      "type": "array",
+      "description": "Registry dynamic_codes entries whose declared expansions include this code; empty when the code is only ever emitted as a source literal.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "site", "pattern"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "site": {"type": "string", "minLength": 1},
+          "pattern": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

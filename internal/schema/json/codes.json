@@ -1,12 +1,18 @@
 {
   "schema_version": "1.0",
-  "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
+  "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics; 'next_action' appears in envelope next_actions, where each message's details.argv carries the exact argv the caller should run next. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
   "dynamic_codes": {
     "config_warning_state": {
       "site": "internal/contract/contract.go ConfigWarning",
       "match": "internal/contract/contract.go#ConfigWarning#Warn",
       "pattern": "config_<state>",
-      "expansions": ["config_absent", "config_malformed", "config_host_mismatch", "config_dirty", "config_stale"]
+      "expansions": [
+        "config_absent",
+        "config_malformed",
+        "config_host_mismatch",
+        "config_dirty",
+        "config_stale"
+      ]
     },
     "envelope_fail_parameter": {
       "site": "internal/contract/contract.go Envelope.Fail",
@@ -173,7 +179,10 @@
       "remediation": "Set the class handler to bounded_tree or worktree_artifacts in the prescription."
     },
     "config_host_mismatch": {
-      "kind": ["warning", "config_diagnostic"],
+      "kind": [
+        "warning",
+        "config_diagnostic"
+      ],
       "meaning": "The prescription's host_id does not match the live host identity, so this prescription does not govern this host.",
       "remediation": "Use the prescription whose host_id equals the id reported by `hostctl context`, or correct host_id in the prescription."
     },
@@ -186,6 +195,16 @@
       "kind": "config_diagnostic",
       "meaning": "The prescription is not valid JSON, or contains a duplicate object key at the reported path.",
       "remediation": "Fix the JSON syntax or remove the duplicate key at the reported path in the prescription."
+    },
+    "config_lint_failed": {
+      "kind": "error",
+      "meaning": "`hostctl config lint` found the storage prescription document invalid on its own terms. The full document pipeline ran off-host -- shape validation, storage semantic validation, and the reviewed_at/valid_until ordering checks -- with no host_id binding and no expiry failure, so every diagnostic in details.diagnostics is a defect of the document itself, not of this host or this moment.",
+      "remediation": "Read details.diagnostics: each carries the code, message, and JSON pointer path of one defect. Fix them in the config repository and re-run `hostctl config lint --config <dir>`; `hostctl explain --code <code>` describes any individual diagnostic code."
+    },
+    "config_lint_warnings": {
+      "kind": "warning",
+      "meaning": "`hostctl config lint` accepted the document but recorded conditions that are true only of this moment rather than of the document, most commonly an elapsed valid_until (config_expired). Lint judges the document, so these never fail the run.",
+      "remediation": "Read result.warnings. An expired valid_until means the prescription needs a fresh review before a host will treat it as ready; nothing needs to change for the document to remain structurally valid."
     },
     "config_malformed": {
       "kind": "warning",
@@ -333,7 +352,10 @@
       "remediation": "Read the error detail, resolve the underlying git or filesystem failure, then re-run the command."
     },
     "config_source_paths_unavailable": {
-      "kind": ["error", "config_diagnostic"],
+      "kind": [
+        "error",
+        "config_diagnostic"
+      ],
       "meaning": "The managed config-source data directory could not be resolved for this user and platform, so no managed source can be read or written.",
       "remediation": "Ensure the invoking user has a home directory (and an absolute XDG_DATA_HOME on Linux); pass --config to bypass the managed source for read-only commands."
     },
@@ -426,6 +448,36 @@
       "kind": "config_diagnostic",
       "meaning": "The live host identity could not be established, so no prescription can be proven to govern this host.",
       "remediation": "Run `hostctl context` to see the host identity basis and repair the underlying identity source before relying on prescriptions."
+    },
+    "next_capabilities_storage": {
+      "kind": "next_action",
+      "meaning": "Suggested next command: read the storage adapter's full capability projection, because a --require expression went unsatisfied and the projection is what says which assurance is missing.",
+      "remediation": "Run the argv in details.argv: `hostctl capabilities storage`."
+    },
+    "next_config_lint": {
+      "kind": "next_action",
+      "meaning": "Suggested next command: validate the prescription document off-host, because the config source is not ready and the reason may be in the document rather than in the checkout.",
+      "remediation": "Run the argv in details.argv: `hostctl config lint --config <dir>`."
+    },
+    "next_config_source_init": {
+      "kind": "next_action",
+      "meaning": "Suggested next command: plan the initial fetch of the host's config repository, because no managed config source is configured yet. The argv carries <git-url> and <ref> placeholders the caller must fill in from the host's own config repository.",
+      "remediation": "Replace the <git-url> and <ref> placeholders in details.argv and run `hostctl config source init --remote <git-url> --ref <ref> --plan`; run it without --plan to apply."
+    },
+    "next_config_source_status": {
+      "kind": "next_action",
+      "meaning": "Suggested next command: inspect the managed config source, because the prescription source is not ready and its state is the first fact that explains why.",
+      "remediation": "Run the argv in details.argv: `hostctl config source status`."
+    },
+    "next_config_source_update": {
+      "kind": "next_action",
+      "meaning": "Suggested next command: plan a config source update, because the prescription in use is stale (its validity window has elapsed) and a newer reviewed commit may already exist.",
+      "remediation": "Run the argv in details.argv: `hostctl config source update --plan`; run it without --plan to apply."
+    },
+    "next_storage_plan_class": {
+      "kind": "next_action",
+      "meaning": "Suggested next command: re-plan a single class, because the plan stopped early at that class's budget and its full action set was never projected. details.class names the truncated class.",
+      "remediation": "Run the argv in details.argv: `hostctl storage plan --class <name>`, or raise that class's plan budget in the prescription."
     },
     "requirement_invalid": {
       "kind": "error",

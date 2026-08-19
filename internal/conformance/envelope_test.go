@@ -99,7 +99,10 @@ func TestParsedGrammarMatchesContractTable(t *testing.T) {
 }
 
 // harnessRequiredFlagArgs supplies placeholder values for a command's mandatory
-// flags so the table argv can be parsed at all.
+// flags so the table argv can be parsed at all. The values are deliberately
+// fabricated: a command whose required flag names a directory, a code, or a
+// remote must still produce a well-formed envelope for a value that means
+// nothing on this host.
 func harnessRequiredFlagArgs(command harnessCommand) []string {
 	var args []string
 	for _, flag := range command.RequiredFlags {
@@ -108,6 +111,11 @@ func harnessRequiredFlagArgs(command harnessCommand) []string {
 			args = append(args, "--remote", "/nonexistent/conformance-remote.git")
 		case "--ref":
 			args = append(args, "--ref", "main")
+		case "--config":
+			// Overwritten by harnessArgv whenever a real fixture is available.
+			args = append(args, "--config", "/nonexistent/conformance-config")
+		case "--code":
+			args = append(args, "--code", "conformance-fabricated-code")
 		default:
 			args = append(args, flag)
 		}
@@ -255,7 +263,10 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 	}
 }
 
-// harnessArgv builds a full command line for one table entry.
+// harnessArgv builds a full command line for one table entry. A command that
+// declares --config as a required flag already carries the placeholder from
+// harnessRequiredFlagArgs; its value is replaced rather than appended, because
+// the parser rejects a repeated --config.
 func harnessArgv(command harnessCommand, plan bool, configPath string) []string {
 	argv := append([]string{}, command.Argv...)
 	argv = append(argv, harnessRequiredFlagArgs(command)...)
@@ -263,7 +274,17 @@ func harnessArgv(command harnessCommand, plan bool, configPath string) []string 
 		argv = append(argv, "--plan")
 	}
 	if configPath != "" && command.allows("--config") {
-		argv = append(argv, "--config", configPath)
+		replaced := false
+		for i, token := range argv {
+			if token == "--config" && i+1 < len(argv) {
+				argv[i+1] = configPath
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			argv = append(argv, "--config", configPath)
+		}
 	}
 	return argv
 }
