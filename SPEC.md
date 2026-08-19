@@ -254,10 +254,13 @@ derived from "zero eligible deletions": an empty class may be healthy. Every
 automatic storage class therefore MUST declare a measurable coverage contract:
 `min_discovered_items`, plus either a positive `min_matched_items` or an
 explicit `allow_no_matches` exception with a reason and expiry. `discovered`
-means all entries reached by the bounded root traversal; `matched` means entries
-selected by names/markers before age, size, pressure eligibility, and destructive
-gates; `eligible` and `planned` are reported separately. Doctor reports all
-counts, roots, selector digest, assertions, and an evidence sample.
+means candidate items yielded by discovery: entries reached by bounded discovery
+or artifact directories found by staged worktree discovery, never intermediate
+paths traversed to find them. `matched` means entries selected by names/markers
+before age, size, pressure eligibility, and destructive gates; `eligible` and
+`planned` are reported separately. Doctor reports all counts, including entries
+that vanished during evaluation, roots, selector digest, assertions, and an
+evidence sample.
 
 An expired exception, a missing root, discovery below its floor, or a selector
 that cannot be evaluated is direction-2 drift. Matches below their floor are

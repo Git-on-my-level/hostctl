@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 )
 
 const DefaultPointer = "/etc/hostctl/config-source"
+const MaxDiagnostics = 50
 
 type Root struct {
 	Path         string   `json:"path"`
@@ -130,11 +132,17 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 			if errors.Is(err, fs.ErrNotExist) {
 				return absent(nil)
 			}
-			return malformed(pointer(DefaultPointer), "")
+			return malformed(pointer(DefaultPointer), "", diagnostic("config_pointer_unreadable", fmt.Sprintf("config source pointer could not be read: %v", err), "/source", nil))
 		}
 		path = strings.TrimSpace(string(data))
-		if path == "" || strings.ContainsAny(path, "\r\n") || !filepath.IsAbs(path) {
-			return malformed(pointer(DefaultPointer), "")
+		if path == "" {
+			return malformed(pointer(DefaultPointer), "", diagnostic("config_pointer_empty", "config source pointer must not be empty", "/source", safeValue(path)))
+		}
+		if strings.ContainsAny(path, "\r\n") {
+			return malformed(pointer(DefaultPointer), "", diagnostic("config_pointer_multiline", "config source pointer must contain exactly one path", "/source", nil))
+		}
+		if !filepath.IsAbs(path) {
+			return malformed(pointer(DefaultPointer), "", diagnostic("config_pointer_not_absolute", "config source pointer path must be absolute", "/source", safeValue(path)))
 		}
 	}
 	canonical, err := filepath.EvalSymlinks(path)
@@ -142,25 +150,29 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 		if errors.Is(err, fs.ErrNotExist) {
 			return absent(pointer(path))
 		}
-		return malformed(pointer(path), "")
+		return malformed(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be resolved: %v", err), "/source", safeValue(path)))
 	}
 	canonical, err = filepath.Abs(canonical)
 	if err != nil {
-		return malformed(pointer(path), "")
+		return malformed(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be made absolute: %v", err), "/source", safeValue(path)))
 	}
 	info, err := os.Stat(canonical)
-	if err != nil || !info.IsDir() {
-		return malformed(pointer(canonical), "")
+	if err != nil {
+		return malformed(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source could not be inspected: %v", err), "/source", safeValue(canonical)))
+	}
+	if !info.IsDir() {
+		return malformed(pointer(canonical), "", diagnostic("config_source_not_directory", "config source must be a directory", "/source", safeValue(canonical)))
 	}
 	digest, err := contentDigest(canonical)
 	if err != nil {
-		return malformed(pointer(canonical), "")
+		return malformed(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source content could not be read deterministically: %v", err), "/source", safeValue(canonical)))
 	}
-	identity := contract.Config{State: "malformed", Source: pointer(canonical), Digest: pointer(digest), RemoteFreshness: "unknown"}
+	identity := contract.Config{State: "malformed", Source: pointer(canonical), Digest: pointer(digest), RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{}}
 	clean, commit, gitErr := gitIdentity(canonical)
 	identity.Clean = clean
 	identity.Commit = commit
 	if gitErr != nil {
+		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_git_identity_unavailable", fmt.Sprintf("config source Git identity could not be verified: %v", gitErr), "/source", safeValue(canonical))})
 		return Source{Identity: identity}
 	}
 	configPath := ""
@@ -168,25 +180,43 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 		candidatePath := filepath.Join(canonical, candidate)
 		if st, statErr := os.Stat(candidatePath); statErr == nil && st.Mode().IsRegular() {
 			if configPath != "" {
+				identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_file_ambiguous", "config source contains more than one storage prescription", "/storage", nil)})
 				return Source{Identity: identity}
 			}
 			configPath = candidatePath
 		}
 	}
 	if configPath == "" {
+		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_file_missing", "config source has no storage prescription", "/storage", nil)})
 		return Source{Identity: identity}
 	}
 	data, err := os.ReadFile(configPath)
 	if err != nil {
+		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_file_unreadable", fmt.Sprintf("storage prescription could not be read: %v", err), "/storage", nil)})
 		return Source{Identity: identity}
 	}
-	storage, err := decodeStorage(data)
-	if err != nil || validateStorage(&storage) != nil {
+	storage, diagnostics := decodeStorage(data)
+	if len(diagnostics) == 0 {
+		diagnostics = validateStorage(&storage)
+	}
+	if len(diagnostics) != 0 {
+		identity.Diagnostics = boundedDiagnostics(diagnostics)
 		return Source{Identity: identity}
 	}
 	reviewed, reviewedErr := time.Parse(time.RFC3339, storage.ReviewedAt)
 	validUntil, validErr := time.Parse(time.RFC3339, storage.ValidUntil)
-	if reviewedErr != nil || validErr != nil || !validUntil.After(reviewed) || !strings.HasSuffix(storage.ReviewedAt, "Z") || !strings.HasSuffix(storage.ValidUntil, "Z") {
+	var timeDiagnostics []contract.ConfigDiagnostic
+	if reviewedErr != nil || !strings.HasSuffix(storage.ReviewedAt, "Z") {
+		timeDiagnostics = append(timeDiagnostics, diagnostic("config_time_invalid", "reviewed_at must be a UTC RFC 3339 timestamp", "/reviewed_at", safeValue(storage.ReviewedAt)))
+	}
+	if validErr != nil || !strings.HasSuffix(storage.ValidUntil, "Z") {
+		timeDiagnostics = append(timeDiagnostics, diagnostic("config_time_invalid", "valid_until must be a UTC RFC 3339 timestamp", "/valid_until", safeValue(storage.ValidUntil)))
+	}
+	if reviewedErr == nil && validErr == nil && !validUntil.After(reviewed) {
+		timeDiagnostics = append(timeDiagnostics, diagnostic("config_time_order_invalid", "valid_until must be later than reviewed_at", "/valid_until", safeValue(storage.ValidUntil)))
+	}
+	if len(timeDiagnostics) != 0 {
+		identity.Diagnostics = boundedDiagnostics(timeDiagnostics)
 		return Source{Identity: identity}
 	}
 	identity.HostID = pointer(storage.HostID)
@@ -194,14 +224,21 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 	identity.ValidUntil = pointer(storage.ValidUntil)
 	if liveHostID == nil || storage.HostID != *liveHostID {
 		identity.State = "host_mismatch"
+		if liveHostID == nil {
+			identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("live_host_id_unavailable", "live host identity could not be verified", "/host/id", nil)})
+		} else {
+			identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_host_mismatch", "prescription host_id does not match the live host", "/host_id", safeValue(storage.HostID))})
+		}
 		return Source{Identity: identity, Storage: &storage}
 	}
 	if clean != nil && !*clean {
 		identity.State = "dirty"
+		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_dirty", "config source has uncommitted changes", "/clean", false)})
 		return Source{Identity: identity, Storage: &storage}
 	}
 	if !now.Before(validUntil) {
 		identity.State = "stale"
+		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_expired", "prescription validity has expired", "/valid_until", safeValue(storage.ValidUntil))})
 		return Source{Identity: identity, Storage: &storage}
 	}
 	identity.State = "ready"
@@ -209,135 +246,422 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 }
 
 func absent(source *string) Source {
-	return Source{Identity: contract.Config{State: "absent", Source: source, RemoteFreshness: "unknown"}}
+	return Source{Identity: contract.Config{State: "absent", Source: source, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{}}}
 }
 
-func malformed(source *string, digest string) Source {
+func malformed(source *string, digest string, diagnostics ...contract.ConfigDiagnostic) Source {
 	var d *string
 	if digest != "" {
 		d = &digest
 	}
-	return Source{Identity: contract.Config{State: "malformed", Source: source, Digest: d, RemoteFreshness: "unknown"}}
+	return Source{Identity: contract.Config{State: "malformed", Source: source, Digest: d, RemoteFreshness: "unknown", Diagnostics: boundedDiagnostics(diagnostics)}}
 }
 
 func pointer[T any](v T) *T { return &v }
 
-func decodeStorage(data []byte) (Storage, error) {
+func decodeStorage(data []byte) (Storage, []contract.ConfigDiagnostic) {
 	jsonData := data
 	var generic any
 	if firstNonSpace(data) != '{' {
 		value, err := parseYAML(data)
 		if err != nil {
-			return Storage{}, err
+			return Storage{}, []contract.ConfigDiagnostic{diagnostic("config_yaml_invalid", err.Error(), "$", nil)}
 		}
 		generic = value
 		jsonData, err = json.Marshal(value)
 		if err != nil {
-			return Storage{}, err
+			return Storage{}, []contract.ConfigDiagnostic{diagnostic("config_decode_failed", "parsed YAML could not be represented as JSON", "$", nil)}
 		}
 	} else if err := rejectDuplicateJSONKeys(data); err != nil {
-		return Storage{}, err
+		path := "$"
+		var located *locatedConfigError
+		if errors.As(err, &located) {
+			path = located.path
+		}
+		return Storage{}, []contract.ConfigDiagnostic{diagnostic("config_json_invalid", err.Error(), path, nil)}
 	} else if err := json.Unmarshal(data, &generic); err != nil {
-		return Storage{}, err
+		return Storage{}, []contract.ConfigDiagnostic{diagnostic("config_json_invalid", err.Error(), "$", nil)}
 	}
-	if err := validateConfigShape(generic); err != nil {
-		return Storage{}, err
+	if diagnostics := validateConfigShape(generic); len(diagnostics) != 0 {
+		return Storage{}, diagnostics
 	}
 	var out Storage
 	decoder := json.NewDecoder(bytes.NewReader(jsonData))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&out); err != nil {
-		return Storage{}, err
+		return Storage{}, []contract.ConfigDiagnostic{decodeDiagnostic(err)}
 	}
 	if decoder.More() {
-		return Storage{}, fmt.Errorf("multiple documents")
+		return Storage{}, []contract.ConfigDiagnostic{diagnostic("config_multiple_documents", "config source contains multiple documents", "$", nil)}
 	}
 	return out, nil
 }
 
-func validateConfigShape(value any) error {
+func validateConfigShape(value any) []contract.ConfigDiagnostic {
+	c := newDiagnosticCollector()
 	top, ok := value.(map[string]any)
 	if !ok {
-		return fmt.Errorf("config root must be an object")
+		c.add("config_type_invalid", "config root must be an object", "$", safeValue(value))
+		return c.finish()
 	}
-	if err := requireKeys(top, "config", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes"); err != nil {
-		return err
-	}
+	requireKeys(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes")
+	rejectUnknown(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes")
+	checkStrings(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until")
 	headroom, ok := top["headroom"].(map[string]any)
 	if !ok {
-		return fmt.Errorf("headroom must be an object")
-	}
-	if err := requireKeys(headroom, "headroom", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour"); err != nil {
-		return err
+		if _, exists := top["headroom"]; exists {
+			c.add("config_type_invalid", "headroom must be an object", "/headroom", safeValue(top["headroom"]))
+		}
+	} else {
+		requireKeys(c, headroom, "/headroom", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
+		rejectUnknown(c, headroom, "/headroom", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
+		checkNumbers(c, headroom, "/headroom", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
 	}
 	plans, ok := top["plans"].(map[string]any)
 	if !ok {
-		return fmt.Errorf("plans must be an object")
-	}
-	if err := requireKeys(plans, "plans", "max_age_minutes"); err != nil {
-		return err
+		if _, exists := top["plans"]; exists {
+			c.add("config_type_invalid", "plans must be an object", "/plans", safeValue(top["plans"]))
+		}
+	} else {
+		requireKeys(c, plans, "/plans", "max_age_minutes")
+		rejectUnknown(c, plans, "/plans", "max_age_minutes")
+		checkIntegers(c, plans, "/plans", "max_age_minutes")
 	}
 	automatic, ok := top["automatic"].(map[string]any)
 	if !ok {
-		return fmt.Errorf("automatic must be an object")
-	}
-	if err := requireKeys(automatic, "automatic", "max_items", "max_bytes_gib"); err != nil {
-		return err
+		if _, exists := top["automatic"]; exists {
+			c.add("config_type_invalid", "automatic must be an object", "/automatic", safeValue(top["automatic"]))
+		}
+	} else {
+		requireKeys(c, automatic, "/automatic", "max_items", "max_bytes_gib")
+		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib")
+		checkIntegers(c, automatic, "/automatic", "max_items")
+		checkNumbers(c, automatic, "/automatic", "max_bytes_gib")
 	}
 	classes, ok := top["classes"].(map[string]any)
 	if !ok || len(classes) == 0 {
-		return fmt.Errorf("classes must be a non-empty object")
+		if _, exists := top["classes"]; exists {
+			c.add("config_classes_invalid", "classes must be a non-empty object", "/classes", safeValue(top["classes"]))
+		}
+		return c.finish()
 	}
-	for name, raw := range classes {
+	for _, name := range sortedKeys(classes) {
+		raw := classes[name]
+		classPath := joinPointer("/classes", name)
 		class, ok := raw.(map[string]any)
 		if !ok {
-			return fmt.Errorf("class %s must be an object", name)
+			c.add("config_type_invalid", fmt.Sprintf("class %s must be an object", name), classPath, safeValue(raw))
+			continue
 		}
-		if err := requireKeys(class, "class "+name, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description"); err != nil {
-			return err
-		}
+		requireKeys(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description")
+		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description")
+		checkStrings(c, class, classPath, "eligibility", "handler", "description")
+		checkStringArrays(c, class, classPath, "name_globs", "protect_markers", "disposable_markers", "require_sentinels", "exact_pins")
 		roots, ok := class["roots"].([]any)
 		if !ok || len(roots) == 0 {
-			return fmt.Errorf("class %s roots must be a non-empty array", name)
-		}
-		for i, rawRoot := range roots {
-			root, ok := rawRoot.(map[string]any)
-			if !ok {
-				return fmt.Errorf("class %s root %d must be an object", name, i)
+			if _, exists := class["roots"]; exists {
+				c.add("config_roots_invalid", fmt.Sprintf("class %s roots must be a non-empty array", name), classPath+"/roots", safeValue(class["roots"]))
 			}
-			if err := requireKeys(root, fmt.Sprintf("class %s root %d", name, i), "path", "max_depth", "all_children", "exclude_names"); err != nil {
-				return err
+		} else {
+			for i, rawRoot := range roots {
+				rootPath := fmt.Sprintf("%s/roots/%d", classPath, i)
+				root, objectOK := rawRoot.(map[string]any)
+				if !objectOK {
+					c.add("config_type_invalid", fmt.Sprintf("class %s root %d must be an object", name, i), rootPath, safeValue(rawRoot))
+					continue
+				}
+				requireKeys(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names")
+				rejectUnknown(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names")
+				checkStrings(c, root, rootPath, "path")
+				checkIntegers(c, root, rootPath, "max_depth")
+				checkBools(c, root, rootPath, "all_children")
+				checkStringArrays(c, root, rootPath, "exclude_names")
 			}
 		}
 		coverage, ok := class["coverage"].(map[string]any)
 		if !ok {
-			return fmt.Errorf("class %s coverage must be an object", name)
+			if _, exists := class["coverage"]; exists {
+				c.add("config_type_invalid", fmt.Sprintf("class %s coverage must be an object", name), classPath+"/coverage", safeValue(class["coverage"]))
+			}
+		} else {
+			requireKeys(c, coverage, classPath+"/coverage", "min_discovered_items")
+			rejectUnknown(c, coverage, classPath+"/coverage", "min_discovered_items", "min_matched_items", "allow_no_matches")
+			checkIntegers(c, coverage, classPath+"/coverage", "min_discovered_items", "min_matched_items")
+			_, hasFloor := coverage["min_matched_items"]
+			_, hasException := coverage["allow_no_matches"]
+			if hasFloor == hasException {
+				c.add("config_coverage_choice_invalid", fmt.Sprintf("class %s coverage must contain exactly one of min_matched_items or allow_no_matches", name), classPath+"/coverage", nil)
+			}
 		}
-		if err := requireKeys(coverage, "class "+name+" coverage", "min_discovered_items"); err != nil {
-			return err
-		}
-		_, hasFloor := coverage["min_matched_items"]
-		_, hasException := coverage["allow_no_matches"]
-		if hasFloor == hasException {
-			return fmt.Errorf("class %s coverage must contain exactly one of min_matched_items or allow_no_matches", name)
-		}
+		validateKnownNestedObjects(c, name, classPath, class)
 	}
-	return nil
+	return c.finish()
 }
 
-func requireKeys(object map[string]any, label string, keys ...string) error {
+func requireKeys(c *diagnosticCollector, object map[string]any, path string, keys ...string) {
 	for _, key := range keys {
 		if _, ok := object[key]; !ok {
-			return fmt.Errorf("%s missing required field %s", label, key)
+			c.add("config_required_field_missing", fmt.Sprintf("missing required field %s", key), joinPointer(path, key), nil)
 		}
 	}
-	return nil
 }
+
+func validateKnownNestedObjects(c *diagnosticCollector, className, classPath string, class map[string]any) {
+	objects := []struct {
+		key     string
+		allowed []string
+	}{
+		{"handler_parameters", []string{"discovery", "sub_actions"}},
+		{"age", []string{"source", "min_age_hours", "exclude_globs"}},
+		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
+	}
+	for _, item := range objects {
+		raw, exists := class[item.key]
+		if !exists || (item.key == "retention" && raw == nil) {
+			continue
+		}
+		object, ok := raw.(map[string]any)
+		path := classPath + "/" + item.key
+		if !ok {
+			c.add("config_type_invalid", fmt.Sprintf("class %s %s must be an object", className, item.key), path, safeValue(raw))
+			continue
+		}
+		rejectUnknown(c, object, path, item.allowed...)
+		switch item.key {
+		case "age":
+			checkStrings(c, object, path, "source")
+			checkNumbers(c, object, path, "min_age_hours")
+			checkStringArrays(c, object, path, "exclude_globs")
+		case "retention":
+			checkIntegers(c, object, path, "keep_most_recent")
+			checkNumbers(c, object, path, "size_floor_mib", "below_floor_min_age_hours")
+		case "handler_parameters":
+			if discovery, ok := object["discovery"].(map[string]any); ok {
+				rejectUnknown(c, discovery, path+"/discovery", "mode", "worktree_marker", "worktree_max_depth", "artifact_names", "artifact_max_depth", "prune_at_artifact_match")
+				checkStrings(c, discovery, path+"/discovery", "mode", "worktree_marker")
+				checkIntegers(c, discovery, path+"/discovery", "worktree_max_depth", "artifact_max_depth")
+				checkStringArrays(c, discovery, path+"/discovery", "artifact_names")
+				checkBools(c, discovery, path+"/discovery", "prune_at_artifact_match")
+			} else if rawDiscovery, exists := object["discovery"]; exists {
+				c.add("config_type_invalid", fmt.Sprintf("class %s discovery must be an object", className), path+"/discovery", safeValue(rawDiscovery))
+			}
+			if actions, ok := object["sub_actions"].([]any); ok {
+				for i, rawAction := range actions {
+					actionPath := fmt.Sprintf("%s/sub_actions/%d", path, i)
+					if action, ok := rawAction.(map[string]any); ok {
+						rejectUnknown(c, action, actionPath, "type", "relative_globs")
+						checkStrings(c, action, actionPath, "type")
+						checkStringArrays(c, action, actionPath, "relative_globs")
+					} else {
+						c.add("config_type_invalid", fmt.Sprintf("class %s sub-action must be an object", className), actionPath, safeValue(rawAction))
+					}
+				}
+			} else if rawActions, exists := object["sub_actions"]; exists {
+				c.add("config_type_invalid", fmt.Sprintf("class %s sub_actions must be an array", className), path+"/sub_actions", safeValue(rawActions))
+			}
+		}
+	}
+	if sentinels, ok := class["sentinels"].(map[string]any); ok {
+		for _, sentinelName := range sortedKeys(sentinels) {
+			sentinelPath := joinPointer(classPath+"/sentinels", sentinelName)
+			if sentinel, ok := sentinels[sentinelName].(map[string]any); ok {
+				rejectUnknown(c, sentinel, sentinelPath, "type", "parent_files_by_candidate")
+				checkStrings(c, sentinel, sentinelPath, "type")
+				if candidates, ok := sentinel["parent_files_by_candidate"].(map[string]any); ok {
+					for _, candidate := range sortedKeys(candidates) {
+						if files, ok := candidates[candidate].(map[string]any); ok {
+							candidatePath := joinPointer(sentinelPath+"/parent_files_by_candidate", candidate)
+							rejectUnknown(c, files, candidatePath, "all_of", "any_of")
+							checkStringArrays(c, files, candidatePath, "all_of", "any_of")
+						} else {
+							c.add("config_type_invalid", fmt.Sprintf("class %s sentinel candidate mapping must be an object", className), joinPointer(sentinelPath+"/parent_files_by_candidate", candidate), safeValue(candidates[candidate]))
+						}
+					}
+				} else if rawCandidates, exists := sentinel["parent_files_by_candidate"]; exists {
+					c.add("config_type_invalid", fmt.Sprintf("class %s parent_files_by_candidate must be an object", className), sentinelPath+"/parent_files_by_candidate", safeValue(rawCandidates))
+				}
+			} else {
+				c.add("config_type_invalid", fmt.Sprintf("class %s sentinel must be an object", className), sentinelPath, safeValue(sentinels[sentinelName]))
+			}
+		}
+	} else if rawSentinels, exists := class["sentinels"]; exists {
+		c.add("config_type_invalid", fmt.Sprintf("class %s sentinels must be an object", className), classPath+"/sentinels", safeValue(rawSentinels))
+	}
+	if coverage, ok := class["coverage"].(map[string]any); ok {
+		if exception, ok := coverage["allow_no_matches"].(map[string]any); ok {
+			path := classPath + "/coverage/allow_no_matches"
+			rejectUnknown(c, exception, path, "reason", "expires_at")
+			checkStrings(c, exception, path, "reason", "expires_at")
+		} else if rawException, exists := coverage["allow_no_matches"]; exists {
+			c.add("config_type_invalid", fmt.Sprintf("class %s allow_no_matches must be an object", className), classPath+"/coverage/allow_no_matches", safeValue(rawException))
+		}
+	}
+}
+
+func checkStrings(c *diagnosticCollector, object map[string]any, path string, keys ...string) {
+	checkPrimitiveTypes(c, object, path, "string", func(value any) bool { _, ok := value.(string); return ok }, keys...)
+}
+
+func checkNumbers(c *diagnosticCollector, object map[string]any, path string, keys ...string) {
+	checkPrimitiveTypes(c, object, path, "number", func(value any) bool {
+		switch value.(type) {
+		case float64, int64:
+			return true
+		default:
+			return false
+		}
+	}, keys...)
+}
+
+func checkIntegers(c *diagnosticCollector, object map[string]any, path string, keys ...string) {
+	checkPrimitiveTypes(c, object, path, "integer", func(value any) bool {
+		switch number := value.(type) {
+		case int64:
+			return true
+		case float64:
+			return math.Trunc(number) == number
+		default:
+			return false
+		}
+	}, keys...)
+}
+
+func checkBools(c *diagnosticCollector, object map[string]any, path string, keys ...string) {
+	checkPrimitiveTypes(c, object, path, "boolean", func(value any) bool { _, ok := value.(bool); return ok }, keys...)
+}
+
+func checkPrimitiveTypes(c *diagnosticCollector, object map[string]any, path, wanted string, valid func(any) bool, keys ...string) {
+	for _, key := range keys {
+		value, exists := object[key]
+		if exists && value != nil && !valid(value) {
+			c.add("config_type_invalid", fmt.Sprintf("%s must be a %s", key, wanted), joinPointer(path, key), safeValue(value))
+		}
+	}
+}
+
+func checkStringArrays(c *diagnosticCollector, object map[string]any, path string, keys ...string) {
+	for _, key := range keys {
+		value, exists := object[key]
+		if !exists || value == nil {
+			continue
+		}
+		items, ok := value.([]any)
+		if !ok {
+			c.add("config_type_invalid", fmt.Sprintf("%s must be an array", key), joinPointer(path, key), safeValue(value))
+			continue
+		}
+		for i, item := range items {
+			if _, ok := item.(string); !ok {
+				c.add("config_type_invalid", fmt.Sprintf("%s item must be a string", key), fmt.Sprintf("%s/%d", joinPointer(path, key), i), safeValue(item))
+			}
+		}
+	}
+}
+
+type diagnosticCollector struct {
+	items   []contract.ConfigDiagnostic
+	omitted int
+}
+
+func newDiagnosticCollector() *diagnosticCollector {
+	return &diagnosticCollector{items: make([]contract.ConfigDiagnostic, 0, MaxDiagnostics)}
+}
+
+func (c *diagnosticCollector) add(code, message, path string, value any) {
+	if len(c.items) < MaxDiagnostics {
+		c.items = append(c.items, diagnostic(code, message, path, value))
+		return
+	}
+	c.omitted++
+}
+
+func (c *diagnosticCollector) finish() []contract.ConfigDiagnostic {
+	if c.omitted != 0 {
+		c.items[MaxDiagnostics-1] = diagnostic("config_diagnostics_truncated", fmt.Sprintf("additional diagnostics omitted; at most %d diagnostics are reported", MaxDiagnostics), "$", MaxDiagnostics)
+	}
+	if c.items == nil {
+		return []contract.ConfigDiagnostic{}
+	}
+	return c.items
+}
+
+func boundedDiagnostics(values []contract.ConfigDiagnostic) []contract.ConfigDiagnostic {
+	c := newDiagnosticCollector()
+	for _, value := range values {
+		c.add(value.Code, value.Message, value.Path, value.Value)
+	}
+	return c.finish()
+}
+
+func diagnostic(code, message, path string, value any) contract.ConfigDiagnostic {
+	return contract.ConfigDiagnostic{Code: code, Message: message, Path: path, Value: value}
+}
+
+func safeValue(value any) any {
+	switch value.(type) {
+	case string, bool, float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return value
+	default:
+		return nil
+	}
+}
+
+func decodeDiagnostic(err error) contract.ConfigDiagnostic {
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		path := "$"
+		if typeErr.Field != "" {
+			parts := strings.Split(strings.ToLower(typeErr.Field), ".")
+			path = ""
+			for _, part := range parts {
+				path = joinPointer(path, part)
+			}
+		}
+		return diagnostic("config_type_invalid", err.Error(), path, nil)
+	}
+	return diagnostic("config_decode_failed", err.Error(), "$", nil)
+}
+
+func rejectUnknown(c *diagnosticCollector, object map[string]any, path string, allowed ...string) {
+	known := make(map[string]bool, len(allowed))
+	for _, key := range allowed {
+		known[key] = true
+	}
+	for _, key := range sortedKeys(object) {
+		if !known[key] {
+			c.add("config_unknown_field", fmt.Sprintf("unknown field %s", key), joinPointer(path, key), safeValue(object[key]))
+		}
+	}
+}
+
+func sortedKeys(object map[string]any) []string {
+	keys := make([]string, 0, len(object))
+	for key := range object {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func joinPointer(base, element string) string {
+	escaped := strings.ReplaceAll(strings.ReplaceAll(element, "~", "~0"), "/", "~1")
+	if base == "" || base == "/" {
+		return "/" + escaped
+	}
+	return base + "/" + escaped
+}
+
+type locatedConfigError struct {
+	message string
+	path    string
+}
+
+func (e *locatedConfigError) Error() string { return e.message }
 
 func rejectDuplicateJSONKeys(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	var walk func() error
-	walk = func() error {
+	var walk func(string) error
+	walk = func(path string) error {
 		token, err := decoder.Token()
 		if err != nil {
 			return err
@@ -359,20 +683,23 @@ func rejectDuplicateJSONKeys(data []byte) error {
 					return fmt.Errorf("object key is not a string")
 				}
 				if seen[key] {
-					return fmt.Errorf("duplicate JSON key %q", key)
+					duplicatePath := joinPointer(path, key)
+					return &locatedConfigError{message: fmt.Sprintf("duplicate JSON key %q", key), path: duplicatePath}
 				}
 				seen[key] = true
-				if err := walk(); err != nil {
+				if err := walk(joinPointer(path, key)); err != nil {
 					return err
 				}
 			}
 			_, err = decoder.Token()
 			return err
 		case '[':
+			index := 0
 			for decoder.More() {
-				if err := walk(); err != nil {
+				if err := walk(fmt.Sprintf("%s/%d", path, index)); err != nil {
 					return err
 				}
+				index++
 			}
 			_, err = decoder.Token()
 			return err
@@ -380,7 +707,7 @@ func rejectDuplicateJSONKeys(data []byte) error {
 			return fmt.Errorf("unexpected JSON delimiter")
 		}
 	}
-	return walk()
+	return walk("")
 }
 
 func firstNonSpace(data []byte) byte {
@@ -392,109 +719,132 @@ func firstNonSpace(data []byte) byte {
 	return 0
 }
 
-func validateStorage(s *Storage) error {
-	if s.SchemaVersion != "2.0" || s.HostID == "" || len(s.Classes) == 0 || s.Plans.MaxAgeMinutes <= 0 || s.Automatic.MaxItems <= 0 || s.Automatic.MaxItems > 10_000_000 || s.Automatic.MaxBytesGiB < 0 || s.Automatic.MaxBytesGiB > 8_388_607 || s.Headroom.WarnFreeGiB < 0 || s.Headroom.CriticalFreeGiB < 0 || s.Headroom.ProtectedReserveGiB < 0 || s.Headroom.GrowthWarnGiBHour < 0 {
-		return fmt.Errorf("missing host_id or classes")
+func validateStorage(s *Storage) []contract.ConfigDiagnostic {
+	c := newDiagnosticCollector()
+	check := func(failed bool, code, message, path string, value any) {
+		if failed {
+			c.add(code, message, path, safeValue(value))
+		}
 	}
-	for name, class := range s.Classes {
-		if name == "" || (class.Eligibility != "auto" && class.Eligibility != "review") || (class.Handler != "bounded_tree" && class.Handler != "worktree_artifacts") || class.Age.MinAgeHours < 0 || class.Coverage.MinDiscoveredItems < 0 || class.Coverage.MinMatchedItems < 0 || len(class.Roots) == 0 {
-			return fmt.Errorf("invalid class")
-		}
-		if class.Age.Source != "self" && class.Age.Source != "recursive" && class.Age.Source != "recursive_excluding" {
-			return fmt.Errorf("class %s has invalid age source", name)
-		}
-		if class.Age.Source != "recursive_excluding" && len(class.Age.ExcludeGlobs) != 0 {
-			return fmt.Errorf("class %s age exclusions require recursive_excluding", name)
-		}
-		if class.HandlerParameters.Discovery.Mode != "bounded" && class.HandlerParameters.Discovery.Mode != "staged_worktrees" {
-			return fmt.Errorf("class %s has invalid discovery mode", name)
-		}
+	check(s.SchemaVersion != "2.0", "config_schema_version_invalid", "schema_version must be 2.0", "/schema_version", s.SchemaVersion)
+	check(s.HostID == "", "config_value_required", "host_id must not be empty", "/host_id", s.HostID)
+	check(len(s.Classes) == 0, "config_classes_invalid", "classes must be a non-empty object", "/classes", nil)
+	check(s.Plans.MaxAgeMinutes <= 0, "config_value_out_of_range", "max_age_minutes must be positive", "/plans/max_age_minutes", s.Plans.MaxAgeMinutes)
+	check(s.Automatic.MaxItems <= 0 || s.Automatic.MaxItems > 10_000_000, "config_value_out_of_range", "max_items must be between 1 and 10000000", "/automatic/max_items", s.Automatic.MaxItems)
+	check(s.Automatic.MaxBytesGiB < 0 || s.Automatic.MaxBytesGiB > 8_388_607, "config_value_out_of_range", "max_bytes_gib must be between 0 and 8388607", "/automatic/max_bytes_gib", s.Automatic.MaxBytesGiB)
+	check(s.Headroom.WarnFreeGiB < 0, "config_value_out_of_range", "warn_free_gib must not be negative", "/headroom/warn_free_gib", s.Headroom.WarnFreeGiB)
+	check(s.Headroom.CriticalFreeGiB < 0, "config_value_out_of_range", "critical_free_gib must not be negative", "/headroom/critical_free_gib", s.Headroom.CriticalFreeGiB)
+	check(s.Headroom.ProtectedReserveGiB < 0, "config_value_out_of_range", "protected_reserve_gib must not be negative", "/headroom/protected_reserve_gib", s.Headroom.ProtectedReserveGiB)
+	check(s.Headroom.GrowthWarnGiBHour < 0, "config_value_out_of_range", "growth_warn_gib_per_hour must not be negative", "/headroom/growth_warn_gib_per_hour", s.Headroom.GrowthWarnGiBHour)
+
+	classNames := make([]string, 0, len(s.Classes))
+	for name := range s.Classes {
+		classNames = append(classNames, name)
+	}
+	sort.Strings(classNames)
+	for _, name := range classNames {
+		class := s.Classes[name]
+		classPath := joinPointer("/classes", name)
+		check(name == "", "config_class_name_invalid", "class name must not be empty", "/classes", name)
+		check(class.Eligibility != "auto" && class.Eligibility != "review", "config_eligibility_invalid", fmt.Sprintf("class %s eligibility must be auto or review", name), classPath+"/eligibility", class.Eligibility)
+		check(class.Handler != "bounded_tree" && class.Handler != "worktree_artifacts", "config_handler_invalid", fmt.Sprintf("class %s handler is not supported", name), classPath+"/handler", class.Handler)
+		check(class.Age.MinAgeHours < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_age_hours must not be negative", name), classPath+"/age/min_age_hours", class.Age.MinAgeHours)
+		check(class.Coverage.MinDiscoveredItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_discovered_items must not be negative", name), classPath+"/coverage/min_discovered_items", class.Coverage.MinDiscoveredItems)
+		check(class.Coverage.MinMatchedItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_matched_items must not be negative", name), classPath+"/coverage/min_matched_items", class.Coverage.MinMatchedItems)
+		check(len(class.Roots) == 0, "config_roots_invalid", fmt.Sprintf("class %s roots must be a non-empty array", name), classPath+"/roots", nil)
+		check(class.Age.Source != "self" && class.Age.Source != "recursive" && class.Age.Source != "recursive_excluding", "config_age_source_invalid", fmt.Sprintf("class %s age source is not supported", name), classPath+"/age/source", class.Age.Source)
+		check(class.Age.Source != "recursive_excluding" && len(class.Age.ExcludeGlobs) != 0, "config_age_exclusions_invalid", fmt.Sprintf("class %s age exclusions require recursive_excluding", name), classPath+"/age/exclude_globs", nil)
+
 		discovery := class.HandlerParameters.Discovery
-		if (class.Handler == "bounded_tree") != (discovery.Mode == "bounded") {
-			return fmt.Errorf("class %s handler and discovery mode disagree", name)
-		}
-		if discovery.Mode == "staged_worktrees" && (discovery.WorktreeMarker == "" || discovery.WorktreeMaxDepth < 0 || len(discovery.ArtifactNames) == 0 || discovery.ArtifactMaxDepth < 0 || !discovery.PruneAtArtifactMatch) {
-			return fmt.Errorf("class %s has incomplete staged discovery", name)
-		}
+		discoveryPath := classPath + "/handler_parameters/discovery"
+		check(discovery.Mode != "bounded" && discovery.Mode != "staged_worktrees", "config_discovery_mode_invalid", fmt.Sprintf("class %s discovery mode is not supported", name), discoveryPath+"/mode", discovery.Mode)
+		check((class.Handler == "bounded_tree") != (discovery.Mode == "bounded"), "config_handler_discovery_mismatch", fmt.Sprintf("class %s handler and discovery mode disagree", name), discoveryPath+"/mode", discovery.Mode)
 		if discovery.Mode == "staged_worktrees" {
-			if !safeName(discovery.WorktreeMarker) {
-				return fmt.Errorf("class %s has invalid worktree marker", name)
-			}
-			for _, artifact := range discovery.ArtifactNames {
-				if !safeName(artifact) {
-					return fmt.Errorf("class %s has invalid artifact name", name)
-				}
-			}
-		}
-		for _, action := range class.HandlerParameters.SubActions {
-			if action.Type != "prune_matching_descendants" || len(action.RelativeGlobs) == 0 {
-				return fmt.Errorf("class %s has invalid retained-item sub-action", name)
+			check(discovery.WorktreeMarker == "", "config_value_required", fmt.Sprintf("class %s worktree_marker must not be empty", name), discoveryPath+"/worktree_marker", discovery.WorktreeMarker)
+			check(discovery.WorktreeMaxDepth < 0, "config_value_out_of_range", fmt.Sprintf("class %s worktree_max_depth must not be negative", name), discoveryPath+"/worktree_max_depth", discovery.WorktreeMaxDepth)
+			check(len(discovery.ArtifactNames) == 0, "config_value_required", fmt.Sprintf("class %s artifact_names must not be empty", name), discoveryPath+"/artifact_names", nil)
+			check(discovery.ArtifactMaxDepth < 0, "config_value_out_of_range", fmt.Sprintf("class %s artifact_max_depth must not be negative", name), discoveryPath+"/artifact_max_depth", discovery.ArtifactMaxDepth)
+			check(!discovery.PruneAtArtifactMatch, "config_value_invalid", fmt.Sprintf("class %s prune_at_artifact_match must be true", name), discoveryPath+"/prune_at_artifact_match", discovery.PruneAtArtifactMatch)
+			check(!safeName(discovery.WorktreeMarker), "config_name_invalid", fmt.Sprintf("class %s worktree marker must be a safe name", name), discoveryPath+"/worktree_marker", discovery.WorktreeMarker)
+			for i, artifact := range discovery.ArtifactNames {
+				check(!safeName(artifact), "config_name_invalid", fmt.Sprintf("class %s artifact name must be a safe name", name), fmt.Sprintf("%s/artifact_names/%d", discoveryPath, i), artifact)
 			}
 		}
-		if class.Retention != nil && (class.Retention.KeepMostRecent < 0 || class.Retention.SizeFloorMiB < 0 || class.Retention.BelowFloorMinAgeHours < 0) {
-			return fmt.Errorf("class %s has invalid retention", name)
+		for i, action := range class.HandlerParameters.SubActions {
+			actionPath := fmt.Sprintf("%s/handler_parameters/sub_actions/%d", classPath, i)
+			check(action.Type != "prune_matching_descendants", "config_sub_action_type_invalid", fmt.Sprintf("class %s retained-item sub-action type is not supported", name), actionPath+"/type", action.Type)
+			check(len(action.RelativeGlobs) == 0, "config_value_required", fmt.Sprintf("class %s retained-item sub-action requires relative_globs", name), actionPath+"/relative_globs", nil)
 		}
-		if class.Coverage.AllowNoMatches != nil {
-			expires, err := time.Parse(time.RFC3339, class.Coverage.AllowNoMatches.ExpiresAt)
-			if err != nil || !strings.HasSuffix(class.Coverage.AllowNoMatches.ExpiresAt, "Z") || class.Coverage.AllowNoMatches.Reason == "" || expires.IsZero() {
-				return fmt.Errorf("class %s has invalid no-match exception", name)
-			}
-		} else if class.Coverage.MinMatchedItems <= 0 {
-			return fmt.Errorf("class %s requires a positive matched floor", name)
+		if class.Retention != nil {
+			check(class.Retention.KeepMostRecent < 0, "config_value_out_of_range", fmt.Sprintf("class %s keep_most_recent must not be negative", name), classPath+"/retention/keep_most_recent", class.Retention.KeepMostRecent)
+			check(class.Retention.SizeFloorMiB < 0, "config_value_out_of_range", fmt.Sprintf("class %s size_floor_mib must not be negative", name), classPath+"/retention/size_floor_mib", class.Retention.SizeFloorMiB)
+			check(class.Retention.BelowFloorMinAgeHours < 0, "config_value_out_of_range", fmt.Sprintf("class %s below_floor_min_age_hours must not be negative", name), classPath+"/retention/below_floor_min_age_hours", class.Retention.BelowFloorMinAgeHours)
 		}
-		for _, required := range class.RequireSentinels {
-			if _, ok := class.Sentinels[required]; !ok {
-				return fmt.Errorf("class %s requires undefined sentinel %s", name, required)
-			}
+		if exception := class.Coverage.AllowNoMatches; exception != nil {
+			expires, err := time.Parse(time.RFC3339, exception.ExpiresAt)
+			check(err != nil || !strings.HasSuffix(exception.ExpiresAt, "Z") || expires.IsZero(), "config_no_match_expiry_invalid", fmt.Sprintf("class %s no-match exception expiry must be a UTC RFC 3339 timestamp", name), classPath+"/coverage/allow_no_matches/expires_at", exception.ExpiresAt)
+			check(exception.Reason == "", "config_value_required", fmt.Sprintf("class %s no-match exception reason must not be empty", name), classPath+"/coverage/allow_no_matches/reason", exception.Reason)
+		} else {
+			check(class.Coverage.MinMatchedItems <= 0, "config_matched_floor_invalid", fmt.Sprintf("class %s requires a positive matched floor or an explicit allow_no_matches exception", name), classPath+"/coverage/min_matched_items", class.Coverage.MinMatchedItems)
 		}
-		for sentinelName, sentinel := range class.Sentinels {
+		for i, required := range class.RequireSentinels {
+			_, defined := class.Sentinels[required]
+			check(!defined, "config_sentinel_undefined", fmt.Sprintf("class %s requires undefined sentinel %s", name, required), fmt.Sprintf("%s/require_sentinels/%d", classPath, i), required)
+		}
+		sentinelNames := make([]string, 0, len(class.Sentinels))
+		for sentinelName := range class.Sentinels {
+			sentinelNames = append(sentinelNames, sentinelName)
+		}
+		sort.Strings(sentinelNames)
+		for _, sentinelName := range sentinelNames {
+			sentinel := class.Sentinels[sentinelName]
+			sentinelPath := joinPointer(classPath+"/sentinels", sentinelName)
 			switch sentinel.Type {
 			case "git_ignored", "git_tracked_empty":
 			case "parent_has_file":
-				if len(sentinel.ParentFilesByCandidate) == 0 {
-					return fmt.Errorf("class %s sentinel %s has no candidate mapping", name, sentinelName)
+				check(len(sentinel.ParentFilesByCandidate) == 0, "config_candidate_mapping_missing", fmt.Sprintf("class %s sentinel %s requires a candidate mapping", name, sentinelName), sentinelPath+"/parent_files_by_candidate", nil)
+				candidates := make([]string, 0, len(sentinel.ParentFilesByCandidate))
+				for candidate := range sentinel.ParentFilesByCandidate {
+					candidates = append(candidates, candidate)
 				}
-				for candidate, files := range sentinel.ParentFilesByCandidate {
-					if !safeName(candidate) || (len(files.AllOf) == 0 && len(files.AnyOf) == 0) {
-						return fmt.Errorf("class %s sentinel %s has invalid candidate mapping", name, sentinelName)
+				sort.Strings(candidates)
+				for _, candidate := range candidates {
+					files := sentinel.ParentFilesByCandidate[candidate]
+					candidatePath := joinPointer(sentinelPath+"/parent_files_by_candidate", candidate)
+					check(!safeName(candidate), "config_name_invalid", fmt.Sprintf("class %s sentinel %s candidate must be a safe name", name, sentinelName), candidatePath, candidate)
+					check(len(files.AllOf) == 0 && len(files.AnyOf) == 0, "config_candidate_mapping_empty", fmt.Sprintf("class %s sentinel %s candidate mapping must name at least one parent file", name, sentinelName), candidatePath, nil)
+					for i, file := range files.AllOf {
+						check(!safeName(file), "config_name_invalid", fmt.Sprintf("class %s sentinel %s parent file must be a safe name", name, sentinelName), fmt.Sprintf("%s/all_of/%d", candidatePath, i), file)
 					}
-					for _, file := range append(append([]string{}, files.AllOf...), files.AnyOf...) {
-						if !safeName(file) {
-							return fmt.Errorf("class %s sentinel %s has invalid parent file", name, sentinelName)
-						}
+					for i, file := range files.AnyOf {
+						check(!safeName(file), "config_name_invalid", fmt.Sprintf("class %s sentinel %s parent file must be a safe name", name, sentinelName), fmt.Sprintf("%s/any_of/%d", candidatePath, i), file)
 					}
 				}
 			default:
-				return fmt.Errorf("class %s sentinel %s has invalid type", name, sentinelName)
+				check(true, "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s type is not supported", name, sentinelName), sentinelPath+"/type", sentinel.Type)
 			}
 		}
-		for _, marker := range append(append([]string{}, class.ProtectMarkers...), class.DisposableMarkers...) {
-			if !safeName(marker) {
-				return fmt.Errorf("class %s has invalid marker name", name)
-			}
+		for i, marker := range class.ProtectMarkers {
+			check(!safeName(marker), "config_name_invalid", fmt.Sprintf("class %s protect marker must be a safe name", name), fmt.Sprintf("%s/protect_markers/%d", classPath, i), marker)
+			check(stringSliceContains(class.DisposableMarkers, marker), "config_marker_polarity_conflict", fmt.Sprintf("class %s gives marker %s both polarities", name, marker), fmt.Sprintf("%s/protect_markers/%d", classPath, i), marker)
 		}
-		for _, marker := range class.ProtectMarkers {
-			if stringSliceContains(class.DisposableMarkers, marker) {
-				return fmt.Errorf("class %s gives marker %s both polarities", name, marker)
-			}
+		for i, marker := range class.DisposableMarkers {
+			check(!safeName(marker), "config_name_invalid", fmt.Sprintf("class %s disposable marker must be a safe name", name), fmt.Sprintf("%s/disposable_markers/%d", classPath, i), marker)
 		}
-		for _, pin := range class.ExactPins {
-			if !safeName(pin) {
-				return fmt.Errorf("class %s has invalid exact pin", name)
-			}
+		for i, pin := range class.ExactPins {
+			check(!safeName(pin), "config_name_invalid", fmt.Sprintf("class %s exact pin must be a safe name", name), fmt.Sprintf("%s/exact_pins/%d", classPath, i), pin)
 		}
-		for _, root := range class.Roots {
-			if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path || root.MaxDepth < 0 {
-				return fmt.Errorf("non-canonical root")
-			}
-			for _, excluded := range root.ExcludeNames {
-				if !safeName(excluded) {
-					return fmt.Errorf("class %s has invalid excluded name", name)
-				}
+		for i, root := range class.Roots {
+			rootPath := fmt.Sprintf("%s/roots/%d", classPath, i)
+			check(!filepath.IsAbs(root.Path), "config_root_not_absolute", fmt.Sprintf("class %s root path must be absolute", name), rootPath+"/path", root.Path)
+			check(filepath.Clean(root.Path) != root.Path, "config_root_not_canonical", fmt.Sprintf("class %s root path must be canonical", name), rootPath+"/path", root.Path)
+			check(root.MaxDepth < 0, "config_value_out_of_range", fmt.Sprintf("class %s root max_depth must not be negative", name), rootPath+"/max_depth", root.MaxDepth)
+			for j, excluded := range root.ExcludeNames {
+				check(!safeName(excluded), "config_name_invalid", fmt.Sprintf("class %s excluded root name must be a safe name", name), fmt.Sprintf("%s/exclude_names/%d", rootPath, j), excluded)
 			}
 		}
 	}
-	return nil
+	return c.finish()
 }
 
 func safeName(name string) bool {

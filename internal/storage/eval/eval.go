@@ -55,12 +55,14 @@ type Report struct {
 	Matched        int          `json:"matched"`
 	Eligible       int          `json:"eligible"`
 	Planned        int          `json:"planned"`
+	Vanished       int          `json:"vanished"`
 	Roots          []RootReport `json:"roots"`
 	SelectorDigest string       `json:"selector_digest"`
 	Assertions     []Assertion  `json:"assertions"`
 	EvidenceSample []Evidence   `json:"evidence_sample"`
 	Candidates     []Candidate  `json:"-"`
 	Retained       []Candidate  `json:"-"`
+	vanishedPaths  map[string]struct{}
 }
 
 type evaluatedCandidate struct {
@@ -70,7 +72,7 @@ type evaluatedCandidate struct {
 }
 
 func Evaluate(name string, class config.Class, now time.Time) Report {
-	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}}
+	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}}
 	report.SelectorDigest = selectorDigest(class)
 	if err := validateGlobs(class); err != nil {
 		report.State = "drift"
@@ -121,8 +123,11 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 
 	items := make([]evaluatedCandidate, 0, len(matched))
 	for _, path := range matched {
-		candidate, safe, pinned, err := evaluateCandidate(path, class, now)
+		candidate, safe, pinned, err := evaluateCandidate(path, class, now, &report)
 		if err != nil {
+			if recordVanished(&report, path, err) {
+				continue
+			}
 			report.State = "indeterminate"
 			addEvidence(&report, path, "indeterminate", err.Error())
 			continue
@@ -164,6 +169,9 @@ func discoverBounded(root config.Root, class config.Class, report *Report) ([]st
 	var matches []string
 	err := filepath.WalkDir(root.Path, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if path != root.Path && recordVanished(report, path, walkErr) {
+				return nil
+			}
 			return walkErr
 		}
 		if path == root.Path {
@@ -207,6 +215,9 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 	var worktrees []string
 	err := filepath.WalkDir(root.Path, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if path != root.Path && recordVanished(report, path, walkErr) {
+				return nil
+			}
 			return walkErr
 		}
 		if path == root.Path {
@@ -220,7 +231,6 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 			}
 			return nil
 		}
-		report.Discovered++
 		if entry.IsDir() {
 			if _, err := os.Lstat(filepath.Join(path, d.WorktreeMarker)); err == nil {
 				worktrees = append(worktrees, path)
@@ -238,6 +248,9 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 	for _, worktree := range worktrees {
 		err = filepath.WalkDir(worktree, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
+				if path != worktree && recordVanished(report, path, walkErr) {
+					return nil
+				}
 				return walkErr
 			}
 			if path == worktree {
@@ -257,8 +270,8 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 				}
 				return nil
 			}
-			report.Discovered++
 			if entry.IsDir() && contains(d.ArtifactNames, entry.Name()) {
+				report.Discovered++
 				matches = append(matches, path)
 				if d.PruneAtArtifactMatch {
 					return filepath.SkipDir
@@ -296,7 +309,7 @@ func selectorMatches(path, name string, isDir, allChildren bool, class config.Cl
 	return matched, nil
 }
 
-func evaluateCandidate(path string, class config.Class, now time.Time) (Candidate, bool, bool, error) {
+func evaluateCandidate(path string, class config.Class, now time.Time, report *Report) (Candidate, bool, bool, error) {
 	c := Candidate{Path: path, Identifier: filepath.Base(path)}
 	pathInfo, err := os.Lstat(path)
 	if err != nil {
@@ -325,7 +338,7 @@ func evaluateCandidate(path string, class config.Class, now time.Time) (Candidat
 			return c, false, false, nil
 		}
 	}
-	ageAt, size, err := ageAndSize(path, class.Age)
+	ageAt, size, err := ageAndSize(path, class.Age, report)
 	if err != nil {
 		return c, false, false, err
 	}
@@ -403,7 +416,7 @@ func git(path string, args ...string) ([]byte, int, error) {
 	return out, -1, err
 }
 
-func ageAndSize(path string, policy config.AgePolicy) (time.Time, int64, error) {
+func ageAndSize(path string, policy config.AgePolicy, report *Report) (time.Time, int64, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return time.Time{}, 0, err
@@ -422,11 +435,17 @@ func ageAndSize(path string, policy config.AgePolicy) (time.Time, int64, error) 
 	var size int64
 	err = filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if current != path && recordVanished(report, current, walkErr) {
+				return nil
+			}
 			return walkErr
 		}
 		rel, _ := filepath.Rel(path, current)
 		entryInfo, err := entry.Info()
 		if err != nil {
+			if current != path && recordVanished(report, current, err) {
+				return nil
+			}
 			return err
 		}
 		size += entryInfo.Size()
@@ -576,6 +595,22 @@ func addEvidence(report *Report, path, outcome string, details ...string) {
 	if len(report.EvidenceSample) < evidenceLimit {
 		report.EvidenceSample = append(report.EvidenceSample, Evidence{path, outcome, details})
 	}
+}
+
+func recordVanished(report *Report, path string, err error) bool {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if report.vanishedPaths == nil {
+		report.vanishedPaths = map[string]struct{}{}
+	}
+	if _, exists := report.vanishedPaths[path]; exists {
+		return true
+	}
+	report.vanishedPaths[path] = struct{}{}
+	report.Vanished++
+	addEvidence(report, path, "vanished", "entry disappeared during evaluation")
+	return true
 }
 
 func matchesAny(patterns []string, rel, name string) bool {

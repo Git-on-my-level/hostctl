@@ -15,6 +15,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/darwinapfs"
+	storageeval "hostctl/internal/storage/eval"
 )
 
 type fakeStorage struct{ calls int }
@@ -90,14 +91,22 @@ func prepareHostFixture(t *testing.T, root, fixture string) {
 		}
 	}
 	worktree := filepath.Join(root, "tier1", "worktree")
-	if err := os.MkdirAll(filepath.Join(worktree, ".build"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{filepath.Join(worktree, ".build"), filepath.Join(worktree, "node_modules")} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(worktree, ".gitignore"), []byte(".build/\n"), 0o600); err != nil {
-		t.Fatal(err)
+	files := map[string]string{
+		".gitignore":                   ".build/\nnode_modules/\n",
+		"Package.swift":                "// fixture\n",
+		"package.json":                 "{}\n",
+		"package-lock.json":            "{}\n",
+		"node_modules/DISK_SPACE_KEEP": "",
 	}
-	if err := os.WriteFile(filepath.Join(worktree, "Package.swift"), []byte("// fixture\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for name, contents := range files {
+		if err := os.WriteFile(filepath.Join(worktree, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	appInitGit(t, worktree)
 	if err := os.Mkdir(filepath.Join(root, "tier2", "protected"), 0o755); err != nil {
@@ -120,6 +129,26 @@ func (f *fakeStorage) Growth(start, end darwinapfs.Observation) (darwinapfs.Grow
 }
 func (f *fakeStorage) Capabilities(o *darwinapfs.Observation, err error, now time.Time) contract.CapabilitySet {
 	return darwinapfs.New().Capabilities(o, err, now)
+}
+
+func TestDoctorShortNoisyGrowthCannotRaiseWarning(t *testing.T) {
+	storage := &config.Storage{}
+	storage.Headroom.WarnFreeGiB = 300
+	storage.Headroom.CriticalFreeGiB = 150
+	storage.Headroom.GrowthWarnGiBHour = 8
+	observation := darwinapfs.Observation{FreeBytes: 500 << 30}
+	growth := darwinapfs.Growth{BytesPerHour: 58 << 30, WindowSeconds: 1.151, Quality: "short_noisy"}
+	result, healthy := doctorResult(observation, growth, storage, map[string]storageeval.Report{})
+	if !healthy {
+		t.Fatal("short noisy growth made doctor unhealthy")
+	}
+	findings := result["findings"].([]finding)
+	if len(findings) != 1 || findings[0].Code != "storage_growth_rate_noisy_high" || findings[0].Severity != "information" {
+		t.Fatalf("findings=%+v", findings)
+	}
+	if !strings.Contains(findings[0].Message, "too short") {
+		t.Fatalf("finding did not explain threshold was unevaluable: %+v", findings[0])
+	}
 }
 
 func TestConfigStatesCommandExitAndNoMutation(t *testing.T) {
@@ -165,10 +194,10 @@ func TestConfigStatesCommandExitAndNoMutation(t *testing.T) {
 			commands := []struct {
 				command  string
 				wantExit int
-			}{{"storage.status", 0}, {"storage.inventory", 0}, {"storage.doctor", 4}, {"storage.plan", 4}}
+			}{{"context", 0}, {"capabilities.storage", 0}, {"storage.status", 0}, {"storage.inventory", 0}, {"storage.doctor", 4}, {"storage.plan", 4}}
 			if setup.name == "ready" {
-				commands[2].wantExit = 0
-				commands[3].wantExit = 0
+				commands[4].wantExit = 0
+				commands[5].wantExit = 0
 			}
 			for _, command := range commands {
 				t.Run(command.command, func(t *testing.T) {
@@ -184,6 +213,22 @@ func TestConfigStatesCommandExitAndNoMutation(t *testing.T) {
 					}
 					if envelope.Config.State != setup.name {
 						t.Fatalf("state=%s want=%s", envelope.Config.State, setup.name)
+					}
+					if setup.name != "ready" && setup.name != "absent" && len(envelope.Config.Diagnostics) == 0 {
+						t.Fatalf("%s omitted config diagnostics", setup.name)
+					}
+					if setup.name != "ready" {
+						if command.command == "storage.doctor" || command.command == "storage.plan" {
+							if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "config_not_ready" {
+								t.Fatalf("errors=%+v", envelope.Errors)
+							}
+							assertMessageDiagnostics(t, envelope.Errors[0], envelope.Config)
+						} else {
+							if len(envelope.Warnings) != 1 || envelope.Warnings[0].Code != "config_"+setup.name {
+								t.Fatalf("warnings=%+v", envelope.Warnings)
+							}
+							assertMessageDiagnostics(t, envelope.Warnings[0], envelope.Config)
+						}
 					}
 					if after := appSnapshot(t, root); before != after {
 						t.Fatalf("command mutated config source\nbefore=%s\nafter=%s", before, after)
@@ -201,6 +246,22 @@ func TestConfigStatesCommandExitAndNoMutation(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func assertMessageDiagnostics(t *testing.T, message contract.Message, config contract.Config) {
+	t.Helper()
+	if message.Details["state"] != config.State {
+		t.Fatalf("message state=%v want=%s", message.Details["state"], config.State)
+	}
+	got, ok := message.Details["diagnostics"].([]contract.ConfigDiagnostic)
+	if !ok || len(got) != len(config.Diagnostics) {
+		t.Fatalf("message diagnostics=%T %+v config=%+v", message.Details["diagnostics"], message.Details["diagnostics"], config.Diagnostics)
+	}
+	for i := range got {
+		if got[i].Code != config.Diagnostics[i].Code || got[i].Path != config.Diagnostics[i].Path {
+			t.Fatalf("message diagnostic[%d]=%+v config=%+v", i, got[i], config.Diagnostics[i])
+		}
 	}
 }
 

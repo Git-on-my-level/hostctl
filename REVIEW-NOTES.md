@@ -1,5 +1,39 @@
 # Review notes
 
+## Live dogfood fixes
+
+- Corrected staged-worktree `discovered` accounting to count only artifact
+  directories yielded by configured artifact-name discovery, not worktree and
+  artifact traversal entries. The regression now builds 76 artifact-shaped
+  directories, configures two discovery names, and proves the resulting
+  `discovered: 2` fails a floor of 60 independently of the matched floor.
+- Treats `ENOENT` for an entry that disappears after its root was opened as a
+  normal traversal race: doctor increments and reports `vanished`, samples the
+  evidence, and continues. Root failures, permission failures, selector probe
+  failures, and all other ambiguous errors retain their drift or indeterminate
+  fail-closed behavior.
+- Short, noise-sensitive growth windows always produce an informational finding,
+  including when the extrapolated rate crosses the configured threshold. The
+  finding explicitly says the window was too short to evaluate that threshold
+  and does not make doctor unhealthy.
+
+## Config diagnostics
+
+- Extended `config` identity with bounded structured diagnostics: stable code,
+  human-readable message, JSON pointer, and a scalar offending value when it is
+  safe to echo. Validation now accumulates deterministic errors across classes
+  and fields, emits at most 50 diagnostics, and uses the final entry to state
+  that bound if additional errors were truncated. The same diagnostics appear
+  in `context`, every non-ready config warning on factual storage verbs, and
+  every `config_not_ready` error on prescription-dependent storage verbs.
+- The supplied m4-air prescription failed because all three classes set
+  `coverage.min_matched_items` to `0` without an `allow_no_matches` exception.
+  The positive matched-floor rule is an intentional fail-closed safety rule, so
+  it was not loosened. The new output reports
+  `config_matched_floor_invalid` separately at each class's
+  `/classes/<name>/coverage/min_matched_items` pointer, including the offending
+  value `0`; the exact prescription shape is retained as a regression fixture.
+
 ## Schema v2
 
 - Replaced the macctl-shaped class fields with a closed v2 policy: independent

@@ -1,0 +1,91 @@
+{
+  "schema_version": "2.0",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "reviewed_at": "2026-08-19T00:00:00Z",
+  "valid_until": "2026-11-19T00:00:00Z",
+  "headroom": {
+    "warn_free_gib": 120,
+    "critical_free_gib": 60,
+    "protected_reserve_gib": 60,
+    "growth_warn_gib_per_hour": 8
+  },
+  "plans": { "max_age_minutes": 30 },
+  "automatic": { "max_items": 500, "max_bytes_gib": 200 },
+  "classes": {
+    "worktree-artifacts": {
+      "eligibility": "auto",
+      "handler": "worktree_artifacts",
+      "handler_parameters": {
+        "discovery": {
+          "mode": "staged_worktrees",
+          "worktree_marker": ".git",
+          "worktree_max_depth": 2,
+          "artifact_names": [".build", "build", "node_modules", ".dart_tool", "DerivedData", "Pods"],
+          "artifact_max_depth": 6,
+          "prune_at_artifact_match": true
+        },
+        "sub_actions": []
+      },
+      "roots": [{ "path": "/Volumes/scratch/worktrees/omi", "max_depth": 2, "all_children": false, "exclude_names": [] }],
+      "name_globs": [],
+      "protect_markers": ["DISK_SPACE_KEEP"],
+      "disposable_markers": [],
+      "sentinels": {
+        "ignored": { "type": "git_ignored" },
+        "untracked": { "type": "git_tracked_empty" },
+        "manifest": {
+          "type": "parent_has_file",
+          "parent_files_by_candidate": {
+            ".build": { "all_of": ["Package.swift"], "any_of": [] },
+            ".dart_tool": { "all_of": ["pubspec.yaml"], "any_of": [] },
+            "node_modules": { "all_of": ["package.json"], "any_of": ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "npm-shrinkwrap.json"] }
+          }
+        }
+      },
+      "require_sentinels": ["ignored", "untracked", "manifest"],
+      "age": { "source": "self", "min_age_hours": 18, "exclude_globs": [] },
+      "exact_pins": [],
+      "coverage": { "min_discovered_items": 1, "min_matched_items": 0 },
+      "description": "Regenerable build output inside managed omi worktrees",
+      "retention": { "keep_most_recent": 0, "size_floor_mib": 0, "below_floor_min_age_hours": 0 }
+    },
+    "scratch-tmp": {
+      "eligibility": "auto",
+      "handler": "bounded_tree",
+      "handler_parameters": { "discovery": { "mode": "bounded" }, "sub_actions": [] },
+      "roots": [{ "path": "/Volumes/scratch/tmp", "max_depth": 1, "all_children": true, "exclude_names": ["worktrees"] }],
+      "name_globs": [],
+      "protect_markers": ["DISK_SPACE_KEEP"],
+      "disposable_markers": [],
+      "sentinels": {},
+      "require_sentinels": [],
+      "age": { "source": "recursive", "min_age_hours": 168, "exclude_globs": [] },
+      "exact_pins": [],
+      "coverage": { "min_discovered_items": 1, "min_matched_items": 0 },
+      "description": "Disposable CI and test scratch older than seven days",
+      "retention": { "keep_most_recent": 0, "size_floor_mib": 0, "below_floor_min_age_hours": 0 }
+    },
+    "dev-bundles": {
+      "eligibility": "auto",
+      "handler": "bounded_tree",
+      "handler_parameters": {
+        "discovery": { "mode": "bounded" },
+        "sub_actions": [{
+          "type": "prune_matching_descendants",
+          "relative_globs": ["users/*/backups/omi_corrupted_*.db", "users/*/backups/omi_prebucketreset_*.db"]
+        }]
+      },
+      "roots": [{ "path": "/Users/dazheng/Library/Application Support/Omi Dev Bundles", "max_depth": 1, "all_children": true, "exclude_names": [] }],
+      "name_globs": ["com.omi.*"],
+      "protect_markers": ["DISK_SPACE_KEEP"],
+      "disposable_markers": [],
+      "sentinels": {},
+      "require_sentinels": [],
+      "age": { "source": "recursive_excluding", "min_age_hours": 48, "exclude_globs": ["*.db-shm"] },
+      "retention": { "keep_most_recent": 5, "size_floor_mib": 100, "below_floor_min_age_hours": 1440 },
+      "exact_pins": [],
+      "coverage": { "min_discovered_items": 1, "min_matched_items": 0 },
+      "description": "Per-QA-run app data identities; keep five most recent above 100 MiB"
+    }
+  }
+}

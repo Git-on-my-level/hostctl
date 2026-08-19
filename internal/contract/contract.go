@@ -33,15 +33,23 @@ type Host struct {
 }
 
 type Config struct {
-	State           string  `json:"state"`
-	Source          *string `json:"source"`
-	Digest          *string `json:"digest"`
-	HostID          *string `json:"host_id"`
-	Commit          *string `json:"commit"`
-	Clean           *bool   `json:"clean"`
-	ReviewedAt      *string `json:"reviewed_at"`
-	ValidUntil      *string `json:"valid_until"`
-	RemoteFreshness string  `json:"remote_freshness"`
+	State           string             `json:"state"`
+	Source          *string            `json:"source"`
+	Digest          *string            `json:"digest"`
+	HostID          *string            `json:"host_id"`
+	Commit          *string            `json:"commit"`
+	Clean           *bool              `json:"clean"`
+	ReviewedAt      *string            `json:"reviewed_at"`
+	ValidUntil      *string            `json:"valid_until"`
+	RemoteFreshness string             `json:"remote_freshness"`
+	Diagnostics     []ConfigDiagnostic `json:"diagnostics"`
+}
+
+type ConfigDiagnostic struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Path    string `json:"path"`
+	Value   any    `json:"value,omitempty"`
 }
 
 type Limits struct {
@@ -66,6 +74,9 @@ type Envelope struct {
 }
 
 func NewEnvelope(command string, now time.Time, host Host, config Config) Envelope {
+	if config.Diagnostics == nil {
+		config.Diagnostics = []ConfigDiagnostic{}
+	}
 	return Envelope{
 		SchemaVersion: SchemaVersion, Command: command, RequestID: UUID(),
 		GeneratedAt: now.UTC().Format(time.RFC3339), Host: host, Config: config,
@@ -130,6 +141,13 @@ func MarshalText(e Envelope) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func ConfigWarning(state string) Message {
-	return Warn("config_"+state, "prescription source is not ready; factual fields remain available", map[string]any{"state": state})
+func ConfigStateDetails(config Config) map[string]any {
+	if config.Diagnostics == nil {
+		config.Diagnostics = []ConfigDiagnostic{}
+	}
+	return map[string]any{"state": config.State, "diagnostics": config.Diagnostics}
+}
+
+func ConfigWarning(config Config) Message {
+	return Warn("config_"+config.State, "prescription source is not ready; factual fields remain available", ConfigStateDetails(config))
 }

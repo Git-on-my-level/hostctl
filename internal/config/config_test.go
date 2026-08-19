@@ -130,6 +130,127 @@ classes:
 	}
 }
 
+func TestM4AirMalformedFixtureReportsEveryMatchedFloor(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "m4-air-malformed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeConfig(t, root, string(data))
+	live := "darwin:584C39C3-B791-5F16-BA64-6DA142294194"
+	source := Resolve(root, &live, time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC))
+	if source.Identity.State != "malformed" {
+		t.Fatalf("state=%s diagnostics=%+v", source.Identity.State, source.Identity.Diagnostics)
+	}
+	wantPaths := []string{
+		"/classes/dev-bundles/coverage/min_matched_items",
+		"/classes/scratch-tmp/coverage/min_matched_items",
+		"/classes/worktree-artifacts/coverage/min_matched_items",
+	}
+	if len(source.Identity.Diagnostics) != len(wantPaths) {
+		t.Fatalf("diagnostics=%+v", source.Identity.Diagnostics)
+	}
+	for i, wantPath := range wantPaths {
+		got := source.Identity.Diagnostics[i]
+		if got.Code != "config_matched_floor_invalid" || got.Path != wantPath || got.Value != 0 {
+			t.Fatalf("diagnostic[%d]=%+v want path=%s value=0", i, got, wantPath)
+		}
+	}
+}
+
+func TestValidationReportsCompoundClassFailuresWithLocations(t *testing.T) {
+	s := Storage{SchemaVersion: "2.0", HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{
+		"broken": {
+			Eligibility: "sometimes",
+			Handler:     "mystery",
+			Roots:       []Root{{Path: "relative/../root", MaxDepth: -1}},
+			Age:         AgePolicy{Source: "future", MinAgeHours: -1},
+			Coverage:    Coverage{MinDiscoveredItems: -1, MinMatchedItems: -1},
+		},
+	}
+	diagnostics := validateStorage(&s)
+	want := map[string]any{
+		"/classes/broken/eligibility":                   "sometimes",
+		"/classes/broken/handler":                       "mystery",
+		"/classes/broken/age/source":                    "future",
+		"/classes/broken/age/min_age_hours":             float64(-1),
+		"/classes/broken/coverage/min_discovered_items": -1,
+		"/classes/broken/coverage/min_matched_items":    -1,
+		"/classes/broken/roots/0/path":                  "relative/../root",
+		"/classes/broken/roots/0/max_depth":             -1,
+	}
+	seen := map[string]contract.ConfigDiagnostic{}
+	for _, item := range diagnostics {
+		seen[item.Path] = item
+	}
+	for path, value := range want {
+		item, ok := seen[path]
+		if !ok {
+			t.Errorf("missing diagnostic at %s: %+v", path, diagnostics)
+			continue
+		}
+		if fmt.Sprint(item.Value) != fmt.Sprint(value) {
+			t.Errorf("diagnostic at %s value=%v want=%v", path, item.Value, value)
+		}
+	}
+}
+
+func TestDecodeReportsAllTypeErrorsWithClassPaths(t *testing.T) {
+	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	contents := configJSON("darwin:LIVE", now.Add(-time.Hour), now.Add(time.Hour), "")
+	contents = strings.Replace(contents, `"eligibility":"auto"`, `"eligibility":7`, 1)
+	contents = strings.Replace(contents, `"handler":"cache"`, `"handler":false`, 1)
+	contents = strings.Replace(contents, `"path":"/tmp/cache"`, `"path":9`, 1)
+	_, diagnostics := decodeStorage([]byte(contents))
+	wantPaths := map[string]bool{
+		"/classes/cache/eligibility":  false,
+		"/classes/cache/handler":      false,
+		"/classes/cache/roots/0/path": false,
+	}
+	for _, item := range diagnostics {
+		if _, wanted := wantPaths[item.Path]; wanted {
+			wantPaths[item.Path] = true
+		}
+	}
+	for path, seen := range wantPaths {
+		if !seen {
+			t.Errorf("missing type diagnostic at %s: %+v", path, diagnostics)
+		}
+	}
+}
+
+func TestDuplicateJSONKeyReportsItsPointer(t *testing.T) {
+	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	contents := configJSON("darwin:LIVE", now.Add(-time.Hour), now.Add(time.Hour), "")
+	contents = strings.Replace(contents, `"min_discovered_items":1`, `"min_discovered_items":1,"min_discovered_items":2`, 1)
+	_, diagnostics := decodeStorage([]byte(contents))
+	if len(diagnostics) != 1 || diagnostics[0].Code != "config_json_invalid" || diagnostics[0].Path != "/classes/cache/coverage/min_discovered_items" {
+		t.Fatalf("diagnostics=%+v", diagnostics)
+	}
+}
+
+func TestValidationDiagnosticBoundIsExplicit(t *testing.T) {
+	s := Storage{SchemaVersion: "2.0", HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{}
+	for i := 0; i < MaxDiagnostics+10; i++ {
+		name := fmt.Sprintf("broken-%02d", i)
+		s.Classes[name] = Class{Eligibility: "invalid", Handler: "invalid", Roots: []Root{{Path: "/tmp"}}, Age: AgePolicy{Source: "self"}, Coverage: Coverage{MinMatchedItems: 1}}
+	}
+	diagnostics := validateStorage(&s)
+	if len(diagnostics) != MaxDiagnostics {
+		t.Fatalf("diagnostic count=%d want=%d", len(diagnostics), MaxDiagnostics)
+	}
+	last := diagnostics[len(diagnostics)-1]
+	if last.Code != "config_diagnostics_truncated" || !strings.Contains(last.Message, fmt.Sprint(MaxDiagnostics)) {
+		t.Fatalf("truncation diagnostic=%+v", last)
+	}
+}
+
 func assertAllowedFields(t *testing.T, c contract.Config, state string) {
 	t.Helper()
 	switch state {
@@ -151,6 +272,21 @@ func assertAllowedFields(t *testing.T, c contract.Config, state string) {
 	}
 	if c.RemoteFreshness != "unknown" {
 		t.Fatalf("remote_freshness=%q", c.RemoteFreshness)
+	}
+	if c.Diagnostics == nil {
+		t.Fatal("diagnostics must be an array, not null")
+	}
+	if state == "ready" || state == "absent" {
+		if len(c.Diagnostics) != 0 {
+			t.Fatalf("%s diagnostics=%+v", state, c.Diagnostics)
+		}
+	} else if len(c.Diagnostics) == 0 {
+		t.Fatalf("%s omitted diagnostic", state)
+	}
+	for _, item := range c.Diagnostics {
+		if item.Code == "" || item.Message == "" || item.Path == "" {
+			t.Fatalf("%s emitted incomplete diagnostic: %+v", state, item)
+		}
 	}
 }
 

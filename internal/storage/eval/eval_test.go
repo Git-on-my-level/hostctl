@@ -1,6 +1,8 @@
 package eval
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,24 +13,46 @@ import (
 
 func TestDirection2CatchesTwoOfSeventySixLayoutChange(t *testing.T) {
 	root := t.TempDir()
+	worktree := filepath.Join(root, "worktree")
+	if err := os.MkdirAll(filepath.Join(worktree, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 76; i++ {
-		name := filepath.Join(root, "artifact-"+twoDigits(i))
-		if i >= 2 {
-			name = filepath.Join(root, "new-layout-"+twoDigits(i))
-		}
+		name := filepath.Join(worktree, "artifact-"+twoDigits(i))
 		if err := os.Mkdir(name, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	class := basicClass(root)
-	class.NameGlobs = []string{"artifact-*"}
-	class.Coverage = config.Coverage{MinDiscoveredItems: 60, MinMatchedItems: 60}
+	class.Handler = "worktree_artifacts"
+	class.HandlerParameters.Discovery = config.Discovery{Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1, ArtifactNames: []string{"artifact-00", "artifact-01"}, ArtifactMaxDepth: 1, PruneAtArtifactMatch: true}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 60, MinMatchedItems: 1}
 	report := Evaluate("artifacts", class, time.Now().Add(time.Second))
-	if report.Discovered != 76 || report.Matched != 2 || report.State != "drift" {
+	if report.Discovered != 2 || report.Matched != 2 || report.State != "drift" {
 		t.Fatalf("report discovered=%d matched=%d state=%s", report.Discovered, report.Matched, report.State)
+	}
+	if assertionStatus(report.Assertions, "min_discovered_items") != "failed" || assertionStatus(report.Assertions, "min_matched_items") != "passed" {
+		t.Fatalf("coverage assertions=%+v", report.Assertions)
 	}
 	if report.Roots[0].Status != "present" {
 		t.Fatalf("motivating failure must retain an existing root: %+v", report.Roots)
+	}
+}
+
+func TestVanishedEntryIsReportedWithoutRelaxingOtherErrors(t *testing.T) {
+	report := Report{State: "healthy", EvidenceSample: []Evidence{}}
+	vanished := &os.PathError{Op: "lstat", Path: "/tmp/vanished", Err: fs.ErrNotExist}
+	if !recordVanished(&report, "/tmp/vanished", vanished) {
+		t.Fatal("ENOENT was not classified as a vanished-entry race")
+	}
+	if report.Vanished != 1 || report.State != "healthy" || len(report.EvidenceSample) != 1 || report.EvidenceSample[0].Outcome != "vanished" {
+		t.Fatalf("report=%+v", report)
+	}
+	if recordVanished(&report, "/tmp/unreadable", &os.PathError{Op: "lstat", Path: "/tmp/unreadable", Err: fs.ErrPermission}) {
+		t.Fatal("permission failure was relaxed as a vanished-entry race")
+	}
+	if !errors.Is(vanished, fs.ErrNotExist) {
+		t.Fatal("fixture must wrap ENOENT")
 	}
 }
 
@@ -157,3 +181,12 @@ func basicClass(root string) config.Class {
 }
 
 func twoDigits(value int) string { return string(rune('0'+value/10)) + string(rune('0'+value%10)) }
+
+func assertionStatus(assertions []Assertion, name string) string {
+	for _, assertion := range assertions {
+		if assertion.Name == name {
+			return assertion.Status
+		}
+	}
+	return "missing"
+}

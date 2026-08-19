@@ -69,7 +69,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "storage apply is not implemented", "evidence": "m1-read-only-scope"}},
 		}
 		if source.Identity.State != "ready" {
-			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity.State))
+			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity))
 		}
 		return envelope, contract.ExitOK
 	case "capabilities.storage", "storage.status", "storage.inventory", "storage.doctor", "storage.plan":
@@ -81,7 +81,10 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 
 func (a *App) runStorage(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
 	if (request.Command == "storage.doctor" || request.Command == "storage.plan") && source.Identity.State != "ready" {
-		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "prescription agreement requires a ready config source", map[string]any{"state": source.Identity.State})
+		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "prescription agreement requires a ready config source", contract.ConfigStateDetails(source.Identity))
+	}
+	if source.Identity.State != "ready" {
+		envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity))
 	}
 	shared, err := lock.AcquireShared()
 	if err != nil {
@@ -108,9 +111,6 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
 		}
 		envelope.Result = map[string]any{"class": "storage", "adapter": darwinapfs.AdapterID, "capabilities": set, "requirements": results}
-		if source.Identity.State != "ready" {
-			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity.State))
-		}
 		if !matched {
 			envelope.OK = false
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "capability_requirement_unsatisfied", Message: "one or more capability requirements were not satisfied", Details: map[string]any{"requirements": results}})
@@ -154,9 +154,6 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the host was probed", nil)
 		}
 		envelope.Result = inventoryResult(first)
-		if source.Identity.State != "ready" {
-			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity.State))
-		}
 		return envelope, contract.ExitOK
 	}
 	a.Sleep(time.Second)
@@ -177,9 +174,6 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			prescription = nil
 		}
 		envelope.Result = statusResult(second, growth, prescription)
-		if source.Identity.State != "ready" {
-			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity.State))
-		}
 		return envelope, contract.ExitOK
 	}
 	classReports := evaluateClasses(source.Storage, a.Now())
@@ -282,11 +276,11 @@ func doctorResult(o darwinapfs.Observation, growth darwinapfs.Growth, storage *c
 	}
 	growthWarn := float64(1<<30) * storage.Headroom.GrowthWarnGiBHour
 	if growth.Quality == "short_noisy" {
-		code, severity := "storage_growth_short_window", "information"
+		code := "storage_growth_short_window"
 		if growth.BytesPerHour >= growthWarn {
-			code, severity, healthy = "storage_growth_rate_noisy_high", "warning", false
+			code = "storage_growth_rate_noisy_high"
 		}
-		findings = append(findings, finding{code, severity, "growth rate comes from a short, noise-sensitive observation window", map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds, "quality": growth.Quality}})
+		findings = append(findings, finding{code, "information", "growth window was too short and noise-sensitive to evaluate the warning threshold", map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds, "quality": growth.Quality}})
 	} else if growth.BytesPerHour >= growthWarn {
 		findings = append(findings, finding{"storage_growth_rate_high", "warning", "measured storage growth is at or above the warning threshold", map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds}})
 		healthy = false
