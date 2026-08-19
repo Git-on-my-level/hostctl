@@ -169,8 +169,9 @@ A plan MUST be:
 The plan artifact contains `schema_version`, `host_id`, class and adapter id and
 version, hostctl major version, `created_at`, `expires_at`, prescription source
 identity and content digest, the capability projection digest, ordered actions,
-per-class `matched`, `eligible`, and `planned` counts, limits and truncation
-state, and its digest. Each action contains the literal
+per-class `matched_candidates`, `eligible_candidates`, `planned_candidates`,
+and `planned_actions` counts, limits and truncation state, and its digest. Each
+action contains the literal
 path, operation, expected filesystem/device identity, and target identity and
 metadata observed by `lstat`; it contains no glob or selector. The digest is
 `sha256:<lowercase-hex>` over RFC 8785 JSON Canonicalization Scheme bytes with
@@ -180,7 +181,7 @@ future clock skew. These rules are not adapter choices.
 
 A recursive reclaim is expanded at plan time into literal leaf and directory
 actions in safe post-order. Every filesystem entry that a destructive syscall
-may remove counts toward `max_items`; an adapter MUST NOT pass a planned parent
+may remove counts toward `limits.max_action_items`; an adapter MUST NOT pass a planned parent
 path to an unbounded recursive-delete primitive. Apply never follows symlinks.
 An unplanned child appearing later is left intact and causes its parent removal
 to fail partial rather than being swept into the approved action.
@@ -254,27 +255,28 @@ Direction 2 is the failure mode this project was created by. It cannot be
 derived from "zero eligible deletions": an empty class may be healthy. Every
 automatic storage class therefore MUST declare a measurable coverage contract:
 `min_discovered_items`, plus either a positive `min_matched_items` or an
-explicit `allow_no_matches` exception with a reason and expiry. `discovered`
-means candidate items yielded by discovery: entries reached by bounded discovery
-or artifact directories found by staged worktree discovery, never intermediate
-paths traversed to find them. `matched` means entries selected by names/markers
-before age, size, pressure eligibility, and destructive gates; `eligible` and
-`planned` are reported separately. Doctor reports all counts, including entries
-that vanished during evaluation, roots, selector digest, assertions, and an
-evidence sample.
+explicit `allow_no_matches` exception with a reason and expiry.
+`discovered_candidates` means items yielded by discovery: entries reached by
+bounded discovery or artifact directories found by staged worktree discovery,
+never intermediate paths traversed to find them. `matched_candidates` means
+entries selected by names/markers before age, size, pressure eligibility, and
+destructive gates. `eligible_candidates` counts candidates that pass those
+gates. `planned_candidates` counts eligible candidate roots that contribute at
+least one action after applying the single global plan budget, while
+`planned_actions` counts the literal filesystem actions contributed by the
+class. Doctor also reports `vanished_candidates`, roots, selector digest,
+assertions, and an evidence sample.
 
-`planned` has one meaning in both `doctor` and `plan`: the number of literal
-filesystem actions for that class after applying the single global plan budget.
-It is not the number of candidate roots. A recursive eligible directory can
-therefore contribute multiple planned actions. The plan artifact's per-class
-planned counts sum exactly to `limits.planned_items`; doctor reports those same
-per-class counts and the same limit/truncation projection. `matched` and
-`eligible` in both outputs come from the same class evaluation used to build
-that projection.
+Both `doctor` and `plan` report `planned_candidates` and `planned_actions`. A
+recursive eligible directory can therefore make `planned_actions` greater than
+`planned_candidates`. The plan artifact's per-class `planned_actions` counts
+sum exactly to `limits.planned_action_items`; doctor reports those same
+per-class counts and the same limit/truncation projection. Candidate counts in
+both outputs come from the same class evaluation used to build that projection.
 
 An expired exception, a missing root, discovery below its floor, or a selector
 that cannot be evaluated is direction-2 drift. Matches below their floor are
-drift; zero eligible or planned items can still be healthy. A probe error or
+drift; zero eligible candidates or planned actions can still be healthy. A probe error or
 insufficient permission is `indeterminate`, not healthy, and makes doctor fail
 closed. This makes the motivating 2-of-76 layout change expressible and testable
 as, for example, `min_discovered_items: 60` and `min_matched_items: 60`; merely

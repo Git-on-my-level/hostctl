@@ -112,8 +112,8 @@ func TestV2HostFixturesParseAndEvaluate(t *testing.T) {
 				}
 			}
 			if fixture == "storage-m4-air-v2.json" {
-				if reports["tier1_artifacts"].Eligible != 1 {
-					t.Fatalf("Git sentinel class eligible=%d", reports["tier1_artifacts"].Eligible)
+				if reports["tier1_artifacts"].EligibleCandidates != 1 {
+					t.Fatalf("Git sentinel class eligible_candidates=%d", reports["tier1_artifacts"].EligibleCandidates)
 				}
 				for _, retained := range reports["tier4_identities"].Retained {
 					if retained.Identifier == "com.omi.omi-beta156-deadzone" && retained.Reason == "exact_pin" {
@@ -123,8 +123,8 @@ func TestV2HostFixturesParseAndEvaluate(t *testing.T) {
 			}
 			if fixture == "storage-linux-v2.json" {
 				report := reports["linux_ephemeral"]
-				if report.Discovered != 4 || report.Matched != 3 || report.Eligible != 3 {
-					t.Fatalf("Linux bounded discovery counts=%d/%d/%d", report.Discovered, report.Matched, report.Eligible)
+				if report.DiscoveredCandidates != 4 || report.MatchedCandidates != 3 || report.EligibleCandidates != 3 {
+					t.Fatalf("Linux bounded discovery counts=%d/%d/%d", report.DiscoveredCandidates, report.MatchedCandidates, report.EligibleCandidates)
 				}
 				outside := filepath.Join(target, "outside")
 				for _, candidate := range report.Candidates {
@@ -278,13 +278,13 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 		t.Fatalf("doctor exit=%d envelope=%+v", doctorExit, doctorEnvelope)
 	}
 	artifact := planEnvelope.Result.(storageplan.Artifact)
-	if !artifact.Limits.Truncated || artifact.Limits.PlannedItems != 7 || !reflect.DeepEqual(artifact.Limits.Reasons, []string{"max_items"}) {
+	if !artifact.Limits.Truncated || artifact.Limits.PlannedActionItems != 7 || !reflect.DeepEqual(artifact.Limits.Reasons, []string{"max_action_items"}) {
 		t.Fatalf("plan limits=%+v", artifact.Limits)
 	}
-	if artifact.ClassCounts["alpha"].Planned != 4 || artifact.ClassCounts["beta"].Planned != 3 {
-		t.Fatalf("planned class counts=%+v", artifact.ClassCounts)
+	if alpha, beta := artifact.ClassCounts["alpha"], artifact.ClassCounts["beta"]; alpha.PlannedCandidates != 2 || alpha.PlannedActions != 4 || beta.PlannedCandidates != 2 || beta.PlannedActions != 3 {
+		t.Fatalf("plan candidate/action class counts=%+v", artifact.ClassCounts)
 	}
-	if counts, ok := artifact.ClassCounts["gamma"]; !ok || counts.Matched != 4 || counts.Eligible != 4 || counts.Planned != 0 {
+	if counts, ok := artifact.ClassCounts["gamma"]; !ok || counts.MatchedCandidates != 4 || counts.EligibleCandidates != 4 || counts.PlannedCandidates != 0 || counts.PlannedActions != 0 {
 		t.Fatalf("post-truncation class counts=%+v", artifact.ClassCounts)
 	}
 	doctorResult := doctorEnvelope.Result.(map[string]any)
@@ -294,14 +294,17 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 	}
 	for name, counts := range artifact.ClassCounts {
 		report := doctorReports[name]
-		if report.Matched != counts.Matched || report.Eligible != counts.Eligible || report.Planned != counts.Planned {
+		if report.MatchedCandidates != counts.MatchedCandidates || report.EligibleCandidates != counts.EligibleCandidates || report.PlannedCandidates != counts.PlannedCandidates || report.PlannedActions != counts.PlannedActions {
 			t.Fatalf("class %s doctor=%+v plan=%+v", name, report, counts)
 		}
+	}
+	if totalCandidates := artifact.ClassCounts["alpha"].PlannedCandidates + artifact.ClassCounts["beta"].PlannedCandidates; artifact.Limits.PlannedActionItems <= totalCandidates {
+		t.Fatalf("recursive candidates did not expand: planned_candidates=%d planned_action_items=%d", totalCandidates, artifact.Limits.PlannedActionItems)
 	}
 	if got := doctorResult["plan_limits"].(storageplan.Limits); !reflect.DeepEqual(got, artifact.Limits) {
 		t.Fatalf("doctor limits=%+v plan limits=%+v", got, artifact.Limits)
 	}
-	if !doctorEnvelope.Limits.Limited || doctorEnvelope.Limits.Reason == nil || *doctorEnvelope.Limits.Reason != "max_items" || !reflect.DeepEqual(doctorEnvelope.Limits, planEnvelope.Limits) {
+	if !doctorEnvelope.Limits.Limited || doctorEnvelope.Limits.Reason == nil || *doctorEnvelope.Limits.Reason != "max_action_items" || !reflect.DeepEqual(doctorEnvelope.Limits, planEnvelope.Limits) {
 		t.Fatalf("doctor envelope limits=%+v plan=%+v", doctorEnvelope.Limits, planEnvelope.Limits)
 	}
 	if after := appSnapshot(t, targetRoot); after != before {

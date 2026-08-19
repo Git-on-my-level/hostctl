@@ -45,12 +45,12 @@ type Action struct {
 }
 
 type Limits struct {
-	MaxItems     int      `json:"max_items"`
-	MaxBytes     int64    `json:"max_bytes"`
-	PlannedItems int      `json:"planned_items"`
-	PlannedBytes int64    `json:"planned_bytes"`
-	Truncated    bool     `json:"truncated"`
-	Reasons      []string `json:"reasons"`
+	MaxActionItems     int      `json:"max_action_items"`
+	MaxActionBytes     int64    `json:"max_action_bytes"`
+	PlannedActionItems int      `json:"planned_action_items"`
+	PlannedActionBytes int64    `json:"planned_action_bytes"`
+	Truncated          bool     `json:"truncated"`
+	Reasons            []string `json:"reasons"`
 }
 
 type ConfigBinding struct {
@@ -61,9 +61,10 @@ type ConfigBinding struct {
 }
 
 type ClassCounts struct {
-	Matched  int `json:"matched"`
-	Eligible int `json:"eligible"`
-	Planned  int `json:"planned"`
+	MatchedCandidates  int `json:"matched_candidates"`
+	EligibleCandidates int `json:"eligible_candidates"`
+	PlannedCandidates  int `json:"planned_candidates"`
+	PlannedActions     int `json:"planned_actions"`
 }
 
 type Artifact struct {
@@ -112,7 +113,7 @@ func Build(input BuildInput) (Artifact, error) {
 		ExpiresAt:        created.Add(time.Duration(input.Storage.Plans.MaxAgeMinutes) * time.Minute).Format(time.RFC3339),
 		Prescription:     ConfigBinding{Source: *input.Source.Source, Digest: *input.Source.Digest, Commit: input.Source.Commit, Clean: input.Source.Clean},
 		CapabilityDigest: capabilityDigest, ClassSelectorDigests: map[string]string{}, ClassCounts: map[string]ClassCounts{}, Actions: []Action{},
-		Limits: Limits{MaxItems: input.Storage.Automatic.MaxItems, MaxBytes: int64(input.Storage.Automatic.MaxBytesGiB * (1 << 30)), Reasons: []string{}},
+		Limits: Limits{MaxActionItems: input.Storage.Automatic.MaxItems, MaxActionBytes: int64(input.Storage.Automatic.MaxBytesGiB * (1 << 30)), Reasons: []string{}},
 	}
 	classNames := make([]string, 0, len(input.Storage.Classes))
 	for name := range input.Storage.Classes {
@@ -128,13 +129,15 @@ func Build(input BuildInput) (Artifact, error) {
 			return Artifact{}, fmt.Errorf("class %s evaluation is indeterminate", className)
 		}
 		artifact.ClassSelectorDigests[className] = report.SelectorDigest
-		artifact.ClassCounts[className] = ClassCounts{Matched: report.Matched, Eligible: report.Eligible}
+		artifact.ClassCounts[className] = ClassCounts{MatchedCandidates: report.MatchedCandidates, EligibleCandidates: report.EligibleCandidates}
 	}
 	for _, className := range classNames {
 		report := input.Reports[className]
 		paths := make([]string, 0, len(report.Candidates))
+		candidatePaths := make(map[string]struct{}, len(report.Candidates))
 		for _, candidate := range report.Candidates {
 			paths = append(paths, candidate.Path)
+			candidatePaths[candidate.Path] = struct{}{}
 		}
 		class := input.Storage.Classes[className]
 		for _, retained := range report.Retained {
@@ -146,23 +149,29 @@ func Build(input BuildInput) (Artifact, error) {
 		}
 		sort.Strings(paths)
 		for _, path := range unique(paths) {
+			beforeActionCount := len(artifact.Actions)
 			actions, err := expand(className, path)
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
 			}
 			for _, action := range actions {
-				if len(artifact.Actions) >= artifact.Limits.MaxItems {
-					limit(&artifact.Limits, "max_items")
+				if len(artifact.Actions) >= artifact.Limits.MaxActionItems {
+					limit(&artifact.Limits, "max_action_items")
 					break
 				}
-				if artifact.Limits.PlannedBytes+action.Metadata.SizeBytes > artifact.Limits.MaxBytes {
-					limit(&artifact.Limits, "max_bytes")
+				if artifact.Limits.PlannedActionBytes+action.Metadata.SizeBytes > artifact.Limits.MaxActionBytes {
+					limit(&artifact.Limits, "max_action_bytes")
 					break
 				}
 				artifact.Actions = append(artifact.Actions, action)
-				artifact.Limits.PlannedBytes += action.Metadata.SizeBytes
+				artifact.Limits.PlannedActionBytes += action.Metadata.SizeBytes
 				counts := artifact.ClassCounts[className]
-				counts.Planned++
+				counts.PlannedActions++
+				artifact.ClassCounts[className] = counts
+			}
+			if _, isCandidate := candidatePaths[path]; isCandidate && len(artifact.Actions) > beforeActionCount {
+				counts := artifact.ClassCounts[className]
+				counts.PlannedCandidates++
 				artifact.ClassCounts[className] = counts
 			}
 			if artifact.Limits.Truncated {
@@ -173,7 +182,7 @@ func Build(input BuildInput) (Artifact, error) {
 			break
 		}
 	}
-	artifact.Limits.PlannedItems = len(artifact.Actions)
+	artifact.Limits.PlannedActionItems = len(artifact.Actions)
 	artifact.Digest, err = digestWithoutArtifactDigest(artifact)
 	if err != nil {
 		return Artifact{}, fmt.Errorf("canonicalize plan: %w", err)

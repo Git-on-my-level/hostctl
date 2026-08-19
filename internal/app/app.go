@@ -204,10 +204,10 @@ type storagePlanningProjection struct {
 	Available bool
 }
 
-// projectStoragePlan is the sole answer to "what would be planned" for both
+// projectStoragePlan is the sole answer to "what action set would be produced" for both
 // storage plan and storage doctor. It evaluates every class once, applies the
-// single global plan budget, then projects the artifact's literal action counts
-// back into the doctor reports.
+// single global plan budget, then projects the artifact's candidate-root and
+// literal-action plan counts back into the doctor reports.
 func projectStoragePlan(input storageplan.BuildInput) storagePlanningProjection {
 	reports := evaluateClasses(input.Storage, input.Now)
 	projection := storagePlanningProjection{Reports: reports}
@@ -224,7 +224,8 @@ func projectStoragePlan(input storageplan.BuildInput) storagePlanningProjection 
 	}
 	for name, counts := range artifact.ClassCounts {
 		report := reports[name]
-		report.Planned = counts.Planned
+		report.PlannedCandidates = counts.PlannedCandidates
+		report.PlannedActions = counts.PlannedActions
 		reports[name] = report
 	}
 	projection.Available = true

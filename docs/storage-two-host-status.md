@@ -25,21 +25,22 @@ before freezing the schema.
 m4-air, three consecutive runs, stable:
 
 ```
-healthy=True  worktree-artifacts disc=3 match=3  scratch-tmp disc=8690 vanished=0
+healthy=True  worktree-artifacts discovered_candidates=3 matched_candidates=3
+scratch-tmp discovered_candidates=8690 vanished_candidates=0
 ```
 
 m5-mbp:
 
 ```
 healthy=True
-labelled-trash   disc=8858    match=0      allow_no_matches honoured
-os-temp-omi      disc=178259  match=15520  elig=15329  plan truncated at 500
-xcode-derived    disc=150     match=150    elig=41     review, not auto-planned
+labelled-trash   discovered_candidates=8858    matched_candidates=0      allow_no_matches honoured
+os-temp-omi      discovered_candidates=178259  matched_candidates=15520  eligible_candidates=15329  plan truncated at 500 actions
+xcode-derived    discovered_candidates=150     matched_candidates=150    eligible_candidates=41     review, not auto-planned
 ```
 
 Planning reports truncation explicitly — `limits: {limited: true, reason:
-max_items}` and `truncated: true, reasons: [max_items]` — rather than presenting
-500 of 15,329 as a complete plan.
+max_action_items}` and `truncated: true, reasons: [max_action_items]` — rather
+than presenting 500 actions as a complete plan.
 
 ## Zero mutation, both hosts
 
@@ -62,11 +63,12 @@ rather than omitted.
 2. `config.state = malformed` discarded its reason entirely. Diagnosing one bad
    prescription needed source reading, a throwaway test, and bisection. Configs
    now carry structured diagnostics with code, pointer, and value.
-3. `discovered` counted every traversed path — 855,279 on m4-air — making the
-   coverage floor decorative. It now counts discovery candidates, and reads 3.
+3. `discovered_candidates` once counted every traversed path — 855,279 on
+   m4-air — making the coverage floor decorative. It now counts discovery
+   candidates, and reads 3.
 4. A vanished entry marked a whole class `indeterminate`, so doctor flipped
-   between healthy and critical over `TMPDIR`. Races are counted as `vanished`;
-   genuine probe failures still fail closed.
+   between healthy and critical over `TMPDIR`. Races are counted as
+   `vanished_candidates`; genuine probe failures still fail closed.
 5. A 58 GiB/hour threshold crossing from a 1.15-second sample was raised at
    warning severity. Short windows now report informationally.
 
@@ -74,10 +76,10 @@ rather than omitted.
 
 - **No `apply`.** Nothing has mutated a host. M2 remains unstarted, and the
   first mutating dogfood is m4-air by plan, not m5.
-- **`doctor` and `plan` disagree on planned counts** — doctor reported
-  `planned=80` for `os-temp-omi` where `plan` produced 500 truncated actions.
-  Both are internally consistent but the two paths should agree or explain the
-  difference. Not yet diagnosed.
+- **Doctor/plan action-count disagreement (since fixed).** The old doctor row
+  represented 80 candidate roots while plan produced 500 truncated actions.
+  Current output reports both `planned_candidates` and `planned_actions`, and
+  both verbs share the plan artifact projection.
 - **Gap 8 unimplemented**: consecutive ineffective-reclaim streaks need durable
   state this design deliberately does not have; reported `unavailable`.
 - **No Linux adapter.** The contract is still Darwin-proven only.
@@ -116,8 +118,9 @@ would have been a breaking change a month later.
 Root cause was a unit mismatch, not duplicated logic: both already called
 `storageplan.Build`, but the per-class counter incremented once per candidate
 root while the artifact counted literal filesystem actions. Verified on m4-air
-with `max_items` forced to 25 — doctor's per-class counts, doctor's sum, plan's
-action count and `planned_items` all read 25 with truncation reported.
+with the configured action-item limit forced to 25 — doctor's per-class
+`planned_actions`, their sum, plan's action count, and
+`limits.planned_action_items` all read 25 with truncation reported.
 
 ## Zero mutation, three hosts
 
@@ -130,11 +133,12 @@ action count and `planned_items` all read 25 with truncation reported.
 
 ## Known gaps
 
-- **Units are mixed within a doctor row.** `matched` and `eligible` count
-  candidates; `planned` counts literal actions. On pve1, `eligible=5,
-  planned=10` is correct — five `systemd-private-*` directories expand to ten
-  post-order actions — but a row that mixes units is the same confusion that
-  produced the divergence bug. The fields should be named or unit-tagged.
+- **Count units are now explicit.** On pve1,
+  `eligible_candidates=5`, `planned_candidates=5`, and `planned_actions=10`
+  shows directly that five `systemd-private-*` directories expand to ten
+  post-order actions. The plan artifact uses the same per-class names, while
+  its limits use `max_action_items`, `max_action_bytes`,
+  `planned_action_items`, and `planned_action_bytes`.
 - The pve1 prescription written for this pilot targets live
   `systemd-private-*` service directories under `/var/tmp`. It was `review`
   eligibility and there is no `apply`, so nothing was at risk — but it is a

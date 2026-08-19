@@ -77,3 +77,12 @@ M0L (headless Linux) is unrun — no Linux adapter exists yet. Threshold parity 
 untested because no `hostctl` config source exists on m5; testing it requires
 authoring a `machine-config` storage prescription in hostctl's schema, which is
 a change to m5's config repo and was deliberately not made.
+
+## Count-field naming note
+
+This run could not emit doctor class rows because m5 had no ready config. The
+current schema makes units explicit when those rows are available:
+`discovered_candidates`, `matched_candidates`, `eligible_candidates`,
+`planned_candidates`, `planned_actions`, and `vanished_candidates`. Plan limits
+likewise distinguish action items and bytes with `max_action_items`,
+`max_action_bytes`, `planned_action_items`, and `planned_action_bytes`.

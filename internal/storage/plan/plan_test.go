@@ -48,8 +48,10 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	if len(artifact.Actions) != 2 || artifact.Actions[0].Path != filepath.Join(target, "leaf") || artifact.Actions[1].Path != target {
 		t.Fatalf("actions are not literal post-order: %+v", artifact.Actions)
 	}
-	if counts := artifact.ClassCounts["cache"]; counts.Matched != 1 || counts.Eligible != 1 || counts.Planned != 2 {
-		t.Fatalf("class counts do not use literal action units: %+v", counts)
+	if counts := artifact.ClassCounts["cache"]; counts.MatchedCandidates != 1 || counts.EligibleCandidates != 1 || counts.PlannedCandidates != 1 || counts.PlannedActions != 2 {
+		t.Fatalf("class candidate/action counts are wrong: %+v", counts)
+	} else if counts.PlannedActions <= counts.PlannedCandidates {
+		t.Fatalf("recursive candidate did not expand: planned_candidates=%d planned_actions=%d", counts.PlannedCandidates, counts.PlannedActions)
 	}
 	if artifact.HostID != input.HostID || artifact.Prescription.Digest != sourceDigest || artifact.CapabilityDigest == "" || artifact.Digest == "" {
 		t.Fatalf("plan bindings incomplete: %+v", artifact)
@@ -63,11 +65,11 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !truncated.Limits.Truncated || len(truncated.Limits.Reasons) != 1 || truncated.Limits.Reasons[0] != "max_items" || len(truncated.Actions) != 1 {
-		t.Fatalf("max_items truncation was silent: %+v", truncated.Limits)
+	if !truncated.Limits.Truncated || len(truncated.Limits.Reasons) != 1 || truncated.Limits.Reasons[0] != "max_action_items" || len(truncated.Actions) != 1 {
+		t.Fatalf("max_action_items truncation was silent: %+v", truncated.Limits)
 	}
-	if counts := truncated.ClassCounts["cache"]; counts.Planned != truncated.Limits.PlannedItems {
-		t.Fatalf("class planned=%d artifact planned_items=%d", counts.Planned, truncated.Limits.PlannedItems)
+	if counts := truncated.ClassCounts["cache"]; counts.PlannedActions != truncated.Limits.PlannedActionItems {
+		t.Fatalf("class planned_actions=%d artifact planned_action_items=%d", counts.PlannedActions, truncated.Limits.PlannedActionItems)
 	}
 	storage.Automatic.MaxItems = 100
 	storage.Automatic.MaxBytesGiB = 1 / float64(uint64(1)<<30)
@@ -75,7 +77,7 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !byteLimited.Limits.Truncated || len(byteLimited.Limits.Reasons) != 1 || byteLimited.Limits.Reasons[0] != "max_bytes" {
-		t.Fatalf("max_bytes truncation was silent: %+v", byteLimited.Limits)
+	if !byteLimited.Limits.Truncated || len(byteLimited.Limits.Reasons) != 1 || byteLimited.Limits.Reasons[0] != "max_action_bytes" {
+		t.Fatalf("max_action_bytes truncation was silent: %+v", byteLimited.Limits)
 	}
 }

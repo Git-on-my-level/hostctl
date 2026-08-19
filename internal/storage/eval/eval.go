@@ -49,20 +49,21 @@ type RootReport struct {
 }
 
 type Report struct {
-	Name           string       `json:"name"`
-	State          string       `json:"state"`
-	Discovered     int          `json:"discovered"`
-	Matched        int          `json:"matched"`
-	Eligible       int          `json:"eligible"`
-	Planned        int          `json:"planned"`
-	Vanished       int          `json:"vanished"`
-	Roots          []RootReport `json:"roots"`
-	SelectorDigest string       `json:"selector_digest"`
-	Assertions     []Assertion  `json:"assertions"`
-	EvidenceSample []Evidence   `json:"evidence_sample"`
-	Candidates     []Candidate  `json:"-"`
-	Retained       []Candidate  `json:"-"`
-	vanishedPaths  map[string]struct{}
+	Name                 string       `json:"name"`
+	State                string       `json:"state"`
+	DiscoveredCandidates int          `json:"discovered_candidates"`
+	MatchedCandidates    int          `json:"matched_candidates"`
+	EligibleCandidates   int          `json:"eligible_candidates"`
+	PlannedCandidates    int          `json:"planned_candidates"`
+	PlannedActions       int          `json:"planned_actions"`
+	VanishedCandidates   int          `json:"vanished_candidates"`
+	Roots                []RootReport `json:"roots"`
+	SelectorDigest       string       `json:"selector_digest"`
+	Assertions           []Assertion  `json:"assertions"`
+	EvidenceSample       []Evidence   `json:"evidence_sample"`
+	Candidates           []Candidate  `json:"-"`
+	Retained             []Candidate  `json:"-"`
+	vanishedPaths        map[string]struct{}
 }
 
 type evaluatedCandidate struct {
@@ -119,7 +120,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		}
 	}
 	sort.Strings(matched)
-	report.Matched = len(matched)
+	report.MatchedCandidates = len(matched)
 
 	items := make([]evaluatedCandidate, 0, len(matched))
 	for _, path := range matched {
@@ -159,7 +160,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		}
 		return report.Candidates[i].AgeTime.Before(report.Candidates[j].AgeTime)
 	})
-	report.Eligible = len(report.Candidates)
+	report.EligibleCandidates = len(report.Candidates)
 	coverageAssertions(class, now, &report)
 	return report
 }
@@ -193,7 +194,7 @@ func discoverBounded(root config.Root, class config.Class, report *Report) ([]st
 			}
 			return nil
 		}
-		report.Discovered++
+		report.DiscoveredCandidates++
 		matched, err := selectorMatches(path, entry.Name(), entry.IsDir(), depth == 1 && root.AllChildren, class)
 		if err != nil {
 			return err
@@ -270,7 +271,7 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 				return nil
 			}
 			if entry.IsDir() && contains(d.ArtifactNames, entry.Name()) {
-				report.Discovered++
+				report.DiscoveredCandidates++
 				matches = append(matches, path)
 				if d.PruneAtArtifactMatch {
 					return filepath.SkipDir
@@ -512,14 +513,14 @@ func applyRetention(class config.Class, now time.Time, items []evaluatedCandidat
 
 func coverageAssertions(class config.Class, now time.Time, report *Report) {
 	addAssertion(report, "all_roots_present", true, rootsHealthy(report.Roots))
-	addAssertion(report, "min_discovered_items", class.Coverage.MinDiscoveredItems, report.Discovered)
+	addAssertion(report, "min_discovered_items", class.Coverage.MinDiscoveredItems, report.DiscoveredCandidates)
 	if class.Coverage.AllowNoMatches != nil {
 		expires, _ := time.Parse(time.RFC3339, class.Coverage.AllowNoMatches.ExpiresAt)
 		valid := now.Before(expires)
 		addAssertion(report, "allow_no_matches_not_expired", true, valid)
-		report.Assertions = append(report.Assertions, Assertion{"allow_no_matches_exception", map[string]any{"reason": class.Coverage.AllowNoMatches.Reason, "expires_at": class.Coverage.AllowNoMatches.ExpiresAt}, map[string]any{"matched": report.Matched, "evaluated_at": now.UTC().Format(time.RFC3339)}, map[bool]string{true: "passed", false: "failed"}[valid]})
+		report.Assertions = append(report.Assertions, Assertion{"allow_no_matches_exception", map[string]any{"reason": class.Coverage.AllowNoMatches.Reason, "expires_at": class.Coverage.AllowNoMatches.ExpiresAt}, map[string]any{"matched_candidates": report.MatchedCandidates, "evaluated_at": now.UTC().Format(time.RFC3339)}, map[bool]string{true: "passed", false: "failed"}[valid]})
 	} else {
-		addAssertion(report, "min_matched_items", class.Coverage.MinMatchedItems, report.Matched)
+		addAssertion(report, "min_matched_items", class.Coverage.MinMatchedItems, report.MatchedCandidates)
 	}
 }
 
@@ -607,7 +608,7 @@ func recordVanished(report *Report, path string, err error) bool {
 		return true
 	}
 	report.vanishedPaths[path] = struct{}{}
-	report.Vanished++
+	report.VanishedCandidates++
 	addEvidence(report, path, "vanished", "entry disappeared during evaluation")
 	return true
 }

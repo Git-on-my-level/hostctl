@@ -28,8 +28,8 @@ func TestDirection2CatchesTwoOfSeventySixLayoutChange(t *testing.T) {
 	class.HandlerParameters.Discovery = config.Discovery{Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1, ArtifactNames: []string{"artifact-00", "artifact-01"}, ArtifactMaxDepth: 1, PruneAtArtifactMatch: true}
 	class.Coverage = config.Coverage{MinDiscoveredItems: 60, MinMatchedItems: 1}
 	report := Evaluate("artifacts", class, time.Now().Add(time.Second))
-	if report.Discovered != 2 || report.Matched != 2 || report.State != "drift" {
-		t.Fatalf("report discovered=%d matched=%d state=%s", report.Discovered, report.Matched, report.State)
+	if report.DiscoveredCandidates != 2 || report.MatchedCandidates != 2 || report.State != "drift" {
+		t.Fatalf("report discovered_candidates=%d matched_candidates=%d state=%s", report.DiscoveredCandidates, report.MatchedCandidates, report.State)
 	}
 	if assertionStatus(report.Assertions, "min_discovered_items") != "failed" || assertionStatus(report.Assertions, "min_matched_items") != "passed" {
 		t.Fatalf("coverage assertions=%+v", report.Assertions)
@@ -45,7 +45,7 @@ func TestVanishedEntryIsReportedWithoutRelaxingOtherErrors(t *testing.T) {
 	if !recordVanished(&report, "/tmp/vanished", vanished) {
 		t.Fatal("ENOENT was not classified as a vanished-entry race")
 	}
-	if report.Vanished != 1 || report.State != "healthy" || len(report.EvidenceSample) != 1 || report.EvidenceSample[0].Outcome != "vanished" {
+	if report.VanishedCandidates != 1 || report.State != "healthy" || len(report.EvidenceSample) != 1 || report.EvidenceSample[0].Outcome != "vanished" {
 		t.Fatalf("report=%+v", report)
 	}
 	if recordVanished(&report, "/tmp/unreadable", &os.PathError{Op: "lstat", Path: "/tmp/unreadable", Err: fs.ErrPermission}) {
@@ -167,11 +167,11 @@ func TestDirection2FailureModesAndAgeSources(t *testing.T) {
 	base.Roots[0].AllChildren = true
 	base.Age = config.AgePolicy{Source: "recursive", MinAgeHours: 24, ExcludeGlobs: []string{}}
 	base.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
-	if report := Evaluate("recursive", base, now); report.Eligible != 0 {
+	if report := Evaluate("recursive", base, now); report.EligibleCandidates != 0 {
 		t.Fatalf("recursive age ignored newest contaminated file: %+v", report)
 	}
 	base.Age = config.AgePolicy{Source: "recursive_excluding", MinAgeHours: 24, ExcludeGlobs: []string{"*.db-shm"}}
-	if report := Evaluate("excluding", base, now); report.Eligible != 1 {
+	if report := Evaluate("excluding", base, now); report.EligibleCandidates != 1 {
 		t.Fatalf("recursive exclusion did not restore real age: %+v", report)
 	}
 }

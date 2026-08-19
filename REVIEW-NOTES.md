@@ -273,27 +273,45 @@ it should be a separate decision.
 ## Doctor/plan divergence
 
 - Root cause: `storageplan.Build` bounded the artifact in literal filesystem
-  actions, but `PlannedByClass` incremented once per eligible candidate root
+  actions, but the former per-class counter incremented once per eligible candidate root
   that contributed at least one action. Recursive directory candidates expand
   into multiple leaf/directory actions, so doctor reported 80 candidate roots
   while the artifact correctly reached the global 500-action `max_items`
   limit. There was no separate class set or per-class limit budget.
-- The evaluator also initialized `planned` to `eligible` before any global
-  budget was applied; doctor happened to overwrite it after planning. That was
-  a second semantic path for the same field and has been removed.
+- The evaluator also initialized the former ambiguous plan count to the eligible
+  candidate count before any global budget was applied; doctor happened to
+  overwrite it after planning. That second semantic path has been removed.
 - Both verbs now use one projection function: it performs one class evaluation,
   calls the frozen-plan builder once with the configured global limits, and
   copies the artifact's per-class literal-action counts into doctor's reports.
-  The digested artifact carries the same per-class `matched`, `eligible`, and
-  `planned` counts, and doctor exposes the artifact's exact limit/truncation
-  projection. `planned` therefore sums to `limits.planned_items` by
+  The digested artifact carries the same per-class `matched_candidates`,
+  `eligible_candidates`, `planned_candidates`, and `planned_actions` counts,
+  and doctor exposes the artifact's exact limit/truncation projection.
+  `planned_actions` therefore sums to `limits.planned_action_items` by
   construction.
-- `matched` and `eligible` did not have the action-versus-candidate unit bug,
+- The matched and eligible candidate counts did not have the
+  action-versus-candidate unit bug,
   but plan previously exposed only selector digests, making equality
   unverifiable. They now come from the same evaluation object in both outputs
   and are recorded in the artifact's digested `class_counts`.
 - Added a read-only three-class regression with eight eligible directory
   candidates, recursive expansion, and `max_items: 7`. It asserts exact doctor
   versus artifact equality for all three counts and limits, including a 4/3
-  cross-class allocation, a zero-planned class after the global cutoff, and
+  cross-class allocation, a zero-action class after the global cutoff, and
   `max_items` truncation.
+
+## Count unit naming
+
+- Doctor class rows now name every count unit explicitly:
+  `discovered_candidates`, `matched_candidates`, `eligible_candidates`,
+  `planned_candidates`, `planned_actions`, and `vanished_candidates`.
+- Plan `class_counts` uses the same candidate/action names. A candidate counts
+  as planned when at least one of its expanded actions survives the global
+  budget; this companion count does not change action selection or ordering.
+- Plan limits now expose `max_action_items`, `max_action_bytes`,
+  `planned_action_items`, and `planned_action_bytes`; truncation reasons use the
+  corresponding max-field names. The embedded schema content and therefore the
+  digests reported by `hostctl schema` change with those renamed properties.
+- The doctor/plan projection regression asserts equality for both planned-unit
+  fields. The post-order fixture separately pins that one recursive directory
+  candidate yields one `planned_candidates` count and two `planned_actions`.
