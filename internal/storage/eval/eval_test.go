@@ -56,6 +56,83 @@ func TestVanishedEntryIsReportedWithoutRelaxingOtherErrors(t *testing.T) {
 	}
 }
 
+func TestReviewEligibilityNeverAutoAdmits(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "retired-one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Eligibility = "review"
+	class.Roots[0].AllChildren = true
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	report := Evaluate("review", class, time.Now().Add(time.Second))
+	if report.State != "healthy" || report.MatchedCandidates != 1 || report.EligibleCandidates != 0 {
+		t.Fatalf("review class must match but not admit: %+v", report)
+	}
+	if len(report.Retained) != 1 || report.Retained[0].Reason != "eligibility_review" {
+		t.Fatalf("review retention=%+v", report.Retained)
+	}
+}
+
+func TestUnmappedArtifactNamesAreVisibleAndNonCounting(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "worktree")
+	if err := os.MkdirAll(filepath.Join(worktree, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".build", "build", "Pods"} {
+		if err := os.Mkdir(filepath.Join(worktree, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "Package.swift"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Handler = "worktree_artifacts"
+	class.HandlerParameters.Discovery = config.Discovery{Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1, ArtifactNames: []string{".build", "build", "Pods"}, ArtifactMaxDepth: 1, PruneAtArtifactMatch: true}
+	class.Sentinels = map[string]config.Sentinel{"manifest": {Type: "parent_has_file", ParentFilesByCandidate: map[string]config.ParentFiles{".build": {AllOf: []string{"Package.swift"}}}}}
+	class.RequireSentinels = []string{"manifest"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	report := Evaluate("artifacts", class, time.Now().Add(time.Second))
+	if report.DiscoveredCandidates != 3 || report.MatchedCandidates != 1 {
+		t.Fatalf("discovered=%d matched=%d want 3/1 (unmapped names must not count)", report.DiscoveredCandidates, report.MatchedCandidates)
+	}
+	unselectable := 0
+	for _, evidence := range report.EvidenceSample {
+		if evidence.Outcome == "unselectable" {
+			unselectable++
+		}
+	}
+	if unselectable != 2 {
+		t.Fatalf("unselectable evidence=%d want 2: %+v", unselectable, report.EvidenceSample)
+	}
+	if report.State != "healthy" {
+		t.Fatalf("mapped remainder should still satisfy a floor of 1: state=%s assertions=%+v", report.State, report.Assertions)
+	}
+}
+
+func TestEligibleFloorIsOptionalAndZeroEligibleCanBeHealthy(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "fresh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Roots[0].AllChildren = true
+	class.Age = config.AgePolicy{Source: "self", MinAgeHours: 24}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	now := time.Now().Add(time.Second)
+	report := Evaluate("fresh", class, now)
+	if report.State != "healthy" || report.MatchedCandidates != 1 || report.EligibleCandidates != 0 {
+		t.Fatalf("zero eligible must remain healthy without a floor: %+v", report)
+	}
+	class.Coverage.MinEligibleItems = 1
+	report = Evaluate("fresh", class, now)
+	if report.State != "drift" || assertionStatus(report.Assertions, "min_eligible_items") != "failed" {
+		t.Fatalf("prescribed eligible floor was not enforced: state=%s assertions=%+v", report.State, report.Assertions)
+	}
+}
+
 func TestMarkerPolarityExactPinsRankAndRecursiveExclusion(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"com.omi.omi-beta", "com.omi.omi-beta156-deadzone", "recent", "protected"} {

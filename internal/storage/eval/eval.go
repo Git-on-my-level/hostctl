@@ -57,6 +57,7 @@ type Report struct {
 	PlannedCandidates    int          `json:"planned_candidates"`
 	PlannedActions       int          `json:"planned_actions"`
 	VanishedCandidates   int          `json:"vanished_candidates"`
+	Truncated            bool         `json:"truncated"`
 	Roots                []RootReport `json:"roots"`
 	SelectorDigest       string       `json:"selector_digest"`
 	Assertions           []Assertion  `json:"assertions"`
@@ -120,10 +121,18 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		}
 	}
 	sort.Strings(matched)
-	report.MatchedCandidates = len(matched)
-
-	items := make([]evaluatedCandidate, 0, len(matched))
+	selectable := make([]string, 0, len(matched))
 	for _, path := range matched {
+		if reason := unselectableReason(path, class); reason != "" {
+			addEvidence(&report, path, "unselectable", reason)
+			continue
+		}
+		selectable = append(selectable, path)
+	}
+	report.MatchedCandidates = len(selectable)
+
+	items := make([]evaluatedCandidate, 0, len(selectable))
+	for _, path := range selectable {
 		candidate, safe, pinned, err := evaluateCandidate(path, class, now, &report)
 		if err != nil {
 			if recordVanished(&report, path, err) {
@@ -142,9 +151,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 	if class.Retention == nil {
 		for _, item := range items {
 			if item.safe && !item.pinned && oldEnough(item.candidate.AgeTime, now, class.Age.MinAgeHours) {
-				item.candidate.Reason = "eligible"
-				report.Candidates = append(report.Candidates, item.candidate)
-				addEvidence(&report, item.candidate.Path, "eligible", candidateEvidence(item.candidate, class)...)
+				admitCandidate(class, item, &report)
 			} else if item.safe {
 				item.candidate.Reason = firstReason(item.pinned, "exact_pin", "age_below_minimum")
 				report.Retained = append(report.Retained, item.candidate)
@@ -347,6 +354,20 @@ func evaluateCandidate(path string, class config.Class, now time.Time, report *R
 	return c, true, pinned, nil
 }
 
+func unselectableReason(path string, class config.Class) string {
+	base := filepath.Base(path)
+	for _, name := range class.RequireSentinels {
+		sentinel := class.Sentinels[name]
+		if sentinel.Type != "parent_has_file" {
+			continue
+		}
+		if _, ok := sentinel.ParentFilesByCandidate[base]; !ok {
+			return "sentinel_unmapped:" + name
+		}
+	}
+	return ""
+}
+
 func evaluateSentinel(path string, sentinel config.Sentinel) (bool, string, error) {
 	switch sentinel.Type {
 	case "git_ignored":
@@ -500,15 +521,25 @@ func applyRetention(class config.Class, now time.Time, items []evaluatedCandidat
 			reason = "age_below_minimum"
 		}
 		if eligible {
-			item.candidate.Reason = "eligible"
-			report.Candidates = append(report.Candidates, item.candidate)
-			addEvidence(report, item.candidate.Path, "eligible", candidateEvidence(item.candidate, class)...)
+			admitCandidate(class, item, report)
 		} else {
 			item.candidate.Reason = reason
 			report.Retained = append(report.Retained, item.candidate)
 			addEvidence(report, item.candidate.Path, "retained", reason)
 		}
 	}
+}
+
+func admitCandidate(class config.Class, item evaluatedCandidate, report *Report) {
+	if class.Eligibility == "review" {
+		item.candidate.Reason = "eligibility_review"
+		report.Retained = append(report.Retained, item.candidate)
+		addEvidence(report, item.candidate.Path, "retained", "eligibility_review")
+		return
+	}
+	item.candidate.Reason = "eligible"
+	report.Candidates = append(report.Candidates, item.candidate)
+	addEvidence(report, item.candidate.Path, "eligible", candidateEvidence(item.candidate, class)...)
 }
 
 func coverageAssertions(class config.Class, now time.Time, report *Report) {
@@ -521,6 +552,9 @@ func coverageAssertions(class config.Class, now time.Time, report *Report) {
 		report.Assertions = append(report.Assertions, Assertion{"allow_no_matches_exception", map[string]any{"reason": class.Coverage.AllowNoMatches.Reason, "expires_at": class.Coverage.AllowNoMatches.ExpiresAt}, map[string]any{"matched_candidates": report.MatchedCandidates, "evaluated_at": now.UTC().Format(time.RFC3339)}, map[bool]string{true: "passed", false: "failed"}[valid]})
 	} else {
 		addAssertion(report, "min_matched_items", class.Coverage.MinMatchedItems, report.MatchedCandidates)
+	}
+	if class.Coverage.MinEligibleItems > 0 {
+		addAssertion(report, "min_eligible_items", class.Coverage.MinEligibleItems, report.EligibleCandidates)
 	}
 }
 
@@ -597,7 +631,7 @@ func addEvidence(report *Report, path, outcome string, details ...string) {
 	}
 }
 
-func recordVanished(report *Report, path string, err error) bool {
+func RecordVanished(report *Report, path string, err error) bool {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
@@ -611,6 +645,10 @@ func recordVanished(report *Report, path string, err error) bool {
 	report.VanishedCandidates++
 	addEvidence(report, path, "vanished", "entry disappeared during evaluation")
 	return true
+}
+
+func recordVanished(report *Report, path string, err error) bool {
+	return RecordVanished(report, path, err)
 }
 
 func matchesAny(patterns []string, rel, name string) bool {

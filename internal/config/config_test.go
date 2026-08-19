@@ -147,13 +147,63 @@ func TestM4AirMalformedFixtureReportsEveryMatchedFloor(t *testing.T) {
 		"/classes/scratch-tmp/coverage/min_matched_items",
 		"/classes/worktree-artifacts/coverage/min_matched_items",
 	}
-	if len(source.Identity.Diagnostics) != len(wantPaths) {
-		t.Fatalf("diagnostics=%+v", source.Identity.Diagnostics)
+	seenFloor := map[string]bool{}
+	for _, got := range source.Identity.Diagnostics {
+		if got.Code == "config_matched_floor_invalid" {
+			seenFloor[got.Path] = got.Value == 0
+		}
 	}
-	for i, wantPath := range wantPaths {
-		got := source.Identity.Diagnostics[i]
-		if got.Code != "config_matched_floor_invalid" || got.Path != wantPath || got.Value != 0 {
-			t.Fatalf("diagnostic[%d]=%+v want path=%s value=0", i, got, wantPath)
+	for _, wantPath := range wantPaths {
+		if !seenFloor[wantPath] {
+			t.Fatalf("missing floor diagnostic at %s: %+v", wantPath, source.Identity.Diagnostics)
+		}
+	}
+}
+
+func TestUnmappedArtifactNamesAreRejected(t *testing.T) {
+	s := Storage{SchemaVersion: "2.0", HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{
+		"artifacts": {
+			Eligibility: "auto",
+			Handler:     "worktree_artifacts",
+			HandlerParameters: HandlerParameters{Discovery: Discovery{
+				Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1,
+				ArtifactNames: []string{".build", "build", "Pods"}, ArtifactMaxDepth: 1, PruneAtArtifactMatch: true,
+			}},
+			Roots:            []Root{{Path: "/tmp/worktrees", MaxDepth: 1}},
+			Age:              AgePolicy{Source: "self"},
+			RequireSentinels: []string{"manifest"},
+			Sentinels: map[string]Sentinel{
+				"manifest": {Type: "parent_has_file", ParentFilesByCandidate: map[string]ParentFiles{
+					".build": {AllOf: []string{"Package.swift"}},
+				}},
+			},
+			Coverage: Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		},
+	}
+	diagnostics := validateStorage(&s)
+	want := map[string]any{
+		"/classes/artifacts/handler_parameters/discovery/artifact_names/1": "build",
+		"/classes/artifacts/handler_parameters/discovery/artifact_names/2": "Pods",
+	}
+	seen := map[string]contract.ConfigDiagnostic{}
+	for _, item := range diagnostics {
+		if item.Code == "config_artifact_sentinel_unmapped" {
+			seen[item.Path] = item
+		}
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("unmapped diagnostics=%+v", diagnostics)
+	}
+	for path, value := range want {
+		item, ok := seen[path]
+		if !ok {
+			t.Fatalf("missing unmapped diagnostic at %s: %+v", path, diagnostics)
+		}
+		if item.Value != value {
+			t.Fatalf("diagnostic at %s value=%v want=%v", path, item.Value, value)
 		}
 	}
 }

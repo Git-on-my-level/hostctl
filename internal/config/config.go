@@ -37,6 +37,7 @@ type NoMatchesException struct {
 type Coverage struct {
 	MinDiscoveredItems int                 `json:"min_discovered_items"`
 	MinMatchedItems    int                 `json:"min_matched_items,omitempty"`
+	MinEligibleItems   int                 `json:"min_eligible_items,omitempty"`
 	AllowNoMatches     *NoMatchesException `json:"allow_no_matches,omitempty"`
 }
 
@@ -385,8 +386,8 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			}
 		} else {
 			requireKeys(c, coverage, classPath+"/coverage", "min_discovered_items")
-			rejectUnknown(c, coverage, classPath+"/coverage", "min_discovered_items", "min_matched_items", "allow_no_matches")
-			checkIntegers(c, coverage, classPath+"/coverage", "min_discovered_items", "min_matched_items")
+			rejectUnknown(c, coverage, classPath+"/coverage", "min_discovered_items", "min_matched_items", "min_eligible_items", "allow_no_matches")
+			checkIntegers(c, coverage, classPath+"/coverage", "min_discovered_items", "min_matched_items", "min_eligible_items")
 			_, hasFloor := coverage["min_matched_items"]
 			_, hasException := coverage["allow_no_matches"]
 			if hasFloor == hasException {
@@ -751,6 +752,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		check(class.Age.MinAgeHours < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_age_hours must not be negative", name), classPath+"/age/min_age_hours", class.Age.MinAgeHours)
 		check(class.Coverage.MinDiscoveredItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_discovered_items must not be negative", name), classPath+"/coverage/min_discovered_items", class.Coverage.MinDiscoveredItems)
 		check(class.Coverage.MinMatchedItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_matched_items must not be negative", name), classPath+"/coverage/min_matched_items", class.Coverage.MinMatchedItems)
+		check(class.Coverage.MinEligibleItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_eligible_items must not be negative", name), classPath+"/coverage/min_eligible_items", class.Coverage.MinEligibleItems)
 		check(len(class.Roots) == 0, "config_roots_invalid", fmt.Sprintf("class %s roots must be a non-empty array", name), classPath+"/roots", nil)
 		check(class.Age.Source != "self" && class.Age.Source != "recursive" && class.Age.Source != "recursive_excluding", "config_age_source_invalid", fmt.Sprintf("class %s age source is not supported", name), classPath+"/age/source", class.Age.Source)
 		check(class.Age.Source != "recursive_excluding" && len(class.Age.ExcludeGlobs) != 0, "config_age_exclusions_invalid", fmt.Sprintf("class %s age exclusions require recursive_excluding", name), classPath+"/age/exclude_globs", nil)
@@ -788,8 +790,15 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(class.Coverage.MinMatchedItems <= 0, "config_matched_floor_invalid", fmt.Sprintf("class %s requires a positive matched floor or an explicit allow_no_matches exception", name), classPath+"/coverage/min_matched_items", class.Coverage.MinMatchedItems)
 		}
 		for i, required := range class.RequireSentinels {
-			_, defined := class.Sentinels[required]
+			sentinel, defined := class.Sentinels[required]
 			check(!defined, "config_sentinel_undefined", fmt.Sprintf("class %s requires undefined sentinel %s", name, required), fmt.Sprintf("%s/require_sentinels/%d", classPath, i), required)
+			if !defined || sentinel.Type != "parent_has_file" || discovery.Mode != "staged_worktrees" {
+				continue
+			}
+			for j, artifact := range discovery.ArtifactNames {
+				_, mapped := sentinel.ParentFilesByCandidate[artifact]
+				check(!mapped, "config_artifact_sentinel_unmapped", fmt.Sprintf("class %s artifact name %s has no parent-file rule in required sentinel %s", name, artifact, required), fmt.Sprintf("%s/artifact_names/%d", discoveryPath, j), artifact)
+			}
 		}
 		sentinelNames := make([]string, 0, len(class.Sentinels))
 		for sentinelName := range class.Sentinels {

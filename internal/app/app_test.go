@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,12 +81,23 @@ func TestPlatformAdaptersShareCommandAndResultShape(t *testing.T) {
 	}
 }
 
+// fixtureNow is the evaluation clock for tests that build a real tree on disk and
+// then age-gate it. It must be later than the ctime of files the test just created:
+// age.source "self" takes max(mtime, ctime), and os.Chtimes cannot move ctime
+// backwards, so a clock pinned to a fixed past date makes every fixture entry
+// "newer than now" and nothing is ever eligible. Pinning a fixed *future* date
+// rots the suite the moment wall-clock passes it.
+func fixtureNow() time.Time {
+	return time.Now().UTC().Truncate(time.Second).Add(24 * time.Hour)
+}
+
 func TestV2HostFixturesParseAndEvaluate(t *testing.T) {
-	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	now := fixtureNow()
 	for _, fixture := range []string{"storage-m5-v2.json", "storage-m4-air-v2.json", "storage-linux-v2.json"} {
 		t.Run(fixture, func(t *testing.T) {
 			target := t.TempDir()
 			prepareHostFixture(t, target, fixture)
+			ageFixtureTree(t, target, now)
 			data, err := os.ReadFile(filepath.Join("testdata", fixture))
 			if err != nil {
 				t.Fatal(err)
@@ -134,6 +146,31 @@ func TestV2HostFixturesParseAndEvaluate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// ageFixtureTree gives every fixture entry a deterministic mtime relative to the
+// evaluation clock. Without it the fixtures inherit wall-clock mtimes, which are in
+// the future whenever the suite runs after the pinned instant, and a future mtime
+// fails even a zero-hour age gate. tier4 keeps one entry newest so keep_most_recent
+// ranking stays deterministic.
+func ageFixtureTree(t *testing.T, root string, now time.Time) {
+	t.Helper()
+	aged := now.Add(-72 * time.Hour)
+	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		return os.Chtimes(path, aged, aged)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newest := filepath.Join(root, "tier4", "recent")
+	if _, err := os.Stat(newest); err == nil {
+		stamp := now.Add(-time.Hour)
+		if err := os.Chtimes(newest, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -236,7 +273,7 @@ func TestDoctorShortNoisyGrowthCannotRaiseWarning(t *testing.T) {
 }
 
 func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
-	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	now := fixtureNow()
 	hostID := "darwin:LIVE"
 	targetRoot := t.TempDir()
 	classRoots := map[string]string{
@@ -244,7 +281,7 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 		"beta":  filepath.Join(targetRoot, "beta"),
 		"gamma": filepath.Join(targetRoot, "gamma"),
 	}
-	for className, count := range map[string]int{"alpha": 2, "beta": 2, "gamma": 4} {
+	for className, count := range map[string]int{"alpha": 8, "beta": 2, "gamma": 4} {
 		for i := 0; i < count; i++ {
 			candidate := filepath.Join(classRoots[className], fmt.Sprintf("candidate-%02d", i))
 			if err := os.MkdirAll(candidate, 0o755); err != nil {
@@ -258,7 +295,7 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 	classJSON := func(root string, minMatched int) string {
 		return fmt.Sprintf(`{"eligibility":"auto","handler":"bounded_tree","handler_parameters":{"discovery":{"mode":"bounded"},"sub_actions":[]},"roots":[{"path":%q,"max_depth":1,"all_children":true,"exclude_names":[]}],"name_globs":[],"protect_markers":[],"disposable_markers":[],"sentinels":{},"require_sentinels":[],"age":{"source":"self","min_age_hours":0,"exclude_globs":[]},"exact_pins":[],"coverage":{"min_discovered_items":%d,"min_matched_items":%d},"description":"projection fixture"}`, root, minMatched, minMatched)
 	}
-	contents := fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},"plans":{"max_age_minutes":30},"automatic":{"max_items":7,"max_bytes_gib":1},"classes":{"alpha":%s,"beta":%s,"gamma":%s}}`, hostID, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339), classJSON(classRoots["alpha"], 2), classJSON(classRoots["beta"], 2), classJSON(classRoots["gamma"], 4))
+	contents := fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},"plans":{"max_age_minutes":30},"automatic":{"max_items":7,"max_bytes_gib":1},"classes":{"alpha":%s,"beta":%s,"gamma":%s}}`, hostID, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339), classJSON(classRoots["alpha"], 8), classJSON(classRoots["beta"], 2), classJSON(classRoots["gamma"], 4))
 	configRoot := t.TempDir()
 	appWriteConfig(t, configRoot, contents)
 	appInitGit(t, configRoot)
@@ -278,14 +315,27 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 		t.Fatalf("doctor exit=%d envelope=%+v", doctorExit, doctorEnvelope)
 	}
 	artifact := planEnvelope.Result.(storageplan.Artifact)
-	if !artifact.Limits.Truncated || artifact.Limits.PlannedActionItems != 7 || !reflect.DeepEqual(artifact.Limits.Reasons, []string{"max_action_items"}) {
+	if !reflect.DeepEqual(artifact.StorageClasses, []string{"alpha", "beta", "gamma"}) {
+		t.Fatalf("storage_classes=%q", artifact.StorageClasses)
+	}
+	if !artifact.Limits.Truncated || artifact.Limits.MaxActionItems != 7 || !reflect.DeepEqual(artifact.Limits.Reasons, []string{"max_action_items"}) {
 		t.Fatalf("plan limits=%+v", artifact.Limits)
 	}
-	if alpha, beta := artifact.ClassCounts["alpha"], artifact.ClassCounts["beta"]; alpha.PlannedCandidates != 2 || alpha.PlannedActions != 4 || beta.PlannedCandidates != 2 || beta.PlannedActions != 3 {
-		t.Fatalf("plan candidate/action class counts=%+v", artifact.ClassCounts)
+	alpha, beta, gamma := artifact.ClassCounts["alpha"], artifact.ClassCounts["beta"], artifact.ClassCounts["gamma"]
+	if !alpha.Truncated || alpha.PlannedActions != 7 || !reflect.DeepEqual(alpha.TruncationReasons, []string{"max_action_items"}) {
+		t.Fatalf("alpha truncation=%+v", alpha)
 	}
-	if counts, ok := artifact.ClassCounts["gamma"]; !ok || counts.MatchedCandidates != 4 || counts.EligibleCandidates != 4 || counts.PlannedCandidates != 0 || counts.PlannedActions != 0 {
-		t.Fatalf("post-truncation class counts=%+v", artifact.ClassCounts)
+	if beta.Truncated || beta.PlannedCandidates != 2 || beta.PlannedActions != 4 {
+		t.Fatalf("later class was starved or truncated: beta=%+v", beta)
+	}
+	if !gamma.Truncated || gamma.PlannedActions != 7 || gamma.PlannedCandidates == 0 {
+		t.Fatalf("gamma should truncate on its own budget, not inherit alpha's cutoff: %+v", gamma)
+	}
+	if artifact.Limits.PlannedActionItems != alpha.PlannedActions+beta.PlannedActions+gamma.PlannedActions {
+		t.Fatalf("planned_action_items=%d class sum=%d", artifact.Limits.PlannedActionItems, alpha.PlannedActions+beta.PlannedActions+gamma.PlannedActions)
+	}
+	if artifact.Limits.PlannedActionItems <= artifact.Limits.MaxActionItems {
+		t.Fatalf("per-class budgets should allow the plan to exceed one class ceiling: limits=%+v", artifact.Limits)
 	}
 	doctorResult := doctorEnvelope.Result.(map[string]any)
 	doctorReports := map[string]storageeval.Report{}
@@ -294,11 +344,11 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 	}
 	for name, counts := range artifact.ClassCounts {
 		report := doctorReports[name]
-		if report.MatchedCandidates != counts.MatchedCandidates || report.EligibleCandidates != counts.EligibleCandidates || report.PlannedCandidates != counts.PlannedCandidates || report.PlannedActions != counts.PlannedActions {
+		if report.MatchedCandidates != counts.MatchedCandidates || report.EligibleCandidates != counts.EligibleCandidates || report.PlannedCandidates != counts.PlannedCandidates || report.PlannedActions != counts.PlannedActions || report.Truncated != counts.Truncated {
 			t.Fatalf("class %s doctor=%+v plan=%+v", name, report, counts)
 		}
 	}
-	if totalCandidates := artifact.ClassCounts["alpha"].PlannedCandidates + artifact.ClassCounts["beta"].PlannedCandidates; artifact.Limits.PlannedActionItems <= totalCandidates {
+	if totalCandidates := artifact.ClassCounts["alpha"].PlannedCandidates + artifact.ClassCounts["beta"].PlannedCandidates + artifact.ClassCounts["gamma"].PlannedCandidates; artifact.Limits.PlannedActionItems <= totalCandidates {
 		t.Fatalf("recursive candidates did not expand: planned_candidates=%d planned_action_items=%d", totalCandidates, artifact.Limits.PlannedActionItems)
 	}
 	if got := doctorResult["plan_limits"].(storageplan.Limits); !reflect.DeepEqual(got, artifact.Limits) {
@@ -309,6 +359,21 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 	}
 	if after := appSnapshot(t, targetRoot); after != before {
 		t.Fatalf("read-only projection mutated targets\nbefore=%s\nafter=%s", before, after)
+	}
+	filtered, filterExit := newApp().Run(Request{Command: "storage.plan", ConfigPath: configRoot, Class: "beta"})
+	if filterExit != contract.ExitOK {
+		t.Fatalf("filtered plan exit=%d envelope=%+v", filterExit, filtered)
+	}
+	filteredArtifact := filtered.Result.(storageplan.Artifact)
+	if !reflect.DeepEqual(filteredArtifact.StorageClasses, []string{"beta"}) || len(filteredArtifact.ClassCounts) != 1 {
+		t.Fatalf("filtered plan leaked other classes: %+v", filteredArtifact)
+	}
+	if _, ok := filteredArtifact.ClassCounts["alpha"]; ok {
+		t.Fatal("filtered plan still counted alpha")
+	}
+	unknown, unknownExit := newApp().Run(Request{Command: "storage.plan", ConfigPath: configRoot, Class: "missing"})
+	if unknownExit != contract.ExitConfig {
+		t.Fatalf("unknown class exit=%d envelope=%+v", unknownExit, unknown)
 	}
 }
 
@@ -435,6 +500,12 @@ func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	}
 	if request, err := a.Parse([]string{"storage", "plan"}); err != nil || request.Command != "storage.plan" {
 		t.Fatalf("storage plan parse=%+v err=%v", request, err)
+	}
+	if request, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "plan"}); err != nil || request.Command != "storage.plan" || request.Class != "scratch-tmp" {
+		t.Fatalf("storage plan --class parse=%+v err=%v", request, err)
+	}
+	if _, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "status"}); err == nil {
+		t.Fatal("--class was accepted for storage status")
 	}
 	request, err := a.Parse([]string{"--output", "text", "version"})
 	if err != nil || request.Output != "text" {

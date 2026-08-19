@@ -82,6 +82,7 @@
       "properties": {
         "min_discovered_items": {"type": "integer", "minimum": 0},
         "min_matched_items": {"type": "integer", "minimum": 1},
+        "min_eligible_items": {"type": "integer", "minimum": 1},
         "allow_no_matches": {"type": "object", "additionalProperties": false, "required": ["reason", "expires_at"], "properties": {"reason": {"type": "string", "minLength": 1}, "expires_at": {"type": "string", "format": "date-time"}}}
       },
       "oneOf": [{"required": ["min_matched_items"]}, {"required": ["allow_no_matches"]}]

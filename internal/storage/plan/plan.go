@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -61,10 +60,13 @@ type ConfigBinding struct {
 }
 
 type ClassCounts struct {
-	MatchedCandidates  int `json:"matched_candidates"`
-	EligibleCandidates int `json:"eligible_candidates"`
-	PlannedCandidates  int `json:"planned_candidates"`
-	PlannedActions     int `json:"planned_actions"`
+	MatchedCandidates  int      `json:"matched_candidates"`
+	EligibleCandidates int      `json:"eligible_candidates"`
+	PlannedCandidates  int      `json:"planned_candidates"`
+	PlannedActions     int      `json:"planned_actions"`
+	VanishedCandidates int      `json:"vanished_candidates"`
+	Truncated          bool     `json:"truncated"`
+	TruncationReasons  []string `json:"truncation_reasons"`
 }
 
 type Artifact struct {
@@ -78,6 +80,7 @@ type Artifact struct {
 	ExpiresAt            string                 `json:"expires_at"`
 	Prescription         ConfigBinding          `json:"prescription"`
 	CapabilityDigest     string                 `json:"capability_digest"`
+	StorageClasses       []string               `json:"storage_classes"`
 	ClassSelectorDigests map[string]string      `json:"class_selector_digests"`
 	ClassCounts          map[string]ClassCounts `json:"class_counts"`
 	Actions              []Action               `json:"actions"`
@@ -106,20 +109,20 @@ func Build(input BuildInput) (Artifact, error) {
 	if err != nil {
 		return Artifact{}, fmt.Errorf("canonicalize capabilities: %w", err)
 	}
+	classNames := make([]string, 0, len(input.Storage.Classes))
+	for name := range input.Storage.Classes {
+		classNames = append(classNames, name)
+	}
+	sort.Strings(classNames)
 	artifact := Artifact{
 		SchemaVersion: SchemaVersion, HostID: input.HostID, Class: "storage",
 		AdapterID: input.AdapterID, AdapterVersion: input.AdapterVersion,
 		HostctlMajorVersion: major(input.HostctlVersion), CreatedAt: created.Format(time.RFC3339),
 		ExpiresAt:        created.Add(time.Duration(input.Storage.Plans.MaxAgeMinutes) * time.Minute).Format(time.RFC3339),
 		Prescription:     ConfigBinding{Source: *input.Source.Source, Digest: *input.Source.Digest, Commit: input.Source.Commit, Clean: input.Source.Clean},
-		CapabilityDigest: capabilityDigest, ClassSelectorDigests: map[string]string{}, ClassCounts: map[string]ClassCounts{}, Actions: []Action{},
+		CapabilityDigest: capabilityDigest, StorageClasses: classNames, ClassSelectorDigests: map[string]string{}, ClassCounts: map[string]ClassCounts{}, Actions: []Action{},
 		Limits: Limits{MaxActionItems: input.Storage.Automatic.MaxItems, MaxActionBytes: int64(input.Storage.Automatic.MaxBytesGiB * (1 << 30)), Reasons: []string{}},
 	}
-	classNames := make([]string, 0, len(input.Storage.Classes))
-	for name := range input.Storage.Classes {
-		classNames = append(classNames, name)
-	}
-	sort.Strings(classNames)
 	for _, className := range classNames {
 		report, ok := input.Reports[className]
 		if !ok {
@@ -129,7 +132,7 @@ func Build(input BuildInput) (Artifact, error) {
 			return Artifact{}, fmt.Errorf("class %s evaluation is indeterminate", className)
 		}
 		artifact.ClassSelectorDigests[className] = report.SelectorDigest
-		artifact.ClassCounts[className] = ClassCounts{MatchedCandidates: report.MatchedCandidates, EligibleCandidates: report.EligibleCandidates}
+		artifact.ClassCounts[className] = ClassCounts{MatchedCandidates: report.MatchedCandidates, EligibleCandidates: report.EligibleCandidates, VanishedCandidates: report.VanishedCandidates, TruncationReasons: []string{}}
 	}
 	for _, className := range classNames {
 		report := input.Reports[className]
@@ -140,47 +143,59 @@ func Build(input BuildInput) (Artifact, error) {
 			candidatePaths[candidate.Path] = struct{}{}
 		}
 		class := input.Storage.Classes[className]
+		if class.Eligibility == "review" {
+			counts := artifact.ClassCounts[className]
+			counts.VanishedCandidates = report.VanishedCandidates
+			artifact.ClassCounts[className] = counts
+			input.Reports[className] = report
+			continue
+		}
 		for _, retained := range report.Retained {
-			subPaths, err := retainedSubActions(retained.Path, class.HandlerParameters.SubActions)
+			subPaths, err := retainedSubActions(retained.Path, class.HandlerParameters.SubActions, &report)
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s retained sub-actions: %w", className, err)
 			}
 			paths = append(paths, subPaths...)
 		}
 		sort.Strings(paths)
+		classItems := 0
+		classBytes := int64(0)
 		for _, path := range unique(paths) {
-			beforeActionCount := len(artifact.Actions)
-			actions, err := expand(className, path)
+			beforeClassActions := classItems
+			actions, err := expand(className, path, &report)
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
 			}
 			for _, action := range actions {
-				if len(artifact.Actions) >= artifact.Limits.MaxActionItems {
-					limit(&artifact.Limits, "max_action_items")
+				if classItems >= artifact.Limits.MaxActionItems {
+					limitClass(&artifact, className, "max_action_items")
 					break
 				}
-				if artifact.Limits.PlannedActionBytes+action.Metadata.SizeBytes > artifact.Limits.MaxActionBytes {
-					limit(&artifact.Limits, "max_action_bytes")
+				if classBytes+action.Metadata.SizeBytes > artifact.Limits.MaxActionBytes {
+					limitClass(&artifact, className, "max_action_bytes")
 					break
 				}
 				artifact.Actions = append(artifact.Actions, action)
 				artifact.Limits.PlannedActionBytes += action.Metadata.SizeBytes
+				classItems++
+				classBytes += action.Metadata.SizeBytes
 				counts := artifact.ClassCounts[className]
 				counts.PlannedActions++
 				artifact.ClassCounts[className] = counts
 			}
-			if _, isCandidate := candidatePaths[path]; isCandidate && len(artifact.Actions) > beforeActionCount {
+			if _, isCandidate := candidatePaths[path]; isCandidate && classItems > beforeClassActions {
 				counts := artifact.ClassCounts[className]
 				counts.PlannedCandidates++
 				artifact.ClassCounts[className] = counts
 			}
-			if artifact.Limits.Truncated {
+			if artifact.ClassCounts[className].Truncated {
 				break
 			}
 		}
-		if artifact.Limits.Truncated {
-			break
-		}
+		counts := artifact.ClassCounts[className]
+		counts.VanishedCandidates = report.VanishedCandidates
+		artifact.ClassCounts[className] = counts
+		input.Reports[className] = report
 	}
 	artifact.Limits.PlannedActionItems = len(artifact.Actions)
 	artifact.Digest, err = digestWithoutArtifactDigest(artifact)
@@ -190,14 +205,27 @@ func Build(input BuildInput) (Artifact, error) {
 	return artifact, nil
 }
 
-func expand(class, root string) ([]Action, error) {
+func expand(class, root string, report *eval.Report) ([]Action, error) {
 	var actions []Action
+	rootVanished := false
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if eval.RecordVanished(report, path, walkErr) {
+				if path == root {
+					rootVanished = true
+				}
+				return nil
+			}
 			return walkErr
 		}
 		info, err := os.Lstat(path)
 		if err != nil {
+			if eval.RecordVanished(report, path, err) {
+				if path == root {
+					rootVanished = true
+				}
+				return nil
+			}
 			return err
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
@@ -215,6 +243,9 @@ func expand(class, root string) ([]Action, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rootVanished {
+		return nil, nil
+	}
 	sort.SliceStable(actions, func(i, j int) bool {
 		depthI := len(strings.Split(filepath.Clean(actions[i].Path), string(filepath.Separator)))
 		depthJ := len(strings.Split(filepath.Clean(actions[j].Path), string(filepath.Separator)))
@@ -226,7 +257,7 @@ func expand(class, root string) ([]Action, error) {
 	return actions, nil
 }
 
-func retainedSubActions(root string, subActions []config.SubAction) ([]string, error) {
+func retainedSubActions(root string, subActions []config.SubAction, report *eval.Report) ([]string, error) {
 	var paths []string
 	for _, action := range subActions {
 		if action.Type != "prune_matching_descendants" {
@@ -234,6 +265,9 @@ func retainedSubActions(root string, subActions []config.SubAction) ([]string, e
 		}
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
+				if eval.RecordVanished(report, path, walkErr) {
+					return nil
+				}
 				return walkErr
 			}
 			if path == root {
@@ -255,7 +289,7 @@ func retainedSubActions(root string, subActions []config.SubAction) ([]string, e
 			}
 			return nil
 		})
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -377,6 +411,20 @@ func utf16Less(left, right string) bool {
 func digestWithoutArtifactDigest(artifact Artifact) (string, error) {
 	artifact.Digest = ""
 	return digest(artifact)
+}
+
+func limitClass(artifact *Artifact, className, reason string) {
+	limit(&artifact.Limits, reason)
+	counts := artifact.ClassCounts[className]
+	counts.Truncated = true
+	for _, existing := range counts.TruncationReasons {
+		if existing == reason {
+			artifact.ClassCounts[className] = counts
+			return
+		}
+	}
+	counts.TruncationReasons = append(counts.TruncationReasons, reason)
+	artifact.ClassCounts[className] = counts
 }
 
 func limit(limits *Limits, reason string) {

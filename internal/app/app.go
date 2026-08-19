@@ -41,6 +41,7 @@ func New() *App {
 type Request struct {
 	Command      string
 	ConfigPath   string
+	Class        string
 	Requirements []string
 	Output       string
 }
@@ -83,6 +84,14 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 func (a *App) runStorage(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
 	if (request.Command == "storage.doctor" || request.Command == "storage.plan") && source.Identity.State != "ready" {
 		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "prescription agreement requires a ready config source", contract.ConfigStateDetails(source.Identity))
+	}
+	storage := source.Storage
+	if (request.Command == "storage.doctor" || request.Command == "storage.plan") && request.Class != "" {
+		scoped, err := scopedStorage(source.Storage, request.Class)
+		if err != nil {
+			return envelope, envelope.Fail(contract.ExitConfig, "storage_class_unknown", err.Error(), map[string]any{"class": request.Class})
+		}
+		storage = scoped
 	}
 	if source.Identity.State != "ready" {
 		envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity))
@@ -128,7 +137,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 		}
-		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: source.Storage, Capabilities: capabilities})
+		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities})
 		if planning.Err != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be projected", map[string]any{"error": planning.Err.Error()})
 		}
@@ -143,6 +152,9 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			return envelope, envelope.Fail(contract.ExitConfig, "config_changed_during_probe", "config source changed while the plan was frozen", nil)
 		}
 		envelope.Result = planning.Artifact
+		if vanished := vanishedCount(planning.Artifact); vanished > 0 {
+			envelope.Warnings = append(envelope.Warnings, contract.Message{Code: "storage_plan_vanished_candidates", Message: "one or more candidates disappeared while the plan was frozen", Details: map[string]any{"vanished_candidates": vanished}})
+		}
 		if planning.Artifact.Limits.Truncated {
 			reason := strings.Join(planning.Artifact.Limits.Reasons, ",")
 			envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
@@ -205,8 +217,8 @@ type storagePlanningProjection struct {
 }
 
 // projectStoragePlan is the sole answer to "what action set would be produced" for both
-// storage plan and storage doctor. It evaluates every class once, applies the
-// single global plan budget, then projects the artifact's candidate-root and
+// storage plan and storage doctor. It evaluates the selected classes once, applies each
+// class's own plan budget, then projects the artifact's candidate-root and
 // literal-action plan counts back into the doctor reports.
 func projectStoragePlan(input storageplan.BuildInput) storagePlanningProjection {
 	reports := evaluateClasses(input.Storage, input.Now)
@@ -226,6 +238,8 @@ func projectStoragePlan(input storageplan.BuildInput) storagePlanningProjection 
 		report := reports[name]
 		report.PlannedCandidates = counts.PlannedCandidates
 		report.PlannedActions = counts.PlannedActions
+		report.VanishedCandidates = counts.VanishedCandidates
+		report.Truncated = counts.Truncated
 		reports[name] = report
 	}
 	projection.Available = true
@@ -348,6 +362,24 @@ func evaluateClasses(storage *config.Storage, now time.Time) map[string]storagee
 	return reports
 }
 
+func scopedStorage(storage *config.Storage, className string) (*config.Storage, error) {
+	class, ok := storage.Classes[className]
+	if !ok {
+		return nil, fmt.Errorf("storage class %q is not in the prescription", className)
+	}
+	scoped := *storage
+	scoped.Classes = map[string]config.Class{className: class}
+	return &scoped, nil
+}
+
+func vanishedCount(artifact storageplan.Artifact) int {
+	total := 0
+	for _, counts := range artifact.ClassCounts {
+		total += counts.VanishedCandidates
+	}
+	return total
+}
+
 func gibBytes(gib float64) int64 { return int64(gib * float64(uint64(1)<<30)) }
 
 func exitTable() map[string]int {
@@ -383,6 +415,12 @@ func (a *App) Parse(args []string) (Request, error) {
 			}
 			i++
 			request.Requirements = append(request.Requirements, args[i])
+		case "--class":
+			if i+1 >= len(args) || request.Class != "" {
+				return Request{}, fmt.Errorf("--class requires exactly one storage class name")
+			}
+			i++
+			request.Class = args[i]
 		default:
 			positionals = append(positionals, args[i])
 		}
@@ -395,10 +433,13 @@ func (a *App) Parse(args []string) (Request, error) {
 	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan"):
 		request.Command = "storage." + positionals[1]
 	default:
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan}")
 	}
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
+	}
+	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" {
+		return Request{}, fmt.Errorf("--class is valid only for storage plan and storage doctor")
 	}
 	return request, nil
 }
