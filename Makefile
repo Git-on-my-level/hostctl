@@ -1,4 +1,4 @@
-.PHONY: build build-linux fmt-check vet test test-race conformance bundle check-bundles ci release
+.PHONY: build build-linux fmt-check vet test test-race test-linux conformance bundle check-bundles ci ci-darwin release
 
 GO ?= go
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
@@ -43,7 +43,27 @@ check-bundles:
 	done; \
 	if [ "$$found" = 0 ]; then echo "no recorded bundles in docs/comparison/"; fi
 
-ci: fmt-check build build-linux vet test test-race check-bundles
+# M0L criterion 1 is that the same tests pass unchanged on Darwin and Linux.
+# Building for Linux does not check that; only running there does. This target
+# runs the whole suite inside a Linux container against a clean copy of the tree.
+# It is what caught a fixture that committed with the developer's ambient global
+# git identity and could never have worked on a host without one.
+#
+# LINUX_IMAGE is overridable for a pinned or mirrored toolchain image.
+LINUX_IMAGE ?= golang:1.26
+CONTAINER ?= $(shell command -v docker 2>/dev/null || command -v podman 2>/dev/null)
+
+test-linux:
+	@test -n "$(CONTAINER)" || { echo "test-linux needs docker or podman: the Linux half of the contract cannot be checked from Darwin alone."; echo "Run 'make ci-darwin' to run only the gates this machine can honestly check."; exit 2; }
+	$(CONTAINER) run --rm -v "$(CURDIR)":/src:ro -e GOCACHE=/tmp/gocache -e HOME=/tmp $(LINUX_IMAGE) \
+		sh -c 'cp -r /src /work && cd /work && go vet ./... && go test ./...'
+
+# ci-darwin is every gate this machine can check by itself. ci adds the Linux
+# run, because a tool that claims to work on a fleet has to be tested on more
+# than one of its members.
+ci-darwin: fmt-check build build-linux vet test test-race check-bundles
+
+ci: ci-darwin test-linux
 
 release:
 	mkdir -p "$(DIST_DIR)"
