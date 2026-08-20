@@ -145,11 +145,12 @@ so learning one teaches you most of the other. The division is clean:
 
 They earn something from each other in one specific place. A machine that runs
 agents accumulates exactly the kind of directory `hostctl` is meant to reclaim,
-and those directories are the hardest possible case for an age-based rule: a
-worktree an agent is working in *right now* looks, by modification time, exactly
-like one abandoned last week. So `hostctl` gains a gate that asks whether
-another authority still claims a candidate, and `agentctl` is the first thing
-that can answer it.
+and the hard ones are alive but quiet — mid-build, mid-computation, waiting on
+a review — so their newest write is old and their work is committed, and every
+cheap signal says "abandoned". Age and version-control gates catch the rest and
+stay the first line; they simply answer what *happened* to a directory rather
+than whether anything still depends on it. So `hostctl` gains a gate that asks
+the second question, and `agentctl` is the first thing that can answer it.
 
 The dependency runs one way and stays thin. `hostctl` builds, tests, and runs
 with no knowledge that `agentctl` exists; the gate names a generic question and
