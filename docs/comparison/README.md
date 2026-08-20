@@ -88,3 +88,27 @@ invalidates recorded evidence should fail loudly rather than quietly.
   prescription's `artifact_names` is narrower than the incumbent's selector and
   misses a `build` directory, `dev-bundles` agrees exactly, and `scratch-tmp`
   is indeterminate because it moved while being measured.
+- `m5-mbp-m0-20260820T052808Z` — M0 status parity against `macctl cleanup
+  status --json`. Findings in `m5-mbp-m0-findings.md`. Container identity,
+  capacity, and volume count agree; free and used differ by 16 384 bytes against
+  a pre-fixed tolerance; growth disagrees deliberately; macctl publishes no
+  thresholds in `--json`, which is recorded as an omission rather than skipped.
+
+## Running on a host with no Go toolchain
+
+m5 has no `go`. Both binaries are built on m4 and shipped, following PLAN.md's
+M0 delivery constraint: copy to a temp path, move into place, `codesign --force
+-s -`, never overwrite in place — macOS caches signatures per inode and kills
+processes spawned from a binary overwritten underneath it.
+
+```bash
+GOOS=darwin GOARCH=arm64 go build -o /tmp/bundle ./scripts/bundle
+# ship /tmp/bundle, ./hostctl, the recipe, and the host's prescription directory
+# to a temp path; codesign both binaries; run; copy the bundle and its .raw/
+# directory back; remove everything shipped.
+```
+
+Two provenance consequences are worth knowing before reading such a bundle: the
+recipe reads as untracked (it ran from a temp path, so verify it by digest
+against the committed copy instead), and the recorded binary digest is the
+signed copy that ran on the far host, not the one built locally.

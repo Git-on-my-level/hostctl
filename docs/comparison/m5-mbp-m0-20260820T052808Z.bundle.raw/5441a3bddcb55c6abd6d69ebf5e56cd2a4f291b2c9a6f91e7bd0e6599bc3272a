@@ -1,0 +1,8 @@
+APFS container: disk3 OK
+  free:      937.9 GiB
+  used:      920.2 GiB / 1.8 TiB
+  data      392.0 GiB
+  ephemeral 494.1 GiB
+  warning:   below 300 GiB
+  critical:  below 150 GiB
+  growth:    0.0 GiB/hour

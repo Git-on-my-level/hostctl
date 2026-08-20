@@ -1,5 +1,13 @@
 # M0 dogfood record — m5-mbp, 2026-08-19
 
+> **Superseded as evidence** by
+> `docs/comparison/m5-mbp-m0-20260820T052808Z.bundle.json` (2026-08-20), which
+> records the same comparison as a checkable bundle. This page is kept for its
+> narrative — particularly the adapter defect it found and the growth-rate
+> argument — but its numbers were read off a terminal at GiB precision and
+> compared by eye, which PLAN.md's preamble explicitly does not count as
+> recorded.
+
 Recorded because AGENTS.md forbids claiming parity with an incumbent without a
 comparison run on a real host. `macctl` is the reference; disagreement is a
 `hostctl` defect until proven otherwise.
