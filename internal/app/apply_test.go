@@ -4,13 +4,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"hostctl/internal/contract"
+	"hostctl/internal/lock"
 	"hostctl/internal/schema"
+	"hostctl/internal/storage/apply"
+	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 )
 
@@ -51,9 +56,9 @@ func TestParseStorageApplyGrammar(t *testing.T) {
 	}
 }
 
-// TestStorageApplyWithoutDryRunRefusesAndPerformsNothing pins the refusal that
-// keeps this milestone honest: apply never silently behaves as a dry run.
-func TestStorageApplyWithoutDryRunRefusesAndPerformsNothing(t *testing.T) {
+// A mutator is unreachable when its adapter cannot make the class_apply
+// assurance. This is the production-adapter posture until those probes exist.
+func TestStorageApplyCapabilityRefusalPerformsNothing(t *testing.T) {
 	fixture := newApplyFixture(t)
 	planPath := fixture.freezePlan(t)
 
@@ -62,10 +67,10 @@ func TestStorageApplyWithoutDryRunRefusesAndPerformsNothing(t *testing.T) {
 	if exit != contract.ExitRefusal {
 		t.Fatalf("exit=%d want %d envelope=%+v", exit, contract.ExitRefusal, envelope)
 	}
-	if envelope.OK || envelope.Result != nil {
+	if envelope.OK || envelope.Result == nil {
 		t.Fatalf("refusal carried ok=%v result=%+v", envelope.OK, envelope.Result)
 	}
-	if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "apply_not_implemented" {
+	if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "apply_refused" {
 		t.Fatalf("errors=%+v", envelope.Errors)
 	}
 	// SPEC §8: the class is declared by the command shape. The caller asked for
@@ -73,11 +78,399 @@ func TestStorageApplyWithoutDryRunRefusesAndPerformsNothing(t *testing.T) {
 	if envelope.SideEffectClass != "local_operational_write" {
 		t.Fatalf("side_effect_class=%q", envelope.SideEffectClass)
 	}
-	if len(envelope.NextActions) != 1 || envelope.NextActions[0].Code != "next_storage_apply_dry_run" {
+	if len(envelope.NextActions) != 1 || envelope.NextActions[0].Code != "next_storage_plan" {
 		t.Fatalf("next_actions=%+v", envelope.NextActions)
 	}
 	if after := appSnapshot(t, fixture.root); after != before {
 		t.Fatalf("refusal mutated the tree\nbefore=%s\nafter=%s", before, after)
+	}
+}
+
+func TestStorageApplyWholePlanRefusalsNeverReachRemove(t *testing.T) {
+	tests := []struct {
+		name     string
+		prepare  func(*testing.T, *applyFixture, storageplan.Artifact) string
+		wantExit int
+	}{
+		{"absent", func(t *testing.T, _ *applyFixture, _ storageplan.Artifact) string {
+			return filepath.Join(t.TempDir(), "absent.json")
+		}, contract.ExitConfig},
+		{"malformed", func(t *testing.T, _ *applyFixture, _ storageplan.Artifact) string {
+			p := filepath.Join(t.TempDir(), "plan.json")
+			if err := os.WriteFile(p, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}, contract.ExitConfig},
+		{"wrong host", func(t *testing.T, _ *applyFixture, a storageplan.Artifact) string {
+			a.HostID = "darwin:OTHER"
+			redigestPlan(t, &a)
+			return writePlanFile(t, a)
+		}, contract.ExitRefusal},
+		{"digest mismatch", func(t *testing.T, _ *applyFixture, a storageplan.Artifact) string {
+			a.HostID = "darwin:TAMPERED"
+			return writePlanFile(t, a)
+		}, contract.ExitRefusal},
+		{"expired", func(t *testing.T, f *applyFixture, a storageplan.Artifact) string {
+			a.ExpiresAt = f.now.Add(-time.Second).Format(time.RFC3339)
+			redigestPlan(t, &a)
+			return writePlanFile(t, a)
+		}, contract.ExitRefusal},
+		{"future dated", func(t *testing.T, f *applyFixture, a storageplan.Artifact) string {
+			a.CreatedAt = f.now.Add(10 * time.Minute).Format(time.RFC3339)
+			a.ExpiresAt = f.now.Add(20 * time.Minute).Format(time.RFC3339)
+			redigestPlan(t, &a)
+			return writePlanFile(t, a)
+		}, contract.ExitRefusal},
+		{"truncated", func(t *testing.T, _ *applyFixture, a storageplan.Artifact) string {
+			a.Limits.Truncated = true
+			a.Limits.Reasons = []string{"max_action_items"}
+			redigestPlan(t, &a)
+			return writePlanFile(t, a)
+		}, contract.ExitRefusal},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture := newApplyFixture(t)
+			app := fixture.mutatingApp()
+			artifact := fixture.planWithApp(t, app)
+			planPath := testCase.prepare(t, fixture, artifact)
+			removed := 0
+			app.ApplyRemove = func(path string) error { removed++; return os.Remove(path) }
+			envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+			if exit != testCase.wantExit || removed != 0 {
+				t.Fatalf("exit=%d removed=%d", exit, removed)
+			}
+			if testCase.name != "absent" && testCase.name != "malformed" {
+				result := mutatingResultOf(t, envelope)
+				if len(result.Actions) != len(artifact.Actions) {
+					t.Fatalf("accounted actions=%d want %d", len(result.Actions), len(artifact.Actions))
+				}
+			}
+		})
+	}
+}
+
+func TestStorageApplyDirtyAndStaleConfigNeverReachRemove(t *testing.T) {
+	for _, state := range []string{"dirty", "stale"} {
+		t.Run(state, func(t *testing.T) {
+			fixture := newApplyFixture(t)
+			app := fixture.mutatingApp()
+			planPath := writePlanFile(t, fixture.planWithApp(t, app))
+			configPath := filepath.Join(fixture.configDir, "storage", "ephemeral.yaml")
+			if state == "dirty" {
+				file, err := os.OpenFile(configPath, os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := file.WriteString("\n"); err != nil {
+					t.Fatal(err)
+				}
+				_ = file.Close()
+			} else {
+				data, err := os.ReadFile(configPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				text := strings.Replace(string(data), fixture.now.Add(time.Hour).Format(time.RFC3339), fixture.now.Add(-time.Minute).Format(time.RFC3339), 1)
+				if err := os.WriteFile(configPath, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command("git", "-C", fixture.configDir, "add", ".")
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git add: %v %s", err, out)
+				}
+				cmd = exec.Command("git", "-C", fixture.configDir, "-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "commit", "-qm", "stale")
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git commit: %v %s", err, out)
+				}
+			}
+			removed := 0
+			app.ApplyRemove = func(path string) error { removed++; return os.Remove(path) }
+			_, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+			if exit != contract.ExitConfig || removed != 0 {
+				t.Fatalf("exit=%d removed=%d", exit, removed)
+			}
+		})
+	}
+}
+
+func TestStorageApplyMutatesInPlanOrderAndReplaysIdempotently(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	planPath := writePlanFile(t, fixture.planWithApp(t, app))
+	provisionApplyLock(t)
+	unrelated := filepath.Join(fixture.root, "unrelated")
+	if err := os.WriteFile(unrelated, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitOK || !envelope.OK {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := mutatingResultOf(t, envelope)
+	assertMutatingResultMatchesSchema(t, result)
+	if result.Summary.Applied != result.Plan.ActionCount || len(result.Actions) != result.Plan.ActionCount || !result.Mutated {
+		t.Fatalf("result=%+v", result)
+	}
+	for _, action := range result.Actions {
+		if action.Result != string(apply.ResultApplied) {
+			t.Errorf("action=%+v", action)
+		}
+	}
+	journalReplay, err := apply.ReplayJournal(result.Journal.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(journalReplay.Records) != 2*result.Plan.ActionCount {
+		t.Fatalf("journal records=%d want %d", len(journalReplay.Records), 2*result.Plan.ActionCount)
+	}
+	for index := 0; index < result.Plan.ActionCount; index++ {
+		started, outcome := journalReplay.Records[2*index], journalReplay.Records[2*index+1]
+		if started.Kind != apply.KindStarted || outcome.Kind != apply.KindOutcome || started.ActionIndex != index || outcome.ActionIndex != index {
+			t.Fatalf("journal action %d ordering: started=%+v outcome=%+v", index, started, outcome)
+		}
+	}
+	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "keep" {
+		t.Fatalf("unrelated path changed: %q %v", got, err)
+	}
+
+	replayApp := fixture.mutatingApp()
+	envelope, exit = replayApp.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitOK {
+		t.Fatalf("replay exit=%d envelope=%+v", exit, envelope)
+	}
+	replay := mutatingResultOf(t, envelope)
+	if replay.Summary.AlreadyAbsent != replay.Plan.ActionCount || replay.Summary.Applied != 0 || replay.Mutated {
+		t.Fatalf("replay=%+v", replay)
+	}
+}
+
+func TestStorageApplyPreservesUnplannedChildAndSkipsSubstitution(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	artifact := fixture.planWithApp(t, app)
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+	newChild := filepath.Join(fixture.targets, "keep", "arrived-after-plan")
+	if err := os.WriteFile(newChild, []byte("survive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(fixture.targets, "gone")
+	if err := os.Remove(filepath.Join(gone, "leaf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	swapped := filepath.Join(fixture.targets, "swapped", "leaf")
+	if err := os.Remove(swapped); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(swapped, []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitPartial {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := mutatingResultOf(t, envelope)
+	if len(result.Actions) != len(artifact.Actions) || result.Summary.SkippedGate == 0 || result.Summary.Failed == 0 {
+		t.Fatalf("result does not account for skip and non-empty parent failure: %+v", result)
+	}
+	if got, err := os.ReadFile(newChild); err != nil || string(got) != "survive" {
+		t.Fatalf("unplanned child was removed: %q %v", got, err)
+	}
+	if got, err := os.ReadFile(swapped); err != nil || string(got) != "replacement" {
+		t.Fatalf("replacement was removed: %q %v", got, err)
+	}
+}
+
+func TestStorageApplyRejectsSymlinkedParentWithoutFollowingIt(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	artifact := fixture.planWithApp(t, app)
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+	original := filepath.Join(fixture.targets, "blocked")
+	moved := filepath.Join(fixture.root, "moved-blocked")
+	if err := os.Rename(original, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, original); err != nil {
+		t.Fatal(err)
+	}
+
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitPartial {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := mutatingResultOf(t, envelope)
+	found := false
+	for _, action := range result.Actions {
+		if action.Path == filepath.Join(original, "leaf") {
+			found = action.Result == string(apply.ResultSkippedGate) && strings.Contains(action.Reason, "is a symlink")
+		}
+	}
+	if !found {
+		t.Fatalf("symlinked-parent child was not gate-rejected: %+v", result.Actions)
+	}
+	if got, err := os.ReadFile(filepath.Join(moved, "leaf")); err != nil || !strings.Contains(string(got), "blocked") {
+		t.Fatalf("target behind symlink was touched: %q %v", got, err)
+	}
+}
+
+func TestStorageApplyLockContentionRefusesBeforeRemoval(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	planPath := writePlanFile(t, fixture.planWithApp(t, app))
+	lockPath := provisionApplyLock(t)
+	held, err := lock.AcquireExclusiveAt(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	removed := 0
+	app.ApplyRemove = func(path string) error { removed++; return os.Remove(path) }
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitRefusal || removed != 0 || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "apply_lock_unavailable" {
+		t.Fatalf("exit=%d removed=%d envelope=%+v", exit, removed, envelope)
+	}
+	if _, plannerExit := fixture.mutatingApp().Run(Request{Command: "storage.plan", ConfigPath: fixture.configDir}); plannerExit != contract.ExitRefusal {
+		t.Fatalf("planner entered while apply lock was held: exit=%d", plannerExit)
+	}
+}
+
+func TestTwoConcurrentStorageAppliesOnlyOneEntersRemoval(t *testing.T) {
+	fixture := newApplyFixture(t)
+	first := fixture.mutatingApp()
+	planPath := writePlanFile(t, fixture.planWithApp(t, first))
+	provisionApplyLock(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	first.ApplyRemove = func(path string) error {
+		once.Do(func() { close(entered); <-release })
+		return os.Remove(path)
+	}
+	done := make(chan int, 1)
+	go func() {
+		_, exit := first.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+		done <- exit
+	}()
+	<-entered
+	second := fixture.mutatingApp()
+	secondRemovals := 0
+	second.ApplyRemove = func(path string) error { secondRemovals++; return os.Remove(path) }
+	envelope, secondExit := second.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if secondExit != contract.ExitRefusal || secondRemovals != 0 || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "apply_lock_unavailable" {
+		close(release)
+		t.Fatalf("second exit=%d removals=%d envelope=%+v", secondExit, secondRemovals, envelope)
+	}
+	close(release)
+	if firstExit := <-done; firstExit != contract.ExitOK {
+		t.Fatalf("first exit=%d", firstExit)
+	}
+}
+
+func TestStorageApplyBudgetsBeforeAndAfterActions(t *testing.T) {
+	tests := []struct {
+		name   string
+		budget func(*applyFixture) *ApplyBudget
+		after  bool
+		reason string
+	}{
+		{"items before", func(*applyFixture) *ApplyBudget { return &ApplyBudget{MaxItems: -1} }, false, "max_action_items"},
+		{"items after", func(*applyFixture) *ApplyBudget { return &ApplyBudget{MaxItems: 1} }, true, "max_action_items"},
+		{"bytes before", func(*applyFixture) *ApplyBudget { return &ApplyBudget{MaxBytes: -1} }, false, "max_action_bytes"},
+		{"bytes after", func(*applyFixture) *ApplyBudget { return &ApplyBudget{MaxBytes: int64(len("payload-blocked"))} }, true, "max_action_bytes"},
+		{"time before", func(f *applyFixture) *ApplyBudget { return &ApplyBudget{Deadline: f.now} }, false, "apply_time"},
+		{"probe before", func(*applyFixture) *ApplyBudget { return &ApplyBudget{MaxProbes: -1} }, false, "apply_probes"},
+		{"probe after", func(*applyFixture) *ApplyBudget { return &ApplyBudget{MaxProbes: 1} }, true, "apply_probes"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture := newApplyFixture(t)
+			app := fixture.mutatingApp()
+			planPath := writePlanFile(t, fixture.planWithApp(t, app))
+			provisionApplyLock(t)
+			app.ApplyBudget = testCase.budget(fixture)
+			envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+			wantExit := contract.ExitRefusal
+			if testCase.after {
+				wantExit = contract.ExitPartial
+			}
+			if exit != wantExit || !envelope.Limits.Limited || envelope.Limits.Reason == nil || *envelope.Limits.Reason != testCase.reason {
+				t.Fatalf("exit=%d limits=%+v envelope=%+v", exit, envelope.Limits, envelope)
+			}
+			result := mutatingResultOf(t, envelope)
+			if len(result.Actions) != result.Plan.ActionCount {
+				t.Fatalf("accounted %d/%d", len(result.Actions), result.Plan.ActionCount)
+			}
+			if testCase.after != (result.Summary.Applied > 0) {
+				t.Fatalf("after=%v summary=%+v", testCase.after, result.Summary)
+			}
+		})
+	}
+}
+
+func TestStorageApplyTimeBudgetAfterActionIsPartial(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	planPath := writePlanFile(t, fixture.planWithApp(t, app))
+	provisionApplyLock(t)
+	clock := fixture.now
+	deadline := clock.Add(time.Second)
+	app.Now = func() time.Time { return clock }
+	app.ApplyBudget = &ApplyBudget{Deadline: deadline}
+	app.ApplyRemove = func(path string) error {
+		err := os.Remove(path)
+		clock = deadline
+		return err
+	}
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitPartial || !envelope.Limits.Limited || envelope.Limits.Reason == nil || *envelope.Limits.Reason != "apply_time" {
+		t.Fatalf("exit=%d limits=%+v envelope=%+v", exit, envelope.Limits, envelope)
+	}
+	result := mutatingResultOf(t, envelope)
+	if result.Summary.Applied != 1 || len(result.Actions) != result.Plan.ActionCount {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestStorageApplyIneffectiveReclaimBelowReserve(t *testing.T) {
+	fixture := newApplyFixture(t)
+	low := int64(1)
+	app := fixture.mutatingApp()
+	app.Storage.(*supportedApplyStorage).freeBytes = &low
+	artifact := fixture.planWithApp(t, app)
+	for _, action := range artifact.Actions {
+		_ = os.Remove(action.Path)
+	}
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitPartial || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "ineffective_reclaim" {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := mutatingResultOf(t, envelope)
+	if result.Summary.Applied != 0 || result.Effectiveness.Effective {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestStorageApplyJournalBytesMustAgreeWithObservedReclaim(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	storage := app.Storage.(*supportedApplyStorage)
+	base := int64(500 << 30)
+	storage.freeByCall = []int64{base, base, base + (100 << 30)}
+	planPath := writePlanFile(t, fixture.planWithApp(t, app))
+	provisionApplyLock(t)
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitPartial || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "ineffective_reclaim" {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
 	}
 }
 
@@ -182,7 +575,11 @@ func TestStorageApplyDryRunReachesEveryRecheckDecision(t *testing.T) {
 	// act: untouched. already_absent: the whole target is gone. skip_gate: a
 	// different object now occupies the planned path. indeterminate: the parent
 	// is unreadable, so lstat fails for a reason that is not ENOENT.
-	if err := os.RemoveAll(filepath.Join(fixture.targets, "gone")); err != nil {
+	gone := filepath.Join(fixture.targets, "gone")
+	if err := os.Remove(filepath.Join(gone, "leaf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
 	swapped := filepath.Join(fixture.targets, "swapped", "leaf")
@@ -197,7 +594,10 @@ func TestStorageApplyDryRunReachesEveryRecheckDecision(t *testing.T) {
 	// no privilege can read through: an unreadable directory is not one, because
 	// the suite also runs as root in a container.
 	blocked := filepath.Join(fixture.targets, "blocked")
-	if err := os.RemoveAll(blocked); err != nil {
+	if err := os.Remove(filepath.Join(blocked, "leaf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(blocked); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("blocked", blocked); err != nil {
@@ -479,6 +879,101 @@ func (f *applyFixture) app() *App {
 	}
 }
 
+type supportedApplyStorage struct {
+	fakeStorage
+	freeBytes  *int64
+	freeByCall []int64
+}
+
+func (s *supportedApplyStorage) Observe() (model.Observation, error) {
+	call := s.fakeStorage.calls
+	o, err := s.fakeStorage.Observe()
+	if s.freeBytes != nil {
+		o.FreeBytes = *s.freeBytes
+		o.UsedBytes = o.TotalBytes - o.FreeBytes
+	} else if call < len(s.freeByCall) {
+		o.FreeBytes = s.freeByCall[call]
+		o.UsedBytes = o.TotalBytes - o.FreeBytes
+	}
+	return o, err
+}
+
+func (s *supportedApplyStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
+	set := s.fakeStorage.Capabilities(o, err, now)
+	evidence := func(value any, id string) contract.Constraint {
+		return contract.Constraint{Value: value, Basis: "implementation", Evidence: &id, EvidenceKind: "guarantee"}
+	}
+	set["class_apply"] = contract.Capability{Status: "supported", Executable: true, ProbedAt: now.UTC().Format(time.RFC3339), ValidUntil: now.Add(30 * time.Second).UTC().Format(time.RFC3339), ProbeState: "complete", Constraints: map[string]contract.Constraint{
+		"target_identity":        evidence("lstat_device_inode", "test-lstat-identity@1"),
+		"filesystem_boundary":    evidence("lstat_device", "test-filesystem-boundary@1"),
+		"open_handle_probe":      evidence("fixture_closed_world", "test-open-handle@1"),
+		"tracked_content_probe":  evidence("fixture_closed_world", "test-tracked-content@1"),
+		"ignored_content_probe":  evidence("fixture_closed_world", "test-ignored-content@1"),
+		"reclaim_recoverability": evidence("unlink_no_rollback", "test-unlink@1"),
+		"lock_coverage":          evidence("class_readers_and_mutator", "test-class-lock@1"),
+	}}
+	return set
+}
+
+func (f *applyFixture) mutatingApp() *App {
+	return &App{Now: func() time.Time { return f.now }, Sleep: func(time.Duration) {}, Storage: &supportedApplyStorage{}, Host: func() contract.Host {
+		id, evidence := f.hostID, "fixture"
+		return contract.Host{ID: &id, Basis: "probe", Evidence: &evidence}
+	}}
+}
+
+func (f *applyFixture) planWithApp(t *testing.T, app *App) storageplan.Artifact {
+	t.Helper()
+	envelope, exit := app.Run(Request{Command: "storage.plan", ConfigPath: f.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("storage plan exit=%d envelope=%+v", exit, envelope)
+	}
+	artifact, ok := envelope.Result.(storageplan.Artifact)
+	if !ok || len(artifact.Actions) == 0 {
+		t.Fatalf("plan=%T %+v", envelope.Result, envelope.Result)
+	}
+	return artifact
+}
+
+func provisionApplyLock(t *testing.T) string {
+	t.Helper()
+	path, err := lock.LockPath("storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func mutatingResultOf(t *testing.T, envelope contract.Envelope) mutatingApplyResult {
+	t.Helper()
+	result, ok := envelope.Result.(mutatingApplyResult)
+	if !ok {
+		t.Fatalf("result is %T", envelope.Result)
+	}
+	return result
+}
+
+func assertMutatingResultMatchesSchema(t *testing.T, result mutatingApplyResult) {
+	t.Helper()
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findings := validator.ValidateJSON("hostctl/storage-apply-result/1.0", data); len(findings) != 0 {
+		t.Fatalf("mutating result violates schema: %s\n%s", strings.Join(findings, "\n"), data)
+	}
+}
+
 // plan freezes a real plan through the real `storage plan` path, which is the
 // only way to get an artifact whose digest, capability digest and prescription
 // binding all agree with what apply re-probes.
@@ -516,6 +1011,15 @@ func writePlanFile(t *testing.T, artifact storageplan.Artifact) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func redigestPlan(t *testing.T, artifact *storageplan.Artifact) {
+	t.Helper()
+	digest, err := storageplan.Digest(*artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Digest = digest
 }
 
 func mustRunApply(t *testing.T, fixture *applyFixture, planPath string) contract.Envelope {

@@ -36,6 +36,15 @@ type App struct {
 	Storage     StorageAdapter
 	Host        func() contract.Host
 	SourcePaths func() (configsource.Paths, error)
+	// ApplyRemove and ApplyBeforeAction are narrow test seams around the only
+	// destructive syscall in hostctl. Production leaves them nil and therefore
+	// uses os.Remove with no callback.
+	ApplyRemove       func(string) error
+	ApplyBeforeAction func(int, storageplan.Action)
+	// ApplyBudget is an optional invocation budget used by fault-injection tests.
+	// Production derives item, byte, time, and probe ceilings from the frozen
+	// plan; callers cannot weaken them through argv.
+	ApplyBudget *ApplyBudget
 }
 
 func New() *App {
@@ -97,7 +106,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 			"config_source":  sourceStatus,
 			"runtime_lock":   runtimeLockResult(executable),
 			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": a.Storage.AdapterID()},
-			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "storage apply is not implemented", "evidence": "m1-read-only-scope"}},
+			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "mutating apply remains capability-gated until the adapter can prove every class_apply assurance", "evidence": "class_apply-capability"}},
 		}
 		if source.Identity.State != "ready" {
 			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity))
@@ -228,6 +237,18 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		return envelope, envelope.Fail(contract.ExitRefusal, "shared_lock_unavailable", "M0 shared advisory lock could not be acquired", map[string]any{"error": err.Error()})
 	}
 	defer shared.Close()
+	// Once the installer has provisioned the class inode, consistency-sensitive
+	// readers coordinate with the mutator. storage apply is the exception on both
+	// branches: mutation takes its exclusive descriptor after validation, while
+	// the byte-stable dry run observes and reports the inode without acquiring it.
+	if request.Command != "storage.apply" {
+		classShared, classLockErr := lock.AcquireSharedClass("storage")
+		if classLockErr == nil {
+			defer classShared.Close()
+		} else if !errors.Is(classLockErr, lock.ErrLockInodeAbsent) {
+			return envelope, envelope.Fail(contract.ExitRefusal, "shared_lock_unavailable", "storage class advisory lock could not be acquired", map[string]any{"error": classLockErr.Error()})
+		}
+	}
 	first, probeErr := a.Storage.Observe()
 	if request.Command == "capabilities.storage" {
 		set := a.Storage.Capabilities(observationPointer(first, probeErr), probeErr, a.Now())
@@ -510,7 +531,7 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 	sort.Slice(classList, func(i, j int) bool { return classList[i].Name < classList[j].Name })
 	result := map[string]any{
 		"direction": "both", "prescription_checked": true, "healthy": healthy, "findings": findings, "classes": classList,
-		"doctor_state": map[string]any{"ineffective_reclaim_streak": map[string]any{"status": "unavailable", "consecutive": nil, "reason": "storage apply and its durable operational journal are not implemented in this pass"}},
+		"doctor_state": map[string]any{"ineffective_reclaim_streak": map[string]any{"status": "unavailable", "consecutive": nil, "reason": "cross-run ineffective-reclaim streak persistence is not implemented"}},
 		"observation":  statusResult(o, growth, storage),
 	}
 	if planLimits != nil {
@@ -787,10 +808,6 @@ func nextStoragePlanClass(envelope *contract.Envelope, class string) {
 
 func nextStoragePlan(envelope *contract.Envelope) {
 	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan", Message: "the plan on disk may not be applied; freeze a fresh one and review it", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}})
-}
-
-func nextStorageApplyDryRun(envelope *contract.Envelope, planPath string) {
-	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_apply_dry_run", Message: "mutating apply is not implemented; the dry run reports what it would do to every planned target", Details: map[string]any{"argv": []string{"hostctl", "storage", "apply", "--plan", planPath, "--dry-run"}, "plan": planPath}})
 }
 
 // configDirectory is the directory a caller can point `config lint` at: the
