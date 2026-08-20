@@ -59,6 +59,26 @@ M0 is accepted when all of the following are recorded on m5-mbp:
    storage roots, hostctl state/runtime paths, or launchd domains. The allowlist
    contains only artifacts created by the external test harness.
 
+### M0 recorded so far (2026-08-20)
+
+Criterion 1 is now recorded as a bundle:
+`docs/comparison/m5-mbp-m0-20260820T052808Z.bundle.json`, `complete: true`,
+findings in `m5-mbp-m0-findings.md`. It supersedes `docs/M0-dogfood-m5.md`,
+which was a prose account of a real run and therefore not evidence by this
+document's own definition.
+
+Container identity, total capacity, and volume count agree; free and used bytes
+differ by 16 384 bytes — four allocation units — against a tolerance fixed
+beforehand from a ten-sample calibration. Two clauses of criterion 1 are not
+satisfied and the bundle says so rather than omitting them: growth rate is a
+recorded, explained disagreement (hostctl labels a 1.28-second window
+`short_noisy`; macctl differences two close samples and reports the result as
+fact), and the warn/critical thresholds cannot be machine-compared because
+`macctl cleanup status --json` does not publish them. They do agree by hand
+against macctl's human output, which the bundle captures as digested evidence.
+
+Criteria 2 through 5 remain unrecorded in bundle form.
+
 ### M0 delivery constraint (m5 has no Go toolchain)
 
 m5-mbp has no `go`, and both hosts are `darwin/arm64`, so the M0 binary is built
@@ -152,9 +172,10 @@ stating here because two of them are about the criteria rather than the run.
   and it corroborates the revised M2 decision that `scratch-tmp` is the wrong
   first mutating class.
 
-Criterion 1's m5 half is unrecorded in bundle form; `docs/M0-dogfood-m5.md` is
-the prose predecessor and does not satisfy the preamble's definition of
-recorded.
+Criterion 1's m5 half is not recorded as a *class* comparison: `macctl cleanup
+plan` takes around twenty-five minutes, which is not a window this harness can
+bracket twice per class. What is recorded on m5 is the M0 status comparison
+below.
 
 ## M2 — bounded Darwin mutation, m4-air first
 

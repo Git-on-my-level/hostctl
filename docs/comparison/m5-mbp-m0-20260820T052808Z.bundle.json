@@ -1,0 +1,314 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M0",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "interval": {
+    "started_at": "2026-08-20T05:28:09Z",
+    "ended_at": "2026-08-20T05:28:12Z"
+  },
+  "hostctl": {
+    "version": "0.3.0-dev",
+    "binary_digest": "sha256:eb03e0c017767a21a090cf9700391b1cc60238f3b47e332820eff44012a869a2"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/private/tmp/hostctl-m0/config",
+    "commit": null,
+    "content_digest": "sha256:82e2d681b34b72b47c9d59c1eecc7731258d3013cb150718f0952817ac4619b0",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/tmp/hostctl-m0/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:c7db3687742fdc414fa22f7a6f8849c9fa774ab197a4bb026361cde61882c43b",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:28:09Z",
+        "ended_at": "2026-08-20T05:28:09Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/tmp/hostctl-m0/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/tmp/hostctl-m0/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:9132b0339a637bacf78dc61f2d5a98ee8cf782fa61c771183a933f6de544b9f4",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:28:09Z",
+        "ended_at": "2026-08-20T05:28:09Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/tmp/hostctl-m0/hostctl",
+        "storage",
+        "status",
+        "--config",
+        "/tmp/hostctl-m0/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:8718eede6d3bfef5aad3c305613deb4d3e937c9cded9020a409db981341df6e7",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:28:09Z",
+        "ended_at": "2026-08-20T05:28:11Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/Users/dazheng/.local/bin/macctl",
+        "cleanup",
+        "status",
+        "--json"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:d3f544fc3a28c373315df171eb57446963e7f91fdd94e7a6c8c8e0fd6246061e",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:28:11Z",
+        "ended_at": "2026-08-20T05:28:11Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/tmp/hostctl-m0/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/tmp/hostctl-m0/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:209a4ca39fb4472607f2b48a5d322f30d33794b57c86b263bb723dff652dd526",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:28:11Z",
+        "ended_at": "2026-08-20T05:28:12Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "container_reference",
+      "finding": "equal",
+      "hostctl_value": "disk3",
+      "incumbent_value": "disk3",
+      "evidence": "hostctl's /capacity/reference and the incumbent's /reference decode to the same JSON value"
+    },
+    {
+      "field": "container_total_bytes",
+      "finding": "equal",
+      "hostctl_value": 1995165736960,
+      "incumbent_value": 1995165736960,
+      "evidence": "both implementations report 1995165736960."
+    },
+    {
+      "field": "container_free_bytes",
+      "finding": "within_tolerance",
+      "hostctl_value": 1007096066048,
+      "incumbent_value": 1007096049664,
+      "tolerance": {
+        "value": 2096356,
+        "basis": "Fixed from a calibration recorded before this recipe was committed (docs/comparison/m5-mbp-free-space-calibration.tsv, 10 paired samples, 2026-08-20T05:19:05Z-05:21:39Z). Across that window this host allocated 5230592 B in 150 s (34871 B/s), and the two implementations sampled near-simultaneously never differed by more than 155648 B. The tolerance is that measured rate over a 60 s maximum separation between the two readings plus one 4096 B APFS allocation unit: 34871*60+4096 = 2096356, which also covers the largest observed near-simultaneous difference. The bundle records the actual separation, so a run that exceeded 60 s is detectable rather than silently covered.",
+        "fixed_before_run": true
+      },
+      "evidence": "the readings differ by 16384, at or under the 2096356 tolerance fixed in the recipe before the run."
+    },
+    {
+      "field": "container_used_bytes",
+      "finding": "within_tolerance",
+      "hostctl_value": 988069670912,
+      "incumbent_value": 988069687296,
+      "tolerance": {
+        "value": 2096356,
+        "basis": "As container_free_bytes, from the same calibration: used and free move together on this container, and the largest near-simultaneous difference in used bytes across the ten paired samples was likewise 155648 B.",
+        "fixed_before_run": true
+      },
+      "evidence": "the readings differ by 16384, at or under the 2096356 tolerance fixed in the recipe before the run."
+    },
+    {
+      "field": "growth_bytes_per_hour",
+      "finding": "unequal",
+      "hostctl_value": 5684777746.387861,
+      "incumbent_value": 85899345.92,
+      "evidence": "the readings differ by 5598878400.467861, beyond the 0 tolerance fixed in the recipe before the run. The incumbent reported 0.08 at /growth_gib_per_hour and it is recorded here multiplied by 1073741824: 85899345.92. Scale basis: macctl reports growth in GiB per hour and hostctl in bytes per hour; 1073741824 converts the incumbent's number into hostctl's unit. The conversion is a claim about what macctl's number means, and it is the only transformation this recipe applies to either side.."
+    },
+    {
+      "field": "volume_membership_count",
+      "finding": "equal",
+      "hostctl_value": {
+        "count": 7,
+        "members": [
+          "disk3s1",
+          "disk3s2",
+          "disk3s3",
+          "disk3s4",
+          "disk3s5",
+          "disk3s6",
+          "disk3s7"
+        ]
+      },
+      "incumbent_value": {
+        "count": 7,
+        "members": [
+          "Data",
+          "Ephemeral",
+          "Macintosh HD",
+          "Preboot",
+          "Recovery",
+          "Update",
+          "VM"
+        ]
+      },
+      "evidence": "both implementations report 7 member(s). The two collections are recorded in full next to the counts because they are not comparable as sets: the two implementations name these members in different vocabularies, so only how many there are was compared, not which."
+    },
+    {
+      "field": "warn_free_bytes",
+      "finding": "unavailable_incumbent",
+      "hostctl_value": 322122547200,
+      "incumbent_value": null,
+      "evidence": "no incumbent value to compare against: the incumbent reports no member at /warn_free_bytes. hostctl's reading is recorded so the omission is visible rather than read as agreement"
+    },
+    {
+      "field": "critical_free_bytes",
+      "finding": "unavailable_incumbent",
+      "hostctl_value": 161061273600,
+      "incumbent_value": null,
+      "evidence": "no incumbent value to compare against: the incumbent reports no member at /critical_free_bytes. hostctl's reading is recorded so the omission is visible rather than read as agreement"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the Ephemeral volume root: m5's scratch volume, and the one macctl's cleanup classes live under",
+        "path": "/Volumes/Ephemeral",
+        "digest": "sha256:1df9521467d63f5202ebb276279b79c05c685b8310078feef9611809745b2413",
+        "captured_at": "2026-08-20T05:28:09Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "machine-config, m5's own desired-state repo: a read-only hostctl run must not touch the incumbent's repository",
+        "path": "/Users/dazheng/machine-config",
+        "digest": "sha256:db9a057eb44ac9c896e9ea058c77d67d97aa60ee541609c58c80e84bbb9c1846",
+        "captured_at": "2026-08-20T05:28:09Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "every running process, so anything that started mid-window is visible",
+        "path": null,
+        "digest": "sha256:c5b811ec88c8a54156e96b245582c59670e0b8c05c5df3a1e7228f6d2910ee2c",
+        "captured_at": "2026-08-20T05:28:09Z"
+      },
+      {
+        "kind": "launchd_domain",
+        "description": "the user launchd domain: macctl remains m5's acting authority and its scheduling must be unchanged by this run",
+        "path": null,
+        "digest": "sha256:e97c9a12b82845848e1dd19f667a6ea5dee659926674fc0485eec2db0035d0d3",
+        "captured_at": "2026-08-20T05:28:09Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "macctl's human-readable cleanup status, which states the warn and critical thresholds its --json output omits; captured so the digest of that text is in the bundle even though the thresholds cannot be machine-compared",
+        "path": null,
+        "digest": "sha256:5441a3bddcb55c6abd6d69ebf5e56cd2a4f291b2c9a6f91e7bd0e6599bc3272a",
+        "captured_at": "2026-08-20T05:28:09Z"
+      },
+      {
+        "kind": "free_space",
+        "description": "the root filesystem as the operating system reports it, independent of both implementations",
+        "path": null,
+        "digest": "sha256:4f67a0dd7196aae8fd92fc3fbafcfdf89864c2b1467e7791d268e62d318fb8d6",
+        "captured_at": "2026-08-20T05:28:09Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the Ephemeral volume root: m5's scratch volume, and the one macctl's cleanup classes live under",
+        "path": "/Volumes/Ephemeral",
+        "digest": "sha256:1df9521467d63f5202ebb276279b79c05c685b8310078feef9611809745b2413",
+        "captured_at": "2026-08-20T05:28:12Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "machine-config, m5's own desired-state repo: a read-only hostctl run must not touch the incumbent's repository",
+        "path": "/Users/dazheng/machine-config",
+        "digest": "sha256:db9a057eb44ac9c896e9ea058c77d67d97aa60ee541609c58c80e84bbb9c1846",
+        "captured_at": "2026-08-20T05:28:12Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "every running process, so anything that started mid-window is visible",
+        "path": null,
+        "digest": "sha256:47704daaddc9ef96e1c35e10d70d722f64c4154ccffd372a7630bf1d341bab76",
+        "captured_at": "2026-08-20T05:28:12Z"
+      },
+      {
+        "kind": "launchd_domain",
+        "description": "the user launchd domain: macctl remains m5's acting authority and its scheduling must be unchanged by this run",
+        "path": null,
+        "digest": "sha256:e97c9a12b82845848e1dd19f667a6ea5dee659926674fc0485eec2db0035d0d3",
+        "captured_at": "2026-08-20T05:28:12Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "macctl's human-readable cleanup status, which states the warn and critical thresholds its --json output omits; captured so the digest of that text is in the bundle even though the thresholds cannot be machine-compared",
+        "path": null,
+        "digest": "sha256:3c5c38e698e6d08778a5314730c92544306935e46a92ea13f01059a8f3f2c545",
+        "captured_at": "2026-08-20T05:28:12Z"
+      },
+      {
+        "kind": "free_space",
+        "description": "the root filesystem as the operating system reports it, independent of both implementations",
+        "path": null,
+        "digest": "sha256:bca6246099b5cd01e297c0de1b60ededbf39740dbd6c68782d5f7f354ab29d5c",
+        "captured_at": "2026-08-20T05:28:12Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/tmp/hostctl-m0/hostctl\" resolved to /tmp/hostctl-m0/hostctl",
+    "structural quiescence basis: The same structural claim the m4 recipe makes, and for the same reason: adapter identity, container identity and total size, allocation unit, and volume membership cannot move without the host being a different host, while byte counters and the observation timestamp move continuously on a machine that is in use. M0 compares descriptions of the host rather than candidate sets, so the byte counters are the measurement under test and are compared with a pre-fixed tolerance rather than being asked to hold still.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:2eefa0933c1e9b37241bf6579070086a17fc252dbf3d87b4e8684ca390813d4d after=sha256:2eefa0933c1e9b37241bf6579070086a17fc252dbf3d87b4e8684ca390813d4d",
+    "recipe /tmp/hostctl-m0/m5-mbp-m0.recipe.json sha256=sha256:237fa7b3488d01a47b75f857ae642fb2ab1e899ee58abd47ad62ab295a2112a3",
+    "recipe git state: NOT TRACKED by git, so its tolerances cannot be shown to have been fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m5-mbp-m0-20260820T052808Z.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}
