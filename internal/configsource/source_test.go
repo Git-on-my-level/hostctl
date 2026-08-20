@@ -188,10 +188,23 @@ func writePrescription(t *testing.T, root, hostID, marker string) {
 	}
 }
 
+// git runs a fixture git command hermetically. GIT_CONFIG_NOSYSTEM alone still
+// reads the invoking user's ~/.gitconfig, which is how a commit here could
+// succeed on a developer's Mac and fail anywhere without a configured identity
+// -- a container, a fresh CI runner, a new machine. Running the suite on Linux
+// is what surfaced it. The global config is neutralised and the identity comes
+// from the environment, so no call site has to remember to pass one.
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_AUTHOR_NAME=hostctl-test",
+		"GIT_AUTHOR_EMAIL=hostctl@example.invalid",
+		"GIT_COMMITTER_NAME=hostctl-test",
+		"GIT_COMMITTER_EMAIL=hostctl@example.invalid",
+	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
