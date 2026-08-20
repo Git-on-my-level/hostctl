@@ -338,6 +338,158 @@ func TestDoctorShortNoisyGrowthCannotRaiseWarning(t *testing.T) {
 	}
 }
 
+func TestDoctorReportsObservedCrossClassPathOverlap(t *testing.T) {
+	now := fixtureNow()
+	hostID := "darwin:LIVE"
+	observation := model.Observation{FreeBytes: 500 << 30}
+	growth := model.Growth{BytesPerHour: 0, WindowSeconds: 600, Quality: "measured"}
+
+	t.Run("shared path is reported once per class pair", func(t *testing.T) {
+		target, configRoot := overlapFixture(t, now, hostID, "shared-*", "shared-*", 1)
+		source := overlapReadySource(t, configRoot, hostID, now)
+		reports := evaluateClasses(source.Storage, now)
+		result, healthy := doctorResult(observation, growth, source.Storage, reports, nil)
+		if healthy {
+			t.Fatal("observed overlap left doctor healthy")
+		}
+		item := mustOverlapFinding(t, result["findings"].([]finding))
+		if item.Severity != "warning" {
+			t.Fatalf("severity=%s want warning", item.Severity)
+		}
+		classes, _ := item.Evidence["classes"].([]string)
+		if !reflect.DeepEqual(classes, []string{"broad", "nested"}) {
+			t.Fatalf("classes=%v", classes)
+		}
+		shared := filepath.Join(target, "outer", "inner", "shared-00")
+		if item.Evidence["path_count"] != 1 || !reflect.DeepEqual(item.Evidence["sample_paths"], []string{shared}) {
+			t.Fatalf("evidence=%+v", item.Evidence)
+		}
+		if item.Evidence["sample_truncated"] != false {
+			t.Fatalf("single path was marked truncated: %+v", item.Evidence)
+		}
+		if !strings.Contains(item.Message, "broad") || !strings.Contains(item.Message, "nested") || !strings.Contains(item.Message, shared) {
+			t.Fatalf("message did not name both classes and the path: %s", item.Message)
+		}
+	})
+
+	t.Run("disjoint matched sets produce no finding", func(t *testing.T) {
+		_, configRoot := overlapFixture(t, now, hostID, "other-*", "shared-*", 1)
+		source := overlapReadySource(t, configRoot, hostID, now)
+		reports := evaluateClasses(source.Storage, now)
+		if reports["broad"].MatchedCandidates == 0 || reports["nested"].MatchedCandidates == 0 {
+			t.Fatalf("fixture classes did not match: broad=%+v nested=%+v", reports["broad"], reports["nested"])
+		}
+		result, healthy := doctorResult(observation, growth, source.Storage, reports, nil)
+		if !healthy {
+			t.Fatalf("disjoint classes made doctor unhealthy: %+v", result["findings"])
+		}
+		if _, ok := lookupFinding(result["findings"].([]finding), "storage_cross_class_path_overlap"); ok {
+			t.Fatalf("disjoint classes still overlapped: %+v", result["findings"])
+		}
+	})
+
+	t.Run("many shared paths are sampled and say so", func(t *testing.T) {
+		count := overlapPathSampleLimit + 4
+		_, configRoot := overlapFixture(t, now, hostID, "shared-*", "shared-*", count)
+		source := overlapReadySource(t, configRoot, hostID, now)
+		reports := evaluateClasses(source.Storage, now)
+		result, healthy := doctorResult(observation, growth, source.Storage, reports, nil)
+		if healthy {
+			t.Fatal("truncated overlap left doctor healthy")
+		}
+		item := mustOverlapFinding(t, result["findings"].([]finding))
+		if item.Evidence["path_count"] != count || item.Evidence["sample_limit"] != overlapPathSampleLimit || item.Evidence["sample_truncated"] != true {
+			t.Fatalf("evidence=%+v", item.Evidence)
+		}
+		sample, _ := item.Evidence["sample_paths"].([]string)
+		if len(sample) != overlapPathSampleLimit {
+			t.Fatalf("sample len=%d want %d", len(sample), overlapPathSampleLimit)
+		}
+		if !strings.Contains(item.Message, "sample truncated after") {
+			t.Fatalf("truncated sample was silent: %s", item.Message)
+		}
+	})
+}
+
+func TestDoctorObservedCrossClassOverlapMutatesNothing(t *testing.T) {
+	now := fixtureNow()
+	hostID := "darwin:LIVE"
+	target, configRoot := overlapFixture(t, now, hostID, "shared-*", "shared-*", 1)
+	beforeTarget, beforeConfig := appSnapshot(t, target), appSnapshot(t, configRoot)
+	a := &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: &fakeStorage{}, Host: func() contract.Host {
+		evidence := "fixture"
+		return contract.Host{ID: &hostID, Basis: "probe", Evidence: &evidence}
+	}}
+	envelope, exit := a.Run(Request{Command: "storage.doctor", ConfigPath: configRoot})
+	if exit != contract.ExitRefusal {
+		t.Fatalf("exit=%d want %d envelope=%+v", exit, contract.ExitRefusal, envelope)
+	}
+	if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "storage_prescription_drift" {
+		t.Fatalf("errors=%+v", envelope.Errors)
+	}
+	result := envelope.Result.(map[string]any)
+	_ = mustOverlapFinding(t, result["findings"].([]finding))
+	if after := appSnapshot(t, target); after != beforeTarget {
+		t.Fatalf("doctor mutated targets\nbefore=%s\nafter=%s", beforeTarget, after)
+	}
+	if after := appSnapshot(t, configRoot); after != beforeConfig {
+		t.Fatalf("doctor mutated config\nbefore=%s\nafter=%s", beforeConfig, after)
+	}
+}
+
+func overlapFixture(t *testing.T, now time.Time, hostID, broadGlob, nestedGlob string, sharedCount int) (target, configRoot string) {
+	t.Helper()
+	target = t.TempDir()
+	broadRoot := filepath.Join(target, "outer")
+	nestedRoot := filepath.Join(broadRoot, "inner")
+	if err := os.MkdirAll(nestedRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(nestedRoot, "other-00"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < sharedCount; i++ {
+		if err := os.Mkdir(filepath.Join(nestedRoot, fmt.Sprintf("shared-%02d", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	classJSON := func(root, glob string, maxDepth, minMatched int) string {
+		return fmt.Sprintf(`{"eligibility":"auto","handler":"bounded_tree","handler_parameters":{"discovery":{"mode":"bounded"},"sub_actions":[]},"roots":[{"path":%q,"max_depth":%d,"all_children":false,"exclude_names":[]}],"name_globs":[%q],"protect_markers":[],"disposable_markers":[],"sentinels":{},"require_sentinels":[],"age":{"source":"self","min_age_hours":0,"exclude_globs":[]},"exact_pins":[],"coverage":{"min_discovered_items":1,"min_matched_items":%d},"description":"observed overlap fixture"}`, root, maxDepth, glob, minMatched)
+	}
+	contents := fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},"plans":{"max_age_minutes":30},"automatic":{"max_items":500,"max_bytes_gib":200},"classes":{"broad":%s,"nested":%s}}`, hostID, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339), classJSON(broadRoot, broadGlob, 2, 1), classJSON(nestedRoot, nestedGlob, 1, 1))
+	configRoot = t.TempDir()
+	appWriteConfig(t, configRoot, contents)
+	appInitGit(t, configRoot)
+	return target, configRoot
+}
+
+func overlapReadySource(t *testing.T, configRoot, hostID string, now time.Time) config.Source {
+	t.Helper()
+	source := config.Resolve(configRoot, &hostID, now)
+	if source.Identity.State != "ready" || source.Storage == nil {
+		t.Fatalf("overlap fixture was not ready: %+v", source.Identity)
+	}
+	return source
+}
+
+func mustOverlapFinding(t *testing.T, findings []finding) finding {
+	t.Helper()
+	item, ok := lookupFinding(findings, "storage_cross_class_path_overlap")
+	if !ok {
+		t.Fatalf("missing overlap finding: %+v", findings)
+	}
+	return item
+}
+
+func lookupFinding(findings []finding, code string) (finding, bool) {
+	for _, item := range findings {
+		if item.Code == code {
+			return item, true
+		}
+	}
+	return finding{}, false
+}
+
 func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 	now := fixtureNow()
 	hostID := "darwin:LIVE"
