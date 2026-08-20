@@ -454,10 +454,15 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 	growthWarn := float64(1<<30) * storage.Headroom.GrowthWarnGiBHour
 	if growth.Quality == "short_noisy" {
 		code := "storage_growth_short_window"
+		message := "growth window was too short and noise-sensitive to evaluate the warning threshold"
 		if growth.BytesPerHour >= growthWarn {
+			// The two codes mean different things, so they must not carry the same
+			// sentence: this one reports that the unusable window nonetheless read
+			// high, which is a reason to re-measure rather than a verdict.
 			code = "storage_growth_rate_noisy_high"
+			message = "growth window was too short and noise-sensitive to evaluate the warning threshold, and the rate it did read is at or above that threshold"
 		}
-		findings = append(findings, finding{code, "information", "growth window was too short and noise-sensitive to evaluate the warning threshold", map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds, "quality": growth.Quality}})
+		findings = append(findings, finding{code, "information", message, map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds, "quality": growth.Quality}})
 	} else if growth.BytesPerHour >= growthWarn {
 		findings = append(findings, finding{"storage_growth_rate_high", "warning", "measured storage growth is at or above the warning threshold", map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds}})
 		healthy = false

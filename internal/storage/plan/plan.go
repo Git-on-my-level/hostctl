@@ -158,36 +158,48 @@ func Build(input BuildInput) (Artifact, error) {
 		classItems := 0
 		classBytes := int64(0)
 		for _, path := range unique(paths) {
-			beforeClassActions := classItems
 			actions, err := expand(className, path, &report)
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
 			}
+			if len(actions) == 0 {
+				continue
+			}
+			expansionBytes := int64(0)
 			for _, action := range actions {
-				if classItems >= artifact.Limits.MaxActionItems {
-					limitClass(&artifact, className, "max_action_items")
-					break
-				}
-				if classBytes+action.Metadata.SizeBytes > artifact.Limits.MaxActionBytes {
-					limitClass(&artifact, className, "max_action_bytes")
-					break
-				}
-				artifact.Actions = append(artifact.Actions, action)
-				artifact.Limits.PlannedActionBytes += action.Metadata.SizeBytes
-				classItems++
-				classBytes += action.Metadata.SizeBytes
-				counts := artifact.ClassCounts[className]
-				counts.PlannedActions++
-				artifact.ClassCounts[className] = counts
+				expansionBytes += action.Metadata.SizeBytes
 			}
-			if _, isCandidate := candidatePaths[path]; isCandidate && classItems > beforeClassActions {
-				counts := artifact.ClassCounts[className]
-				counts.PlannedCandidates++
-				artifact.ClassCounts[className] = counts
+			// A target is admitted whole or not at all. expand orders an expansion
+			// deepest-first, so its last action is the removal of the target itself:
+			// admitting a prefix would authorise emptying a directory while keeping
+			// the directory, and would count that target as planned. A budget is a
+			// reason to plan fewer targets, never to plan half of one.
+			if len(actions) > artifact.Limits.MaxActionItems || expansionBytes > artifact.Limits.MaxActionBytes {
+				// This target cannot fit an empty budget either, so stopping here would
+				// block every later target for as long as it exists. Skip it, and say
+				// so with its own reason: the budget is too small for this target
+				// rather than merely used up.
+				limitClass(&artifact, className, "candidate_exceeds_limit")
+				continue
 			}
-			if artifact.ClassCounts[className].Truncated {
+			if classItems+len(actions) > artifact.Limits.MaxActionItems {
+				limitClass(&artifact, className, "max_action_items")
 				break
 			}
+			if classBytes+expansionBytes > artifact.Limits.MaxActionBytes {
+				limitClass(&artifact, className, "max_action_bytes")
+				break
+			}
+			artifact.Actions = append(artifact.Actions, actions...)
+			artifact.Limits.PlannedActionBytes += expansionBytes
+			classItems += len(actions)
+			classBytes += expansionBytes
+			counts := artifact.ClassCounts[className]
+			counts.PlannedActions += len(actions)
+			if _, isCandidate := candidatePaths[path]; isCandidate {
+				counts.PlannedCandidates++
+			}
+			artifact.ClassCounts[className] = counts
 		}
 		counts := artifact.ClassCounts[className]
 		counts.VanishedCandidates = report.VanishedCandidates
