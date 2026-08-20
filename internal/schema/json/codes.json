@@ -58,6 +58,11 @@
     }
   },
   "codes": {
+    "apply_budget_limited": {
+      "kind": "error",
+      "meaning": "A declared item, byte, time, or probe budget stopped a mutating storage apply. The envelope limits.reason names the binding budget and every remaining action is accounted for as not attempted.",
+      "remediation": "Freeze a fresh bounded plan or correct the operational budget; never bypass or silently raise the limit."
+    },
     "apply_capability_unavailable": {
       "kind": "warning",
       "meaning": "A storage apply dry run completed, but the capability a mutating apply requires (class_apply) is absent, not supported, or not executable on this host. The dry run reports what apply would do to each target; it does not claim apply may run.",
@@ -73,10 +78,20 @@
       "meaning": "The operational journal holds actions a previous run recorded as started with no recorded outcome. Per SPEC section 6 those are uncertain, never assumed applied, and are resolved only by re-checking their exact targets.",
       "remediation": "Read the journal named in details.journal to see which targets are uncertain; a fresh plan and its re-check are what resolve them, never a manual edit of the journal."
     },
-    "apply_not_implemented": {
+    "apply_journal_failed": {
       "kind": "error",
-      "meaning": "storage apply was invoked without --dry-run. Mutating apply is not implemented in this milestone, and the command refuses rather than silently behaving as a dry run: a caller that believes a deletion happened is worse off than one told nothing happened.",
-      "remediation": "Run the argv in the next_storage_apply_dry_run next action: the same command with --dry-run, which reports exactly what apply would do to every planned target."
+      "meaning": "The owner-only write-ahead apply journal could not be opened, written, synced, or closed. A start-record failure prevents its destructive syscall; an outcome failure leaves that action uncertain.",
+      "remediation": "Repair the owner-only runtime journal directory or inode, inspect the durable records, and retry only with a fresh valid plan."
+    },
+    "apply_lock_unavailable": {
+      "kind": "error",
+      "meaning": "The pre-provisioned storage class lock was absent, insecure, held, or otherwise could not be acquired or released. Apply never creates the lock inode and never waits for contention.",
+      "remediation": "If absent or insecure, repair the hostctl installation; if held, let the current planner or apply finish and retry."
+    },
+    "apply_partial": {
+      "kind": "error",
+      "meaning": "A mutating storage apply completed only partially because at least one planned action failed, was gate-rejected, or remained uncertain. Earlier successes were not rolled back.",
+      "remediation": "Inspect every action result, preserve unexpected objects, and freeze a fresh plan before retrying unresolved work."
     },
     "apply_plan_malformed": {
       "kind": "error",
@@ -484,6 +499,11 @@
       "meaning": "A storage growth rate could not be derived from a stable observation window.",
       "remediation": "Re-run the command when the host is quiescent; `hostctl storage inventory` still reports point-in-time capacity facts."
     },
+    "ineffective_reclaim": {
+      "kind": "error",
+      "meaning": "A mutating storage apply reclaimed no observed space while below the protected reserve, could not verify post-run free space, or its journaled byte result materially disagreed with the observed change.",
+      "remediation": "Inspect the per-action outcomes and capacity evidence, preserve the journal, and diagnose why successful removals did not produce the expected reclaim before retrying."
+    },
     "live_host_id_unavailable": {
       "kind": "config_diagnostic",
       "meaning": "The live host identity could not be established, so no prescription can be proven to govern this host.",
@@ -513,11 +533,6 @@
       "kind": "next_action",
       "meaning": "Suggested next command: plan a config source update, because the prescription in use is stale (its validity window has elapsed) and a newer reviewed commit may already exist.",
       "remediation": "Run the argv in details.argv: `hostctl config source update --plan`; run it without --plan to apply."
-    },
-    "next_storage_apply_dry_run": {
-      "kind": "next_action",
-      "meaning": "Suggested next command: run the same apply with --dry-run, because mutating apply is not implemented and the dry run is the only form that reports anything.",
-      "remediation": "Run the argv in details.argv: `hostctl storage apply --plan <path> --dry-run`."
     },
     "next_storage_plan": {
       "kind": "next_action",

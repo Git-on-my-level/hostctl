@@ -97,13 +97,14 @@
     },
     "storage.apply": {
       "argv": ["storage", "apply"],
-      "description": "Execute one explicit frozen plan. --plan takes exactly one path to a complete plan artifact: never a digest alone, never 'latest', never an implicit cached plan (SPEC section 5). Mutating apply is not implemented in this milestone: without --dry-run the command refuses with apply_not_implemented and performs nothing. With --dry-run it is read-only and reports the whole-plan validation verdict, the per-action re-check decision against each literal path, and the lock and journal state apply would find, having created, written, removed or renamed nothing. --class asserts that the named policy class is one of the plan's storage_classes; a frozen plan is applied whole or not at all, so it never selects a subset of the plan.",
+      "description": "Execute one explicit frozen plan. --plan takes exactly one path to a complete plan artifact: never a digest alone, never 'latest', never an implicit cached plan (SPEC section 5). Without --dry-run it validates the whole plan, takes the pre-provisioned exclusive class lock, journals each action, re-checks its exact identity, and uses only non-recursive removal. With --dry-run it remains read-only and reports what apply would do. --class asserts that the named policy class is one of the plan's storage_classes; it never selects a subset.",
       "side_effect_class": "local_operational_write",
       "dry_run_flag_side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
+      "allowed_exits": [0, 2, 3, 4, 5],
       "flags": ["--config", "--class", "--plan", "--dry-run"],
       "required_flags": ["--plan"],
+      "result_schema": "storage-apply-result.schema.json",
       "dry_run_flag_result_schema": "storage-apply.schema.json"
     },
     "config.source.status": {

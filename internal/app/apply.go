@@ -7,13 +7,16 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 	"hostctl/internal/storage/apply"
+	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 )
 
@@ -32,9 +35,9 @@ import (
 // lstat of each literal path, plus what apply would find at the lock and journal
 // inodes it would use.
 //
-// Mutating apply is not implemented. Invoking `storage apply` without --dry-run
-// refuses; it never silently degrades into a dry run, because a caller that
-// believes it deleted something is worse off than one told it deleted nothing.
+// The mutating path below is deliberately separate from this dry-run result and
+// its renderer. That keeps the established read half byte-stable while the write
+// half uses the outcome vocabulary required by SPEC section 6.
 
 // applyResult is the storage-apply.schema.json result.
 type applyResult struct {
@@ -137,6 +140,71 @@ type applySummary struct {
 // an observation. "I could not look" is not "it is not there".
 const decisionIndeterminate = "indeterminate"
 
+// ApplyBudget bounds a mutating invocation. Nil or zero fields use the frozen
+// plan's own ceilings; a negative numeric field forces a zero budget in tests.
+// It is exposed on App only as a deterministic test seam; there is intentionally
+// no argv that can raise or bypass a frozen limit.
+type ApplyBudget struct {
+	MaxItems  int
+	MaxBytes  int64
+	Deadline  time.Time
+	MaxProbes int
+}
+
+type mutatingApplyResult struct {
+	DryRun        bool                   `json:"dry_run"`
+	Mutated       bool                   `json:"mutated"`
+	Plan          applyPlanIdentity      `json:"plan"`
+	Validation    applyValidation        `json:"validation"`
+	Lock          mutatingLockReport     `json:"lock"`
+	Journal       mutatingJournalReport  `json:"journal"`
+	Actions       []mutatingActionReport `json:"actions"`
+	Summary       mutatingApplySummary   `json:"summary"`
+	Effectiveness applyEffectiveness     `json:"effectiveness"`
+}
+
+type mutatingLockReport struct {
+	Path     string `json:"path"`
+	Acquired bool   `json:"acquired"`
+	Detail   string `json:"detail"`
+}
+
+type mutatingJournalReport struct {
+	Path   string `json:"path"`
+	Opened bool   `json:"opened"`
+	Closed bool   `json:"closed"`
+	Detail string `json:"detail"`
+}
+
+type mutatingActionReport struct {
+	Index         int    `json:"index"`
+	Path          string `json:"path"`
+	Operation     string `json:"operation"`
+	Decision      string `json:"decision"`
+	Result        string `json:"result"`
+	MeasuredBytes int64  `json:"measured_bytes"`
+	Reason        string `json:"reason"`
+}
+
+type mutatingApplySummary struct {
+	Applied        int   `json:"applied"`
+	AlreadyAbsent  int   `json:"already_absent"`
+	SkippedGate    int   `json:"skipped_gate"`
+	Uncertain      int   `json:"uncertain"`
+	Failed         int   `json:"failed"`
+	MeasuredBytes  int64 `json:"measured_reclaimed_bytes"`
+	ObservedBytes  int64 `json:"observed_reclaimed_bytes"`
+	ToleranceBytes int64 `json:"reclaim_tolerance_bytes"`
+}
+
+type applyEffectiveness struct {
+	FreeBytesBefore       int64 `json:"free_bytes_before"`
+	FreeBytesAfter        int64 `json:"free_bytes_after"`
+	ProtectedReserveBytes int64 `json:"protected_reserve_bytes"`
+	BelowReserve          bool  `json:"below_reserve"`
+	Effective             bool  `json:"effective"`
+}
+
 func (a *App) runStorageApply(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
 	// SPEC §8: the side effect class is declared by the command shape, before and
 	// independently of whether anything is performed. Without --dry-run the
@@ -152,10 +220,7 @@ func (a *App) runStorageApply(request Request, source config.Source, envelope co
 		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "applying a plan requires a ready config source", contract.ConfigStateDetails(source.Identity))
 	}
 	if !request.DryRun {
-		nextStorageApplyDryRun(&envelope, request.PlanPath)
-		return envelope, envelope.Fail(contract.ExitRefusal, "apply_not_implemented",
-			"mutating storage apply is not implemented in this milestone; re-run with --dry-run to report what it would do",
-			map[string]any{"plan": request.PlanPath})
+		return a.runMutatingStorageApply(request, source, envelope)
 	}
 
 	// SPEC §6: the plan file is read once into memory before validation, and no
@@ -263,6 +328,400 @@ func (a *App) runStorageApply(request Request, source config.Source, envelope co
 	// A dry run that discovers every action would be skipped still ran. What it
 	// found belongs in the result, not in the exit code.
 	return envelope, contract.ExitOK
+}
+
+func (a *App) runMutatingStorageApply(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
+	data, err := os.ReadFile(request.PlanPath)
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitConfig, "apply_plan_unreadable", "the plan artifact could not be read", map[string]any{"plan": request.PlanPath, "error": err.Error()})
+	}
+	artifact, err := decodePlanArtifact(data)
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitConfig, "apply_plan_malformed", "the plan artifact is not a decodable storage plan", map[string]any{"plan": request.PlanPath, "error": err.Error()})
+	}
+	result := mutatingApplyResult{
+		DryRun:     false,
+		Plan:       applyPlanIdentity{Path: request.PlanPath, Digest: artifact.Digest, CreatedAt: artifact.CreatedAt, ExpiresAt: artifact.ExpiresAt, ActionCount: len(artifact.Actions), StorageClasses: nonNilStrings(artifact.StorageClasses)},
+		Validation: applyValidation{Refusals: []applyRefusal{}},
+		Actions:    []mutatingActionReport{},
+	}
+	if request.Class != "" && !stringSliceContains(artifact.StorageClasses, request.Class) {
+		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the requested class is absent from the plan")
+		envelope.Result = result
+		return envelope, envelope.Fail(contract.ExitRefusal, "apply_class_not_in_plan", "the plan does not include the requested policy class", map[string]any{"class": request.Class, "storage_classes": artifact.StorageClasses})
+	}
+
+	before, probeErr := a.Storage.Observe()
+	if probeErr != nil {
+		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because storage capacity could not be probed")
+		envelope.Result = result
+		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "storage capacity facts could not be verified", map[string]any{"adapter": a.Storage.AdapterID(), "error": probeErr.Error()})
+	}
+	result.Effectiveness = applyEffectiveness{FreeBytesBefore: before.FreeBytes, FreeBytesAfter: before.FreeBytes, ProtectedReserveBytes: gibBytes(source.Storage.Headroom.ProtectedReserveGiB)}
+	capabilities := a.Storage.Capabilities(&before, nil, a.Now())
+	if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
+		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the capability projection was invalid")
+		envelope.Result = result
+		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
+	}
+	refusals := apply.Validate(artifact, apply.ValidateInput{
+		HostID: pointerValue(envelope.Host.ID), Class: "storage",
+		AdapterID: before.AdapterID, AdapterVersion: before.AdapterVersion,
+		HostctlVersion: Version, ConfigState: source.Identity.State,
+		ConfigDigest: pointerValue(source.Identity.Digest), Capabilities: capabilities,
+		RequiredCapabilities: []string{"class_apply"}, Now: a.Now(),
+	})
+	result.Validation = applyValidation{Passed: len(refusals) == 0, Refusals: renderRefusals(artifact, refusals)}
+	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the mutating plan was checked against the host"); changed {
+		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the prescription source changed during validation")
+		envelope.Result = result
+		return envelope, exit
+	}
+	if len(refusals) != 0 {
+		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because whole-plan validation refused the plan")
+		envelope.Result, envelope.OK = result, false
+		envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_refused", Message: "the plan may not be applied", Details: map[string]any{"refusals": result.Validation.Refusals}})
+		nextStoragePlan(&envelope)
+		return envelope, contract.ExitRefusal
+	}
+
+	held, err := lock.AcquireExclusive("storage")
+	if err != nil {
+		message := "the exclusive storage class lock could not be acquired"
+		if errors.Is(err, lock.ErrLockHeld) {
+			message = "another process holds the storage class lock; apply refuses rather than waits"
+		}
+		path, _ := lock.LockPath("storage")
+		result.Lock = mutatingLockReport{Path: path, Detail: message + ": " + err.Error()}
+		result.Journal = mutatingJournalReport{Detail: "journal was not opened because the class lock was unavailable"}
+		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the class lock was unavailable")
+		envelope.Result, envelope.OK = result, false
+		envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_lock_unavailable", Message: message, Details: map[string]any{"error": err.Error()}})
+		return envelope, contract.ExitRefusal
+	}
+	result.Lock = mutatingLockReport{Path: held.Path(), Acquired: true, Detail: "exclusive non-blocking class lock acquired"}
+
+	journalPath, err := lock.JournalPath("storage")
+	if err == nil {
+		err = ensureJournalDirectory(filepath.Dir(journalPath))
+	}
+	if err == nil {
+		err = journalAcceptsPlan(journalPath, artifact.Digest)
+	}
+	var journal *apply.Journal
+	if err == nil {
+		journal, err = apply.OpenJournal(journalPath)
+	}
+	if err != nil {
+		closeErr := held.Close()
+		result.Lock.Acquired = false
+		result.Lock.Detail = "exclusive class lock released after journal-open refusal"
+		if closeErr != nil {
+			result.Lock.Detail += ": " + closeErr.Error()
+		}
+		result.Journal = mutatingJournalReport{Path: journalPath, Detail: "the operational journal could not be opened safely: " + err.Error()}
+		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the journal was unavailable")
+		envelope.Result, envelope.OK = result, false
+		envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_journal_failed", Message: "the operational journal could not be opened safely", Details: map[string]any{"error": err.Error()}})
+		return envelope, contract.ExitOperational
+	}
+	result.Journal = mutatingJournalReport{Path: journalPath, Opened: true, Detail: "owner-only append journal opened"}
+
+	budget := deriveApplyBudget(a.ApplyBudget, artifact)
+	remove := a.ApplyRemove
+	if remove == nil {
+		remove = os.Remove
+	}
+	processed, authorizedBytes, probes := 0, int64(0), 0
+	limitedReason := ""
+	for index, action := range artifact.Actions {
+		if reason := applyBudgetReason(budget, processed, authorizedBytes, probes, action, a.Now()); reason != "" {
+			limitedReason = reason
+			appendBudgetResults(&result, artifact.Actions[index:], index, reason)
+			break
+		}
+		if a.ApplyBeforeAction != nil {
+			a.ApplyBeforeAction(index, action)
+		}
+		report := mutatingActionReport{Index: index, Path: action.Path, Operation: action.Operation}
+		current, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+		if configChanged(source, current) {
+			report.Decision, report.Result = decisionIndeterminate, string(apply.ResultSkippedGate)
+			report.Reason = "the prescription source changed before this action was re-checked"
+		} else {
+			probes++
+			info, lstatErr := os.Lstat(action.Path)
+			switch {
+			case lstatErr != nil && errors.Is(lstatErr, fs.ErrNotExist):
+				decision, reason := apply.Recheck(action, apply.Observed{Exists: false})
+				report.Decision, report.Result, report.Reason = string(decision), string(decision.Result()), reason
+			case lstatErr != nil:
+				report.Decision, report.Result = decisionIndeterminate, string(apply.ResultSkippedGate)
+				report.Reason = fmt.Sprintf("%s could not be examined: %v", action.Path, lstatErr)
+			default:
+				if reason := symlinkParentReason(action.Path); reason != "" {
+					report.Decision, report.Result, report.Reason = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate), reason
+					break
+				}
+				stat, ok := info.Sys().(*syscall.Stat_t)
+				if !ok {
+					report.Decision, report.Result = decisionIndeterminate, string(apply.ResultSkippedGate)
+					report.Reason = fmt.Sprintf("%s has no lstat device and inode identity on this platform", action.Path)
+				} else {
+					decision, reason := apply.Recheck(action, apply.ObservedFromFileInfo(info, uint64(stat.Dev), uint64(stat.Ino)))
+					report.Decision, report.Reason = string(decision), reason
+					if decision == apply.DecisionAct {
+						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
+						if recordErr == nil {
+							recordErr = journal.Append(started)
+						}
+						if recordErr != nil {
+							report.Result = string(apply.ResultUncertain)
+							report.Reason = "journal start record was not durable; syscall was not attempted: " + recordErr.Error()
+							result.Actions = append(result.Actions, report)
+							result.Summary.Uncertain++
+							appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
+							return finishMutatingApply(envelope, result, held, journal, before, source, a, contract.ExitOperational, "apply_journal_failed", report.Reason, "")
+						}
+						measuredBytes := info.Size()
+						if removeErr := remove(action.Path); removeErr != nil {
+							report.Result, report.Reason = string(apply.ResultFailed), removeErr.Error()
+						} else {
+							report.MeasuredBytes = measuredBytes
+							report.Result = string(apply.ResultApplied)
+						}
+					} else {
+						report.Result = string(decision.Result())
+					}
+				}
+			}
+		}
+		outcome, recordErr := apply.OutcomeRecord(artifact.Digest, index, action, apply.Result(report.Result), report.MeasuredBytes, report.Reason, a.Now())
+		if recordErr == nil {
+			recordErr = journal.Append(outcome)
+		}
+		if recordErr != nil {
+			if report.Result == string(apply.ResultApplied) {
+				report.Result = string(apply.ResultUncertain)
+				report.Reason = "syscall succeeded but its outcome was not durable: " + recordErr.Error()
+			}
+			result.Actions = append(result.Actions, report)
+			addMutatingSummary(&result.Summary, report)
+			appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
+			return finishMutatingApply(envelope, result, held, journal, before, source, a, contract.ExitOperational, "apply_journal_failed", recordErr.Error(), "")
+		}
+		result.Actions = append(result.Actions, report)
+		addMutatingSummary(&result.Summary, report)
+		processed++
+		authorizedBytes += action.Metadata.SizeBytes
+	}
+
+	exit, code, message := contract.ExitOK, "apply_partial", "one or more planned actions failed, were skipped, or remain uncertain"
+	if limitedReason != "" {
+		envelope.Limits.Limited, envelope.Limits.Reason = true, &limitedReason
+		if processed == 0 {
+			exit = contract.ExitRefusal
+		} else {
+			exit = contract.ExitPartial
+		}
+		code, message = "apply_budget_limited", "an apply budget stopped the run before every planned action was processed"
+	} else if result.Summary.Failed+result.Summary.SkippedGate+result.Summary.Uncertain > 0 {
+		exit, code, message = contract.ExitPartial, "apply_partial", "one or more planned actions failed, were skipped, or remain uncertain"
+	}
+	return finishMutatingApply(envelope, result, held, journal, before, source, a, exit, code, message, limitedReason)
+}
+
+func ensureJournalDirectory(path string) error {
+	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("create apply journal directory %s: %w", path, err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("inspect apply journal directory %s: %w", path, err)
+	}
+	if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 || info.Mode().Perm()&^fs.FileMode(0o700) != 0 {
+		return fmt.Errorf("apply journal directory %s is not an owner-only directory", path)
+	}
+	return nil
+}
+
+func journalAcceptsPlan(path, digest string) error {
+	if _, err := os.Lstat(path); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("inspect apply journal %s: %w", path, err)
+	}
+	replay, err := apply.ReplayJournal(path)
+	if err != nil {
+		return err
+	}
+	if replay.PlanDigest != "" && replay.PlanDigest != digest {
+		return fmt.Errorf("apply journal %s names plan %s, not requested %s", path, replay.PlanDigest, digest)
+	}
+	return nil
+}
+
+func deriveApplyBudget(override *ApplyBudget, artifact storageplan.Artifact) ApplyBudget {
+	createdDeadline, _ := time.Parse(time.RFC3339, artifact.ExpiresAt)
+	budget := ApplyBudget{MaxItems: len(artifact.Actions), MaxBytes: artifact.Limits.PlannedActionBytes, Deadline: createdDeadline, MaxProbes: len(artifact.Actions)}
+	if override == nil {
+		return budget
+	}
+	if override.MaxItems != 0 {
+		budget.MaxItems = override.MaxItems
+	}
+	if override.MaxBytes != 0 {
+		budget.MaxBytes = override.MaxBytes
+	}
+	if !override.Deadline.IsZero() {
+		budget.Deadline = override.Deadline
+	}
+	if override.MaxProbes != 0 {
+		budget.MaxProbes = override.MaxProbes
+	}
+	if budget.MaxItems < 0 {
+		budget.MaxItems = 0
+	}
+	if budget.MaxBytes < 0 {
+		budget.MaxBytes = 0
+	}
+	if budget.MaxProbes < 0 {
+		budget.MaxProbes = 0
+	}
+	return budget
+}
+
+func applyBudgetReason(b ApplyBudget, items int, bytes int64, probes int, action storageplan.Action, now time.Time) string {
+	switch {
+	case items >= b.MaxItems:
+		return "max_action_items"
+	case action.Metadata.SizeBytes > b.MaxBytes-bytes:
+		return "max_action_bytes"
+	case !now.Before(b.Deadline):
+		return "apply_time"
+	case probes >= b.MaxProbes:
+		return "apply_probes"
+	default:
+		return ""
+	}
+}
+
+func appendBudgetResults(result *mutatingApplyResult, actions []storageplan.Action, start int, reason string) {
+	appendStoppedResults(result, actions, start, "not attempted because the "+reason+" budget bound the run")
+}
+
+func appendStoppedResults(result *mutatingApplyResult, actions []storageplan.Action, start int, reason string) {
+	for offset, action := range actions {
+		report := mutatingActionReport{Index: start + offset, Path: action.Path, Operation: action.Operation, Decision: decisionIndeterminate, Result: string(apply.ResultSkippedGate), Reason: reason}
+		result.Actions = append(result.Actions, report)
+		result.Summary.SkippedGate++
+	}
+}
+
+func addMutatingSummary(summary *mutatingApplySummary, report mutatingActionReport) {
+	switch apply.Result(report.Result) {
+	case apply.ResultApplied:
+		summary.Applied++
+		summary.MeasuredBytes += report.MeasuredBytes
+	case apply.ResultAlreadyAbsent:
+		summary.AlreadyAbsent++
+	case apply.ResultSkippedGate:
+		summary.SkippedGate++
+	case apply.ResultUncertain:
+		summary.Uncertain++
+	case apply.ResultFailed:
+		summary.Failed++
+	}
+}
+
+func symlinkParentReason(path string) string {
+	parent := filepath.Dir(path)
+	for parent != filepath.Dir(parent) {
+		info, err := os.Lstat(parent)
+		if err != nil {
+			return fmt.Sprintf("parent %s could not be examined: %v", parent, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Sprintf("parent %s is a symlink; apply never traverses a substituted parent", parent)
+		}
+		parent = filepath.Dir(parent)
+	}
+	return ""
+}
+
+func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult, held *lock.Exclusive, journal *apply.Journal, before model.Observation, _ config.Source, a *App, exit int, code, message, limitedReason string) (contract.Envelope, int) {
+	after, probeErr := a.Storage.Observe()
+	if probeErr == nil {
+		result.Effectiveness.FreeBytesAfter = after.FreeBytes
+		if delta := after.FreeBytes - before.FreeBytes; delta > 0 {
+			result.Summary.ObservedBytes = delta
+		}
+	}
+	result.Summary.ToleranceBytes = before.AllocationUnit * int64(result.Summary.Applied+1)
+	result.Effectiveness.BelowReserve = before.FreeBytes < result.Effectiveness.ProtectedReserveBytes
+	difference := result.Summary.MeasuredBytes - result.Summary.ObservedBytes
+	if difference < 0 {
+		difference = -difference
+	}
+	result.Effectiveness.Effective = !result.Effectiveness.BelowReserve || result.Summary.ObservedBytes > 0
+	// A pre-action budget refusal remains a refusal even below reserve. The
+	// effectiveness rule judges completed or partially completed runs; it must
+	// not rewrite "nothing was authorized" into "partial mutation".
+	if exit != contract.ExitOperational && exit != contract.ExitRefusal {
+		if probeErr != nil && result.Summary.Applied > 0 {
+			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "free space could not be re-probed after successful removals"
+		} else if result.Effectiveness.BelowReserve && result.Summary.ObservedBytes == 0 {
+			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "the run reclaimed no observed free space while below the protected reserve"
+		} else if result.Summary.Applied > 0 && difference > result.Summary.ToleranceBytes {
+			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "journaled reclaimed bytes materially disagree with observed free-space change"
+		}
+	}
+	if err := journal.Close(); err != nil {
+		result.Journal.Detail = "journal close failed: " + err.Error()
+		if result.Summary.Applied > 0 {
+			exit = contract.ExitPartial
+		} else {
+			exit = contract.ExitOperational
+		}
+		code, message = "apply_journal_failed", result.Journal.Detail
+	} else {
+		result.Journal.Closed = true
+		result.Journal.Detail = "journal closed durably before releasing the class lock"
+	}
+	if err := held.Close(); err != nil {
+		result.Lock.Detail = "class lock release failed: " + err.Error()
+		if result.Summary.Applied > 0 {
+			exit = contract.ExitPartial
+		} else {
+			exit = contract.ExitOperational
+		}
+		code, message = "apply_lock_unavailable", result.Lock.Detail
+	} else {
+		result.Lock.Acquired = false
+		result.Lock.Detail = "exclusive class lock released after the journal closed"
+	}
+	result.Mutated = result.Summary.Applied > 0
+	envelope.Result = result
+	if exit != contract.ExitOK {
+		envelope.OK = false
+		if limitedReason != "" {
+			envelope.Limits.Limited, envelope.Limits.Reason = true, &limitedReason
+		}
+		switch code {
+		case "apply_budget_limited":
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_budget_limited", Message: message, Details: map[string]any{}})
+		case "apply_journal_failed":
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_journal_failed", Message: message, Details: map[string]any{}})
+		case "apply_lock_unavailable":
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_lock_unavailable", Message: message, Details: map[string]any{}})
+		case "ineffective_reclaim":
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "ineffective_reclaim", Message: message, Details: map[string]any{}})
+		default:
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_partial", Message: message, Details: map[string]any{}})
+		}
+	}
+	return envelope, exit
 }
 
 // applyReadiness collects every reason a mutating apply would not get as far as

@@ -150,6 +150,60 @@ type Exclusive struct {
 	path string
 }
 
+// SharedClass is a held shared lock on a pre-provisioned class inode. It is
+// used by consistency-sensitive readers so a planner and an apply coordinate
+// on the same authority.
+type SharedClass struct {
+	file *os.File
+	path string
+}
+
+// AcquireSharedClass takes a non-blocking shared lock on the existing class
+// inode. Like AcquireExclusive it never provisions or waits.
+func AcquireSharedClass(class string) (*SharedClass, error) {
+	path, err := LockPath(class)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY, 0)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("open class lock %s: %w", path, ErrLockInodeAbsent)
+		}
+		return nil, fmt.Errorf("open class lock %s: %w", path, err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("stat class lock %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&^fs.FileMode(0o600) != 0 {
+		_ = file.Close()
+		return nil, fmt.Errorf("class lock %s has mode %v: %w", path, info.Mode(), ErrLockInodeInsecure)
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		_ = file.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("lock class inode %s: %w", path, ErrLockHeld)
+		}
+		return nil, fmt.Errorf("lock class inode %s: %w", path, err)
+	}
+	return &SharedClass{file: file, path: path}, nil
+}
+
+func (s *SharedClass) Close() error {
+	if s == nil || s.file == nil {
+		return nil
+	}
+	unlockErr := syscall.Flock(int(s.file.Fd()), syscall.LOCK_UN)
+	closeErr := s.file.Close()
+	s.file = nil
+	if unlockErr != nil {
+		return fmt.Errorf("unlock class inode %s: %w", s.path, unlockErr)
+	}
+	return closeErr
+}
+
 // AcquireExclusive takes the exclusive lock for a class on the deterministic
 // per-class runtime inode. It never creates the inode and never waits.
 //

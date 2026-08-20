@@ -252,10 +252,24 @@ rather than the run.
   before the incumbent ran and the plan taken after. That is a measurement of
   the class, and it corroborates the revised M2 decision below.
 
-Criterion 1's Host B half is not recorded as a *class* comparison: the
-incumbent's plan command takes around twenty-five minutes, which is not a window
-this harness can bracket twice per class. Making that comparison possible is a
-harness problem, and it is on the critical path for Host B.
+Criterion 1's Host B half is not recorded as a *class* comparison, but the
+reason previously given here was wrong and is worth correcting rather than
+quietly fixing. This document said the incumbent's plan command takes around
+twenty-five minutes and therefore could not be bracketed twice per class. That
+is true only of the incumbent's *whole* plan, which includes a worktree-reclaim
+class `hostctl` does not prescribe and whose cost is dominated by per-branch
+lookups against a remote code-hosting service.
+
+Scoped to the three classes the two implementations actually share, the same
+command completes in **41.5 seconds** and yields 3096 candidates (measured on
+Host B, 2026-08-20). That is comfortably bracketable. Scoping is also the
+*correct* comparison: a class present in only one implementation is a coverage
+gap, recorded as such, not a per-class disagreement to be discovered by
+diffing candidate sets.
+
+So Host B's half of criterion 1 is unblocked and is now a recording task rather
+than a harness problem. The coverage gap — that `hostctl` has no whole-worktree
+class, and no handler shape for one — remains open and is tracked separately.
 
 ## M2 — bounded Darwin mutation, Host A first
 
