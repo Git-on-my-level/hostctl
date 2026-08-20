@@ -656,10 +656,25 @@ be told "I don't know".
 
 The motivating case is the **active-claim** predicate family, and it is the same
 failure shape recorded against a Linux temp class in `PLAN.md`: a directory
-whose lifetime is a *session's* lifetime cannot be judged by its age. A
-worktree an agent is working in right now is indistinguishable, by mtime, from
-one abandoned a week ago. A predicate in this family answers "does another
-authority currently claim this candidate?" and MUST:
+whose lifetime is a *session's* lifetime cannot be judged by its age.
+
+This is additive to the age and version-control gates, not a replacement for
+them. Recursive newest-mtime (§11) already catches a candidate something is
+actively writing, and version-control gates already catch work that is dirty or
+unpushed. Both remain the cheap first line. What neither answers is a candidate
+that is **alive but quiet** — a build, a long computation, a blocked network
+call, a session paused for review — whose newest write is genuinely old and
+whose contents are genuinely committed, and which something nonetheless still
+depends on. Version-control state is the sharper case: its blind spot is
+precisely the *unrecoverable* work, because committed and pushed content is the
+content a remote can restore, and uncommitted content is what deletion actually
+destroys. The recorded Linux finding is the clean example, with no version
+control involved at all: every candidate belonged to a running service, and they
+passed a 168-hour age gate because those services had been up for weeks.
+
+Age asks what happened to a candidate. This family asks whether anything still
+depends on it, which is a different question. A predicate in this family answers
+"does another authority currently claim this candidate?" and MUST:
 
 - be backed by a typed adapter capability under §4, so *which* authority was
   asked, how it answered, and how fresh the answer is are all inspectable;
