@@ -25,8 +25,9 @@ contract serves; where the two disagree, this document is authoritative.
 gates, and schemas, and contains no machine facts. A prescription repository
 ships roots, thresholds, names, and pins, and contains no behaviour. A rule that
 can only be expressed by adding a host-specific branch to this binary is a
-design failure. So is a prescription that has grown into a program. §13 records
-the open question of exactly where that line falls.
+design failure. So is a prescription that has grown into a program. §10 states
+where that line falls: safety policy is declarative and gate-shaped, algorithms
+are handler-shaped, and there is no escape hatch between them.
 
 ## 2. Non-goals and the scope hard-stop
 
@@ -40,21 +41,20 @@ the open question of exactly where that line falls.
 **Hard-stop rule.** The day a real requirement needs cross-class ordering,
 `when:`/`depends_on`, or multi-host application, `hostctl` is being asked to be a
 configuration-management system. Stop and use one. This rule exists to be
-enforced, not admired; it mirrors the schema hard-stop already adopted for
-`fleetctl`.
+enforced, not admired: the schemas reject composition fields rather than
+leaving the line to review judgment.
 
-Division of labour with existing tools:
+Division of labour with the surrounding roles:
 
-| Tool | Role | Acts? |
+| Role | Does | Acts? |
 |---|---|---|
-| `fleetctl` | observes hosts, reports drift fleet-wide | no, by design |
+| a fleet observer | observes hosts, reports drift fleet-wide | no, by design |
 | `hostctl` | answers about and acts on **one** host | yes, bounded |
-| `agentctl` | delegates and observes agent work | yes, on agents |
 | `machine-config-<host>` | this host's desired state | data only |
 
-`fleetctl` SHOULD consume `hostctl <class> status --output json` instead of
-grepping host config files. Replacing inference with a typed read is the main reason
-`hostctl` earns its existence beyond any single host.
+A fleet observer SHOULD consume `hostctl <class> status --output json` instead
+of grepping host config files. Replacing inference with a typed read is the
+main reason `hostctl` earns its existence beyond any single host.
 
 ## 3. Model
 
@@ -66,11 +66,13 @@ factual reads report `host.id: null`; plan and apply are unavailable.
 
 **Class.** A domain of host state with its own prescription, its own adapters,
 and its own verbs. Classes are independent by construction (§2): no class may
-order, gate, or depend on another.
+order, gate, or depend on another. Every class prescription decomposes into
+the same five parts — scope, selection, gates, handler parameters, coverage —
+under the expressiveness contract of §10.
 
 The intended v1+ class set, in the order the plan admits them: `storage`,
-`supervisor` (units this host runs, including `hostctl`'s own — §11),
-`packages`, `services`, `secrets` (§12), `runtimes` (locally served models and
+`supervisor` (units this host runs, including `hostctl`'s own — §12),
+`packages`, `services`, `secrets` (§13), `runtimes` (locally served models and
 their pinned artifacts), `containers`, `machines` (local virtual machines), and
 `network`. Naming a class here is intent, not a promise of an interface: a class
 is specified only once **two independent implementations exist to derive its
@@ -172,7 +174,7 @@ Global read-only commands: `context`, `capabilities`, `schema`, `version`.
 | `status` | no | what is true on this host now |
 | `plan` | no | what `apply` would do, frozen and addressable |
 | `apply` | yes | execute a specific, fresh, frozen plan |
-| `auto` | yes | the unattended one-shot: plan and apply in one process (§11) |
+| `auto` | yes | the unattended one-shot: plan and apply in one process (§12) |
 | `doctor` | no | assert host and prescription agree (§7) |
 | `inventory` | no | reproducibility facts for this class |
 | `context` | no | paths, config repo state, host summary, human gates |
@@ -201,10 +203,17 @@ Additionally:
 - `auto` MUST NOT prompt, wait, or read a TTY, and MUST refuse any class whose
   human gates are unsatisfied rather than treating absence of a human as
   approval.
-- An `auto` run that reclaims nothing while its prescription says it should is
-  `ineffective_reclaim` and exits nonzero. Reporting success on every run while
-  matching nothing is the exact failure this project exists to prevent, and it
-  is most dangerous precisely where nobody is watching.
+- Every class MUST define an effectiveness finding for its `auto` runs: a run
+  that changes nothing while its prescription says it should is that finding
+  and exits nonzero. Storage's is `ineffective_reclaim`. Reporting success on
+  every run while matching nothing is the exact failure this project exists to
+  prevent, and it is most dangerous precisely where nobody is watching.
+- `auto` for a class whose required capabilities are `unavailable` at run time
+  MUST refuse (`2`) with the capability evidence in its envelope, and MUST NOT
+  disable, rewrite, or skip repairing its own unit in response: the schedule is
+  derived from the prescription (§12), not from capability state, so the
+  refusal recurs and stays visible in `doctor` instead of vanishing with the
+  schedule.
 
 ## 6. Plan and apply
 
@@ -215,7 +224,7 @@ A plan MUST be:
 - **addressable** — identified by a digest over its own content,
 - **perishable** — invalid after `plans.max_age_minutes` (default 30),
 - **bounded** — subject to per-class `automatic.max_items` and
-  `automatic.max_bytes_gib`. Those ceilings apply independently to each storage
+  `automatic.max_bytes_gib`. Those ceilings apply independently to each
   policy class in the plan. A plan covering N classes MAY contain up to
   N times `max_items` actions. Truncation is attributed to the class that hit
   the budget and MUST NOT skip later classes. `storage plan --class NAME` and
@@ -312,7 +321,18 @@ Any command that combines config with a host probe reads and hashes the config
 before and after the probe. A change produces no plan and no prescription-health
 claim. This detects non-hostctl edits that advisory locking cannot prevent.
 
-Status, capabilities, plans, inventory, and doctor take a shared
+Locks are per host and per class, and classes contend only with themselves.
+Because classes are independent by construction (§2), class X MAY plan or
+apply while class Y is mid-apply; no correctness property may depend on
+cross-class exclusion. Two classes whose prescriptions claim the same resource
+is a prescription defect: config validation MUST reject an overlap it can
+state, and `doctor` MUST report one it observes. The prescription source is
+the one shared input, and it needs no cross-class lock: every apply binds the
+content digest it read once, so a concurrent config update invalidates
+remaining actions through the per-action re-check rather than through
+blocking.
+
+Status, capabilities, plans, inventory, and doctor take the shared
 per-host/per-class advisory lock; apply takes it exclusively from preflight
 through its final journal record. Locks use a fixed, owner-only, pre-provisioned
 runtime inode reported by `context`, work without a GUI on Darwin and Linux, and
@@ -336,8 +356,11 @@ the same lock protocol.
    silently stopped selecting.
 
 Direction 2 is the failure mode this project was created by. It cannot be
-derived from "zero eligible deletions": an empty class may be healthy. Every
-automatic storage class therefore MUST declare a measurable coverage contract:
+derived from "zero eligible deletions": an empty class may be healthy. The
+coverage contract and the counts vocabulary below are class-generic — every
+class with automatic policy MUST declare measurable coverage floors in its own
+schema; storage's field names are used here for concreteness. Every
+automatic policy class therefore MUST declare a measurable coverage contract:
 `min_discovered_items`, plus either a positive `min_matched_items` or an
 explicit `allow_no_matches` exception with a reason and expiry.
 `discovered_candidates` means items yielded by discovery: entries reached by
@@ -437,8 +460,8 @@ examples in this document are illustrative subsets unless labelled normative.
 
 ## 9. Configuration
 
-One implementation, many config repos — the `agentctl` / `agentctl-config`
-split.
+One implementation, many config repos: the behaviour/facts split of §1, applied
+to storage on disk.
 
 - **This repo** ships behaviour, adapters, and schemas. It contains no machine
   facts.
@@ -497,7 +520,159 @@ authentication remains owned by native Git/SSH. Source status compares against
 the last explicitly fetched reviewed ref and therefore reports network remote
 freshness as `unknown`.
 
-## 10. Class: storage (schema v2)
+## 10. Prescription expressiveness
+
+This section resolves what was the leading open question of this design, now
+recorded as resolved in §14: how much policy a prescription may express before
+it becomes a programming language with a JSON syntax, and how little before
+every new host shape needs a change to this binary. The evidence is
+`docs/schema-gaps.md` — eight policy shapes one real host needed that a
+handler-only schema could not state — plus a ninth found later: gating on the
+state of a pull request in a code-hosting service.
+
+**Decision.** A prescription expresses policy through a **closed, conjunctive
+gate vocabulary** shipped and versioned by this binary, combined with **typed
+parameters to a closed set of compiled handlers**. There is no escape hatch: a
+prescription MUST NOT name an executable, script, expression, or template to be
+evaluated, on this host or anywhere else. Storage schema v2 (§11) is the first
+instance of this model, not a special case of it.
+
+### 10.1 The five-part skeleton
+
+Every class prescription MUST decompose into the same five parts, whatever the
+class manages:
+
+1. **Scope** — what the class looks at: roots, supervisor domains, package
+   universes, unit sets. Scope entries are literal and enumerable; there is no
+   computed scope.
+2. **Selection** — which discovered items the class manages: names, globs,
+   markers, exact pins. Selection is the only part that can widen the set of
+   items a class may act on, and it is what coverage floors (§7) measure.
+3. **Gates** — typed predicates that must all hold before an item may be
+   mutated. Gates are the safety argument, stated declaratively.
+4. **Handler and parameters** — which compiled algorithm runs and its typed
+   parameters: discovery staging, traversal order, ranking mechanics, budgets.
+5. **Coverage** — the floors that make a silently vacuous selector fail
+   (§7), so a prescription that has stopped describing the host says so.
+
+Each class defines its **candidate kind**: the typed object its discovery
+yields — identity, name, and the class-declared facts a gate may test. A gate
+predicate declares which candidate kinds it applies to. The skeleton, the gate
+composition rule, the audit rule, and the versioning rules below are
+class-generic; the vocabulary *entries* are per-domain, because a predicate
+designed only around file deletion is storage-shaped and would fail every
+other class.
+
+### 10.2 Gates: composition and bounds
+
+Gate composition is fixed as **fail-closed conjunction**. A candidate is
+eligible only when every declared gate passes. There is no disjunction between
+gates, no negation of a composite, no nesting, no references between gates or
+between classes, no variables, no user-defined predicates, and no arithmetic
+beyond the literal comparisons a predicate's own closed parameter schema
+declares. A predicate MAY carry bounded internal structure (such as `all_of`
+and `any_of` file sets) only where its own schema defines it.
+
+Each predicate type MUST: be compiled into the binary; have a closed parameter
+schema; declare the candidate kinds it applies to; terminate on bounded input
+within a declared probe budget; and define its indeterminate outcome. An
+indeterminate predicate — timeout, permission denial, ambiguous output,
+unavailable prober — is a gate that did not pass, never one that did.
+
+**The monotonicity rule**, which is the reason composition is conjunction and
+not an algebra: adding a gate to a class MUST only shrink the set of items
+that can be mutated. The set can widen only through Selection, which is
+separately enumerated and coverage-floored. A construct that breaks this
+property — `or` across gates, `not` over a composite, conditional gates — MUST
+NOT be added to the vocabulary; a requirement that appears to need one is a
+design event of the same severity as the §2 hard-stop, not a schema patch.
+
+This is also the boundedness argument. The gate language has no iteration, no
+recursion, no references, and no user-defined terms, so evaluation is a single
+pass, linear in candidates times declared gates, and the language cannot
+become Turing-complete by accident: every path to expressive power runs
+through adding a construct this section forbids.
+
+**Admitting a vocabulary entry.** A new predicate type is admitted only with
+the concrete prescription that cannot otherwise be stated, a statement of its
+indeterminate semantics, and its candidate kinds. It MUST pass the audit rule
+below. A predicate derived from a single host is admissible — several v2
+predicates were — but it is reviewed for what it would mean on the other
+reference platform before the class schema that carries it freezes.
+
+### 10.3 The audit rule
+
+The review criterion for this whole design is: **can a reviewer reading only
+the prescription tell what will be deleted — or disabled, removed, or
+downgraded — and why it is safe?** This section makes that a placement test
+for every field:
+
+A reviewer reading only Scope, Selection, and Gates MUST be able to state
+every item shape the class may destroy and every condition under which an item
+is spared, without reading Go. Any field that decides *what may be destroyed
+or spared* is policy and belongs in those parts, wherever it currently lives.
+Handler parameters MAY configure only how discovery is staged, how trees are
+walked, how candidates are ranked, and how work is budgeted — never whether an
+item is destroyable.
+
+A known violation of this rule exists in storage schema v2 and is recorded in
+§11 rather than hidden: `sub_actions.relative_globs` names destroyable
+descendants of retained items inside handler parameters.
+
+### 10.4 External-fact gates
+
+The ninth recorded gap gates deletion on the state of a pull request in a
+code-hosting service — a fact that lives outside the host. Such a gate is
+admissible under this model only as a compiled predicate type that:
+
+- is backed by a typed adapter capability carrying §4 assurance, so what
+  "merged" means and how it was verified is inspectable;
+- requires the prescription to name the remote authority explicitly — network
+  access on behalf of a gate is always prescription-declared, never implicit,
+  which keeps §9's no-implicit-network rule intact;
+- is evaluated only by commands whose contract declares the network read;
+- treats unreachable, unauthenticated, timed-out, and ambiguous answers as
+  indeterminate — the gate did not pass — and never satisfies a gate from a
+  cached prior answer.
+
+No external predicate exists in the v2 storage vocabulary. This section fixes
+the rules the first one must obey, so that it arrives as a vocabulary entry
+and not as an exception.
+
+### 10.5 Versioning, and how it fails
+
+- The vocabulary is part of the class schema version. A prescription naming a
+  predicate type, handler, parameter, or enum value this binary does not know
+  is `malformed` and fails closed (exit `4`) — never ignored, never defaulted.
+- Adding a predicate type, handler, or optional parameter is a minor schema
+  change. Removing one, or changing the semantics of one, is a major change.
+  `hostctl schema` reports the schema versions the binary accepts.
+- A prescription's meaning changes only through its own reviewed edit or an
+  explicit major schema migration. Two binary versions that both accept a
+  schema version MUST evaluate the same prescription identically; predicate
+  semantics are pinned by tests in this repository.
+- The fail-closed summary: unknown vocabulary is `malformed`; an indeterminate
+  predicate retains its candidate and is reported; a Selection entry that can
+  never pass a required gate is a prescription bug — rejected at validation
+  where statable, `unselectable` at evaluation otherwise (§7).
+
+### 10.6 What was rejected
+
+- **A closed handler set alone** (the pre-v2 model): `docs/schema-gaps.md` is
+  its verdict. Nearly every safety-relevant policy fell through into handler
+  code, leaving the config carrying roots and decoration — prose again, just
+  less readable, and every new host shape a Go change.
+- **An escape hatch to host executables**: covers everything immediately and
+  puts safety-critical policy back into unreviewed code — the exact failure
+  mode §1 exists to prevent. It is also a plugin runtime by another name,
+  which §3 rejects, and it breaks the review model: a prescription digest
+  would no longer bind what the prescription means.
+- **A free predicate algebra** (unrestricted composition with `or`/`not`):
+  breaks the monotonicity rule, moves the audit burden from reading a list to
+  mentally evaluating an expression tree, and disjunction is precisely where
+  safety arguments quietly widen.
+
+## 11. Class: storage (schema v2)
 
 The first class, chosen because two independent incumbent implementations
 already existed to derive the interface from: a declarative, config-driven
@@ -541,13 +716,25 @@ typed algorithms an adapter executes:
                         "description": "..."}}}
 ```
 
+This schema is the first instance of §10's skeleton: `roots` are Scope;
+`name_globs`, markers, and `exact_pins` are Selection; `sentinels` +
+`require_sentinels`, `age`, `retention`, and `eligibility` are Gates;
+`handler`/`handler_parameters` are the typed algorithm; `coverage` is §7's
+contract.
+
 Named sentinels are composed as a fail-closed conjunction by
 `require_sentinels`. `parent_has_file` rules are keyed by the candidate's exact
 basename and carry `all_of` and `any_of` file sets. Exact pins are equality-only
 identifiers. Retention ranks by the configured age source. Staged worktree
-walking and retained-item sub-actions remain typed handler parameters because
-they define algorithms rather than deletion safety. `eligibility` is `auto` or
-`review`. A `review` class is evaluated for coverage and appears in doctor and
+walking remains a typed handler parameter because it defines an algorithm
+rather than deletion safety. `eligibility` is `auto` or `review`.
+
+One recorded violation of §10.3's audit rule survives in v2:
+`sub_actions.relative_globs` names destroyable descendants of retained items
+inside `handler_parameters`, where a reviewer auditing gates will not look.
+It is kept in v2 because moving it changes the frozen schema and every
+recorded plan digest; the next storage schema major MUST move what-may-be-
+destroyed fields out of handler parameters. A `review` class is evaluated for coverage and appears in doctor and
 plan counts, but it is never auto-eligible: candidates that pass every other
 gate are retained with reason `eligibility_review`, and the class contributes
 no plan actions.
@@ -589,11 +776,11 @@ protections a human deliberately recorded, which is the worst possible direction
 for this class to fail in. Two shapes are compatible with the rule above: a
 `protect` verb that writes a marker *file* and encodes reason and owner inside
 it, or a migration step that materialises every incumbent registry entry as a
-marker and refuses to proceed on any entry it cannot place. §13 records the
+marker and refuses to proceed on any entry it cannot place. §14 records the
 choice; until it is made, a cutover MUST enumerate incumbent protections and
 refuse rather than assume there are none.
 
-## 11. Scheduling and self-management
+## 12. Scheduling and self-management
 
 `hostctl` owns the supervisor units that invoke `hostctl`, and nothing else.
 This reverses the earlier draft position that it would only describe and verify
@@ -642,6 +829,16 @@ class while it can still observe an enabled incumbent unit prescribed as that
 class's previous authority, and reversing a cutover MUST be a supported,
 recorded operation rather than a manual repair.
 
+A reversal is the same ordering run backward: disable and verify-inactive
+`hostctl`'s unit, then re-enable the incumbent's, so the never-two-owners
+invariant holds in both directions and the unmanaged gap falls between the
+same two steps. Reversal MUST NOT undo state the cutover materialised on the
+host: protection markers written from an incumbent registry (§14.2) remain,
+because a marker is an on-disk fact that travels with its directory, and
+dropping protections is the one direction this class must never fail in.
+Journals and recorded bundles from the ownership window likewise remain — a
+reversal changes the acting authority, not the evidence.
+
 **Capabilities.** The `supervisor` class reports, per §4 assurance rules,
 whether a unit file exists, is loaded, is running, will survive reboot, and
 whether `hostctl` can write to the domain at all. A host where units cannot be
@@ -649,9 +846,9 @@ managed — no supervisor, insufficient privilege, an immutable image — report
 `unavailable` with evidence, and `hostctl` remains fully usable there as a
 manually invoked tool. Self-scheduling is a capability, not a requirement.
 
-## 12. Class: secrets (v2, sketch)
+## 13. Class: secrets (v2, sketch)
 
-Not in v1, deliberately: its m5 implementation depends on an interactive
+Not in v1, deliberately: its incumbent implementation depends on an interactive
 Keychain session that cannot run over SSH, so a first cut derived from it would
 encode "a human is logged in" as an assumption. It is specified only when both a
 headed and a headless adapter are written together.
@@ -661,37 +858,9 @@ Capabilities: `secret_list`, `secret_get`, `secret_set`, `secret_probe`.
 `requires_interactive_session: true`; it MUST NOT be reported as `supported`
 merely because the CLI accepts the verb.
 
-## 13. Open questions
+## 14. Open questions
 
-1. **Prescription expressiveness — the load-bearing question.** How much policy
-   should a prescription be able to state before it is a programming language
-   with a JSON syntax, and how little before every new host shape needs a change
-   to this binary? `docs/schema-gaps.md` is the evidence: attempting to express
-   one real host's five reapers found eight distinct policy shapes the v1 schema
-   cannot state — inverted marker polarity between hosts, composable safety
-   sentinels, three different meanings of "age", retention by rank, exact pins,
-   sub-actions on items the class deliberately keeps, staged pruning discovery,
-   and escalation state across runs. A ninth appeared later: gating on the state
-   of a pull request in a code-hosting service. Its verdict was that nearly every
-   safety-relevant policy fell through into the handler, leaving the config
-   carrying roots and decoration while the real prescription lived in code —
-   which defeats the thesis of §1.
-
-   Three candidate answers, none yet chosen. **(a) Typed predicate vocabulary**:
-   this binary ships primitive gates and the prescription composes them, giving
-   the highest fidelity to "behaviour here, facts there" at the cost of designing
-   a composition language that cannot become Turing-complete by accident. **(b)
-   Closed handler set**: today's model, simplest to audit, but a new host shape
-   is a code change and the gaps above are already unexpressible. **(c) Escape
-   hatch**: a prescription may name an executable for exotic gates, which covers
-   everything immediately and puts safety-critical policy back into unreviewed
-   prose — the exact failure mode §1 describes.
-
-   Whichever is chosen must answer: can a reviewer reading only the prescription
-   tell what will be deleted and why it is safe? If not, the prescription is
-   decoration.
-
-2. **Publishing recorded evidence.** Comparison bundles are deliberately raw —
+1. **Publishing recorded evidence.** Comparison bundles are deliberately raw —
    real command lines, real absolute paths, real incumbent tool names — because
    that rawness is what makes their digests independently checkable by someone
    who was not present. Redaction weakens the evidence; publication exposes a
@@ -701,24 +870,34 @@ merely because the CLI accepts the verb.
    field and accept weaker checkability; or publish in full. This must be decided
    before the repository is made public, not after.
 
-3. **Protection provenance on cutover.** §10 states the two compatible shapes —
+2. **Protection provenance on cutover.** §11 states the two compatible shapes —
    a `protect` verb that writes a marker carrying reason and owner, or a
    migration that materialises incumbent registry entries as markers and refuses
    on any it cannot place. Choosing neither is not an option, because the default
    behaviour of a cutover that ignores an incumbent registry is to silently drop
    deliberate human protections.
 
-4. **Language.** Go matches the surrounding tools and the "Go for the trusted
-   kernel" decision, at the cost of slower iteration than a scripting language.
-   Draft assumes Go, and the zero-third-party-dependency rule is what makes that
-   choice auditable.
+Resolved, recorded here so a reversal or a decision is visible rather than
+silent:
 
-Resolved, recorded here so the reversal is visible rather than silent:
+- *Prescription expressiveness* — formerly the load-bearing open question here:
+  how much policy a prescription may state before it is a programming language
+  with a JSON syntax, and how little before every new host shape is a Go
+  change. **Resolved by §10**: a closed, conjunctive gate vocabulary shipped by
+  the binary plus typed parameters to compiled handlers, with no executable
+  escape hatch. `docs/schema-gaps.md` and the later pull-request-state gap are
+  the evidence the decision was made against; §10.6 records the rejected
+  alternatives. `docs/design-review-2026-08-20.md` records the full reasoning.
+
+- *Language.* Go, matching the surrounding tools and the "Go for the trusted
+  kernel" decision, at the cost of slower iteration than a scripting language.
+  The zero-third-party-dependency rule is what makes that choice auditable.
+  Recorded as resolved because nothing remains open about it.
 
 - *Does `hostctl` own scheduling, or only describe and verify it?* The earlier
   draft answered "describes and verifies; the host's own supervisor remains the
   authority". That is now **superseded**: `hostctl` owns the units that invoke
-  `hostctl`, and only those, as a scheduled one-shot (§11). The earlier answer
+  `hostctl`, and only those, as a scheduled one-shot (§12). The earlier answer
   was right about the danger — a tool that rewrites arbitrary units is a
   configuration-management system — and wrong about the remedy, which is an
   ownership boundary rather than abstinence.

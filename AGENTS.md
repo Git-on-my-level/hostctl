@@ -12,19 +12,21 @@ When changing code or design:
   supervisor units that invoke `hostctl`, and nothing else. Every other unit on
   the host is a fact it reports and never touches. The one exception is an
   explicit, recorded cutover step that names the exact incumbent unit being
-  disabled (SPEC §11).
+  disabled (SPEC §12).
 - Do not add a second desired-state store. Desired state lives in the per-host
   config repo. This repository holds behaviour, not machine facts.
 - Behaviour is generic; prescriptions are specific. A rule that can only be
   expressed by adding a host-specific branch to this binary is a design failure,
   and so is a prescription that has grown into a program. If you find yourself
-  writing either, you have hit SPEC §13.1 and it is a design decision, not an
-  implementation detail.
+  writing either, you have hit the expressiveness contract of SPEC §10: the
+  right move is to propose a typed gate predicate or handler parameter under
+  §10's admission and audit rules — never a host branch, never an executable
+  hook, and never a new composition construct in the gate language.
 - Normative documents are written public-first. `VISION.md`, `SPEC.md`,
   `PLAN.md`, `README.md`, and this file name roles — "the incumbent authority",
   "a headless Linux host" — never real hostnames, absolute home paths, or
   private tool names. Real identifiers belong in recorded evidence under
-  `docs/`, which has its own unresolved publication question (SPEC §13.2).
+  `docs/`, which has its own unresolved publication question (SPEC §14.1).
 - Never claim a capability an adapter can only infer. If the adapter cannot
   verify it on this host, its status is `degraded` or `unavailable`, with a
   constraint saying why.

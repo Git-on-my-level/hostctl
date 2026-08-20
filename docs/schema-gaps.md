@@ -74,3 +74,16 @@ is honest.
 Applying that split to the eight gaps: 1, 2, 3, 4, 5 are safety or retention
 policy and MUST become declarative. 6 and 7 are algorithmic and belong to a
 handler with typed parameters. 8 belongs to doctor state, not class config.
+
+## Postscript (2026-08-20)
+
+The question this document raises was decided: SPEC §10 adopts the split
+sketched above and makes it normative — a closed, conjunction-only gate
+vocabulary shipped by the binary for safety policy, typed parameters to
+compiled handlers for algorithms, and no executable escape hatch. Gaps 1–5
+became declarative fields in storage schema v2; 6–7 became typed handler
+parameters (with `sub_actions` recorded in SPEC §11 as a known audit-rule
+violation to fix at the next schema major); 8 remains doctor-state territory.
+The ninth gap found later — gating on pull-request state in a code-hosting
+service — is admissible only under SPEC §10.4's external-fact rules. See
+`docs/design-review-2026-08-20.md` for the reasoning.
