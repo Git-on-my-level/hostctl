@@ -64,6 +64,7 @@ type Report struct {
 	EvidenceSample       []Evidence   `json:"evidence_sample"`
 	Candidates           []Candidate  `json:"-"`
 	Retained             []Candidate  `json:"-"`
+	MatchedPaths         []string     `json:"-"` // compared by doctor; serialising would be unbounded
 	vanishedPaths        map[string]struct{}
 }
 
@@ -130,6 +131,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		selectable = append(selectable, path)
 	}
 	report.MatchedCandidates = len(selectable)
+	report.MatchedPaths = selectable
 
 	items := make([]evaluatedCandidate, 0, len(selectable))
 	for _, path := range selectable {

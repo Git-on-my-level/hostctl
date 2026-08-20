@@ -664,6 +664,11 @@
       "meaning": "The --class name given is not present in the active prescription.",
       "remediation": "Run `hostctl storage doctor` without --class to list the prescribed class names and re-run with one of them."
     },
+    "storage_cross_class_path_overlap": {
+      "kind": "finding",
+      "meaning": "Two distinct policy classes matched the same concrete filesystem path as a candidate. The overlap is not provable from the declared roots alone; it was observed during discovery.",
+      "remediation": "Narrow one class's roots, globs, markers, or depth so each path is claimed by only one class, then re-run `hostctl storage doctor`."
+    },
     "storage_critical_free_space": {
       "kind": "finding",
       "meaning": "Measured free space on the capacity is at or below the prescription's critical threshold.",
