@@ -212,6 +212,24 @@ below.
 
 ## M2 — bounded Darwin mutation, m4-air first
 
+### Already in place: `storage apply --plan <path> --dry-run`
+
+The read half of apply exists and is dogfooded on all three hosts
+(`docs/fleet-dogfood-2026-08-20.md`). It refuses without `--dry-run` rather than
+degrading into one, reads the plan file once, runs the whole-plan validator and
+the per-action re-check, and observes the lock and journal without provisioning
+either. `would_proceed` plus `blockers` answer whether a mutating apply would
+get as far as its first syscall, which is not the same question as whether the
+targets still match the plan.
+
+That covers criterion 1's refusal table from the read side on live filesystems:
+removed targets, an inode substituted at a planned path, a directory replaced by
+a symlink to `/etc/passwd`, a rewritten action path, a foreign host, an expired
+plan, and a truncated plan were all refused or skipped correctly, and every
+refusal arrives as a set rather than one per run. What it does not cover is the
+half that matters most for M2 — that these paths perform zero *action callbacks*
+— because no action callback exists yet.
+
 Scope: `storage apply` using an explicit plan file. First mutating dogfood is
 m4-air, not m5: its five-tier reapers are the second reference implementation
 and have measured rollback procedures. The incumbent and hostctl MUST NOT act

@@ -33,6 +33,7 @@ hostctl storage status
 hostctl storage inventory
 hostctl storage doctor
 hostctl storage plan
+hostctl storage apply --plan PATH --dry-run
 hostctl config source init --remote GIT_URL --ref REF --plan
 hostctl config source init --remote GIT_URL --ref REF
 hostctl config source status
@@ -62,5 +63,8 @@ The installer writes every release to a new immutable path, atomically swaps a
 symlink, and preserves the previous install as `hostctl.old`. Its default
 prefix is `~/.local`; use an explicit absolute `--prefix` for a system install.
 
-Planning emits a frozen, digested artifact but never writes it. `apply` and
-secrets are not implemented. See [SPEC.md](SPEC.md) and [PLAN.md](PLAN.md).
+Planning emits a frozen, digested artifact but never writes it. `storage apply`
+exists only as `--dry-run`: it re-checks a saved plan against the host and
+reports what a mutating apply would do to every target, changing nothing.
+Without `--dry-run` it refuses rather than acting. Mutating apply and secrets
+are not implemented. See [SPEC.md](SPEC.md) and [PLAN.md](PLAN.md).
