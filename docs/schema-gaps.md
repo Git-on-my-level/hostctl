@@ -1,19 +1,19 @@
-# What m4-air's prescription cannot say
+# What a prescription cannot say
 
-Attempting to express m4-air's five reapers in the v1 storage schema. The schema
-was derived from macctl's `storage/ephemeral.yaml`, and this is the test of
-whether it is a schema or macctl's config file with a new name.
+Attempting to express Host A's five reapers in the v1 storage schema. The schema
+was derived from Host B's incumbent config file, and this is the test of whether
+it is a schema or that one file with a new name.
 
-Result: **nearly every safety-relevant policy on m4-air falls through to
+Result: **nearly every safety-relevant policy on Host A falls through to
 `handler:`.** The config would carry roots and decoration while the actual
 prescription lived in Go. That defeats the project's thesis — a prescription
 that lives in code is prose again, just less readable.
 
 ## The gaps
 
-**1. Marker polarity is inverted between hosts.** macctl's `marker_names` means
-*this marker makes an item disposable* (`.macctl-disposable`). m4-air's
-`DISK_SPACE_KEEP` means *this marker protects an item*. One field name, opposite
+**1. Marker polarity is inverted between hosts.** Host B's `marker_names` means
+*this marker makes an item disposable*. Host A's keep-marker means *this marker
+protects an item*. One field name, opposite
 meanings. Needs separate `protect_markers` and `disposable_markers`.
 
 **2. Safety sentinels are inexpressible.** The tier-1 artifact reaper's entire
@@ -38,8 +38,8 @@ The schema has neither ranking nor two rules selected by size.
 
 **5. Pins are exact ids, not markers or globs.** Tier 4 pins specific bundle ids
 from a file and deliberately refuses substring matching, because
-`com.omi.omi-beta156-deadzone` is a QA scenario named after a beta bug and a
-`beta` wildcard would freeze GiBs forever. The schema offers only on-disk
+one pinned bundle id is a QA scenario named after a beta bug, and a `beta`
+wildcard would freeze GiBs forever. The schema offers only on-disk
 markers and globs.
 
 **6. No sub-action on survivors.** Tier 4 prunes crash-recovery snapshots inside

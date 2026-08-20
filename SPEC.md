@@ -11,13 +11,22 @@ The problem it solves is not "we lack scripts". Every host already has scripts.
 The problem is that the *prescriptions* — what is safe to delete, where secrets
 live, what "healthy" means — are written as prose in skills, READMEs, and
 memories, and prose drifts silently away from what the machine actually does.
-On m4-air on 2026-08-18 a disk reaper reported success on every run for days
-while matching 2 of 76 directories it was meant to manage, because its scope was
-a hardcoded list that a build-layout change had quietly invalidated. Nothing was
-wrong with the prose. Nothing asserted the prose was still true.
+The motivating incident: a disk reaper reported success on every run for days
+while matching 2 of the 76 directories it was meant to manage, because its scope
+was a hardcoded path list that a build-layout change had quietly invalidated.
+Nothing was wrong with the prose. Nothing asserted the prose was still true, and
+an unattended schedule turned a stale assumption into a silent one.
 
 `hostctl` exists to make those prescriptions executable, assertable, and
-identical to call from any host.
+identical to call from any host. `VISION.md` states the product intention this
+contract serves; where the two disagree, this document is authoritative.
+
+**Behaviour here, facts there.** This repository ships algorithms, adapters,
+gates, and schemas, and contains no machine facts. A prescription repository
+ships roots, thresholds, names, and pins, and contains no behaviour. A rule that
+can only be expressed by adding a host-specific branch to this binary is a
+design failure. So is a prescription that has grown into a program. §13 records
+the open question of exactly where that line falls.
 
 ## 2. Non-goals and the scope hard-stop
 
@@ -55,8 +64,26 @@ evidence basis. It is never supplied by config or inferred from ComputerName,
 hostname, GUI state, or a network lookup. If no stable authority can be verified,
 factual reads report `host.id: null`; plan and apply are unavailable.
 
-**Class.** A domain of host state with its own prescription: `storage`,
-`secrets`, `network`, `services`. Classes are independent by construction (§2).
+**Class.** A domain of host state with its own prescription, its own adapters,
+and its own verbs. Classes are independent by construction (§2): no class may
+order, gate, or depend on another.
+
+The intended v1+ class set, in the order the plan admits them: `storage`,
+`supervisor` (units this host runs, including `hostctl`'s own — §11),
+`packages`, `services`, `secrets` (§12), `runtimes` (locally served models and
+their pinned artifacts), `containers`, `machines` (local virtual machines), and
+`network`. Naming a class here is intent, not a promise of an interface: a class
+is specified only once **two independent implementations exist to derive its
+interface from**. An interface derived from a single implementation is that
+implementation's shape wearing a costume, and the cost of discovering this after
+adoption is a schema that cannot be changed.
+
+A class MUST graduate through the same sequence regardless of how simple it
+looks: typed read, recorded real-host comparison against the authority that
+manages that domain today, bounded plan, dry run, then mutation. §7's coverage
+contract and the recorded-comparison bar of `PLAN.md` apply to every class
+without exception, including read-only ones — a class that only reads must still
+prove it reads correctly before anything is permitted to depend on it.
 
 **Adapter.** A per-class, per-platform implementation. `storage/darwin-apfs`,
 `storage/linux-fs`, `secrets/darwin-keychain`, `secrets/file`. Adapters are
@@ -137,7 +164,7 @@ adapters cannot omit an inconvenient assurance and still report `supported`.
 ## 5. Verbs
 
 Canonical grammar is `hostctl <class> <verb>`. Per class: `status`, `plan`,
-`apply`, `doctor`, `inventory`.
+`apply`, `auto`, `doctor`, `inventory`.
 Global read-only commands: `context`, `capabilities`, `schema`, `version`.
 
 | Verb | Mutates | Meaning |
@@ -145,6 +172,7 @@ Global read-only commands: `context`, `capabilities`, `schema`, `version`.
 | `status` | no | what is true on this host now |
 | `plan` | no | what `apply` would do, frozen and addressable |
 | `apply` | yes | execute a specific, fresh, frozen plan |
+| `auto` | yes | the unattended one-shot: plan and apply in one process (§11) |
 | `doctor` | no | assert host and prescription agree (§7) |
 | `inventory` | no | reproducibility facts for this class |
 | `context` | no | paths, config repo state, host summary, human gates |
@@ -154,6 +182,29 @@ MUST receive exactly one explicit `--plan <path>` reference to a complete plan
 artifact. It does not accept a digest alone, "latest", or an implicit cached
 plan. `plan` writes no file: its JSON result contains the artifact for the
 caller to save. There is no `--yes` that skips planning.
+
+**`auto` is the scheduled entry point, and it is not a shortcut.** It exists
+because a supervisor unit cannot hold a plan file between two invocations, not
+because unattended work deserves weaker checks. `auto` plans and applies inside
+one process while holding one exclusive class lock, and the plan it applies MUST
+be a complete, digested plan artifact that satisfies every rule of §6 — frozen,
+bound, re-checked per target immediately before each mutation, and journaled.
+Additionally:
+
+- `auto` MUST consider only `eligibility: auto` policy classes. A `review` class
+  is never actionable unattended, whatever else is true.
+- `auto` MUST refuse a truncated plan, exactly as `apply` does. A budget ceiling
+  reached without a human present is a reason to do less, never to do part of
+  something.
+- `auto` MUST emit its plan artifact and its outcomes in the result envelope, so
+  an unattended run is as auditable after the fact as an attended one.
+- `auto` MUST NOT prompt, wait, or read a TTY, and MUST refuse any class whose
+  human gates are unsatisfied rather than treating absence of a human as
+  approval.
+- An `auto` run that reclaims nothing while its prescription says it should is
+  `ineffective_reclaim` and exits nonzero. Reporting success on every run while
+  matching nothing is the exact failure this project exists to prevent, and it
+  is most dangerous precisely where nobody is watching.
 
 ## 6. Plan and apply
 
@@ -236,9 +287,10 @@ that target, on the exact path it is about to touch. A target failing re-check i
 skipped and reported, never forced. Re-check rejections MUST be surfaced: a run
 where re-check rejected everything is a failure signal, not a quiet success.
 
-This is deliberately macctl's plan/apply discipline, generalised. The
+This is deliberately one incumbent's plan/apply discipline, generalised. The
 `max_age_minutes` TTL and the frozen-manifest-plus-digest approval shape are
-taken directly from it.
+taken directly from it, and credited here because an interface that quietly
+absorbs a good idea from the tool it replaces should say so.
 
 Apply is idempotent per action: the exact target already being absent is
 `already_absent`, not an error; the target path resolving to a different object
@@ -403,8 +455,18 @@ split.
   records the applied commit atomically. A clean checkout at a different commit
   is not called dirty, but it is unapplied and cannot authorise planning.
 - Managed host selection scans only
-  `hosts/<name>/storage/ephemeral.{json,yaml,yml}` and binds the file's `host_id`
-  to the live probed host identity. Human host names are labels, not authority.
+  `hosts/<name>/<class>/*.{json,yaml,yml}` and binds each file's `host_id` to the
+  live probed host identity. Human host names are directory labels for people;
+  the bound `host_id` is the authority, and a mismatch is `host_mismatch` rather
+  than a fallback. One repository MAY carry many hosts and many classes; a host
+  MAY be prescribed for one class and unprescribed for another, and an
+  unprescribed class reports `absent` rather than borrowing another host's or
+  another class's prescription.
+- A prescription repository is expected to be **private**, and `hostctl` MUST
+  behave identically whether it is public or private: no telemetry, no implicit
+  network access on read paths, and no command that transmits prescription
+  content anywhere. Git authentication remains owned by native Git/SSH (below),
+  so private-repo access needs no credential handling inside `hostctl` at all.
 - The source identity includes canonical path, host id, commit (when Git-backed),
   cleanliness, content digest, `reviewed_at`, and `valid_until`. Its state is
   exactly one of `ready`, `absent`, `malformed`, `host_mismatch`, `dirty`, or
@@ -437,10 +499,12 @@ freshness as `unknown`.
 
 ## 10. Class: storage (schema v2)
 
-The first class, chosen because two independent implementations already exist to
-define the interface against — macctl `cleanup` on m5-mbp, and the five-tier
-reaper set on m4-air. An interface derived from one implementation is that
-implementation's shape wearing a costume.
+The first class, chosen because two independent incumbent implementations
+already existed to derive the interface from: a declarative, config-driven
+reclaim tool on one host, and an independently written set of five scheduled
+single-purpose reapers on another. Deriving from both is what keeps the
+interface from being one implementation's shape wearing a costume, and it is the
+rule §3 now generalises to every class.
 
 The closed normative shape is bundled as `storage-config.schema.json`. Its class
 policy separates the safety gates a reviewer must be able to audit from the
@@ -513,10 +577,79 @@ permission-denied Git, credential, or open-handle probe rejects the target.
 
 Protection remains an existing on-disk authority. Adapters recognize configured
 protect and disposable marker polarities, report their evidence, and refuse
-protect-marked targets;
-hostctl does not add `protect`/`unprotect` verbs or relocate markers into config.
+protect-marked targets. `hostctl` MUST NOT relocate protection into config: a
+marker inside a directory travels with that directory, survives a rename, and
+cannot go stale relative to a registry that has forgotten the path was deleted
+and recreated.
 
-## 11. Class: secrets (v2, sketch)
+This has one unresolved consequence for replacing an incumbent. An incumbent may
+hold protection in a **registry** carrying provenance a bare marker lacks — a
+reason, an owner, a date. Cutting over by ignoring that registry silently drops
+protections a human deliberately recorded, which is the worst possible direction
+for this class to fail in. Two shapes are compatible with the rule above: a
+`protect` verb that writes a marker *file* and encodes reason and owner inside
+it, or a migration step that materialises every incumbent registry entry as a
+marker and refuses to proceed on any entry it cannot place. §13 records the
+choice; until it is made, a cutover MUST enumerate incumbent protections and
+refuse rather than assume there are none.
+
+## 11. Scheduling and self-management
+
+`hostctl` owns the supervisor units that invoke `hostctl`, and nothing else.
+This reverses the earlier draft position that it would only describe and verify
+them. The reason is practical: a tool whose whole purpose is to stop
+prescriptions from drifting silently cannot leave its own activation as a
+hand-written unit file that no command asserts is still correct.
+
+**Model: scheduled one-shot.** The unit invokes `hostctl <class> auto` (§5).
+The process starts, acquires its locks, does bounded work, journals it, and
+exits. There is no resident process, no IPC surface, no socket, and no
+supervisor-of-the-supervisor. `hostctl` MUST NOT ship a long-running daemon in
+this design: the lock and journal contract of §6 assumes a process whose death
+releases everything it held, and a resident process would need a separate
+liveness, restart, and ownership story for no capability the schedule does not
+already provide.
+
+**The unit is derived, never authored.** A unit's schedule, arguments, and
+identity are computed from the prescription and the binary's own contract, so
+two hosts running the same version with the same prescription produce
+byte-identical unit content modulo host-specific paths. A unit `hostctl` did not
+derive is not a `hostctl` unit, and it MUST NOT be adopted, edited, or claimed.
+
+**Self-repair is planned, bounded, and reported.** On install and on every run,
+`hostctl` compares the units it owns against the units it would derive. The
+comparison is a `supervisor` class observation and appears in `doctor`.
+Repairing them is a mutation, and it obeys the same rules as any other: it is
+planned before it is applied, it appears in the plan artifact as typed actions,
+it is journaled, and it is refused when the prescription source is not `ready`.
+"On every run" means every run *checks*; it does not mean every run silently
+writes. A read-only command MUST NOT install, repair, load, or unload a unit —
+it reports the drift and exits with a finding, and this is enforced by the same
+before/after snapshot tests that cover every other read path.
+
+**Ownership boundary.** `hostctl` writes, verifies, loads, unloads, and removes
+only units whose identity it derives. Every other unit on the host is a fact it
+reports and never touches. The single exception is a **cutover**: displacing an
+incumbent authority requires disabling that incumbent's unit, and that step MUST
+be an explicit, recorded, individually approved action naming the exact unit,
+never a side effect of installing or repairing `hostctl`'s own.
+
+**Two actors must never own one class.** A cutover is ordered: record the
+incumbent's candidate set, disable and verify-inactive the incumbent unit, then
+enable `hostctl`'s. Between those steps the class is unmanaged, which is safe;
+overlapping them is not. `hostctl` MUST refuse to enable an `auto` unit for a
+class while it can still observe an enabled incumbent unit prescribed as that
+class's previous authority, and reversing a cutover MUST be a supported,
+recorded operation rather than a manual repair.
+
+**Capabilities.** The `supervisor` class reports, per §4 assurance rules,
+whether a unit file exists, is loaded, is running, will survive reboot, and
+whether `hostctl` can write to the domain at all. A host where units cannot be
+managed — no supervisor, insufficient privilege, an immutable image — reports
+`unavailable` with evidence, and `hostctl` remains fully usable there as a
+manually invoked tool. Self-scheduling is a capability, not a requirement.
+
+## 12. Class: secrets (v2, sketch)
 
 Not in v1, deliberately: its m5 implementation depends on an interactive
 Keychain session that cannot run over SSH, so a first cut derived from it would
@@ -528,11 +661,64 @@ Capabilities: `secret_list`, `secret_get`, `secret_set`, `secret_probe`.
 `requires_interactive_session: true`; it MUST NOT be reported as `supported`
 merely because the CLI accepts the verb.
 
-## 12. Open questions
+## 13. Open questions
 
-1. Language. Go matches `agentctl` and `fleetctl` and the "Go for the trusted
-   kernel" decision, at the cost of slower iteration than macctl's zsh/Python.
-   Draft assumes Go.
-2. Does `hostctl` own scheduling (loading launchd/systemd units), or only
-   describe and verify them? Draft: describes and verifies; the host's own
-   supervisor remains the authority.
+1. **Prescription expressiveness — the load-bearing question.** How much policy
+   should a prescription be able to state before it is a programming language
+   with a JSON syntax, and how little before every new host shape needs a change
+   to this binary? `docs/schema-gaps.md` is the evidence: attempting to express
+   one real host's five reapers found eight distinct policy shapes the v1 schema
+   cannot state — inverted marker polarity between hosts, composable safety
+   sentinels, three different meanings of "age", retention by rank, exact pins,
+   sub-actions on items the class deliberately keeps, staged pruning discovery,
+   and escalation state across runs. A ninth appeared later: gating on the state
+   of a pull request in a code-hosting service. Its verdict was that nearly every
+   safety-relevant policy fell through into the handler, leaving the config
+   carrying roots and decoration while the real prescription lived in code —
+   which defeats the thesis of §1.
+
+   Three candidate answers, none yet chosen. **(a) Typed predicate vocabulary**:
+   this binary ships primitive gates and the prescription composes them, giving
+   the highest fidelity to "behaviour here, facts there" at the cost of designing
+   a composition language that cannot become Turing-complete by accident. **(b)
+   Closed handler set**: today's model, simplest to audit, but a new host shape
+   is a code change and the gaps above are already unexpressible. **(c) Escape
+   hatch**: a prescription may name an executable for exotic gates, which covers
+   everything immediately and puts safety-critical policy back into unreviewed
+   prose — the exact failure mode §1 describes.
+
+   Whichever is chosen must answer: can a reviewer reading only the prescription
+   tell what will be deleted and why it is safe? If not, the prescription is
+   decoration.
+
+2. **Publishing recorded evidence.** Comparison bundles are deliberately raw —
+   real command lines, real absolute paths, real incumbent tool names — because
+   that rawness is what makes their digests independently checkable by someone
+   who was not present. Redaction weakens the evidence; publication exposes a
+   private home-directory layout and the names of private tools. Options: keep
+   evidence in a private sibling repository and publish only findings and
+   digests; publish redacted bundles using the schema's existing `redactions`
+   field and accept weaker checkability; or publish in full. This must be decided
+   before the repository is made public, not after.
+
+3. **Protection provenance on cutover.** §10 states the two compatible shapes —
+   a `protect` verb that writes a marker carrying reason and owner, or a
+   migration that materialises incumbent registry entries as markers and refuses
+   on any it cannot place. Choosing neither is not an option, because the default
+   behaviour of a cutover that ignores an incumbent registry is to silently drop
+   deliberate human protections.
+
+4. **Language.** Go matches the surrounding tools and the "Go for the trusted
+   kernel" decision, at the cost of slower iteration than a scripting language.
+   Draft assumes Go, and the zero-third-party-dependency rule is what makes that
+   choice auditable.
+
+Resolved, recorded here so the reversal is visible rather than silent:
+
+- *Does `hostctl` own scheduling, or only describe and verify it?* The earlier
+  draft answered "describes and verifies; the host's own supervisor remains the
+  authority". That is now **superseded**: `hostctl` owns the units that invoke
+  `hostctl`, and only those, as a scheduled one-shot (§11). The earlier answer
+  was right about the danger — a tool that rewrites arbitrary units is a
+  configuration-management system — and wrong about the remedy, which is an
+  ownership boundary rather than abstinence.
