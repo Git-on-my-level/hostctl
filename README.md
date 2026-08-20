@@ -30,6 +30,14 @@ actually guarantee.
   supervisor units that invoke `hostctl`, as a scheduled one-shot with no
   resident daemon — and touches no unit it did not derive.
 
+`hostctl` pairs with [`agentctl`](https://github.com/Git-on-my-level/agentctl),
+which owns what agent work is running while `hostctl` owns what the machine is.
+The two share a shape — typed CLI, behaviour in the binary, specifics in a
+separate reviewed config repo — and `hostctl` builds and runs with no knowledge
+that `agentctl` exists: the one place they meet is a generic gate asking whether
+another authority still claims a directory, which is the only honest way to
+avoid reclaiming a worktree an agent is working in right now.
+
 `hostctl` does not orchestrate fleets and does not report on them. A fleet
 observer observes and reports; `hostctl` acts and answers; `hostctl`'s
 structured output is what a fleet observer reads.

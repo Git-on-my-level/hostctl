@@ -42,6 +42,8 @@ var knownDivergences = map[string]string{
 	"divergent-marker-both-polarities":            "go-stricter: disjointness of protect_markers and disposable_markers compares two arrays against each other",
 	"divergent-require-undefined-sentinel":        "go-stricter: require_sentinels entries must be keys of the sibling sentinels object; JSON Schema has no cross-member key reference",
 	"divergent-artifact-name-without-parent-rule": "go-stricter: every discovery.artifact_names entry must be a key of a required parent_has_file sentinel's parent_files_by_candidate, two levels away",
+	"divergent-cross-class-identical-roots":       "go-stricter: equality and bounded path ancestry compare roots across two class object members, which JSON Schema cannot express",
+	"divergent-cross-class-reachable-root":        "go-stricter: bounded path ancestry compares roots and depth windows across two class object members, which JSON Schema cannot express",
 }
 
 type agreementCase struct {
@@ -54,6 +56,9 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-bounded-tree", accept: true},
 	{fixture: "valid-worktree-artifacts", accept: true},
 	{fixture: "valid-review-retention-exception", accept: true},
+	{fixture: "valid-cross-class-depth-unreachable", accept: true},
+	{fixture: "valid-cross-class-string-prefix-siblings", accept: true},
+	{fixture: "valid-same-class-overlapping-roots", accept: true},
 
 	{fixture: "invalid-unknown-top-level-field", code: "config_unknown_field"},
 	{fixture: "invalid-unknown-class-field", code: "config_unknown_field"},
@@ -96,6 +101,8 @@ var agreementCorpus = []agreementCase{
 	{fixture: "divergent-marker-both-polarities", code: "config_marker_polarity_conflict"},
 	{fixture: "divergent-require-undefined-sentinel", code: "config_sentinel_undefined"},
 	{fixture: "divergent-artifact-name-without-parent-rule", code: "config_artifact_sentinel_unmapped"},
+	{fixture: "divergent-cross-class-identical-roots", code: "config_cross_class_root_overlap"},
+	{fixture: "divergent-cross-class-reachable-root", code: "config_cross_class_root_overlap"},
 	{fixture: "divergent-empty-candidate-parent-files", code: "config_candidate_mapping_empty"},
 	// Formerly schema-stricter divergences, closed by adding the matching
 	// fail-closed checks to validateStorage.
@@ -135,6 +142,34 @@ func TestGoValidatorAndStorageConfigSchemaAgree(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCrossClassOverlapDiagnosticNamesBothClaims(t *testing.T) {
+	diagnostics := goVerdict(readAgreementFixture(t, "divergent-cross-class-reachable-root"))
+	for _, item := range diagnostics {
+		if item.Code != "config_cross_class_root_overlap" {
+			continue
+		}
+		if item.Path != "/classes/logs/roots/0/path" {
+			t.Fatalf("path=%q", item.Path)
+		}
+		for _, want := range []string{`"cache"`, `"logs"`, `"/var/tmp"`, `"/var/tmp/hostctl/logs"`} {
+			if !strings.Contains(item.Message, want) {
+				t.Fatalf("message %q does not name %s", item.Message, want)
+			}
+		}
+		value, ok := item.Value.(map[string]any)
+		if !ok {
+			t.Fatalf("value=%#v", item.Value)
+		}
+		classes, classesOK := value["classes"].([]string)
+		roots, rootsOK := value["roots"].([]string)
+		if !classesOK || !rootsOK || len(classes) != 2 || len(roots) != 2 {
+			t.Fatalf("value=%#v", item.Value)
+		}
+		return
+	}
+	t.Fatalf("missing overlap diagnostic: %s", formatDiagnostics(diagnostics))
 }
 
 // TestAgreementCorpusIsComplete keeps the fixture directory and the expectation

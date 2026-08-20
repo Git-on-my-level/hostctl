@@ -324,6 +324,28 @@ func TestValidationReportsCompoundClassFailuresWithLocations(t *testing.T) {
 	}
 }
 
+func TestRootsProvablyOverlapUsesPathComponentsAndStatableReach(t *testing.T) {
+	tests := []struct {
+		name        string
+		left, right Root
+		want        bool
+	}{
+		{name: "identical", left: Root{Path: "/var/tmp", MaxDepth: 0}, right: Root{Path: "/var/tmp", MaxDepth: 0}, want: true},
+		{name: "reachable ancestor", left: Root{Path: "/var/tmp", MaxDepth: 2, AllChildren: true}, right: Root{Path: "/var/tmp/hostctl/logs", MaxDepth: 1}, want: true},
+		{name: "depth cannot reach", left: Root{Path: "/var/tmp", MaxDepth: 1, AllChildren: true}, right: Root{Path: "/var/tmp/hostctl/logs", MaxDepth: 1}},
+		{name: "selection not statable", left: Root{Path: "/var/tmp", MaxDepth: 2}, right: Root{Path: "/var/tmp/hostctl/logs", MaxDepth: 1}},
+		{name: "excluded component", left: Root{Path: "/var/tmp", MaxDepth: 2, AllChildren: true, ExcludeNames: []string{"hostctl"}}, right: Root{Path: "/var/tmp/hostctl/logs", MaxDepth: 1}},
+		{name: "string prefix siblings", left: Root{Path: "/var/tmp", MaxDepth: 5, AllChildren: true}, right: Root{Path: "/var/tmpfoo", MaxDepth: 5, AllChildren: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := rootsProvablyOverlap(test.left, test.right); got != test.want {
+				t.Fatalf("rootsProvablyOverlap(%+v, %+v)=%v want=%v", test.left, test.right, got, test.want)
+			}
+		})
+	}
+}
+
 func TestDecodeReportsAllTypeErrorsWithClassPaths(t *testing.T) {
 	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
 	contents := configJSON("darwin:LIVE", now.Add(-time.Hour), now.Add(time.Hour), "")

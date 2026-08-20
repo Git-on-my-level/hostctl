@@ -22,6 +22,7 @@ import (
 
 const DefaultPointer = "/etc/hostctl/config-source"
 const MaxDiagnostics = 50
+const StorageSchemaVersion = "2.0"
 
 type Root struct {
 	Path         string   `json:"path"`
@@ -910,7 +911,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			c.add(code, message, path, safeValue(value))
 		}
 	}
-	check(s.SchemaVersion != "2.0", "config_schema_version_invalid", "schema_version must be 2.0", "/schema_version", s.SchemaVersion)
+	check(s.SchemaVersion != StorageSchemaVersion, "config_schema_version_invalid", "schema_version must be "+StorageSchemaVersion, "/schema_version", s.SchemaVersion)
 	check(s.HostID == "", "config_value_required", "host_id must not be empty", "/host_id", s.HostID)
 	check(len(s.Classes) == 0, "config_classes_invalid", "classes must be a non-empty object", "/classes", nil)
 	check(s.Plans.MaxAgeMinutes <= 0, "config_value_out_of_range", "max_age_minutes must be positive", "/plans/max_age_minutes", s.Plans.MaxAgeMinutes)
@@ -1039,7 +1040,62 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			}
 		}
 	}
+	for leftIndex, leftName := range classNames {
+		leftClass := s.Classes[leftName]
+		for _, rightName := range classNames[leftIndex+1:] {
+			rightClass := s.Classes[rightName]
+			for _, leftRoot := range leftClass.Roots {
+				for rightRootIndex, rightRoot := range rightClass.Roots {
+					if !rootsProvablyOverlap(leftRoot, rightRoot) {
+						continue
+					}
+					rightPath := fmt.Sprintf("%s/roots/%d/path", joinPointer("/classes", rightName), rightRootIndex)
+					c.add("config_cross_class_root_overlap", fmt.Sprintf("classes %q and %q declare overlapping roots %q and %q", leftName, rightName, leftRoot.Path, rightRoot.Path), rightPath, map[string]any{
+						"classes": []string{leftName, rightName}, "roots": []string{leftRoot.Path, rightRoot.Path},
+					})
+				}
+			}
+		}
+	}
 	return c.finish()
+}
+
+func rootsProvablyOverlap(left, right Root) bool {
+	if left.Path == right.Path {
+		return validRootForOverlap(left) && validRootForOverlap(right)
+	}
+	return rootReaches(left, right.Path) || rootReaches(right, left.Path)
+}
+
+func validRootForOverlap(root Root) bool {
+	return root.MaxDepth >= 0 && filepath.IsAbs(root.Path) && filepath.Clean(root.Path) == root.Path
+}
+
+func rootReaches(root Root, descendant string) bool {
+	if !validRootForOverlap(root) || !filepath.IsAbs(descendant) || filepath.Clean(descendant) != descendant {
+		return false
+	}
+	relative, err := filepath.Rel(root.Path, descendant)
+	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return false
+	}
+	for _, excluded := range root.ExcludeNames {
+		for _, component := range strings.Split(relative, string(filepath.Separator)) {
+			if component == excluded {
+				return false
+			}
+		}
+	}
+	// Without all_children, selection depends on globs or filesystem markers;
+	// path ancestry alone cannot prove that this class claims the descendant.
+	return root.AllChildren && pathComponentCount(relative) <= root.MaxDepth
+}
+
+func pathComponentCount(path string) int {
+	if path == "." || path == "" {
+		return 0
+	}
+	return len(strings.Split(path, string(filepath.Separator)))
 }
 
 func safeName(name string) bool {

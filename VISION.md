@@ -134,6 +134,29 @@ Two honest qualifications:
   names of private tools. `SPEC.md` §14 records this as an open decision rather
   than pretending the split is already clean.
 
+## Neighbours
+
+`hostctl` is designed to sit next to
+[`agentctl`](https://github.com/Git-on-my-level/agentctl) rather than under or
+over it. They share a shape on purpose — a typed CLI whose behaviour ships in
+the binary and whose specifics live in a separate reviewed config repository —
+so learning one teaches you most of the other. The division is clean:
+`agentctl` owns what work is running, `hostctl` owns what the machine is.
+
+They earn something from each other in one specific place. A machine that runs
+agents accumulates exactly the kind of directory `hostctl` is meant to reclaim,
+and those directories are the hardest possible case for an age-based rule: a
+worktree an agent is working in *right now* looks, by modification time, exactly
+like one abandoned last week. So `hostctl` gains a gate that asks whether
+another authority still claims a candidate, and `agentctl` is the first thing
+that can answer it.
+
+The dependency runs one way and stays thin. `hostctl` builds, tests, and runs
+with no knowledge that `agentctl` exists; the gate names a generic question and
+an adapter answers it, so a host that has never heard of either tool reports the
+capability unavailable and carries on. `SPEC.md` §10.4 holds the rules, and
+they were written before the first adapter rather than after it.
+
 ## What this will not become
 
 `hostctl` acts on one host per invocation. It has no cross-class ordering, no

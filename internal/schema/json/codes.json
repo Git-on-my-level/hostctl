@@ -153,6 +153,11 @@
       "meaning": "A class coverage block sets both min_matched_items and allow_no_matches, or neither; exactly one is required.",
       "remediation": "In the class coverage block keep either min_matched_items or allow_no_matches, and delete the other."
     },
+    "config_cross_class_root_overlap": {
+      "kind": "config_diagnostic",
+      "meaning": "Two distinct policy classes declare canonical roots whose statable depth windows claim the same filesystem subtree.",
+      "remediation": "Move or narrow one class root, reduce its max_depth, disable all_children, or exclude the overlapping path component so each filesystem subtree is claimed by only one class."
+    },
     "config_decode_failed": {
       "kind": "config_diagnostic",
       "meaning": "The prescription document parsed but could not be decoded into the storage prescription structure.",
