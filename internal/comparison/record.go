@@ -309,9 +309,14 @@ func (r *Recorder) Record(out io.Writer) (Bundle, error) {
 	if err != nil {
 		return Bundle{}, err
 	}
-	freeBefore, err := inventoryFreeBytes(inventoryBefore.Result)
-	if err != nil {
-		return Bundle{}, err
+	// Only a recipe with a free_space step needs the capacity reading, so a
+	// status-only run is not refused over a member it never compares.
+	freeBefore := int64(-1)
+	if recipe.FreeSpace != nil {
+		freeBefore, err = inventoryFreeBytes(inventoryBefore.Result)
+		if err != nil {
+			return Bundle{}, err
+		}
 	}
 	quiescenceBefore, err := structuralDigest(inventoryBefore.Result, recipe.Quiescence.VolatilePointers)
 	if err != nil {
@@ -321,33 +326,34 @@ func (r *Recorder) Record(out io.Writer) (Bundle, error) {
 	// The incumbent free-space reading is taken immediately after hostctl's so
 	// the two readings bracket as little allocation activity as possible; the
 	// tolerance in the recipe is the declared allowance for what is left.
-	r.progress("reading incumbent free space")
-	freeResult := r.exec(ActorIncumbent, recipe.FreeSpace.IncumbentArgv,
-		timeoutOf(recipe.FreeSpace.IncumbentTimeoutSecond, defaultCommandTimeout))
+	//
+	// The whole step is skipped when the recipe declares no free_space, because
+	// not every incumbent has a free-space primitive of its own: where the
+	// incumbent's free-byte reading comes out of its status output, it is a
+	// status field, and running a separate reporter would mean inventing a
+	// measurement the incumbent does not make.
 	freeIncumbent := int64(-1)
 	freeAvailable := false
 	freeReason := ""
-	switch {
-	case freeResult.Err != nil:
-		freeReason = fmt.Sprintf("the reporter could not be run: %v", freeResult.Err)
-	case freeResult.ExitCode != 0:
-		freeReason = fmt.Sprintf("the reporter exited %d", freeResult.ExitCode)
-	default:
-		parsed, parseErr := r.ParseFreeBytes(freeResult.Stdout)
-		if parseErr != nil {
-			freeReason = fmt.Sprintf("its output could not be parsed: %v", parseErr)
-			r.block("incumbent free-space output could not be parsed: %v", parseErr)
-		} else {
-			freeIncumbent, freeAvailable = parsed, true
+	var freeResult CommandResult
+	if recipe.FreeSpace != nil {
+		r.progress("reading incumbent free space")
+		freeResult = r.exec(ActorIncumbent, recipe.FreeSpace.IncumbentArgv,
+			timeoutOf(recipe.FreeSpace.IncumbentTimeoutSecond, defaultCommandTimeout))
+		switch {
+		case freeResult.Err != nil:
+			freeReason = fmt.Sprintf("the reporter could not be run: %v", freeResult.Err)
+		case freeResult.ExitCode != 0:
+			freeReason = fmt.Sprintf("the reporter exited %d", freeResult.ExitCode)
+		default:
+			parsed, parseErr := r.ParseFreeBytes(freeResult.Stdout)
+			if parseErr != nil {
+				freeReason = fmt.Sprintf("its output could not be parsed: %v", parseErr)
+				r.block("incumbent free-space output could not be parsed: %v", parseErr)
+			} else {
+				freeIncumbent, freeAvailable = parsed, true
+			}
 		}
-	}
-	// How far apart the two readings were taken is the term a free-space
-	// tolerance is actually derived from: a tolerance justified by an allocation
-	// rate times an assumed separation is only earned if the separation held.
-	// Recording it lets a reviewer check that arithmetic instead of trusting it.
-	freeSeparation := freeResult.Started.Sub(inventoryCommand.Ended)
-	if freeSeparation < 0 {
-		freeSeparation = -freeSeparation
 	}
 
 	comparison := []Field{}
@@ -403,11 +409,32 @@ func (r *Recorder) Record(out io.Writer) (Bundle, error) {
 		}
 	}
 
-	freeField := CompareFreeBytes(freeBefore, freeIncumbent, freeAvailable,
-		recipe.FreeSpace.ToleranceBytes, recipe.FreeSpace.ToleranceBasis, freeReason)
-	freeField.Evidence += fmt.Sprintf(" The two readings were taken %s apart (hostctl's inventory ended %s, the incumbent reporter started %s).",
-		freeSeparation.Round(time.Millisecond), Stamp(inventoryCommand.Ended), Stamp(freeResult.Started))
-	comparison = append(comparison, freeField)
+	if recipe.FreeSpace != nil {
+		// How far apart the two readings were taken is the term a free-space
+		// tolerance is actually derived from: a tolerance justified by an
+		// allocation rate times an assumed separation is only earned if the
+		// separation held. Recording it lets a reviewer check that arithmetic
+		// instead of trusting it.
+		freeSeparation := freeResult.Started.Sub(inventoryCommand.Ended)
+		if freeSeparation < 0 {
+			freeSeparation = -freeSeparation
+		}
+		freeField := CompareFreeBytes(freeBefore, freeIncumbent, freeAvailable,
+			recipe.FreeSpace.ToleranceBytes, recipe.FreeSpace.ToleranceBasis, freeReason)
+		freeField.Evidence += fmt.Sprintf(" The two readings were taken %s apart (hostctl's inventory ended %s, the incumbent reporter started %s).",
+			freeSeparation.Round(time.Millisecond), Stamp(inventoryCommand.Ended), Stamp(freeResult.Started))
+		comparison = append(comparison, freeField)
+	}
+
+	// The status step: the whole-host comparison, for hosts where there is no
+	// class-level one to make.
+	if recipe.Status != nil {
+		statusFields, statusBlockers := r.recordStatus(*recipe.Status)
+		comparison = append(comparison, statusFields...)
+		for _, blocker := range statusBlockers {
+			r.block("%s", blocker)
+		}
+	}
 
 	// 4/5. After inventory, after evidence, structural quiescence.
 	r.progress("reading storage inventory (after)")
@@ -634,6 +661,84 @@ func (r *Recorder) planCandidates(configPath, class string) (CandidateSet, strin
 	return set, ""
 }
 
+// recordStatus runs the status step's two commands and reduces them to one
+// comparison entry per declared field.
+//
+// Both commands go through the recorder's ordinary paths, so both land in
+// commands[] with their argv, exit code, and output digests: there is no reading
+// in a bundle that is not traceable to a command line a reviewer can re-run.
+//
+// The returned blockers are reasons the bundle is not acceptance evidence. A
+// side that produced no readable document blocks, because a status comparison
+// whose fields are all unavailable is a run that compared nothing -- and the
+// entries are still emitted, naming the pointers, since omission is not
+// agreement.
+func (r *Recorder) recordStatus(status StatusStep) ([]Field, []string) {
+	var blockers []string
+
+	r.progress("comparing host status (%d fields)", len(status.Fields))
+	arguments := append(append([]string{}, status.HostctlCommand...), "--config", r.Recipe.ConfigPath)
+	_, statusEnvelope, err := r.hostctl(arguments...)
+	if err != nil {
+		reason := err.Error()
+		blockers = append(blockers, "the hostctl status command failed, so no status field has a hostctl value: "+reason)
+		return StatusFieldsUnavailable(status.Fields, FindingUnavailableHostctl, reason), blockers
+	}
+	hostctlDocument, err := decodeJSON(statusEnvelope.Result)
+	if err != nil {
+		reason := fmt.Sprintf("the hostctl status result could not be decoded: %v", err)
+		blockers = append(blockers, reason)
+		return StatusFieldsUnavailable(status.Fields, FindingUnavailableHostctl, reason), blockers
+	}
+
+	incumbentResult := r.exec(ActorIncumbent, status.IncumbentArgv,
+		timeoutOf(status.IncumbentTimeoutSeconds, defaultCommandTimeout))
+	incumbentReason := ""
+	switch {
+	case incumbentResult.Err != nil:
+		incumbentReason = fmt.Sprintf("the status reporter could not be run: %v", incumbentResult.Err)
+	case incumbentResult.ExitCode != 0:
+		incumbentReason = fmt.Sprintf("the status reporter exited %d", incumbentResult.ExitCode)
+	}
+	var incumbentDocument any
+	if incumbentReason == "" {
+		incumbentDocument, err = decodeJSON(incumbentResult.Stdout)
+		if err != nil {
+			incumbentReason = fmt.Sprintf("its output is not JSON this harness can read: %v", err)
+		}
+	}
+	if incumbentReason != "" {
+		blockers = append(blockers, "the incumbent status reporter produced no readable document: "+incumbentReason)
+		return StatusFieldsUnavailable(status.Fields, FindingUnavailableIncumbent, incumbentReason), blockers
+	}
+
+	fields := make([]Field, 0, len(status.Fields))
+	for _, spec := range status.Fields {
+		field := CompareStatusField(spec, hostctlDocument, incumbentDocument)
+		switch field.Finding {
+		case FindingIndeterminate:
+			blockers = append(blockers, fmt.Sprintf("%s is indeterminate: %s", field.Field, field.Evidence))
+		case FindingUnavailableHostctl:
+			blockers = append(blockers, fmt.Sprintf("%s has no hostctl value: %s", field.Field, field.Evidence))
+		}
+		fields = append(fields, field)
+	}
+	return fields, blockers
+}
+
+// decodeJSON decodes a document with UseNumber, so a byte count larger than
+// float64 represents exactly is not silently rounded on its way into a
+// comparison about byte counts.
+func decodeJSON(data []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var document any
+	if err := decoder.Decode(&document); err != nil {
+		return nil, err
+	}
+	return document, nil
+}
+
 // storagePlan is the subset of the storage-plan artifact the harness compares.
 type storagePlan struct {
 	StorageClasses []string `json:"storage_classes"`
@@ -755,10 +860,7 @@ func RemovePointer(document any, pointer string) (any, error) {
 	if !strings.HasPrefix(pointer, "/") {
 		return nil, fmt.Errorf("%q is not an RFC 6901 pointer", pointer)
 	}
-	tokens := strings.Split(pointer[1:], "/")
-	for index := range tokens {
-		tokens[index] = strings.ReplaceAll(strings.ReplaceAll(tokens[index], "~1", "/"), "~0", "~")
-	}
+	tokens := pointerTokens(pointer)
 	if tokens[len(tokens)-1] == wildcardToken {
 		return nil, fmt.Errorf("pointer %q ends in %q: removing every member of a container is not a declaration that one field is volatile", pointer, wildcardToken)
 	}
@@ -774,6 +876,108 @@ func RemovePointer(document any, pointer string) (any, error) {
 
 // wildcardToken is the pointer token standing for every element of an array.
 const wildcardToken = "*"
+
+// pointerTokens splits an RFC 6901 pointer into its unescaped tokens. The
+// pointer must already be known to start with "/".
+func pointerTokens(pointer string) []string {
+	tokens := strings.Split(pointer[1:], "/")
+	for index := range tokens {
+		tokens[index] = strings.ReplaceAll(strings.ReplaceAll(tokens[index], "~1", "/"), "~0", "~")
+	}
+	return tokens
+}
+
+// ReadPointer resolves an RFC 6901 pointer against a decoded JSON document.
+//
+// It is the read counterpart of RemovePointer and deliberately does NOT share
+// its "*" extension: a wildcard names a set of values, and a field compared as
+// one value cannot be given a set. A pointer containing "*" is refused rather
+// than being read as an object key of that name, so that one spelling never
+// means two things across the two functions.
+//
+// The three-way return is the whole point. Absence is data, not failure: a
+// member the other tool simply does not report becomes an unavailable_* finding
+// with the pointer named, which is a recorded outcome a reviewer can act on. An
+// error is reserved for the cases where the recipe and the document disagree
+// about shape -- a numeric token where an array was expected, a token under a
+// scalar -- because those mean the recipe is describing a document neither tool
+// emits, and reading that as "absent" would quietly turn a stale recipe into a
+// bundle full of unavailable findings.
+func ReadPointer(document any, pointer string) (any, bool, error) {
+	if pointer == "" {
+		// RFC 6901: the empty pointer names the whole document.
+		return document, true, nil
+	}
+	if !strings.HasPrefix(pointer, "/") {
+		return nil, false, fmt.Errorf("%q is not an RFC 6901 pointer", pointer)
+	}
+	node := document
+	for _, token := range pointerTokens(pointer) {
+		if token == wildcardToken {
+			return nil, false, fmt.Errorf("pointer %q contains %q: a wildcard read has no single value", pointer, wildcardToken)
+		}
+		switch container := node.(type) {
+		case map[string]any:
+			value, present := container[token]
+			if !present {
+				return nil, false, nil
+			}
+			node = value
+		case []any:
+			index, err := arrayIndex(token)
+			if err != nil {
+				return nil, false, fmt.Errorf("pointer %q: %q does not index an array of %d element(s): %w", pointer, token, len(container), err)
+			}
+			if index >= len(container) {
+				return nil, false, nil
+			}
+			node = container[index]
+		default:
+			return nil, false, fmt.Errorf("pointer %q: %q is not inside a JSON object or array, but under a %s", pointer, token, jsonTypeName(node))
+		}
+	}
+	return node, true, nil
+}
+
+// arrayIndex parses an array index token. RFC 6901 spells indices as decimal
+// digits with no leading zeros, and reserves "-" for the element after the last,
+// which no document contains.
+func arrayIndex(token string) (int, error) {
+	if token == "-" {
+		return 0, fmt.Errorf("%q names the element after the last, which no document contains", token)
+	}
+	if token == "" {
+		return 0, fmt.Errorf("an empty token is not an array index")
+	}
+	if len(token) > 1 && token[0] == '0' {
+		return 0, fmt.Errorf("an array index may not have leading zeros")
+	}
+	index, err := strconv.Atoi(token)
+	if err != nil || index < 0 {
+		return 0, fmt.Errorf("not a non-negative integer")
+	}
+	return index, nil
+}
+
+// jsonTypeName names a decoded JSON value's type for evidence prose.
+func jsonTypeName(value any) string {
+	switch value.(type) {
+	case nil:
+		return "null"
+	case bool:
+		return "boolean"
+	case string:
+		return "string"
+	case json.Number, float64, int, int64:
+		return "number"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "object"
+	default:
+		return fmt.Sprintf("%T", value)
+	}
+}
 
 // removeAt walks node along tokens and deletes the member the final token names
 // from every container the path reaches, counting the deletions in matched.
