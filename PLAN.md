@@ -51,7 +51,7 @@ contract.
 
 File names under `docs/` still carry real host labels, because renaming recorded
 evidence would break the traceability that makes it evidence. Whether that
-subtree is published at all is an open decision (SPEC §13.2).
+subtree is published at all is an open decision (SPEC §14.1).
 
 The two Mac incumbents are structurally different on purpose. Deriving the
 interface from both is what stops it from being either one's shape wearing a
@@ -69,7 +69,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M3 — typed fleet collection | not started |
 | M4 — supervisor class and self-scheduling | not started |
 | M5 — first cutover | not started |
-| M6 — the second class | not started |
+| M6 — the next class | not started |
 
 ## M0 — contract kernel and read-only Darwin parity
 
@@ -384,7 +384,7 @@ an explicit unsupported finding, never a false healthy result.
 ## M4 — supervisor class and self-scheduling
 
 Scope: the `supervisor` class, unit derivation, the `<class> auto` verb, and
-install-time and run-time drift detection, per SPEC §11. This is the milestone
+install-time and run-time drift detection, per SPEC §12. This is the milestone
 that reverses the earlier "host supervisors remain authoritative" position, and
 it is deliberately placed after mutation is proven rather than before: a tool
 that schedules itself before it can be trusted to act is a tool that acts
@@ -432,7 +432,7 @@ Accepted when:
 
 1. Incumbent protections are enumerated first, and any that cannot be
    materialised in hostctl's own protection model refuse the cutover rather than
-   being dropped. The open decision in SPEC §13.3 must be resolved before this
+   being dropped. The open decision in SPEC §14.2 must be resolved before this
    milestone starts.
 2. The cutover is ordered and each step is verified: record the incumbent
    candidate set, disable the incumbent unit, verify it inactive, then enable
@@ -448,7 +448,7 @@ Accepted when:
    Removing it is a separate decision after the window, not part of this
    milestone.
 
-## M6 — the second class
+## M6 — the next class
 
 Scope: whichever class next has **two independent implementations to derive its
 interface from** (SPEC §3). Candidate order follows what the reference hosts
@@ -460,11 +460,18 @@ real-host comparison, bounded plan, dry run, mutation, and only then a
 supervisor unit. A class that tries to skip a step because it "obviously" cannot
 hurt anything is exactly the class that will.
 
-What M6 must additionally prove, being the first class after `storage`: that the
-envelope, exit table, config-state handling, locking, and journal are genuinely
-class-generic and not storage-shaped. Anything that has to be special-cased for
-the second class was never generic, and the fix belongs in the kernel rather
-than in the new class.
+Strictly, `supervisor` (M4) is the second class, and the kernel-genericity
+proof starts there: M4 already runs the envelope, exit table, config-state,
+locking, and journal machinery for a non-storage class. But `supervisor` is a
+special tenant — its subject includes hostctl's own units — so M6 is where the
+claim is made in full, on a class with an outside incumbent: the envelope,
+exit table, config-state handling, locking, journal, and SPEC §10's
+prescription skeleton must carry it without special-casing. Anything that has
+to be special-cased for this class was never generic, and the fix belongs in
+the kernel rather than in the new class. That includes the gate vocabulary:
+M6's class defines its candidate kind and gate predicates under SPEC §10's
+admission rules, and a predicate that only makes sense for file deletion does
+not migrate into the generic vocabulary.
 
 ## Deferred
 
@@ -475,7 +482,7 @@ than in the new class.
   and state paths plus the context schema are the migration seam. No root is
   chosen here for locks, notes, scratch, journals, or other tool state.
 - `secrets` class. Specified only when headed and headless adapters are designed
-  together (SPEC §12).
+  together (SPEC §13).
 - `network`, and any class for which a second implementation does not yet exist.
 - Removing an incumbent entirely. M5 makes hostctl a class's acting authority
   and deliberately leaves the incumbent installed and re-enablable. Uninstalling
@@ -496,7 +503,7 @@ here so the reversal is visible rather than silent:
 | Risk | Enforced mitigation |
 |---|---|
 | Interface born Mac-shaped | M0L gates schema freeze; M2L gates portable mutation on a real headless Linux host |
-| Interface born storage-shaped | M6 requires the kernel to carry a second class without special-casing |
+| Interface born storage-shaped | M4 runs the kernel for a non-storage class; M6 proves it in full on a class with an outside incumbent |
 | Scope creep into config management | SPEC §2 hard-stop plus schema rejection of composition fields |
 | Silent no-op or selector drift | Required coverage floors, the 76/2/0 regression fixture, and `ineffective_reclaim` failure |
 | An adapter overstates assurance | Closed constraint schemas, evidence bases, expiry, and adversarial capability tests |
@@ -505,4 +512,4 @@ here so the reversal is visible rather than silent:
 | Read-only commands mutate indirectly | Before/after filesystem, process, supervisor, and runtime-path snapshots |
 | Unattended runs hide failure | `auto` emits its plan and outcomes, and reports `ineffective_reclaim` rather than success |
 | Self-scheduling becomes unit management | M4 criterion 5: a unit hostctl did not derive is never touched |
-| Prescriptions grow into programs | SPEC §13.1 is an open decision with a stated review question, not an accretion |
+| Prescriptions grow into programs | SPEC §10: conjunction-only gate vocabulary, no executable escape hatch, and forbidden constructs named in advance |

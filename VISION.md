@@ -48,11 +48,13 @@ repository ships roots, thresholds, names, and pins. A rule that can only be
 expressed by adding a host-specific branch to the binary is a design failure,
 not a feature request — and so is a prescription that has grown into a program.
 
-This principle is load-bearing and it is currently under strain. It is not yet
-settled how much policy the prescription schema should be able to express before
-it becomes a programming language with a JSON syntax, or how little before every
-new host needs a code change. `SPEC.md` §13 states that question formally.
-Answering it is the single highest-leverage design decision remaining.
+This principle is load-bearing, and where the line falls is now decided rather
+than aspirational: a prescription states safety policy as a closed, conjunctive
+vocabulary of typed gates the binary ships, and parameterises compiled
+algorithms — it never names an executable, and its gate language is bounded so
+that adding a gate can only narrow what may be destroyed. `SPEC.md` §10 is the
+contract; the review test is that a reviewer reading only the prescription can
+tell what will be deleted and why it is safe.
 
 **2. Earn the right to mutate.**
 
@@ -83,11 +85,13 @@ reason a thing did not happen is as machine-readable as the thing happening.
 
 ## Ownership of scheduling
 
-`hostctl` owns its own scheduling. On install, and on every run, it writes and
-repairs the supervisor unit that invokes it — a launchd calendar or interval
-job, a systemd timer, whatever the host's supervisor is — so that adopting
-`hostctl` on a machine does not also mean hand-writing and hand-maintaining a
-unit file per class.
+`hostctl` owns its own scheduling. On install, and on every run, it checks the
+supervisor unit that invokes it — a launchd calendar or interval job, a systemd
+timer, whatever the host's supervisor is — against the unit it would derive
+from the prescription, and repairs it only as a planned, journaled mutation.
+Adopting `hostctl` on a machine therefore does not mean hand-writing and
+hand-maintaining a unit file per class, and it also does not mean a read-only
+command ever silently rewrites one.
 
 That unit invokes a **scheduled one-shot**: the process starts, takes its locks,
 does bounded work, journals what it did, and exits. There is no resident
@@ -127,7 +131,7 @@ Two honest qualifications:
   lines, real absolute paths, and real incumbent tooling, because that rawness
   is exactly what makes their digests independently checkable. Redacting them
   weakens the evidence; publishing them exposes a home-directory layout and the
-  names of private tools. `SPEC.md` §13 records this as an open decision rather
+  names of private tools. `SPEC.md` §14 records this as an open decision rather
   than pretending the split is already clean.
 
 ## What this will not become

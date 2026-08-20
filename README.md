@@ -21,13 +21,18 @@ actually guarantee.
   prescription *and* that the prescription still matches the host — the second
   direction being the one that catches a tool which has quietly stopped
   matching reality while still reporting success.
+- **Prescriptions are declarative, and bounded.** Safety policy is stated as a
+  closed vocabulary of typed gates the binary ships; a prescription composes
+  them by conjunction only and can never name an executable, so a reviewer
+  reading only the prescription can tell what may be deleted and why it is
+  safe (SPEC §10).
 - **It schedules itself.** `hostctl` derives, installs, and repairs the
   supervisor units that invoke `hostctl`, as a scheduled one-shot with no
   resident daemon — and touches no unit it did not derive.
 
-`hostctl` does not orchestrate fleets and does not report on them. `fleetctl`
-observes and reports; `hostctl` acts and answers; `hostctl`'s structured output
-is what `fleetctl` reads.
+`hostctl` does not orchestrate fleets and does not report on them. A fleet
+observer observes and reports; `hostctl` acts and answers; `hostctl`'s
+structured output is what a fleet observer reads.
 
 [VISION.md](VISION.md) states what this is for and where it is going.
 [SPEC.md](SPEC.md) is the contract; [PLAN.md](PLAN.md) is the order in which the
@@ -50,7 +55,10 @@ hostctl config source init --remote GIT_URL --ref REF
 hostctl config source status
 hostctl config source update --plan
 hostctl config source update
+hostctl config lint --config DIR
 hostctl schema
+hostctl help
+hostctl explain --code CODE
 hostctl version
 ```
 
