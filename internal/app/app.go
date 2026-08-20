@@ -451,6 +451,11 @@ type finding struct {
 	Evidence map[string]any `json:"evidence"`
 }
 
+// overlapPathSampleLimit caps the paths named in one cross-class overlap
+// finding. The shared-path count is always reported in full; only the sample
+// is bounded, and a truncated sample says so.
+const overlapPathSampleLimit = 8
+
 func doctorResult(o model.Observation, growth model.Growth, storage *config.Storage, classes map[string]storageeval.Report, planLimits *storageplan.Limits) (map[string]any, bool) {
 	findings := []finding{}
 	healthy := true
@@ -508,6 +513,17 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 		classList = append(classList, report)
 	}
 	sort.Slice(classList, func(i, j int) bool { return classList[i].Name < classList[j].Name })
+	// Two classes matching the same concrete path is a prescription defect, not
+	// a host-health measurement. Validation already rejects overlap the declared
+	// roots prove; this reports the remainder, which only exists once globs or
+	// markers have been observed on disk. Warning, not critical: the defect is
+	// real and independent-class apply would contend, but nothing has been
+	// destroyed yet. Information is reserved for inputs that could not be
+	// judged (short growth window, unmeasured pool).
+	if overlap := crossClassPathOverlapFindings(classList); len(overlap) > 0 {
+		findings = append(findings, overlap...)
+		healthy = false
+	}
 	result := map[string]any{
 		"direction": "both", "prescription_checked": true, "healthy": healthy, "findings": findings, "classes": classList,
 		"doctor_state": map[string]any{"ineffective_reclaim_streak": map[string]any{"status": "unavailable", "consecutive": nil, "reason": "storage apply and its durable operational journal are not implemented in this pass"}},
@@ -517,6 +533,68 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 		result["plan_limits"] = *planLimits
 	}
 	return result, healthy
+}
+
+func crossClassPathOverlapFindings(reports []storageeval.Report) []finding {
+	out := []finding{}
+	for i := 0; i < len(reports); i++ {
+		left := sortedCopy(reports[i].MatchedPaths)
+		for j := i + 1; j < len(reports); j++ {
+			shared := intersectSortedStrings(left, sortedCopy(reports[j].MatchedPaths))
+			if len(shared) == 0 {
+				continue
+			}
+			out = append(out, crossClassPathOverlapFinding(reports[i].Name, reports[j].Name, shared))
+		}
+	}
+	return out
+}
+
+func crossClassPathOverlapFinding(left, right string, shared []string) finding {
+	truncated := len(shared) > overlapPathSampleLimit
+	limit := len(shared)
+	if truncated {
+		limit = overlapPathSampleLimit
+	}
+	sample := append([]string{}, shared[:limit]...)
+	message := fmt.Sprintf("classes %q and %q both matched %d candidate paths", left, right, len(shared))
+	if len(shared) == 1 {
+		message = fmt.Sprintf("classes %q and %q both matched candidate path %q", left, right, shared[0])
+	}
+	if truncated {
+		message += fmt.Sprintf("; sample truncated after %d", overlapPathSampleLimit)
+	}
+	return finding{"storage_cross_class_path_overlap", "warning", message, map[string]any{
+		"classes":          []string{left, right},
+		"path_count":       len(shared),
+		"sample_paths":     sample,
+		"sample_truncated": truncated,
+		"sample_limit":     overlapPathSampleLimit,
+	}}
+}
+
+func sortedCopy(values []string) []string {
+	out := append([]string{}, values...)
+	sort.Strings(out)
+	return out
+}
+
+func intersectSortedStrings(left, right []string) []string {
+	i, j := 0, 0
+	shared := []string{}
+	for i < len(left) && j < len(right) {
+		switch {
+		case left[i] < right[j]:
+			i++
+		case left[i] > right[j]:
+			j++
+		default:
+			shared = append(shared, left[i])
+			i++
+			j++
+		}
+	}
+	return shared
 }
 
 func evaluateClasses(storage *config.Storage, now time.Time) map[string]storageeval.Report {
