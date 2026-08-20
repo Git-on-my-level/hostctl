@@ -116,6 +116,11 @@ func harnessRequiredFlagArgs(command harnessCommand) []string {
 			args = append(args, "--config", "/nonexistent/conformance-config")
 		case "--code":
 			args = append(args, "--code", "conformance-fabricated-code")
+		case "--plan":
+			// storage apply's --plan takes exactly one plan artifact path
+			// (SPEC §5). A path that names nothing is deliberate: apply must
+			// produce a well-formed envelope for a plan that is not there.
+			args = append(args, "--plan", "/nonexistent/conformance-plan.json")
 		default:
 			args = append(args, flag)
 		}
@@ -126,15 +131,15 @@ func harnessRequiredFlagArgs(command harnessCommand) []string {
 // harnessInvocation is one cell of the conformance matrix.
 type harnessInvocation struct {
 	command harnessCommand
-	plan    bool
+	variant harnessVariant
 	state   string // config state, or "" when the command takes no --config
 	probeOK bool
 }
 
 func (i harnessInvocation) label() string {
 	parts := []string{i.command.name}
-	if i.plan {
-		parts = append(parts, "plan")
+	if i.variant != variantBase {
+		parts = append(parts, string(i.variant))
 	}
 	if i.state != "" {
 		parts = append(parts, i.state)
@@ -166,18 +171,14 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 	var invocations []harnessInvocation
 	for _, name := range harnessCommandNames(table) {
 		command := table.Commands[name]
-		planVariants := []bool{false}
-		if command.supportsPlan() {
-			planVariants = append(planVariants, true)
-		}
 		states := []string{""}
 		if command.allows("--config") {
 			states = harnessConfigStates
 		}
-		for _, plan := range planVariants {
+		for _, variant := range command.variants() {
 			for _, state := range states {
 				for _, probeOK := range []bool{true, false} {
-					invocations = append(invocations, harnessInvocation{command: command, plan: plan, state: state, probeOK: probeOK})
+					invocations = append(invocations, harnessInvocation{command: command, variant: variant, state: state, probeOK: probeOK})
 				}
 			}
 		}
@@ -191,7 +192,7 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 			if invocation.state != "" {
 				configPath = fixtures[invocation.state]
 			}
-			argv := harnessArgv(command, invocation.plan, configPath)
+			argv := harnessArgv(command, invocation.variant, configPath)
 
 			// SourcePaths always points inside a private temp dir so the managed
 			// config source can never be the host's real one.
@@ -219,11 +220,8 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 			envelope, exit := a.Run(request)
 			t.Logf("argv=%v exit=%d ok=%v side_effect=%s config_state=%s", argv, exit, envelope.OK, envelope.SideEffectClass, envelope.Config.State)
 
-			resultRequired := command.ResultSchema != ""
-			if invocation.plan {
-				resultRequired = command.PlanResultSchema != ""
-			}
-			harnessAssertEnvelope(t, command, envelope, exit, invocation.plan, resultRequired)
+			resultRequired := command.effectiveResultSchema(invocation.variant) != ""
+			harnessAssertEnvelope(t, command, envelope, exit, invocation.variant, resultRequired)
 
 			// requires_ready_config is a fail-closed promise: outside the ready
 			// state the command must refuse with the config exit and no result.
@@ -267,11 +265,14 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 // declares --config as a required flag already carries the placeholder from
 // harnessRequiredFlagArgs; its value is replaced rather than appended, because
 // the parser rejects a repeated --config.
-func harnessArgv(command harnessCommand, plan bool, configPath string) []string {
+func harnessArgv(command harnessCommand, variant harnessVariant, configPath string) []string {
 	argv := append([]string{}, command.Argv...)
 	argv = append(argv, harnessRequiredFlagArgs(command)...)
-	if plan && command.allows("--plan") {
+	switch variant {
+	case variantPlan:
 		argv = append(argv, "--plan")
+	case variantDryRun:
+		argv = append(argv, "--dry-run")
 	}
 	if configPath != "" && command.allows("--config") {
 		replaced := false
@@ -324,7 +325,7 @@ func TestDoctorDriftFailureKeepsItsResult(t *testing.T) {
 	if exit != contract.ExitRefusal {
 		t.Fatalf("drift exit=%d want %d errors=%+v", exit, contract.ExitRefusal, envelope.Errors)
 	}
-	harnessAssertEnvelope(t, command, envelope, exit, false, false)
+	harnessAssertEnvelope(t, command, envelope, exit, variantBase, false)
 	if envelope.Result == nil {
 		t.Error("drift refusal dropped its doctor result")
 	}
@@ -350,12 +351,12 @@ func TestEnvelopeFailurePathsStillCarryTheEnvelope(t *testing.T) {
 					return configsource.Paths{}, fmt.Errorf("conformance: managed source paths unavailable")
 				},
 			}
-			request, err := a.Parse(harnessArgv(command, false, ""))
+			request, err := a.Parse(harnessArgv(command, variantBase, ""))
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
 			envelope, exit := a.Run(request)
-			harnessAssertEnvelope(t, command, envelope, exit, false, command.ResultSchema != "")
+			harnessAssertEnvelope(t, command, envelope, exit, variantBase, command.ResultSchema != "")
 			if _, err := contract.Marshal(envelope); err != nil {
 				t.Fatalf("marshal: %v", err)
 			}

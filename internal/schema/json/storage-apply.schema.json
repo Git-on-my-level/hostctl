@@ -1,0 +1,298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-apply/1.0",
+  "title": "hostctl storage apply dry-run result",
+  "description": "What `storage apply --plan <path> --dry-run` would do, having done nothing. dry_run and mutated are an explicit machine-checkable statement that no file, lock inode, journal record or directory was created, written, removed or renamed. The result carries the whole-plan verdict (SPEC section 6 validation), the per-action re-check decision against each literal path, and the lock and journal state apply would find by inspection alone.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "dry_run",
+    "mutated",
+    "plan",
+    "validation",
+    "lock",
+    "journal",
+    "actions",
+    "summary",
+    "would_proceed",
+    "blockers"
+  ],
+  "properties": {
+    "dry_run": {
+      "const": true,
+      "description": "Always true in this milestone: mutating apply is not implemented and refuses rather than degrading into a dry run."
+    },
+    "mutated": {
+      "const": false,
+      "description": "Always false. Nothing on this host was changed to produce this result."
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "digest",
+        "created_at",
+        "expires_at",
+        "action_count",
+        "storage_classes"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The --plan path, read once into memory before validation; later changes to that file are not followed."
+        },
+        "digest": {
+          "type": "string",
+          "description": "The digest the artifact carries. Whether it hashes to that digest is a validation refusal, not a field."
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "action_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "storage_classes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "passed",
+        "refusals"
+      ],
+      "properties": {
+        "passed": {
+          "type": "boolean"
+        },
+        "refusals": {
+          "type": "array",
+          "description": "Every reason the plan may not be applied, not just the first. Empty when passed is true.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message",
+              "action_index",
+              "path"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A registered plan_* refusal code."
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "action_index": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Index into the plan's action list for a per-action refusal; null for a whole-plan refusal."
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The literal path of that action, or null when the refusal is not about one action."
+              }
+            }
+          }
+        }
+      }
+    },
+    "lock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "state",
+        "would_acquire",
+        "detail"
+      ],
+      "description": "The per-class exclusive lock inode, observed by lstat and a non-blocking shared flock probe on the inode that already exists. A dry run never provisions it: an absent inode is an installation defect to report, never to repair in passing.",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "null when the runtime path scheme could not be resolved on this host."
+        },
+        "state": {
+          "enum": [
+            "free",
+            "held",
+            "absent",
+            "indeterminate"
+          ],
+          "description": "free: the inode exists and nobody holds it. held: another process holds it, so apply would refuse rather than wait. absent: no inode, so apply would refuse with an installation defect. indeterminate: it could not be examined, which fails closed and is never read as free."
+        },
+        "would_acquire": {
+          "type": "boolean",
+          "description": "Whether a mutating apply would go on to take this lock exclusively, which it does only once the whole-plan gates pass."
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "journal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "exists",
+        "uncertain_prior_actions",
+        "would_append",
+        "detail"
+      ],
+      "description": "The operational journal apply would append to, read only. A journal that does not exist is not created here: an empty journal file would make a later run believe an apply had started.",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "uncertain_prior_actions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Actions a previous run recorded as started with no outcome. Never negative: an absent or unreplayable journal is zero, with exists false or a detail saying why."
+        },
+        "would_append": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "description": "One entry per planned action, in plan order, when the whole-plan gates passed. Empty when they did not: an action list computed from a plan that may not be acted on would read as authorisation it is not.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "path",
+          "operation",
+          "decision",
+          "result_if_unacted",
+          "reason"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "operation": {
+            "enum": [
+              "remove_file",
+              "remove_directory"
+            ]
+          },
+          "decision": {
+            "enum": [
+              "act",
+              "already_absent",
+              "skip_gate",
+              "indeterminate"
+            ],
+            "description": "act: the observed object is the exact planned target. already_absent: lstat reported ENOENT, which is the action's intent already satisfied. skip_gate: something else occupies the path. indeterminate: lstat failed for a reason other than ENOENT, so the target could not be examined and is neither acted on nor called gone."
+          },
+          "result_if_unacted": {
+            "enum": [
+              "already_absent",
+              "skipped_gate",
+              "uncertain"
+            ],
+            "description": "The SPEC section 6 result this action would carry if the run stopped here without a syscall. An act decision is uncertain, never applied, because nothing was performed; applied and failed are unreachable in a dry run."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "act",
+        "already_absent",
+        "skip_gate",
+        "indeterminate",
+        "would_reclaim_bytes",
+        "would_act"
+      ],
+      "properties": {
+        "act": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "already_absent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skip_gate": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indeterminate": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "would_reclaim_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Planned size summed over act actions only. A skipped, absent or unexaminable target reclaims nothing."
+        },
+        "would_act": {
+          "type": "boolean"
+        }
+      }
+    },
+    "would_proceed": {
+      "type": "boolean",
+      "description": "Whether a mutating apply, run right now, would get as far as its first destructive syscall. This is not summary.would_act, which rolls up the per-action re-check and says nothing about whether apply could start: a plan can validate cleanly and still be refused because the class lock inode was never provisioned. False whenever blockers is non-empty. True is not a promise of success — each action is re-checked again at the moment it is acted on."
+    },
+    "blockers": {
+      "type": "array",
+      "description": "Every reason would_proceed is false, in the order a mutating apply would encounter them: plan refusal codes, then class_apply_unavailable, then the class lock, then the journal. Empty exactly when would_proceed is true.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

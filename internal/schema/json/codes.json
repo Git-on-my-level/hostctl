@@ -58,6 +58,41 @@
     }
   },
   "codes": {
+    "apply_capability_unavailable": {
+      "kind": "warning",
+      "meaning": "A storage apply dry run completed, but the capability a mutating apply requires (class_apply) is absent, not supported, or not executable on this host. The dry run reports what apply would do to each target; it does not claim apply may run.",
+      "remediation": "Run `hostctl capabilities storage` to see class_apply's status and constraints. Until it is supported and executable, treat the dry run as a report about the plan and the host, not as authorisation to mutate."
+    },
+    "apply_class_not_in_plan": {
+      "kind": "error",
+      "meaning": "The --class name given to storage apply is not one of the plan artifact's storage_classes. A frozen plan is applied whole or not at all, so --class asserts what the plan covers rather than selecting part of it.",
+      "remediation": "Drop --class, or re-run with a class the artifact lists in result.plan.storage_classes; freeze a new plan with `hostctl storage plan --class <name>` if the intent was to plan that class alone."
+    },
+    "apply_journal_uncertain_actions": {
+      "kind": "warning",
+      "meaning": "The operational journal holds actions a previous run recorded as started with no recorded outcome. Per SPEC section 6 those are uncertain, never assumed applied, and are resolved only by re-checking their exact targets.",
+      "remediation": "Read the journal named in details.journal to see which targets are uncertain; a fresh plan and its re-check are what resolve them, never a manual edit of the journal."
+    },
+    "apply_not_implemented": {
+      "kind": "error",
+      "meaning": "storage apply was invoked without --dry-run. Mutating apply is not implemented in this milestone, and the command refuses rather than silently behaving as a dry run: a caller that believes a deletion happened is worse off than one told nothing happened.",
+      "remediation": "Run the argv in the next_storage_apply_dry_run next action: the same command with --dry-run, which reports exactly what apply would do to every planned target."
+    },
+    "apply_plan_malformed": {
+      "kind": "error",
+      "meaning": "The file named by --plan is not a decodable storage plan artifact: it carries unknown or ill-typed members, or more than one JSON document.",
+      "remediation": "Pass the `result` object of a `hostctl storage plan` run, saved verbatim; a plan is digest-bound and cannot be edited or assembled by hand."
+    },
+    "apply_plan_unreadable": {
+      "kind": "error",
+      "meaning": "The file named by --plan could not be read: it is absent, is not a file, or permission was denied.",
+      "remediation": "Check the path and its permissions; re-freeze the plan with `hostctl storage plan` and save the result if the artifact is gone."
+    },
+    "apply_refused": {
+      "kind": "error",
+      "meaning": "The plan failed one or more whole-plan gates and may not be applied. Every reason is reported in result.validation.refusals, each with its own plan_* refusal code; no per-action work was done.",
+      "remediation": "Run `hostctl explain --code <plan_*>` on each refusal code in result.validation.refusals, fix the cause, then freeze and review a fresh plan with `hostctl storage plan`."
+    },
     "capability_requirement_unsatisfied": {
       "kind": "error",
       "meaning": "One or more --require capability expressions were not satisfied by the adapter's capability projection. A requirement naming a capability or constraint absent from the projection is unsatisfied by definition (missing never satisfies, SPEC §4), so a misspelled name also lands here with actual and basis null.",
@@ -473,6 +508,16 @@
       "kind": "next_action",
       "meaning": "Suggested next command: plan a config source update, because the prescription in use is stale (its validity window has elapsed) and a newer reviewed commit may already exist.",
       "remediation": "Run the argv in details.argv: `hostctl config source update --plan`; run it without --plan to apply."
+    },
+    "next_storage_apply_dry_run": {
+      "kind": "next_action",
+      "meaning": "Suggested next command: run the same apply with --dry-run, because mutating apply is not implemented and the dry run is the only form that reports anything.",
+      "remediation": "Run the argv in details.argv: `hostctl storage apply --plan <path> --dry-run`."
+    },
+    "next_storage_plan": {
+      "kind": "next_action",
+      "meaning": "Suggested next command: freeze a fresh plan, because the artifact on disk did not pass the whole-plan gates and no edit of it can make it applyable.",
+      "remediation": "Run the argv in details.argv: `hostctl storage plan`, review the result, and save it as the new plan artifact."
     },
     "next_storage_plan_class": {
       "kind": "next_action",

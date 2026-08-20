@@ -12,8 +12,8 @@ func TestBundledSchemasAreJSONObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 21 {
-		t.Fatalf("bundled document count=%d want=21", len(paths))
+	if len(paths) != 22 {
+		t.Fatalf("bundled document count=%d want=22", len(paths))
 	}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {

@@ -101,6 +101,8 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		return envelope, contract.ExitOK
 	case "capabilities.storage", "storage.status", "storage.inventory", "storage.doctor", "storage.plan":
 		return a.runStorage(request, source, envelope)
+	case "storage.apply":
+		return a.runStorageApply(request, source, envelope)
 	default:
 		// Unreachable through Parse, which only ever produces commands declared in
 		// command-contract.json; kept as the fail-closed answer for a programmatic
@@ -569,10 +571,15 @@ type tableCommand struct {
 	RequiredFlags       []string `json:"required_flags"`
 	SideEffectClass     string   `json:"side_effect_class"`
 	PlanSideEffectClass *string  `json:"plan_flag_side_effect_class"`
-	RequiresReadyConfig bool     `json:"requires_ready_config"`
-	AllowedExits        []int    `json:"allowed_exits"`
-	ResultSchema        *string  `json:"result_schema"`
-	PlanResultSchema    *string  `json:"plan_flag_result_schema"`
+	// DryRunSideEffectClass and DryRunResultSchema are the `--dry-run` variant of
+	// the same declaration: `storage apply` is a local operational write, and its
+	// dry run is read-only and has its own result schema.
+	DryRunSideEffectClass *string `json:"dry_run_flag_side_effect_class"`
+	RequiresReadyConfig   bool    `json:"requires_ready_config"`
+	AllowedExits          []int   `json:"allowed_exits"`
+	ResultSchema          *string `json:"result_schema"`
+	PlanResultSchema      *string `json:"plan_flag_result_schema"`
+	DryRunResultSchema    *string `json:"dry_run_flag_result_schema"`
 }
 
 type helpCommand struct {
@@ -774,6 +781,14 @@ func nextStoragePlanClass(envelope *contract.Envelope, class string) {
 	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan_class", Message: "the plan stopped early at a class budget; re-plan that class alone to see its full action set", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan", "--class", class}, "class": class}})
 }
 
+func nextStoragePlan(envelope *contract.Envelope) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan", Message: "the plan on disk may not be applied; freeze a fresh one and review it", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}})
+}
+
+func nextStorageApplyDryRun(envelope *contract.Envelope, planPath string) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_apply_dry_run", Message: "mutating apply is not implemented; the dry run reports what it would do to every planned target", Details: map[string]any{"argv": []string{"hostctl", "storage", "apply", "--plan", planPath, "--dry-run"}, "plan": planPath}})
+}
+
 // configDirectory is the directory a caller can point `config lint` at: the
 // explicit --config path when given, otherwise the source the resolver actually
 // read. Empty means no directory is known and no lint action is suggested.
@@ -813,6 +828,17 @@ func truncatedClasses(artifact storageplan.Artifact) []string {
 func (a *App) Parse(args []string) (Request, error) {
 	request := Request{Output: "json"}
 	var positionals []string
+	// `--plan` is two different flags in the normative table: a boolean dry-run
+	// switch for `config source init|update`, and the mandatory path of the
+	// frozen plan artifact for `storage apply` (SPEC §5, which forbids a digest,
+	// "latest", or an implicit cached plan). The token alone cannot say which, so
+	// the verb decides, before any flag is read.
+	planTakesValue := false
+	for _, arg := range args {
+		if arg == "apply" {
+			planTakesValue = true
+		}
+	}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--config":
@@ -867,10 +893,23 @@ func (a *App) Parse(args []string) (Request, error) {
 			i++
 			request.Code = args[i]
 		case "--plan":
+			if planTakesValue {
+				if i+1 >= len(args) || request.PlanPath != "" {
+					return Request{}, fmt.Errorf("--plan requires exactly one plan artifact path")
+				}
+				i++
+				request.PlanPath = args[i]
+				break
+			}
 			if request.Plan {
 				return Request{}, fmt.Errorf("--plan may be specified once")
 			}
 			request.Plan = true
+		case "--dry-run":
+			if request.DryRun {
+				return Request{}, fmt.Errorf("--dry-run may be specified once")
+			}
+			request.DryRun = true
 		default:
 			positionals = append(positionals, args[i])
 		}
@@ -882,7 +921,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "config.lint"
 	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "storage":
 		request.Command = "capabilities.storage"
-	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan"):
+	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply"):
 		request.Command = "storage." + positionals[1]
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
 		request.Command = "config.source." + positionals[2]
@@ -896,8 +935,20 @@ func (a *App) Parse(args []string) (Request, error) {
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
 	}
-	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" {
-		return Request{}, fmt.Errorf("--class is valid only for storage plan and storage doctor")
+	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" {
+		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, and storage apply")
+	}
+	// SPEC §5: apply receives exactly one explicit plan reference, always. There
+	// is no invocation of apply without one, so a missing --plan is a usage error
+	// with no envelope, exactly like `explain` without --code.
+	if request.Command == "storage.apply" && request.PlanPath == "" {
+		return Request{}, fmt.Errorf("storage apply requires --plan PATH")
+	}
+	if request.PlanPath != "" && request.Command != "storage.apply" {
+		return Request{}, fmt.Errorf("--plan takes a plan artifact path only for storage apply")
+	}
+	if request.DryRun && request.Command != "storage.apply" {
+		return Request{}, fmt.Errorf("--dry-run is valid only for storage apply")
 	}
 	if request.Command == "config.source.init" {
 		if request.Remote == "" || request.Ref == "" {

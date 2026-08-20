@@ -99,6 +99,33 @@ func LockPath(class string) (string, error) {
 	return filepath.Join(dir, class+".lock"), nil
 }
 
+// JournalDir returns the directory holding the per-class apply journals. It is
+// a sibling of the lock directory under the same runtime root, because both are
+// owner-only operational state whose location has to be identical for every
+// build of hostctl on a host.
+func JournalDir() (string, error) {
+	runtimeDir, err := RuntimeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(runtimeDir, "journal"), nil
+}
+
+// JournalPath returns the deterministic apply-journal path for a class. Unlike
+// the lock inode, the journal is not pre-provisioned: a mutating apply creates
+// it. A read-only command only ever reports whether it is there, and what a
+// replay of it says.
+func JournalPath(class string) (string, error) {
+	if err := validClass(class); err != nil {
+		return "", err
+	}
+	dir, err := JournalDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, class+".journal"), nil
+}
+
 // validClass keeps a class name from ever becoming a path. A class is a
 // contract-declared identifier, so anything with a separator or a dot segment in
 // it is a caller bug, not user input to sanitize.

@@ -86,16 +86,22 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 
 	type realCase struct {
 		command harnessCommand
-		plan    bool
+		variant harnessVariant
 	}
 	var cases []realCase
 	for _, name := range harnessCommandNames(table) {
 		command := table.Commands[name]
-		if command.effectiveSideEffectClass(false) == "read_only" {
-			cases = append(cases, realCase{command: command})
-		}
-		if command.supportsPlan() && command.effectiveSideEffectClass(true) == "read_only" && command.effectiveSideEffectClass(false) != "read_only" {
-			cases = append(cases, realCase{command: command, plan: true})
+		for _, variant := range command.variants() {
+			if command.effectiveSideEffectClass(variant) != "read_only" {
+				continue
+			}
+			// The base invocation covers the read-only commands; a variant is
+			// added only when it is the read-only projection of a command that
+			// is not read-only by itself.
+			if variant != variantBase && command.effectiveSideEffectClass(variantBase) == "read_only" {
+				continue
+			}
+			cases = append(cases, realCase{command: command, variant: variant})
 		}
 	}
 	if len(cases) == 0 {
@@ -104,8 +110,8 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 
 	for _, testCase := range cases {
 		label := testCase.command.name
-		if testCase.plan {
-			label += "/plan"
+		if testCase.variant != variantBase {
+			label += "/" + string(testCase.variant)
 		}
 		t.Run(label, func(t *testing.T) {
 			// Safe in parallel: every case owns its sandbox and its fixture, and
@@ -121,7 +127,7 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 			}
 			fixture := harnessFixture(t, "ready")
 
-			argv := harnessArgv(testCase.command, testCase.plan, fixture)
+			argv := harnessArgv(testCase.command, testCase.variant, fixture)
 			beforeSandbox := harnessSnapshot(t, sandbox)
 			beforeFixture := harnessSnapshot(t, fixture)
 
@@ -147,7 +153,7 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
 				t.Fatalf("decode envelope: %v", err)
 			}
-			harnessAssertEnvelope(t, testCase.command, envelope, exit, testCase.plan, testCase.command.ResultSchema != "" && !testCase.plan || testCase.plan && testCase.command.PlanResultSchema != "")
+			harnessAssertEnvelope(t, testCase.command, envelope, exit, testCase.variant, testCase.command.effectiveResultSchema(testCase.variant) != "")
 			if object["side_effect_class"] != "read_only" {
 				t.Errorf("read_only invocation declared side_effect_class=%v", object["side_effect_class"])
 			}
@@ -176,7 +182,11 @@ func TestRealBinaryParseFailureEmitsUsageOnly(t *testing.T) {
 	beforeFixture := harnessSnapshot(t, fixture)
 
 	for _, argv := range [][]string{
+		// storage apply without --plan: SPEC §5 gives apply no invocation
+		// without exactly one explicit plan reference, so this is a usage
+		// failure with no envelope rather than a refusal.
 		{"storage", "apply", "--config", fixture},
+		{"storage", "apply", "--dry-run", "--config", fixture},
 		{"not-a-command"},
 		{"--output", "xml", "version"},
 		{"config", "source", "init"},
