@@ -1,0 +1,46 @@
+[tier3 DRY RUN] root=/Volumes/scratch/tmp min_idle=168.0h
+Eligible entries: 80  reclaimable=346.8 MiB
+       0.0 B  .tmp4rAwDj
+       0.0 B  .tmpFokpEM
+       0.0 B  .tmpeAIY9C
+       0.0 B  .tmpkSxi2e
+       0.0 B  .tmplxIfsQ
+       0.0 B  TemporaryDirectory.1KJcHw
+       0.0 B  TemporaryDirectory.1uexdE
+       0.0 B  TemporaryDirectory.2XcZxz
+       0.0 B  TemporaryDirectory.3DAaVD
+       0.0 B  TemporaryDirectory.3hHUcs
+       0.0 B  TemporaryDirectory.6vqzEg
+       0.0 B  TemporaryDirectory.89oWM6
+       0.0 B  TemporaryDirectory.DujBvp
+       0.0 B  TemporaryDirectory.GV6AvI
+       0.0 B  TemporaryDirectory.H0pF8Q
+       0.0 B  TemporaryDirectory.K49wAT
+       0.0 B  TemporaryDirectory.KKnsA5
+       0.0 B  TemporaryDirectory.LZtAS5
+       0.0 B  TemporaryDirectory.MZcjok
+       0.0 B  TemporaryDirectory.OKzEf6
+       0.0 B  TemporaryDirectory.OTQXKN
+       0.0 B  TemporaryDirectory.QM2Ljt
+       0.0 B  TemporaryDirectory.T6liPE
+       0.0 B  TemporaryDirectory.TsZO5R
+       0.0 B  TemporaryDirectory.UPXq3s
+       0.0 B  TemporaryDirectory.Uj85XQ
+       0.0 B  TemporaryDirectory.VBdTEW
+       0.0 B  TemporaryDirectory.XaAwzZ
+       0.0 B  TemporaryDirectory.aF4h7g
+       0.0 B  TemporaryDirectory.aIrPvh
+       0.0 B  TemporaryDirectory.aYpWr0
+       0.0 B  TemporaryDirectory.fctBvx
+       0.0 B  TemporaryDirectory.gs1STF
+       0.0 B  TemporaryDirectory.gvFmsb
+       0.0 B  TemporaryDirectory.kq7YjG
+       0.0 B  TemporaryDirectory.pnWjX1
+       0.0 B  TemporaryDirectory.ruPeKV
+       0.0 B  TemporaryDirectory.upa0uK
+       0.0 B  TemporaryDirectory.wCh6e7
+       0.0 B  TemporaryDirectory.yUIQjN
+  ... and 40 more
+DRY RUN ONLY - nothing deleted.
+Skipped: excluded-name=1, in-use=4, recent=6920, symlink-or-noncanonical=7
+STATS	0	0	0	.tmp4rAwDj;.tmpFokpEM;.tmpeAIY9C;.tmpkSxi2e;.tmplxIfsQ;TemporaryDirectory.1KJcHw;TemporaryDirectory.1uexdE;TemporaryDirectory.2XcZxz;TemporaryDirectory.3DAaVD;TemporaryDirectory.3hHUcs;TemporaryDirectory.6vqzEg;TemporaryDirectory.89oWM6;TemporaryDirectory.DujBvp;TemporaryDirectory.GV6AvI;TemporaryDirectory.H0pF8Q;TemporaryDirectory.K49wAT;TemporaryDirectory.KKnsA5;TemporaryDirectory.LZtAS5;TemporaryDirectory.MZcjok;TemporaryDirectory.OKzEf6;TemporaryDirectory.OTQXKN;TemporaryDirectory.QM2Ljt;TemporaryDirectory.T6liPE;TemporaryDirectory.TsZO5R;TemporaryDirectory.UPXq3s;TemporaryDirectory.Uj85XQ;TemporaryDirectory.VBdTEW;TemporaryDirectory.XaAwzZ;TemporaryDirectory.aF4h7g;TemporaryDirectory.aIrPvh;TemporaryDirectory.aYpWr0;TemporaryDirectory.fctBvx;TemporaryDirectory.gs1STF;TemporaryDirectory.gvFmsb;TemporaryDirectory.kq7YjG;TemporaryDirectory.pnWjX1;TemporaryDirectory.ruPeKV;TemporaryDirectory.upa0uK;TemporaryDirectory.wCh6e7;TemporaryDirectory.yUIQjN	80	363593728

@@ -16,6 +16,13 @@ states that explicitly. "Agrees", "unchanged", and "without incident" below
 mean a checked assertion in that bundle, not reviewer judgment from a terminal
 transcript.
 
+That bundle is now a produced artifact, not a description: `make bundle
+RECIPE=... OUT=...` records one from a recipe committed beforehand, and
+`docs/comparison/` holds the recipes, the bundles, and the raw output their
+digests are taken over. `docs/comparison/README.md` explains the run procedure
+and why quiescence is gated structurally and per class rather than by demanding
+a byte-for-byte unchanged inventory, which no window on this host could satisfy.
+
 ## M0 — contract kernel and read-only Darwin parity
 
 Scope: the normative schemas and exit table; `context`, `capabilities`,
@@ -125,6 +132,29 @@ Accepted when:
    adapter-specific; it cannot silently become the common interface.
 
 The v1 storage schemas freeze only after all five criteria pass.
+
+### M1 recorded so far (2026-08-20)
+
+The m4 half of criterion 1 has been recorded once:
+`docs/comparison/m4-air-m1-20260820T050806Z.bundle.json`, findings in
+`m4-air-m1-findings.md`. It does not accept M1, and the reasons are worth
+stating here because two of them are about the criteria rather than the run.
+
+- `dev-bundles` agrees exactly, 23 discovered and 0 eligible on both sides.
+- `worktree-artifacts` disagrees by one discovered artifact, and the cause is a
+  prescription defect rather than a hostctl defect: `artifact_names` declares
+  three of the incumbent's six artifact directory names, so hostctl is blind to
+  `desktop/macos/build` — the exact path shape behind the 2-of-76 incident. The
+  coverage floors do not catch it. Acceptance is blocked until the prescription
+  is corrected and the comparison re-recorded.
+- `scratch-tmp` is indeterminate: it moved between the plan taken before the
+  incumbent ran and the plan taken after. This is a measurement of the class,
+  and it corroborates the revised M2 decision that `scratch-tmp` is the wrong
+  first mutating class.
+
+Criterion 1's m5 half is unrecorded in bundle form; `docs/M0-dogfood-m5.md` is
+the prose predecessor and does not satisfy the preamble's definition of
+recorded.
 
 ## M2 — bounded Darwin mutation, m4-air first
 

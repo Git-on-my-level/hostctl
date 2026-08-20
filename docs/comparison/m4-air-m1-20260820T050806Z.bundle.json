@@ -1,0 +1,556 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M1",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "interval": {
+    "started_at": "2026-08-20T05:08:10Z",
+    "ended_at": "2026-08-20T05:11:41Z"
+  },
+  "hostctl": {
+    "version": "0.3.0-dev",
+    "binary_digest": "sha256:e85dad2c712cfbdbbbf941f422e27253a11420345a344565fd1332a7cc50d5a0"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/dazheng/workspace/hostctl-config/hosts/m4-air",
+    "commit": "c28ca9f07cb3419d7d078a59123d98ad23d932db",
+    "content_digest": "sha256:5f77e552701930ed8e41f49cab857c9856c3e05a3ec1e09d462fb7832f74589f",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/workspace/hostctl/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:c3251590469389b21b81e56b9827e987733d2d9579574f8656052d21bbd666ef",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:08:12Z",
+        "ended_at": "2026-08-20T05:08:12Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/workspace/hostctl/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/workspace/hostctl-config/hosts/m4-air"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:7e8cf90b5149078ab9db017d11ac4acd9c4d3a21239908e410a81b478726272e",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:08:12Z",
+        "ended_at": "2026-08-20T05:08:13Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/dazheng/.hermes/scripts/cleanup_run_log.py",
+        "free",
+        "/Volumes/scratch"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:76de12c631e2048e2217030213c553ee32306745197be9b390e7fc5f970913b7",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:08:13Z",
+        "ended_at": "2026-08-20T05:08:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/workspace/hostctl/hostctl",
+        "storage",
+        "plan",
+        "--config",
+        "/Users/dazheng/workspace/hostctl-config/hosts/m4-air",
+        "--class",
+        "worktree-artifacts"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:e39f6016f5c768110f22a4a7d749472e792149475cb345a9f5258ce7497ae777",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:08:13Z",
+        "ended_at": "2026-08-20T05:08:48Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/dazheng/.hermes/skills/devops/disk-space-cleanup/scripts/reap_worktree_artifacts.py",
+        "--stats"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:eab77d111ca736f4984c91166af5c93a4ca4319823622c603164bd9722137155",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:08:48Z",
+        "ended_at": "2026-08-20T05:09:26Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/workspace/hostctl/hostctl",
+        "storage",
+        "plan",
+        "--config",
+        "/Users/dazheng/workspace/hostctl-config/hosts/m4-air",
+        "--class",
+        "worktree-artifacts"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:b301f1d627e71bac0d44227749c2364e0aebc7ab34173cdbd8d51245d992e3fa",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:09:26Z",
+        "ended_at": "2026-08-20T05:10:04Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/workspace/hostctl/hostctl",
+        "storage",
+        "plan",
+        "--config",
+        "/Users/dazheng/workspace/hostctl-config/hosts/m4-air",
+        "--class",
+        "scratch-tmp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:35a0cf29ec9c6ca552d52b6a16e5f1cb0d72c1b4fdc794270fcf07809b0d51f8",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:10:04Z",
+        "ended_at": "2026-08-20T05:10:20Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/dazheng/.hermes/skills/devops/disk-space-cleanup/scripts/reap_scratch_tmp.py",
+        "--stats"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:7bd107f8895ddd6135023b54e4e9c54202053257944283cd8d0b7bf39f7a3837",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:10:20Z",
+        "ended_at": "2026-08-20T05:11:30Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/workspace/hostctl/hostctl",
+        "storage",
+        "plan",
+        "--config",
+        "/Users/dazheng/workspace/hostctl-config/hosts/m4-air",
+        "--class",
+        "scratch-tmp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:fc87e3281528753ad3c52dcf391c8b3326a824cb7b8d8d8fdc38584fa3f3c7f9",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:11:30Z",
+        "ended_at": "2026-08-20T05:11:37Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/workspace/hostctl/hostctl",
+        "storage",
+        "plan",
+        "--config",
+        "/Users/dazheng/workspace/hostctl-config/hosts/m4-air",
+        "--class",
+        "dev-bundles"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:a7d97815c164e3809804e9b704f7c10f93315a80dbb61f00c720438d14b1121f",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:11:37Z",
+        "ended_at": "2026-08-20T05:11:39Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/dazheng/.hermes/skills/devops/disk-space-cleanup/scripts/reap_dev_bundles.py",
+        "--stats"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:3d2ab91dcab684c26d5ba869d6be8a83ce16a2c7a6c98ee87b25769634be2ee9",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:11:39Z",
+        "ended_at": "2026-08-20T05:11:39Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/workspace/hostctl/hostctl",
+        "storage",
+        "plan",
+        "--config",
+        "/Users/dazheng/workspace/hostctl-config/hosts/m4-air",
+        "--class",
+        "dev-bundles"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:6a5235718e51fbc754619fde834d2f921b52abb77b6cebb7a75a1e7244125577",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:11:39Z",
+        "ended_at": "2026-08-20T05:11:40Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/workspace/hostctl/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/workspace/hostctl-config/hosts/m4-air"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:866af95e210847f2e02378562c0b28a154414d0fd26802180b711318b32a1ef2",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-20T05:11:40Z",
+        "ended_at": "2026-08-20T05:11:40Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "worktree-artifacts.candidate_set_stable",
+      "finding": "equal",
+      "hostctl_value": {
+        "discovered_count": 9,
+        "eligible_count": 0,
+        "path_count": 0,
+        "paths_complete": true
+      },
+      "incumbent_value": {
+        "discovered_count": 9,
+        "eligible_count": 0,
+        "path_count": 0,
+        "paths_complete": true
+      },
+      "evidence": "plan A and plan B, taken before and after the incumbent dry run, produced the same normalized candidate set for this class; the incumbent_value here is plan B, not the incumbent reaper"
+    },
+    {
+      "field": "worktree-artifacts.discovered_count",
+      "finding": "unequal",
+      "hostctl_value": 9,
+      "incumbent_value": 10,
+      "evidence": "hostctl reports 9 discovered entries, the incumbent reports 10 (difference -1)"
+    },
+    {
+      "field": "worktree-artifacts.eligible_count",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0 eligible entries"
+    },
+    {
+      "field": "worktree-artifacts.candidate_paths",
+      "finding": "equal",
+      "hostctl_value": [],
+      "incumbent_value": [],
+      "evidence": "both enumerations are complete and name the same 0 paths"
+    },
+    {
+      "field": "worktree-artifacts.incumbent_paths_covered",
+      "finding": "not_compared",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "the incumbent enumerated no paths, so there is nothing to check hostctl's coverage against. hostctl enumeration complete (0 paths); incumbent enumeration complete (0 paths)"
+    },
+    {
+      "field": "worktree-artifacts.hostctl_only_paths",
+      "finding": "equal",
+      "hostctl_value": [],
+      "incumbent_value": [],
+      "evidence": "hostctl named no path outside the incumbent's complete enumeration of 0 paths"
+    },
+    {
+      "field": "scratch-tmp.candidate_set_stable",
+      "finding": "indeterminate",
+      "hostctl_value": {
+        "discovered_count": 7011,
+        "eligible_count": 79,
+        "path_count": 500,
+        "paths_complete": false
+      },
+      "incumbent_value": {
+        "discovered_count": 7004,
+        "eligible_count": 82,
+        "path_count": 500,
+        "paths_complete": false
+      },
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p"
+    },
+    {
+      "field": "scratch-tmp.discovered_count",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p"
+    },
+    {
+      "field": "scratch-tmp.eligible_count",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p"
+    },
+    {
+      "field": "scratch-tmp.candidate_paths",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p"
+    },
+    {
+      "field": "scratch-tmp.incumbent_paths_covered",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p"
+    },
+    {
+      "field": "scratch-tmp.hostctl_only_paths",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p"
+    },
+    {
+      "field": "dev-bundles.candidate_set_stable",
+      "finding": "equal",
+      "hostctl_value": {
+        "discovered_count": 23,
+        "eligible_count": 0,
+        "path_count": 0,
+        "paths_complete": true
+      },
+      "incumbent_value": {
+        "discovered_count": 23,
+        "eligible_count": 0,
+        "path_count": 0,
+        "paths_complete": true
+      },
+      "evidence": "plan A and plan B, taken before and after the incumbent dry run, produced the same normalized candidate set for this class; the incumbent_value here is plan B, not the incumbent reaper"
+    },
+    {
+      "field": "dev-bundles.discovered_count",
+      "finding": "equal",
+      "hostctl_value": 23,
+      "incumbent_value": 23,
+      "evidence": "both implementations report 23 discovered entries"
+    },
+    {
+      "field": "dev-bundles.eligible_count",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0 eligible entries"
+    },
+    {
+      "field": "dev-bundles.candidate_paths",
+      "finding": "equal",
+      "hostctl_value": [],
+      "incumbent_value": [],
+      "evidence": "both enumerations are complete and name the same 0 paths"
+    },
+    {
+      "field": "dev-bundles.incumbent_paths_covered",
+      "finding": "not_compared",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "the incumbent enumerated no paths, so there is nothing to check hostctl's coverage against. hostctl enumeration complete (0 paths); incumbent enumeration complete (0 paths)"
+    },
+    {
+      "field": "dev-bundles.hostctl_only_paths",
+      "finding": "equal",
+      "hostctl_value": [],
+      "incumbent_value": [],
+      "evidence": "hostctl named no path outside the incumbent's complete enumeration of 0 paths"
+    },
+    {
+      "field": "free_bytes",
+      "finding": "within_tolerance",
+      "hostctl_value": 106000650240,
+      "incumbent_value": 106000134144,
+      "tolerance": {
+        "value": 88780816,
+        "basis": "Fixed from a calibration run before this recipe was committed (docs/comparison/m4-air-free-space-calibration.tsv, 13 samples, 2026-08-20T04:50:42Z-04:53:42Z). Over that 180 s window this host's own allocation delta was 266330112 B (1479612 B/s); the two implementations sampled near-simultaneously never differed by more than 9666560 B, so the tolerance is dominated by intervening allocation and not by disagreement. The tolerance is that measured rate multiplied by a 60 s maximum separation between the two measurements, plus one 4096 B APFS allocation unit: 1479612*60+4096 = 88780816. The recorder records the actual separation, so a run that exceeded 60 s of separation is detectable rather than silently covered by this number.",
+        "fixed_before_run": true
+      },
+      "evidence": "readings differ by 516096 bytes, at or under the 88780816-byte tolerance fixed in the recipe before the run The two readings were taken 0s apart (hostctl's inventory ended 2026-08-20T05:08:13Z, the incumbent reporter started 2026-08-20T05:08:13Z)."
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "scratch-tmp class root, immediate children with size and mtime",
+        "path": "/Volumes/scratch/tmp",
+        "digest": "sha256:45a2481fe76f5e4638c439a7beaca942e13177fc4d06330b36385de2edd0997c",
+        "captured_at": "2026-08-20T05:08:10Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "worktree-artifacts class root, staged worktrees and their artifact directories",
+        "path": "/Volumes/scratch/worktrees/omi",
+        "digest": "sha256:20a45708ea46dbcacb24c62f5dfcaf01439d24b55343d0107b91cde205a6fca0",
+        "captured_at": "2026-08-20T05:08:11Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "dev-bundles class root, per-QA-run app data identities",
+        "path": "/Users/dazheng/Library/Application Support/Omi Dev Bundles",
+        "digest": "sha256:82a999d71a134f6fd3b69b28411a34807c5ff836ffb7c269c96c2ef5087cc5c8",
+        "captured_at": "2026-08-20T05:08:11Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the prescription checkout: a read-only run must not touch the config repo",
+        "path": "/Users/dazheng/workspace/hostctl-config",
+        "digest": "sha256:99b43344bae560fa57c8fce4d9892a56786d35aafaf31e02d01633be6d58c6a1",
+        "captured_at": "2026-08-20T05:08:11Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "every running process, so a reaper that started mid-window is visible",
+        "path": null,
+        "digest": "sha256:75bae513db64cfb435a895682de486d25c19c82efb7946fac180c232cfab6035",
+        "captured_at": "2026-08-20T05:08:11Z"
+      },
+      {
+        "kind": "launchd_domain",
+        "description": "the user launchd domain: the incumbent reapers' scheduler must be unchanged by this run",
+        "path": null,
+        "digest": "sha256:018a2c630549216bb8f987e63cd362f29ebfac84a87636b780454e7ffdc97406",
+        "captured_at": "2026-08-20T05:08:11Z"
+      },
+      {
+        "kind": "free_space",
+        "description": "the volume whose free space actually moves on this host, as the incumbent itself measures it",
+        "path": null,
+        "digest": "sha256:fa7c98616b80c72c4842f68db6ea878073923f89517b5e93e79c2c8646c6ac9c",
+        "captured_at": "2026-08-20T05:08:11Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "scratch-tmp class root, immediate children with size and mtime",
+        "path": "/Volumes/scratch/tmp",
+        "digest": "sha256:64357b41022c2275835dcbd6804a84b844f1097a84487f0b81ddd8b4e4b8b44d",
+        "captured_at": "2026-08-20T05:11:40Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "worktree-artifacts class root, staged worktrees and their artifact directories",
+        "path": "/Volumes/scratch/worktrees/omi",
+        "digest": "sha256:20a45708ea46dbcacb24c62f5dfcaf01439d24b55343d0107b91cde205a6fca0",
+        "captured_at": "2026-08-20T05:11:40Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "dev-bundles class root, per-QA-run app data identities",
+        "path": "/Users/dazheng/Library/Application Support/Omi Dev Bundles",
+        "digest": "sha256:82a999d71a134f6fd3b69b28411a34807c5ff836ffb7c269c96c2ef5087cc5c8",
+        "captured_at": "2026-08-20T05:11:41Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the prescription checkout: a read-only run must not touch the config repo",
+        "path": "/Users/dazheng/workspace/hostctl-config",
+        "digest": "sha256:99b43344bae560fa57c8fce4d9892a56786d35aafaf31e02d01633be6d58c6a1",
+        "captured_at": "2026-08-20T05:11:41Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "every running process, so a reaper that started mid-window is visible",
+        "path": null,
+        "digest": "sha256:8b3ec2c16185f1c5dfd749b96a20fecc377e1943bc813276ef357977bb2dc925",
+        "captured_at": "2026-08-20T05:11:41Z"
+      },
+      {
+        "kind": "launchd_domain",
+        "description": "the user launchd domain: the incumbent reapers' scheduler must be unchanged by this run",
+        "path": null,
+        "digest": "sha256:f528cddf6d6591aca65ed542031b4880e21203c4b8a8c94314ec416952c2b77b",
+        "captured_at": "2026-08-20T05:11:41Z"
+      },
+      {
+        "kind": "free_space",
+        "description": "the volume whose free space actually moves on this host, as the incumbent itself measures it",
+        "path": null,
+        "digest": "sha256:4aafe5778f8617275dad23b23691fc40970250a1282fbd02010b2749060ec32a",
+        "captured_at": "2026-08-20T05:11:41Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": false,
+  "notes": [
+    "hostctl_binary \"/Users/dazheng/workspace/hostctl/hostctl\" resolved to /Users/dazheng/workspace/hostctl/hostctl",
+    "structural quiescence basis: A host whose TMPDIR is one of the classes under test is never byte-for-byte quiescent, so requiring an unchanged inventory digest would make every window unusable and would tempt a later reviewer to explain the change away. The gate is instead structural: adapter identity, container identity and total size, allocation unit, volume membership, and each volume's identity must be unchanged across the window. Byte counters and the observation timestamp move continuously on a live machine and are compared as tolerance-bearing measurements, not as identity. Candidate-set stability is gated separately and per class, by re-running plan after the incumbent (plan A vs plan B).",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:00adecb8132adba757b1d01c9f2060b35857ff85955b99fdf28b474cf9bf9504 after=sha256:00adecb8132adba757b1d01c9f2060b35857ff85955b99fdf28b474cf9bf9504",
+    "recipe /Users/dazheng/workspace/hostctl/docs/comparison/m4-air-m1.recipe.json sha256=sha256:5832bb3289e1187c2c989851f87e3e5ad623a6873f32c35c953f8b1dfb978021",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m4-air-m1-20260820T050806Z.bundle.raw/, one file per digest",
+    "complete = false for 6 reason(s):",
+    "  - scratch-tmp.candidate_set_stable is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p",
+    "  - scratch-tmp.discovered_count is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p",
+    "  - scratch-tmp.eligible_count is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p",
+    "  - scratch-tmp.candidate_paths is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p",
+    "  - scratch-tmp.incumbent_paths_covered is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p",
+    "  - scratch-tmp.hostctl_only_paths is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 7011 -\u003e 7004; eligible_count 79 -\u003e 82; present in plan A only: /Volumes/scratch/tmp/omi-runtime-image-memory-maintenance-job-adq1vopp/.openapi-venv/lib/python3.11/site-packages/onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs/TensorDataType.py; present in plan B only: /Volumes/scratch/tmp/omi-desktop-beta-admission.IM8o6p"
+  ]
+}

@@ -1,0 +1,5 @@
+[tier1 DRY RUN] root=/Volumes/scratch/worktrees/omi min_idle=18.0h
+Eligible artifacts: 0  reclaimable=0.0 B
+Skipped: recent=10
+DRY RUN ONLY - nothing deleted.
+STATS	0	0	0		0	0

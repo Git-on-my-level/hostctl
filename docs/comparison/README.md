@@ -60,6 +60,31 @@ appears with `not_compared`, `unavailable_incumbent`, or `indeterminate` and an
 evidence string saying why — omission is not agreement, which is why the schema
 has no way to leave a field out silently.
 
-`complete: false` means the bundle is a record of a run that did not qualify.
-Those are kept. A discarded window is evidence; deleting it and re-running until
-the numbers look good is the failure mode the whole apparatus exists to prevent.
+`complete: false` means every required observation could *not* be recorded — a
+discarded window, a command that would not run, a class that moved mid-window.
+It does not mean the two implementations disagreed. A clean, well-observed
+`unequal` finding leaves `complete: true` and is still not acceptance: the
+bundle records what was seen, and PLAN.md's criteria are the judgment applied to
+it. `complete: true` is a precondition for acceptance, never a verdict of it.
+
+Bundles that did not qualify are kept. A discarded window is evidence; deleting
+it and re-running until the numbers look good is the failure mode the whole
+apparatus exists to prevent.
+
+## What is committed
+
+The bundle, its recipe, and the `.raw/` sidecar of every digested output. The
+sidecar is what makes the digests checkable by someone who was not at the
+keyboard, so it is committed with the bundle rather than left on the host that
+recorded it. Committed recipes are held to the loader by
+`TestCommittedRecipesLoad`, and every committed bundle is re-validated against
+the schema by `make check-bundles`, which `make ci` runs: a schema change that
+invalidates recorded evidence should fail loudly rather than quietly.
+
+## Recorded runs
+
+- `m4-air-m1-20260820T050806Z` — first real comparison against the m4-air
+  reapers. Findings in `m4-air-m1-findings.md`; the short version is that the
+  prescription's `artifact_names` is narrower than the incumbent's selector and
+  misses a `build` directory, `dev-bundles` agrees exactly, and `scratch-tmp`
+  is indeterminate because it moved while being measured.
