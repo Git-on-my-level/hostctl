@@ -47,10 +47,19 @@ type Recipe struct {
 	// ConfigPath is the prescription in force, passed to every hostctl call.
 	ConfigPath string `json:"config_path"`
 
-	Quiescence Quiescence     `json:"quiescence"`
-	FreeSpace  FreeSpaceStep  `json:"free_space"`
-	Classes    []ClassStep    `json:"classes"`
-	Evidence   []EvidenceStep `json:"evidence"`
+	Quiescence Quiescence `json:"quiescence"`
+	// FreeSpace, Classes, and Status are each optional, and a recipe with none
+	// of them is refused: a run that compares nothing is not evidence. They are
+	// optional rather than required because which of them is available is a
+	// property of the incumbent, not of the harness. An incumbent with no
+	// per-class dry run has no classes to compare; an incumbent whose free-byte
+	// reading comes out of its own status output has no separate free-space
+	// reporter, and declaring one would mean inventing a measurement it does
+	// not make.
+	FreeSpace *FreeSpaceStep `json:"free_space,omitempty"`
+	Classes   []ClassStep    `json:"classes,omitempty"`
+	Status    *StatusStep    `json:"status,omitempty"`
+	Evidence  []EvidenceStep `json:"evidence"`
 
 	// SourcePath and SourceDigest are filled in by LoadRecipe. They are not
 	// part of the recipe document: a document cannot honestly state its own
@@ -100,6 +109,121 @@ type ClassStep struct {
 	// committed in advance and reproduced in the bundle's commands[].
 	IncumbentArgv           []string `json:"incumbent_argv"`
 	IncumbentTimeoutSeconds int      `json:"incumbent_timeout_seconds"`
+}
+
+// StatusStep is the whole-host comparison: what hostctl says about the host
+// itself, held against what the incumbent says about it, field by field.
+//
+// It exists because a class-level comparison is not always available. An
+// incumbent with no per-class dry run has no candidate set to be held to, and
+// one whose plan takes half an hour cannot be bracketed by an observation
+// window at all. What is still comparable on such a host is the description
+// each tool gives of the host: which container it is looking at, how large it
+// is, how full, how fast it is filling, which volumes it counts as part of it.
+//
+// The fields, their pointers, and their tolerances are named in the recipe
+// before the run for the same reason every other number here is: choosing after
+// the fact which fields to report turns a comparison into a search for whichever
+// fields happened to agree.
+type StatusStep struct {
+	// HostctlCommand is the hostctl subcommand argv -- ["storage", "status"] --
+	// without the binary and without --config. The recorder supplies both, so
+	// the status step cannot name a different hostctl or a different
+	// prescription than the rest of the run.
+	HostctlCommand []string `json:"hostctl_command"`
+	// IncumbentArgv is the incumbent's whole-host status invocation. It must be
+	// read-only; as with the class reapers, the harness cannot verify that from
+	// argv alone, which is why the argv is committed in advance and reproduced
+	// in the bundle's commands[].
+	IncumbentArgv           []string `json:"incumbent_argv"`
+	IncumbentTimeoutSeconds int      `json:"incumbent_timeout_seconds,omitempty"`
+	// Fields are the comparisons to make. An empty list is refused.
+	Fields []StatusField `json:"fields"`
+}
+
+// StatusFieldKind is how one status field is compared.
+//
+// There are three kinds and there will not be more without a reason written
+// down here. The temptation is to add an expression language so any two shapes
+// can be related; the cost is that the recipe stops being a claim a reviewer can
+// read and starts being a program a reviewer has to run. Each kind below
+// corresponds to a claim that is true or false about the two tools, not to a
+// transformation that makes them look alike.
+type StatusFieldKind string
+
+const (
+	// StatusExact is JSON equality after decoding. It is for identity: the
+	// container reference, a UUID, a mount point. Two tools naming the same
+	// thing differently is a real disagreement, not a formatting difference.
+	StatusExact StatusFieldKind = "exact"
+	// StatusNumeric is a numeric comparison with an optional pre-declared
+	// tolerance and an optional unit conversion.
+	StatusNumeric StatusFieldKind = "numeric"
+	// StatusCount compares how many members each side reports, not which.
+	// hostctl names volumes disk3s1, macctl names them "Macintosh HD"; the two
+	// vocabularies are not comparable as sets, and pretending otherwise would
+	// manufacture a disagreement out of naming. The entry records both actual
+	// collections next to the counts so a reader can see what was not compared.
+	StatusCount StatusFieldKind = "count"
+)
+
+// StatusFieldKinds returns the kinds a recipe may declare, sorted.
+func StatusFieldKinds() []StatusFieldKind {
+	return []StatusFieldKind{StatusCount, StatusExact, StatusNumeric}
+}
+
+// StatusField is one declared whole-host comparison.
+type StatusField struct {
+	// Field is the comparison entry's name in the bundle, used verbatim. Status
+	// entries are host-level, so unlike the class entries they carry no prefix.
+	Field string          `json:"field"`
+	Kind  StatusFieldKind `json:"kind"`
+	// HostctlPointer and IncumbentPointer are RFC 6901 pointers into each
+	// tool's decoded output -- for hostctl, into the envelope's result member.
+	// A pointer that does not resolve is recorded as unavailable rather than
+	// skipped: a field nobody could read is not a field that agreed.
+	HostctlPointer   string `json:"hostctl_pointer"`
+	IncumbentPointer string `json:"incumbent_pointer"`
+	// Tolerance is the absolute difference at or under which two numeric
+	// readings are called within_tolerance. numeric only, non-negative, and a
+	// non-zero value requires ToleranceBasis: within_tolerance without a stated
+	// basis is an unearned pass. It is a json.Number so the value recorded in
+	// the bundle is the one written in the recipe, digit for digit.
+	Tolerance      *json.Number `json:"tolerance,omitempty"`
+	ToleranceBasis string       `json:"tolerance_basis,omitempty"`
+	// IncumbentScale multiplies the incumbent's reading before comparing, for
+	// the case where the two tools report the same quantity in different units.
+	// It requires IncumbentScaleBasis, because a unit conversion is a claim
+	// about what the other tool's numbers mean -- if that claim is wrong, the
+	// comparison is wrong in a way no finding code will show.
+	IncumbentScale      *json.Number `json:"incumbent_scale,omitempty"`
+	IncumbentScaleBasis string       `json:"incumbent_scale_basis,omitempty"`
+}
+
+// ToleranceValue returns the declared tolerance, or 0 when none was declared.
+// It assumes Validate has run; an undeclared or unparsable tolerance is 0,
+// which makes only exact equality agreeable.
+func (f StatusField) ToleranceValue() float64 {
+	if f.Tolerance == nil {
+		return 0
+	}
+	value, err := f.Tolerance.Float64()
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+// ScaleValue returns the declared incumbent scale, or 1 when none was declared.
+func (f StatusField) ScaleValue() float64 {
+	if f.IncumbentScale == nil {
+		return 1
+	}
+	value, err := f.IncumbentScale.Float64()
+	if err != nil || value == 0 {
+		return 1
+	}
+	return value
 }
 
 // EvidenceKind mirrors the bundle schema's evidence kind enum. It is duplicated
@@ -213,17 +337,19 @@ func (r Recipe) Validate(knownParsers []string) error {
 			return fmt.Errorf("quiescence.volatile_pointers: %q is not an RFC 6901 pointer", pointer)
 		}
 	}
-	if err := validateArgv("free_space.incumbent_argv", r.FreeSpace.IncumbentArgv); err != nil {
-		return err
+	if r.FreeSpace != nil {
+		if err := validateArgv("free_space.incumbent_argv", r.FreeSpace.IncumbentArgv); err != nil {
+			return err
+		}
+		if r.FreeSpace.ToleranceBytes < 0 {
+			return fmt.Errorf("free_space.tolerance_bytes is negative")
+		}
+		if strings.TrimSpace(r.FreeSpace.ToleranceBasis) == "" {
+			return fmt.Errorf("free_space.tolerance_basis is empty: a tolerance without a stated basis cannot be recorded as fixed before the run")
+		}
 	}
-	if r.FreeSpace.ToleranceBytes < 0 {
-		return fmt.Errorf("free_space.tolerance_bytes is negative")
-	}
-	if strings.TrimSpace(r.FreeSpace.ToleranceBasis) == "" {
-		return fmt.Errorf("free_space.tolerance_basis is empty: a tolerance without a stated basis cannot be recorded as fixed before the run")
-	}
-	if len(r.Classes) == 0 {
-		return fmt.Errorf("classes is empty: a run that compares no class is not evidence")
+	if len(r.Classes) == 0 && r.Status == nil && r.FreeSpace == nil {
+		return fmt.Errorf("the recipe declares no classes, no status, and no free_space: a run that compares nothing is not evidence")
 	}
 	parsers := map[string]bool{}
 	for _, id := range knownParsers {
@@ -250,6 +376,9 @@ func (r Recipe) Validate(knownParsers []string) error {
 		if class.IncumbentTimeoutSeconds <= 0 {
 			return fmt.Errorf("%s.incumbent_timeout_seconds must be positive: an unbounded reaper run cannot be bracketed by a window", label)
 		}
+	}
+	if err := r.validateStatus(); err != nil {
+		return err
 	}
 	if len(r.Evidence) == 0 {
 		return fmt.Errorf("evidence is empty: the bundle schema requires at least one before and after observation")
@@ -286,6 +415,141 @@ func (r Recipe) Validate(knownParsers []string) error {
 			}
 		default:
 			return fmt.Errorf("%s: unknown method %q", label, item.Method)
+		}
+	}
+	return nil
+}
+
+// validateStatus checks the status step, if there is one.
+//
+// Every rule here is checkable before anything runs, and that is the point: the
+// status step's output is a live host reading, so a recipe that turns out to be
+// unusable -- a pointer that cannot be resolved, a tolerance with no basis, a
+// field name that collides with an entry the recorder already emits -- must be
+// refused while the window is still ahead of us rather than after it is spent.
+func (r Recipe) validateStatus() error {
+	if r.Status == nil {
+		return nil
+	}
+	status := *r.Status
+	if len(status.HostctlCommand) == 0 {
+		return fmt.Errorf("status.hostctl_command is empty: the status step has no hostctl side")
+	}
+	for index, token := range status.HostctlCommand {
+		if strings.TrimSpace(token) == "" {
+			return fmt.Errorf("status.hostctl_command[%d] is empty", index)
+		}
+	}
+	// hostctl_command is subcommand argv, not a program: the recorder prepends
+	// the recipe's hostctl_binary and appends --config. A leading path would
+	// mean the run compared some other binary than the one whose digest the
+	// bundle records, and a leading flag would mean it ran no subcommand at all.
+	if filepath.IsAbs(status.HostctlCommand[0]) {
+		return fmt.Errorf("status.hostctl_command[0] %q is an absolute path; this is hostctl subcommand argv, and the binary comes from hostctl_binary", status.HostctlCommand[0])
+	}
+	if strings.HasPrefix(status.HostctlCommand[0], "--") {
+		return fmt.Errorf("status.hostctl_command[0] %q is a flag, not a subcommand", status.HostctlCommand[0])
+	}
+	if err := validateArgv("status.incumbent_argv", status.IncumbentArgv); err != nil {
+		return err
+	}
+	if len(status.Fields) == 0 {
+		return fmt.Errorf("status.fields is empty: a status step that compares no field is not evidence")
+	}
+	kinds := map[StatusFieldKind]bool{}
+	for _, kind := range StatusFieldKinds() {
+		kinds[kind] = true
+	}
+	// Names the recorder emits outside the status step. A status field reusing
+	// one of them would put two entries with the same name and two different
+	// findings in the same bundle, with no rule for choosing between them.
+	reserved := map[string]string{}
+	if r.FreeSpace != nil {
+		reserved[freeBytesField] = "the free_space step"
+	}
+	for _, class := range r.Classes {
+		for _, field := range classFieldOrder() {
+			reserved[class.Class+"."+field] = "class " + class.Class
+		}
+	}
+	seen := map[string]bool{}
+	for index, field := range status.Fields {
+		label := fmt.Sprintf("status.fields[%d]", index)
+		name := strings.TrimSpace(field.Field)
+		if name == "" {
+			return fmt.Errorf("%s.field is empty", label)
+		}
+		if seen[name] {
+			return fmt.Errorf("%s: field %q appears twice; a field compared twice has two answers and no rule for choosing", label, name)
+		}
+		seen[name] = true
+		if owner, taken := reserved[name]; taken {
+			return fmt.Errorf("%s: field %q is already emitted by %s; two comparison entries with one name have no rule for choosing between them", label, name, owner)
+		}
+		if !kinds[field.Kind] {
+			known := make([]string, 0, len(kinds))
+			for _, kind := range StatusFieldKinds() {
+				known = append(known, string(kind))
+			}
+			return fmt.Errorf("%s: unknown kind %q (known: %s)", label, field.Kind, strings.Join(known, ", "))
+		}
+		if err := validateReadPointer(label+".hostctl_pointer", field.HostctlPointer); err != nil {
+			return err
+		}
+		if err := validateReadPointer(label+".incumbent_pointer", field.IncumbentPointer); err != nil {
+			return err
+		}
+		if field.Tolerance != nil {
+			if field.Kind != StatusNumeric {
+				return fmt.Errorf("%s: tolerance is only meaningful for kind %q, not %q", label, StatusNumeric, field.Kind)
+			}
+			value, err := field.Tolerance.Float64()
+			if err != nil {
+				return fmt.Errorf("%s.tolerance %q is not a number: %w", label, field.Tolerance.String(), err)
+			}
+			if value < 0 {
+				return fmt.Errorf("%s.tolerance is negative", label)
+			}
+			if value > 0 && strings.TrimSpace(field.ToleranceBasis) == "" {
+				return fmt.Errorf("%s.tolerance_basis is empty: a tolerance without a stated basis cannot be recorded as fixed before the run", label)
+			}
+		} else if strings.TrimSpace(field.ToleranceBasis) != "" {
+			return fmt.Errorf("%s.tolerance_basis states a basis for no tolerance", label)
+		}
+		if field.IncumbentScale != nil {
+			if field.Kind != StatusNumeric {
+				return fmt.Errorf("%s: incumbent_scale is only meaningful for kind %q, not %q", label, StatusNumeric, field.Kind)
+			}
+			value, err := field.IncumbentScale.Float64()
+			if err != nil {
+				return fmt.Errorf("%s.incumbent_scale %q is not a number: %w", label, field.IncumbentScale.String(), err)
+			}
+			if value == 0 {
+				return fmt.Errorf("%s.incumbent_scale is zero, which would compare hostctl's reading against nothing", label)
+			}
+			if strings.TrimSpace(field.IncumbentScaleBasis) == "" {
+				return fmt.Errorf("%s.incumbent_scale_basis is empty: a unit conversion is a claim about the other tool's output and must be stated", label)
+			}
+		} else if strings.TrimSpace(field.IncumbentScaleBasis) != "" {
+			return fmt.Errorf("%s.incumbent_scale_basis states a basis for no scale", label)
+		}
+	}
+	return nil
+}
+
+// validateReadPointer requires a pointer ReadPointer can actually resolve, so
+// a recipe naming a shape the reader cannot address is refused at load rather
+// than turning into an unavailable finding on a live host.
+func validateReadPointer(label, pointer string) error {
+	if strings.TrimSpace(pointer) == "" {
+		return fmt.Errorf("%s is empty", label)
+	}
+	if !strings.HasPrefix(pointer, "/") {
+		return fmt.Errorf("%s: %q is not an RFC 6901 pointer", label, pointer)
+	}
+	for _, token := range pointerTokens(pointer) {
+		if token == wildcardToken {
+			return fmt.Errorf("%s: %q contains the %q wildcard, which names a set of values rather than the one value a field is compared as", label, pointer, wildcardToken)
 		}
 	}
 	return nil

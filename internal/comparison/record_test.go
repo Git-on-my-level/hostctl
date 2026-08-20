@@ -479,3 +479,177 @@ func TestHostctlBinaryDoesNotLinkTheHarness(t *testing.T) {
 		}
 	}
 }
+
+// newStatusHarness builds a hermetic recorder for a status-only recipe: no
+// classes, no free_space, one whole-host comparison. It is the M0 shape, where
+// the incumbent has no per-class dry run to be bracketed by a window.
+func newStatusHarness(t *testing.T, statusStdout, incumbentStdout []byte) *harness {
+	t.Helper()
+	root := t.TempDir()
+	binaryPath := filepath.Join(root, "hostctl")
+	if err := os.WriteFile(binaryPath, []byte("not a real binary, but a real digest\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	snapshotRoot := filepath.Join(root, "scratch")
+	if err := os.MkdirAll(snapshotRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	document := statusOnlyRecipe()
+	document["milestone"] = "M0"
+	document["host_id"] = testHostID
+	document["hostctl_binary"] = binaryPath
+	document["evidence"] = []any{
+		map[string]any{"kind": "filesystem_snapshot", "description": "the scratch root, one level deep",
+			"path": snapshotRoot, "method": "listing_digest", "max_depth": 1},
+	}
+	recipe, err := LoadRecipe(writeRecipe(t, document), testParsers())
+	if err != nil {
+		t.Fatalf("status-only recipe is not loadable: %v", err)
+	}
+
+	inventory := okEnvelope(t, inventoryResult(500_000_000_000, 1_000_000_000_000))
+	configPath := recipe.ConfigPath
+	statusArgv := append(append([]string{binaryPath}, recipe.Status.HostctlCommand...), "--config", configPath)
+	runner := &scriptedRunner{t: t, responses: map[string][]CommandResult{
+		strings.Join([]string{binaryPath, "version"}, " "):                                      {{Stdout: okEnvelope(t, map[string]any{"version": "0.3.0-m0"})}},
+		strings.Join([]string{binaryPath, "storage", "inventory", "--config", configPath}, " "): {{Stdout: inventory}},
+		strings.Join(statusArgv, " "):                                                           {{Stdout: statusStdout}},
+		strings.Join(recipe.Status.IncumbentArgv, " "):                                          {{Stdout: incumbentStdout}},
+	}}
+
+	clock := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
+	recorder := &Recorder{
+		Recipe: recipe,
+		Now: func() time.Time {
+			clock = clock.Add(time.Second)
+			return clock
+		},
+		Run:    runner.run,
+		RawDir: filepath.Join(root, "bundle.raw"),
+		ParseIncumbent: func(string, []byte) (CandidateSet, error) {
+			t.Error("a status-only recipe ran a class parser")
+			return CandidateSet{}, nil
+		},
+		ParseFreeBytes: func([]byte) (int64, error) {
+			t.Error("a status-only recipe ran the free-space parser")
+			return 0, nil
+		},
+	}
+	return &harness{recorder: recorder, runner: runner, root: root}
+}
+
+func statusResult() map[string]any {
+	return map[string]any{
+		"capacity": map[string]any{
+			"reference":         "disk3",
+			"free_bytes":        500_000_000_000,
+			"device_membership": []any{"disk3s1", "disk3s5"},
+		},
+		"growth": map[string]any{"bytes_per_hour": 2_147_483_648},
+	}
+}
+
+// TestRecordStatusOnlyRun is the end-to-end M0 shape: a recipe with neither
+// classes nor free_space still records a bundle the normative schema accepts,
+// with both status commands in commands[] under the right actors.
+func TestRecordStatusOnlyRun(t *testing.T) {
+	incumbent, err := json.Marshal(map[string]any{
+		"reference":           "disk3",
+		"free_bytes":          500_000_000_001,
+		"growth_gib_per_hour": 2,
+		"volumes":             []any{"Macintosh HD", "Data"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness := newStatusHarness(t, okEnvelope(t, statusResult()), incumbent)
+
+	var out bytes.Buffer
+	bundle, err := harness.recorder.Record(&out)
+	if err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	if !bundle.Complete {
+		t.Errorf("complete = false; notes: %v", bundle.Notes)
+	}
+	validateBundle(t, out.Bytes())
+
+	indexed := byField(t, bundle.Comparison)
+	for field, want := range map[string]Finding{
+		"container_reference":     FindingEqual,
+		"container_free_bytes":    FindingWithinTolerance,
+		"growth_bytes_per_hour":   FindingEqual,
+		"volume_membership_count": FindingEqual,
+	} {
+		if indexed[field].Finding != want {
+			t.Errorf("%s: finding = %q, want %q (evidence: %s)", field, indexed[field].Finding, want, indexed[field].Evidence)
+		}
+	}
+	if len(bundle.Comparison) != 4 {
+		t.Errorf("comparison has %d entries, want exactly the 4 declared status fields", len(bundle.Comparison))
+	}
+	// A field nobody declared is not a field that could not be compared: a
+	// recipe with no free_space step must emit no free-space entry at all.
+	if _, present := indexed[freeBytesField]; present {
+		t.Error("a recipe with no free_space step emitted a free_bytes entry")
+	}
+	for _, call := range harness.runner.calls {
+		if strings.Contains(call, "cleanup_run_log.py") {
+			t.Errorf("a free-space reporter ran for a recipe that declares none: %s", call)
+		}
+	}
+
+	// Both status commands must be traceable to a command line in the bundle.
+	byActor := map[Actor][]string{}
+	for _, command := range bundle.Commands {
+		byActor[command.Actor] = append(byActor[command.Actor], strings.Join(command.Argv, " "))
+	}
+	hostctlStatus := strings.Join(append(append([]string{harness.recorder.Recipe.HostctlBinary},
+		harness.recorder.Recipe.Status.HostctlCommand...), "--config", harness.recorder.Recipe.ConfigPath), " ")
+	if !containsCommand(byActor[ActorHostctl], hostctlStatus) {
+		t.Errorf("the hostctl status command is not in commands[] under actor hostctl: %v", byActor[ActorHostctl])
+	}
+	incumbentStatus := strings.Join(harness.recorder.Recipe.Status.IncumbentArgv, " ")
+	if !containsCommand(byActor[ActorIncumbent], incumbentStatus) {
+		t.Errorf("the incumbent status command is not in commands[] under actor incumbent: %v", byActor[ActorIncumbent])
+	}
+}
+
+func containsCommand(commands []string, want string) bool {
+	for _, command := range commands {
+		if command == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestRecordStatusWithAnUnparsableIncumbent holds the fail-closed rule: a status
+// reporter whose output is not JSON leaves every declared field recorded as
+// unavailable, with the parse error as evidence, and blocks the bundle.
+func TestRecordStatusWithAnUnparsableIncumbent(t *testing.T) {
+	harness := newStatusHarness(t, okEnvelope(t, statusResult()), []byte("macctl: no container found\n"))
+
+	var out bytes.Buffer
+	bundle, err := harness.recorder.Record(&out)
+	if err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	if bundle.Complete {
+		t.Error("an unreadable incumbent left complete = true")
+	}
+	validateBundle(t, out.Bytes())
+	indexed := byField(t, bundle.Comparison)
+	if len(indexed) != 4 {
+		t.Fatalf("comparison has %d entries; every declared field must appear, since omission is not agreement", len(indexed))
+	}
+	for name, field := range indexed {
+		if field.Finding != FindingUnavailableIncumbent {
+			t.Errorf("%s: finding = %q, want unavailable_incumbent", name, field.Finding)
+		}
+	}
+	if !strings.Contains(strings.Join(bundle.Notes, "\n"), "no readable document") {
+		t.Errorf("notes do not say why the status comparison could not be made: %v", bundle.Notes)
+	}
+}

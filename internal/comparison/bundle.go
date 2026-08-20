@@ -1,9 +1,11 @@
 package comparison
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -228,7 +230,23 @@ const (
 	fieldCandidatePaths        = "candidate_paths"
 	fieldIncumbentPathsCovered = "incumbent_paths_covered"
 	fieldHostctlOnlyPaths      = "hostctl_only_paths"
+	// freeBytesField is the free_space step's entry name. It is a constant
+	// because the recipe loader has to know which names are already taken
+	// before it accepts a status field that might collide with one.
+	freeBytesField = "free_bytes"
 )
+
+// classFieldOrder returns the entries every compared class emits, in order.
+func classFieldOrder() []string {
+	return []string{
+		fieldCandidateSetStable,
+		fieldDiscoveredCount,
+		fieldEligibleCount,
+		fieldCandidatePaths,
+		fieldIncumbentPathsCovered,
+		fieldHostctlOnlyPaths,
+	}
+}
 
 // ClassObservation is everything one class contributed to the window.
 //
@@ -259,14 +277,7 @@ type ClassObservation struct {
 func CompareClass(observation ClassObservation) ([]Field, []Redaction) {
 	class := observation.Class
 	name := func(field string) string { return class + "." + field }
-	order := []string{
-		fieldCandidateSetStable,
-		fieldDiscoveredCount,
-		fieldEligibleCount,
-		fieldCandidatePaths,
-		fieldIncumbentPathsCovered,
-		fieldHostctlOnlyPaths,
-	}
+	order := classFieldOrder()
 
 	if !observation.HostctlAvailable {
 		reason := observation.HostctlUnavailure
@@ -649,7 +660,7 @@ func describeDrift(a, b CandidateSet) string {
 // emitted entry when the finding is within_tolerance, because a tolerance
 // stated next to an exact match invites reading the match as approximate.
 func CompareFreeBytes(hostctl, incumbent int64, incumbentAvailable bool, toleranceBytes int64, toleranceBasis, unavailableReason string) Field {
-	const field = "free_bytes"
+	const field = freeBytesField
 	if !incumbentAvailable || incumbent < 0 {
 		reason := unavailableReason
 		if strings.TrimSpace(reason) == "" {
@@ -692,4 +703,357 @@ func CompareFreeBytes(hostctl, incumbent int64, incumbentAvailable bool, toleran
 				difference, toleranceBytes),
 		}
 	}
+}
+
+// CompareStatusField reduces one declared status field to its comparison entry.
+//
+// It is a pure function of the recipe's declaration and the two decoded
+// documents, so the whole status comparison is testable without running
+// anything -- which matters more here than for the class comparison, because the
+// incumbent whose status this is held against takes long enough that no test
+// could afford to run it.
+//
+// The entry is always emitted, whatever happened. A pointer that did not
+// resolve produces an unavailable_* finding naming that pointer; a value of the
+// wrong type for the declared kind produces indeterminate saying so. Nothing is
+// coerced: a string where a number was declared is a disagreement about what the
+// other tool reports, and silently parsing it would hide exactly that.
+func CompareStatusField(spec StatusField, hostctlDocument, incumbentDocument any) Field {
+	hostctlValue, hostctlPresent, hostctlErr := ReadPointer(hostctlDocument, spec.HostctlPointer)
+	incumbentValue, incumbentPresent, incumbentErr := ReadPointer(incumbentDocument, spec.IncumbentPointer)
+
+	// A pointer that cannot be resolved at all is reported the same way as one
+	// that resolved to nothing -- the side has no value -- but the error text is
+	// carried into the evidence, because "hostctl reports no such member" and
+	// "the recipe pointed into a scalar" are different bugs.
+	hostctlDetail := describePointer("hostctl", spec.HostctlPointer, hostctlPresent, hostctlErr)
+	incumbentDetail := describePointer("the incumbent", spec.IncumbentPointer, incumbentPresent, incumbentErr)
+	hostctlOK := hostctlPresent && hostctlErr == nil
+	incumbentOK := incumbentPresent && incumbentErr == nil
+
+	switch {
+	case !hostctlOK && !incumbentOK:
+		return Field{
+			Field: spec.Field, Finding: FindingNotCompared,
+			HostctlValue: nil, IncumbentValue: nil,
+			Evidence: "neither side produced a value for this field: " + hostctlDetail + "; " + incumbentDetail,
+		}
+	case !hostctlOK:
+		return Field{
+			Field: spec.Field, Finding: FindingUnavailableHostctl,
+			HostctlValue: nil, IncumbentValue: incumbentValue,
+			Evidence: "no hostctl value to compare: " + hostctlDetail +
+				". The incumbent's reading is recorded so the omission is visible rather than read as agreement",
+		}
+	case !incumbentOK:
+		return Field{
+			Field: spec.Field, Finding: FindingUnavailableIncumbent,
+			HostctlValue: hostctlValue, IncumbentValue: nil,
+			Evidence: "no incumbent value to compare against: " + incumbentDetail +
+				". hostctl's reading is recorded so the omission is visible rather than read as agreement",
+		}
+	}
+
+	switch spec.Kind {
+	case StatusExact:
+		return compareExact(spec, hostctlValue, incumbentValue)
+	case StatusNumeric:
+		return compareNumeric(spec, hostctlValue, incumbentValue)
+	case StatusCount:
+		return compareMemberCount(spec, hostctlValue, incumbentValue)
+	default:
+		// Unreachable through LoadRecipe, which rejects unknown kinds before
+		// anything runs. Recorded rather than panicked so a caller that built a
+		// StatusField by hand gets a bundle entry rather than a crashed run.
+		return Field{
+			Field: spec.Field, Finding: FindingIndeterminate,
+			HostctlValue: hostctlValue, IncumbentValue: incumbentValue,
+			Evidence: fmt.Sprintf("kind %q is not a comparison this harness knows how to make", spec.Kind),
+		}
+	}
+}
+
+// StatusFieldsUnavailable emits the whole status comparison as unavailable on
+// one side, for the case where the side's output could not be obtained or
+// decoded at all.
+//
+// The entries are emitted rather than omitted for the reason the schema states
+// once and this package repeats: omission is not agreement. A run whose
+// incumbent printed unparsable bytes must show every field it meant to compare.
+func StatusFieldsUnavailable(fields []StatusField, finding Finding, reason string) []Field {
+	entries := make([]Field, 0, len(fields))
+	for _, spec := range fields {
+		side := "hostctl"
+		pointer := spec.HostctlPointer
+		if finding == FindingUnavailableIncumbent {
+			side = "the incumbent"
+			pointer = spec.IncumbentPointer
+		}
+		entries = append(entries, Field{
+			Field: spec.Field, Finding: finding,
+			HostctlValue: nil, IncumbentValue: nil,
+			Evidence: fmt.Sprintf("%s produced no document to read %s from: %s", side, pointer, reason),
+		})
+	}
+	return entries
+}
+
+// describePointer renders one side's pointer outcome for evidence prose. Every
+// unavailable finding names the pointer that did not resolve, so the reader is
+// never told only that something was missing.
+func describePointer(who, pointer string, present bool, err error) string {
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%s pointer %s could not be resolved: %v", who, pointer, err)
+	case !present:
+		return fmt.Sprintf("%s reports no member at %s", who, pointer)
+	default:
+		return fmt.Sprintf("%s reports a value at %s", who, pointer)
+	}
+}
+
+func compareExact(spec StatusField, hostctlValue, incumbentValue any) Field {
+	equal, err := jsonEqual(hostctlValue, incumbentValue)
+	if err != nil {
+		return Field{
+			Field: spec.Field, Finding: FindingIndeterminate,
+			HostctlValue: hostctlValue, IncumbentValue: incumbentValue,
+			Evidence: fmt.Sprintf("the two values could not be compared as JSON: %v", err),
+		}
+	}
+	if equal {
+		return Field{
+			Field: spec.Field, Finding: FindingEqual,
+			HostctlValue: hostctlValue, IncumbentValue: incumbentValue,
+			Evidence: fmt.Sprintf("hostctl's %s and the incumbent's %s decode to the same JSON value",
+				spec.HostctlPointer, spec.IncumbentPointer),
+		}
+	}
+	return Field{
+		Field: spec.Field, Finding: FindingUnequal,
+		HostctlValue: hostctlValue, IncumbentValue: incumbentValue,
+		Evidence: fmt.Sprintf("hostctl's %s and the incumbent's %s decode to different JSON values",
+			spec.HostctlPointer, spec.IncumbentPointer),
+	}
+}
+
+func compareNumeric(spec StatusField, hostctlValue, incumbentValue any) Field {
+	hostctlNumber, hostctlOK := asNumber(hostctlValue)
+	incumbentNumber, incumbentOK := asNumber(incumbentValue)
+	if !hostctlOK || !incumbentOK {
+		var parts []string
+		if !hostctlOK {
+			parts = append(parts, fmt.Sprintf("hostctl's %s is a %s", spec.HostctlPointer, jsonTypeName(hostctlValue)))
+		}
+		if !incumbentOK {
+			parts = append(parts, fmt.Sprintf("the incumbent's %s is a %s", spec.IncumbentPointer, jsonTypeName(incumbentValue)))
+		}
+		return Field{
+			Field: spec.Field, Finding: FindingIndeterminate,
+			HostctlValue: hostctlValue, IncumbentValue: incumbentValue,
+			Evidence: "this field is declared numeric but " + strings.Join(parts, " and ") +
+				"; the value is recorded as it was reported rather than coerced into a number",
+		}
+	}
+
+	scale := spec.ScaleValue()
+	scaled := incumbentNumber * scale
+	recordedIncumbent := incumbentValue
+	scaleNote := ""
+	if spec.IncumbentScale != nil {
+		// The recorded incumbent_value is the SCALED reading, because that is
+		// the number this entry's finding is about. The raw reading and the
+		// factor are named in the evidence so the conversion stays checkable
+		// against the incumbent's own stdout in the sidecar.
+		recordedIncumbent = json.Number(formatNumber(scaled))
+		scaleNote = fmt.Sprintf(" The incumbent reported %s at %s and it is recorded here multiplied by %s: %s. Scale basis: %s.",
+			formatNumber(incumbentNumber), spec.IncumbentPointer, spec.IncumbentScale.String(),
+			formatNumber(scaled), spec.IncumbentScaleBasis)
+	}
+
+	difference := hostctlNumber - scaled
+	if difference < 0 {
+		difference = -difference
+	}
+	tolerance := spec.ToleranceValue()
+	switch {
+	case difference == 0:
+		return Field{
+			Field: spec.Field, Finding: FindingEqual,
+			HostctlValue: hostctlValue, IncumbentValue: recordedIncumbent,
+			Evidence: fmt.Sprintf("both implementations report %s.", formatNumber(hostctlNumber)) + scaleNote,
+		}
+	case difference <= tolerance:
+		return Field{
+			Field: spec.Field, Finding: FindingWithinTolerance,
+			HostctlValue: hostctlValue, IncumbentValue: recordedIncumbent,
+			Tolerance: &Tolerance{
+				Value:          *spec.Tolerance,
+				Basis:          spec.ToleranceBasis,
+				FixedBeforeRun: true,
+			},
+			Evidence: fmt.Sprintf("the readings differ by %s, at or under the %s tolerance fixed in the recipe before the run.",
+				formatNumber(difference), spec.Tolerance.String()) + scaleNote,
+		}
+	default:
+		return Field{
+			Field: spec.Field, Finding: FindingUnequal,
+			HostctlValue: hostctlValue, IncumbentValue: recordedIncumbent,
+			Evidence: fmt.Sprintf("the readings differ by %s, beyond the %s tolerance fixed in the recipe before the run.",
+				formatNumber(difference), formatNumber(tolerance)) + scaleNote,
+		}
+	}
+}
+
+// compareMemberCount compares how many members each side reports.
+//
+// It records both collections in full alongside the counts. That is the honest
+// form of this comparison: the two tools name the same volumes in different
+// vocabularies -- hostctl by device identifier, the incumbent by volume name --
+// so their membership is comparable as a size and not as a set, and a reader has
+// to be able to see what was left uncompared.
+func compareMemberCount(spec StatusField, hostctlValue, incumbentValue any) Field {
+	hostctlMembers, hostctlOK := members(hostctlValue)
+	incumbentMembers, incumbentOK := members(incumbentValue)
+	if !hostctlOK || !incumbentOK {
+		var parts []string
+		if !hostctlOK {
+			parts = append(parts, fmt.Sprintf("hostctl's %s is a %s", spec.HostctlPointer, jsonTypeName(hostctlValue)))
+		}
+		if !incumbentOK {
+			parts = append(parts, fmt.Sprintf("the incumbent's %s is a %s", spec.IncumbentPointer, jsonTypeName(incumbentValue)))
+		}
+		return Field{
+			Field: spec.Field, Finding: FindingIndeterminate,
+			HostctlValue: hostctlValue, IncumbentValue: incumbentValue,
+			Evidence: "this field is declared a member count but " + strings.Join(parts, " and ") +
+				"; only an array or an object has members to count",
+		}
+	}
+	const vocabularies = " The two collections are recorded in full next to the counts because they are " +
+		"not comparable as sets: the two implementations name these members in different vocabularies, so only " +
+		"how many there are was compared, not which."
+	hostctlRecorded := map[string]any{"count": len(hostctlMembers), "members": hostctlMembers}
+	incumbentRecorded := map[string]any{"count": len(incumbentMembers), "members": incumbentMembers}
+	if len(hostctlMembers) == len(incumbentMembers) {
+		return Field{
+			Field: spec.Field, Finding: FindingEqual,
+			HostctlValue: hostctlRecorded, IncumbentValue: incumbentRecorded,
+			Evidence: fmt.Sprintf("both implementations report %d member(s).", len(hostctlMembers)) + vocabularies,
+		}
+	}
+	return Field{
+		Field: spec.Field, Finding: FindingUnequal,
+		HostctlValue: hostctlRecorded, IncumbentValue: incumbentRecorded,
+		Evidence: fmt.Sprintf("hostctl reports %d member(s) at %s, the incumbent %d at %s.",
+			len(hostctlMembers), spec.HostctlPointer, len(incumbentMembers), spec.IncumbentPointer) + vocabularies,
+	}
+}
+
+// members renders an array's elements or an object's keys as a sorted list of
+// strings. Sorting is what makes the recorded collection readable next to the
+// other side's; rendering non-string elements as compact JSON keeps a collection
+// of objects from becoming a Go-formatted blob nobody can diff.
+func members(value any) ([]string, bool) {
+	switch container := value.(type) {
+	case []any:
+		rendered := make([]string, 0, len(container))
+		for _, element := range container {
+			rendered = append(rendered, renderMember(element))
+		}
+		sort.Strings(rendered)
+		return rendered, true
+	case map[string]any:
+		keys := make([]string, 0, len(container))
+		for key := range container {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		return keys, true
+	default:
+		return nil, false
+	}
+}
+
+func renderMember(value any) string {
+	if text, isString := value.(string); isString {
+		return text
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprintf("%v", value)
+	}
+	return string(encoded)
+}
+
+// jsonEqual reports whether two decoded values are the same JSON value. Both
+// sides are re-encoded rather than compared with reflect.DeepEqual so that the
+// same number reaching the two sides as json.Number and as float64 -- which
+// depends on how each document happened to be decoded, not on what either tool
+// reported -- is not read as a disagreement.
+func jsonEqual(left, right any) (bool, error) {
+	leftBytes, err := json.Marshal(normalizeNumbers(left))
+	if err != nil {
+		return false, err
+	}
+	rightBytes, err := json.Marshal(normalizeNumbers(right))
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(leftBytes, rightBytes), nil
+}
+
+// normalizeNumbers rewrites every number in a decoded document to its float64
+// form, so 500 and 500.0 and json.Number("500") are one value.
+func normalizeNumbers(value any) any {
+	switch typed := value.(type) {
+	case []any:
+		out := make([]any, 0, len(typed))
+		for _, element := range typed {
+			out = append(out, normalizeNumbers(element))
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, element := range typed {
+			out[key] = normalizeNumbers(element)
+		}
+		return out
+	default:
+		if number, ok := asNumber(value); ok {
+			return number
+		}
+		return value
+	}
+}
+
+// asNumber accepts the shapes a JSON number arrives in: json.Number when the
+// document was decoded with UseNumber, float64 when it was not, and the Go
+// integer types a hand-built document may carry. A string is NOT a number here,
+// however numeric it looks.
+func asNumber(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case json.Number:
+		number, err := typed.Float64()
+		if err != nil {
+			return 0, false
+		}
+		return number, true
+	case float64:
+		return typed, true
+	case float32:
+		return float64(typed), true
+	case int:
+		return float64(typed), true
+	case int64:
+		return float64(typed), true
+	default:
+		return 0, false
+	}
+}
+
+// formatNumber renders a float without an exponent, so byte counts in evidence
+// read as byte counts.
+func formatNumber(value float64) string {
+	return strconv.FormatFloat(value, 'f', -1, 64)
 }

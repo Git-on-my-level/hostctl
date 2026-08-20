@@ -511,3 +511,356 @@ func TestRemovePointerWildcard(t *testing.T) {
 		t.Error("a wildcard matching nothing was accepted; the recipe would be describing a shape hostctl no longer emits")
 	}
 }
+
+// TestReadPointer holds the distinction the status comparison rests on: an
+// absent member is data (it becomes an unavailable finding naming the pointer),
+// while a pointer that disagrees with the document's shape is an error, because
+// that means the recipe is describing a document neither tool emits.
+func TestReadPointer(t *testing.T) {
+	document := func() any {
+		decoder := json.NewDecoder(strings.NewReader(
+			`{"capacity":{"reference":"disk3","free_bytes":500,"backing_pool":null},
+			  "devices":[{"id":"disk3s1"},{"id":"disk3s2"}],"a~b":7,"*":"star"}`))
+		decoder.UseNumber()
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+
+	tests := []struct {
+		name        string
+		pointer     string
+		wantValue   any
+		wantPresent bool
+		wantErrSub  string
+	}{
+		{name: "object member", pointer: "/capacity/reference", wantValue: "disk3", wantPresent: true},
+		{name: "number member", pointer: "/capacity/free_bytes", wantValue: json.Number("500"), wantPresent: true},
+		{
+			// A member whose value is null is present. "reported as null" and
+			// "not reported" are different claims about the other tool.
+			name: "explicit null is present", pointer: "/capacity/backing_pool",
+			wantValue: nil, wantPresent: true,
+		},
+		{name: "array index", pointer: "/devices/1/id", wantValue: "disk3s2", wantPresent: true},
+		{name: "whole array", pointer: "/devices", wantPresent: true},
+		{name: "escaped token", pointer: "/a~0b", wantValue: json.Number("7"), wantPresent: true},
+		{name: "empty pointer names the document", pointer: "", wantPresent: true},
+		{name: "absent object member", pointer: "/capacity/growth", wantPresent: false},
+		{name: "absent under an absent parent", pointer: "/growth/bytes_per_hour", wantPresent: false},
+		{name: "array index past the end", pointer: "/devices/9/id", wantPresent: false},
+		{name: "not a pointer", pointer: "capacity", wantErrSub: "RFC 6901"},
+		{name: "non-numeric array token", pointer: "/devices/first", wantErrSub: "does not index an array"},
+		{name: "leading-zero array index", pointer: "/devices/01", wantErrSub: "leading zeros"},
+		{name: "the after-last element", pointer: "/devices/-", wantErrSub: "after the last"},
+		{name: "token under a scalar", pointer: "/capacity/reference/length", wantErrSub: "not inside a JSON object or array"},
+		{name: "wildcard has no single value", pointer: "/devices/*/id", wantErrSub: "wildcard read has no single value"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			value, present, err := ReadPointer(document(), test.pointer)
+			if test.wantErrSub != "" {
+				if err == nil {
+					t.Fatalf("pointer %q was accepted; expected an error mentioning %q", test.pointer, test.wantErrSub)
+				}
+				if !strings.Contains(err.Error(), test.wantErrSub) {
+					t.Errorf("error %q does not mention %q", err, test.wantErrSub)
+				}
+				if present {
+					t.Error("an errored read reported a present value")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("pointer %q: %v", test.pointer, err)
+			}
+			if present != test.wantPresent {
+				t.Fatalf("present = %t, want %t", present, test.wantPresent)
+			}
+			if test.wantValue != nil && value != test.wantValue {
+				t.Errorf("value = %#v, want %#v", value, test.wantValue)
+			}
+			if !present && value != nil {
+				t.Errorf("an absent member carried a value: %#v", value)
+			}
+		})
+	}
+}
+
+// statusDocument decodes a JSON literal the way the recorder does, with
+// UseNumber, so the tests compare the shapes the recorder actually hands to
+// CompareStatusField.
+func statusDocument(t *testing.T, literal string) any {
+	t.Helper()
+	decoder := json.NewDecoder(strings.NewReader(literal))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func numericSpec(field string, tolerance, scale string) StatusField {
+	spec := StatusField{
+		Field: field, Kind: StatusNumeric,
+		HostctlPointer: "/h", IncumbentPointer: "/i",
+	}
+	if tolerance != "" {
+		value := json.Number(tolerance)
+		spec.Tolerance = &value
+		spec.ToleranceBasis = "fixed before the run from a calibration this test does not repeat"
+	}
+	if scale != "" {
+		value := json.Number(scale)
+		spec.IncumbentScale = &value
+		spec.IncumbentScaleBasis = "the incumbent reports GiB; this converts to bytes"
+	}
+	return spec
+}
+
+func TestCompareStatusField(t *testing.T) {
+	exact := StatusField{Field: "container_reference", Kind: StatusExact, HostctlPointer: "/h", IncumbentPointer: "/i"}
+	count := StatusField{Field: "volume_membership_count", Kind: StatusCount, HostctlPointer: "/h", IncumbentPointer: "/i"}
+
+	tests := []struct {
+		name          string
+		spec          StatusField
+		hostctl       string
+		incumbent     string
+		want          Finding
+		wantEvidence  []string
+		wantTolerance bool
+		check         func(*testing.T, Field)
+	}{
+		{
+			name: "exact equal", spec: exact,
+			hostctl: `{"h":"disk3"}`, incumbent: `{"i":"disk3"}`,
+			want: FindingEqual,
+		},
+		{
+			name: "exact unequal", spec: exact,
+			hostctl: `{"h":"disk3"}`, incumbent: `{"i":"disk5"}`,
+			want:         FindingUnequal,
+			wantEvidence: []string{"different JSON values"},
+			check: func(t *testing.T, field Field) {
+				if field.HostctlValue != "disk3" || field.IncumbentValue != "disk5" {
+					t.Errorf("values = %#v / %#v; both readings must be recorded", field.HostctlValue, field.IncumbentValue)
+				}
+			},
+		},
+		{
+			// The two documents may be decoded differently; the same number
+			// arriving as json.Number and as float64 is not a disagreement
+			// between the two tools.
+			name: "exact equal across number spellings", spec: exact,
+			hostctl: `{"h":500}`, incumbent: `{"i":500.0}`,
+			want: FindingEqual,
+		},
+		{
+			name: "numeric equal", spec: numericSpec("free_bytes_status", "1073741824", ""),
+			hostctl: `{"h":500000000000}`, incumbent: `{"i":500000000000}`,
+			want: FindingEqual,
+			check: func(t *testing.T, field Field) {
+				if field.Tolerance != nil {
+					t.Error("an exact match carries a tolerance, which invites reading it as approximate")
+				}
+			},
+		},
+		{
+			name: "numeric within tolerance", spec: numericSpec("free_bytes_status", "1073741824", ""),
+			hostctl: `{"h":500000000000}`, incumbent: `{"i":499999000000}`,
+			want:          FindingWithinTolerance,
+			wantTolerance: true,
+			wantEvidence:  []string{"differ by 1000000", "fixed in the recipe before the run"},
+			check: func(t *testing.T, field Field) {
+				if field.Tolerance.Value != json.Number("1073741824") {
+					t.Errorf("tolerance value = %#v, want the recipe's digits", field.Tolerance.Value)
+				}
+				if !field.Tolerance.FixedBeforeRun {
+					t.Error("fixed_before_run is false")
+				}
+				if field.Tolerance.Basis == "" {
+					t.Error("the attached tolerance has no basis")
+				}
+			},
+		},
+		{
+			name: "numeric outside tolerance", spec: numericSpec("free_bytes_status", "1000", ""),
+			hostctl: `{"h":500000000000}`, incumbent: `{"i":499999000000}`,
+			want:         FindingUnequal,
+			wantEvidence: []string{"beyond the 1000"},
+			check: func(t *testing.T, field Field) {
+				if field.Tolerance != nil {
+					t.Error("an unequal finding carries a tolerance it did not meet")
+				}
+			},
+		},
+		{
+			name: "numeric scaled into agreement", spec: numericSpec("growth_bytes_per_hour", "10737418240", "1073741824"),
+			hostctl: `{"h":2147483648}`, incumbent: `{"i":2}`,
+			want:         FindingEqual,
+			wantEvidence: []string{"reported 2", "multiplied by 1073741824", "2147483648", "converts to bytes"},
+			check: func(t *testing.T, field Field) {
+				if field.IncumbentValue != json.Number("2147483648") {
+					t.Errorf("incumbent_value = %#v, want the scaled reading that was actually compared", field.IncumbentValue)
+				}
+			},
+		},
+		{
+			name: "numeric scaled and still unequal", spec: numericSpec("growth_bytes_per_hour", "", "1073741824"),
+			hostctl: `{"h":0}`, incumbent: `{"i":40}`,
+			want:         FindingUnequal,
+			wantEvidence: []string{"42949672960"},
+		},
+		{
+			name: "numeric declared over a string", spec: numericSpec("free_bytes_status", "1000", ""),
+			hostctl: `{"h":"500 GB"}`, incumbent: `{"i":500}`,
+			want:         FindingIndeterminate,
+			wantEvidence: []string{"declared numeric", "is a string", "rather than coerced"},
+			check: func(t *testing.T, field Field) {
+				if field.HostctlValue != "500 GB" {
+					t.Errorf("hostctl_value = %#v, want the value as reported", field.HostctlValue)
+				}
+			},
+		},
+		{
+			name: "count equal", spec: count,
+			hostctl: `{"h":["disk3s1","disk3s5"]}`, incumbent: `{"i":{"Macintosh HD":1,"Data":2}}`,
+			want:         FindingEqual,
+			wantEvidence: []string{"2 member(s)", "not comparable as sets"},
+			check: func(t *testing.T, field Field) {
+				assertMembers(t, field.HostctlValue, 2, []string{"disk3s1", "disk3s5"})
+				assertMembers(t, field.IncumbentValue, 2, []string{"Data", "Macintosh HD"})
+			},
+		},
+		{
+			name: "count unequal", spec: count,
+			hostctl: `{"h":["disk3s1","disk3s5","disk3s6"]}`, incumbent: `{"i":["Macintosh HD"]}`,
+			want:         FindingUnequal,
+			wantEvidence: []string{"hostctl reports 3 member(s)", "the incumbent 1", "not comparable as sets"},
+			check: func(t *testing.T, field Field) {
+				assertMembers(t, field.HostctlValue, 3, []string{"disk3s1", "disk3s5", "disk3s6"})
+				assertMembers(t, field.IncumbentValue, 1, []string{"Macintosh HD"})
+			},
+		},
+		{
+			name: "count over a scalar", spec: count,
+			hostctl: `{"h":3}`, incumbent: `{"i":["Macintosh HD"]}`,
+			want:         FindingIndeterminate,
+			wantEvidence: []string{"declared a member count", "is a number"},
+		},
+		{
+			name: "hostctl pointer absent", spec: exact,
+			hostctl: `{"other":"disk3"}`, incumbent: `{"i":"disk3"}`,
+			want:         FindingUnavailableHostctl,
+			wantEvidence: []string{"/h", "no member"},
+			check: func(t *testing.T, field Field) {
+				if field.IncumbentValue != "disk3" {
+					t.Error("the incumbent's reading was dropped, so the omission reads as nothing being known")
+				}
+			},
+		},
+		{
+			name: "incumbent pointer absent", spec: exact,
+			hostctl: `{"h":"disk3"}`, incumbent: `{"other":"disk3"}`,
+			want:         FindingUnavailableIncumbent,
+			wantEvidence: []string{"/i", "no member"},
+			check: func(t *testing.T, field Field) {
+				if field.HostctlValue != "disk3" {
+					t.Error("hostctl's reading was dropped")
+				}
+			},
+		},
+		{
+			name: "both pointers absent", spec: exact,
+			hostctl: `{"other":1}`, incumbent: `{"other":1}`,
+			want:         FindingNotCompared,
+			wantEvidence: []string{"/h", "/i"},
+		},
+		{
+			name: "pointer disagrees with the document shape", spec: exact,
+			hostctl: `{"h":{"nested":1}}`, incumbent: `{"i":"disk3"}`,
+			// /i resolves; /h resolves too, so this is a plain unequal.
+			want: FindingUnequal,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			field := CompareStatusField(test.spec,
+				statusDocument(t, test.hostctl), statusDocument(t, test.incumbent))
+			if field.Field != test.spec.Field {
+				t.Errorf("field = %q, want %q; status entries carry no prefix", field.Field, test.spec.Field)
+			}
+			if field.Finding != test.want {
+				t.Errorf("finding = %q, want %q (evidence: %s)", field.Finding, test.want, field.Evidence)
+			}
+			if err := field.Validate(); err != nil {
+				t.Errorf("entry is not self-consistent: %v", err)
+			}
+			if test.wantTolerance != (field.Tolerance != nil) {
+				t.Errorf("tolerance attached = %t, want %t", field.Tolerance != nil, test.wantTolerance)
+			}
+			for _, want := range test.wantEvidence {
+				if !strings.Contains(field.Evidence, want) {
+					t.Errorf("evidence %q does not mention %q", field.Evidence, want)
+				}
+			}
+			if test.check != nil {
+				test.check(t, field)
+			}
+		})
+	}
+}
+
+// assertMembers holds the count kind's obligation: the entry records the actual
+// collection next to the count, so a reader can see what was not compared.
+func assertMembers(t *testing.T, value any, wantCount int, wantMembers []string) {
+	t.Helper()
+	recorded, isMap := value.(map[string]any)
+	if !isMap {
+		t.Fatalf("value = %#v, want an object carrying the count and the members", value)
+	}
+	if recorded["count"] != wantCount {
+		t.Errorf("count = %#v, want %d", recorded["count"], wantCount)
+	}
+	members, isList := recorded["members"].([]string)
+	if !isList {
+		t.Fatalf("members = %#v, want the collection itself", recorded["members"])
+	}
+	if strings.Join(members, ",") != strings.Join(wantMembers, ",") {
+		t.Errorf("members = %v, want %v (sorted)", members, wantMembers)
+	}
+}
+
+// TestStatusFieldsUnavailable covers the case the recorder reaches when one
+// side produced no readable document at all: every declared field is still
+// emitted, because omission is not agreement.
+func TestStatusFieldsUnavailable(t *testing.T) {
+	specs := []StatusField{
+		{Field: "container_reference", Kind: StatusExact, HostctlPointer: "/capacity/reference", IncumbentPointer: "/reference"},
+		{Field: "free_bytes_status", Kind: StatusNumeric, HostctlPointer: "/capacity/free_bytes", IncumbentPointer: "/free_bytes"},
+	}
+	fields := StatusFieldsUnavailable(specs, FindingUnavailableIncumbent, "its output is not JSON: unexpected end of input")
+	if len(fields) != len(specs) {
+		t.Fatalf("emitted %d entries for %d declared fields", len(fields), len(specs))
+	}
+	for index, field := range fields {
+		if field.Finding != FindingUnavailableIncumbent {
+			t.Errorf("%s: finding = %q", field.Field, field.Finding)
+		}
+		if !strings.Contains(field.Evidence, specs[index].IncumbentPointer) {
+			t.Errorf("%s: evidence does not name the pointer that could not be read: %s", field.Field, field.Evidence)
+		}
+		if !strings.Contains(field.Evidence, "unexpected end of input") {
+			t.Errorf("%s: evidence does not carry the reason: %s", field.Field, field.Evidence)
+		}
+		if err := field.Validate(); err != nil {
+			t.Errorf("%s: %v", field.Field, err)
+		}
+	}
+}
