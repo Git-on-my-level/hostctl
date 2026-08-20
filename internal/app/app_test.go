@@ -25,6 +25,10 @@ import (
 type fakeStorage struct {
 	calls     int
 	adapterID string
+	// backingPool, when set, is reported behind the measured capacity. A pool
+	// with a nil FreeBytes is the thin-provisioned case: the adapter knows the
+	// pool is there and could not measure what is left in it.
+	backingPool *model.Pool
 }
 
 func (f *fakeStorage) AdapterID() string {
@@ -46,7 +50,7 @@ func (f *fakeStorage) Observe() (model.Observation, error) {
 	if f.AdapterID() == "storage/linux-fs" {
 		kind, reference, fsType = "filesystem", "253:0", "ext4"
 	}
-	return model.Observation{AdapterID: f.AdapterID(), AdapterVersion: darwinapfs.AdapterVersion, ObservedAt: t.Format(time.RFC3339Nano), CapacityKind: kind, CapacityReference: reference, CapacityUUID: &uuid, TotalBytes: 1000 << 30, FreeBytes: 500 << 30, UsedBytes: 500 << 30, AllocationUnit: 4096, Devices: []model.Device{{DeviceIdentifier: "disk3s1", UUID: &volumeUUID, Name: "Root", MountPoint: &mount, FilesystemType: &fsType, UsedBytes: &volumeUsed}}, Evidence: []string{"fixture"}}, nil
+	return model.Observation{AdapterID: f.AdapterID(), AdapterVersion: darwinapfs.AdapterVersion, ObservedAt: t.Format(time.RFC3339Nano), CapacityKind: kind, CapacityReference: reference, CapacityUUID: &uuid, TotalBytes: 1000 << 30, FreeBytes: 500 << 30, UsedBytes: 500 << 30, AllocationUnit: 4096, Devices: []model.Device{{DeviceIdentifier: "disk3s1", UUID: &volumeUUID, Name: "Root", MountPoint: &mount, FilesystemType: &fsType, UsedBytes: &volumeUsed}}, BackingPool: f.backingPool, Evidence: []string{"fixture"}}, nil
 }
 
 func TestPlatformAdaptersShareCommandAndResultShape(t *testing.T) {
@@ -250,6 +254,54 @@ func (f *fakeStorage) Growth(start, end model.Observation) (model.Growth, error)
 }
 func (f *fakeStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
 	return darwinapfs.New().Capabilities(o, err, now)
+}
+
+// TestDoctorStatesWhenAPoolBehindTheCapacityWasNotMeasured covers the case that
+// dogfooding pve1 raised: the Linux adapter reports an LVM thin pool as the
+// authority behind the root filesystem and deliberately does not claim to know
+// its free space. Doctor judges the filesystem reading, which on a thin volume
+// is not what gates a write, so a verdict that says nothing about the pool is a
+// partial verdict presented as a whole one. Reported as information, not as
+// unhealthy: an input that could not be judged is not a finding that the host is
+// sick.
+func TestDoctorStatesWhenAPoolBehindTheCapacityWasNotMeasured(t *testing.T) {
+	storage := &config.Storage{}
+	storage.Headroom.WarnFreeGiB = 20
+	storage.Headroom.CriticalFreeGiB = 8
+	storage.Headroom.GrowthWarnGiBHour = 5
+	growth := model.Growth{BytesPerHour: 0, WindowSeconds: 600, Quality: "measured"}
+	unmeasured := model.Observation{
+		FreeBytes:         500 << 30,
+		CapacityKind:      "filesystem",
+		CapacityReference: "252:1",
+		BackingPool:       &model.Pool{Kind: "lvm_thin_pool", Reference: "pve/data"},
+	}
+	result, healthy := doctorResult(unmeasured, growth, storage, map[string]storageeval.Report{}, nil)
+	if !healthy {
+		t.Fatal("an unmeasured pool made doctor call the host unhealthy")
+	}
+	findings := result["findings"].([]finding)
+	if len(findings) != 1 || findings[0].Code != "storage_backing_pool_unmeasured" || findings[0].Severity != "information" {
+		t.Fatalf("findings=%+v", findings)
+	}
+	if got := findings[0].Evidence["pool_reference"]; got != "pve/data" {
+		t.Fatalf("finding did not name the pool it could not measure: %+v", findings[0])
+	}
+	// A pool whose free space IS known needs no such statement: the number is in
+	// status and the verdict is not hiding anything.
+	free := int64(64 << 30)
+	measured := unmeasured
+	measured.BackingPool = &model.Pool{Kind: "lvm_volume_group", Reference: "pve", FreeBytes: &free}
+	if result, _ = doctorResult(measured, growth, storage, map[string]storageeval.Report{}, nil); len(result["findings"].([]finding)) != 0 {
+		t.Fatalf("a measured pool still produced a finding: %+v", result["findings"])
+	}
+	// Neither does a capacity that is its own pool, which is how APFS reports.
+	sameDomain := unmeasured
+	sameDomain.CapacityReference = "disk3"
+	sameDomain.BackingPool = &model.Pool{Kind: "apfs_container", Reference: "disk3"}
+	if result, _ = doctorResult(sameDomain, growth, storage, map[string]storageeval.Report{}, nil); len(result["findings"].([]finding)) != 0 {
+		t.Fatalf("a capacity that is its own backing pool produced a finding: %+v", result["findings"])
+	}
 }
 
 func TestDoctorShortNoisyGrowthCannotRaiseWarning(t *testing.T) {

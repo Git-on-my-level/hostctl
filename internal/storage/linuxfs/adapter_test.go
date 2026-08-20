@@ -92,12 +92,20 @@ func TestObservePilotLVMExt4Facts(t *testing.T) {
 			t.Fatalf("command presence leaked into allocation evidence: %s", call)
 		}
 	}
+	// log/journal must be an empty array, not 0. LVM validates this setting and
+	// 2.03.31 rejects the integer form, reporting it on stderr while still
+	// exiting 0 with usable JSON — so a stale value here is invisible to the
+	// adapter, which reads stdout only. Pinning the literal is what makes the
+	// next drift a test failure rather than a warning nobody sees.
 	for _, command := range []string{lvsPath, vgsPath} {
 		args := strings.Join(runner.args[command], " ")
-		for _, required := range []string{"--readonly", "--nolocking", "--nohints", `devices/hints="none"`, "log/journal=0"} {
+		for _, required := range []string{"--readonly", "--nolocking", "--nohints", `devices/hints="none"`, "log/journal=[]"} {
 			if !strings.Contains(args, required) {
 				t.Fatalf("%s omitted read-only control %q: %s", command, required, args)
 			}
+		}
+		if strings.Contains(args, "log/journal=0") {
+			t.Fatalf("%s still passes the integer log/journal form LVM 2.03.31 rejects: %s", command, args)
 		}
 	}
 	set := a.Capabilities(&o, nil, a.Now())

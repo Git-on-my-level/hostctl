@@ -53,6 +53,12 @@ type Request struct {
 	Topic        string
 	Code         string
 	Plan         bool
+	// PlanPath is the `--plan <path>` argument of `storage apply`: the one
+	// explicit reference to a complete plan artifact SPEC §5 requires. It is a
+	// separate field from Plan because the same flag token is a boolean dry-run
+	// switch for `config source init|update`.
+	PlanPath string
+	DryRun   bool
 }
 
 func (a *App) Run(request Request) (contract.Envelope, int) {
@@ -450,6 +456,20 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 	} else if o.FreeBytes <= warn {
 		findings = append(findings, finding{"storage_warn_free_space", "warning", "measured capacity free space is at or below the warning threshold", map[string]any{"free_bytes": o.FreeBytes, "threshold_bytes": warn, "capacity_kind": o.CapacityKind}})
 		healthy = false
+	}
+	// A headroom verdict is about the capacity that was measured. Where an
+	// adapter reports a distinct pool behind that capacity and could not measure
+	// its free space, the verdict covers less than the caller is likely to read
+	// into it: on a thin-provisioned volume the pool, not the filesystem, is what
+	// gates a write, so "free space is fine" can be true of the filesystem and
+	// irrelevant to whether the next write succeeds. SPEC section 12 requires
+	// that constraint to be reported rather than assumed, so an unmeasured pool
+	// is stated here instead of being left to whoever reads free_bytes. It is
+	// information, not a health failure, for the same reason a short growth
+	// window is: an input that could not be judged is not a finding that the host
+	// is unhealthy.
+	if o.BackingPool != nil && o.BackingPool.FreeBytes == nil && o.BackingPool.Reference != o.CapacityReference {
+		findings = append(findings, finding{"storage_backing_pool_unmeasured", "information", "a pool behind the measured capacity reported no free space, so the headroom verdict covers the measured capacity only", map[string]any{"pool_kind": o.BackingPool.Kind, "pool_reference": o.BackingPool.Reference, "capacity_kind": o.CapacityKind, "capacity_reference": o.CapacityReference, "free_bytes": o.FreeBytes}})
 	}
 	growthWarn := float64(1<<30) * storage.Headroom.GrowthWarnGiBHour
 	if growth.Quality == "short_noisy" {
