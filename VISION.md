@@ -1,0 +1,143 @@
+# hostctl — what it is for
+
+Status: product intention. `SPEC.md` is the contract, `PLAN.md` is the
+sequence, and this document is the reason both are shaped the way they are.
+Where this document and `SPEC.md` disagree, `SPEC.md` wins and this document is
+wrong and should be fixed.
+
+## The destination
+
+One binary that can be handed any machine you own — a laptop, a headless
+hypervisor, a rented box — and asked what is true about it, what it intends to
+change, and to make that change within stated bounds. The machine's specifics
+live in a private Git repository. The behaviour lives here, and here contains no
+machine facts at all.
+
+Concretely, a host adopts `hostctl` by installing one binary and pointing it at
+a reviewed prescription repository. From that moment the same commands, exit
+codes, JSON envelope, and failure vocabulary apply to it as to every other host,
+whatever its operating system, filesystem, or supervisor.
+
+## The problem, restated
+
+The problem was never a shortage of scripts. Every machine has scripts.
+
+The problem is that a machine's *prescriptions* — what is safe to delete, where
+secrets live, which services must be running, what "healthy" means here — are
+written as prose in READMEs, skills, and memories. Prose drifts. It drifts
+silently, because nothing ever asserts that it is still true.
+
+The incident this project was built in response to is worth stating in full,
+because every rule below is downstream of it. A disk reaper reported success on
+every run for days while matching 2 of the 76 directories it was meant to
+manage. Its scope was a hardcoded path list that a build-layout change had
+quietly invalidated. Nothing was broken. Nothing was wrong with the prose. The
+tool did exactly what it said, and what it said had stopped being what anyone
+wanted. A green result and an unattended schedule concealed it.
+
+`hostctl` exists so that prescriptions are executable, assertable, and identical
+to call from any host — and so that a tool which has stopped matching reality
+says so instead of reporting success.
+
+## Four principles
+
+**1. Behaviour is generic; prescriptions are specific.**
+
+The binary ships algorithms, gates, and safety arguments. The prescription
+repository ships roots, thresholds, names, and pins. A rule that can only be
+expressed by adding a host-specific branch to the binary is a design failure,
+not a feature request — and so is a prescription that has grown into a program.
+
+This principle is load-bearing and it is currently under strain. It is not yet
+settled how much policy the prescription schema should be able to express before
+it becomes a programming language with a JSON syntax, or how little before every
+new host needs a code change. `SPEC.md` §13 states that question formally.
+Answering it is the single highest-leverage design decision remaining.
+
+**2. Earn the right to mutate.**
+
+`hostctl` does not write to a host until a recorded comparison on a real host
+shows that its observations and its candidate set agree with whatever authority
+currently manages that machine. Passing tests is necessary and is not parity.
+
+This bar applies to every class, without exception, and it applies at the point
+where `hostctl` would displace an existing authority — not only where it
+deletes. A class that merely reads still has to prove it reads correctly before
+anything is allowed to depend on it.
+
+**3. Assurance, not availability.**
+
+That an operation can be invoked says nothing about how well it is protected.
+Two adapters that both implement `secret_get` may differ completely in whether
+the secret is hardware-backed. Every safety-relevant property is a typed value
+carrying how it is known — directly probed, guaranteed by this adapter version,
+merely configured, inferred, or unknown — so a caller can demand a property and
+get a clean refusal instead of a silent downgrade.
+
+**4. Fail closed, and say which way you failed.**
+
+An unavailable, partial, timed-out, or permission-denied probe is not evidence
+of absence. "I could not look" and "it is not there" are different answers and
+`hostctl` must never collapse them. Every refusal carries a stable code, so the
+reason a thing did not happen is as machine-readable as the thing happening.
+
+## Ownership of scheduling
+
+`hostctl` owns its own scheduling. On install, and on every run, it writes and
+repairs the supervisor unit that invokes it — a launchd calendar or interval
+job, a systemd timer, whatever the host's supervisor is — so that adopting
+`hostctl` on a machine does not also mean hand-writing and hand-maintaining a
+unit file per class.
+
+That unit invokes a **scheduled one-shot**: the process starts, takes its locks,
+does bounded work, journals what it did, and exits. There is no resident
+`hostctl` process, no IPC surface, and no supervisor-of-the-supervisor. A crash
+can therefore never leave a host half-owned by a daemon nobody is watching, and
+the existing lock and journal design carries over unchanged.
+
+Owning the unit is not the same as owning the host's supervisor. `hostctl`
+writes, verifies, and removes *its own* units. It reports on other units as
+facts and does not adopt, disable, or rewrite them except as an explicit,
+recorded step in a cutover from an incumbent it is replacing.
+
+## Open source, and the split that makes it possible
+
+The intention is for `hostctl` itself to be public. The prescription
+repositories never are: they describe real machines, and a document that states
+exactly what is safe to delete on a specific host is a document worth keeping
+private.
+
+That split is only cheap because it already matches the architecture. This
+repository holds behaviour and contains no machine facts; a prescription
+repository holds machine facts and contains no behaviour. Publishing is
+therefore closer to a licence decision than to an extraction project.
+
+Two honest qualifications:
+
+- **Normative documents are written public-first.** `SPEC.md`, `PLAN.md`,
+  `AGENTS.md`, and this document name roles — "the incumbent authority", "the
+  reference laptop", "a headless Linux host" — not real machines, real
+  hostnames, or real absolute paths. This is not only pre-release hygiene. A
+  specification that reaches for a specific machine every time it needs an
+  example is usually describing that machine rather than a contract, and the
+  constraint is what keeps the interface from being one implementation's shape
+  wearing a costume.
+- **Recorded evidence is the exception, and it is unresolved.** Comparison
+  bundles under `docs/comparison/` are deliberately raw: they embed real command
+  lines, real absolute paths, and real incumbent tooling, because that rawness
+  is exactly what makes their digests independently checkable. Redacting them
+  weakens the evidence; publishing them exposes a home-directory layout and the
+  names of private tools. `SPEC.md` §13 records this as an open decision rather
+  than pretending the split is already clean.
+
+## What this will not become
+
+`hostctl` acts on one host per invocation. It has no cross-class ordering, no
+`depends_on`, no templating, no loops, and no conditional composition of its own
+configuration. The day a real requirement needs those, `hostctl` is being asked
+to be a configuration-management system, and the correct response is to use one
+rather than to grow into one badly. `SPEC.md` §2 states this as an enforced
+hard-stop, not an aspiration.
+
+It also does not observe fleets. A fleet observer consumes `hostctl`'s typed
+output; it is not built into the tool that acts.

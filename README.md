@@ -3,28 +3,39 @@
 A CLI for agents to operate a host, where prescriptions are baked in as logic
 rather than prose.
 
-`hostctl` is to host operations what `agentctl` is to cross-agent delegation: a
-stable, typed, agent-facing contract over mechanisms that differ per machine. It
-answers questions about a host and takes bounded actions on it, in a way that is
-identical to call and honest about what it can actually guarantee.
+`hostctl` is a stable, typed, agent-facing contract over mechanisms that differ
+per machine. Hand it any machine you own and it answers what is true there, what
+it intends to change, and makes that change within stated bounds — identical to
+call on a laptop and on a headless server, and honest about what it can
+actually guarantee.
 
-- **One implementation, many hosts.** Behaviour lives here. Desired state lives
-  in a per-host config repo (`machine-config-<host>`), exactly as `agentctl`
-  separates itself from `agentctl-config`.
+- **Behaviour here, facts there.** This repository ships algorithms, adapters,
+  and schemas, and contains no machine facts. A private per-host config repo
+  ships roots, thresholds, names, and pins, and contains no behaviour.
 - **Adapters, not forks.** A capability is implemented differently on a headed
   Mac than on a headless Linux box. Callers see one interface and a truthful
   capability projection describing what this host's adapter can really do.
 - **Dry run is the default.** `plan` never mutates. `apply` requires an explicit,
   fresh, frozen plan.
 - **Prescriptions are executable.** `doctor` asserts that the host matches the
-  prescription *and* that the prescription still matches the host.
+  prescription *and* that the prescription still matches the host — the second
+  direction being the one that catches a tool which has quietly stopped
+  matching reality while still reporting success.
+- **It schedules itself.** `hostctl` derives, installs, and repairs the
+  supervisor units that invoke `hostctl`, as a scheduled one-shot with no
+  resident daemon — and touches no unit it did not derive.
 
 `hostctl` does not orchestrate fleets and does not report on them. `fleetctl`
 observes and reports; `hostctl` acts and answers; `hostctl`'s structured output
 is what `fleetctl` reads.
 
-Status: M0 implements the read-only Darwin/APFS contract kernel. Available
-commands are:
+[VISION.md](VISION.md) states what this is for and where it is going.
+[SPEC.md](SPEC.md) is the contract; [PLAN.md](PLAN.md) is the order in which the
+contract gets earned.
+
+Status: the read-only contract kernel is implemented for Darwin/APFS and
+Linux/ext4, for one class (`storage`). Mutating apply, self-scheduling, and
+every other class are planned and not built. Available commands are:
 
 ```text
 hostctl context
@@ -45,7 +56,7 @@ hostctl version
 
 An explicit `--config DIR` always wins. Otherwise, a configured source selects
 this host's prescription by its probed `host_id` from
-`hosts/<name>/storage/ephemeral.{json,yaml,yml}`. The managed checkout is a
+`hosts/<name>/<class>/*.{json,yaml,yml}`. The managed checkout is a
 cache: edit and review in the private authoring repository, then run `config
 source update`. Status and context expose the applied/checkout commits,
 cleanliness, selected file, and content digests. Read-only commands never
@@ -66,5 +77,8 @@ prefix is `~/.local`; use an explicit absolute `--prefix` for a system install.
 Planning emits a frozen, digested artifact but never writes it. `storage apply`
 exists only as `--dry-run`: it re-checks a saved plan against the host and
 reports what a mutating apply would do to every target, changing nothing.
-Without `--dry-run` it refuses rather than acting. Mutating apply and secrets
-are not implemented. See [SPEC.md](SPEC.md) and [PLAN.md](PLAN.md).
+Without `--dry-run` it refuses rather than acting.
+
+Not implemented, and named here so the gap is not mistaken for a feature:
+mutating apply, the unattended `auto` verb, the `supervisor` class and
+self-scheduling, and every class other than `storage`.

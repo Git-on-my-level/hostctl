@@ -1,5 +1,8 @@
 # hostctl — build plan
 
+`VISION.md` states where this is going. `SPEC.md` is the contract. This document
+is the order in which the contract gets earned.
+
 Sequenced so that every stage is dogfoodable and no stage can damage a host
 before the stage that proves it reads the host correctly.
 
@@ -7,6 +10,14 @@ The ordering principle is **earn the right to mutate**. `hostctl` does not write
 to a host until a recorded comparison on that host shows that its observations
 and candidate set agree with the incumbent authority. Passing unit tests is
 necessary but is not parity.
+
+**The parity bar applies to every class, without exception.** It is not reserved
+for classes that delete things. A read-only class still has to prove it reads
+correctly on a real host before anything is permitted to depend on it, because
+a wrong reading that nobody checked is how the motivating incident happened in
+the first place. Where a class has no incumbent to compare against, the bar is
+met by comparing against the platform's own authoritative tooling; where even
+that does not exist, the class is not ready to be specified (SPEC §3).
 
 Every milestone leaves a comparison bundle containing host id, UTC interval,
 hostctl binary digest and version, adapter id/version, config path/commit/content
@@ -16,12 +27,49 @@ states that explicitly. "Agrees", "unchanged", and "without incident" below
 mean a checked assertion in that bundle, not reviewer judgment from a terminal
 transcript.
 
-That bundle is now a produced artifact, not a description: `make bundle
-RECIPE=... OUT=...` records one from a recipe committed beforehand, and
-`docs/comparison/` holds the recipes, the bundles, and the raw output their
-digests are taken over. `docs/comparison/README.md` explains the run procedure
-and why quiescence is gated structurally and per class rather than by demanding
-a byte-for-byte unchanged inventory, which no window on this host could satisfy.
+That bundle is a produced artifact, not a description: `make bundle RECIPE=...
+OUT=...` records one from a recipe committed beforehand, and `docs/comparison/`
+holds the recipes, the bundles, and the raw output their digests are taken over.
+`docs/comparison/README.md` explains the run procedure and why quiescence is
+gated structurally and per class rather than by demanding a byte-for-byte
+unchanged inventory, which no window on a working machine could satisfy.
+
+## Host roles
+
+This document names roles, not machines. Real host identifiers, absolute paths,
+and incumbent tool names appear only in recorded evidence under `docs/`, and the
+mapping from role to machine lives in the private prescription repository.
+The constraint is deliberate: a plan that reaches for one specific machine every
+time it needs an example tends to be describing that machine rather than a
+contract.
+
+| Role | Platform | Incumbent authority |
+|---|---|---|
+| **Host A** | macOS, APFS | a set of five independently written, scheduled single-purpose reapers |
+| **Host B** | macOS, APFS | one config-driven reclaim tool with its own prescription file |
+| **Host L** | headless Linux, ext4 on LVM | none |
+
+File names under `docs/` still carry real host labels, because renaming recorded
+evidence would break the traceability that makes it evidence. Whether that
+subtree is published at all is an open decision (SPEC §13.2).
+
+The two Mac incumbents are structurally different on purpose. Deriving the
+interface from both is what stops it from being either one's shape wearing a
+costume, and Host L exists to stop the contract from being Darwin-shaped.
+
+## Status at a glance
+
+| Milestone | State |
+|---|---|
+| M0 — contract kernel, read-only Darwin parity | criterion 1 recorded with two clauses explicitly unmet; 2–5 unrecorded |
+| M0L — headless Linux contract check | criteria 1 and 2 met and CI-gated; 3 not met |
+| M1 — planning and direction-2 drift | one half of criterion 1 recorded and **blocked** by a prescription defect; 2–5 unrecorded |
+| M2 — bounded Darwin mutation | read half dogfooded; no action callback exists yet |
+| M2L — bounded headless Linux mutation | not started |
+| M3 — typed fleet collection | not started |
+| M4 — supervisor class and self-scheduling | not started |
+| M5 — first cutover | not started |
+| M6 — the second class | not started |
 
 ## M0 — contract kernel and read-only Darwin parity
 
@@ -31,24 +79,24 @@ and `version`; shared locking; config-source state handling. No M0 command may
 create a cache, receipt, lock file, plan file, or observation record. The
 Darwin adapter is `storage/darwin-apfs`.
 
-M0 is accepted when all of the following are recorded on m5-mbp:
+M0 is accepted when all of the following are recorded on Host B:
 
 1. Against one captured observation window, normalized `hostctl storage status`
-   and `macctl cleanup status` have equal container identity, free and used
-   bytes within a tolerance fixed before the run and no larger than the measured
-   intervening allocation delta plus one filesystem allocation unit, volume membership,
-   warn/critical thresholds, and growth-rate window and value. Every unequal or
-   unavailable field has a stable finding code and evidence; omission is not
-   agreement.
+   and the incumbent's status command have equal container identity, free and
+   used bytes within a tolerance fixed before the run and no larger than the
+   measured intervening allocation delta plus one filesystem allocation unit,
+   volume membership, warn/critical thresholds, and growth-rate window and
+   value. Every unequal or unavailable field has a stable finding code and
+   evidence; omission is not agreement.
 2. Capability-schema tests reject an adapter that omits a baseline assurance,
    labels an inferred/configured value as probed, uses expired evidence, or
-   reports `supported` after a probe timeout. On m5, `shared_free_pool` is
+   reports `supported` after a probe timeout. On the host, `shared_free_pool` is
    directly evidenced for APFS siblings and `clonefile` states the same-device
    constraint and its basis.
-3. A checked translation table maps each overlapping `macctl doctor` finding to
-   a hostctl code. On the same fixture and then on m5, the sets are equal after
-   translation. Added hostctl findings are enumerated and justified; an empty
-   hostctl result cannot pass merely because comparison was skipped.
+3. A checked translation table maps each overlapping incumbent doctor finding to
+   a hostctl code. On the same fixture and then on the host, the sets are equal
+   after translation. Added hostctl findings are enumerated and justified; an
+   empty hostctl result cannot pass merely because comparison was skipped.
 4. For each config state `ready`, `absent`, `malformed`, `host_mismatch`,
    `dirty`, and `stale`, table tests assert the allowed fields, exit code, and
    absence of mutation. Factual status/inventory remain available without
@@ -56,40 +104,37 @@ M0 is accepted when all of the following are recorded on m5-mbp:
    specified.
 5. A filesystem and process snapshot taken before and after proves no created,
    removed, or content/metadata-changed path in the config repo, configured
-   storage roots, hostctl state/runtime paths, or launchd domains. The allowlist
-   contains only artifacts created by the external test harness.
+   storage roots, hostctl state/runtime paths, or supervisor domains. The
+   allowlist contains only artifacts created by the external test harness.
 
-### M0 recorded so far (2026-08-20)
+### Recorded
 
-Criterion 1 is now recorded as a bundle:
-`docs/comparison/m5-mbp-m0-20260820T052808Z.bundle.json`, `complete: true`,
-findings in `m5-mbp-m0-findings.md`. It supersedes `docs/M0-dogfood-m5.md`,
-which was a prose account of a real run and therefore not evidence by this
-document's own definition.
+Criterion 1 is recorded as a bundle; see `docs/comparison/` for the bundle and
+its findings. Container identity, total capacity, and volume count agree; free
+and used bytes differ by four allocation units against a tolerance fixed
+beforehand from a ten-sample calibration.
 
-Container identity, total capacity, and volume count agree; free and used bytes
-differ by 16 384 bytes — four allocation units — against a tolerance fixed
-beforehand from a ten-sample calibration. Two clauses of criterion 1 are not
-satisfied and the bundle says so rather than omitting them: growth rate is a
-recorded, explained disagreement (hostctl labels a 1.28-second window
-`short_noisy`; macctl differences two close samples and reports the result as
-fact), and the warn/critical thresholds cannot be machine-compared because
-`macctl cleanup status --json` does not publish them. They do agree by hand
-against macctl's human output, which the bundle captures as digested evidence.
+Two clauses of criterion 1 are **not** satisfied, and the bundle says so rather
+than omitting them. Growth rate is a recorded, explained disagreement: hostctl
+labels a 1.28-second window `short_noisy` where the incumbent differences two
+close samples and reports the result as fact. The warn/critical thresholds
+cannot be machine-compared because the incumbent's JSON does not publish them;
+they agree by hand against its human-readable output, which the bundle captures
+as digested evidence.
 
 Criteria 2 through 5 remain unrecorded in bundle form.
 
-### M0 delivery constraint (m5 has no Go toolchain)
+### Delivery constraint on a host with no toolchain
 
-m5-mbp has no `go`, and both hosts are `darwin/arm64`, so the M0 binary is built
-on m4-air and shipped. Shipping it MUST follow the sequence: copy to a temporary
-path, remove the old file, move the new one into place, then
+Host B has no Go toolchain, and both Macs are `darwin/arm64`, so its binary is
+built on Host A and shipped. Shipping MUST follow the sequence: copy to a
+temporary path, remove the old file, move the new one into place, then
 `codesign --force -s -`. macOS caches code signatures per inode and sends
 `SIGKILL`/`OS_REASON_CODESIGNING` to processes spawned from a binary that was
-overwritten in place -- this already cost a debugging cycle on `com.fleet.serve`.
-Overwriting in place is not a valid deploy step.
+overwritten in place — this has already cost one debugging cycle on an unrelated
+service. Overwriting in place is not a valid deploy step.
 
-M0 does not modify `macctl`; it remains m5's acting authority.
+M0 does not modify the incumbent; it remains Host B's acting authority.
 
 ## M0L — headless Linux contract check
 
@@ -116,38 +161,39 @@ Accepted when:
 M0 and M0L establish the portable contract kernel. V1 schemas are not frozen
 until M1 also records both Mac reference implementations.
 
-### M0L recorded so far
+### Recorded
 
-`docs/m0l-pve1.md`, 2026-08-20, on pve1: Debian 13, kernel 7.0.2-6-pve, root
-ext4 on a linear LVM volume, headless, no incumbent.
+See `docs/m0l-pve1.md`.
 
-Criterion 1 is met and now gated rather than asserted: `make test-linux` runs
-the whole suite inside a Linux container and `make ci` includes it. Running it
-the first time is what found a fixture that committed using whatever git
-identity the developer's `~/.gitconfig` supplied — green here, impossible
-anywhere else. Envelope shape and command grammar are identical across the two
-platforms; the whole read-only surface returned exit 0 with empty stderr.
+Criterion 1 is met and now **gated rather than asserted**: `make test-linux`
+runs the whole suite inside a Linux container and `make ci` includes it. Running
+it the first time is what found a fixture that committed using whatever git
+identity the developer's ambient global config supplied — green on one machine,
+impossible anywhere else. Envelope shape and command grammar are identical
+across platforms, and the whole read-only surface returned exit 0 with empty
+stderr.
 
 Criterion 2 is met for a mount with independent free space and a shared
-allocation pool. The adapter reports the filesystem (73 GiB free) and the volume
-group behind it (7.9 GiB free) as separate measured facts, and reports
-`open_handle_probe` and the thin-pool allocation as unknown with evidence rather
-than inferring them. Two defects were fixed off the back of it: a stale LVM
-`--config` control that current LVM rejects on stderr while still exiting 0, and
-a `doctor` verdict that did not state when a pool behind the capacity went
-unmeasured.
+allocation pool. The adapter reports the filesystem and the volume group behind
+it as separate measured facts, and reports `open_handle_probe` and thin-pool
+allocation as unknown with evidence rather than inferring them. Two defects were
+fixed off the back of it: a stale LVM `--config` control that current LVM
+rejects on stderr while still exiting 0, and a `doctor` verdict that did not
+state when a pool behind the measured capacity went unmeasured.
 
 Criterion 3 is **not** met. Permission failure, symlink traversal, disappearing
-mounts, and probe timeout have unit fixtures but were not provoked against pve1.
+mounts, and probe timeout have unit fixtures but were not provoked against a
+real host.
 
-Open, and blocking any move of a Linux class to `auto`: on pve1 every candidate
-`var-tmp-aged` matches is a `systemd-private-*` directory belonging to a running
-service, including `corosync`. They pass the 168-hour age gate because the
-services have been up for 47 days, and the only gate that retains them is
-`eligibility: review`. hostctl cannot currently tell that a candidate is in use
-on Linux and correctly says so — `open_handle_probe` is `unknown`, `class_plan`
-is `degraded`, `class_apply` is `unavailable`. Age is the wrong question for a
-directory whose lifetime is a service's lifetime.
+**Open, and blocking any move of a Linux class to `auto`.** On Host L, every
+candidate its aged-temp class matches is a per-service private temporary
+directory belonging to a *running* service, including one whose loss would be
+serious. They pass the age gate because those services have been up for weeks,
+and the only gate retaining them is `eligibility: review`. hostctl cannot
+currently tell that a candidate is in use on Linux and correctly says so —
+`open_handle_probe` is `unknown`, `class_plan` is `degraded`, `class_apply` is
+`unavailable`. Age is the wrong question to ask about a directory whose lifetime
+is a service's lifetime.
 
 ## M1 — planning and direction-2 drift, still read-only
 
@@ -157,14 +203,14 @@ only the external harness writes comparison bundles or plan files.
 
 Accepted when:
 
-1. In a verified quiescent window on m5, with equal pre/post inventory digests,
-   the normalized hostctl target identity/path set is a subset of `macctl
-   cleanup plan`. In an equivalent window on m4, each of the five incumbent
+1. In a verified quiescent window on Host B, with equal pre/post inventory
+   digests, the normalized hostctl target identity/path set is a subset of the
+   incumbent's plan. In an equivalent window on Host A, each of the incumbent
    reapers' discovery, selector, eligibility, and safety-gate behavior maps to a
    hostctl field or an explicit unsupported constraint. Differences are
    machine-readable by target and reason. Any hostctl-only target blocks
-   acceptance; a window whose inventory digest changed is discarded rather
-   than explained after the fact.
+   acceptance; a window whose inventory digest changed is discarded rather than
+   explained after the fact.
 2. Schema tests prove canonical JSON produces a stable digest and any mutation
    of a bound field changes it. Apply validation rejects wrong host, class,
    config content, adapter major version, capability digest, future timestamp,
@@ -176,41 +222,42 @@ Accepted when:
    Separate fixtures prove that zero *eligible* items can be healthy, expired
    `allow_no_matches` fails, and a permission/probe error is `indeterminate` and
    nonzero rather than healthy.
-4. Two simultaneous planners obtain shared locks and deterministic snapshots;
-   an exclusive-lock fixture causes a reported refusal with no partial plan and
-   no silent wait. Process death releases the lock on both supported platforms.
-5. A reference matrix names the m5 macctl and m4 reaper evidence for every v1
+4. Two simultaneous planners obtain shared locks and deterministic snapshots; an
+   exclusive-lock fixture causes a reported refusal with no partial plan and no
+   silent wait. Process death releases the lock on both supported platforms.
+5. A reference matrix names the evidence from both incumbents for every v1
    storage field, capability, gate, and outcome. A shape present in only one
    implementation is either generalized with evidence from the other or marked
    adapter-specific; it cannot silently become the common interface.
 
 The v1 storage schemas freeze only after all five criteria pass.
 
-### M1 recorded so far (2026-08-20)
+### Recorded
 
-The m4 half of criterion 1 has been recorded once:
-`docs/comparison/m4-air-m1-20260820T050806Z.bundle.json`, findings in
-`m4-air-m1-findings.md`. It does not accept M1, and the reasons are worth
-stating here because two of them are about the criteria rather than the run.
+The Host A half of criterion 1 has been recorded once; see `docs/comparison/`.
+**It does not accept M1**, and two of the three reasons are about the criteria
+rather than the run.
 
-- `dev-bundles` agrees exactly, 23 discovered and 0 eligible on both sides.
-- `worktree-artifacts` disagrees by one discovered artifact, and the cause is a
-  prescription defect rather than a hostctl defect: `artifact_names` declares
-  three of the incumbent's six artifact directory names, so hostctl is blind to
-  `desktop/macos/build` — the exact path shape behind the 2-of-76 incident. The
-  coverage floors do not catch it. Acceptance is blocked until the prescription
-  is corrected and the comparison re-recorded.
-- `scratch-tmp` is indeterminate: it moved between the plan taken before the
-  incumbent ran and the plan taken after. This is a measurement of the class,
-  and it corroborates the revised M2 decision that `scratch-tmp` is the wrong
-  first mutating class.
+- One class agrees exactly: 23 discovered and 0 eligible on both sides.
+- The worktree-artifact class disagrees by one discovered artifact, and the
+  cause is a **prescription defect rather than a hostctl defect**: its declared
+  artifact-name list covers three of the incumbent's six, so hostctl is blind to
+  exactly the path shape behind the motivating 2-of-76 incident. The coverage
+  floors do not catch it, because the floor is satisfied by the names it does
+  find. Acceptance is blocked until the prescription is corrected and the
+  comparison re-recorded. `docs/comparison/m4-air-artifact-names-decision.md`
+  records why the obvious widening is refused by hostctl and what has to be
+  decided instead.
+- The temp-directory class is indeterminate: it moved between the plan taken
+  before the incumbent ran and the plan taken after. That is a measurement of
+  the class, and it corroborates the revised M2 decision below.
 
-Criterion 1's m5 half is not recorded as a *class* comparison: `macctl cleanup
-plan` takes around twenty-five minutes, which is not a window this harness can
-bracket twice per class. What is recorded on m5 is the M0 status comparison
-below.
+Criterion 1's Host B half is not recorded as a *class* comparison: the
+incumbent's plan command takes around twenty-five minutes, which is not a window
+this harness can bracket twice per class. Making that comparison possible is a
+harness problem, and it is on the critical path for Host B.
 
-## M2 — bounded Darwin mutation, m4-air first
+## M2 — bounded Darwin mutation, Host A first
 
 ### Already in place: `storage apply --plan <path> --dry-run`
 
@@ -224,19 +271,19 @@ targets still match the plan.
 
 That covers criterion 1's refusal table from the read side on live filesystems:
 removed targets, an inode substituted at a planned path, a directory replaced by
-a symlink to `/etc/passwd`, a rewritten action path, a foreign host, an expired
-plan, and a truncated plan were all refused or skipped correctly, and every
-refusal arrives as a set rather than one per run. What it does not cover is the
-half that matters most for M2 — that these paths perform zero *action callbacks*
-— because no action callback exists yet.
+a symlink to a sensitive system file, a rewritten action path, a foreign host,
+an expired plan, and a truncated plan were all refused or skipped correctly, and
+every refusal arrives as a set rather than one per run. What it does not cover is
+the half that matters most for M2 — that these paths perform zero *action
+callbacks* — because no action callback exists yet.
 
 Scope: `storage apply` using an explicit plan file. First mutating dogfood is
-m4-air, not m5: its five-tier reapers are the second reference implementation
-and have measured rollback procedures. The incumbent and hostctl MUST NOT act
+Host A, not Host B: its reapers are the second reference implementation and have
+measured rollback procedures. The incumbent and hostctl MUST NOT act
 concurrently. The comparison bundle first records the incumbent candidate set,
 then the incumbent schedule is disabled and verified inactive for a bounded
 hostctl ownership window; restoration or continued cutover is an explicit
-operator decision after the run.
+operator decision after the run (M5).
 
 Accepted when:
 
@@ -252,13 +299,13 @@ Accepted when:
    removal fails partial, and no recursive primitive touches an unplanned entry.
 3. Exclusive-lock tests run two applies and one apply versus a planner. At most
    one mutator enters an action callback; contention is a refusal, and killing
-   the lock holder permits a later run. The m4 comparison additionally proves
-   all incumbent launch agents are inactive throughout the ownership window.
-4. In a disposable m4 fixture, exact successful target identities equal the
-   recorded tier-1 candidate identities and no path outside the frozen plan
-   changes. Reclaimed bytes are reconciled against per-action measurements and
-   filesystem free-space delta with a stated tolerance; `df` improvement alone
-   is not proof of correct deletion.
+   the lock holder permits a later run. The Host A comparison additionally proves
+   all incumbent scheduled jobs are inactive throughout the ownership window.
+4. In a disposable fixture on Host A, exact successful target identities equal
+   the recorded incumbent candidate identities and no path outside the frozen
+   plan changes. Reclaimed bytes are reconciled against per-action measurements
+   and filesystem free-space delta with a stated tolerance; a free-space
+   improvement alone is not proof of correct deletion.
 5. With headroom healthy, replaying the same fresh plan reports prior targets
    `already_absent`, changes no unrelated path, and exits successfully. Mixed
    applied, already-absent, gate-rejected, and injected-failure cases produce
@@ -270,37 +317,37 @@ Accepted when:
    emits `ineffective_reclaim` and exits partial. A successful-action journal
    whose byte result disagrees with observed reclaim also fails.
 
-m5 does not gain `apply` in this milestone. Its incumbent remains authoritative.
+Host B does not gain `apply` in this milestone. Its incumbent remains
+authoritative.
 
-### M2 decisions (David, 2026-08-19) — frozen as written; superseded below
+### M2 decisions — original, frozen as written and superseded below
 
-The original M2 block chose `scratch-tmp` as the first mutating class and
-graduation-on-N-consecutive-matches as the unattended gate. That block is
-kept for history. It is not the current plan.
+The original M2 block chose the temp-directory class as the first mutating class
+and graduation-on-N-consecutive-matches as the unattended gate. It is kept for
+history. It is not the current plan.
 
-### M2 decisions (revised 2026-08-19)
+### M2 decisions — revised (2026-08-19)
 
-M2 as written is frozen. Do not execute it.
+M2 as originally written is frozen. Do not execute it.
 
-`scratch-tmp` is the wrong first class. It is this host's `TMPDIR`, measured in
-thousands of candidates, hot, and the class most likely to vanish mid-walk or
-to consume (or, before per-class budgets, starve) the action budget. First
-mutating dogfood should be a colder class with a closed selector — likely
-`worktree-artifacts` after its sentinel mapping is complete — not the tmp
-directory of a machine that is currently building software.
+**The temp-directory class is the wrong first class.** It is the host's
+`TMPDIR`, measured in thousands of candidates, hot, and the class most likely to
+vanish mid-walk or to consume the action budget. First mutating dogfood should
+be a colder class with a closed selector — likely the worktree-artifact class
+once its sentinel mapping is complete — not the temp directory of a machine that
+is currently building software.
 
-Graduation-on-N-consecutive-matches is dropped. A frozen plan whose actions are
-all `already_absent`, vanished, or `skipped_gate` satisfies "no unplanned
+**Graduation-on-N-consecutive-matches is dropped.** A frozen plan whose actions
+are all `already_absent`, vanished, or `skipped_gate` satisfies "no unplanned
 target was acted on" while deleting nothing. That is the original 2-of-76
-incident wearing better JSON. The match predicate needs an effectiveness
-clause: a graduating run MUST reclaim at least one planned target that was
-present at apply time, or it is `ineffective_reclaim`, not evidence that plan
-and apply agree.
+incident wearing better JSON. The match predicate needs an effectiveness clause:
+a graduating run MUST reclaim at least one planned target that was present at
+apply time, or it is `ineffective_reclaim`, not evidence that plan and apply
+agree.
 
-The single-owner rule stands. Hostctl still does not take over a class while
-its incumbent runs. The first mutating step still disables exactly one
-incumbent, but that incumbent is not `com.user.scratch-tmp-reaper` until the
-class is the right first class.
+**The single-owner rule stands.** hostctl does not take over a class while its
+incumbent runs. The first mutating step still disables exactly one incumbent,
+but which incumbent follows from which class is the right first class.
 
 Neither decision changes the rule that apply is out of scope until a recorded
 comparison on a real host shows the candidate set is honest.
@@ -314,51 +361,148 @@ locking, idempotency, limit, and outside-plan snapshot suites against
 degradation or refusal, not skipped tests or Darwin-shaped fallback behavior.
 
 M2L is accepted only with a real-host comparison bundle. It does not claim
-parity with macctl or the m4 reapers; it proves the frozen interface and safety
+parity with either Mac incumbent; it proves the frozen interface and safety
 semantics survive the second platform.
 
-## M3 — make fleetctl stop guessing
+The open finding from M0L is a hard prerequisite: until a candidate's in-use
+state can be determined on Linux, no Linux class becomes `auto`.
 
-Scope: a fleetctl collector consumes `hostctl storage status --output json` in
-place of config-file pattern matching. `fleetctl` remains read-only and never
+## M3 — make fleet observation stop guessing
+
+Scope: a fleet collector consumes `hostctl storage status --output json` in
+place of config-file pattern matching. The collector remains read-only and never
 invokes plan or apply.
 
 Accepted when contract fixtures for ready, absent, stale, degraded,
 unavailable, timeout, malformed JSON, newer compatible fields, and unsupported
-schema versions map to the expected fleetctl finding codes. A recorded run on
+schema versions map to the expected collector finding codes. A recorded run on
 each available host proves the collector invoked the typed status command and
 did not read the host config file. The old probe is removed only for hosts whose
 capability/config state makes the typed result authoritative; other hosts retain
 an explicit unsupported finding, never a false healthy result.
 
+## M4 — supervisor class and self-scheduling
+
+Scope: the `supervisor` class, unit derivation, the `<class> auto` verb, and
+install-time and run-time drift detection, per SPEC §11. This is the milestone
+that reverses the earlier "host supervisors remain authoritative" position, and
+it is deliberately placed after mutation is proven rather than before: a tool
+that schedules itself before it can be trusted to act is a tool that acts
+unattended before it can be trusted to act.
+
+Accepted when:
+
+1. Unit derivation is a pure function of prescription, binary contract, and host
+   paths. A golden test pins the derived content; two hosts at the same version
+   with the same prescription produce byte-identical units modulo host-specific
+   paths. A change to the prescription that should not affect scheduling
+   produces no unit change.
+2. Read-only commands never install, repair, load, or unload a unit. The M0
+   before/after snapshot check is extended to the supervisor domain and passes on
+   both platforms. `doctor` reports unit drift as a finding and changes nothing.
+3. `auto` refuses, with the specified code and zero action callbacks: a
+   truncated plan, a `review` class, an unsatisfied human gate, a non-`ready`
+   prescription source, and a class whose capabilities no longer satisfy the
+   plan. It never reads a TTY and never treats the absence of a human as
+   approval.
+4. `auto` emits its plan artifact and per-action outcomes in its envelope, and a
+   run that reclaims nothing while its prescription says it should exits nonzero
+   with `ineffective_reclaim`. A test proves an `auto` run whose every action is
+   `already_absent` does **not** report success.
+5. Ownership boundary: given an adversarial unit that is near-identical to a
+   derived one but was not derived by hostctl, hostctl refuses to adopt, edit,
+   load, unload, or remove it, and says which property failed.
+6. On a host where units cannot be managed — no supervisor, insufficient
+   privilege, an immutable image — the capability is `unavailable` with
+   evidence, every other command still works, and nothing is silently skipped.
+7. A recorded comparison on a real host between hostctl's derived unit and the
+   incumbent's hand-written unit: schedule, arguments, environment, working
+   directory, priority, and log destinations are enumerated field by field, and
+   every difference is either justified or fixed. A property the incumbent has
+   and hostctl's derived unit lacks blocks acceptance.
+
+## M5 — first cutover
+
+Scope: displacing exactly one incumbent unit, for exactly one class, on Host A.
+This is the first time hostctl becomes a host's acting authority for anything,
+and it is a milestone rather than an operational step because doing it wrong is
+how a machine ends up with two owners or none.
+
+Accepted when:
+
+1. Incumbent protections are enumerated first, and any that cannot be
+   materialised in hostctl's own protection model refuse the cutover rather than
+   being dropped. The open decision in SPEC §13.3 must be resolved before this
+   milestone starts.
+2. The cutover is ordered and each step is verified: record the incumbent
+   candidate set, disable the incumbent unit, verify it inactive, then enable
+   hostctl's. A test and a recorded run both prove hostctl refuses to enable its
+   own unit for a class while an enabled incumbent for that class is observable.
+3. Reversal is a supported, recorded operation, and it is exercised **before**
+   the forward step is trusted — a cutover whose rollback has never been run is
+   an experiment, not a migration.
+4. A bounded observation window in which unattended runs produce effective
+   reclaim, change no path outside their frozen plans, and leave a journal that
+   reconciles with observed free space.
+5. The incumbent remains installed and re-enablable for the whole window.
+   Removing it is a separate decision after the window, not part of this
+   milestone.
+
+## M6 — the second class
+
+Scope: whichever class next has **two independent implementations to derive its
+interface from** (SPEC §3). Candidate order follows what the reference hosts
+already run, not what is easiest to build.
+
+There are no class-specific criteria here yet, deliberately. The point of this
+milestone is that the sequence is the same every time: typed read, recorded
+real-host comparison, bounded plan, dry run, mutation, and only then a
+supervisor unit. A class that tries to skip a step because it "obviously" cannot
+hurt anything is exactly the class that will.
+
+What M6 must additionally prove, being the first class after `storage`: that the
+envelope, exit table, config-state handling, locking, and journal are genuinely
+class-generic and not storage-shaped. Anything that has to be special-cased for
+the second class was never generic, and the fix belongs in the kernel rather
+than in the new class.
+
 ## Deferred
 
 - Managed root directory. Config-source state currently lives entirely in the
-  platform local-share cache area: on macOS under
-  `~/Library/Application Support/hostctl/config-source/{checkout,state.json}`
-  and on Linux under
-  `${XDG_DATA_HOME:-~/.local/share}/hostctl/config-source/{checkout,state.json}`.
-  `state.json` is operational provenance (remote, ref, applied commit and time),
-  not desired state. A future managed root can absorb the whole `config-source/`
-  directory as one unit; its checkout and state paths plus the context schema
-  are the migration seam. This milestone does not choose a root for locks,
-  notes, scratch, journals, or any other tool state.
-- `secrets` class. It is specified only when headed and headless adapters are
-  designed together (SPEC §11).
-- `network`, `services`. No second implementation exists yet to define either
-  interface against.
-- Scheduling ownership. Host supervisors remain authoritative in v1.
-- Retiring `macctl`. It remains the m5 incumbent and reference through this
-  plan; replacement is a separate decision after M2/M2L.
+  platform local-share cache area, with `state.json` as operational provenance
+  (remote, ref, applied commit and time), not desired state. A future managed
+  root can absorb the whole `config-source/` directory as one unit; its checkout
+  and state paths plus the context schema are the migration seam. No root is
+  chosen here for locks, notes, scratch, journals, or other tool state.
+- `secrets` class. Specified only when headed and headless adapters are designed
+  together (SPEC §12).
+- `network`, and any class for which a second implementation does not yet exist.
+- Removing an incumbent entirely. M5 makes hostctl a class's acting authority
+  and deliberately leaves the incumbent installed and re-enablable. Uninstalling
+  it is a later, separate decision per host and per class.
+
+Two items previously deferred have been promoted into the plan and are recorded
+here so the reversal is visible rather than silent:
+
+- *Scheduling ownership* was deferred with "host supervisors remain
+  authoritative in v1". It is now M4, bounded by an ownership rule: hostctl owns
+  the units that invoke hostctl, and nothing else.
+- *Retiring the incumbent* was deferred as "a separate decision". The decision
+  is now sequenced as M5 rather than left open, because an indefinite deferral
+  is how two authorities end up managing one class by accident.
 
 ## Risks
 
 | Risk | Enforced mitigation |
 |---|---|
 | Interface born Mac-shaped | M0L gates schema freeze; M2L gates portable mutation on a real headless Linux host |
+| Interface born storage-shaped | M6 requires the kernel to carry a second class without special-casing |
 | Scope creep into config management | SPEC §2 hard-stop plus schema rejection of composition fields |
-| Silent no-op or selector drift | Required coverage floors, 76/2/0 regression fixture, and `ineffective_reclaim` failure |
+| Silent no-op or selector drift | Required coverage floors, the 76/2/0 regression fixture, and `ineffective_reclaim` failure |
 | An adapter overstates assurance | Closed constraint schemas, evidence bases, expiry, and adversarial capability tests |
-| Two actors own one resource | Exclusive hostctl lock plus verified incumbent-inactive ownership window |
+| Two actors own one resource | Exclusive hostctl lock, verified incumbent-inactive ownership window, and M5's refusal to enable against a live incumbent |
 | A plan authorises changed state | Bound host/config/capability/target identities and immediate per-target re-checks |
 | Read-only commands mutate indirectly | Before/after filesystem, process, supervisor, and runtime-path snapshots |
+| Unattended runs hide failure | `auto` emits its plan and outcomes, and reports `ineffective_reclaim` rather than success |
+| Self-scheduling becomes unit management | M4 criterion 5: a unit hostctl did not derive is never touched |
+| Prescriptions grow into programs | SPEC §13.1 is an open decision with a stated review question, not an accretion |
