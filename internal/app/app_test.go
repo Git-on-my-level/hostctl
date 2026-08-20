@@ -321,14 +321,18 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 	if !artifact.Limits.Truncated || artifact.Limits.MaxActionItems != 7 || !reflect.DeepEqual(artifact.Limits.Reasons, []string{"max_action_items"}) {
 		t.Fatalf("plan limits=%+v", artifact.Limits)
 	}
+	// Each candidate expands to two actions, so a seven-item class budget holds
+	// three whole candidates and stops: the fourth would need an eighth action.
+	// The budget is deliberately not filled to its ceiling, because filling it
+	// exactly would mean planning half of a candidate.
 	alpha, beta, gamma := artifact.ClassCounts["alpha"], artifact.ClassCounts["beta"], artifact.ClassCounts["gamma"]
-	if !alpha.Truncated || alpha.PlannedActions != 7 || !reflect.DeepEqual(alpha.TruncationReasons, []string{"max_action_items"}) {
+	if !alpha.Truncated || alpha.PlannedCandidates != 3 || alpha.PlannedActions != 6 || !reflect.DeepEqual(alpha.TruncationReasons, []string{"max_action_items"}) {
 		t.Fatalf("alpha truncation=%+v", alpha)
 	}
 	if beta.Truncated || beta.PlannedCandidates != 2 || beta.PlannedActions != 4 {
 		t.Fatalf("later class was starved or truncated: beta=%+v", beta)
 	}
-	if !gamma.Truncated || gamma.PlannedActions != 7 || gamma.PlannedCandidates == 0 {
+	if !gamma.Truncated || gamma.PlannedCandidates != 3 || gamma.PlannedActions != 6 {
 		t.Fatalf("gamma should truncate on its own budget, not inherit alpha's cutoff: %+v", gamma)
 	}
 	if artifact.Limits.PlannedActionItems != alpha.PlannedActions+beta.PlannedActions+gamma.PlannedActions {

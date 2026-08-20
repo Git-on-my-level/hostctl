@@ -172,6 +172,18 @@ A plan MUST be:
   plan artifact's `class` remains `storage`, and `storage_classes` lists the
   included policy classes. Any truncation MUST be stated in the output.
 
+  A budget bounds how many targets are planned, never how much of one target is
+  planned. A target's expansion is ordered deepest-first, so its final action is
+  the removal of the target itself; a plan MUST therefore admit a target's
+  expansion whole or omit it entirely, and MUST NOT count a target in
+  `planned_candidates` unless its whole expansion is present. Admitting a prefix
+  would describe emptying a directory while retaining it. A target whose own
+  expansion exceeds a ceiling can never be admitted, and MUST be reported with
+  the distinct truncation reason `candidate_exceeds_limit` and skipped rather
+  than stopping the class, so that it does not block every later target for as
+  long as it exists. The permitted truncation reasons are `max_action_items`,
+  `max_action_bytes`, and `candidate_exceeds_limit`.
+
 The plan artifact contains `schema_version`, `host_id`, class and adapter id and
 version, hostctl major version, `created_at`, `expires_at`, prescription source
 identity and content digest, the capability projection digest, `storage_classes`,
