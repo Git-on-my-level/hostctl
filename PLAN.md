@@ -116,6 +116,39 @@ Accepted when:
 M0 and M0L establish the portable contract kernel. V1 schemas are not frozen
 until M1 also records both Mac reference implementations.
 
+### M0L recorded so far
+
+`docs/m0l-pve1.md`, 2026-08-20, on pve1: Debian 13, kernel 7.0.2-6-pve, root
+ext4 on a linear LVM volume, headless, no incumbent.
+
+Criterion 1 is met and now gated rather than asserted: `make test-linux` runs
+the whole suite inside a Linux container and `make ci` includes it. Running it
+the first time is what found a fixture that committed using whatever git
+identity the developer's `~/.gitconfig` supplied — green here, impossible
+anywhere else. Envelope shape and command grammar are identical across the two
+platforms; the whole read-only surface returned exit 0 with empty stderr.
+
+Criterion 2 is met for a mount with independent free space and a shared
+allocation pool. The adapter reports the filesystem (73 GiB free) and the volume
+group behind it (7.9 GiB free) as separate measured facts, and reports
+`open_handle_probe` and the thin-pool allocation as unknown with evidence rather
+than inferring them. Two defects were fixed off the back of it: a stale LVM
+`--config` control that current LVM rejects on stderr while still exiting 0, and
+a `doctor` verdict that did not state when a pool behind the capacity went
+unmeasured.
+
+Criterion 3 is **not** met. Permission failure, symlink traversal, disappearing
+mounts, and probe timeout have unit fixtures but were not provoked against pve1.
+
+Open, and blocking any move of a Linux class to `auto`: on pve1 every candidate
+`var-tmp-aged` matches is a `systemd-private-*` directory belonging to a running
+service, including `corosync`. They pass the 168-hour age gate because the
+services have been up for 47 days, and the only gate that retains them is
+`eligibility: review`. hostctl cannot currently tell that a candidate is in use
+on Linux and correctly says so — `open_handle_probe` is `unknown`, `class_plan`
+is `degraded`, `class_apply` is `unavailable`. Age is the wrong question for a
+directory whose lifetime is a service's lifetime.
+
 ## M1 — planning and direction-2 drift, still read-only
 
 Scope: `storage plan`, complete plan schema/digest validation, and `storage
