@@ -33,7 +33,9 @@ a headless Linux host. A design that only works where a human can approve a GUI
 prompt is not done.
 
 Run `make ci`. Do not claim parity with an existing tool without a recorded
-comparison run on a real host.
+comparison run on a real host — and "recorded" means a comparison bundle in
+`docs/comparison/`, produced by `make bundle` from a recipe committed before the
+run. A terminal transcript is not a recording. See `docs/comparison/README.md`.
 
 ## Enforced contract gates
 
@@ -69,3 +71,13 @@ contract, not the code — update the normative document and the gate together.
   `internal/storage/plan` fixes the digest of a golden artifact. Re-pinning it
   is a breaking change to every recorded plan digest and must be treated as
   one.
+- **Recorded comparisons stay valid**: `make check-bundles` (part of `make ci`)
+  re-validates every bundle in `docs/comparison/` against
+  `comparison-bundle.schema.json`, and `TestCommittedRecipesLoad` in
+  `internal/comparison` holds every committed recipe to the loader. A schema or
+  validation change that invalidates recorded evidence fails here rather than
+  silently orphaning it.
+- **The compared tool cannot record the comparison**:
+  `TestHostctlBinaryDoesNotLinkTheHarness` fails if `cmd/hostctl` ever links
+  `internal/comparison`. PLAN.md M1 reserves bundle and plan-file writing to the
+  external harness.
