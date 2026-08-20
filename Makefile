@@ -1,4 +1,4 @@
-.PHONY: build build-linux fmt-check vet test test-race conformance ci release
+.PHONY: build build-linux fmt-check vet test test-race conformance bundle check-bundles ci release
 
 GO ?= go
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
@@ -12,7 +12,7 @@ build-linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -o $${TMPDIR:-/tmp}/hostctl-linux-amd64 ./cmd/hostctl
 
 fmt-check:
-	@unformatted=$$(gofmt -l cmd internal); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
+	@unformatted=$$(gofmt -l cmd internal scripts); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
 
 vet:
 	$(GO_RUN) vet ./...
@@ -26,7 +26,24 @@ test-race:
 conformance:
 	$(GO_RUN) test ./internal/conformance/
 
-ci: fmt-check build build-linux vet test test-race
+# Record a comparison bundle from a committed recipe. RECIPE and OUT are
+# required; the recipe must be committed first, since a tolerance is only
+# "fixed before the run" if it was in version control before the run.
+bundle:
+	@test -n "$(RECIPE)" || { echo "usage: make bundle RECIPE=docs/comparison/<host>.recipe.json OUT=docs/comparison/<host>-<UTC>.bundle.json"; exit 2; }
+	@test -n "$(OUT)" || { echo "usage: make bundle RECIPE=... OUT=..."; exit 2; }
+	$(GO_RUN) run ./scripts/bundle record --recipe "$(RECIPE)" --out "$(OUT)"
+
+# Re-check every bundle already recorded in the repository. A bundle that stops
+# conforming because the schema moved is a breaking change to recorded evidence.
+check-bundles:
+	@set -e; found=0; for bundle in docs/comparison/*.bundle.json; do \
+		[ -e "$$bundle" ] || continue; found=1; \
+		$(GO_RUN) run ./scripts/check-bundle "$$bundle"; \
+	done; \
+	if [ "$$found" = 0 ]; then echo "no recorded bundles in docs/comparison/"; fi
+
+ci: fmt-check build build-linux vet test test-race check-bundles
 
 release:
 	mkdir -p "$(DIST_DIR)"

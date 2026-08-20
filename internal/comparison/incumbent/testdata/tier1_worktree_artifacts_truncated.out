@@ -1,0 +1,8 @@
+[tier1 DRY RUN] root=/Volumes/scratch/worktrees/omi min_idle=18.0h
+Eligible artifacts: 5  reclaimable=1.5 GiB
+     1.2 GiB  idle=  42.3h  /Volumes/scratch/worktrees/omi/pr-1234/build
+   256.0 MiB  idle=  19.0h  /Volumes/scratch/worktrees/omi/pr-1234/.dart_tool
+  ... 3 more
+Skipped: in-use=2, recent=7
+DRY RUN ONLY - nothing deleted.
+STATS	0	0	0		5	1610612736
