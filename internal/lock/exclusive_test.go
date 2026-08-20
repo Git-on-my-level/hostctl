@@ -193,6 +193,42 @@ func TestLockPathSchemeIsDeterministic(t *testing.T) {
 	}
 }
 
+// TestJournalPathSchemeIsDeterministic pins the apply journal to the same
+// runtime root as the lock, and to the same class-name rule. Unlike the lock
+// inode the journal is not pre-provisioned, so resolving its path must not
+// create anything either -- a read-only dry run reports this path.
+func TestJournalPathSchemeIsDeterministic(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skipf("no runtime directory scheme for %s", runtime.GOOS)
+	}
+	path, err := JournalPath("storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := JournalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir, err := RuntimeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := path, filepath.Join(dir, "storage.journal"); got != want {
+		t.Fatalf("journal path=%q want=%q", got, want)
+	}
+	if got, want := dir, filepath.Join(runtimeDir, "journal"); got != want {
+		t.Fatalf("journal dir=%q want=%q", got, want)
+	}
+	for _, class := range []string{"", ".", "..", "../escape", "a/b", "Storage"} {
+		if _, err := JournalPath(class); err == nil {
+			t.Fatalf("class %q was accepted as a journal path component", class)
+		}
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		t.Logf("runtime journal dir exists on this host: %s", dir)
+	}
+}
+
 // TestLockPathRejectsClassNamesThatAreNotIdentifiers keeps a class name from
 // ever escaping the lock directory.
 func TestLockPathRejectsClassNamesThatAreNotIdentifiers(t *testing.T) {

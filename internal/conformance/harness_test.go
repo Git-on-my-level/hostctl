@@ -31,17 +31,31 @@ import (
 	"hostctl/internal/storage/model"
 )
 
+// harnessVariant is one shape a table command can be invoked in. A command may
+// declare a flag that changes its side effect class and result schema:
+// `config source init|update --plan` is the read-only projection of a write,
+// and `storage apply --dry-run` is the read-only projection of a mutation.
+type harnessVariant string
+
+const (
+	variantBase   harnessVariant = ""
+	variantPlan   harnessVariant = "plan"
+	variantDryRun harnessVariant = "dry_run"
+)
+
 // harnessCommand mirrors one entry of the normative command table.
 type harnessCommand struct {
-	Argv                []string `json:"argv"`
-	SideEffectClass     string   `json:"side_effect_class"`
-	PlanSideEffectClass string   `json:"plan_flag_side_effect_class"`
-	RequiresReadyConfig bool     `json:"requires_ready_config"`
-	AllowedExits        []int    `json:"allowed_exits"`
-	Flags               []string `json:"flags"`
-	RequiredFlags       []string `json:"required_flags"`
-	ResultSchema        string   `json:"result_schema"`
-	PlanResultSchema    string   `json:"plan_flag_result_schema"`
+	Argv                  []string `json:"argv"`
+	SideEffectClass       string   `json:"side_effect_class"`
+	PlanSideEffectClass   string   `json:"plan_flag_side_effect_class"`
+	DryRunSideEffectClass string   `json:"dry_run_flag_side_effect_class"`
+	RequiresReadyConfig   bool     `json:"requires_ready_config"`
+	AllowedExits          []int    `json:"allowed_exits"`
+	Flags                 []string `json:"flags"`
+	RequiredFlags         []string `json:"required_flags"`
+	ResultSchema          string   `json:"result_schema"`
+	PlanResultSchema      string   `json:"plan_flag_result_schema"`
+	DryRunResultSchema    string   `json:"dry_run_flag_result_schema"`
 
 	name string
 }
@@ -65,15 +79,50 @@ func (c harnessCommand) exitAllowed(exit int) bool {
 }
 
 // effectiveSideEffectClass is the class the table declares for this invocation:
-// the plan-flag override when --plan is set, the base class otherwise.
-func (c harnessCommand) effectiveSideEffectClass(plan bool) string {
-	if plan && c.PlanSideEffectClass != "" {
-		return c.PlanSideEffectClass
+// the variant flag's override when the command declares one, the base class
+// otherwise.
+func (c harnessCommand) effectiveSideEffectClass(variant harnessVariant) string {
+	switch variant {
+	case variantPlan:
+		if c.PlanSideEffectClass != "" {
+			return c.PlanSideEffectClass
+		}
+	case variantDryRun:
+		if c.DryRunSideEffectClass != "" {
+			return c.DryRunSideEffectClass
+		}
 	}
 	return c.SideEffectClass
 }
 
-func (c harnessCommand) supportsPlan() bool { return c.allows("--plan") }
+// effectiveResultSchema is the result schema the table promises for this
+// invocation. Empty means the table promises no result, so a null result is not
+// a contract violation.
+func (c harnessCommand) effectiveResultSchema(variant harnessVariant) string {
+	switch variant {
+	case variantPlan:
+		return c.PlanResultSchema
+	case variantDryRun:
+		return c.DryRunResultSchema
+	}
+	return c.ResultSchema
+}
+
+// variants enumerates the invocation shapes the table declares for a command.
+// A variant exists only when the table gives that flag its own side effect
+// class, which is what separates a mode-changing flag from an ordinary one:
+// `storage apply --plan` takes a path and changes nothing about the command's
+// shape, while `--dry-run` makes the same command read-only.
+func (c harnessCommand) variants() []harnessVariant {
+	out := []harnessVariant{variantBase}
+	if c.PlanSideEffectClass != "" {
+		out = append(out, variantPlan)
+	}
+	if c.DryRunSideEffectClass != "" {
+		out = append(out, variantDryRun)
+	}
+	return out
+}
 
 type harnessContract struct {
 	SchemaVersion    string `json:"schema_version"`
@@ -259,7 +308,7 @@ var harnessUUIDv4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[8
 // harnessAssertEnvelope checks every SPEC §8 invariant that does not depend on
 // which command produced the envelope. resultRequired says whether the table
 // promises a result schema for this invocation.
-func harnessAssertEnvelope(t *testing.T, command harnessCommand, envelope contract.Envelope, exit int, plan bool, resultRequired bool) {
+func harnessAssertEnvelope(t *testing.T, command harnessCommand, envelope contract.Envelope, exit int, variant harnessVariant, resultRequired bool) {
 	t.Helper()
 	if !command.exitAllowed(exit) {
 		t.Errorf("%s: exit=%d not in allowed_exits=%v errors=%+v", command.name, exit, command.AllowedExits, envelope.Errors)
@@ -294,10 +343,10 @@ func harnessAssertEnvelope(t *testing.T, command harnessCommand, envelope contra
 	if envelope.OK && resultRequired && envelope.Result == nil {
 		t.Errorf("%s: ok envelope has a declared result schema but a null result", command.name)
 	}
-	if want := command.effectiveSideEffectClass(plan); envelope.SideEffectClass != want {
+	if want := command.effectiveSideEffectClass(variant); envelope.SideEffectClass != want {
 		// SPEC §8: the class is declared by the command shape, including on
 		// refusals that never reach the write.
-		t.Errorf("%s (plan=%v): side_effect_class=%q want %q", command.name, plan, envelope.SideEffectClass, want)
+		t.Errorf("%s (variant=%q): side_effect_class=%q want %q", command.name, variant, envelope.SideEffectClass, want)
 	}
 	if envelope.Limits.Limited && envelope.Limits.Reason == nil {
 		t.Errorf("%s: limits.limited without a reason", command.name)
