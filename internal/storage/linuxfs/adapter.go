@@ -519,8 +519,17 @@ func lvmBytes(value string) (int64, error) {
 	return parsed, nil
 }
 
+// The --config string passed to lvs and vgs suppresses LVM's own device hints
+// and journal so that a read-only probe cannot write to either. Its syntax is
+// version-sensitive and validated by LVM itself: `log/journal=0` was accepted by
+// older releases and is rejected by 2.03.31 (Debian 13), which wants an array of
+// strings. LVM reports that rejection on stderr and still exits 0 with usable
+// JSON on stdout, so a stale setting here is invisible to a.run, which reads
+// stdout only. Dogfooding on pve1 is what surfaced it. When changing this
+// string, verify it against a real host by running the command and reading
+// stderr, not by observing that parsing still works.
 func (a *Adapter) probeLVM(o *model.Observation, mount mountRecord, device blockDevice) {
-	lvsData, err := a.run(lvsPath, "--all", "--readonly", "--nolocking", "--nohints", "--config", `devices/hints="none" log/journal=0`, "--reportformat", "json", "--units", "b", "--nosuffix", "--options", "lv_name,lv_path,lv_dm_path,vg_name,lv_uuid,lv_size,pool_lv,lv_layout")
+	lvsData, err := a.run(lvsPath, "--all", "--readonly", "--nolocking", "--nohints", "--config", `devices/hints="none" log/journal=[]`, "--reportformat", "json", "--units", "b", "--nosuffix", "--options", "lv_name,lv_path,lv_dm_path,vg_name,lv_uuid,lv_size,pool_lv,lv_layout")
 	if err != nil {
 		o.Facts["shared_free_pool"] = failedFact(err, "lvm-lvs-v1")
 		return
@@ -556,7 +565,7 @@ func (a *Adapter) probeLVM(o *model.Observation, mount mountRecord, device block
 		return
 	}
 	o.BackingPool = &model.Pool{Kind: "lvm_volume_group", Reference: vgName, Members: memberNames, Evidence: []string{"lvm-lvs-v1:" + vgName}}
-	vgsData, err := a.run(vgsPath, "--readonly", "--nolocking", "--nohints", "--config", `devices/hints="none" log/journal=0`, "--reportformat", "json", "--units", "b", "--nosuffix", "--options", "vg_name,vg_uuid,vg_size,vg_free,lv_count", vgName)
+	vgsData, err := a.run(vgsPath, "--readonly", "--nolocking", "--nohints", "--config", `devices/hints="none" log/journal=[]`, "--reportformat", "json", "--units", "b", "--nosuffix", "--options", "vg_name,vg_uuid,vg_size,vg_free,lv_count", vgName)
 	if err != nil {
 		o.Facts["shared_free_pool"] = failedFact(err, "lvm-vgs-v1:"+vgName)
 		return

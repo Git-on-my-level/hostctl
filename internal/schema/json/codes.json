@@ -574,6 +574,11 @@
       "meaning": "The shared advisory lock that serialises hostctl against destructive operations could not be acquired.",
       "remediation": "Wait for any concurrent hostctl operation to finish and re-run; investigate the error detail if no other invocation is running."
     },
+    "storage_backing_pool_unmeasured": {
+      "kind": "finding",
+      "meaning": "A pool behind the measured capacity was reported by the adapter but its free space could not be measured, so the headroom verdict describes the measured capacity only. On a thin-provisioned volume the pool, not the filesystem, is what gates a write.",
+      "remediation": "Measure the pool directly before relying on this host's headroom verdict; for LVM thin pools `lvs -o lv_name,data_percent,metadata_percent` reports the allocation the filesystem reading cannot see."
+    },
     "storage_class_coverage_drift": {
       "kind": "finding",
       "meaning": "A storage class evaluation did not prove its prescribed coverage; the class's discovery or matching floors were not met.",
