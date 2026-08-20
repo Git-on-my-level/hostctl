@@ -50,11 +50,21 @@ Division of labour with the surrounding roles:
 |---|---|---|
 | a fleet observer | observes hosts, reports drift fleet-wide | no, by design |
 | `hostctl` | answers about and acts on **one** host | yes, bounded |
+| [`agentctl`](https://github.com/Git-on-my-level/agentctl) | delegates and observes agent work on a host | yes, on agent executions |
 | `machine-config-<host>` | this host's desired state | data only |
 
 A fleet observer SHOULD consume `hostctl <class> status --output json` instead
 of grepping host config files. Replacing inference with a typed read is the
 main reason `hostctl` earns its existence beyond any single host.
+
+`agentctl` is a sibling tool with the same shape — a typed CLI whose behaviour
+ships in the binary and whose specifics live in a separate reviewed config
+repository. The two are complementary rather than layered: `agentctl` owns
+*what work is running*, `hostctl` owns *what the machine is*. Neither is
+required for the other to function, and `hostctl` MUST build, test, and run with
+no knowledge that `agentctl` exists — the integration below is an adapter behind
+a generic capability, never a dependency. §10.4 states the rules; §11 names the
+gate that motivates it.
 
 ## 3. Model
 
@@ -638,6 +648,37 @@ admissible under this model only as a compiled predicate type that:
 No external predicate exists in the v2 storage vocabulary. This section fixes
 the rules the first one must obey, so that it arrives as a vocabulary entry
 and not as an exception.
+
+**Facts owned by another authority on the same host** obey the same rules. The
+fact does not have to be remote to be external: it is external whenever
+`hostctl` is not the authority for it and must therefore ask, and can therefore
+be told "I don't know".
+
+The motivating case is the **active-claim** predicate family, and it is the same
+failure shape recorded against a Linux temp class in `PLAN.md`: a directory
+whose lifetime is a *session's* lifetime cannot be judged by its age. A
+worktree an agent is working in right now is indistinguishable, by mtime, from
+one abandoned a week ago. A predicate in this family answers "does another
+authority currently claim this candidate?" and MUST:
+
+- be backed by a typed adapter capability under §4, so *which* authority was
+  asked, how it answered, and how fresh the answer is are all inspectable;
+- name that authority in the prescription, never discover it by scanning the
+  host for tools it recognises;
+- treat an unreachable, unparseable, or timed-out authority as indeterminate —
+  the gate did not pass — because "the claim service is down" is the moment a
+  cleanup tool is most likely to delete live work;
+- be a *retaining* gate only. An authority that reports no claim never makes a
+  candidate eligible on its own; it only fails to block one. This preserves
+  §10.2's monotonicity rule.
+
+`agentctl` (§2) is the first intended adapter for this family, because it
+already knows which executions are non-terminal and where they are working. The
+predicate and its capability MUST remain generic: the vocabulary entry names the
+*question*, an adapter answers it, and a host that has never heard of `agentctl`
+reports the capability `unavailable` with evidence and keeps working. A
+vocabulary entry named after a specific tool would be that tool's shape wearing
+a costume, which §3 rejects for classes and this section rejects for predicates.
 
 ### 10.5 Versioning, and how it fails
 

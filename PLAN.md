@@ -349,6 +349,15 @@ agree.
 incumbent runs. The first mutating step still disables exactly one incumbent,
 but which incumbent follows from which class is the right first class.
 
+**A cold class still needs a liveness gate.** The worktree-artifact class is
+colder than the temp class, not cold. An agent working in a worktree right now
+leaves it looking, by modification time, exactly like one abandoned last week —
+the same shape as the Linux finding above, where age is the wrong question for a
+directory whose lifetime is a session's lifetime. Before this class becomes
+`auto`, it needs an active-claim gate under SPEC §10.4, with a real adapter
+answering it. Attended `apply` may proceed without one; unattended `auto` may
+not.
+
 Neither decision changes the rule that apply is out of scope until a recorded
 comparison on a real host shows the candidate set is honest.
 

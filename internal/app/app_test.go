@@ -85,6 +85,20 @@ func TestPlatformAdaptersShareCommandAndResultShape(t *testing.T) {
 	}
 }
 
+func TestSchemaReportsAcceptedPrescriptionVersions(t *testing.T) {
+	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
+	a := &App{Now: func() time.Time { return now }, Host: func() contract.Host { return contract.Host{} }}
+	envelope, exit := a.Run(Request{Command: "schema", ConfigPath: filepath.Join(t.TempDir(), "absent")})
+	if exit != contract.ExitOK || envelope.SideEffectClass != "read_only" {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := envelope.Result.(map[string]any)
+	versions, ok := result["accepted_schema_versions"].(map[string]any)
+	if !ok || !reflect.DeepEqual(versions["storage"], []string{config.StorageSchemaVersion}) {
+		t.Fatalf("accepted_schema_versions=%#v", result["accepted_schema_versions"])
+	}
+}
+
 // fixtureNow is the evaluation clock for tests that build a real tree on disk and
 // then age-gate it. It must be later than the ctime of files the test just created:
 // age.source "self" takes max(mtime, ctime), and os.Chtimes cannot move ctime

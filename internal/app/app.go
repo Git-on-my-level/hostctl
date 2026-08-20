@@ -84,7 +84,11 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		if err != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "schema_bundle_unavailable", "bundled schemas could not be read", map[string]any{"error": err.Error()})
 		}
-		envelope.Result = map[string]any{"schemas": entries, "exit_codes": exitTable()}
+		envelope.Result = map[string]any{
+			"schemas":                  entries,
+			"accepted_schema_versions": map[string]any{"storage": []string{config.StorageSchemaVersion}},
+			"exit_codes":               exitTable(),
+		}
 		return envelope, contract.ExitOK
 	case "context":
 		executable, _ := os.Executable()
