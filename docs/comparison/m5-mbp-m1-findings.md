@@ -191,3 +191,26 @@ and several plans walked its temp directory. Runs 1 and 2 agreed within
 This is the quiescence problem the recipe already documents, and the answer is a
 quieter window, not a larger tolerance. A tolerance widened to fit a recording
 is not a tolerance.
+
+## Host A re-recorded with the fixed harness, 2026-08-21
+
+`m4-air-m1-20260821T045615Z`. Recorded because finding 1 contaminated Host A's
+earlier bundle too: its path assertions compared action expansions against
+incumbent candidates, exactly as Host B's did.
+
+With the fix:
+
+- `dev-bundles` — equal on every assertion.
+- `worktree-artifacts` — equal on everything except `discovered_count`, 22
+  against 23. This is the off-by-one `PLAN.md` already records for this class,
+  now confirmed rather than obscured by a contaminated comparison.
+- `free_bytes` — 65 536 B apart, inside an 88 780 816 B tolerance.
+- `scratch-tmp` — indeterminate. Its candidate set moved between plan A and
+  plan B (9 538 to 9 532) because that class is this host's own `TMPDIR` and the
+  host was building software throughout. The stability gate correctly declined a
+  verdict rather than inventing one.
+
+`complete: false`, so it is not acceptance evidence. Both hosts now fail M1 for
+the same remaining reason — a hot temp class cannot be compared in a window
+where it changes underneath the comparison — plus one off-by-one here and two
+vocabulary gaps there.
