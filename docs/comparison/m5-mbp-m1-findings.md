@@ -295,6 +295,26 @@ The fix is to take the compared candidate set from the pre-budget matched set �
 at: what apply would do, budget included. Both belong in the bundle, and
 conflating them is what produced this.
 
-Not implemented, because it changes what M1 measures and is worth doing
-deliberately rather than at the end of a long night. It is the last structural
-blocker to M1 acceptance on either host.
+**Corrected framing.** My first statement of this finding said the coverage
+assertion blocks M1. Re-reading PLAN's criterion 1, it does not: M1 asks that
+"the normalized hostctl target identity/path set is a **subset** of the
+incumbent's plan", and that "any hostctl-only target blocks acceptance". It never
+asks hostctl to cover everything the incumbent names. So
+`incumbent_paths_covered` is informational, not a gate, and being unequal is not
+by itself a refusal.
+
+The real consequence is worse and sharper. **The budget limits what the subset
+assertion can examine at all.** `hostctl_only_paths` compares only the
+candidates that survived into the plan — roughly fifty of them — so "hostctl
+named no path outside the incumbent's set" is a statement about fifty
+candidates, not about the 2 950 the class matched. It is true, and it is far
+narrower than it reads.
+
+That is what needs fixing before criterion 1 can honestly be called met on this
+host: not because coverage is required, but because the subset check must be
+taken over the whole matched set to mean what the criterion intends. Comparing
+the pre-budget matched set, which `doctor` already reports, is the same fix
+either way.
+
+Not implemented. It changes what the bundle compares, and doing it at the end of
+a long night is exactly how an evidence chain acquires a defect nobody notices.
