@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes"],
   "properties": {
-    "schema_version": {"const": "2.0"},
+    "schema_version": {"enum": ["2.0", "2.1"]},
     "host_id": {"type": "string", "minLength": 1},
     "reviewed_at": {"type": "string", "format": "date-time"},
     "valid_until": {"type": "string", "format": "date-time"},
@@ -51,7 +51,7 @@
     "root": {
       "type": "object", "additionalProperties": false,
       "required": ["path", "max_depth", "all_children", "exclude_names"],
-      "properties": {"path": {"type": "string", "pattern": "^/"}, "max_depth": {"type": "integer", "minimum": 0}, "all_children": {"type": "boolean"}, "exclude_names": {"type": "array", "items": {"type": "string"}}}
+      "properties": {"path": {"type": "string", "pattern": "^/"}, "max_depth": {"type": "integer", "minimum": 0}, "all_children": {"type": "boolean"}, "exclude_names": {"type": "array", "items": {"type": "string"}}, "exclude_globs": {"type": "array", "items": {"type": "string"}}}
     },
     "handler_parameters": {
       "type": "object", "additionalProperties": false, "required": ["discovery", "sub_actions"],

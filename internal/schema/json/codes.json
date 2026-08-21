@@ -171,7 +171,7 @@
     "config_cross_class_root_overlap": {
       "kind": "config_diagnostic",
       "meaning": "Two distinct policy classes declare canonical roots whose statable depth windows claim the same filesystem subtree.",
-      "remediation": "Move or narrow one class root, reduce its max_depth, disable all_children, or exclude the overlapping path component so each filesystem subtree is claimed by only one class."
+      "remediation": "Move or narrow one class root, reduce its max_depth, disable all_children, exclude the overlapping path component, or add exclude_globs that cover the other class's name_globs so each filesystem subtree is claimed by only one class."
     },
     "config_decode_failed": {
       "kind": "config_diagnostic",
@@ -222,6 +222,11 @@
       "kind": "config_diagnostic",
       "meaning": "The config source is inside a Git repository whose cleanliness or commit could not be determined, so provenance cannot be proven.",
       "remediation": "Repair the Git repository at the config source path (for example run `git status` there) so its state and HEAD can be read."
+    },
+    "config_glob_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A root exclude_globs pattern is not a valid filepath.Match glob, so it cannot be evaluated and would otherwise be a silent non-match.",
+      "remediation": "Correct the glob at the reported path to valid filepath.Match syntax (the same dialect as name_globs), or remove it."
     },
     "config_handler_discovery_mismatch": {
       "kind": "config_diagnostic",
@@ -338,8 +343,8 @@
     },
     "config_schema_version_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "The prescription schema_version is not 2.0, the only version this build accepts.",
-      "remediation": "Set schema_version to \"2.0\" in the prescription, or use a hostctl build that accepts the version in use."
+      "meaning": "The prescription schema_version is not 2.0 or 2.1, the versions this build accepts.",
+      "remediation": "Set schema_version to \"2.0\" or \"2.1\" in the prescription, or use a hostctl build that accepts the version in use."
     },
     "config_sentinel_type_invalid": {
       "kind": "config_diagnostic",

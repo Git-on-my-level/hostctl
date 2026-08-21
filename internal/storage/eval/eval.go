@@ -197,6 +197,16 @@ func discoverBounded(root config.Root, class config.Class, report *Report) ([]st
 			}
 			return nil
 		}
+		excluded, err := matchesAnyGlob(root.ExcludeGlobs, entry.Name())
+		if err != nil {
+			return err
+		}
+		if excluded {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if depth > root.MaxDepth {
 			if entry.IsDir() {
 				return filepath.SkipDir
@@ -297,13 +307,11 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 
 func selectorMatches(path, name string, isDir, allChildren bool, class config.Class) (bool, error) {
 	matched := allChildren
-	for _, pattern := range class.NameGlobs {
-		ok, err := filepath.Match(pattern, name)
-		if err != nil {
-			return false, err
-		}
-		matched = matched || ok
+	ok, err := matchesAnyGlob(class.NameGlobs, name)
+	if err != nil {
+		return false, err
 	}
+	matched = matched || ok
 	for _, marker := range class.DisposableMarkers {
 		if !isDir {
 			continue
@@ -596,6 +604,9 @@ func selectorDigest(class config.Class) string {
 func validateGlobs(class config.Class) error {
 	patterns := append([]string{}, class.NameGlobs...)
 	patterns = append(patterns, class.Age.ExcludeGlobs...)
+	for _, root := range class.Roots {
+		patterns = append(patterns, root.ExcludeGlobs...)
+	}
 	for _, action := range class.HandlerParameters.SubActions {
 		patterns = append(patterns, action.RelativeGlobs...)
 	}
@@ -605,6 +616,19 @@ func validateGlobs(class config.Class) error {
 		}
 	}
 	return nil
+}
+
+func matchesAnyGlob(patterns []string, name string) (bool, error) {
+	for _, pattern := range patterns {
+		ok, err := filepath.Match(pattern, name)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func regularFile(path string) (bool, error) {

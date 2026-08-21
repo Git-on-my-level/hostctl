@@ -58,6 +58,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-review-retention-exception", accept: true},
 	{fixture: "valid-cross-class-depth-unreachable", accept: true},
 	{fixture: "valid-cross-class-string-prefix-siblings", accept: true},
+	{fixture: "valid-cross-class-exclude-globs", accept: true},
 	{fixture: "valid-same-class-overlapping-roots", accept: true},
 
 	{fixture: "invalid-unknown-top-level-field", code: "config_unknown_field"},
