@@ -1107,6 +1107,11 @@ the disjointness implicit, which is what made the overlap invisible on the
 incumbent for as long as it existed. It is Scope rather than Gates, so §10.2 is
 untouched.
 
+`exclude_globs` is purely additive: a prescription that omits it behaves
+exactly as before, so by §10.5 it is a **minor** change and MAY ship ahead of
+v3 rather than waiting for it. It is described here because v3 is where it
+would otherwise have been discovered, not because it is blocked on it.
+
 Migration is the existing §10.5 machinery. Recorded plan digests are unaffected:
 plans bind their own schema version.
 
