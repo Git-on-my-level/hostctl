@@ -858,6 +858,49 @@ marker and refuses to proceed on any entry it cannot place. §14 records the
 choice; until it is made, a cutover MUST enumerate incumbent protections and
 refuse rather than assume there are none.
 
+### 11.0 Scope and Selection members added after v2.0
+
+Every member below is additive and minor under §10.5: a prescription that omits
+it behaves exactly as before, selector digest included. They are grouped here
+because they share a history worth recording.
+
+None was designed in the abstract. Each was found by translating a second,
+independently written implementation's policy into this vocabulary and failing —
+either the prescription was refused, or a recorded comparison on a real host
+disagreed with the incumbent and the disagreement traced back to something this
+schema could not say. The evidence is in
+`docs/finding-scratch-class-overlap.md` and
+`docs/comparison/m5-mbp-m1-findings.md`.
+
+| Member | Where | What it says |
+|---|---|---|
+| `exclude_globs` | root | do not discover entries whose basename matches |
+| `exclude_markers` | root | do not discover entries bearing these marker files |
+| `min_size_bytes` | class | do not select entries below this size |
+| `entry_types` | class | select only these filesystem entry kinds |
+| `prune_at_match` | discovery | do not descend into an entry already selected |
+
+The first two exist so that disjointness can be *stated*. Two classes claiming
+one root are a prescription defect that config validation must reject (§6), and
+the incumbent resolved the ambiguity implicitly — a name matching the labelled
+pattern was "understood" not to be unlabelled. `hostctl` has no cross-class
+precedence to lean on, because §2 forbids it, so what was implicit has to become
+explicit. Marker selection is unbounded, which is why excluding by name alone
+was not enough.
+
+The last three exist because a class's *selection* was wider than the
+incumbent's in ways nothing in the schema could narrow: it matched plain files
+where the incumbent matched directories, matched small entries where the
+incumbent had a size floor, and kept descending into a candidate it had already
+selected.
+
+That last one deserves a note. `prune_at_match` defaults to false for
+compatibility, but pruning is very likely the better behaviour: a candidate
+nested inside another candidate of the same class is what makes candidate
+grouping ambiguous, and it is why the candidate identity required for
+candidate-atomic gating (§6) could not be recovered from path prefixes at apply
+time. Changing the default is a separate decision and has not been taken.
+
 ### 11.1 The worktree candidate kind (schema v3)
 
 Storage schema v3 adds one candidate kind and the gate vocabulary it needs.
