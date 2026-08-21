@@ -103,8 +103,11 @@ type Recorder struct {
 	// RawDirName is what the bundle notes call RawDir; normally the sidecar's
 	// base name, so the note stays meaningful next to a moved bundle.
 	RawDirName string
-	// ParseIncumbent turns an incumbent reaper's stdout into a CandidateSet.
-	ParseIncumbent func(parser string, stdout []byte) (CandidateSet, error)
+	// ParseIncumbent turns an incumbent dry-run's stdout into a CandidateSet
+	// for class. The class argument is required for a document that covers
+	// several classes at once (macctl); a single-class reaper may ignore it
+	// when it is empty.
+	ParseIncumbent func(parser, class string, stdout []byte) (CandidateSet, error)
 	// ParseFreeBytes turns the incumbent free-space reporter's stdout into a
 	// byte count.
 	ParseFreeBytes func(stdout []byte) (int64, error)
@@ -377,7 +380,7 @@ func (r *Recorder) Record(out io.Writer) (Bundle, error) {
 		case incumbentResult.ExitCode != 0:
 			observation.IncumbentUnavailure = fmt.Sprintf("the reaper exited %d", incumbentResult.ExitCode)
 		default:
-			set, parseErr := r.ParseIncumbent(class.Parser, incumbentResult.Stdout)
+			set, parseErr := r.ParseIncumbent(class.Parser, class.Class, incumbentResult.Stdout)
 			if parseErr != nil {
 				observation.IncumbentUnavailure = fmt.Sprintf("parser %s rejected its output: %v", class.Parser, parseErr)
 				r.block("class %s: %s", class.Class, observation.IncumbentUnavailure)

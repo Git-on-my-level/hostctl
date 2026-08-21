@@ -170,7 +170,7 @@ func newHarness(t *testing.T, inventories [][]byte, planStdout []byte, incumbent
 		},
 		Run:    runner.run,
 		RawDir: filepath.Join(root, "bundle.raw"),
-		ParseIncumbent: func(parser string, stdout []byte) (CandidateSet, error) {
+		ParseIncumbent: func(parser, class string, stdout []byte) (CandidateSet, error) {
 			var set CandidateSet
 			if err := json.Unmarshal(stdout, &set); err != nil {
 				return CandidateSet{}, err
@@ -527,7 +527,7 @@ func newStatusHarness(t *testing.T, statusStdout, incumbentStdout []byte) *harne
 		},
 		Run:    runner.run,
 		RawDir: filepath.Join(root, "bundle.raw"),
-		ParseIncumbent: func(string, []byte) (CandidateSet, error) {
+		ParseIncumbent: func(string, string, []byte) (CandidateSet, error) {
 			t.Error("a status-only recipe ran a class parser")
 			return CandidateSet{}, nil
 		},

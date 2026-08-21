@@ -1,16 +1,19 @@
-// Package incumbent normalizes the m4-air reaper scripts' dry-run stdout into
+// Package incumbent normalizes an incumbent cleanup tool's dry-run output into
 // the comparison.CandidateSet shape, so that the incumbent authority for disk
 // cleanup and hostctl can be held against the same yardstick.
 //
-// The reapers are the authority, not this package: their print formats are the
-// interface, and every field below is derived from what they actually emit
-// rather than from what hostctl wishes they emitted. Where an incumbent simply
-// does not say something -- tier3 stops naming entries after 40, tier1's
-// machine-readable name list is empty unless it is applying -- that gap is
-// recorded as a note or a truncation reason, never smoothed over. Every parse
-// failure returns an error and a zero CandidateSet is never returned as if it
-// were an observation, because "0 eligible" quietly accepted from a reaper that
-// actually failed is the exact incident this repository exists to prevent.
+// Two dialects are registered. The m4-air reaper scripts print one class per
+// invocation as text; macctl cleanup plan --json emits one document covering
+// every requested class. The incumbents are the authority, not this package:
+// their print formats are the interface, and every field below is derived from
+// what they actually emit rather than from what hostctl wishes they emitted.
+// Where an incumbent simply does not say something -- tier3 stops naming
+// entries after 40, macctl's plan lists reclaim candidates rather than a
+// discovered-minus-eligible walk -- that gap is recorded as a note or a
+// truncation reason, never smoothed over. Every parse failure returns an error
+// and a zero CandidateSet is never returned as if it were an observation,
+// because "0 eligible" quietly accepted from a tool that actually failed is the
+// exact incident this repository exists to prevent.
 package incumbent
 
 import (
@@ -25,7 +28,7 @@ import (
 	"hostctl/internal/comparison"
 )
 
-// Parser ids, one per reaper script that participates in the M1 comparison.
+// Parser ids, one per incumbent dialect that participates in a comparison.
 // These strings are part of the comparison bundle's schema: a recorded bundle
 // names the parser that produced each observation, so renaming one silently
 // would orphan every bundle already on disk.
@@ -33,6 +36,10 @@ const (
 	IDTier1WorktreeArtifacts = "tier1_worktree_artifacts"
 	IDTier3ScratchTmp        = "tier3_scratch_tmp"
 	IDTier4DevBundles        = "tier4_dev_bundles"
+	// IDMacctlCleanupPlan is Host B's config-driven reclaim tool. One stdout
+	// capture covers every class named on its argv; Parse selects the class
+	// under comparison rather than returning the whole document.
+	IDMacctlCleanupPlan = "macctl_cleanup_plan"
 )
 
 // pathForm says how a tier prints the identity of an eligible entry, which
@@ -138,10 +145,11 @@ var tiers = map[string]tier{
 // Parsers returns every registered parser id, sorted, so a caller can enumerate
 // the incumbents without hardcoding the list a second time.
 func Parsers() []string {
-	ids := make([]string, 0, len(tiers))
+	ids := make([]string, 0, len(tiers)+1)
 	for id := range tiers {
 		ids = append(ids, id)
 	}
+	ids = append(ids, IDMacctlCleanupPlan)
 	sort.Strings(ids)
 	return ids
 }
@@ -166,15 +174,29 @@ type statsLine struct {
 
 const statsFieldCount = 7
 
-// Parse turns one incumbent dry-run's stdout into the normalized observation.
+// Parse turns one incumbent dry-run's stdout into the normalized observation
+// for class.
+//
+// class is the storage class under comparison. The m4-air reapers already
+// belong to one class, so class may be empty and is then taken from the
+// parser; a non-empty value that disagrees with the reaper is an error, not a
+// silent override. macctl's document covers several classes at once, so class
+// is required there and selects the candidates that belong to it.
 //
 // It fails closed: an unknown id, a missing or unreadable header, a STATS line
-// that does not parse, or any count that contradicts the enumerated list is an
-// error. The returned CandidateSet is only ever meaningful when err is nil.
-func Parse(id string, stdout []byte) (comparison.CandidateSet, error) {
+// that does not parse, a macctl document that is not JSON, or any count that
+// contradicts the enumerated list is an error. The returned CandidateSet is
+// only ever meaningful when err is nil.
+func Parse(id, class string, stdout []byte) (comparison.CandidateSet, error) {
+	if id == IDMacctlCleanupPlan {
+		return parseMacctlCleanupPlan(class, stdout)
+	}
 	spec, known := tiers[id]
 	if !known {
 		return comparison.CandidateSet{}, fmt.Errorf("incumbent: unknown parser id %q; registered ids are %s", id, strings.Join(Parsers(), ", "))
+	}
+	if class != "" && class != spec.class {
+		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: class %q does not match this parser's class %q", spec.id, class, spec.class)
 	}
 	return spec.parse(stdout)
 }
@@ -547,6 +569,9 @@ func ParseFreeBytes(stdout []byte) (int64, error) {
 	text := strings.TrimSpace(string(stdout))
 	if text == "" {
 		return 0, errors.New("incumbent: cleanup_run_log.py free printed nothing, which is its way of saying the volume could not be measured")
+	}
+	if strings.HasPrefix(text, "{") {
+		return parseMacctlStatusFreeBytes([]byte(text))
 	}
 	if strings.ContainsAny(text, "\n\r") {
 		return 0, fmt.Errorf("incumbent: cleanup_run_log.py free printed %d lines, want one", len(strings.Fields(text)))
