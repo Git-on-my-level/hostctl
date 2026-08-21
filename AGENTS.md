@@ -141,5 +141,17 @@ Recorded because each has already cost time or nearly shipped a defect.
 - **Delegated work is not believed until verified here.** Run the suite
   yourself. A claim that a failure is pre-existing must be proved by stashing
   and re-running at clean HEAD; it has twice been claimed and twice been false.
+- **When you cannot express an incumbent's policy, add a vocabulary member.**
+  Six gaps were found this way in one night — `exclude_globs`,
+  `exclude_markers`, `min_size_bytes`, `entry_types`, `prune_at_match`, and the
+  worktree handler. Each surfaced as a refused prescription or a recorded
+  disagreement, and each was fixed by an additive Scope or Selection member that
+  left every existing prescription byte-identical. The wrong answers, in order
+  of how tempting they are: a host-specific branch in the binary, a
+  cross-class precedence rule, or quietly accepting the disagreement. §2 forbids
+  the second outright.
+- **A delegate that reports "running" may be dead.** Check for changed files and
+  a live process, not just the tracker's state. One delegate ran ninety minutes
+  with an empty worktree and a process that no longer existed.
 - **Never weaken a gate or a test to make a suite pass.** If behaviour
   legitimately changed, say so and justify the new expectation explicitly.
