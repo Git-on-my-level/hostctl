@@ -327,6 +327,26 @@ only by the same exact-target re-check; it is never assumed applied. Journal
 write or sync failure prevents the destructive syscall and is an operational
 failure.
 
+**A journal is scoped to one plan, and a run rotates it.** The journal answers
+"what did *this* run do, and what is uncertain from the run before it". It is
+not an archive, and it MUST NOT accumulate across plans: a journal bound to one
+plan digest and never rotated makes the second run on a host refuse until a
+human deletes a file, which is the worst available failure shape for an
+unattended verb — it succeeds once and fails on every tick thereafter, silently
+and forever. This was found by dogfooding rather than by tests, and it is
+recorded here so the rule is inherited rather than rediscovered.
+
+The rule: a run whose plan digest differs from the journal's rotates it,
+retaining exactly one previous journal. Rotation MUST happen only after the
+previous journal has been read and its `uncertain` actions resolved or
+reported, because the retained copy exists for crash recovery and for nothing
+else. A journal that cannot be read, rotated, or written fails the run closed,
+as any journal failure does.
+
+This rule is not storage-specific. Any class that journals — including any
+future access journal — inherits it, and a class that invents its own retention
+scheme is a defect rather than a variation.
+
 Any command that combines config with a host probe reads and hashes the config
 before and after the probe. A change produces no plan and no prescription-health
 claim. This detects non-hostctl edits that advisory locking cannot prevent.
