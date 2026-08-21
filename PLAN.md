@@ -610,12 +610,13 @@ executed at all:
   verified by digest; it cannot build, and therefore cannot run the test suite
   that guards every claim in this document. Whatever M5 does about reversal, it
   cannot assume a working toolchain is present at cutover time.
-- **The prescription repository has no remote.** It exists as a working copy per
-  machine, propagated by hand. `config source init` requires a remote and a ref,
-  so the config-source path is not merely unrecorded — it is currently
-  unreachable. Giving that repository a private remote is a prerequisite of M5,
-  and it is an owner decision, not an implementation detail: it is the first
-  time host prescriptions would leave the machines they describe.
+- **The prescription repository now has a private remote.** The owner decided
+  that host prescriptions may leave the machines they describe, as a private
+  reviewed source with the same shape as the sibling agent-config repository.
+  `config source init` is therefore reachable. It has still never been run as
+  a recorded operation on either Mac, so durable config-source state remains
+  an M5 prerequisite rather than an established fact. The remote URL belongs
+  in that private repository, not here.
 
 ## M5 — first cutover
 
