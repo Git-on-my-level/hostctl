@@ -46,9 +46,12 @@ structured output is what a fleet observer reads.
 [SPEC.md](SPEC.md) is the contract; [PLAN.md](PLAN.md) is the order in which the
 contract gets earned.
 
-Status: the read-only contract kernel is implemented for Darwin/APFS and
-Linux/ext4, for one class (`storage`). Mutating apply, self-scheduling, and
-every other class are planned and not built. Available commands are:
+Status: the contract kernel is implemented for Darwin/APFS and Linux/ext4, for
+one class (`storage`). Mutating `storage apply` and unattended `storage auto`
+are implemented. They still require a ready prescription, and `apply` still
+requires an explicit plan file. The `supervisor` class — unit derivation and
+self-scheduling — and every class other than `storage` are planned and not
+built. Available commands are:
 
 ```text
 hostctl context
@@ -57,7 +60,8 @@ hostctl storage status
 hostctl storage inventory
 hostctl storage doctor
 hostctl storage plan
-hostctl storage apply --plan PATH --dry-run
+hostctl storage apply --plan PATH [--dry-run]
+hostctl storage auto
 hostctl config source init --remote GIT_URL --ref REF --plan
 hostctl config source init --remote GIT_URL --ref REF
 hostctl config source status
@@ -91,10 +95,12 @@ symlink, and preserves the previous install as `hostctl.old`. Its default
 prefix is `~/.local`; use an explicit absolute `--prefix` for a system install.
 
 Planning emits a frozen, digested artifact but never writes it. `storage apply`
-exists only as `--dry-run`: it re-checks a saved plan against the host and
-reports what a mutating apply would do to every target, changing nothing.
-Without `--dry-run` it refuses rather than acting.
+re-checks a saved plan against the host. `--dry-run` reports what a mutating
+apply would do and changes nothing. Without `--dry-run` it mutates only the
+frozen plan's targets, after the same re-checks. `storage auto` plans and
+applies in one process under a single exclusive class lock. Nothing derives or
+installs a supervisor unit yet, so nothing schedules `auto`.
 
 Not implemented, and named here so the gap is not mistaken for a feature:
-mutating apply, the unattended `auto` verb, the `supervisor` class and
-self-scheduling, and every class other than `storage`.
+the `supervisor` class and self-scheduling units, and every class other than
+`storage`.
