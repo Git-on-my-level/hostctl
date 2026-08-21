@@ -64,7 +64,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M0 — contract kernel, read-only Darwin parity | criterion 1 recorded with two clauses explicitly unmet; 2–5 unrecorded |
 | M0L — headless Linux contract check | criteria 1 and 2 met and CI-gated; 3 not met |
 | M1 — planning and direction-2 drift | Host A half recorded; Host B parser and recipe landed, binaries shipped, first Host B recording in progress |
-| M2 — bounded Darwin mutation | mutating apply and Darwin safety gates implemented and dogfooded; two defects found by that dogfood are open |
+| M2 — bounded Darwin mutation | mutating apply, safety gates, candidate-atomic gating and journal rotation implemented; both dogfood defects fixed and re-dogfooded |
 | M2L — bounded headless Linux mutation | not started |
 | M3 — typed fleet collection | not started |
 | M4 — supervisor class and self-scheduling | not started |
@@ -410,6 +410,38 @@ The fix is to make gating candidate-atomic, matching what the planner already
 does for budgets: evaluate the safety gate once for the whole target and either
 execute its entire expansion or skip all of it. A gate whose verdict can be
 invalidated by the same run that consulted it is not a gate.
+
+### Both defects fixed and re-dogfooded, 2026-08-21
+
+Candidate-atomic gating and journal rotation are implemented, and both
+regression tests were verified to fail against the previous implementations
+before being accepted.
+
+The gates were then re-dogfooded against the real Darwin prober on a live
+filesystem, with a git repository containing tracked content, a tracked
+`.gitignore`, an ignored credential beneath it, a directory held open by a live
+process, purely generated content, and a plain disposable directory.
+
+| candidate | outcome |
+|---|---|
+| plain disposable | applied |
+| ignored generated content only | applied — the allowlist still works |
+| held open by a live process | skipped, `open_handle_present` |
+| tracked content | skipped, `tracked_content_present` |
+| the repository's own metadata directory | skipped, `git_probe_failed` |
+| ignored credential beneath a tracked ignore rule | **whole candidate skipped** |
+
+The credential survived because its entire candidate was refused as one unit,
+not because of the order its basename sorted in. That was the defect and it is
+the thing the re-dogfood had to demonstrate.
+
+One behaviour change worth recording: when a candidate is itself a repository
+root the probe refuses it as `git_target_scope_ambiguous`, because the exact
+target is the repository rather than something inside one. Per-action gating
+never asked that question, since it only ever probed leaf entries. Refusing is
+the right answer — removing a whole repository is what the worktree class and
+its gates exist for, not something a bounded-tree class should do — but it is a
+narrowing that no test would have surfaced.
 
 ### M2 decisions — original, frozen as written and superseded below
 
