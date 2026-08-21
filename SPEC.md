@@ -880,6 +880,9 @@ schema could not say. The evidence is in
 | `entry_types` | class | select only these filesystem entry kinds |
 | `prune_at_match` | discovery | do not descend into an entry already selected |
 
+All five are implemented. Storage schema is 2.3, and 2.0 through 2.2 are still
+accepted.
+
 The first two exist so that disjointness can be *stated*. Two classes claiming
 one root are a prescription defect that config validation must reject (§6), and
 the incumbent resolved the ambiguity implicitly — a name matching the labelled
