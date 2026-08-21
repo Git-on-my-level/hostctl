@@ -55,28 +55,52 @@ be assumed to be the same cause. It is large enough to be a second, independent
 finding and is the first thing to investigate after the harness fix, because
 finding 1 makes the path evidence unusable for narrowing it.
 
-## 3. `xcode-derived`: hostctl reports zero eligible where the incumbent reports 149
+## 3. `xcode-derived`: a second harness normalization defect
 
-hostctl discovered 155 to the incumbent's 149 and found **none** eligible.
+**Corrected 2026-08-21 after a re-record. The first diagnosis below was wrong.**
 
-Cause: hostctl's prescription sets `age.source: recursive` where the incumbent
-gates on the directory's own timestamp. A build-output directory that any recent
-build wrote into has a recent newest-descendant mtime, so a 72-hour recursive
-gate retains every entry, permanently, on any machine that still builds.
+hostctl discovers 155 to the incumbent's 149 and reports **zero** eligible.
 
-This is `hostctl` being *stricter*, which is the safe direction, but a class
-that structurally can never fire is not a working class — it is
-`ineffective_reclaim` waiting to be observed, and it is the 2-of-76 shape with
-the arithmetic inverted. The prescription must either gate on the candidate's
-own timestamp and rely on the open-handle and active-claim gates for liveness,
-or the class must be acknowledged as inert and removed rather than left looking
-configured.
+The cause is not a prescription defect. It is the same class of harness fault as
+finding 1. `doctor`'s evidence sample shows candidates retained with
+`eligibility_review` — which is SPEC §11 working exactly as written: a `review`
+class is evaluated for coverage and appears in doctor and plan counts, but is
+never auto-eligible, so candidates that pass every other gate are retained with
+that reason and the class contributes no plan actions.
 
-Note this cuts against the instinct that recursive age is always the safer
-choice. For a directory whose whole purpose is to be written into continuously,
-recursive age is not a safety gate, it is an off switch.
+`eligible_candidates` for a review class is therefore **always zero, by
+construction**. The incumbent parser maps that incumbent's review-listed
+candidates into `EligibleCount`, so the comparison holds "passed every gate
+including auto-eligibility" against "would be listed for a human to review".
+Those are different questions and the assertion can never pass for a review
+class.
 
-## 4. The recipe was not under version control at record time
+Fix: the comparison must either compare `matched_candidates` for review classes,
+or the incumbent parsers must map review-listed entries to a matched count
+rather than an eligible one. Until then no review class can be compared, on
+either host.
+
+The discovered-count gap of 6 is a separate, unexplained difference and is not
+addressed by the above.
+
+### The superseded first diagnosis, kept because acting on it was a mistake
+
+The original reading was that `age.source: recursive` made the class inert: a
+build-output directory that any recent build wrote into has a recent
+newest-descendant mtime, so a 72-hour recursive gate would retain everything
+permanently. That reasoning is sound in general and is worth remembering for
+classes whose contents are written continuously — but it was not what was
+happening here.
+
+The prescription was changed to `age.source: self` on that basis and re-recorded.
+The result was **identical**: 155 discovered, 0 eligible. The change was
+therefore reverted, because a behaviour change to a live host's prescription
+justified by an analysis that turned out to be false should not be left standing
+just because it is harmless. Some candidates are genuinely retained by
+`age_below_minimum`, so the age source is not irrelevant; it is simply not the
+reason this class reports nothing.
+
+## 4. The recipe was not under version control at record time — FIXED
 
 The bundle records: *"recipe … NOT TRACKED by git, so its tolerances cannot be
 shown to have been fixed before the run."*
@@ -89,11 +113,34 @@ recipe mechanism exists to provide.
 
 Any re-record MUST run from a git checkout on the host.
 
-## Status
+**Resolved.** The repository was cloned onto the host and the second recording
+ran from that checkout. Its bundle records: *"recipe git state: tracked and clean
+at record time, so its tolerances were fixed before the run."*
 
-M1 is **not** accepted on Host B. Findings 1 and 2 require code changes, 3
-requires a prescription decision, and 4 requires a procedural change to the run.
-None of them are reasons to discard the bundle: it is the first recorded
-Host B comparison, and every finding above is a thing that was invisible until
-two implementations were made to state the same policy and were then held
-against each other.
+## Status (updated after re-record)
+
+M1 is **not** accepted on Host B, after two recordings.
+
+The second recording is `m5-mbp-m1-20260821T042938Z`. It fixed finding 4 and
+recorded `complete: false` for a new reason: hostctl's candidate set for the
+temp class **moved between plan A and plan B** (14 588 to 14 593), so the
+stability gate correctly declined to give a verdict in either direction. That is
+the quiescence machinery working — a busy machine's hot class cannot be compared
+in a window where it changes underneath the comparison — and it means the temp
+class needs a quieter window, not a different assertion.
+
+Free space agreed within tolerance in both runs (77 824 B, then 8 192 B).
+
+Remaining before M1 can pass:
+
+1. Fix the harness path comparison (finding 1). Needs candidate identity in the
+   plan, which the candidate-atomic gating change supplies.
+2. Fix the review-class count comparison (finding 3).
+3. Add `min_size_bytes` to Selection (finding 2), then re-measure the temp
+   class's remaining discrepancy, which is still unexplained.
+4. Re-record the temp class in a quiet window.
+
+Findings 1 and 3 are both defects in how the harness normalizes, and both were
+invisible until a comparison was actually run against a second implementation on
+a real host. Neither is a reason to discard either bundle: they are the first
+recorded Host B comparisons and everything above was found by them.
