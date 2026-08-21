@@ -30,6 +30,14 @@ type StorageAdapter interface {
 	Capabilities(*model.Observation, error, time.Time) contract.CapabilitySet
 }
 
+// StorageApplySafetyProber is deliberately narrower than StorageAdapter so a
+// platform whose apply contract is unavailable (notably Linux today) does not
+// have to pretend to implement destructive safety. A class_apply capability
+// may be supported only when the selected adapter implements this hook.
+type StorageApplySafetyProber interface {
+	ProbeApplySafety(string) model.ApplySafety
+}
+
 type App struct {
 	Now         func() time.Time
 	Sleep       func(time.Duration)

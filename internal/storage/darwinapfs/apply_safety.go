@@ -1,0 +1,460 @@
+package darwinapfs
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"hostctl/internal/contract"
+	"hostctl/internal/storage/model"
+)
+
+const (
+	lsofPath = "/usr/sbin/lsof"
+	gitPath  = "/usr/bin/git"
+)
+
+// ApplyProbeOutput preserves stdout, stderr, and process status separately.
+// Safety probes must reject ambiguous output; exec.Cmd.Output alone cannot
+// distinguish a clean "nothing found" exit from a diagnostic on stderr.
+type ApplyProbeOutput struct {
+	Stdout   []byte
+	Stderr   []byte
+	ExitCode int
+}
+
+type ApplyProbeRunner interface {
+	Run(context.Context, string, ...string) (ApplyProbeOutput, error)
+}
+
+type ExecApplyProbeRunner struct{}
+
+func (ExecApplyProbeRunner) Run(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	if name == gitPath {
+		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	result := ApplyProbeOutput{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), ExitCode: 0}
+	if err == nil {
+		return result, nil
+	}
+	result.ExitCode = -1
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		result.ExitCode = exitErr.ExitCode()
+	}
+	return result, err
+}
+
+var generatedArtifactComponents = map[string]string{
+	".build":       "SwiftPM build products",
+	".dart_tool":   "Dart tool state and build products",
+	"DerivedData":  "Xcode derived build products",
+	"Pods":         "CocoaPods installed dependencies",
+	"build":        "language and application build products",
+	"node_modules": "package-manager installed dependencies",
+}
+
+var credentialMarkerNames = map[string]struct{}{
+	".aws": {}, ".docker": {}, ".env": {}, ".envrc": {}, ".gnupg": {}, ".kube": {}, ".netrc": {}, ".npmrc": {}, ".pypirc": {}, ".ssh": {},
+	"application_default_credentials.json": {}, "auth.json": {}, "credentials": {}, "credentials.json": {}, "google-services.json": {}, "googleservice-info.plist": {}, "id_ed25519": {}, "id_rsa": {}, "secrets": {}, "secrets.json": {},
+}
+
+var credentialMarkerSuffixes = []string{".jks", ".key", ".keystore", ".p12", ".pem", ".pfx"}
+
+var secretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
+	regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
+	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36,}`),
+	regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{10,}`),
+	regexp.MustCompile(`(?i)(api[_-]?key|access[_-]?key|client[_-]?secret|passwd|password|secret|token)[[:space:]]*[:=][[:space:]]*["']?[^[:space:]"']{8,}`),
+}
+
+func (a *Adapter) probeContext() (context.Context, context.CancelFunc) {
+	timeout := a.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	return context.WithTimeout(context.Background(), timeout)
+}
+
+type applyToolState struct {
+	status     string
+	executable bool
+	probeState string
+	reason     string
+	evidence   string
+}
+
+var errApplyToolProbePartial = errors.New("apply tool probe partial")
+
+func executableToolProbe(ctx context.Context, path string) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("%s is not a regular executable", path)
+	}
+	return syscall.Access(path, 1)
+}
+
+func (a *Adapter) probeApplyTools() applyToolState {
+	if a.ApplyRunner == nil || a.ApplyToolProbe == nil {
+		return applyToolState{status: "unavailable", probeState: "failed", reason: "apply_probe_runner_unavailable", evidence: "darwin-apply-tool-path-probe@1:runner-missing"}
+	}
+	checks := []struct {
+		name string
+		path string
+	}{
+		{name: "lsof", path: lsofPath},
+		{name: "git", path: gitPath},
+	}
+	for _, check := range checks {
+		ctx, cancel := a.probeContext()
+		err := a.ApplyToolProbe(ctx, check.path)
+		ctxErr := ctx.Err()
+		cancel()
+		if ctxErr != nil {
+			return applyToolState{status: "degraded", executable: true, probeState: "timeout", reason: check.name + "_probe_timeout", evidence: "darwin-apply-tool-path-probe@1:" + check.name + "-timeout"}
+		}
+		if err != nil {
+			if errors.Is(err, errApplyToolProbePartial) {
+				return applyToolState{status: "degraded", executable: true, probeState: "partial", reason: check.name + "_path_probe_ambiguous", evidence: "darwin-apply-tool-path-probe@1:" + check.name + "-ambiguous"}
+			}
+			reason := check.name + "_probe_failed"
+			if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+				reason = check.name + "_missing"
+			} else if permissionDiagnostic(nil, err) {
+				reason = check.name + "_permission_denied"
+			}
+			return applyToolState{status: "unavailable", probeState: "failed", reason: reason, evidence: "darwin-apply-tool-path-probe@1:" + reason}
+		}
+	}
+	return applyToolState{status: "supported", executable: true, probeState: "complete", evidence: "darwin-apply-tool-path-probe@1:lsof+git"}
+}
+
+func (a *Adapter) applyCapability(now time.Time) contract.Capability {
+	probed := now.UTC().Format(time.RFC3339)
+	valid := now.Add(30 * time.Second).UTC().Format(time.RFC3339)
+	state := a.probeApplyTools()
+	constraints := applyBaselineConstraints()
+	constraints["apply_probe_tools"] = constraint([]string{"/usr/sbin/lsof", "/usr/bin/git"}, "probe", state.evidence, "direct")
+	if state.status != "supported" {
+		constraints["availability_reason"] = constraint(state.reason, "probe", state.evidence, "direct")
+	}
+	return contract.Capability{Status: state.status, Executable: state.executable, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: state.probeState}
+}
+
+func applyBaselineConstraints() map[string]contract.Constraint {
+	impl := func(value any, evidence string) contract.Constraint {
+		return constraint(value, "implementation", evidence, "guarantee")
+	}
+	return map[string]contract.Constraint{
+		"target_identity":     impl("lstat_device_inode", "darwin-apfs-target-identity@2"),
+		"filesystem_boundary": impl("lstat_device", "darwin-apfs-filesystem-boundary@2"),
+		"open_handle_probe": impl(map[string]any{
+			"mechanism":       "lsof_exact_name_for_file_and_recursive_+D_for_directory",
+			"file_scope":      "exact_path",
+			"directory_scope": "whole_subtree",
+			"failure_mode":    "closed",
+		}, "darwin-lsof-open-handle@1"),
+		"tracked_content_probe": impl(map[string]any{
+			"mechanism":    "git_ls-files_literal_pathspec_nul",
+			"scope":        "exact_path_or_whole_subtree",
+			"failure_mode": "closed",
+		}, "darwin-git-tracked-content@1"),
+		"ignored_content_probe": impl(map[string]any{
+			"mechanism":    "git_ls-files_ignored_plus_credential_marker_and_secret_pattern_scan",
+			"scope":        "exact_path_or_whole_subtree",
+			"allowlist":    "darwin-generated-artifacts@1",
+			"failure_mode": "closed",
+		}, "darwin-git-ignored-content@1"),
+		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
+		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
+	}
+}
+
+// ProbeApplySafety runs every destructive gate over path itself. It returns on
+// the first blocker, but no failure is interpreted as absence: timeout,
+// permission denial, malformed output, a missing tool, and filesystem races all
+// produce distinct closed verdicts.
+func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return unsafeApply("apply_probe_lstat_failed", fmt.Sprintf("exact target could not be examined: %v", err))
+	}
+	if verdict := a.probeOpenHandles(path, info.IsDir()); !verdict.Safe {
+		return verdict
+	}
+	repo, verdict := a.gitRepository(path, info.IsDir())
+	if !verdict.Safe {
+		return verdict
+	}
+	if repo == "" {
+		return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open-handle probe completed and git proved the exact target is outside a repository"}
+	}
+	rel, err := filepath.Rel(repo, path)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return unsafeApply("git_target_scope_ambiguous", "git repository root did not contain the exact target")
+	}
+	tracked, verdict := a.gitPaths(repo, rel, "ls-files", "-z", "--", rel)
+	if !verdict.Safe {
+		return verdict
+	}
+	if len(tracked) != 0 {
+		return unsafeApply("tracked_content_present", "git reported tracked content at or below the exact target")
+	}
+	ignored, verdict := a.gitPaths(repo, rel, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", rel)
+	if !verdict.Safe {
+		return verdict
+	}
+	for _, ignoredRel := range ignored {
+		if !withinLiteralPath(rel, ignoredRel) {
+			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the exact target")
+		}
+		if !generatedArtifactPath(ignoredRel) {
+			return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", ignoredRel))
+		}
+		if marker := credentialMarker(ignoredRel); marker != "" {
+			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
+		}
+		full := filepath.Join(repo, filepath.FromSlash(ignoredRel))
+		entry, err := os.Lstat(full)
+		if err != nil {
+			return unsafeApply("credential_probe_lstat_failed", fmt.Sprintf("ignored path %q could not be examined: %v", ignoredRel, err))
+		}
+		if !entry.Mode().IsRegular() {
+			if entry.Mode()&fs.ModeSymlink != 0 {
+				continue
+			}
+			return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file or symlink", ignoredRel))
+		}
+		content, err := os.ReadFile(full)
+		if err != nil {
+			return unsafeApply("credential_probe_read_failed", fmt.Sprintf("ignored path %q could not be read: %v", ignoredRel, err))
+		}
+		for _, pattern := range secretPatterns {
+			if pattern.Match(content) {
+				return unsafeApply("ignored_secret_pattern", fmt.Sprintf("ignored path %q matched a credential secret pattern", ignoredRel))
+			}
+		}
+	}
+	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open handles, tracked content, ignored allowlist, and credential probes completed for the exact target"}
+}
+
+func (a *Adapter) probeOpenHandles(path string, directory bool) model.ApplySafety {
+	if a.ApplyRunner == nil {
+		return unsafeApply("open_handle_tool_missing", "the apply probe runner is unavailable")
+	}
+	args := []string{"-nP", "-F0"}
+	if directory {
+		args = append(args, "+D", path)
+	} else {
+		args = append(args, "--", path)
+	}
+	ctx, cancel := a.probeContext()
+	out, err := a.ApplyRunner.Run(ctx, lsofPath, args...)
+	ctxErr := ctx.Err()
+	cancel()
+	if ctxErr != nil {
+		return unsafeApply("open_handle_probe_timeout", "lsof did not complete before its deadline")
+	}
+	if err != nil && out.ExitCode != 1 {
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+			return unsafeApply("open_handle_tool_missing", "lsof could not be executed")
+		}
+		if permissionDiagnostic(out.Stderr, err) {
+			return unsafeApply("open_handle_probe_permission_denied", "lsof was denied permission")
+		}
+		return unsafeApply("open_handle_probe_failed", fmt.Sprintf("lsof failed with exit %d", out.ExitCode))
+	}
+	if len(out.Stderr) != 0 {
+		if permissionDiagnostic(out.Stderr, err) {
+			return unsafeApply("open_handle_probe_permission_denied", "lsof reported a permission denial")
+		}
+		return unsafeApply("open_handle_probe_ambiguous", "lsof emitted diagnostics; absence of handles was not proven")
+	}
+	switch {
+	case len(out.Stdout) > 0:
+		if out.Stdout[0] != 'p' || !bytes.Contains(out.Stdout, []byte{0}) {
+			return unsafeApply("open_handle_probe_ambiguous", "lsof emitted an unrecognised field result")
+		}
+		return unsafeApply("open_handle_present", "lsof reported an open handle at or below the exact target")
+	case out.ExitCode == 1 && len(out.Stdout) == 0:
+		return model.ApplySafety{Safe: true, Code: "open_handle_probe_clear", Detail: "lsof completed with no open handle"}
+	default:
+		return unsafeApply("open_handle_probe_ambiguous", fmt.Sprintf("lsof returned exit %d with an unexpected output shape", out.ExitCode))
+	}
+}
+
+func (a *Adapter) gitRepository(path string, directory bool) (string, model.ApplySafety) {
+	if a.ApplyRunner == nil {
+		return "", unsafeApply("git_tool_missing", "the apply probe runner is unavailable")
+	}
+	start := path
+	if !directory {
+		start = filepath.Dir(path)
+	}
+	out, verdict := a.runGit(start, "rev-parse", "--show-toplevel")
+	if !verdict.Safe {
+		if verdict.Code == "git_probe_not_repository" {
+			if absent := confirmNoGitAuthority(start); !absent.Safe {
+				return "", absent
+			}
+			return "", model.ApplySafety{Safe: true, Code: "git_not_repository", Detail: "git proved the exact target is outside a repository"}
+		}
+		return "", verdict
+	}
+	if len(out.Stderr) != 0 || out.ExitCode != 0 {
+		return "", unsafeApply("git_probe_ambiguous", "git repository discovery returned unexpected diagnostics")
+	}
+	repo := strings.TrimSuffix(string(out.Stdout), "\n")
+	if repo == "" || strings.Contains(repo, "\n") || !filepath.IsAbs(repo) {
+		return "", unsafeApply("git_probe_ambiguous", "git repository discovery returned an invalid root")
+	}
+	return filepath.Clean(repo), model.ApplySafety{Safe: true}
+}
+
+func confirmNoGitAuthority(start string) model.ApplySafety {
+	current := filepath.Clean(start)
+	for {
+		if _, err := os.Lstat(current); err != nil {
+			return unsafeApply("git_probe_permission_denied", fmt.Sprintf("git ancestry %q could not be examined: %v", current, err))
+		}
+		marker := filepath.Join(current, ".git")
+		if _, err := os.Lstat(marker); err == nil {
+			return unsafeApply("git_probe_ambiguous", fmt.Sprintf("git reported no repository despite authority marker %q", marker))
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			if errors.Is(err, fs.ErrPermission) {
+				return unsafeApply("git_probe_permission_denied", fmt.Sprintf("git authority marker %q could not be examined: %v", marker, err))
+			}
+			return unsafeApply("git_probe_failed", fmt.Sprintf("git authority marker %q could not be examined: %v", marker, err))
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return model.ApplySafety{Safe: true}
+		}
+		current = parent
+	}
+}
+
+func (a *Adapter) gitPaths(repo, rel string, args ...string) ([]string, model.ApplySafety) {
+	out, verdict := a.runGit(repo, append([]string{"--literal-pathspecs"}, args...)...)
+	if !verdict.Safe {
+		return nil, verdict
+	}
+	if out.ExitCode != 0 || len(out.Stderr) != 0 {
+		return nil, unsafeApply("git_probe_ambiguous", "git path inspection returned unexpected diagnostics")
+	}
+	paths, ok := nulPaths(out.Stdout)
+	if !ok {
+		return nil, unsafeApply("git_probe_ambiguous", "git path inspection did not return a complete NUL-delimited result")
+	}
+	sort.Strings(paths)
+	return paths, model.ApplySafety{Safe: true, Detail: rel}
+}
+
+func (a *Adapter) runGit(directory string, args ...string) (ApplyProbeOutput, model.ApplySafety) {
+	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", directory}
+	ctx, cancel := a.probeContext()
+	out, err := a.ApplyRunner.Run(ctx, gitPath, append(base, args...)...)
+	ctxErr := ctx.Err()
+	cancel()
+	if ctxErr != nil {
+		return out, unsafeApply("git_probe_timeout", "git did not complete before its deadline")
+	}
+	if err == nil {
+		return out, model.ApplySafety{Safe: true}
+	}
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return out, unsafeApply("git_tool_missing", "git could not be executed")
+	}
+	if permissionDiagnostic(out.Stderr, err) {
+		return out, unsafeApply("git_probe_permission_denied", "git was denied permission")
+	}
+	if out.ExitCode == 128 && strings.Contains(string(out.Stderr), "not a git repository") {
+		return out, unsafeApply("git_probe_not_repository", "git reported that the target is outside a repository")
+	}
+	return out, unsafeApply("git_probe_failed", fmt.Sprintf("git failed with exit %d", out.ExitCode))
+}
+
+func nulPaths(data []byte) ([]string, bool) {
+	if len(data) == 0 {
+		return []string{}, true
+	}
+	if data[len(data)-1] != 0 {
+		return nil, false
+	}
+	parts := bytes.Split(data[:len(data)-1], []byte{0})
+	paths := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if len(part) == 0 || bytes.Contains(part, []byte{'\n'}) {
+			return nil, false
+		}
+		paths = append(paths, filepath.ToSlash(string(part)))
+	}
+	return paths, true
+}
+
+func withinLiteralPath(candidate, path string) bool {
+	candidate, path = filepath.ToSlash(filepath.Clean(candidate)), filepath.ToSlash(filepath.Clean(path))
+	return path == candidate || strings.HasPrefix(path, candidate+"/")
+}
+
+func generatedArtifactPath(path string) bool {
+	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+		if _, ok := generatedArtifactComponents[component]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func credentialMarker(path string) string {
+	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+		lower := strings.ToLower(component)
+		if _, ok := credentialMarkerNames[lower]; ok {
+			return component
+		}
+		if strings.HasPrefix(lower, ".env.") || strings.HasPrefix(lower, "service-account") || strings.HasPrefix(lower, "service_account") {
+			return component
+		}
+		for _, suffix := range credentialMarkerSuffixes {
+			if strings.HasSuffix(lower, suffix) {
+				return component
+			}
+		}
+	}
+	return ""
+}
+
+func permissionDiagnostic(stderr []byte, err error) bool {
+	message := strings.ToLower(string(stderr))
+	if err != nil {
+		message += " " + strings.ToLower(err.Error())
+	}
+	return strings.Contains(message, "permission denied") || strings.Contains(message, "operation not permitted")
+}
+
+func unsafeApply(code, detail string) model.ApplySafety {
+	return model.ApplySafety{Safe: false, Code: code, Detail: detail}
+}

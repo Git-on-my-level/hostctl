@@ -471,6 +471,18 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 					decision, reason := apply.Recheck(action, apply.ObservedFromFileInfo(info, uint64(stat.Dev), uint64(stat.Ino)))
 					report.Decision, report.Reason = string(decision), reason
 					if decision == apply.DecisionAct {
+						prober, available := a.Storage.(StorageApplySafetyProber)
+						if !available {
+							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+							report.Reason = "the storage adapter has no apply-time safety probe"
+							break
+						}
+						safety := prober.ProbeApplySafety(action.Path)
+						if !safety.Safe {
+							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+							report.Reason = safety.Code + ": " + safety.Detail
+							break
+						}
 						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
 						if recordErr == nil {
 							recordErr = journal.Append(started)

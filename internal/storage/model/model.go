@@ -1,5 +1,16 @@
 package model
 
+// ApplySafety is the adapter's fail-closed verdict from the live safety probes
+// run against one exact planned path immediately before removal. Safe is true
+// only when every probe completed and found no blocker. Code and Detail are
+// deliberately diagnostic rather than policy inputs: callers may report them,
+// but may never turn a false verdict into permission to act.
+type ApplySafety struct {
+	Safe   bool
+	Code   string
+	Detail string
+}
+
 // Device is one filesystem-facing member of the capacity domain selected by
 // an adapter. Fields that an authority did not report remain nil rather than
 // being inferred from a device name.

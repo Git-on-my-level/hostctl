@@ -1,0 +1,296 @@
+package darwinapfs
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"hostctl/internal/contract"
+)
+
+type applyRunnerFunc func(context.Context, string, ...string) (ApplyProbeOutput, error)
+
+func (f applyRunnerFunc) Run(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+	return f(ctx, name, args...)
+}
+
+func TestOpenHandleProbeSelectsFileAndDirectoryLsofModes(t *testing.T) {
+	var calls [][]string
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(_ context.Context, _ string, args ...string) (ApplyProbeOutput, error) {
+		calls = append(calls, append([]string(nil), args...))
+		return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
+	})
+	if verdict := a.probeOpenHandles("/tmp/candidate-file", false); !verdict.Safe {
+		t.Fatalf("closed file verdict = %+v", verdict)
+	}
+	if verdict := a.probeOpenHandles("/tmp/candidate-dir", true); !verdict.Safe {
+		t.Fatalf("closed directory verdict = %+v", verdict)
+	}
+	if got := strings.Join(calls[0], " "); strings.Contains(got, "+D") || !strings.Contains(got, "-- /tmp/candidate-file") {
+		t.Fatalf("regular file lsof args = %q", got)
+	}
+	if got := strings.Join(calls[1], " "); !strings.Contains(got, "+D /tmp/candidate-dir") {
+		t.Fatalf("directory lsof args = %q", got)
+	}
+}
+
+func TestLsofDirectoryFlagUsageErrorOnRegularFileIsNeverSafe(t *testing.T) {
+	requireDarwinProbeTools(t)
+	file := filepath.Join(t.TempDir(), "regular")
+	if err := os.WriteFile(file, []byte("closed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	out, err := (ExecApplyProbeRunner{}).Run(ctx, lsofPath, "-nP", "-F0", "+D", file)
+	cancel()
+	if err == nil || out.ExitCode != 1 || !strings.Contains(string(out.Stderr), "not a directory") {
+		t.Fatalf("lsof +D regular file = exit %d stderr=%q err=%v", out.ExitCode, out.Stderr, err)
+	}
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(context.Context, string, ...string) (ApplyProbeOutput, error) {
+		return out, err
+	})
+	if verdict := a.probeOpenHandles(file, false); verdict.Safe || verdict.Code != "open_handle_probe_ambiguous" {
+		t.Fatalf("usage error was treated as safe: %+v", verdict)
+	}
+}
+
+func TestLsofClosedRegularFileAndDirectoryAreBothProvenClear(t *testing.T) {
+	requireDarwinProbeTools(t)
+	directory := t.TempDir()
+	file := filepath.Join(directory, "closed")
+	if err := os.WriteFile(file, []byte("closed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := New()
+	if verdict := a.probeOpenHandles(file, false); !verdict.Safe || verdict.Code != "open_handle_probe_clear" {
+		t.Fatalf("closed regular file verdict = %+v", verdict)
+	}
+	if verdict := a.probeOpenHandles(directory, true); !verdict.Safe || verdict.Code != "open_handle_probe_clear" {
+		t.Fatalf("closed directory verdict = %+v", verdict)
+	}
+}
+
+func TestOpenHandleProbeRejectsLiveFileHandle(t *testing.T) {
+	requireDarwinProbeTools(t)
+	file := filepath.Join(t.TempDir(), "held-open")
+	if err := os.WriteFile(file, []byte("live"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	verdict := New().probeOpenHandles(file, false)
+	if verdict.Safe || verdict.Code != "open_handle_present" {
+		t.Fatalf("open file verdict = %+v", verdict)
+	}
+	verdict = New().probeOpenHandles(filepath.Dir(file), true)
+	if verdict.Safe || verdict.Code != "open_handle_present" {
+		t.Fatalf("directory subtree with open file verdict = %+v", verdict)
+	}
+}
+
+func TestOpenHandleProbeFailuresAreClosedAndDistinct(t *testing.T) {
+	tests := []struct {
+		name string
+		run  applyRunnerFunc
+		code string
+	}{
+		{name: "timeout", code: "open_handle_probe_timeout", run: func(ctx context.Context, _ string, _ ...string) (ApplyProbeOutput, error) {
+			<-ctx.Done()
+			return ApplyProbeOutput{ExitCode: -1}, ctx.Err()
+		}},
+		{name: "permission", code: "open_handle_probe_permission_denied", run: func(context.Context, string, ...string) (ApplyProbeOutput, error) {
+			return ApplyProbeOutput{Stderr: []byte("lsof: permission denied"), ExitCode: 1}, errors.New("exit status 1")
+		}},
+		{name: "missing", code: "open_handle_tool_missing", run: func(context.Context, string, ...string) (ApplyProbeOutput, error) {
+			return ApplyProbeOutput{ExitCode: -1}, exec.ErrNotFound
+		}},
+		{name: "ambiguous output", code: "open_handle_probe_ambiguous", run: func(context.Context, string, ...string) (ApplyProbeOutput, error) {
+			return ApplyProbeOutput{Stdout: []byte("not-lsof-fields"), ExitCode: 0}, nil
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			a := New()
+			a.Timeout = time.Millisecond
+			a.ApplyRunner = test.run
+			verdict := a.probeOpenHandles("/tmp/closed", false)
+			if verdict.Safe || verdict.Code != test.code {
+				t.Fatalf("verdict = %+v, want closed %s", verdict, test.code)
+			}
+		})
+	}
+}
+
+func TestApplySafetyRejectsMissingGitAfterClearOpenHandleProbe(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "candidate")
+	if err := os.WriteFile(target, []byte("closed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(_ context.Context, name string, _ ...string) (ApplyProbeOutput, error) {
+		if name == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
+		}
+		return ApplyProbeOutput{ExitCode: -1}, exec.ErrNotFound
+	})
+	if verdict := a.ProbeApplySafety(target); verdict.Safe || verdict.Code != "git_tool_missing" {
+		t.Fatalf("missing git verdict = %+v", verdict)
+	}
+}
+
+func TestApplySafetyRejectsTrackedContent(t *testing.T) {
+	requireDarwinProbeTools(t)
+	repo := newGitProbeFixture(t, "tracked/file.txt", "tracked\n", "")
+	gitRun(t, repo, "add", ".gitignore", "tracked/file.txt")
+	verdict := New().ProbeApplySafety(filepath.Join(repo, "tracked"))
+	if verdict.Safe || verdict.Code != "tracked_content_present" {
+		t.Fatalf("tracked candidate verdict = %+v", verdict)
+	}
+}
+
+func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
+	requireDarwinProbeTools(t)
+	tests := []struct {
+		name     string
+		ignore   string
+		path     string
+		content  string
+		safe     bool
+		wantCode string
+	}{
+		{name: "generated", ignore: ".build/\n", path: ".build/cache.bin", content: "object code", safe: true},
+		{name: "unknown", ignore: ".cache/\n", path: ".cache/cache.bin", content: "opaque", wantCode: "ignored_content_not_allowlisted"},
+		{name: "credential marker", ignore: ".build/\n", path: ".build/.env", content: "MODE=test", wantCode: "ignored_credential_marker"},
+		{name: "secret pattern", ignore: ".build/\n", path: ".build/cache.txt", content: "api_key=1234567890abcdef", wantCode: "ignored_secret_pattern"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repo := newGitProbeFixture(t, test.path, test.content, test.ignore)
+			verdict := New().ProbeApplySafety(filepath.Join(repo, strings.Split(test.path, "/")[0]))
+			if verdict.Safe != test.safe || (!test.safe && verdict.Code != test.wantCode) {
+				t.Fatalf("verdict = %+v, want safe=%v code=%s", verdict, test.safe, test.wantCode)
+			}
+		})
+	}
+}
+
+func TestApplySafetyRejectsUnreadableIgnoredCredentialProbe(t *testing.T) {
+	requireDarwinProbeTools(t)
+	repo := newGitProbeFixture(t, ".build/cache.bin", "opaque", ".build/\n")
+	file := filepath.Join(repo, ".build", "cache.bin")
+	if err := os.Chmod(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(file, 0o600)
+	verdict := New().ProbeApplySafety(filepath.Join(repo, ".build"))
+	if verdict.Safe || verdict.Code != "credential_probe_read_failed" {
+		t.Fatalf("unreadable ignored file verdict = %+v", verdict)
+	}
+}
+
+func TestClassApplyCapabilityProjectionFollowsToolProbeState(t *testing.T) {
+	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
+	valid := func(context.Context, string) error { return nil }
+	tests := []struct {
+		name       string
+		probe      func(context.Context, string) error
+		timeout    time.Duration
+		status     string
+		executable bool
+		state      string
+	}{
+		{name: "supported", probe: valid, status: "supported", executable: true, state: "complete"},
+		{name: "degraded ambiguous", probe: func(context.Context, string) error {
+			return errApplyToolProbePartial
+		}, status: "degraded", executable: true, state: "partial"},
+		{name: "degraded timeout", timeout: time.Millisecond, probe: func(ctx context.Context, _ string) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}, status: "degraded", executable: true, state: "timeout"},
+		{name: "unavailable missing", probe: func(context.Context, string) error {
+			return os.ErrNotExist
+		}, status: "unavailable", state: "failed"},
+		{name: "unavailable permission", probe: func(context.Context, string) error {
+			return os.ErrPermission
+		}, status: "unavailable", state: "failed"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			a := New()
+			a.ApplyToolProbe = test.probe
+			if test.timeout != 0 {
+				a.Timeout = test.timeout
+			}
+			capability := a.applyCapability(now)
+			if capability.Status != test.status || capability.Executable != test.executable || capability.ProbeState != test.state {
+				t.Fatalf("capability = %+v", capability)
+			}
+			set := contract.CapabilitySet{"class_apply": capability}
+			if err := contract.ValidateCapabilities(set, map[string][]string{"class_apply": contract.StorageBaselines["class_apply"]}, now); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestDarwinHostApplyToolsProduceSupportedCapability(t *testing.T) {
+	requireDarwinProbeTools(t)
+	now := time.Now().UTC()
+	capability := New().applyCapability(now)
+	if capability.Status != "supported" || !capability.Executable || capability.ProbeState != "complete" {
+		t.Fatalf("current Darwin apply tool capability = %+v", capability)
+	}
+	set := contract.CapabilitySet{"class_apply": capability}
+	if err := contract.ValidateCapabilities(set, map[string][]string{"class_apply": contract.StorageBaselines["class_apply"]}, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newGitProbeFixture(t *testing.T, relative, content, ignore string) string {
+	t.Helper()
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q")
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(ignore), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	full := filepath.Join(repo, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+func gitRun(t *testing.T, directory string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(gitPath, append([]string{"-C", directory}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, output)
+	}
+}
+
+func requireDarwinProbeTools(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		t.Skip("Darwin apply probes require lsof and Apple Git paths")
+	}
+	for _, path := range []string{lsofPath, gitPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Skipf("required Darwin probe tool %s is unavailable: %v", path, err)
+		}
+	}
+}
