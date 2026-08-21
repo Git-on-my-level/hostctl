@@ -68,12 +68,12 @@ func fixtureArtifact(t *testing.T) storageplan.Artifact {
 		},
 		Actions: []storageplan.Action{
 			{
-				Class: "cache", Path: "/var/tmp/hostctl-cache/cache-a/leaf", Operation: "remove_file",
+				Class: "cache", CandidateRoot: "/var/tmp/hostctl-cache/cache-a", Path: "/var/tmp/hostctl-cache/cache-a/leaf", Operation: "remove_file",
 				FilesystemIdentity: "16777232", TargetIdentity: storageplan.Identity{Device: "16777232", Inode: "1001"},
 				Metadata: storageplan.Metadata{Mode: 0o600, SizeBytes: 7, ModifiedAt: "2026-08-18T09:15:00Z"},
 			},
 			{
-				Class: "cache", Path: "/var/tmp/hostctl-cache/cache-a", Operation: "remove_directory",
+				Class: "cache", CandidateRoot: "/var/tmp/hostctl-cache/cache-a", Path: "/var/tmp/hostctl-cache/cache-a", Operation: "remove_directory",
 				FilesystemIdentity: "16777232", TargetIdentity: storageplan.Identity{Device: "16777232", Inode: "1000"},
 				Metadata: storageplan.Metadata{Mode: 0o40755, SizeBytes: 96, ModifiedAt: "2026-08-18T09:15:00Z"},
 			},

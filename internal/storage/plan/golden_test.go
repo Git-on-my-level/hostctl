@@ -43,7 +43,12 @@ func canonicalBytesForTest(value any) (string, error) {
 //
 // If this test fails, the canonicalization changed. That is a breaking change to
 // every recorded plan digest and needs an explicit decision, not a re-pin.
-const goldenDigest = "sha256:77cc7094a1698564951d79ca618c8ec95a5fd44aa008fe57aa13faf8a19d3fdb"
+//
+// Re-pinned once, deliberately, when actions gained candidate_root: safety
+// gating is candidate-atomic and apply cannot group a plan's actions without
+// it, so the field is required rather than optional and every plan digest moved.
+// That was the explicit decision this comment asks for.
+const goldenDigest = "sha256:33ad3a37e0485611f2444095260392e83f9c670dbb287e768b375ba6265eec80"
 
 func goldenArtifact() Artifact {
 	commit := "9f2c0b1d4e5a6b7c8d9e0f1a2b3c4d5e6f708192"
@@ -75,19 +80,19 @@ func goldenArtifact() Artifact {
 		},
 		Actions: []Action{
 			{
-				Class: "cache", Path: "/var/tmp/hostctl-cache/cache-a/leaf",
+				Class: "cache", CandidateRoot: "/var/tmp/hostctl-cache/cache-a", Path: "/var/tmp/hostctl-cache/cache-a/leaf",
 				Operation: "remove_file", FilesystemIdentity: "16777232",
 				TargetIdentity: Identity{Device: "16777232", Inode: "1001"},
 				Metadata:       Metadata{Mode: 0o600, SizeBytes: 7, ModifiedAt: "2026-08-18T09:15:00Z"},
 			},
 			{
-				Class: "cache", Path: "/var/tmp/hostctl-cache/cache-a",
+				Class: "cache", CandidateRoot: "/var/tmp/hostctl-cache/cache-a", Path: "/var/tmp/hostctl-cache/cache-a",
 				Operation: "remove_directory", FilesystemIdentity: "16777232",
 				TargetIdentity: Identity{Device: "16777232", Inode: "1000"},
 				Metadata:       Metadata{Mode: 0o40755, SizeBytes: 96, ModifiedAt: "2026-08-18T09:15:00Z"},
 			},
 			{
-				Class: "build-artifacts", Path: "/var/tmp/worktrees/repo/.build",
+				Class: "build-artifacts", CandidateRoot: "/var/tmp/worktrees/repo/.build", Path: "/var/tmp/worktrees/repo/.build",
 				Operation: "remove_directory", FilesystemIdentity: "16777232",
 				TargetIdentity: Identity{Device: "16777232", Inode: "2000"},
 				Metadata:       Metadata{Mode: 0o40755, SizeBytes: 128, ModifiedAt: "2026-08-17T22:00:00Z"},
@@ -246,7 +251,7 @@ func TestCanonicalBytesGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const prefix = `{"actions":[{"class":"cache","expected_filesystem_device":"16777232","metadata":{"mode":384,"modified_at":"2026-08-18T09:15:00Z","size_bytes":7},"operation":"remove_file","path":"/var/tmp/hostctl-cache/cache-a/leaf"`
+	const prefix = `{"actions":[{"candidate_root":"/var/tmp/hostctl-cache/cache-a","class":"cache","expected_filesystem_device":"16777232","metadata":{"mode":384,"modified_at":"2026-08-18T09:15:00Z","size_bytes":7},"operation":"remove_file","path":"/var/tmp/hostctl-cache/cache-a/leaf"`
 	if !strings.HasPrefix(canonical, prefix) {
 		t.Fatalf("canonical member ordering changed.\n  got  %s\n  want prefix %s", canonical[:min(len(canonical), len(prefix)+40)], prefix)
 	}
