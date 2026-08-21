@@ -318,3 +318,28 @@ either way.
 
 Not implemented. It changes what the bundle compares, and doing it at the end of
 a long night is exactly how an evidence chain acquires a defect nobody notices.
+
+### Why finding 7 is not a small change
+
+The obvious fix — take the compared set from `doctor`'s matched paths — is
+blocked by a deliberate earlier decision. `eval.Report.MatchedPaths` carries
+`json:"-"` with the comment *"compared by doctor; serialising would be
+unbounded"*. The field exists and doctor uses it in process, but it is
+intentionally kept out of the output contract, and on the class in question it
+would be roughly 2 950 absolute paths in every doctor envelope.
+
+So the fix needs a decision about the output contract, not just a harness edit.
+Three shapes, none obviously right:
+
+- an explicit opt-in on `doctor` or `inventory` that emits the full matched set,
+  used only by the recorder — keeps the default envelope bounded, and adds a
+  flag whose only consumer is the evidence harness;
+- emit the matched set from `inventory`, which is already the verb for
+  reproducibility facts rather than for human-readable health;
+- keep envelopes bounded and compare a canonical digest of the matched set plus
+  a bounded sample — cheap, but it can only ever answer "identical or not", and
+  M1 needs to name the differing targets.
+
+Whoever picks one should note that the original decision was made before there
+was a comparison harness that needed the set. It was right then; the requirement
+changed.
