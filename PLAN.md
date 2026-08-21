@@ -63,7 +63,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 |---|---|
 | M0 — contract kernel, read-only Darwin parity | criterion 1 recorded with two clauses explicitly unmet; 2–5 unrecorded |
 | M0L — headless Linux contract check | criteria 1 and 2 met and CI-gated; 3 not met |
-| M1 — planning and direction-2 drift | one half of criterion 1 recorded and **blocked** by a prescription defect; 2–5 unrecorded |
+| M1 — planning and direction-2 drift | Host A half recorded; Host B parser and recipe landed, binaries shipped, first Host B recording in progress |
 | M2 — bounded Darwin mutation | mutating apply and Darwin safety gates implemented and dogfooded; two defects found by that dogfood are open |
 | M2L — bounded headless Linux mutation | not started |
 | M3 — typed fleet collection | not started |
@@ -307,6 +307,12 @@ exist nowhere else, in the administrative directory that deregistration
 destroys. Verified empirically on 2026-08-21, not inferred. `vcs_clean` was
 broadened accordingly (SPEC §11.1); a "clean working tree" test alone would
 have been silent data loss.
+
+**Designs landed, implementation pending.** The worktree class is specified in
+SPEC §11.1–§11.4 and the secrets class is designed in
+`docs/design-secrets-class.md`. Neither is implemented. A design in `docs/` and
+a contract in `SPEC.md` are not the same thing as a class that runs, and the
+status table above must not be read as if they were.
 
 **Secrets is no longer deferred.** The owner has asked for it, and §11.2's
 change-request probe has an unfunded credential that only a secrets class can
