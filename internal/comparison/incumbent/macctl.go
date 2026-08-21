@@ -174,8 +174,19 @@ func macctlCandidateSkip(candidate macctlCandidate) (bool, string) {
 		return true, "deferred"
 	}
 	switch candidate.Eligibility {
-	case "auto", "review":
+	case "auto":
 		return false, ""
+	case "review":
+		// A review candidate is discovered and matched but will never be acted
+		// on without a human, which is exactly what hostctl means by a review
+		// class: SPEC 11 retains such candidates with reason eligibility_review
+		// and contributes no plan actions, so its eligible count for a review
+		// class is always zero. Counting the incumbent's review-listed entries
+		// as eligible would hold "passed every gate including auto-eligibility"
+		// against "would be listed for a human to look at", and no review class
+		// could ever compare equal on any host. Recorded as a skip so the entry
+		// still appears in the discovered total.
+		return true, "eligibility_review"
 	default:
 		if candidate.Reason != "" {
 			return true, candidate.Reason
