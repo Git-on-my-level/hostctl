@@ -22,13 +22,27 @@ import (
 
 const DefaultPointer = "/etc/hostctl/config-source"
 const MaxDiagnostics = 50
-const StorageSchemaVersion = "2.0"
+const StorageSchemaVersion = "2.1"
+
+func AcceptedStorageSchemaVersions() []string {
+	return []string{"2.0", StorageSchemaVersion}
+}
+
+func acceptedStorageSchema(version string) bool {
+	for _, accepted := range AcceptedStorageSchemaVersions() {
+		if version == accepted {
+			return true
+		}
+	}
+	return false
+}
 
 type Root struct {
 	Path         string   `json:"path"`
 	MaxDepth     int      `json:"max_depth"`
 	AllChildren  bool     `json:"all_children"`
 	ExcludeNames []string `json:"exclude_names"`
+	ExcludeGlobs []string `json:"exclude_globs,omitempty"`
 }
 
 type NoMatchesException struct {
@@ -548,11 +562,11 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 					continue
 				}
 				requireKeys(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names")
-				rejectUnknown(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names")
+				rejectUnknown(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names", "exclude_globs")
 				checkStrings(c, root, rootPath, "path")
 				checkIntegers(c, root, rootPath, "max_depth")
 				checkBools(c, root, rootPath, "all_children")
-				checkStringArrays(c, root, rootPath, "exclude_names")
+				checkStringArrays(c, root, rootPath, "exclude_names", "exclude_globs")
 			}
 		}
 		coverage, ok := class["coverage"].(map[string]any)
@@ -911,7 +925,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			c.add(code, message, path, safeValue(value))
 		}
 	}
-	check(s.SchemaVersion != StorageSchemaVersion, "config_schema_version_invalid", "schema_version must be "+StorageSchemaVersion, "/schema_version", s.SchemaVersion)
+	check(!acceptedStorageSchema(s.SchemaVersion), "config_schema_version_invalid", "schema_version must be one of "+strings.Join(AcceptedStorageSchemaVersions(), ", "), "/schema_version", s.SchemaVersion)
 	check(s.HostID == "", "config_value_required", "host_id must not be empty", "/host_id", s.HostID)
 	check(len(s.Classes) == 0, "config_classes_invalid", "classes must be a non-empty object", "/classes", nil)
 	check(s.Plans.MaxAgeMinutes <= 0, "config_value_out_of_range", "max_age_minutes must be positive", "/plans/max_age_minutes", s.Plans.MaxAgeMinutes)
@@ -1038,6 +1052,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			for j, excluded := range root.ExcludeNames {
 				check(!safeName(excluded), "config_name_invalid", fmt.Sprintf("class %s excluded root name must be a safe name", name), fmt.Sprintf("%s/exclude_names/%d", rootPath, j), excluded)
 			}
+			for j, pattern := range root.ExcludeGlobs {
+				_, err := filepath.Match(pattern, "probe")
+				check(err != nil, "config_glob_invalid", fmt.Sprintf("class %s root exclude_globs pattern is not a valid glob", name), fmt.Sprintf("%s/exclude_globs/%d", rootPath, j), pattern)
+			}
 		}
 	}
 	for leftIndex, leftName := range classNames {
@@ -1046,7 +1064,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			rightClass := s.Classes[rightName]
 			for _, leftRoot := range leftClass.Roots {
 				for rightRootIndex, rightRoot := range rightClass.Roots {
-					if !rootsProvablyOverlap(leftRoot, rightRoot) {
+					if !rootsProvablyOverlap(leftRoot, leftClass, rightRoot, rightClass) {
 						continue
 					}
 					rightPath := fmt.Sprintf("%s/roots/%d/path", joinPointer("/classes", rightName), rightRootIndex)
@@ -1060,11 +1078,69 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 	return c.finish()
 }
 
-func rootsProvablyOverlap(left, right Root) bool {
+func rootsProvablyOverlap(left Root, leftClass Class, right Root, rightClass Class) bool {
+	if !rootWindowsOverlap(left, right) {
+		return false
+	}
+	// Path windows overlap. Only treat the pair as disjoint when one root's
+	// exclude_globs provably covers everything the other class could select.
+	// Unprovable covering keeps the overlap: a false disjointness is a safety
+	// failure.
+	if excludeGlobsCoverOther(left, right, rightClass) || excludeGlobsCoverOther(right, left, leftClass) {
+		return false
+	}
+	return true
+}
+
+func rootWindowsOverlap(left, right Root) bool {
 	if left.Path == right.Path {
 		return validRootForOverlap(left) && validRootForOverlap(right)
 	}
 	return rootReaches(left, right.Path) || rootReaches(right, left.Path)
+}
+
+// excludeGlobsCoverOther reports whether excluder's exclude_globs provably
+// match every basename the other class could select at otherRoot. Proven:
+//   - every other name_glob is the same string as some exclude_glob, or "*"
+//   - other selects every name (all_children or disposable_markers) only if
+//     some exclude_glob is "*"
+//
+// Not proven: glob-language covering (foo* vs *bar), complementary exclusions,
+// or selection that depends on filesystem markers we cannot see at validation.
+func excludeGlobsCoverOther(excluder, otherRoot Root, other Class) bool {
+	if len(excluder.ExcludeGlobs) == 0 {
+		return false
+	}
+	if otherRoot.AllChildren || len(other.DisposableMarkers) > 0 {
+		return globListCoversAnyName(excluder.ExcludeGlobs)
+	}
+	if len(other.NameGlobs) == 0 {
+		return false
+	}
+	for _, pattern := range other.NameGlobs {
+		if !globListCoversPattern(excluder.ExcludeGlobs, pattern) {
+			return false
+		}
+	}
+	return true
+}
+
+func globListCoversPattern(excludeGlobs []string, pattern string) bool {
+	for _, glob := range excludeGlobs {
+		if glob == "*" || glob == pattern {
+			return true
+		}
+	}
+	return false
+}
+
+func globListCoversAnyName(excludeGlobs []string) bool {
+	for _, glob := range excludeGlobs {
+		if glob == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 func validRootForOverlap(root Root) bool {
@@ -1082,6 +1158,17 @@ func rootReaches(root Root, descendant string) bool {
 	for _, excluded := range root.ExcludeNames {
 		for _, component := range strings.Split(relative, string(filepath.Separator)) {
 			if component == excluded {
+				return false
+			}
+		}
+	}
+	for _, pattern := range root.ExcludeGlobs {
+		for _, component := range strings.Split(relative, string(filepath.Separator)) {
+			ok, err := filepath.Match(pattern, component)
+			if err != nil {
+				continue
+			}
+			if ok {
 				return false
 			}
 		}

@@ -103,7 +103,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		}
 		envelope.Result = map[string]any{
 			"schemas":                  entries,
-			"accepted_schema_versions": map[string]any{"storage": []string{config.StorageSchemaVersion}},
+			"accepted_schema_versions": map[string]any{"storage": config.AcceptedStorageSchemaVersions()},
 			"exit_codes":               exitTable(),
 		}
 		return envelope, contract.ExitOK

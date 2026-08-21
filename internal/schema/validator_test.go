@@ -110,7 +110,7 @@ func TestValidatorAssertsCoreKeywords(t *testing.T) {
 		wantSub string
 	}{
 		{"unknown member", func(d map[string]any) { d["extra"] = true }, "unknown member"},
-		{"const mismatch", func(d map[string]any) { d["schema_version"] = "1.0" }, "constant"},
+		{"schema version enum", func(d map[string]any) { d["schema_version"] = "1.0" }, "is not one of"},
 		{"missing required", func(d map[string]any) { delete(d, "host_id") }, "missing required member"},
 		{"wrong type", func(d map[string]any) { d["host_id"] = float64(3) }, "want string"},
 		{"minLength", func(d map[string]any) { d["host_id"] = "" }, "minLength"},

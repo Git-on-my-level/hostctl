@@ -328,6 +328,8 @@ func TestRootsProvablyOverlapUsesPathComponentsAndStatableReach(t *testing.T) {
 	tests := []struct {
 		name        string
 		left, right Root
+		leftClass   Class
+		rightClass  Class
 		want        bool
 	}{
 		{name: "identical", left: Root{Path: "/var/tmp", MaxDepth: 0}, right: Root{Path: "/var/tmp", MaxDepth: 0}, want: true},
@@ -335,14 +337,116 @@ func TestRootsProvablyOverlapUsesPathComponentsAndStatableReach(t *testing.T) {
 		{name: "depth cannot reach", left: Root{Path: "/var/tmp", MaxDepth: 1, AllChildren: true}, right: Root{Path: "/var/tmp/hostctl/logs", MaxDepth: 1}},
 		{name: "selection not statable", left: Root{Path: "/var/tmp", MaxDepth: 2}, right: Root{Path: "/var/tmp/hostctl/logs", MaxDepth: 1}},
 		{name: "excluded component", left: Root{Path: "/var/tmp", MaxDepth: 2, AllChildren: true, ExcludeNames: []string{"hostctl"}}, right: Root{Path: "/var/tmp/hostctl/logs", MaxDepth: 1}},
+		{name: "excluded glob component", left: Root{Path: "/var/tmp", MaxDepth: 2, AllChildren: true, ExcludeGlobs: []string{"hostctl*"}}, right: Root{Path: "/var/tmp/hostctl-x/logs", MaxDepth: 1}},
 		{name: "string prefix siblings", left: Root{Path: "/var/tmp", MaxDepth: 5, AllChildren: true}, right: Root{Path: "/var/tmpfoo", MaxDepth: 5, AllChildren: true}},
+		{
+			name:       "exclude globs cover other name globs",
+			left:       Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeGlobs: []string{"*-suffix"}},
+			right:      Root{Path: "/var/tmp/scratch", MaxDepth: 5, AllChildren: false},
+			rightClass: Class{NameGlobs: []string{"*-suffix"}},
+		},
+		{
+			name:       "exclude globs do not cover a different name glob",
+			left:       Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeGlobs: []string{"*-suffix"}},
+			right:      Root{Path: "/var/tmp/scratch", MaxDepth: 5, AllChildren: false},
+			rightClass: Class{NameGlobs: []string{"*-other"}},
+			want:       true,
+		},
+		{
+			name:  "unbounded other class is not covered by a narrow exclude glob",
+			left:  Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeGlobs: []string{"*-suffix"}},
+			right: Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true},
+			want:  true,
+		},
+		{
+			name:  "star exclude glob covers unbounded selection",
+			left:  Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeGlobs: []string{"*"}},
+			right: Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true},
+		},
+		{
+			name:       "disposable markers make selection unprovable",
+			left:       Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeGlobs: []string{"*-suffix"}},
+			right:      Root{Path: "/var/tmp/scratch", MaxDepth: 5, AllChildren: false},
+			rightClass: Class{NameGlobs: []string{"*-suffix"}, DisposableMarkers: []string{".trash"}},
+			want:       true,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := rootsProvablyOverlap(test.left, test.right); got != test.want {
+			if got := rootsProvablyOverlap(test.left, test.leftClass, test.right, test.rightClass); got != test.want {
 				t.Fatalf("rootsProvablyOverlap(%+v, %+v)=%v want=%v", test.left, test.right, got, test.want)
 			}
 		})
+	}
+}
+
+func TestExcludeGlobsResolveMotivatingCrossClassOverlap(t *testing.T) {
+	labelled := Class{
+		Eligibility: "auto", Handler: "bounded_tree",
+		HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "bounded"}},
+		Roots:             []Root{{Path: "/var/tmp/scratch", MaxDepth: 5, AllChildren: false, ExcludeNames: []string{}}},
+		NameGlobs:         []string{"*-suffix"},
+		Age:               AgePolicy{Source: "self"},
+		Coverage:          Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		Description:       "labelled",
+	}
+	unlabelled := Class{
+		Eligibility: "review", Handler: "bounded_tree",
+		HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "bounded"}},
+		Roots:             []Root{{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeNames: []string{}}},
+		Age:               AgePolicy{Source: "self"},
+		Coverage:          Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		Description:       "unlabelled",
+	}
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{"labelled-trash": labelled, "scratch-unlabelled": unlabelled}
+	diagnostics := validateStorage(&s)
+	if !hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
+		t.Fatalf("without exclude_globs want overlap, got %s", formatDiagnostics(diagnostics))
+	}
+
+	unlabelled.Roots[0].ExcludeGlobs = []string{"*-suffix"}
+	s.Classes["scratch-unlabelled"] = unlabelled
+	diagnostics = validateStorage(&s)
+	if hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
+		t.Fatalf("with covering exclude_globs still overlapping: %s", formatDiagnostics(diagnostics))
+	}
+}
+
+func TestInvalidExcludeGlobFailsValidation(t *testing.T) {
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{
+		"scratch": {
+			Eligibility: "auto", Handler: "bounded_tree",
+			HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "bounded"}},
+			Roots:             []Root{{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeGlobs: []string{"["}}},
+			Age:               AgePolicy{Source: "self"},
+			Coverage:          Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+			Description:       "scratch",
+		},
+	}
+	diagnostics := validateStorage(&s)
+	if !hasDiagnosticCode(diagnostics, "config_glob_invalid") {
+		t.Fatalf("diagnostics=%s", formatDiagnostics(diagnostics))
+	}
+	found := false
+	for _, item := range diagnostics {
+		if item.Code == "config_glob_invalid" {
+			found = true
+			if item.Path != "/classes/scratch/roots/0/exclude_globs/0" {
+				t.Fatalf("path=%q", item.Path)
+			}
+			if item.Value != "[" {
+				t.Fatalf("value=%v", item.Value)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing config_glob_invalid diagnostic")
 	}
 }
 

@@ -95,7 +95,7 @@ func TestSchemaReportsAcceptedPrescriptionVersions(t *testing.T) {
 	}
 	result := envelope.Result.(map[string]any)
 	versions, ok := result["accepted_schema_versions"].(map[string]any)
-	if !ok || !reflect.DeepEqual(versions["storage"], []string{config.StorageSchemaVersion}) {
+	if !ok || !reflect.DeepEqual(versions["storage"], config.AcceptedStorageSchemaVersions()) {
 		t.Fatalf("accepted_schema_versions=%#v", result["accepted_schema_versions"])
 	}
 }

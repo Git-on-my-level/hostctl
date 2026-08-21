@@ -1,6 +1,8 @@
 package eval
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -255,6 +257,94 @@ func TestDirection2FailureModesAndAgeSources(t *testing.T) {
 
 func basicClass(root string) config.Class {
 	return config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Description: "fixture"}
+}
+
+func TestExcludeGlobsOmitFromDiscoveryAndCounts(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"keep", "drop-suffix", "other-suffix"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "drop-suffix", "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unlabelled := basicClass(root)
+	unlabelled.Roots[0].AllChildren = true
+	unlabelled.Roots[0].ExcludeGlobs = []string{"*-suffix"}
+	unlabelled.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	now := time.Now().Add(time.Second)
+	report := Evaluate("unlabelled", unlabelled, now)
+	if report.DiscoveredCandidates != 1 || report.MatchedCandidates != 1 {
+		t.Fatalf("unlabelled discovered=%d matched=%d want 1/1 (excluded names must not count)", report.DiscoveredCandidates, report.MatchedCandidates)
+	}
+	if got := candidatePaths(report); len(got) != 1 || filepath.Base(got[0]) != "keep" {
+		t.Fatalf("unlabelled candidates=%v", got)
+	}
+
+	labelled := basicClass(root)
+	labelled.NameGlobs = []string{"*-suffix"}
+	labelled.Coverage = config.Coverage{MinDiscoveredItems: 2, MinMatchedItems: 2}
+	labelledReport := Evaluate("labelled", labelled, now)
+	if labelledReport.DiscoveredCandidates != 3 || labelledReport.MatchedCandidates != 2 {
+		t.Fatalf("labelled discovered=%d matched=%d want 3/2", labelledReport.DiscoveredCandidates, labelledReport.MatchedCandidates)
+	}
+	got := map[string]bool{}
+	for _, path := range labelledReport.MatchedPaths {
+		got[filepath.Base(path)] = true
+	}
+	if !got["drop-suffix"] || !got["other-suffix"] || got["keep"] {
+		t.Fatalf("labelled matched=%v", labelledReport.MatchedPaths)
+	}
+}
+
+func TestOmitExcludeGlobsIsByteIdenticalToEmpty(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"keep", "drop-suffix"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := basicClass(root)
+	base.Roots[0].AllChildren = true
+	base.Coverage = config.Coverage{MinDiscoveredItems: 2, MinMatchedItems: 2}
+	now := time.Now().Add(time.Second)
+	without := Evaluate("scratch", base, now)
+	base.Roots[0].ExcludeGlobs = []string{}
+	empty := Evaluate("scratch", base, now)
+	withoutJSON, err := json.Marshal(without)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyJSON, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(withoutJSON, emptyJSON) {
+		t.Fatalf("omitted exclude_globs changed results\n  without=%s\n  empty=%s", withoutJSON, emptyJSON)
+	}
+	if without.SelectorDigest != empty.SelectorDigest {
+		t.Fatalf("selector digest moved when exclude_globs was an empty list: %s vs %s", without.SelectorDigest, empty.SelectorDigest)
+	}
+	base.Roots[0].ExcludeGlobs = []string{"*-suffix"}
+	with := Evaluate("scratch", base, now)
+	if with.SelectorDigest == without.SelectorDigest {
+		t.Fatal("selector digest did not incorporate exclude_globs")
+	}
+	if with.DiscoveredCandidates != 1 {
+		t.Fatalf("exclude_globs discovered=%d want 1", with.DiscoveredCandidates)
+	}
+}
+
+func candidatePaths(report Report) []string {
+	paths := make([]string, 0, len(report.Candidates)+len(report.MatchedPaths))
+	if len(report.MatchedPaths) > 0 {
+		return append([]string{}, report.MatchedPaths...)
+	}
+	for _, candidate := range report.Candidates {
+		paths = append(paths, candidate.Path)
+	}
+	return paths
 }
 
 func twoDigits(value int) string { return string(rune('0'+value/10)) + string(rune('0'+value%10)) }
