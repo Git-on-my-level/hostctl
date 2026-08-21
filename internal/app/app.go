@@ -124,6 +124,8 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		return a.runStorage(request, source, envelope)
 	case "storage.apply":
 		return a.runStorageApply(request, source, envelope)
+	case "storage.auto":
+		return a.runStorageAuto(request, source, envelope)
 	default:
 		// Unreachable through Parse, which only ever produces commands declared in
 		// command-contract.json; kept as the fail-closed answer for a programmatic
@@ -1028,7 +1030,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "config.lint"
 	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "storage":
 		request.Command = "capabilities.storage"
-	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply"):
+	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto"):
 		request.Command = "storage." + positionals[1]
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
 		request.Command = "config.source." + positionals[2]
@@ -1037,13 +1039,13 @@ func (a *App) Parse(args []string) (Request, error) {
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
 		// documented no-envelope exception, and `hostctl help` is its structured
 		// counterpart.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {help [--topic NAME]|explain --code CODE|context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan|config lint --config DIR|config source init|status|update}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {help [--topic NAME]|explain --code CODE|context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan|storage auto|config lint --config DIR|config source init|status|update}")
 	}
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
 	}
-	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" {
-		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, and storage apply")
+	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" {
+		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, and storage auto")
 	}
 	// SPEC §5: apply receives exactly one explicit plan reference, always. There
 	// is no invocation of apply without one, so a missing --plan is a usage error

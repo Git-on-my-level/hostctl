@@ -107,6 +107,15 @@
       "result_schema": "storage-apply-result.schema.json",
       "dry_run_flag_result_schema": "storage-apply.schema.json"
     },
+    "storage.auto": {
+      "argv": ["storage", "auto"],
+      "description": "Unattended plan-and-apply in one process while holding one exclusive class lock. Considers only eligibility:auto classes, refuses a truncated plan, never prompts, and emits the plan artifact plus per-action outcomes. Not a shortcut around apply's gates (SPEC section 5).",
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 3, 4, 5],
+      "flags": ["--config", "--class"],
+      "result_schema": "storage-auto-result.schema.json"
+    },
     "config.source.status": {
       "argv": ["config", "source", "status"],
       "side_effect_class": "read_only",
