@@ -171,7 +171,7 @@
     "config_cross_class_root_overlap": {
       "kind": "config_diagnostic",
       "meaning": "Two distinct policy classes declare canonical roots whose statable depth windows claim the same filesystem subtree.",
-      "remediation": "Move or narrow one class root, reduce its max_depth, disable all_children, exclude the overlapping path component, or add exclude_globs that cover the other class's name_globs so each filesystem subtree is claimed by only one class."
+      "remediation": "Move or narrow one class root, reduce its max_depth, disable all_children, exclude the overlapping path component, or add exclude_globs that cover the other class's name_globs and exclude_markers that cover its disposable_markers so each filesystem subtree is claimed by only one class."
     },
     "config_decode_failed": {
       "kind": "config_diagnostic",
@@ -343,8 +343,8 @@
     },
     "config_schema_version_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "The prescription schema_version is not 2.0 or 2.1, the versions this build accepts.",
-      "remediation": "Set schema_version to \"2.0\" or \"2.1\" in the prescription, or use a hostctl build that accepts the version in use."
+      "meaning": "The prescription schema_version is not 2.0, 2.1, or 2.2, the versions this build accepts.",
+      "remediation": "Set schema_version to \"2.0\", \"2.1\", or \"2.2\" in the prescription, or use a hostctl build that accepts the version in use."
     },
     "config_sentinel_type_invalid": {
       "kind": "config_diagnostic",

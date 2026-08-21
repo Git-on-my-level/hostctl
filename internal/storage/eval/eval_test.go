@@ -336,6 +336,168 @@ func TestOmitExcludeGlobsIsByteIdenticalToEmpty(t *testing.T) {
 	}
 }
 
+func TestExcludeMarkersOmitFromDiscoveryAndCounts(t *testing.T) {
+	root := t.TempDir()
+	keep := filepath.Join(root, "keep")
+	marked := filepath.Join(root, "marked")
+	labelled := filepath.Join(root, "drop-suffix")
+	both := filepath.Join(root, "both-suffix")
+	for _, dir := range []string{keep, marked, labelled, both} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(marked, ".trash"), []byte{}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(both, ".trash"), []byte{}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(marked, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	unlabelled := basicClass(root)
+	unlabelled.Roots[0].AllChildren = true
+	unlabelled.Roots[0].ExcludeGlobs = []string{"*-suffix"}
+	unlabelled.Roots[0].ExcludeMarkers = []string{".trash"}
+	unlabelled.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	now := time.Now().Add(time.Second)
+	report := Evaluate("unlabelled", unlabelled, now)
+	if report.DiscoveredCandidates != 1 || report.MatchedCandidates != 1 {
+		t.Fatalf("unlabelled discovered=%d matched=%d want 1/1 (excluded markers must not count)", report.DiscoveredCandidates, report.MatchedCandidates)
+	}
+	if got := candidatePaths(report); len(got) != 1 || filepath.Base(got[0]) != "keep" {
+		t.Fatalf("unlabelled candidates=%v", got)
+	}
+
+	auto := basicClass(root)
+	auto.NameGlobs = []string{"*-suffix"}
+	auto.DisposableMarkers = []string{".trash"}
+	auto.Coverage = config.Coverage{MinDiscoveredItems: 4, MinMatchedItems: 3}
+	autoReport := Evaluate("labelled", auto, now)
+	if autoReport.DiscoveredCandidates != 4 || autoReport.MatchedCandidates != 3 {
+		t.Fatalf("labelled discovered=%d matched=%d want 4/3", autoReport.DiscoveredCandidates, autoReport.MatchedCandidates)
+	}
+	got := map[string]bool{}
+	for _, path := range autoReport.MatchedPaths {
+		got[filepath.Base(path)] = true
+	}
+	if !got["drop-suffix"] || !got["both-suffix"] || !got["marked"] || got["keep"] {
+		t.Fatalf("labelled matched=%v", autoReport.MatchedPaths)
+	}
+	unlabelledNames := map[string]bool{}
+	for _, path := range candidatePaths(report) {
+		unlabelledNames[filepath.Base(path)] = true
+	}
+	for name := range got {
+		if unlabelledNames[name] {
+			t.Fatalf("classes both claimed %s: labelled=%v unlabelled=%v", name, autoReport.MatchedPaths, candidatePaths(report))
+		}
+	}
+}
+
+func TestMinSizeBytesOmitsFromMatchedCounts(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "small.log"), bytes.Repeat([]byte("a"), 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "large.log"), bytes.Repeat([]byte("b"), 5000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tiny := filepath.Join(root, "tiny")
+	huge := filepath.Join(root, "huge")
+	if err := os.Mkdir(tiny, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(huge, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(huge, "blob"), bytes.Repeat([]byte("x"), 5000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	class := basicClass(root)
+	class.Roots[0].AllChildren = true
+	class.MinSizeBytes = 1000
+	class.Coverage = config.Coverage{MinDiscoveredItems: 4, MinMatchedItems: 2}
+	now := time.Now().Add(time.Second)
+	report := Evaluate("logs", class, now)
+	if report.DiscoveredCandidates != 4 {
+		t.Fatalf("discovered=%d want 4 (size filter is selection, not discovery)", report.DiscoveredCandidates)
+	}
+	if report.MatchedCandidates != 2 {
+		t.Fatalf("matched=%d want 2", report.MatchedCandidates)
+	}
+	got := map[string]bool{}
+	for _, path := range report.MatchedPaths {
+		got[filepath.Base(path)] = true
+	}
+	if !got["large.log"] || !got["huge"] || got["small.log"] || got["tiny"] {
+		t.Fatalf("matched=%v", report.MatchedPaths)
+	}
+}
+
+func TestOmitNewSelectorMembersIsByteIdentical(t *testing.T) {
+	root := t.TempDir()
+	keep := filepath.Join(root, "keep")
+	if err := os.Mkdir(keep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keep, "file"), bytes.Repeat([]byte("k"), 2000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	marked := filepath.Join(root, "marked")
+	if err := os.Mkdir(marked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(marked, ".trash"), []byte{}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	base := basicClass(root)
+	base.Roots[0].AllChildren = true
+	base.Coverage = config.Coverage{MinDiscoveredItems: 2, MinMatchedItems: 2}
+	now := time.Now().Add(time.Second)
+	without := Evaluate("scratch", base, now)
+	base.Roots[0].ExcludeMarkers = []string{}
+	base.MinSizeBytes = 0
+	empty := Evaluate("scratch", base, now)
+	withoutJSON, err := json.Marshal(without)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyJSON, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(withoutJSON, emptyJSON) {
+		t.Fatalf("omitting both members changed results\n  without=%s\n  empty=%s", withoutJSON, emptyJSON)
+	}
+	if without.SelectorDigest != empty.SelectorDigest {
+		t.Fatalf("selector digest moved when both members were empty: %s vs %s", without.SelectorDigest, empty.SelectorDigest)
+	}
+
+	base.Roots[0].ExcludeMarkers = []string{".trash"}
+	withMarkers := Evaluate("scratch", base, now)
+	if withMarkers.SelectorDigest == without.SelectorDigest {
+		t.Fatal("selector digest did not incorporate exclude_markers")
+	}
+	if withMarkers.DiscoveredCandidates != 1 || withMarkers.MatchedCandidates != 1 {
+		t.Fatalf("exclude_markers discovered=%d matched=%d want 1/1", withMarkers.DiscoveredCandidates, withMarkers.MatchedCandidates)
+	}
+
+	base.Roots[0].ExcludeMarkers = nil
+	base.MinSizeBytes = 1000
+	withSize := Evaluate("scratch", base, now)
+	if withSize.SelectorDigest == without.SelectorDigest {
+		t.Fatal("selector digest did not incorporate min_size_bytes")
+	}
+	if withSize.SelectorDigest == withMarkers.SelectorDigest {
+		t.Fatal("exclude_markers and min_size_bytes produced the same selector digest")
+	}
+}
+
 func candidatePaths(report Report) []string {
 	paths := make([]string, 0, len(report.Candidates)+len(report.MatchedPaths))
 	if len(report.MatchedPaths) > 0 {

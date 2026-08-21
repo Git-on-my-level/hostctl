@@ -22,10 +22,10 @@ import (
 
 const DefaultPointer = "/etc/hostctl/config-source"
 const MaxDiagnostics = 50
-const StorageSchemaVersion = "2.1"
+const StorageSchemaVersion = "2.2"
 
 func AcceptedStorageSchemaVersions() []string {
-	return []string{"2.0", StorageSchemaVersion}
+	return []string{"2.0", "2.1", StorageSchemaVersion}
 }
 
 func acceptedStorageSchema(version string) bool {
@@ -38,11 +38,12 @@ func acceptedStorageSchema(version string) bool {
 }
 
 type Root struct {
-	Path         string   `json:"path"`
-	MaxDepth     int      `json:"max_depth"`
-	AllChildren  bool     `json:"all_children"`
-	ExcludeNames []string `json:"exclude_names"`
-	ExcludeGlobs []string `json:"exclude_globs,omitempty"`
+	Path           string   `json:"path"`
+	MaxDepth       int      `json:"max_depth"`
+	AllChildren    bool     `json:"all_children"`
+	ExcludeNames   []string `json:"exclude_names"`
+	ExcludeGlobs   []string `json:"exclude_globs,omitempty"`
+	ExcludeMarkers []string `json:"exclude_markers,omitempty"`
 }
 
 type NoMatchesException struct {
@@ -104,6 +105,7 @@ type Class struct {
 	HandlerParameters HandlerParameters   `json:"handler_parameters"`
 	Roots             []Root              `json:"roots"`
 	NameGlobs         []string            `json:"name_globs"`
+	MinSizeBytes      int64               `json:"min_size_bytes,omitempty"`
 	ProtectMarkers    []string            `json:"protect_markers"`
 	DisposableMarkers []string            `json:"disposable_markers"`
 	Sentinels         map[string]Sentinel `json:"sentinels"`
@@ -545,9 +547,10 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			continue
 		}
 		requireKeys(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description")
-		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description")
+		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description")
 		checkStrings(c, class, classPath, "eligibility", "handler", "description")
 		checkStringArrays(c, class, classPath, "name_globs", "protect_markers", "disposable_markers", "require_sentinels", "exact_pins")
+		checkIntegers(c, class, classPath, "min_size_bytes")
 		roots, ok := class["roots"].([]any)
 		if !ok || len(roots) == 0 {
 			if _, exists := class["roots"]; exists {
@@ -562,11 +565,11 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 					continue
 				}
 				requireKeys(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names")
-				rejectUnknown(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names", "exclude_globs")
+				rejectUnknown(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names", "exclude_globs", "exclude_markers")
 				checkStrings(c, root, rootPath, "path")
 				checkIntegers(c, root, rootPath, "max_depth")
 				checkBools(c, root, rootPath, "all_children")
-				checkStringArrays(c, root, rootPath, "exclude_names", "exclude_globs")
+				checkStringArrays(c, root, rootPath, "exclude_names", "exclude_globs", "exclude_markers")
 			}
 		}
 		coverage, ok := class["coverage"].(map[string]any)
@@ -978,6 +981,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(action.Type != "prune_matching_descendants", "config_sub_action_type_invalid", fmt.Sprintf("class %s retained-item sub-action type is not supported", name), actionPath+"/type", action.Type)
 			check(len(action.RelativeGlobs) == 0, "config_value_required", fmt.Sprintf("class %s retained-item sub-action requires relative_globs", name), actionPath+"/relative_globs", nil)
 		}
+		check(class.MinSizeBytes < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_size_bytes must not be negative", name), classPath+"/min_size_bytes", class.MinSizeBytes)
 		if class.Retention != nil {
 			check(class.Retention.KeepMostRecent < 0, "config_value_out_of_range", fmt.Sprintf("class %s keep_most_recent must not be negative", name), classPath+"/retention/keep_most_recent", class.Retention.KeepMostRecent)
 			check(class.Retention.SizeFloorMiB < 0, "config_value_out_of_range", fmt.Sprintf("class %s size_floor_mib must not be negative", name), classPath+"/retention/size_floor_mib", class.Retention.SizeFloorMiB)
@@ -1056,6 +1060,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 				_, err := filepath.Match(pattern, "probe")
 				check(err != nil, "config_glob_invalid", fmt.Sprintf("class %s root exclude_globs pattern is not a valid glob", name), fmt.Sprintf("%s/exclude_globs/%d", rootPath, j), pattern)
 			}
+			check(hasDuplicates(root.ExcludeMarkers), "config_value_invalid", fmt.Sprintf("class %s root exclude_markers entries must be unique", name), rootPath+"/exclude_markers", nil)
+			for j, marker := range root.ExcludeMarkers {
+				check(!safeName(marker), "config_name_invalid", fmt.Sprintf("class %s excluded root marker must be a safe name", name), fmt.Sprintf("%s/exclude_markers/%d", rootPath, j), marker)
+			}
 		}
 	}
 	for leftIndex, leftName := range classNames {
@@ -1083,10 +1091,10 @@ func rootsProvablyOverlap(left Root, leftClass Class, right Root, rightClass Cla
 		return false
 	}
 	// Path windows overlap. Only treat the pair as disjoint when one root's
-	// exclude_globs provably covers everything the other class could select.
+	// exclusions provably cover everything the other class could select.
 	// Unprovable covering keeps the overlap: a false disjointness is a safety
 	// failure.
-	if excludeGlobsCoverOther(left, right, rightClass) || excludeGlobsCoverOther(right, left, leftClass) {
+	if selectionCoveredByExclusions(left, right, rightClass) || selectionCoveredByExclusions(right, left, leftClass) {
 		return false
 	}
 	return true
@@ -1099,26 +1107,58 @@ func rootWindowsOverlap(left, right Root) bool {
 	return rootReaches(left, right.Path) || rootReaches(right, left.Path)
 }
 
-// excludeGlobsCoverOther reports whether excluder's exclude_globs provably
-// match every basename the other class could select at otherRoot. Proven:
+// selectionCoveredByExclusions reports whether excluder's exclude_globs and
+// exclude_markers together provably cover everything the other class could
+// select at otherRoot.
+//
+// Proven:
+//   - all_children only if some exclude_glob is "*"
 //   - every other name_glob is the same string as some exclude_glob, or "*"
-//   - other selects every name (all_children or disposable_markers) only if
-//     some exclude_glob is "*"
+//   - every other disposable_marker is the same string as some exclude_marker
+//
+// A class that selects by glob OR by marker is only disjoint if both sides of
+// that union are excluded. An empty selector (no all_children, no name_globs,
+// no disposable_markers) is not treated as covered: there is nothing to prove
+// against, so the overlap stands.
 //
 // Not proven: glob-language covering (foo* vs *bar), complementary exclusions,
-// or selection that depends on filesystem markers we cannot see at validation.
-func excludeGlobsCoverOther(excluder, otherRoot Root, other Class) bool {
-	if len(excluder.ExcludeGlobs) == 0 {
-		return false
-	}
-	if otherRoot.AllChildren || len(other.DisposableMarkers) > 0 {
+// or any covering that would require seeing the filesystem at validation.
+func selectionCoveredByExclusions(excluder, otherRoot Root, other Class) bool {
+	if otherRoot.AllChildren {
 		return globListCoversAnyName(excluder.ExcludeGlobs)
 	}
-	if len(other.NameGlobs) == 0 {
+	hasName := len(other.NameGlobs) > 0
+	hasMarkers := len(other.DisposableMarkers) > 0
+	if !hasName && !hasMarkers {
 		return false
 	}
-	for _, pattern := range other.NameGlobs {
-		if !globListCoversPattern(excluder.ExcludeGlobs, pattern) {
+	if hasName && !excludeGlobsCoverPatterns(excluder.ExcludeGlobs, other.NameGlobs) {
+		return false
+	}
+	if hasMarkers && !excludeMarkersCover(excluder.ExcludeMarkers, other.DisposableMarkers) {
+		return false
+	}
+	return true
+}
+
+func excludeGlobsCoverPatterns(excludeGlobs, patterns []string) bool {
+	if len(excludeGlobs) == 0 {
+		return false
+	}
+	for _, pattern := range patterns {
+		if !globListCoversPattern(excludeGlobs, pattern) {
+			return false
+		}
+	}
+	return true
+}
+
+func excludeMarkersCover(excludeMarkers, selected []string) bool {
+	if len(excludeMarkers) == 0 {
+		return false
+	}
+	for _, marker := range selected {
+		if !stringSliceContains(excludeMarkers, marker) {
 			return false
 		}
 	}
