@@ -379,7 +379,7 @@ func TestPlanCandidateSet(t *testing.T) {
 			name: "complete plan for one class",
 			plan: `{"storage_classes":["a","b"],
 				"class_counts":{"a":{"matched_candidates":4,"eligible_candidates":2,"truncated":false,"truncation_reasons":[]}},
-				"actions":[{"class":"a","path":"/x"},{"class":"b","path":"/y"},{"class":"a","path":"/w"}],
+				"actions":[{"class":"a","candidate_root":"/x","path":"/x"},{"class":"b","candidate_root":"/y","path":"/y"},{"class":"a","candidate_root":"/w","path":"/w"}],
 				"limits":{"truncated":false,"reasons":[]}}`,
 			class:        "a",
 			wantPaths:    []string{"/w", "/x"},
@@ -389,7 +389,7 @@ func TestPlanCandidateSet(t *testing.T) {
 			name: "a plan-level cap truncates the class too",
 			plan: `{"storage_classes":["a"],
 				"class_counts":{"a":{"matched_candidates":4,"eligible_candidates":2,"truncated":false,"truncation_reasons":[]}},
-				"actions":[{"class":"a","path":"/x"}],
+				"actions":[{"class":"a","candidate_root":"/x","path":"/x"}],
 				"limits":{"truncated":true,"reasons":["max_action_bytes"]}}`,
 			class:         "a",
 			wantPaths:     []string{"/x"},
@@ -862,5 +862,46 @@ func TestStatusFieldsUnavailable(t *testing.T) {
 		if err := field.Validate(); err != nil {
 			t.Errorf("%s: %v", field.Field, err)
 		}
+	}
+}
+
+// TestHostctlCandidateSetDeduplicatesExpansions pins the finding that motivated
+// carrying candidate_root at all: a directory candidate expands into many
+// actions, so building the comparison set from action paths compared a
+// population the incumbent never enumerates. The set must name candidates.
+func TestHostctlCandidateSetDeduplicatesExpansions(t *testing.T) {
+	plan := `{"storage_classes":["a"],
+		"class_counts":{"a":{"matched_candidates":2,"eligible_candidates":2,"truncated":false,"truncation_reasons":[]}},
+		"actions":[
+			{"class":"a","candidate_root":"/tmp/one","path":"/tmp/one/deep/leaf"},
+			{"class":"a","candidate_root":"/tmp/one","path":"/tmp/one/deep"},
+			{"class":"a","candidate_root":"/tmp/one","path":"/tmp/one"},
+			{"class":"a","candidate_root":"/tmp/two","path":"/tmp/two"}],
+		"limits":{"truncated":false,"reasons":[]}}`
+	got, err := PlanCandidateSet(json.RawMessage(plan), "a")
+	if err != nil {
+		t.Fatalf("hostctlCandidateSet returned an error: %v", err)
+	}
+	want := []string{"/tmp/one", "/tmp/two"}
+	if len(got.Paths) != len(want) {
+		t.Fatalf("paths = %v, want %v", got.Paths, want)
+	}
+	for i := range want {
+		if got.Paths[i] != want[i] {
+			t.Fatalf("paths = %v, want %v", got.Paths, want)
+		}
+	}
+}
+
+// A plan without candidate_root predates candidate-atomic gating. Its action
+// paths are an expansion, and silently comparing them would resurrect the
+// defect as a wrong answer rather than an error.
+func TestHostctlCandidateSetRefusesPlansWithoutCandidateRoot(t *testing.T) {
+	plan := `{"storage_classes":["a"],
+		"class_counts":{"a":{"matched_candidates":1,"eligible_candidates":1,"truncated":false,"truncation_reasons":[]}},
+		"actions":[{"class":"a","path":"/tmp/one"}],
+		"limits":{"truncated":false,"reasons":[]}}`
+	if _, err := PlanCandidateSet(json.RawMessage(plan), "a"); err == nil {
+		t.Fatal("a plan without candidate_root was accepted")
 	}
 }
