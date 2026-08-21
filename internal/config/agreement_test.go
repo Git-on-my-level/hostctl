@@ -59,6 +59,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-cross-class-depth-unreachable", accept: true},
 	{fixture: "valid-cross-class-string-prefix-siblings", accept: true},
 	{fixture: "valid-cross-class-exclude-globs", accept: true},
+	{fixture: "valid-cross-class-exclude-markers", accept: true},
 	{fixture: "valid-same-class-overlapping-roots", accept: true},
 
 	{fixture: "invalid-unknown-top-level-field", code: "config_unknown_field"},
@@ -86,6 +87,8 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-root-not-absolute", code: "config_root_not_absolute"},
 	{fixture: "invalid-root-negative-depth", code: "config_value_out_of_range"},
 	{fixture: "invalid-protect-marker-unsafe-name", code: "config_name_invalid"},
+	{fixture: "invalid-exclude-marker-unsafe-name", code: "config_name_invalid"},
+	{fixture: "invalid-min-size-bytes-negative", code: "config_value_out_of_range"},
 	{fixture: "invalid-matched-floor-zero", code: "config_matched_floor_invalid"},
 	{fixture: "invalid-coverage-both-choices", code: "config_coverage_choice_invalid"},
 	{fixture: "invalid-coverage-neither-choice", code: "config_coverage_choice_invalid"},

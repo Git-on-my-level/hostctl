@@ -370,6 +370,32 @@ func TestRootsProvablyOverlapUsesPathComponentsAndStatableReach(t *testing.T) {
 			rightClass: Class{NameGlobs: []string{"*-suffix"}, DisposableMarkers: []string{".trash"}},
 			want:       true,
 		},
+		{
+			name:       "exclude globs and markers together cover glob-or-marker selection",
+			left:       Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeGlobs: []string{"*-suffix"}, ExcludeMarkers: []string{".trash"}},
+			right:      Root{Path: "/var/tmp/scratch", MaxDepth: 5, AllChildren: false},
+			rightClass: Class{NameGlobs: []string{"*-suffix"}, DisposableMarkers: []string{".trash"}},
+		},
+		{
+			name:       "exclude markers without covering name globs still overlap",
+			left:       Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeMarkers: []string{".trash"}},
+			right:      Root{Path: "/var/tmp/scratch", MaxDepth: 5, AllChildren: false},
+			rightClass: Class{NameGlobs: []string{"*-suffix"}, DisposableMarkers: []string{".trash"}},
+			want:       true,
+		},
+		{
+			name:       "exclude markers cover marker-only selection",
+			left:       Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeMarkers: []string{".trash"}},
+			right:      Root{Path: "/var/tmp/scratch", MaxDepth: 5, AllChildren: false},
+			rightClass: Class{DisposableMarkers: []string{".trash"}},
+		},
+		{
+			name:       "exclude markers that miss a selected marker still overlap",
+			left:       Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeGlobs: []string{"*-suffix"}, ExcludeMarkers: []string{".other"}},
+			right:      Root{Path: "/var/tmp/scratch", MaxDepth: 5, AllChildren: false},
+			rightClass: Class{NameGlobs: []string{"*-suffix"}, DisposableMarkers: []string{".trash"}},
+			want:       true,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -412,6 +438,114 @@ func TestExcludeGlobsResolveMotivatingCrossClassOverlap(t *testing.T) {
 	diagnostics = validateStorage(&s)
 	if hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
 		t.Fatalf("with covering exclude_globs still overlapping: %s", formatDiagnostics(diagnostics))
+	}
+}
+
+func TestExcludeMarkersResolveMotivatingCrossClassOverlap(t *testing.T) {
+	labelled := Class{
+		Eligibility: "auto", Handler: "bounded_tree",
+		HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "bounded"}},
+		Roots:             []Root{{Path: "/var/tmp/scratch", MaxDepth: 5, AllChildren: false, ExcludeNames: []string{}}},
+		NameGlobs:         []string{"*-suffix"},
+		DisposableMarkers: []string{".trash"},
+		Age:               AgePolicy{Source: "self"},
+		Coverage:          Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		Description:       "labelled",
+	}
+	unlabelled := Class{
+		Eligibility: "review", Handler: "bounded_tree",
+		HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "bounded"}},
+		Roots:             []Root{{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeNames: []string{}}},
+		Age:               AgePolicy{Source: "self"},
+		Coverage:          Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		Description:       "unlabelled",
+	}
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{"labelled-trash": labelled, "scratch-unlabelled": unlabelled}
+	diagnostics := validateStorage(&s)
+	if !hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
+		t.Fatalf("without exclusions want overlap, got %s", formatDiagnostics(diagnostics))
+	}
+
+	unlabelled.Roots[0].ExcludeGlobs = []string{"*-suffix"}
+	s.Classes["scratch-unlabelled"] = unlabelled
+	diagnostics = validateStorage(&s)
+	if !hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
+		t.Fatalf("exclude_globs alone want overlap (marker selection remains), got %s", formatDiagnostics(diagnostics))
+	}
+
+	unlabelled.Roots[0].ExcludeMarkers = []string{".trash"}
+	s.Classes["scratch-unlabelled"] = unlabelled
+	diagnostics = validateStorage(&s)
+	if hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
+		t.Fatalf("with covering exclude_globs and exclude_markers still overlapping: %s", formatDiagnostics(diagnostics))
+	}
+}
+
+func TestInvalidExcludeMarkerFailsValidation(t *testing.T) {
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{
+		"scratch": {
+			Eligibility: "auto", Handler: "bounded_tree",
+			HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "bounded"}},
+			Roots:             []Root{{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true, ExcludeMarkers: []string{""}}},
+			Age:               AgePolicy{Source: "self"},
+			Coverage:          Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+			Description:       "scratch",
+		},
+	}
+	diagnostics := validateStorage(&s)
+	if !hasDiagnosticCode(diagnostics, "config_name_invalid") {
+		t.Fatalf("diagnostics=%s", formatDiagnostics(diagnostics))
+	}
+	found := false
+	for _, item := range diagnostics {
+		if item.Code == "config_name_invalid" && item.Path == "/classes/scratch/roots/0/exclude_markers/0" {
+			found = true
+			if item.Value != "" {
+				t.Fatalf("value=%v", item.Value)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing config_name_invalid diagnostic for empty exclude_marker")
+	}
+}
+
+func TestInvalidMinSizeBytesFailsValidation(t *testing.T) {
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{
+		"logs": {
+			Eligibility: "auto", Handler: "bounded_tree",
+			HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "bounded"}},
+			Roots:             []Root{{Path: "/var/tmp/logs", MaxDepth: 1, AllChildren: true}},
+			MinSizeBytes:      -1,
+			Age:               AgePolicy{Source: "self"},
+			Coverage:          Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+			Description:       "logs",
+		},
+	}
+	diagnostics := validateStorage(&s)
+	if !hasDiagnosticCode(diagnostics, "config_value_out_of_range") {
+		t.Fatalf("diagnostics=%s", formatDiagnostics(diagnostics))
+	}
+	found := false
+	for _, item := range diagnostics {
+		if item.Code == "config_value_out_of_range" && item.Path == "/classes/logs/min_size_bytes" {
+			found = true
+			if fmt.Sprint(item.Value) != "-1" {
+				t.Fatalf("value=%v", item.Value)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing config_value_out_of_range diagnostic for negative min_size_bytes")
 	}
 }
 

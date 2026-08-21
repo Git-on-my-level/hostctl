@@ -128,6 +128,20 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 			addEvidence(&report, path, "unselectable", reason)
 			continue
 		}
+		if class.MinSizeBytes > 0 {
+			size, err := candidateSize(path, &report)
+			if err != nil {
+				if recordVanished(&report, path, err) {
+					continue
+				}
+				report.State = "indeterminate"
+				addEvidence(&report, path, "indeterminate", err.Error())
+				continue
+			}
+			if size < class.MinSizeBytes {
+				continue
+			}
+		}
 		selectable = append(selectable, path)
 	}
 	report.MatchedCandidates = len(selectable)
@@ -206,6 +220,15 @@ func discoverBounded(root config.Root, class config.Class, report *Report) ([]st
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if entry.IsDir() {
+			marked, err := containsAnyMarker(path, root.ExcludeMarkers)
+			if err != nil {
+				return err
+			}
+			if marked {
+				return filepath.SkipDir
+			}
 		}
 		if depth > root.MaxDepth {
 			if entry.IsDir() {
@@ -312,16 +335,12 @@ func selectorMatches(path, name string, isDir, allChildren bool, class config.Cl
 		return false, err
 	}
 	matched = matched || ok
-	for _, marker := range class.DisposableMarkers {
-		if !isDir {
-			continue
-		}
-		_, err := os.Lstat(filepath.Join(path, marker))
-		if err == nil {
-			matched = true
-		} else if !errors.Is(err, fs.ErrNotExist) {
+	if isDir {
+		present, err := containsAnyMarker(path, class.DisposableMarkers)
+		if err != nil {
 			return false, err
 		}
+		matched = matched || present
 	}
 	return matched, nil
 }
@@ -336,13 +355,13 @@ func evaluateCandidate(path string, class config.Class, now time.Time, report *R
 		if !pathInfo.IsDir() {
 			break
 		}
-		_, err := os.Lstat(filepath.Join(path, marker))
-		if err == nil {
+		present, err := markerPresent(path, marker)
+		if err != nil {
+			return c, false, false, err
+		}
+		if present {
 			c.Reason = "protect_marker:" + marker
 			return c, false, false, nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return c, false, false, err
 		}
 	}
 	for _, name := range class.RequireSentinels {
@@ -591,11 +610,12 @@ func selectorDigest(class config.Class) string {
 		HandlerParameters config.HandlerParameters   `json:"handler_parameters"`
 		Roots             []config.Root              `json:"roots"`
 		NameGlobs         []string                   `json:"name_globs"`
+		MinSizeBytes      int64                      `json:"min_size_bytes,omitempty"`
 		ProtectMarkers    []string                   `json:"protect_markers"`
 		DisposableMarkers []string                   `json:"disposable_markers"`
 		Sentinels         map[string]config.Sentinel `json:"sentinels"`
 		RequireSentinels  []string                   `json:"require_sentinels"`
-	}{class.HandlerParameters, class.Roots, class.NameGlobs, class.ProtectMarkers, class.DisposableMarkers, class.Sentinels, class.RequireSentinels}
+	}{class.HandlerParameters, class.Roots, class.NameGlobs, class.MinSizeBytes, class.ProtectMarkers, class.DisposableMarkers, class.Sentinels, class.RequireSentinels}
 	data, _ := json.Marshal(value)
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -629,6 +649,35 @@ func matchesAnyGlob(patterns []string, name string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func markerPresent(dir, marker string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(dir, marker))
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
+
+func containsAnyMarker(dir string, markers []string) (bool, error) {
+	for _, marker := range markers {
+		present, err := markerPresent(dir, marker)
+		if err != nil {
+			return false, err
+		}
+		if present {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func candidateSize(path string, report *Report) (int64, error) {
+	_, size, err := ageAndSize(path, config.AgePolicy{Source: "self"}, report)
+	return size, err
 }
 
 func regularFile(path string) (bool, error) {
