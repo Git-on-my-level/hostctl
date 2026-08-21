@@ -591,13 +591,16 @@ shipping the worktree kind, not a follow-up to it**, and whoever ships v3 should
 add an `auto`-side refusal for any worktree-scoped class whose claim gate is
 absent, so the ordering cannot be got wrong by accident.
 
-**hostctl has no live config source on Host B.** `config source status` reports
-`state: absent`. Every recording so far ran against a staged config directory
-under a temp path — and that path had since been reclaimed, by exactly the kind
-of class under test. Nothing is wrong with the code; the point is that no
-milestone so far has required hostctl to hold durable config state on a real
-host, so nothing established that it can. `config source init` against the
-private config repo is an M5 prerequisite and is unrecorded.
+**hostctl holds no live config source on Host A.** `config source status`
+there reports `state: absent`. Every recording so far ran against a staged
+config directory under a temp path — and that path had since been reclaimed, by
+exactly the kind of class under test. Host B is unchecked; the claim is recorded
+for the host it was actually observed on, and generalising it would be a guess.
+
+Nothing is wrong with the code. The point is that no milestone so far has
+required hostctl to hold durable config state on a real host, so nothing has
+established that it can on any host. `config source init` against the private
+prescription repository is an M5 prerequisite and is unrecorded on both Macs.
 
 ## M5 — first cutover
 
