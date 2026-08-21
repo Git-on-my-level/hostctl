@@ -202,6 +202,14 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 				Checkout: filepath.Join(sandbox, "config-source", "checkout"),
 				State:    filepath.Join(sandbox, "config-source", "state.json"),
 			}
+			// Mutating commands resolve the class lock under HOME. Without a
+			// private HOME, storage auto would plan-and-apply against the
+			// real runtime inode. Apply itself fails first on a missing --plan
+			// file; auto has no such early exit.
+			if command.effectiveSideEffectClass(invocation.variant) != "read_only" {
+				t.Setenv("HOME", filepath.Join(sandbox, "home"))
+				t.Setenv("XDG_STATE_HOME", filepath.Join(sandbox, "state"))
+			}
 			a := &app.App{
 				Now:         func() time.Time { return harnessNow() },
 				Sleep:       func(time.Duration) {}, // determinism: no wall-clock waits

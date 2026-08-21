@@ -1,0 +1,354 @@
+package app
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"hostctl/internal/contract"
+	"hostctl/internal/lock"
+	"hostctl/internal/schema"
+	"hostctl/internal/storage/model"
+)
+
+const autoResultID = "hostctl/storage-auto-result/1.0"
+
+func TestParseStorageAutoGrammar(t *testing.T) {
+	a := New()
+	request, err := a.Parse([]string{"storage", "auto"})
+	if err != nil || request.Command != "storage.auto" || request.PlanPath != "" || request.DryRun {
+		t.Fatalf("auto parse=%+v err=%v", request, err)
+	}
+	if request, err := a.Parse([]string{"storage", "auto", "--class", "cache", "--config", "/tmp/cfg"}); err != nil || request.Class != "cache" || request.ConfigPath != "/tmp/cfg" {
+		t.Fatalf("auto flags parse=%+v err=%v", request, err)
+	}
+	for _, argv := range [][]string{
+		{"storage", "auto", "--plan", "/tmp/plan.json"},
+		{"storage", "auto", "--dry-run"},
+		{"storage", "status", "--class", "cache"},
+	} {
+		if request, err := a.Parse(argv); err == nil {
+			t.Errorf("Parse(%v) succeeded as %q", argv, request.Command)
+		}
+	}
+}
+
+func TestStorageAutoIgnoresReviewClasses(t *testing.T) {
+	fixture, reviewRoot := newMixedEligibilityFixture(t)
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+	beforeReview := appSnapshot(t, reviewRoot)
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := autoResultOf(t, envelope)
+	assertAutoResultMatchesSchema(t, result)
+	if stringSliceContains(result.Plan.StorageClasses, "reviewed") {
+		t.Fatalf("review class was planned unattended: %v", result.Plan.StorageClasses)
+	}
+	if !stringSliceContains(result.Plan.StorageClasses, "targets") {
+		t.Fatalf("auto class missing from plan: %v", result.Plan.StorageClasses)
+	}
+	if after := appSnapshot(t, reviewRoot); after != beforeReview {
+		t.Fatalf("review tree was mutated\nbefore=%s\nafter=%s", beforeReview, after)
+	}
+	for _, name := range []string{"keep", "gone", "swapped", "blocked"} {
+		if _, err := os.Lstat(filepath.Join(fixture.targets, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("auto class candidate %s still present: %v", name, err)
+		}
+	}
+}
+
+func TestStorageAutoRefusesNamedReviewClass(t *testing.T) {
+	fixture, reviewRoot := newMixedEligibilityFixture(t)
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+	beforeTargets := appSnapshot(t, fixture.targets)
+	beforeReview := appSnapshot(t, reviewRoot)
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir, Class: "reviewed"})
+	if exit != contract.ExitRefusal || envelope.OK {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "auto_class_not_eligible" {
+		t.Fatalf("errors=%+v", envelope.Errors)
+	}
+	if after := appSnapshot(t, fixture.targets); after != beforeTargets {
+		t.Fatalf("named review class mutated auto targets")
+	}
+	if after := appSnapshot(t, reviewRoot); after != beforeReview {
+		t.Fatalf("named review class mutated review targets")
+	}
+}
+
+func TestStorageAutoRefusesTruncatedPlan(t *testing.T) {
+	fixture := newApplyFixture(t)
+	rewriteAutomaticMaxItems(t, fixture, 3)
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+	before := appSnapshot(t, fixture.targets)
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+	if exit != contract.ExitRefusal {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "apply_refused" {
+		t.Fatalf("errors=%+v", envelope.Errors)
+	}
+	result := autoResultOf(t, envelope)
+	assertAutoResultMatchesSchema(t, result)
+	if !result.Plan.Limits.Truncated {
+		t.Fatalf("expected a truncated plan: %+v", result.Plan.Limits)
+	}
+	if result.Mutated {
+		t.Fatal("truncated auto mutated the host")
+	}
+	if after := appSnapshot(t, fixture.targets); after != before {
+		t.Fatalf("truncated auto mutated the tree\nbefore=%s\nafter=%s", before, after)
+	}
+}
+
+func TestStorageAutoEmitsPlanArtifactAndOutcomes(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := autoResultOf(t, envelope)
+	assertAutoResultMatchesSchema(t, result)
+	if result.PlanOrigin != inProcessPlanOrigin || result.Plan.Digest == "" || len(result.Plan.Actions) == 0 {
+		t.Fatalf("plan artifact missing: origin=%q digest=%q actions=%d", result.PlanOrigin, result.Plan.Digest, len(result.Plan.Actions))
+	}
+	if len(result.Actions) != len(result.Plan.Actions) {
+		t.Fatalf("outcomes=%d plan actions=%d", len(result.Actions), len(result.Plan.Actions))
+	}
+	if result.Summary.Applied == 0 || !result.Mutated {
+		t.Fatalf("expected a mutating run: %+v", result.Summary)
+	}
+	if envelope.SideEffectClass != "local_operational_write" {
+		t.Fatalf("side_effect_class=%q", envelope.SideEffectClass)
+	}
+}
+
+func TestStorageAutoDoesNotReadStdin(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stdin
+	os.Stdin = reader
+	defer func() {
+		os.Stdin = original
+		_ = reader.Close()
+	}()
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("closed stdin made auto fail: exit=%d envelope=%+v", exit, envelope)
+	}
+}
+
+func TestStorageAutoIneffectiveReclaim(t *testing.T) {
+	fixture := newApplyFixture(t)
+	low := int64(1)
+	app := fixture.mutatingApp()
+	app.Storage.(*supportedApplyStorage).freeBytes = &low
+	provisionApplyLock(t)
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+	if exit != contract.ExitPartial || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "ineffective_reclaim" {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := autoResultOf(t, envelope)
+	if result.Effectiveness.Effective {
+		t.Fatalf("effectiveness=%+v", result.Effectiveness)
+	}
+}
+
+func TestStorageAutoCapabilityUnavailableRefusesWithEvidence(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	app.Storage = &unavailableApplyStorage{}
+	provisionApplyLock(t)
+	before := appSnapshot(t, fixture.targets)
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+	if exit != contract.ExitRefusal {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "apply_refused" {
+		t.Fatalf("errors=%+v", envelope.Errors)
+	}
+	if envelope.Errors[0].Details["capability"] == nil {
+		t.Fatalf("capability evidence missing from errors: %+v", envelope.Errors[0].Details)
+	}
+	result := autoResultOf(t, envelope)
+	assertAutoResultMatchesSchema(t, result)
+	if result.CapabilityEvidence.Name != "class_apply" || result.CapabilityEvidence.Status == "supported" || result.CapabilityEvidence.Executable {
+		t.Fatalf("capability_evidence=%+v", result.CapabilityEvidence)
+	}
+	if result.Mutated {
+		t.Fatal("unavailable capability mutated the host")
+	}
+	if after := appSnapshot(t, fixture.root); strings.Contains(after, ".plist") || strings.Contains(after, ".service") {
+		t.Fatalf("auto wrote a supervisor unit:\n%s", after)
+	}
+	if after := appSnapshot(t, fixture.targets); after != before {
+		t.Fatalf("capability refusal mutated targets")
+	}
+}
+
+func TestStorageAutoHoldsLockDuringPlanning(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+	storage := &lockHeldDuringObserveStorage{supportedApplyStorage: app.Storage.(*supportedApplyStorage)}
+	app.Storage = storage
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	if !storage.heldDuringObserve {
+		t.Fatal("exclusive class lock was not held while auto planned")
+	}
+}
+
+func TestStorageAutoDoesNotWriteSupervisorUnits(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+	home := filepath.Join(fixture.root, "home")
+	before := appSnapshot(t, home)
+
+	if _, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir}); exit != contract.ExitOK {
+		t.Fatalf("exit=%d", exit)
+	}
+	after := appSnapshot(t, home)
+	if strings.Contains(after, ".plist") || strings.Contains(after, ".service") || strings.Contains(after, "LaunchAgents") {
+		t.Fatalf("auto wrote a supervisor unit\nbefore=%s\nafter=%s", before, after)
+	}
+}
+
+func TestStorageAutoNoEligibleClasses(t *testing.T) {
+	fixture := newApplyFixture(t)
+	rewriteClassEligibility(t, fixture, "targets", "review")
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+	before := appSnapshot(t, fixture.targets)
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+	if exit != contract.ExitRefusal || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "auto_no_eligible_classes" {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	if after := appSnapshot(t, fixture.targets); after != before {
+		t.Fatalf("no-eligible auto mutated the tree")
+	}
+}
+
+func autoResultOf(t *testing.T, envelope contract.Envelope) autoResult {
+	t.Helper()
+	result, ok := envelope.Result.(autoResult)
+	if !ok {
+		t.Fatalf("result is %T", envelope.Result)
+	}
+	return result
+}
+
+func assertAutoResultMatchesSchema(t *testing.T, result autoResult) {
+	t.Helper()
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findings := validator.ValidateJSON(autoResultID, data); len(findings) != 0 {
+		t.Fatalf("auto result violates schema: %s\n%s", strings.Join(findings, "\n"), data)
+	}
+}
+
+type lockHeldDuringObserveStorage struct {
+	*supportedApplyStorage
+	heldDuringObserve bool
+}
+
+func (s *lockHeldDuringObserveStorage) Observe() (model.Observation, error) {
+	_, err := lock.AcquireExclusive("storage")
+	s.heldDuringObserve = errors.Is(err, lock.ErrLockHeld)
+	return s.supportedApplyStorage.Observe()
+}
+
+func newMixedEligibilityFixture(t *testing.T) (*applyFixture, string) {
+	t.Helper()
+	fixture := newApplyFixture(t)
+	reviewRoot := filepath.Join(fixture.root, "review-targets")
+	if err := os.MkdirAll(filepath.Join(reviewRoot, "keep-review"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(reviewRoot, "keep-review", "leaf"), []byte("review-payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	autoClass := classJSON(t, fixture.targets, "auto", 4)
+	reviewClass := classJSON(t, reviewRoot, "review", 1)
+	writeCommittedStorageConfig(t, fixture, 500, fmt.Sprintf(`"targets":%s,"reviewed":%s`, autoClass, reviewClass))
+	return fixture, reviewRoot
+}
+
+func classJSON(t *testing.T, root, eligibility string, coverage int) string {
+	t.Helper()
+	return fmt.Sprintf(`{"eligibility":%q,"handler":"bounded_tree","handler_parameters":{"discovery":{"mode":"bounded"},"sub_actions":[]},`+
+		`"roots":[{"path":%q,"max_depth":1,"all_children":true,"exclude_names":[]}],"name_globs":[],"protect_markers":[],"disposable_markers":[],`+
+		`"sentinels":{},"require_sentinels":[],"age":{"source":"self","min_age_hours":0,"exclude_globs":[]},"exact_pins":[],`+
+		`"coverage":{"min_discovered_items":%d,"min_matched_items":%d},"description":%q}`, eligibility, root, coverage, coverage, eligibility+" fixture")
+}
+
+func writeCommittedStorageConfig(t *testing.T, fixture *applyFixture, maxItems int, classes string) {
+	t.Helper()
+	contents := fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,`+
+		`"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},`+
+		`"plans":{"max_age_minutes":30},"automatic":{"max_items":%d,"max_bytes_gib":200},"classes":{%s}}`,
+		fixture.hostID, fixture.now.Add(-time.Hour).Format(time.RFC3339), fixture.now.Add(time.Hour).Format(time.RFC3339), maxItems, classes)
+	appWriteConfig(t, fixture.configDir, contents)
+	commitFixtureConfig(t, fixture.configDir)
+}
+
+func rewriteAutomaticMaxItems(t *testing.T, fixture *applyFixture, maxItems int) {
+	t.Helper()
+	writeCommittedStorageConfig(t, fixture, maxItems, fmt.Sprintf(`"targets":%s`, classJSON(t, fixture.targets, "auto", 4)))
+}
+
+func rewriteClassEligibility(t *testing.T, fixture *applyFixture, name, eligibility string) {
+	t.Helper()
+	writeCommittedStorageConfig(t, fixture, 500, fmt.Sprintf(`%q:%s`, name, classJSON(t, fixture.targets, eligibility, 4)))
+}
+
+func commitFixtureConfig(t *testing.T, root string) {
+	t.Helper()
+	for _, args := range [][]string{{"add", "."}, {"-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "commit", "-qm", "auto fixture"}} {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+}

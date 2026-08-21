@@ -113,6 +113,16 @@
       "meaning": "The plan failed one or more whole-plan gates and may not be applied. Every reason is reported in result.validation.refusals, each with its own plan_* refusal code; no per-action work was done.",
       "remediation": "Run `hostctl explain --code <plan_*>` on each refusal code in result.validation.refusals, fix the cause, then freeze and review a fresh plan with `hostctl storage plan`."
     },
+    "auto_class_not_eligible": {
+      "kind": "error",
+      "meaning": "storage auto was asked to act on a class whose eligibility is not auto. A review class is never actionable unattended; absence of a human is not approval.",
+      "remediation": "Drop --class or name an eligibility:auto class. Review classes are planned and applied only by an attended `storage plan` then `storage apply --plan`."
+    },
+    "auto_no_eligible_classes": {
+      "kind": "error",
+      "meaning": "storage auto found no eligibility:auto storage class in the prescription, so there is nothing it is allowed to plan or apply unattended.",
+      "remediation": "Set at least one class eligibility to auto, or run attended plan and apply for review classes."
+    },
     "capability_requirement_unsatisfied": {
       "kind": "error",
       "meaning": "One or more --require capability expressions were not satisfied by the adapter's capability projection. A requirement naming a capability or constraint absent from the projection is unsatisfied by definition (missing never satisfies, SPEC \u00a74), so a misspelled name also lands here with actual and basis null.",

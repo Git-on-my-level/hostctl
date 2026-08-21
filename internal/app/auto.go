@@ -1,0 +1,214 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+
+	"hostctl/internal/config"
+	"hostctl/internal/contract"
+	"hostctl/internal/lock"
+	storageplan "hostctl/internal/storage/plan"
+)
+
+// inProcessPlanOrigin is the plan identity path for a plan that never left this
+// process. SPEC §5 requires auto to apply a complete digested artifact; it does
+// not require that artifact to have been a file.
+const inProcessPlanOrigin = "in-process"
+
+// autoResult is storage-auto-result.schema.json. storage-apply-result.schema.json
+// does not fit: it names a plan by file path and identity fields, and SPEC §5
+// requires the full plan artifact plus per-action outcomes in one envelope.
+type autoResult struct {
+	DryRun             bool                   `json:"dry_run"`
+	Mutated            bool                   `json:"mutated"`
+	PlanOrigin         string                 `json:"plan_origin"`
+	Plan               storageplan.Artifact   `json:"plan"`
+	Validation         applyValidation        `json:"validation"`
+	Lock               mutatingLockReport     `json:"lock"`
+	Journal            mutatingJournalReport  `json:"journal"`
+	Actions            []mutatingActionReport `json:"actions"`
+	Summary            mutatingApplySummary   `json:"summary"`
+	Effectiveness      applyEffectiveness     `json:"effectiveness"`
+	CapabilityEvidence autoCapabilityEvidence `json:"capability_evidence"`
+}
+
+type autoCapabilityEvidence struct {
+	Name        string                         `json:"name"`
+	Status      string                         `json:"status"`
+	Executable  bool                           `json:"executable"`
+	ProbeState  string                         `json:"probe_state"`
+	ProbedAt    string                         `json:"probed_at"`
+	ValidUntil  string                         `json:"valid_until"`
+	Constraints map[string]contract.Constraint `json:"constraints"`
+}
+
+func (a *App) runStorageAuto(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
+	// SPEC §8: the class is declared by the command shape, including on refusals
+	// that never reach a write. auto is a mutating command.
+	envelope.SideEffectClass = "local_operational_write"
+	if source.Identity.State != "ready" {
+		notReadyNextActions(&envelope, request, source, true)
+		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "unattended apply requires a ready config source", contract.ConfigStateDetails(source.Identity))
+	}
+
+	storage, err := autoEligibleStorage(source.Storage, request.Class)
+	if err != nil {
+		switch {
+		case errors.Is(err, errAutoClassUnknown):
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_unknown", err.Error(), map[string]any{"class": request.Class})
+		case errors.Is(err, errAutoClassNotEligible):
+			return envelope, envelope.Fail(contract.ExitRefusal, "auto_class_not_eligible", "a review class is never actionable unattended; absence of a human is not approval", map[string]any{"class": request.Class, "error": err.Error()})
+		default:
+			return envelope, envelope.Fail(contract.ExitRefusal, "auto_no_eligible_classes", "no eligibility:auto storage class is prescribed", map[string]any{})
+		}
+	}
+
+	held, err := lock.AcquireExclusive("storage")
+	if err != nil {
+		lockMessage := "the exclusive storage class lock could not be acquired"
+		if errors.Is(err, lock.ErrLockHeld) {
+			lockMessage = "another process holds the storage class lock; auto refuses rather than waits"
+		}
+		path, _ := lock.LockPath("storage")
+		return envelope, envelope.Fail(contract.ExitRefusal, "apply_lock_unavailable", lockMessage, map[string]any{"error": err.Error(), "path": path})
+	}
+	defer held.Close()
+
+	observation, probeErr := a.Storage.Observe()
+	if probeErr != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "storage capacity facts could not be verified", map[string]any{"adapter": a.Storage.AdapterID(), "error": probeErr.Error()})
+	}
+	capabilities := a.Storage.Capabilities(&observation, nil, a.Now())
+	if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
+	}
+
+	planning := projectStoragePlan(storageplan.BuildInput{
+		HostID: pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
+		HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities,
+	})
+	if planning.Err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be projected", map[string]any{"error": planning.Err.Error()})
+	}
+	for name, report := range planning.Reports {
+		if report.State != "healthy" {
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", map[string]any{"class": name, "state": report.State, "report": report})
+		}
+	}
+	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the unattended plan was frozen"); changed {
+		return envelope, exit
+	}
+
+	envelope, exit := a.applyStorageArtifact(request, source, envelope, planning.Artifact, inProcessPlanOrigin, held)
+	envelope.Result = autoResultFrom(planning.Artifact, envelope.Result, capabilities)
+	enrichAutoCapabilityRefusal(&envelope, capabilities)
+	return envelope, exit
+}
+
+var (
+	errAutoNoEligibleClasses = errors.New("no eligibility:auto storage class is prescribed")
+	errAutoClassNotEligible  = errors.New("class eligibility is not auto")
+	errAutoClassUnknown      = errors.New("storage class is not in the prescription")
+)
+
+func autoEligibleStorage(storage *config.Storage, className string) (*config.Storage, error) {
+	if storage == nil {
+		return nil, errAutoNoEligibleClasses
+	}
+	if className != "" {
+		class, ok := storage.Classes[className]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", errAutoClassUnknown, className)
+		}
+		if class.Eligibility != "auto" {
+			return nil, fmt.Errorf("%w: %s is %s", errAutoClassNotEligible, className, class.Eligibility)
+		}
+		scoped, err := scopedStorage(storage, className)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s", errAutoClassUnknown, className)
+		}
+		return scoped, nil
+	}
+	filtered := *storage
+	filtered.Classes = map[string]config.Class{}
+	for name, class := range storage.Classes {
+		if class.Eligibility == "auto" {
+			filtered.Classes[name] = class
+		}
+	}
+	if len(filtered.Classes) == 0 {
+		return nil, errAutoNoEligibleClasses
+	}
+	return &filtered, nil
+}
+
+func autoResultFrom(artifact storageplan.Artifact, existing any, capabilities contract.CapabilitySet) autoResult {
+	out := autoResult{
+		PlanOrigin:         inProcessPlanOrigin,
+		Plan:               artifact,
+		Validation:         applyValidation{Refusals: []applyRefusal{}},
+		Actions:            []mutatingActionReport{},
+		CapabilityEvidence: classApplyEvidence(capabilities),
+	}
+	result, ok := existing.(mutatingApplyResult)
+	if !ok {
+		return out
+	}
+	out.DryRun = result.DryRun
+	out.Mutated = result.Mutated
+	out.Validation = result.Validation
+	if out.Validation.Refusals == nil {
+		out.Validation.Refusals = []applyRefusal{}
+	}
+	out.Lock = result.Lock
+	out.Journal = result.Journal
+	out.Actions = result.Actions
+	if out.Actions == nil {
+		out.Actions = []mutatingActionReport{}
+	}
+	out.Summary = result.Summary
+	out.Effectiveness = result.Effectiveness
+	return out
+}
+
+func classApplyEvidence(set contract.CapabilitySet) autoCapabilityEvidence {
+	capability, ok := set["class_apply"]
+	if !ok {
+		return autoCapabilityEvidence{Name: "class_apply", Status: "absent", ProbeState: "unknown", Constraints: map[string]contract.Constraint{}}
+	}
+	constraints := capability.Constraints
+	if constraints == nil {
+		constraints = map[string]contract.Constraint{}
+	}
+	status := capability.Status
+	if status == "" {
+		status = "absent"
+	}
+	probeState := capability.ProbeState
+	if probeState == "" {
+		probeState = "unknown"
+	}
+	return autoCapabilityEvidence{
+		Name: "class_apply", Status: status, Executable: capability.Executable,
+		ProbeState: probeState, ProbedAt: capability.ProbedAt, ValidUntil: capability.ValidUntil,
+		Constraints: constraints,
+	}
+}
+
+func enrichAutoCapabilityRefusal(envelope *contract.Envelope, capabilities contract.CapabilitySet) {
+	evidence := classApplyEvidence(capabilities)
+	if evidence.Status == "supported" && evidence.Executable {
+		return
+	}
+	for i, message := range envelope.Errors {
+		if message.Code != "apply_refused" {
+			continue
+		}
+		details := message.Details
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["capability"] = evidence
+		envelope.Errors[i].Details = details
+	}
+}

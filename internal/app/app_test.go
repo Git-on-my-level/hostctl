@@ -726,6 +726,9 @@ func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	if request, err := a.Parse([]string{"storage", "plan"}); err != nil || request.Command != "storage.plan" {
 		t.Fatalf("storage plan parse=%+v err=%v", request, err)
 	}
+	if request, err := a.Parse([]string{"storage", "auto"}); err != nil || request.Command != "storage.auto" {
+		t.Fatalf("storage auto parse=%+v err=%v", request, err)
+	}
 	if request, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "plan"}); err != nil || request.Command != "storage.plan" || request.Class != "scratch-tmp" {
 		t.Fatalf("storage plan --class parse=%+v err=%v", request, err)
 	}

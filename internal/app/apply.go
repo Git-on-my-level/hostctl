@@ -346,9 +346,18 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitConfig, "apply_plan_malformed", "the plan artifact is not a decodable storage plan", map[string]any{"plan": request.PlanPath, "error": err.Error()})
 	}
+	return a.applyStorageArtifact(request, source, envelope, artifact, request.PlanPath, nil)
+}
+
+// applyStorageArtifact is the mutating apply body shared by `storage apply`
+// (origin is the plan file path) and `storage auto` (origin is the in-process
+// marker). held is the exclusive class lock already taken by `auto` so planning
+// and applying share one acquisition; apply passes nil and this function takes
+// the lock itself after whole-plan validation.
+func (a *App) applyStorageArtifact(request Request, source config.Source, envelope contract.Envelope, artifact storageplan.Artifact, origin string, held *lock.Exclusive) (contract.Envelope, int) {
 	result := mutatingApplyResult{
 		DryRun:     false,
-		Plan:       applyPlanIdentity{Path: request.PlanPath, Digest: artifact.Digest, CreatedAt: artifact.CreatedAt, ExpiresAt: artifact.ExpiresAt, ActionCount: len(artifact.Actions), StorageClasses: nonNilStrings(artifact.StorageClasses)},
+		Plan:       applyPlanIdentity{Path: origin, Digest: artifact.Digest, CreatedAt: artifact.CreatedAt, ExpiresAt: artifact.ExpiresAt, ActionCount: len(artifact.Actions), StorageClasses: nonNilStrings(artifact.StorageClasses)},
 		Validation: applyValidation{Refusals: []applyRefusal{}},
 		Actions:    []mutatingActionReport{},
 	}
@@ -392,19 +401,22 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 		return envelope, contract.ExitRefusal
 	}
 
-	held, err := lock.AcquireExclusive("storage")
-	if err != nil {
-		message := "the exclusive storage class lock could not be acquired"
-		if errors.Is(err, lock.ErrLockHeld) {
-			message = "another process holds the storage class lock; apply refuses rather than waits"
+	if held == nil {
+		var err error
+		held, err = lock.AcquireExclusive("storage")
+		if err != nil {
+			message := "the exclusive storage class lock could not be acquired"
+			if errors.Is(err, lock.ErrLockHeld) {
+				message = "another process holds the storage class lock; apply refuses rather than waits"
+			}
+			path, _ := lock.LockPath("storage")
+			result.Lock = mutatingLockReport{Path: path, Detail: message + ": " + err.Error()}
+			result.Journal = mutatingJournalReport{Detail: "journal was not opened because the class lock was unavailable"}
+			appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the class lock was unavailable")
+			envelope.Result, envelope.OK = result, false
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_lock_unavailable", Message: message, Details: map[string]any{"error": err.Error()}})
+			return envelope, contract.ExitRefusal
 		}
-		path, _ := lock.LockPath("storage")
-		result.Lock = mutatingLockReport{Path: path, Detail: message + ": " + err.Error()}
-		result.Journal = mutatingJournalReport{Detail: "journal was not opened because the class lock was unavailable"}
-		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the class lock was unavailable")
-		envelope.Result, envelope.OK = result, false
-		envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_lock_unavailable", Message: message, Details: map[string]any{"error": err.Error()}})
-		return envelope, contract.ExitRefusal
 	}
 	result.Lock = mutatingLockReport{Path: held.Path(), Acquired: true, Detail: "exclusive non-blocking class lock acquired"}
 
