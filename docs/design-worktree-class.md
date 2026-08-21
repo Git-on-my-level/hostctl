@@ -56,7 +56,12 @@ vocabulary, not as an equally opaque `hostctl` handler.
 4. **The PR gate is the first §10.4 external-fact predicate**, specified
    concretely: prescription-declared remote authority, identification via the
    checked-out line of work's upstream, no-PR-found is *not passed*, never
-   satisfied from cache. (§5.5.)
+   satisfied from cache. It is an **optional narrowing gate**, not a mandatory
+   one: the owner's accepted deletion rule is "nothing unrecoverable is
+   destroyed", which {registered, clean, synced, unclaimed, aged} establishes
+   without it. A prescription that also wants "the work was concluded"
+   declares it and gets a strictly narrower class. Two conjunctive
+   prescriptions of different width, never a disjunction. (§5.5, §5.7.)
 5. **The active-claim gate is answered through a published claims document**,
    a small `hostctl`-owned file protocol any authority can implement. The
    first intended publisher is the agent supervisor; `hostctl` never learns
@@ -178,7 +183,8 @@ PR gates" — decomposes as: *linked worktree* = candidate kind +
 `worktree_registered`; *clean* = `vcs_clean`; *remotely recoverable* =
 `vcs_clean` ∧ `vcs_synced` (decomposed below); *Git gates* = the same plus the
 non-negotiable §11 gates; *PR gates* = `vcs_merged_to` and/or
-`remote_change_request`.
+`remote_change_request` — declared where a prescription wants "concluded" on
+top of "recoverable", and optional by owner decision (§5.7).
 
 ### 5.1 `worktree_registered`
 
@@ -193,11 +199,33 @@ filesystem guess into a VCS fact.
 
 ### 5.2 `vcs_clean`
 
-Passes when the working copy has no uncommitted state: no staged changes, no
-unstaged modifications to tracked files, and no untracked files that are not
-ignored. Parameters: `untracked: "block"` (the only v1 value; named so a
-future relaxation is a visible schema event, not a default drift). Ignored
-content is deliberately *not* this gate's business: the non-negotiable
+Passes when the worktree holds no work that exists only here. That is three
+claims, and all three are this gate's business:
+
+- **No uncommitted state**: no staged changes, no unstaged modifications to
+  tracked files, and no untracked files that are not ignored. Parameters:
+  `untracked: "block"` (the only v1 value; named so a future relaxation is a
+  visible schema event, not a default drift).
+- **No VCS operation in progress**: a paused merge, rebase, cherry-pick, or
+  bisect is not clean, even when the working tree is spotless at the paused
+  point. Whole-worktree removal destroys the operation's recorded state with
+  the admin directory (§7), and a paused interactive rebase can present a
+  clean tree while holding rewritten commits that exist nowhere else.
+- **No worktree-private recorded state beyond the checked-out head**: refs
+  that live in the worktree's private area rather than the shared repository
+  (for Git: `refs/worktree/*`, `refs/rewritten/*`, bisect refs) are destroyed
+  with the worktree; any such ref present means not clean. An adapter that
+  cannot enumerate the VCS's worktree-private state answers indeterminate —
+  "I cannot list what removal would destroy" is not clean.
+
+Stashes are the sharp edge that motivated the third claim: in Git, stash refs
+and their objects live in the *shared* repository and survive worktree
+removal, so no stash check is needed — but that is a fact about one VCS's
+layout, and the adapter MUST report it as an implementation-basis fact rather
+than the schema assuming it. A VCS whose stashes are workspace-local MUST
+treat them as worktree-private state, which blocks.
+
+Ignored content is deliberately *not* this gate's business: the non-negotiable
 ignored-content rule of §11 (closed adapter-versioned allowlist, credential
 markers, secret patterns) already governs it at apply safety, for both scopes.
 Indeterminate on any probe failure, ambiguous output, or timeout.
@@ -249,6 +277,14 @@ nothing about review state. Indeterminate on the same conditions as
 
 The gate Host B's handler actually implements, landed as vocabulary. It obeys
 every §10.4 rule, and this section is its concrete specification.
+
+It is an **optional narrowing gate**. An earlier draft of this design made it
+mandatory for whole-worktree scope; the owner's accepted rule — no-CR
+worktrees may be reclaimed when they carry no local-only work — supersedes
+that, and §5.7 records why the change is a choice between two conjunctive
+prescriptions rather than a relaxation of any gate's semantics. Everything in
+this section, including the no-change-request rule below, applies exactly as
+written to any prescription that declares the gate.
 
 **Capability.** `change_request_probe`, on the storage class's adapter surface,
 carrying §4 assurance: which service was asked, at which endpoint, with what
@@ -310,6 +346,54 @@ byte exists in the remote-served history, and the plan's literal actions are
 still individually re-checked); **never force-remove a registered worktree**
 (§7 defines removal so that no force path exists); ignored-content and
 open-handle rules as shipped.
+
+### 5.7 Concluded versus recoverable: why the change-request gate is optional
+
+The owner's accepted rule for Host B is: no-change-request worktrees may be
+reclaimed when they carry no local-only work. On its face that contradicts
+§5.5's no-CR rule. It does not, because the two rules name two different
+safety properties:
+
+- `remote_change_request` establishes that the work was **concluded** —
+  somebody finished with it.
+- {`worktree_registered`, `vcs_clean`, `vcs_synced`, `active_claim_absent`,
+  age} establish that nothing **unrecoverable** would be destroyed — every
+  byte the deletion removes either exists in remote-served history, is
+  regenerable, or was never recorded work at all (§5.2's broadened clean).
+
+The second property is the one deletion safety actually turns on, and the
+owner is choosing it. The temptation is to express the choice as "CR merged
+OR fully synced", which is a disjunction across gates and forbidden outright
+by §10.2. No disjunction is needed: a class declaring the recoverability set
+alone, and a class declaring that set *plus* the change-request gate, are two
+conjunctive prescriptions, the second strictly narrower than the first. Every
+candidate in either class passes every gate that class declares; nothing is
+ever admitted because one of two alternatives held. Monotonicity survives
+untouched — adding the CR gate to a written class still only shrinks it.
+
+What the change does move is the schema's mandatory set: `worktree_registered`
+remains mandatory for whole-worktree scope and `active_claim_absent` remains
+mandatory for `auto` (§6), but `remote_change_request` and `vcs_merged_to`
+are narrowing options. A mandatory set is itself policy, and widening what a
+prescription MAY express is the direction that deserves scrutiny, so the
+consequences are recorded rather than absorbed: the reclaim-under-open-review
+case below, the parity inversion in §13, and the recorded-comparison
+obligation in §14.
+
+**The case examined hardest**: a clean, fully synced, unclaimed, aged worktree
+whose branch has an open, actively reviewed change request. Under the
+recoverability set alone, `hostctl` reclaims it. Deletion destroys: no
+committed content (live containment, re-checked at apply), no uncommitted or
+worktree-private content (§5.2), and nothing the review depends on — the
+branch ref, the review discussion, and CI state all live on the remote or in
+the shared repository. Re-checkout restores the working copy. The judgement
+recorded here is that this is an **inconvenience, not a safety failure**: its
+cost is a rebuild and a person's lost bearings, and it scales with rebuild
+cost, not with data loss. The designed mitigations are the ones that already
+exist — the age gate, a protect marker dropped by whoever wants the worktree
+pinned, and a claims document published by whatever drives the review. A
+prescription owner who weighs the inconvenience differently declares the
+change-request gate; that is what it is for.
 
 ## 6. The active-claim gate: `active_claim_absent`
 
@@ -454,7 +538,13 @@ The assertions, in order:
   indeterminate, and a class in which every matched candidate is retained
   *solely* by indeterminate external gates (`vcs_synced`, `vcs_merged_to`,
   `remote_change_request`, `active_claim_absent`) is the finding
-  `gate_indeterminate_saturation` and fails doctor. This is consistent with
+  `gate_indeterminate_saturation` and fails doctor. The finding is computed
+  over the gates the class **declares**: an optional gate the prescription
+  omits has no outcomes and contributes to neither side of the ratio, so a
+  class written without `remote_change_request` (§5.7) cannot saturate on it
+  and does not look degraded for lacking it. A definite no-CR answer on a
+  class that does declare the gate is a *fail*, not an indeterminate (§5.5),
+  and likewise never contributes to saturation. This is consistent with
   §7's existing rule that a probe error is indeterminate rather than healthy;
   it extends that rule from "the probe errored this run" to "the authority has
   been effectively absent across the whole candidate set". A candidate
@@ -485,11 +575,6 @@ and the gate entries. Illustrative values, public-first paths elided:
     "worktree_registered": {},
     "vcs_clean": {"untracked": "block"},
     "vcs_synced": {"remote": "origin"},
-    "remote_change_request": {
-      "authority": {"service": "<service enum>", "endpoint": "<api host>"},
-      "identify_by": "upstream_branch",
-      "satisfied_states": ["merged"]
-    },
     "active_claim_absent": {
       "authority": {"id": "agent-supervisor",
                     "protocol": "claims-v1",
@@ -539,6 +624,21 @@ Placement notes, against §10.3:
 - The gate entries are top-level named members, matching how `age`,
   `retention`, and `sentinels` already sit in v2, so a v3 reviewer audits one
   flat region.
+- The `worktrees` example above is the owner's chosen prescription: the
+  recoverability set of §5.7, without a change-request gate. A prescription
+  that also wants "concluded" adds the narrowing gate as another top-level
+  member:
+
+  ```json
+  "remote_change_request": {
+    "authority": {"service": "<service enum>", "endpoint": "<api host>"},
+    "identify_by": "upstream_branch",
+    "satisfied_states": ["merged"]
+  }
+  ```
+
+  Declaring it can only shrink the class (§10.2); omitting it is not a
+  degraded configuration and MUST NOT warn.
 - Coverage floors on the artifacts class are set high enough to catch the
   recorded three-of-six artifact-name blindness pattern only if the names are
   right; the reconciliation assertion of §8, which is structural rather than
@@ -652,6 +752,20 @@ place that claim is tested rather than asserted.
   after one service is that service's shape wearing a costume; §10.4 already
   rejects tool-named predicates for the claim family and the same rule is
   applied to the change-request family.
+- **Expressing the owner's no-CR rule as "change request concluded OR fully
+  synced".** A disjunction across gates, forbidden outright by §10.2, and the
+  clearest illustration of why the ban exists: the `or` reads like a safety
+  argument while quietly widening one. The rule needs no disjunction — §5.7
+  resolves it as two conjunctive prescriptions of different width, with the
+  owner choosing the broader one — so the forbidden construct was never the
+  only way to say it.
+- **Keeping `remote_change_request` mandatory against the owner's rule.** The
+  first draft's position. Rejected because the property it enforces
+  ("concluded") is not the property whole-worktree deletion safety turns on
+  ("recoverable", §5.7), and a mandatory gate that outruns its safety
+  argument teaches prescription authors that mandatory sets are negotiable —
+  worse for the schema's authority than an honest optional gate with recorded
+  consequences.
 - **Making the active-claim gate optional for `auto` on `artifacts` scope.**
   Tempting because the blast radius is regenerable, but the quiet-but-alive
   shape is identical, the recorded M2 decision demands the gate for the
@@ -675,14 +789,34 @@ place that claim is tested rather than asserted.
   Loud inertness is the designed behaviour and still a worse outcome than
   working; the real fix is the authentication story, which is out of scope
   until the secrets class exists.
-- **`no change request found: not passed` shrinks Host B parity.** Branches
-  never submitted anywhere — experiments, scratch work — are never
-  auto-reclaimable through the change-request gate. Whether Host B's
-  incumbent behaves identically is unknown *because its handler is opaque*;
-  the comparison bundle will answer it, and if the incumbent reclaims
-  no-change-request worktrees, cutover parity will require a deliberate,
-  recorded decision to be stricter than the incumbent rather than a silent
-  match.
+- **The parity risk has inverted, into the more dangerous direction.** The
+  first draft worried `hostctl` would be *stricter* than the incumbent (no-CR
+  worktrees never reclaimed). Under the owner's chosen prescription (§5.7,
+  §9) `hostctl` may now be *broader*: it will produce candidates the
+  incumbent's "PR gates" retain — no-CR worktrees that are clean and synced.
+  M1's comparison rule says any hostctl-only target blocks acceptance, and
+  that rule is kept, not waived: every hostctl-only target in the recorded
+  comparison must be individually attributable to the owner's stated rule,
+  and the attribution belongs in a recorded decision document (the
+  artifact-names decision under `docs/comparison/` is the precedent — a
+  deliberate divergence is recorded as one, never discovered at apply time).
+  Until that bundle and decision exist, the whole-worktree class MUST remain
+  `eligibility: review`. (§14.1.)
+- **Reclaim under open review is an accepted risk, by owner decision.** A
+  clean, synced, unclaimed, aged worktree with an open change request is
+  eligible under the chosen prescription. §5.7 records why this is judged an
+  inconvenience rather than a safety failure and what mitigates it; it is
+  still a behaviour the incumbent does not have, someone will trip over it,
+  and the answer at that moment is a protect marker, a published claim, or
+  declaring the narrowing gate — not an emergency schema change.
+- **§5.2's worktree-private-state enumeration is one VCS deep.** The
+  broadened clean gate (in-progress operations, private refs, stash
+  locality) is specified from Git's layout. The categories are believed
+  VCS-neutral; the enumeration behind them is not proven so, and a second
+  VCS adapter is what tests whether "list what removal would destroy" is
+  answerable elsewhere. Fail-closed keeps the gap safe — an adapter that
+  cannot enumerate answers indeterminate — at the usual cost: safe means
+  inert, not correct.
 - **Squash-merge blindness in `vcs_merged_to`.** Squash-merged branches fail
   the ancestry check and are retained forever by that gate. Safe direction,
   real coverage cost; prescriptions on squash-merge repositories need the
@@ -717,13 +851,18 @@ place that claim is tested rather than asserted.
 
 Scheduled as dogfood, not assumed:
 
-1. **Host B's actual gate semantics.** The incumbent's handler is opaque; its
-   description says "Git and PR gates" and nothing says whether that means
-   merged-only, merged-or-closed, or how a no-change-request branch is
-   treated. A recorded comparison bundle of the incumbent's worktree-class
-   dry-run against `hostctl`'s candidate set — the same discipline as M1 —
-   MUST be recorded *before* `satisfied_states` defaults and the no-CR rule
-   are frozen, because they are currently inferred, not observed.
+1. **Host B's actual gate semantics, now compared against the owner's chosen
+   prescription.** The incumbent's handler is opaque; its description says
+   "Git and PR gates" and nothing says whether that means merged-only,
+   merged-or-closed, or how a no-change-request branch is treated. A recorded
+   comparison bundle of the incumbent's worktree-class dry-run against
+   `hostctl`'s candidate set — the same discipline as M1 — MUST be recorded
+   before the class leaves `review`, and it is now expected to show
+   hostctl-only targets (§13's inverted parity risk): the bundle's job is to
+   prove every one of them is a no-CR-but-recoverable worktree the owner's
+   rule covers, and to catch any that is not. `satisfied_states` defaults
+   for prescriptions that do declare the CR gate remain inferred until the
+   same bundle observes the incumbent's actual behaviour.
 2. **Change-request probe latency and rate-limit behaviour** against the real
    service at Host B's real worktree count, and whether a full plan fits
    inside its own TTL.
@@ -753,8 +892,10 @@ Scheduled as dogfood, not assumed:
    Its shape (per-command? per-class-per-command?) and its CI enforcement
    belong to the contract table, not this class design.
 2. **Authentication for the change-request probe** beyond "native tooling owns
-   it": whether the eventual secrets class supplies it, and what the
-   capability's assurance must say meanwhile.
+   it". The secrets class is no longer deferred and is now the intended
+   funder; the requirements this design imposes on it are stated to the
+   secrets-class brief separately, and the capability's assurance meanwhile
+   reports the anonymous-or-native basis of §5.5.
 3. **Timing of storage schema v3**, given that it also carries the
    `sub_actions` migration and therefore the migration machinery.
 4. **The claims-v1 publishing side** is a request to the agent supervisor's

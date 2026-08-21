@@ -645,7 +645,9 @@ admissible under this model only as a compiled predicate type that:
   indeterminate — the gate did not pass — and never satisfies a gate from a
   cached prior answer.
 
-No external predicate exists in the v2 storage vocabulary. This section fixes
+The first external predicate is now specified: `remote_change_request` in
+§11.2, arriving as a vocabulary entry under the rules below rather than as an
+exception to them. This section fixes
 the rules the first one must obey, so that it arrives as a vocabulary entry
 and not as an exception.
 
@@ -728,7 +730,7 @@ a costume, which §3 rejects for classes and this section rejects for predicates
   mentally evaluating an expression tree, and disjunction is precisely where
   safety arguments quietly widen.
 
-## 11. Class: storage (schema v2)
+## 11. Class: storage (schema v2; v3 in §11.1–§11.3)
 
 The first class, chosen because two independent incumbent implementations
 already existed to derive the interface from: a declarative, config-driven
@@ -836,6 +838,267 @@ marker and refuses to proceed on any entry it cannot place. §14 records the
 choice; until it is made, a cutover MUST enumerate incumbent protections and
 refuse rather than assume there are none.
 
+### 11.1 The worktree candidate kind (schema v3)
+
+Storage schema v3 adds one candidate kind and the gate vocabulary it needs.
+`docs/design-worktree-class.md` carries the full rationale, the rejected
+alternatives, and the accepted risks; this section is the contract.
+
+Two independent incumbents motivated it, and they differ in exactly the way §3
+requires before an interface may be derived. One reclaims build artifacts
+*inside* linked worktrees and keeps the worktree. The other reclaims *whole*
+worktrees. They agree on every safety question and disagree only about what is
+destroyed.
+
+The second incumbent is also the clearest recorded instance of the failure
+§10.3 exists to prevent, in its inverted form. Its entire prescription for the
+class is an eligibility, a handler name, and a prose description: every safety
+property is compiled, nothing about what will be destroyed is visible to a
+reviewer, and it runs unattended. §10 was written mostly against a prescription
+growing into a program; here the program *is* the prescription. `hostctl` MUST
+NOT inherit a class in that shape. The rules below exist to make the same
+behaviour auditable.
+
+**One kind, two scopes.** There is one candidate kind, one handler
+(`worktree_reclaim`), and a required top-level `destroy` member whose `scope` is
+`worktree` or `artifacts`. The destructive-scope difference MUST be an auditable
+prescription field and MUST NOT be a handler branch: two classes would each be
+derived from a single implementation, which is the costume failure §3 forbids.
+`destroy.artifact_names` is required when and only when scope is `artifacts`,
+and names the destroyable descendants of a retained candidate.
+
+**Discovery: roots scan, registry confirms.** Scope remains enumerable roots
+(§10.1). The version-control registry MUST NOT be the scope: a registry is
+computed, unbounded, and cannot be reviewed in advance. Discovery scans the
+configured roots; the registry then confirms each candidate. The two disagree in
+two directions and each is a typed finding, never a merge:
+
+- `worktree_unregistered` — the scan found a worktree-shaped directory the
+  registry does not know. It MUST NOT be treated as a candidate: it can never
+  satisfy `worktree_registered`.
+- `worktree_outside_scope` — the registry names a worktree under no configured
+  root. It is reported as the early-warning form of scope drift and is not
+  acted on.
+
+**Gates.** Each is a typed, conjunctive vocabulary entry under §10.2.
+Composition is conjunction only; there is no `or` and no `not`.
+
+- `worktree_registered` — the candidate is a worktree the registry claims.
+  MANDATORY when `destroy.scope` is `worktree`.
+- `vcs_clean` — no uncommitted or otherwise private local state. See the
+  broadened definition below.
+- `vcs_synced` — the candidate's head is contained in a ref the named remote
+  advertises **now**. A local remote-tracking ref MUST NOT satisfy it: that is
+  a cached answer to a question about the remote.
+- `vcs_merged_to` — ancestry containment in a named remote branch. Optional,
+  narrowing.
+- `remote_change_request` — the first §10.4 external-fact predicate. Optional,
+  narrowing. Its rules are in §11.2.
+- `active_claim_absent` — the §10.4 active-claim predicate. MANDATORY for any
+  class with `eligibility: auto`, in both scopes.
+
+**`vcs_clean` means more than a clean working tree.** A worktree whose status
+output is entirely empty may still hold state that exists nowhere else. Paused
+operations — an interactive rebase stopped at a step, a paused merge,
+cherry-pick, or bisect — keep their rewritten commits and their progress in the
+worktree's own administrative area, which deregistration destroys. This is
+verified behaviour, not a hypothesis: a worktree paused mid-rebase can present
+a spotless tree while holding commits reachable from nothing else.
+
+`vcs_clean` therefore requires all of: no tracked modifications, no operation in
+progress, and no worktree-private recorded state beyond `HEAD`. Untracked
+handling is prescription-declared. An adapter that cannot enumerate the version
+control system's worktree-private state MUST answer indeterminate: "I cannot
+list what removal would destroy" is not clean.
+
+Whether a stash is worktree-private is a fact about the version control system,
+not a general truth. Where stashes live in the shared repository they survive
+removal and need no gate; an adapter MUST report which is the case as an
+`implementation`-basis fact, and a system with worktree-local stashes MUST treat
+them as blocking private state.
+
+**Concluded is not the same property as recoverable.** `remote_change_request`
+establishes that work was *concluded*. `vcs_clean` with `vcs_synced` establishes
+that nothing *unrecoverable* would be destroyed. These are different properties
+and a prescription chooses which it requires.
+
+A class requiring {registered, clean, synced, unclaimed, aged} reclaims
+candidates that never had a change request. A class that also declares
+`remote_change_request` is strictly narrower. Both are conjunctive and both obey
+§10.2; expressing the choice as a disjunction across gates is forbidden and
+unnecessary. Omitting an optional gate is not a degraded configuration and MUST
+NOT warn.
+
+**Removal mechanics.** Whole-worktree removal stays inside the §6 plan model:
+literal actions frozen at plan time. It MUST NOT shell out to the version
+control system's own removal command — that command is the unbounded recursive
+delete primitive §6 forbids — but the gate set MUST reproduce and exceed the
+safety its non-force mode provides. There is no force path; a locked or
+ambiguously registered worktree is `skipped_gate`.
+
+A candidate's expansion is the tree in post-order, deepest first, ending with
+the worktree directory, and **then** deregistration of the administrative
+directory, also as literal post-order actions. The ordering is normative. A run
+that stops between the two leaves a stale registration for an absent directory:
+benign, visible, prunable by the version control system, and reported by the
+next doctor. The reverse order would manufacture an *unregistered*
+worktree-shaped directory, which this class can then never touch again — a
+crash would strand precisely what the class exists to remove.
+
+Gating is candidate-atomic (§6): the verdict is computed once per candidate and
+MUST NOT be invalidated by the same run's own removals.
+
+**Coverage and the silent-failure shape.** Beyond §7's floors, doctor MUST make
+two assertions for this kind.
+
+*Structural reconciliation*, which is not a configurable knob: every worktree
+that an encountered repository's registry places under a configured root MUST
+also have been found by the scan. A registry entry the scan missed is
+direction-2 drift and fails doctor — this is what catches a change in how
+worktrees are materialised on disk, which absolute counts would not. A registry
+that cannot be enumerated makes the assertion indeterminate, which fails closed.
+
+*Indeterminate saturation*, the finding `gate_indeterminate_saturation`: doctor
+MUST report, per gate, how many matched candidates were retained with that gate
+indeterminate. A class in which every matched candidate is retained *solely* by
+indeterminate external gates fails doctor. Without it, an unreachable authority
+produces a class that satisfies every floor, reports zero eligible, exits green,
+and does nothing — the motivating incident wearing this class's clothes.
+
+The finding is computed over the gates the class **declares**. An optional gate
+the prescription omits has no outcomes and contributes to neither side of the
+ratio. A *definite* gate answer — young, dirty, unmerged, claimed, or a
+change-request authority that answered and knows nothing — is the class working
+and never contributes to saturation.
+
+**Eligibility on cutover.** A `worktree` scope class MUST remain
+`eligibility: review` until a recorded comparison bundle exists on the host and
+every target `hostctl` would reclaim that its incumbent would not is
+individually attributed, in a recorded decision document, to a stated
+prescription rule. A prescription that omits `remote_change_request` is expected
+to be *broader* than an incumbent that requires it. Broader is the more
+dangerous direction, and §7's rule that unexplained disagreement blocks
+acceptance is not waived by the disagreement being intended.
+
+### 11.2 `remote_change_request`: the first external-fact predicate
+
+The first concrete instance of §10.4, and the rules there apply in full.
+
+Capability `change_request_probe`, carrying §4 assurance: which service was
+asked, at which endpoint, on what authentication basis, and probe freshness.
+The name is deliberately generic — "pull request" is one service's vocabulary
+for a concept every code-hosting service has.
+
+The prescription names the remote authority explicitly: a `service` drawn from
+a closed enum the binary ships probes for, a literal `endpoint`, an
+`identify_by` mode, and `satisfied_states`, the closed set of states that pass.
+Adding a service or an `identify_by` value is a minor schema change.
+
+Verdicts:
+
+- Exactly one change request found, in a satisfied state: **passed**.
+- **No change request found: not passed** — and this is a definite failure, not
+  indeterminate. The service answered; its answer was that it knows nothing,
+  which is no evidence anyone concluded the work. The distinction matters
+  because §11.1's saturation finding counts only indeterminacy.
+- Multiple found: passed only if every one is in a satisfied state. Any other
+  mixture is ambiguous and therefore indeterminate.
+- Unreachable, unauthenticated, rate-limited, timed out, unparseable:
+  indeterminate.
+- Detached head, or no upstream from which to identify a change request: not
+  passed.
+- A cached prior answer MUST NOT satisfy the gate in any form, including a
+  previous run's journal, a previous plan, or a local mirror of service state.
+
+The command evaluating this gate MUST declare the network read in its contract.
+The command contract has no such declaration today; §14 records it.
+
+**Authentication is an honest gap.** The probe generally needs a service
+credential. Until the secrets class (§13) exists, exactly two bases are
+admissible: an anonymous read where the service permits it, or a credential
+owned and supplied by native tooling outside `hostctl`, which is the posture §9
+already takes for version-control authentication. The capability reports which
+basis is in effect. Where neither is available the capability is `degraded` or
+`unavailable`, the gate is permanently indeterminate, and §11.1's saturation
+finding makes that loud rather than quiet. A prescription that cannot fund this
+gate SHOULD declare `vcs_merged_to` instead; declaring both is permitted, since
+conjunction only narrows.
+
+A probe MUST NOT fall back to anonymous access when a configured credential is
+unavailable. Anonymous rate limits would then produce saturation whose cause is
+invisible. Anonymous is a declared configuration, never a fallback.
+
+### 11.3 `active_claim_absent` and the claims-v1 protocol
+
+The §10.4 active-claim predicate, and the reason `auto` is reachable for this
+kind at all. Age asks what happened to a candidate; this gate asks whether
+anything still depends on it.
+
+Capability `active_claim_probe`, with assurance constraints for the authority
+asked, the protocol version, the document's freshness against its declared TTL
+(basis `probe`), and whether the authority declares it speaks for the
+candidate's location.
+
+**The integration surface is a published document, not an executable.** The
+prescription names the authority as data: an id and a literal path to a claims
+document the authority maintains. `hostctl` ships the schema and the reader,
+and that is the entire surface. It MUST NOT name, discover, or invoke a tool.
+
+`claims-v1` is a JSON document carrying `authority_id`, `generated_at` (UTC RFC
+3339), `ttl_seconds`, `coverage_roots` — the absolute paths the authority
+claims to speak for — and `claims`, a list of `{path, holder, state}` for every
+location it currently considers held by non-terminal work. The authority MUST
+write it atomically and MUST rewrite it synchronously when work starts or
+stops; a TTL refresh tick is a backstop, not the primary mechanism, so that the
+race window is one document write rather than one polling interval.
+
+Verdicts, fail-closed:
+
+- Document missing, unreadable, malformed, or older than `generated_at +
+  ttl_seconds`: **indeterminate**. The authority is not answering, and that is
+  the moment a cleanup tool is most likely to delete live work. This case is
+  precisely what a claim-*marker-file* design cannot distinguish from "no
+  claim", which is why the document carries freshness at all.
+- Candidate outside every `coverage_roots` entry: **indeterminate**. The
+  authority does not speak for it.
+- Candidate at or below a claimed path, or a claimed path at or below the
+  candidate: **claimed**, with the holder in evidence.
+- Fresh, covered, no overlap: **passed**.
+
+The dependency runs one way and its whole width is one JSON schema. A host with
+no such authority reports `active_claim_probe` unavailable with evidence and
+carries on; the gate is then permanently indeterminate there, which correctly
+blocks `auto` for any class declaring it.
+
+**Mandatory for `auto`.** Config validation MUST reject `eligibility: auto` on
+any class using the `worktree_reclaim` handler that does not declare
+`active_claim_absent`, in either scope. This makes PLAN's revised M2 decision —
+a cold class still needs a liveness gate — a schema rule rather than a review
+convention. Attended `apply` MAY proceed without it; unattended `auto` MUST
+NOT. The requirement covers `artifacts` scope because deleting a mid-review
+agent's build output forces a rebuild that may be expensive or, for a stateful
+build, unrecoverable, and the alive-but-quiet shape is identical.
+
+### 11.4 Why v3 is a major, and what it pays down
+
+Adding the handler, the kind, the gates, and the capabilities would be a minor
+change under §10.5. Two supersessions force the major, and both SHOULD be paid
+in the same one:
+
+1. `discovery.mode: "staged_worktrees"` is replaced by the `worktree_reclaim`
+   handler. Its `artifact_names` member moves to `destroy`, and its worktree
+   marker becomes adapter knowledge rather than prescription data.
+2. §11 already records the `sub_actions.relative_globs` debt with the
+   obligation that the next storage major MUST move what-may-be-destroyed
+   fields out of handler parameters. This is that major. `sub_actions`
+   destroyable-descendant globs move to `destroy.relative_globs`, unifying the
+   "what dies inside a retained candidate" concept across kinds. Shipping v3
+   without paying this would knowingly schedule a third major for a second
+   instance of one defect.
+
+Migration is the existing §10.5 machinery. Recorded plan digests are unaffected:
+plans bind their own schema version.
+
 ## 12. Scheduling and self-management
 
 `hostctl` owns the supervisor units that invoke `hostctl`, and nothing else.
@@ -932,6 +1195,23 @@ merely because the CLI accepts the verb.
    on any it cannot place. Choosing neither is not an option, because the default
    behaviour of a cutover that ignores an incumbent registry is to silently drop
    deliberate human protections.
+
+3. **`network_reads` in the command contract.** §10.4 requires an
+   external-fact gate to be evaluated only by commands whose contract declares
+   the network read, and §11.2 depends on that. The command contract has no
+   such declaration today. Its shape — per command, or per class per command —
+   and its CI enforcement belong to the contract table rather than to a class
+   design.
+
+4. **Timing of storage schema v3.** §11.4 states why the major is required and
+   what it pays down. When it ships, and whether the `sub_actions` migration
+   machinery lands with it or ahead of it, is unresolved.
+
+5. **Whether `gate_indeterminate_saturation` generalises.** It is specified in
+   §11.1 as a rule for one candidate kind. It plausibly belongs in §7 as a rule
+   for any class declaring external gates. It is proposed narrowly to avoid
+   amending §7 from a class design; the generalisation should be decided
+   deliberately.
 
 Resolved, recorded here so a reversal or a decision is visible rather than
 silent:

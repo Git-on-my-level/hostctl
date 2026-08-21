@@ -68,7 +68,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M2L — bounded headless Linux mutation | not started |
 | M3 — typed fleet collection | not started |
 | M4 — supervisor class and self-scheduling | not started |
-| M5 — first cutover | not started |
+| M5 — first cutover | not started; scope changed to full cutover, all five Host B classes |
 | M6 — the next class | not started |
 
 ## M0 — contract kernel and read-only Darwin parity
@@ -270,6 +270,49 @@ diffing candidate sets.
 So Host B's half of criterion 1 is unblocked and is now a recording task rather
 than a harness problem. The coverage gap — that `hostctl` has no whole-worktree
 class, and no handler shape for one — remains open and is tracked separately.
+
+## Decisions of 2026-08-21 — full cutover, and the worktree class
+
+The owner has ruled out a partial cutover. `hostctl` replaces the incumbent on
+Host B for **every** class it prescribes, or the cutover does not happen. Two
+consequences reorder this plan.
+
+**The worktree class moved from the tail to the critical path.** It is designed
+in `docs/design-worktree-class.md` and specified in SPEC §11.1–§11.4. It is a
+storage schema v3 major, which also pays down the recorded `sub_actions`
+audit-rule debt.
+
+**Two classes were missing, not one.** Host B's incumbent prescribes five
+classes; `hostctl`'s prescription covers three. The gap is `worktrees` *and* an
+unlabelled-scratch review class. The second is an ordinary bounded-tree class
+that the shipped handler already implements — a prescription gap, not a code
+gap — and it must not be forgotten because the first is more interesting.
+
+**The owner's reclaim rule.** No-change-request worktrees may be reclaimed when
+they carry no local-only work. SPEC §11.1 records why this needs no disjunction
+and does not weaken §10.2: it selects the *recoverability* property rather than
+the *concluded* property, and both are conjunctive prescriptions.
+
+**The parity risk inverts, and the guardrail stays.** Under that rule `hostctl`
+is expected to reclaim targets the incumbent would not. Broader is the more
+dangerous direction. A `worktree` scope class therefore stays
+`eligibility: review` until a recorded bundle exists and every hostctl-only
+target is individually attributed to a stated rule in a recorded decision
+document. §7's rule that unexplained disagreement blocks acceptance is not
+waived by the disagreement being intended.
+
+**A verified hazard inside that rule.** A linked worktree paused mid-rebase
+presents a completely empty status output while holding rewritten commits that
+exist nowhere else, in the administrative directory that deregistration
+destroys. Verified empirically on 2026-08-21, not inferred. `vcs_clean` was
+broadened accordingly (SPEC §11.1); a "clean working tree" test alone would
+have been silent data loss.
+
+**Secrets is no longer deferred.** The owner has asked for it, and §11.2's
+change-request probe has an unfunded credential that only a secrets class can
+supply. SPEC §13's rule stands and is the work: headed and headless adapters
+are designed together, because the incumbent's store is interactive-session
+bound and an unattended run has no session.
 
 ## M2 — bounded Darwin mutation, Host A first
 
