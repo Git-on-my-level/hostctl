@@ -214,3 +214,44 @@ With the fix:
 the same remaining reason — a hot temp class cannot be compared in a window
 where it changes underneath the comparison — plus one off-by-one here and two
 vocabulary gaps there.
+
+## The remaining blocker on both hosts, and a proposal that needs a decision
+
+After every fix above, M1 fails on both hosts for one shared reason: the hot
+temp class's candidate set moves between plan A and plan B, so the stability
+gate declines a verdict. Host A moved 9 538 → 9 532; Host B moved
+14 588 → 14 593 in run 2 and was stable only in run 3's quieter moment.
+
+This is not a bug and the gate is not wrong. It is a real property of the
+subject: that class *is* the machine's temporary directory, and any machine
+doing work rewrites it continuously. `docs/comparison/README.md` already
+recognises the general form of this — it is why quiescence is structural rather
+than byte-for-byte — but the per-class stability gate still demands an
+unchanging candidate set, which for this one class is a gate nobody can pass
+while the host is in use.
+
+The project's own rule says a gate nobody can pass is a gate someone will
+eventually explain away. So this needs a decision rather than repeated attempts
+at a quieter window.
+
+**Proposal, for the owner: compare the stable core and report the churn.**
+
+Plan A and plan B bracket the incumbent run. Their intersection is the set of
+candidates that were present throughout the window, and it is the only part of
+the observation that is meaningfully comparable at all. The symmetric
+difference is churn — entries created or removed while the comparison was
+running — and its membership is genuinely unknowable, not merely unmeasured.
+
+So: compare `A ∩ B` against the incumbent for set equality and coverage, and
+record `A \ B` and `B \ A` explicitly, with counts and a sample, as part of the
+evidence. Acceptance would additionally require the churn to be a stated
+fraction of the class — a class where most of the set turned over during the
+window has not been observed, and should still fail.
+
+That keeps the property the gate is protecting (no unexplained disagreement is
+waved through) while letting a working machine be measured at all. The
+alternative is to require every M1 recording to happen on an idle host, which is
+honest but means the class most worth watching is the one never compared.
+
+**Not implemented.** It changes what M1 acceptance means, which is the owner's
+call, not a harness detail to be adjusted while nobody is looking.
