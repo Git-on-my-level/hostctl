@@ -32,7 +32,16 @@ type Metadata struct {
 }
 
 type Action struct {
-	Class              string   `json:"class"`
+	Class string `json:"class"`
+	// CandidateRoot is the candidate this action belongs to: the path the
+	// class selected, of which this action is one entry in the expansion.
+	//
+	// It exists because safety gating is candidate-atomic. Apply must evaluate
+	// a gate once for a whole target and then act on all of its expansion or
+	// none of it, and it cannot do that unless the plan says which actions
+	// belong together. Reconstructing the grouping from path prefixes at apply
+	// time would be a guess: candidates within one class can nest.
+	CandidateRoot      string   `json:"candidate_root"`
 	Path               string   `json:"path"`
 	Operation          string   `json:"operation"`
 	FilesystemIdentity string   `json:"expected_filesystem_device"`
@@ -246,7 +255,7 @@ func expand(class, root string, report *eval.Report) ([]Action, error) {
 			operation = "remove_directory"
 		}
 		device := strconv.FormatUint(uint64(stat.Dev), 10)
-		actions = append(actions, Action{Class: class, Path: path, Operation: operation, FilesystemIdentity: device, TargetIdentity: Identity{device, strconv.FormatUint(uint64(stat.Ino), 10)}, Metadata: Metadata{uint32(info.Mode()), info.Size(), info.ModTime().UTC().Format(time.RFC3339Nano)}})
+		actions = append(actions, Action{Class: class, CandidateRoot: root, Path: path, Operation: operation, FilesystemIdentity: device, TargetIdentity: Identity{device, strconv.FormatUint(uint64(stat.Ino), 10)}, Metadata: Metadata{uint32(info.Mode()), info.Size(), info.ModTime().UTC().Format(time.RFC3339Nano)}})
 		return nil
 	})
 	if err != nil {

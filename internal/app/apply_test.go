@@ -1188,3 +1188,101 @@ func blockerListed(blockers []string, want string) bool {
 	}
 	return false
 }
+
+// TestStorageApplyGatesWholeCandidateRegardlessOfEntryOrder pins the defect the
+// first real mutating dogfood found: the safety gate was evaluated per action,
+// so removing one entry could invalidate the verdict for another entry of the
+// same candidate. A plan containing both a .gitignore and a credential it makes
+// ignored could remove the .gitignore first, after which the credential was no
+// longer ignored, no longer inspected, and simply an untracked file.
+//
+// In that dogfood the credential survived only because its basename sorted
+// before .gitignore. This test therefore runs both orderings, so it cannot pass
+// by the same luck.
+func TestStorageApplyGatesWholeCandidateRegardlessOfEntryOrder(t *testing.T) {
+	for _, credential := range []string{".env", ".zz-env"} {
+		t.Run(credential, func(t *testing.T) {
+			fixture := newApplyFixture(t)
+			guarded := filepath.Join(fixture.targets, "keep")
+			if err := os.WriteFile(filepath.Join(guarded, ".gitignore"), []byte(credential+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(guarded, credential), []byte("AKIAIOSFODNN7EXAMPLE"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			app := fixture.mutatingApp()
+			storage, ok := app.Storage.(*supportedApplyStorage)
+			if !ok {
+				t.Fatalf("fixture storage is %T", app.Storage)
+			}
+			// Deliberately state-dependent: it answers from what is on disk right
+			// now. Under per-action gating, removing .gitignore first flips this
+			// to safe for the credential. Under candidate-atomic gating the
+			// verdict is taken once, before anything in the candidate is touched.
+			probed := map[string]int{}
+			storage.safety = func(path string) model.ApplySafety {
+				probed[path]++
+				ignore := filepath.Join(path, ".gitignore")
+				if _, err := os.Lstat(ignore); err != nil {
+					return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "no ignore rules apply to this target"}
+				}
+				if _, err := os.Lstat(filepath.Join(path, credential)); err == nil {
+					return model.ApplySafety{Safe: false, Code: "ignored_secret_pattern", Detail: "an ignored path under this target holds a credential"}
+				}
+				return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "no credential-shaped ignored content"}
+			}
+
+			planPath := writePlanFile(t, fixture.planWithApp(t, app))
+			provisionApplyLock(t)
+			removed := []string{}
+			app.ApplyRemove = func(path string) error {
+				removed = append(removed, path)
+				return os.Remove(path)
+			}
+			envelope, _ := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+
+			// The credential and the rule that hides it must both survive, and
+			// nothing else inside that candidate may have been removed either:
+			// the candidate is refused whole or not at all.
+			for _, name := range []string{credential, ".gitignore", "leaf"} {
+				if _, err := os.Lstat(filepath.Join(guarded, name)); err != nil {
+					t.Fatalf("%s was removed from a gate-refused candidate: %v", name, err)
+				}
+			}
+			for _, path := range removed {
+				if strings.HasPrefix(path, guarded) {
+					t.Fatalf("a refused candidate had %q removed; removals were %v", path, removed)
+				}
+			}
+			// The gate is consulted once for the candidate, not once per entry.
+			if probed[guarded] != 1 {
+				t.Fatalf("safety gate ran %d times for the candidate, want exactly 1 (probes: %v)", probed[guarded], probed)
+			}
+			// Every action of the refused candidate is still accounted for, and
+			// each names the gate that refused it.
+			result, ok := envelope.Result.(mutatingApplyResult)
+			if !ok {
+				t.Fatalf("result=%T", envelope.Result)
+			}
+			skipped := 0
+			for _, action := range result.Actions {
+				if !strings.HasPrefix(action.Path, guarded) {
+					continue
+				}
+				if action.Result != string(apply.ResultSkippedGate) || !strings.Contains(action.Reason, "ignored_secret_pattern") {
+					t.Fatalf("action %q result=%q reason=%q", action.Path, action.Result, action.Reason)
+				}
+				skipped++
+			}
+			if skipped != 4 {
+				t.Fatalf("accounted for %d actions of the refused candidate, want 4", skipped)
+			}
+			// Other candidates are unaffected: a refusal is scoped to its own
+			// candidate, not to the run.
+			if len(removed) == 0 {
+				t.Fatalf("no other candidate was applied, so the test proves nothing about scoping")
+			}
+		})
+	}
+}

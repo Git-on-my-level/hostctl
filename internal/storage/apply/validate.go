@@ -287,6 +287,7 @@ func validateCapabilities(artifact storageplan.Artifact, input ValidateInput) []
 // mutation safe.
 func malformedAction(action storageplan.Action) []string {
 	var messages []string
+	pathMalformed := true
 	switch {
 	case action.Path == "":
 		messages = append(messages, "action path is empty")
@@ -298,9 +299,25 @@ func malformedAction(action storageplan.Action) []string {
 		messages = append(messages, fmt.Sprintf("action path %q has a trailing separator", action.Path))
 	case action.Path == "/":
 		messages = append(messages, "action path is the filesystem root")
+	default:
+		pathMalformed = false
 	}
 	if action.Class == "" {
 		messages = append(messages, "action names no policy class")
+	}
+	// Safety gating is candidate-atomic, and apply cannot group a plan's actions
+	// by candidate unless the plan says which candidate each belongs to. A plan
+	// without it is refused rather than applied with per-action gating, because
+	// per-action gating is the defect this field exists to fix.
+	switch {
+	case action.CandidateRoot == "":
+		messages = append(messages, "action names no candidate root, so its safety gate cannot be evaluated for the whole candidate")
+	case !strings.HasPrefix(action.CandidateRoot, "/"):
+		messages = append(messages, fmt.Sprintf("action candidate root %q is not absolute", action.CandidateRoot))
+	// Containment is only askable of a path that is itself well formed; a
+	// malformed path is one defect and should report one message.
+	case !pathMalformed && action.Path != action.CandidateRoot && !strings.HasPrefix(action.Path, strings.TrimSuffix(action.CandidateRoot, "/")+"/"):
+		messages = append(messages, fmt.Sprintf("action path %q is not inside its candidate root %q", action.Path, action.CandidateRoot))
 	}
 	switch action.Operation {
 	case "remove_file", "remove_directory":

@@ -434,6 +434,19 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 	}
 	processed, authorizedBytes, probes := 0, int64(0), 0
 	limitedReason := ""
+	// Safety gating is candidate-atomic. A candidate expands into many actions,
+	// and evaluating the gate per action lets one removal invalidate the verdict
+	// for another action of the same candidate: removing a .gitignore first makes
+	// a credential beneath it no longer ignored, so the ignored-content gate never
+	// inspects it. A gate whose verdict can be invalidated by the same run that
+	// consulted it is not a gate.
+	//
+	// The verdict is therefore computed once, against the candidate root rather
+	// than the individual action path, and cached for every action of that
+	// candidate. expand() emits a candidate's actions contiguously and
+	// deepest-first, so the first action reaching DecisionAct triggers the probe
+	// before any of that candidate's entries have been removed.
+	candidateSafety := map[string]applySafetyVerdict{}
 	for index, action := range artifact.Actions {
 		if reason := applyBudgetReason(budget, processed, authorizedBytes, probes, action, a.Now()); reason != "" {
 			limitedReason = reason
@@ -477,10 +490,16 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 							report.Reason = "the storage adapter has no apply-time safety probe"
 							break
 						}
-						safety := prober.ProbeApplySafety(action.Path)
-						if !safety.Safe {
+						key := action.Class + "\x00" + action.CandidateRoot
+						verdict, known := candidateSafety[key]
+						if !known {
+							safety := prober.ProbeApplySafety(action.CandidateRoot)
+							verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+							candidateSafety[key] = verdict
+						}
+						if !verdict.safe {
 							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-							report.Reason = safety.Code + ": " + safety.Detail
+							report.Reason = verdict.reason
 							break
 						}
 						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
@@ -953,4 +972,11 @@ func capabilityStatus(set contract.CapabilitySet, name string) string {
 		return "absent"
 	}
 	return capability.Status
+}
+
+// applySafetyVerdict is one candidate's safety-gate outcome, computed once and
+// reused for every action in that candidate's expansion.
+type applySafetyVerdict struct {
+	safe   bool
+	reason string
 }
