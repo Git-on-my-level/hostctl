@@ -144,3 +144,50 @@ Findings 1 and 3 are both defects in how the harness normalizes, and both were
 invisible until a comparison was actually run against a second implementation on
 a real host. Neither is a reason to discard either bundle: they are the first
 recorded Host B comparisons and everything above was found by them.
+
+## Run 3, 2026-08-21: the fixes worked, and two more vocabulary gaps remain
+
+Bundle `m5-mbp-m1-20260821T050000Z`, `complete: true`, recorded with the harness
+fixes, `min_size_bytes`, and the fourth class prescribed.
+
+| class | before | after |
+|---|---|---|
+| `os-temp-omi` discovered | 14 748 vs 2 955 | **2 957 vs 2 943** |
+| `os-temp-omi` hostctl-only paths | 302 (contaminated) | **6** |
+| `xcode-derived` eligible | 0 vs 149 | **0 vs 0, equal** |
+| `scratch-unlabelled` | not prescribed | **equal on every assertion** |
+| `labelled-trash` | equal | equal |
+
+Findings 1, 2 and 3 are discharged. The newly prescribed class agreed with the
+incumbent on every assertion on its first recording.
+
+Six paths remain, and they are two more things hostctl's vocabulary cannot say.
+
+**1. The incumbent selects directories only.** Three of the six are large plain
+files — a 22 MiB log, a 2.4 MiB image, a 1 MiB log — that pass the size floor
+and the name glob and are still not candidates for the incumbent. hostctl's
+Selection has no way to say "directories only". An `entry_types` Selection
+member states it. Additive, minor under §10.5.
+
+**2. The incumbent prunes at a match; hostctl descends through one.** The
+remaining paths are nested inside directories the incumbent already named.
+Having matched a candidate, the incumbent does not keep looking inside it;
+hostctl does, and so nominates a child of something it has already nominated.
+
+Pruning is very likely the better default independently of parity: nesting
+candidates within one class is what makes candidate grouping ambiguous, and it
+is the reason `candidate_root` could not be recovered from path prefixes at
+apply time. Fable's worktree design already proposed `prune_at_artifact_match`
+as a discovery parameter; this generalises it to every bounded-tree class.
+
+## Free space fell outside tolerance in run 3
+
+`free_bytes` differed by 159 678 464 B against a 2 096 356 B allowance. The
+tolerance is not wrong — the window was. This host was being actively worked
+during the run: binaries were shipped to it, a repository was cloned onto it,
+and several plans walked its temp directory. Runs 1 and 2 agreed within
+77 824 B and 8 192 B under lighter load.
+
+This is the quiescence problem the recipe already documents, and the answer is a
+quieter window, not a larger tolerance. A tolerance widened to fit a recording
+is not a tolerance.
