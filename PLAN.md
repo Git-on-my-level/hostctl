@@ -67,7 +67,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M2 — bounded Darwin mutation | mutating apply, safety gates, candidate-atomic gating and journal rotation implemented; both dogfood defects fixed and re-dogfooded |
 | M2L — bounded headless Linux mutation | not started |
 | M3 — typed fleet collection | not started |
-| M4 — supervisor class and self-scheduling | not started |
+| M4 — supervisor class and self-scheduling | `auto` verb landed; criteria 3 and 4 met. Criteria 1, 2, 5–7 (supervisor units) not started |
 | M5 — first cutover | not started; scope changed to full cutover, all five Host B classes |
 | M6 — the next class | not started |
 
@@ -552,6 +552,52 @@ Accepted when:
    directory, priority, and log destinations are enumerated field by field, and
    every difference is either justified or fixed. A property the incumbent has
    and hostctl's derived unit lacks blocks acceptance.
+
+### The `auto` verb landed, 2026-08-21 — criteria 3 and 4
+
+`storage auto` plans and applies in one process under a single exclusive class
+lock, so no window exists between freezing a plan and acting on it. The design
+point worth preserving: the mutating apply body is now *shared*
+(`applyStorageArtifact`), not duplicated. `auto` inherits whole-plan validation,
+candidate-atomic safety gating and journal rotation by construction. A second
+implementation of those gates would be a second thing to keep correct, and the
+one that runs unattended is the one nobody is watching.
+
+Criterion 3 is met and tested: a truncated plan, a named `review` class, a
+non-`ready` prescription source, and an unavailable `class_apply` capability
+each refuse with their own code. The truncation refusal is not an `auto`-side
+check — it comes from the shared validator, which is why it cannot drift. The
+review-class refusal carries the reason in its message: *absence of a human is
+not approval*. Two negative tests pin the rest: `auto` never reads stdin, and
+never writes a supervisor unit.
+
+Criterion 4 is met: the envelope carries the full plan artifact plus per-action
+outcomes, and an `auto` run whose every action is `already_absent` exits nonzero
+with `ineffective_reclaim`. The truncation test asserts the *tree* is unchanged,
+not merely the exit code.
+
+Criteria 1, 2 and 5–7 are untouched: no unit derivation, no ownership boundary,
+no recorded unit comparison. `auto` exists; nothing schedules it yet.
+
+### Two gaps this exposed
+
+**`active_claim_absent` is unenforceable today.** SPEC §11.1 makes that gate
+MANDATORY for `auto` on a worktree-scoped class. The claims-v1 reader exists
+(`internal/claims`) but is wired into no handler, and no gate consults it. This
+is currently unreachable rather than unsafe — the `worktree` candidate kind is
+schema v3 and cannot be declared by any config hostctl accepts. It becomes a
+data-loss hazard the moment v3 lands. **Wiring the gate is a precondition of
+shipping the worktree kind, not a follow-up to it**, and whoever ships v3 should
+add an `auto`-side refusal for any worktree-scoped class whose claim gate is
+absent, so the ordering cannot be got wrong by accident.
+
+**hostctl has no live config source on Host B.** `config source status` reports
+`state: absent`. Every recording so far ran against a staged config directory
+under a temp path — and that path had since been reclaimed, by exactly the kind
+of class under test. Nothing is wrong with the code; the point is that no
+milestone so far has required hostctl to hold durable config state on a real
+host, so nothing established that it can. `config source init` against the
+private config repo is an M5 prerequisite and is unrecorded.
 
 ## M5 — first cutover
 
