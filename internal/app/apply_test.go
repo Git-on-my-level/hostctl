@@ -1286,3 +1286,105 @@ func TestStorageApplyGatesWholeCandidateRegardlessOfEntryOrder(t *testing.T) {
 		})
 	}
 }
+
+// TestStorageApplyRotatesTheJournalForANewPlan pins the second defect the first
+// real mutating dogfood found. The journal was append-only and bound to one
+// plan digest, so the second apply on a host refused with apply_journal_failed
+// until a human deleted a file. An unattended verb built on that succeeds
+// exactly once and then fails on every tick, silently, forever.
+func TestStorageApplyRotatesTheJournalForANewPlan(t *testing.T) {
+	fixture := newApplyFixture(t)
+	provisionApplyLock(t)
+
+	first := fixture.mutatingApp()
+	first.ApplyRemove = func(path string) error { return os.Remove(path) }
+	firstPlan := writePlanFile(t, fixture.planWithApp(t, first))
+	envelope, exit := first.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: firstPlan})
+	if exit != contract.ExitOK {
+		t.Fatalf("first apply exit=%d envelope=%+v", exit, envelope)
+	}
+
+	// A second, genuinely different plan: new candidates, so a new digest.
+	// Four, because the class declares a discovery floor of four: the point of
+	// the test is the journal, not a coverage refusal.
+	for _, name := range []string{"second-a", "second-b", "second-c", "second-d"} {
+		candidate := filepath.Join(fixture.targets, name)
+		if err := os.MkdirAll(candidate, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(candidate, "leaf"), []byte("payload-"+name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second := fixture.mutatingApp()
+	removed := 0
+	second.ApplyRemove = func(path string) error { removed++; return os.Remove(path) }
+	secondArtifact := fixture.planWithApp(t, second)
+	secondEnvelope, secondExit := second.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: writePlanFile(t, secondArtifact)})
+
+	if secondExit != contract.ExitOK {
+		t.Fatalf("the second apply on this host refused: exit=%d errors=%+v", secondExit, secondEnvelope.Errors)
+	}
+	if removed == 0 {
+		t.Fatal("the second apply removed nothing, so it proves nothing about rotation")
+	}
+	result, ok := secondEnvelope.Result.(mutatingApplyResult)
+	if !ok {
+		t.Fatalf("result=%T", secondEnvelope.Result)
+	}
+	if !result.Journal.Rotated {
+		t.Fatalf("journal was not rotated for a new plan: %+v", result.Journal)
+	}
+	// Exactly one previous journal is retained, and it is the one the first
+	// plan wrote: the retained copy exists for crash recovery, not as an archive.
+	if _, err := os.Lstat(result.Journal.RetainedPath); err != nil {
+		t.Fatalf("previous journal was not retained: %v", err)
+	}
+	replay, err := apply.ReplayJournal(result.Journal.RetainedPath)
+	if err != nil {
+		t.Fatalf("retained journal is unreadable: %v", err)
+	}
+	if replay.PlanDigest == secondArtifact.Digest {
+		t.Fatal("the retained journal names the current plan, so the wrong file was retained")
+	}
+	rotatedWarning := false
+	for _, warning := range secondEnvelope.Warnings {
+		if warning.Code == "apply_journal_rotated" {
+			rotatedWarning = true
+		}
+	}
+	if !rotatedWarning {
+		t.Fatalf("rotation was not reported: %+v", secondEnvelope.Warnings)
+	}
+
+	// A third plan rotates again and still retains exactly one previous.
+	for _, name := range []string{"third-a", "third-b", "third-c", "third-d"} {
+		candidate := filepath.Join(fixture.targets, name)
+		if err := os.MkdirAll(candidate, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(candidate, "leaf"), []byte("payload-"+name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	third := fixture.mutatingApp()
+	third.ApplyRemove = func(path string) error { return os.Remove(path) }
+	thirdEnvelope, thirdExit := third.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: writePlanFile(t, fixture.planWithApp(t, third))})
+	if thirdExit != contract.ExitOK {
+		t.Fatalf("the third apply refused: exit=%d errors=%+v", thirdExit, thirdEnvelope.Errors)
+	}
+	journalDir := filepath.Dir(result.Journal.Path)
+	entries, err := os.ReadDir(journalDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := 0
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".previous") {
+			previous++
+		}
+	}
+	if previous != 1 {
+		t.Fatalf("journal directory holds %d retained journals, want exactly 1: %v", previous, entries)
+	}
+}

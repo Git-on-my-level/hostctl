@@ -174,6 +174,13 @@ type mutatingJournalReport struct {
 	Opened bool   `json:"opened"`
 	Closed bool   `json:"closed"`
 	Detail string `json:"detail"`
+	// Rotated says a journal for a different plan was retained aside and a
+	// fresh one started, and RetainedPath is where the previous one went.
+	Rotated      bool   `json:"rotated"`
+	RetainedPath string `json:"retained_path,omitempty"`
+	// UncertainPriorActions counts actions the retained journal recorded as
+	// started with no outcome. They are reported, never assumed applied.
+	UncertainPriorActions int `json:"uncertain_prior_actions"`
 }
 
 type mutatingActionReport struct {
@@ -405,8 +412,9 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 	if err == nil {
 		err = ensureJournalDirectory(filepath.Dir(journalPath))
 	}
+	var journalReport mutatingJournalReport
 	if err == nil {
-		err = journalAcceptsPlan(journalPath, artifact.Digest)
+		journalReport, err = prepareJournalForPlan(journalPath, artifact.Digest)
 	}
 	var journal *apply.Journal
 	if err == nil {
@@ -425,7 +433,22 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 		envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_journal_failed", Message: "the operational journal could not be opened safely", Details: map[string]any{"error": err.Error()}})
 		return envelope, contract.ExitOperational
 	}
-	result.Journal = mutatingJournalReport{Path: journalPath, Opened: true, Detail: "owner-only append journal opened"}
+	journalReport.Opened = true
+	journalReport.Detail = "owner-only append journal opened"
+	if journalReport.Rotated {
+		journalReport.Detail = "previous plan's journal retained aside; fresh owner-only append journal opened"
+	}
+	result.Journal = journalReport
+	if journalReport.Rotated {
+		envelope.Warnings = append(envelope.Warnings, contract.Warn("apply_journal_rotated",
+			"a journal for a different plan was retained aside and a fresh one started",
+			map[string]any{"journal": journalPath, "retained": journalReport.RetainedPath, "uncertain_prior_actions": journalReport.UncertainPriorActions}))
+	}
+	if journalReport.UncertainPriorActions > 0 {
+		envelope.Warnings = append(envelope.Warnings, contract.Warn("apply_journal_uncertain_actions",
+			"a previous apply recorded actions as started with no outcome; they are resolved only by re-checking their exact targets",
+			map[string]any{"journal": journalPath, "uncertain_prior_actions": journalReport.UncertainPriorActions}))
+	}
 
 	budget := deriveApplyBudget(a.ApplyBudget, artifact)
 	remove := a.ApplyRemove
@@ -576,21 +599,48 @@ func ensureJournalDirectory(path string) error {
 	return nil
 }
 
-func journalAcceptsPlan(path, digest string) error {
+// prepareJournalForPlan makes the journal usable by the requested plan.
+//
+// A journal is scoped to one plan (SPEC section 6). It answers what this run
+// did and what is uncertain from the run before it; it is not an archive. An
+// append-only journal bound to one plan digest and never rotated makes the
+// second apply on a host refuse until a human deletes a file, so an unattended
+// verb succeeds exactly once and then fails on every tick, silently and
+// forever. That was found by dogfooding rather than by tests.
+//
+// A run whose plan digest differs from the journal's therefore rotates it,
+// retaining exactly one previous journal. Rotation happens only after the
+// previous journal has been read and its uncertain actions counted, because the
+// retained copy exists for crash recovery and for nothing else. Any failure to
+// read, rotate, or write fails the run closed, as any journal failure does.
+func prepareJournalForPlan(path, digest string) (mutatingJournalReport, error) {
+	report := mutatingJournalReport{Path: path}
 	if _, err := os.Lstat(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			return report, nil
 		}
-		return fmt.Errorf("inspect apply journal %s: %w", path, err)
+		return report, fmt.Errorf("inspect apply journal %s: %w", path, err)
 	}
 	replay, err := apply.ReplayJournal(path)
 	if err != nil {
-		return err
+		return report, err
 	}
-	if replay.PlanDigest != "" && replay.PlanDigest != digest {
-		return fmt.Errorf("apply journal %s names plan %s, not requested %s", path, replay.PlanDigest, digest)
+	if replay.PlanDigest == "" || replay.PlanDigest == digest {
+		// Same plan, or an empty journal: append to it. Resuming the same plan
+		// is exactly what the uncertain-action replay is for.
+		report.UncertainPriorActions = len(replay.Uncertain())
+		return report, nil
 	}
-	return nil
+	report.UncertainPriorActions = len(replay.Uncertain())
+	retained := path + ".previous"
+	if err := os.Remove(retained); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return report, fmt.Errorf("remove superseded apply journal %s: %w", retained, err)
+	}
+	if err := os.Rename(path, retained); err != nil {
+		return report, fmt.Errorf("retain previous apply journal as %s: %w", retained, err)
+	}
+	report.Rotated, report.RetainedPath = true, retained
+	return report, nil
 }
 
 func deriveApplyBudget(override *ApplyBudget, artifact storageplan.Artifact) ApplyBudget {

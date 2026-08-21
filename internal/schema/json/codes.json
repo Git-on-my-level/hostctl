@@ -78,6 +78,11 @@
       "meaning": "The operational journal holds actions a previous run recorded as started with no recorded outcome. Per SPEC section 6 those are uncertain, never assumed applied, and are resolved only by re-checking their exact targets.",
       "remediation": "Read the journal named in details.journal to see which targets are uncertain; a fresh plan and its re-check are what resolve them, never a manual edit of the journal."
     },
+    "apply_journal_rotated": {
+      "kind": "warning",
+      "meaning": "A journal recording a different plan was retained aside and a fresh journal started. Per SPEC section 6 a journal is scoped to one plan and a run rotates it, keeping exactly one previous journal for crash recovery. The retained journal's uncertain actions are reported alongside.",
+      "remediation": "No action is required for the current run. If the retained journal names uncertain actions, re-check those exact targets before assuming anything about them; the retained path is named in details."
+    },
     "apply_journal_failed": {
       "kind": "error",
       "meaning": "The owner-only write-ahead apply journal could not be opened, written, synced, or closed. A start-record failure prevents its destructive syscall; an outcome failure leaves that action uncertain.",
@@ -110,7 +115,7 @@
     },
     "capability_requirement_unsatisfied": {
       "kind": "error",
-      "meaning": "One or more --require capability expressions were not satisfied by the adapter's capability projection. A requirement naming a capability or constraint absent from the projection is unsatisfied by definition (missing never satisfies, SPEC §4), so a misspelled name also lands here with actual and basis null.",
+      "meaning": "One or more --require capability expressions were not satisfied by the adapter's capability projection. A requirement naming a capability or constraint absent from the projection is unsatisfied by definition (missing never satisfies, SPEC \u00a74), so a misspelled name also lands here with actual and basis null.",
       "remediation": "Inspect result.requirements for the unmatched expressions; if actual and basis are null the name does not exist in this adapter's projection (check spelling), otherwise the host really lacks the assurance. Run `hostctl capabilities storage` without --require to see the full projection."
     },
     "capability_schema_invalid": {
@@ -632,7 +637,7 @@
     "requirement_invalid": {
       "kind": "error",
       "meaning": "A --require expression is syntactically malformed: it is missing the capability.constraint=value shape or its value is not exact JSON.",
-      "remediation": "Fix the expression syntax (for example free_space.shared_free_pool=true); a well-formed expression naming an unknown capability is not this error — per SPEC §4 a missing capability or constraint never satisfies a requirement and is reported as capability_requirement_unsatisfied."
+      "remediation": "Fix the expression syntax (for example free_space.shared_free_pool=true); a well-formed expression naming an unknown capability is not this error \u2014 per SPEC \u00a74 a missing capability or constraint never satisfies a requirement and is reported as capability_requirement_unsatisfied."
     },
     "schema_bundle_unavailable": {
       "kind": "error",
