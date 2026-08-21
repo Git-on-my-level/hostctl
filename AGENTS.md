@@ -104,3 +104,42 @@ contract, not the code — update the normative document and the gate together.
   `TestHostctlBinaryDoesNotLinkTheHarness` fails if `cmd/hostctl` ever links
   `internal/comparison`. PLAN.md M1 reserves bundle and plan-file writing to the
   external harness.
+
+## Things a future agent will otherwise get wrong
+
+Recorded because each has already cost time or nearly shipped a defect.
+
+- **Gates are conjunctive. There is no `or` and no `not`.** When a requirement
+  looks like "A or B", it is almost always two prescriptions of different width
+  rather than one prescription with a disjunction. Write the narrower class and
+  the wider class; do not widen the gate language. SPEC §10.2 and §11.1.
+- **A clean working tree is not an absence of local work.** A linked worktree
+  paused mid-rebase reports an entirely empty status while holding rewritten
+  commits that exist nowhere else. Verified, not theorised. Any "is this safe to
+  delete" check built on status output alone is wrong. SPEC §11.1.
+- **"Did not look" and "looked and found nothing" are different answers**, and
+  collapsing them is the single most repeated mistake in this codebase's
+  problem domain. It applies to probes, to incumbent parsers, to comparison
+  observations, and to external authorities. An absent class in a document is an
+  error, not an empty result.
+- **A green run that did nothing is the motivating incident.** Zero eligible can
+  be healthy, so it can never be inferred as healthy. Coverage floors,
+  structural reconciliation, `ineffective_reclaim`, and
+  `gate_indeterminate_saturation` all exist to make silent inaction loud.
+- **Safety verdicts are candidate-atomic.** A gate whose verdict can be
+  invalidated by the same run that consulted it is not a gate. Evaluate once per
+  candidate and act on the whole expansion or none of it.
+- **Prescriptions name data, never executables.** An authority is named by id
+  and a document path; `hostctl` ships the reader. A prescription that names a
+  tool, or a binary that scans the host for tools it recognises, has broken the
+  model.
+- **Normative documents are written public-first.** Roles, not hostnames; no
+  real absolute paths, usernames, or private tool names in `SPEC.md`, `PLAN.md`,
+  `VISION.md`, `AGENTS.md`, or `docs/design-*.md`. Recorded evidence under
+  `docs/comparison/` is the deliberate exception and its publication is an open
+  question, not a settled one.
+- **Delegated work is not believed until verified here.** Run the suite
+  yourself. A claim that a failure is pre-existing must be proved by stashing
+  and re-running at clean HEAD; it has twice been claimed and twice been false.
+- **Never weaken a gate or a test to make a suite pass.** If behaviour
+  legitimately changed, say so and justify the new expectation explicitly.
