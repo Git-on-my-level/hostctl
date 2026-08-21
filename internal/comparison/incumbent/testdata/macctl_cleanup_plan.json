@@ -1,0 +1,90 @@
+{
+  "candidate_bytes": 12884901888,
+  "candidate_bytes_kind": "allocated-by-path; APFS physical reclaim may be lower",
+  "candidate_count": 4,
+  "candidates": [
+    {
+      "age_hours": 55.23,
+      "class": "os-temp-omi",
+      "eligibility": "auto",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786168377602753280,
+        "device": 16777232,
+        "inode": 1001,
+        "mode": 16877,
+        "mtime_ns": 1787003184662405039
+      },
+      "path": "/private/tmp/omi-temp-run",
+      "reason": "policy-pattern",
+      "root": "/private/tmp",
+      "size_bytes": 118181888
+    },
+    {
+      "age_hours": 30.0,
+      "class": "os-temp-omi",
+      "deferred": true,
+      "eligibility": "auto",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786168377602753281,
+        "device": 16777232,
+        "inode": 1002,
+        "mode": 16877,
+        "mtime_ns": 1787003184662405040
+      },
+      "path": "/private/tmp/omi-held-by-process",
+      "reason": "in-use",
+      "root": "/private/tmp",
+      "size_bytes": 4096
+    },
+    {
+      "age_hours": 80.0,
+      "class": "xcode-derived",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786168377602753282,
+        "device": 16777232,
+        "inode": 2001,
+        "mode": 16877,
+        "mtime_ns": 1787003184662405041
+      },
+      "path": "/Users/operator/Library/Developer/Xcode/DerivedData/ExampleApp-hash",
+      "reason": "aged-derived-data",
+      "root": "/Users/operator/Library/Developer/Xcode/DerivedData",
+      "size_bytes": 10737418240
+    },
+    {
+      "age_hours": 12.0,
+      "class": "xcode-derived",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786168377602753283,
+        "device": 16777232,
+        "inode": 2002,
+        "mode": 16877,
+        "mtime_ns": 1787003184662405042
+      },
+      "path": "/Users/operator/Library/Developer/Xcode/DerivedData/OtherApp-hash",
+      "reason": "aged-derived-data",
+      "root": "/Users/operator/Library/Developer/Xcode/DerivedData",
+      "size_bytes": 2048000000
+    }
+  ],
+  "classes": {
+    "labelled-trash": {
+      "candidate_count": 0
+    },
+    "os-temp-omi": {
+      "candidate_count": 2
+    },
+    "xcode-derived": {
+      "candidate_count": 2
+    }
+  },
+  "container": "disk3",
+  "created_at": "2026-08-20T21:04:00Z",
+  "deferred_bytes": 4096
+}

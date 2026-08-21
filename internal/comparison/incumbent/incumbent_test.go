@@ -14,7 +14,7 @@ import (
 // comparison bundles, so adding or renaming one is a schema change and has to
 // be a deliberate edit here rather than a side effect elsewhere.
 func TestParsersAreRegistered(t *testing.T) {
-	want := []string{"tier1_worktree_artifacts", "tier3_scratch_tmp", "tier4_dev_bundles"}
+	want := []string{"macctl_cleanup_plan", "tier1_worktree_artifacts", "tier3_scratch_tmp", "tier4_dev_bundles"}
 	if got := Parsers(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Parsers() = %v, want %v", got, want)
 	}
@@ -151,7 +151,7 @@ func TestParseRealCaptures(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := Parse(test.id, readFixture(t, test.fixture))
+			got, err := Parse(test.id, "", readFixture(t, test.fixture))
 			if err != nil {
 				t.Fatalf("Parse(%q) returned an error: %v", test.id, err)
 			}
@@ -298,7 +298,7 @@ func TestParseFailsClosed(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := Parse(test.id, []byte(test.stdout))
+			got, err := Parse(test.id, "", []byte(test.stdout))
 			if err == nil {
 				t.Fatalf("Parse(%q) succeeded with %#v, want an error", test.id, got)
 			}
@@ -329,7 +329,7 @@ func TestParseCompleteByLuckIsDistinguishable(t *testing.T) {
 	builder.WriteString("DRY RUN ONLY - nothing deleted.\n")
 	builder.WriteString("STATS\t0\t0\t0\t" + strings.Join(names, ";") + "\t40\t0\n")
 
-	got, err := Parse(IDTier3ScratchTmp, []byte(builder.String()))
+	got, err := Parse(IDTier3ScratchTmp, "", []byte(builder.String()))
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
@@ -352,7 +352,7 @@ func TestParseWithoutStatsTrailerSaysSo(t *testing.T) {
 		"Eligible artifacts: 0  reclaimable=0.0 B\n" +
 		"Skipped: recent=10\n" +
 		"DRY RUN ONLY - nothing deleted.\n"
-	got, err := Parse(IDTier1WorktreeArtifacts, []byte(stdout))
+	got, err := Parse(IDTier1WorktreeArtifacts, "", []byte(stdout))
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
@@ -374,7 +374,7 @@ func TestParseTier4CrashSnapshotsAreRecordedAsUnobservable(t *testing.T) {
 		"Would prune 6 crash snapshots; 1.2 GiB.\n" +
 		"DRY RUN ONLY - nothing deleted.\n" +
 		"Skipped: recent=4\n"
-	got, err := Parse(IDTier4DevBundles, []byte(stdout))
+	got, err := Parse(IDTier4DevBundles, "", []byte(stdout))
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
@@ -386,6 +386,24 @@ func TestParseTier4CrashSnapshotsAreRecordedAsUnobservable(t *testing.T) {
 	}
 }
 
+// TestParseReaperClassMustAgree holds the reaper parsers to the class they
+// already own: a non-empty class that disagrees is an error, not a silent
+// override of the header the reaper printed.
+func TestParseReaperClassMustAgree(t *testing.T) {
+	stdout := "[tier1 DRY RUN] root=/Volumes/scratch/worktrees/omi min_idle=18.0h\n" +
+		"Eligible artifacts: 0  reclaimable=0.0 B\n"
+	got, err := Parse(IDTier1WorktreeArtifacts, "scratch-tmp", []byte(stdout))
+	if err == nil {
+		t.Fatalf("Parse succeeded with %#v, want an error", got)
+	}
+	if !strings.Contains(err.Error(), "does not match this parser's class") {
+		t.Errorf("error = %v, want it to mention the class mismatch", err)
+	}
+	if !reflect.DeepEqual(got, comparison.CandidateSet{}) {
+		t.Errorf("got %#v alongside the error, want the zero set", got)
+	}
+}
+
 // TestParseRootWithSpaces pins the tier4 root, which contains two spaces and is
 // the reason the header is parsed by trimming its known trailers rather than by
 // splitting on whitespace.
@@ -394,7 +412,7 @@ func TestParseRootWithSpaces(t *testing.T) {
 		"Eligible identities: 1  reclaimable=0.0 B\n" +
 		"       0.0 B  idle=   96.0h  omi dev 42\n" +
 		"DRY RUN ONLY - nothing deleted.\n"
-	got, err := Parse(IDTier4DevBundles, []byte(stdout))
+	got, err := Parse(IDTier4DevBundles, "", []byte(stdout))
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
@@ -428,6 +446,21 @@ func TestParseFreeBytes(t *testing.T) {
 			name:    "more than one line",
 			stdout:  "1\n2\n",
 			wantErr: "want one",
+		},
+		{
+			name:   "macctl cleanup status --json",
+			stdout: "{\n  \"free_bytes\": 1007103328256,\n  \"capacity_bytes\": 1995165736960\n}\n",
+			want:   1007103328256,
+		},
+		{
+			name:    "macctl status JSON without free_bytes",
+			stdout:  `{"capacity_bytes": 1}`,
+			wantErr: "no free_bytes member",
+		},
+		{
+			name:    "macctl status JSON with a negative free_bytes",
+			stdout:  `{"free_bytes": -1}`,
+			wantErr: "negative",
 		},
 	}
 
