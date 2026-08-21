@@ -396,6 +396,14 @@ func TestRootsProvablyOverlapUsesPathComponentsAndStatableReach(t *testing.T) {
 			rightClass: Class{NameGlobs: []string{"*-suffix"}, DisposableMarkers: []string{".trash"}},
 			want:       true,
 		},
+		{
+			name:       "complementary entry types still overlap",
+			left:       Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true},
+			right:      Root{Path: "/var/tmp/scratch", MaxDepth: 1, AllChildren: true},
+			leftClass:  Class{EntryTypes: []string{"file"}},
+			rightClass: Class{EntryTypes: []string{"directory"}},
+			want:       true,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -546,6 +554,60 @@ func TestInvalidMinSizeBytesFailsValidation(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("missing config_value_out_of_range diagnostic for negative min_size_bytes")
+	}
+}
+
+func TestInvalidEntryTypesFailValidation(t *testing.T) {
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	base := Class{
+		Eligibility: "auto", Handler: "bounded_tree",
+		HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "bounded"}},
+		Roots:             []Root{{Path: "/var/tmp/logs", MaxDepth: 1, AllChildren: true}},
+		Age:               AgePolicy{Source: "self"},
+		Coverage:          Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		Description:       "logs",
+	}
+
+	s.Classes = map[string]Class{"logs": base}
+	s.Classes["logs"] = func() Class { c := base; c.EntryTypes = []string{"socket"}; return c }()
+	diagnostics := validateStorage(&s)
+	if !hasDiagnosticCode(diagnostics, "config_entry_type_invalid") {
+		t.Fatalf("unknown type diagnostics=%s", formatDiagnostics(diagnostics))
+	}
+	found := false
+	for _, item := range diagnostics {
+		if item.Code == "config_entry_type_invalid" && item.Path == "/classes/logs/entry_types/0" {
+			found = true
+			if item.Value != "socket" {
+				t.Fatalf("value=%v", item.Value)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing config_entry_type_invalid diagnostic for unknown entry type")
+	}
+
+	s.Classes["logs"] = func() Class { c := base; c.EntryTypes = []string{}; return c }()
+	diagnostics = validateStorage(&s)
+	if !hasDiagnosticCode(diagnostics, "config_value_required") {
+		t.Fatalf("empty list diagnostics=%s", formatDiagnostics(diagnostics))
+	}
+	found = false
+	for _, item := range diagnostics {
+		if item.Code == "config_value_required" && item.Path == "/classes/logs/entry_types" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing config_value_required diagnostic for empty entry_types")
+	}
+
+	s.Classes["logs"] = func() Class { c := base; c.EntryTypes = []string{"file", "file"}; return c }()
+	diagnostics = validateStorage(&s)
+	if !hasDiagnosticCode(diagnostics, "config_value_invalid") {
+		t.Fatalf("duplicate diagnostics=%s", formatDiagnostics(diagnostics))
 	}
 }
 

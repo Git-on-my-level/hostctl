@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes"],
   "properties": {
-    "schema_version": {"enum": ["2.0", "2.1", "2.2"]},
+    "schema_version": {"enum": ["2.0", "2.1", "2.2", "2.3"]},
     "host_id": {"type": "string", "minLength": 1},
     "reviewed_at": {"type": "string", "format": "date-time"},
     "valid_until": {"type": "string", "format": "date-time"},
@@ -34,6 +34,7 @@
         "roots": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/root"}},
         "name_globs": {"type": "array", "items": {"type": "string"}},
         "min_size_bytes": {"type": "integer", "minimum": 0},
+        "entry_types": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["directory", "file"]}},
         "protect_markers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}},
         "disposable_markers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}},
         "sentinels": {"type": "object", "additionalProperties": {"$ref": "#/$defs/sentinel"}},
@@ -63,7 +64,8 @@
             "mode": {"enum": ["bounded", "staged_worktrees"]},
             "worktree_marker": {"type": "string"}, "worktree_max_depth": {"type": "integer", "minimum": 0},
             "artifact_names": {"type": "array", "items": {"type": "string"}}, "artifact_max_depth": {"type": "integer", "minimum": 0},
-            "prune_at_artifact_match": {"type": "boolean"}
+            "prune_at_artifact_match": {"type": "boolean"},
+            "prune_at_match": {"type": "boolean"}
           },
           "allOf": [
             {"if": {"required": ["mode"], "properties": {"mode": {"const": "staged_worktrees"}}},

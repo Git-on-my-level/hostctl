@@ -203,6 +203,11 @@
       "meaning": "A class eligibility value is not auto or review.",
       "remediation": "Set the class eligibility to auto or review in the prescription."
     },
+    "config_entry_type_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A class entry_types value is not directory or file.",
+      "remediation": "Set each entry_types value to directory or file, or omit entry_types to select both."
+    },
     "config_expired": {
       "kind": "config_diagnostic",
       "meaning": "The prescription's valid_until has passed, so its review is no longer current.",
@@ -348,8 +353,8 @@
     },
     "config_schema_version_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "The prescription schema_version is not 2.0, 2.1, or 2.2, the versions this build accepts.",
-      "remediation": "Set schema_version to \"2.0\", \"2.1\", or \"2.2\" in the prescription, or use a hostctl build that accepts the version in use."
+      "meaning": "The prescription schema_version is not 2.0, 2.1, 2.2, or 2.3, the versions this build accepts.",
+      "remediation": "Set schema_version to \"2.0\", \"2.1\", \"2.2\", or \"2.3\" in the prescription, or use a hostctl build that accepts the version in use."
     },
     "config_sentinel_type_invalid": {
       "kind": "config_diagnostic",

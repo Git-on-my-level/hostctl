@@ -22,10 +22,10 @@ import (
 
 const DefaultPointer = "/etc/hostctl/config-source"
 const MaxDiagnostics = 50
-const StorageSchemaVersion = "2.2"
+const StorageSchemaVersion = "2.3"
 
 func AcceptedStorageSchemaVersions() []string {
-	return []string{"2.0", "2.1", StorageSchemaVersion}
+	return []string{"2.0", "2.1", "2.2", StorageSchemaVersion}
 }
 
 func acceptedStorageSchema(version string) bool {
@@ -87,6 +87,7 @@ type Discovery struct {
 	ArtifactNames        []string `json:"artifact_names,omitempty"`
 	ArtifactMaxDepth     int      `json:"artifact_max_depth,omitempty"`
 	PruneAtArtifactMatch bool     `json:"prune_at_artifact_match,omitempty"`
+	PruneAtMatch         bool     `json:"prune_at_match,omitempty"`
 }
 
 type SubAction struct {
@@ -106,6 +107,7 @@ type Class struct {
 	Roots             []Root              `json:"roots"`
 	NameGlobs         []string            `json:"name_globs"`
 	MinSizeBytes      int64               `json:"min_size_bytes,omitempty"`
+	EntryTypes        []string            `json:"entry_types,omitempty"`
 	ProtectMarkers    []string            `json:"protect_markers"`
 	DisposableMarkers []string            `json:"disposable_markers"`
 	Sentinels         map[string]Sentinel `json:"sentinels"`
@@ -547,9 +549,9 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			continue
 		}
 		requireKeys(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description")
-		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description")
+		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description")
 		checkStrings(c, class, classPath, "eligibility", "handler", "description")
-		checkStringArrays(c, class, classPath, "name_globs", "protect_markers", "disposable_markers", "require_sentinels", "exact_pins")
+		checkStringArrays(c, class, classPath, "name_globs", "protect_markers", "disposable_markers", "require_sentinels", "exact_pins", "entry_types")
 		checkIntegers(c, class, classPath, "min_size_bytes")
 		roots, ok := class["roots"].([]any)
 		if !ok || len(roots) == 0 {
@@ -639,11 +641,11 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 			checkNumbers(c, object, path, "size_floor_mib", "below_floor_min_age_hours")
 		case "handler_parameters":
 			if discovery, ok := object["discovery"].(map[string]any); ok {
-				rejectUnknown(c, discovery, path+"/discovery", "mode", "worktree_marker", "worktree_max_depth", "artifact_names", "artifact_max_depth", "prune_at_artifact_match")
+				rejectUnknown(c, discovery, path+"/discovery", "mode", "worktree_marker", "worktree_max_depth", "artifact_names", "artifact_max_depth", "prune_at_artifact_match", "prune_at_match")
 				checkStrings(c, discovery, path+"/discovery", "mode", "worktree_marker")
 				checkIntegers(c, discovery, path+"/discovery", "worktree_max_depth", "artifact_max_depth")
 				checkStringArrays(c, discovery, path+"/discovery", "artifact_names")
-				checkBools(c, discovery, path+"/discovery", "prune_at_artifact_match")
+				checkBools(c, discovery, path+"/discovery", "prune_at_artifact_match", "prune_at_match")
 			} else if rawDiscovery, exists := object["discovery"]; exists {
 				c.add("config_type_invalid", fmt.Sprintf("class %s discovery must be an object", className), path+"/discovery", safeValue(rawDiscovery))
 			}
@@ -982,6 +984,11 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(len(action.RelativeGlobs) == 0, "config_value_required", fmt.Sprintf("class %s retained-item sub-action requires relative_globs", name), actionPath+"/relative_globs", nil)
 		}
 		check(class.MinSizeBytes < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_size_bytes must not be negative", name), classPath+"/min_size_bytes", class.MinSizeBytes)
+		check(class.EntryTypes != nil && len(class.EntryTypes) == 0, "config_value_required", fmt.Sprintf("class %s entry_types must not be empty when present", name), classPath+"/entry_types", class.EntryTypes)
+		check(hasDuplicates(class.EntryTypes), "config_value_invalid", fmt.Sprintf("class %s entry_types entries must be unique", name), classPath+"/entry_types", nil)
+		for i, kind := range class.EntryTypes {
+			check(kind != "directory" && kind != "file", "config_entry_type_invalid", fmt.Sprintf("class %s entry_types value is not directory or file", name), fmt.Sprintf("%s/entry_types/%d", classPath, i), kind)
+		}
 		if class.Retention != nil {
 			check(class.Retention.KeepMostRecent < 0, "config_value_out_of_range", fmt.Sprintf("class %s keep_most_recent must not be negative", name), classPath+"/retention/keep_most_recent", class.Retention.KeepMostRecent)
 			check(class.Retention.SizeFloorMiB < 0, "config_value_out_of_range", fmt.Sprintf("class %s size_floor_mib must not be negative", name), classPath+"/retention/size_floor_mib", class.Retention.SizeFloorMiB)

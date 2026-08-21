@@ -498,6 +498,146 @@ func TestOmitNewSelectorMembersIsByteIdentical(t *testing.T) {
 	}
 }
 
+func TestEntryTypesOmitFromMatchedCandidates(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "keepdir")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "keepfile")
+	if err := os.WriteFile(file, []byte("content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "keeplink")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().Add(time.Second)
+	base := basicClass(root)
+	base.Roots[0].AllChildren = true
+	base.Coverage = config.Coverage{MinDiscoveredItems: 3, MinMatchedItems: 1}
+
+	dirs := base
+	dirs.EntryTypes = []string{"directory"}
+	dirReport := Evaluate("dirs", dirs, now)
+	if dirReport.DiscoveredCandidates != 3 {
+		t.Fatalf("directory filter discovered=%d want 3 (entry_types is selection, not discovery)", dirReport.DiscoveredCandidates)
+	}
+	if dirReport.MatchedCandidates != 1 {
+		t.Fatalf("directory filter matched=%d want 1", dirReport.MatchedCandidates)
+	}
+	if got := matchedNames(dirReport); !got["keepdir"] || got["keepfile"] || got["keeplink"] {
+		t.Fatalf("directory filter matched=%v", dirReport.MatchedPaths)
+	}
+
+	files := base
+	files.EntryTypes = []string{"file"}
+	fileReport := Evaluate("files", files, now)
+	if fileReport.MatchedCandidates != 1 {
+		t.Fatalf("file filter matched=%d want 1", fileReport.MatchedCandidates)
+	}
+	if got := matchedNames(fileReport); !got["keepfile"] || got["keepdir"] || got["keeplink"] {
+		t.Fatalf("file filter matched=%v", fileReport.MatchedPaths)
+	}
+}
+
+func TestPruneAtMatchOmitsNestedCandidates(t *testing.T) {
+	root := t.TempDir()
+	outer := filepath.Join(root, "outer")
+	inner := filepath.Join(outer, "inner")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().Add(time.Second)
+	base := basicClass(root)
+	base.Roots[0].MaxDepth = 2
+	base.NameGlobs = []string{"*"}
+	base.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+
+	without := Evaluate("nested", base, now)
+	if without.MatchedCandidates != 2 {
+		t.Fatalf("prune false matched=%d want 2 (outer and inner)", without.MatchedCandidates)
+	}
+	if got := matchedNames(without); !got["outer"] || !got["inner"] {
+		t.Fatalf("prune false matched=%v", without.MatchedPaths)
+	}
+
+	base.HandlerParameters.Discovery.PruneAtMatch = true
+	with := Evaluate("nested", base, now)
+	if with.MatchedCandidates != 1 {
+		t.Fatalf("prune true matched=%d want 1", with.MatchedCandidates)
+	}
+	if got := matchedNames(with); !got["outer"] || got["inner"] {
+		t.Fatalf("prune true matched=%v", with.MatchedPaths)
+	}
+	if with.DiscoveredCandidates != 1 {
+		t.Fatalf("prune true discovered=%d want 1 (inner must not be walked)", with.DiscoveredCandidates)
+	}
+}
+
+func TestOmitEntryTypesAndPruneAtMatchIsByteIdentical(t *testing.T) {
+	root := t.TempDir()
+	outer := filepath.Join(root, "outer")
+	if err := os.MkdirAll(filepath.Join(outer, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "keepfile"), []byte("content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	base := basicClass(root)
+	base.Roots[0].MaxDepth = 2
+	base.Roots[0].AllChildren = true
+	base.NameGlobs = []string{"*"}
+	base.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	now := time.Now().Add(time.Second)
+	without := Evaluate("scratch", base, now)
+	base.EntryTypes = []string{}
+	base.HandlerParameters.Discovery.PruneAtMatch = false
+	empty := Evaluate("scratch", base, now)
+	withoutJSON, err := json.Marshal(without)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyJSON, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(withoutJSON, emptyJSON) {
+		t.Fatalf("omitting both members changed results\n  without=%s\n  empty=%s", withoutJSON, emptyJSON)
+	}
+	if without.SelectorDigest != empty.SelectorDigest {
+		t.Fatalf("selector digest moved when both members were empty: %s vs %s", without.SelectorDigest, empty.SelectorDigest)
+	}
+
+	base.EntryTypes = []string{"directory"}
+	base.HandlerParameters.Discovery.PruneAtMatch = false
+	withTypes := Evaluate("scratch", base, now)
+	if withTypes.SelectorDigest == without.SelectorDigest {
+		t.Fatal("selector digest did not incorporate entry_types")
+	}
+
+	base.EntryTypes = nil
+	base.HandlerParameters.Discovery.PruneAtMatch = true
+	withPrune := Evaluate("scratch", base, now)
+	if withPrune.SelectorDigest == without.SelectorDigest {
+		t.Fatal("selector digest did not incorporate prune_at_match")
+	}
+	if withPrune.SelectorDigest == withTypes.SelectorDigest {
+		t.Fatal("entry_types and prune_at_match produced the same selector digest")
+	}
+}
+
+func matchedNames(report Report) map[string]bool {
+	got := map[string]bool{}
+	for _, path := range report.MatchedPaths {
+		got[filepath.Base(path)] = true
+	}
+	return got
+}
+
 func candidatePaths(report Report) []string {
 	paths := make([]string, 0, len(report.Candidates)+len(report.MatchedPaths))
 	if len(report.MatchedPaths) > 0 {
