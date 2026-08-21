@@ -753,7 +753,11 @@ type storagePlan struct {
 	} `json:"class_counts"`
 	Actions []struct {
 		Class string `json:"class"`
-		Path  string `json:"path"`
+		// CandidateRoot is what the comparison holds against the incumbent.
+		// Path is one entry of a candidate's expansion, so comparing paths
+		// compares a population the incumbent never enumerates.
+		CandidateRoot string `json:"candidate_root"`
+		Path          string `json:"path"`
 	} `json:"actions"`
 	Limits struct {
 		Truncated bool     `json:"truncated"`
@@ -790,10 +794,28 @@ func PlanCandidateSet(result json.RawMessage, class string) (CandidateSet, error
 			set.Truncation = "the plan reports truncation without naming a reason"
 		}
 	}
+	// Compare candidate roots, not action paths. An action is one entry in a
+	// candidate's deepest-first expansion, so a directory candidate contributes
+	// itself and every descendant, while the incumbent parsers yield the
+	// candidate the incumbent named. Comparing the two populations produced
+	// unreadable hostctl-only and coverage figures for every class whose
+	// candidates are directories -- recorded in
+	// docs/comparison/m5-mbp-m1-findings.md as the finding that motivated
+	// carrying candidate_root in the plan at all.
+	seen := map[string]bool{}
 	for _, action := range plan.Actions {
-		if action.Class == class {
-			set.Paths = append(set.Paths, action.Path)
+		if action.Class != class {
+			continue
 		}
+		root := action.CandidateRoot
+		if root == "" {
+			return CandidateSet{}, fmt.Errorf("hostctl plan action %q carries no candidate_root; a plan from a binary that predates candidate-atomic gating cannot be compared, because its action paths are an expansion rather than a candidate set", action.Path)
+		}
+		if seen[root] {
+			continue
+		}
+		seen[root] = true
+		set.Paths = append(set.Paths, root)
 	}
 	set.Normalize()
 	return set, nil

@@ -85,7 +85,10 @@ func inventoryResult(freeBytes, totalBytes int64) map[string]any {
 func planResult(class string, matched, eligible int, paths []string, truncated bool) map[string]any {
 	actions := []any{}
 	for _, path := range paths {
-		actions = append(actions, map[string]any{"class": class, "path": path})
+		// Fixture candidates are single-entry expansions, so the candidate
+		// root is the path itself. That is what the comparison holds against
+		// the incumbent's candidate set.
+		actions = append(actions, map[string]any{"class": class, "candidate_root": path, "path": path})
 	}
 	reasons := []any{}
 	if truncated {
