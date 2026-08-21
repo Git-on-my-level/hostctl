@@ -271,6 +271,31 @@ So Host B's half of criterion 1 is unblocked and is now a recording task rather
 than a harness problem. The coverage gap — that `hostctl` has no whole-worktree
 class, and no handler shape for one — remains open and is tracked separately.
 
+## Decisions of 2026-08-21 — one fleet operator surface
+
+The owner has ruled that `hostctl` is the single operator surface for every
+fleet host, not only the storage class. The destination is functional coverage
+of everything the Host B incumbent does for that machine — reclaim, desired
+state, secrets, local runtimes, containers, machines, network bootstrap, and
+doctor/inventory — expressed as portable classes, not as a copy of that
+incumbent's command names or Mac-only mechanisms.
+
+Two consequences follow and do not relax any earlier rule:
+
+- **Mac and Linux are the v1 platforms.** A headless Linux host is a first-class
+  caller of the same binary, envelope, and verbs. A capability that cannot be
+  provided there is `unavailable` with evidence, never a missing subcommand and
+  never a Darwin-shaped fallback.
+- **SPEC §3 still admits the class.** An interface is specified only once two
+  independent implementations exist to derive it from. Pins, paths, model names,
+  and which control plane a host runs belong in the private prescription
+  repository. A verb named after one product on one laptop is a design failure.
+
+This does not change the earn-the-right sequence. Storage remains the first
+acting-authority class. Later classes still graduate typed-read → recorded
+comparison → plan → dry-run → mutation, each against the authority that manages
+that domain today.
+
 ## Decisions of 2026-08-21 — full cutover, and the worktree class
 
 The owner has ruled out a partial cutover. `hostctl` replaces the incumbent on
