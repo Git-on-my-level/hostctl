@@ -142,6 +142,20 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 				continue
 			}
 		}
+		if len(class.EntryTypes) > 0 {
+			ok, err := matchesEntryType(path, class.EntryTypes)
+			if err != nil {
+				if recordVanished(&report, path, err) {
+					continue
+				}
+				report.State = "indeterminate"
+				addEvidence(&report, path, "indeterminate", err.Error())
+				continue
+			}
+			if !ok {
+				continue
+			}
+		}
 		selectable = append(selectable, path)
 	}
 	report.MatchedCandidates = len(selectable)
@@ -243,6 +257,9 @@ func discoverBounded(root config.Root, class config.Class, report *Report) ([]st
 		}
 		if matched {
 			matches = append(matches, path)
+			if class.HandlerParameters.Discovery.PruneAtMatch && entry.IsDir() {
+				return filepath.SkipDir
+			}
 		}
 		return nil
 	})
@@ -611,11 +628,12 @@ func selectorDigest(class config.Class) string {
 		Roots             []config.Root              `json:"roots"`
 		NameGlobs         []string                   `json:"name_globs"`
 		MinSizeBytes      int64                      `json:"min_size_bytes,omitempty"`
+		EntryTypes        []string                   `json:"entry_types,omitempty"`
 		ProtectMarkers    []string                   `json:"protect_markers"`
 		DisposableMarkers []string                   `json:"disposable_markers"`
 		Sentinels         map[string]config.Sentinel `json:"sentinels"`
 		RequireSentinels  []string                   `json:"require_sentinels"`
-	}{class.HandlerParameters, class.Roots, class.NameGlobs, class.MinSizeBytes, class.ProtectMarkers, class.DisposableMarkers, class.Sentinels, class.RequireSentinels}
+	}{class.HandlerParameters, class.Roots, class.NameGlobs, class.MinSizeBytes, class.EntryTypes, class.ProtectMarkers, class.DisposableMarkers, class.Sentinels, class.RequireSentinels}
 	data, _ := json.Marshal(value)
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -678,6 +696,24 @@ func containsAnyMarker(dir string, markers []string) (bool, error) {
 func candidateSize(path string, report *Report) (int64, error) {
 	_, size, err := ageAndSize(path, config.AgePolicy{Source: "self"}, report)
 	return size, err
+}
+
+func matchesEntryType(path string, types []string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	mode := info.Mode()
+	if mode&os.ModeSymlink != 0 {
+		return false, nil
+	}
+	if mode.IsDir() {
+		return contains(types, "directory"), nil
+	}
+	if mode.IsRegular() {
+		return contains(types, "file"), nil
+	}
+	return false, nil
 }
 
 func regularFile(path string) (bool, error) {
