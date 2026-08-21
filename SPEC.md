@@ -1096,6 +1096,17 @@ in the same one:
    without paying this would knowingly schedule a third major for a second
    instance of one defect.
 
+A third addition rides the same major, recorded in
+`docs/finding-scratch-class-overlap.md`: roots gain `exclude_globs`, mirroring
+the existing `name_globs` syntax. Scope can currently exclude by exact name
+only, which makes it impossible to state that one class claims every child of a
+root *except* those another class selects by pattern. Without it, two classes
+that a reviewer would call obviously disjoint are refused as overlapping, and
+the only alternatives are cross-class precedence — forbidden by §2 — or leaving
+the disjointness implicit, which is what made the overlap invisible on the
+incumbent for as long as it existed. It is Scope rather than Gates, so §10.2 is
+untouched.
+
 Migration is the existing §10.5 machinery. Recorded plan digests are unaffected:
 plans bind their own schema version.
 
