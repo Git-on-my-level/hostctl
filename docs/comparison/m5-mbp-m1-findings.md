@@ -255,3 +255,46 @@ honest but means the class most worth watching is the one never compared.
 
 **Not implemented.** It changes what M1 acceptance means, which is the owner's
 call, not a harness detail to be adjusted while nobody is looking.
+
+## Run 4, 2026-08-21: the six paths are gone, and the last blocker is structural
+
+Bundle `m5-mbp-m1-20260821T050619Z`, `complete: true`, recorded with
+`entry_types: ["directory"]` and `prune_at_match: true` on the temp class.
+
+- **`os-temp-omi.hostctl_only_paths` is now `equal`.** Zero hostctl-only
+  targets. PLAN's blocking condition for that class is cleared: every target
+  hostctl would act on is one the incumbent also names.
+- `free_bytes` agreed within 8 192 B of a 2 096 356 B tolerance.
+- `labelled-trash` and `scratch-unlabelled` are equal on every assertion.
+- `xcode-derived` differs only in `discovered_count`, 155 against 149.
+- `os-temp-omi` differs by 7 discovered and 1 eligible against roughly 2 950.
+
+What remains is one structural fault and two small unexplained counts.
+
+### Finding 7: the plan is the wrong source for a candidate-set comparison
+
+`os-temp-omi.incumbent_paths_covered` reports that hostctl "did not enumerate
+2 892 of the 2 943 paths the incumbent named". hostctl did not fail to *find*
+them. It found them and then **did not plan them**, because the plan stops at
+`max_action_items`.
+
+A plan is a budgeted artifact by design: §6 makes budget truncation
+candidate-atomic precisely so a plan expresses "these targets, wholly, within
+the ceiling". It is the right answer to "what would apply do" and the wrong
+answer to "what does this class match", and the coverage assertion asks the
+second question.
+
+The consequence is structural rather than incidental: **for any class whose
+matched candidates exceed the action budget, the coverage assertion can never
+pass**, no matter how exactly the two implementations agree. It is not
+measuring parity, it is measuring the budget. The two hosts' hottest classes are
+exactly the ones that exceed it.
+
+The fix is to take the compared candidate set from the pre-budget matched set —
+`doctor` already reports `MatchedPaths` — and keep the plan for what it is good
+at: what apply would do, budget included. Both belong in the bundle, and
+conflating them is what produced this.
+
+Not implemented, because it changes what M1 measures and is worth doing
+deliberately rather than at the end of a long night. It is the last structural
+blocker to M1 acceptance on either host.
