@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -267,7 +268,9 @@ func (f *fakeStorage) Growth(start, end model.Observation) (model.Growth, error)
 	return darwinapfs.New().Growth(start, end)
 }
 func (f *fakeStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
-	return darwinapfs.New().Capabilities(o, err, now)
+	adapter := darwinapfs.New()
+	adapter.ApplyToolProbe = func(context.Context, string) error { return nil }
+	return adapter.Capabilities(o, err, now)
 }
 
 // TestDoctorStatesWhenAPoolBehindTheCapacityWasNotMeasured covers the case that

@@ -34,7 +34,7 @@ func (r fixtureRunner) Run(context.Context, string, ...string) ([]byte, error) {
 
 func TestObserveAPFSContainerFactsAndAssurance(t *testing.T) {
 	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
-	a := &Adapter{Runner: fixtureRunner{data: []byte(apfsFixture)}, Now: func() time.Time { return now }, Timeout: time.Second, AllocUnit: func(string) (int64, error) { return 4096, nil }, RootDevice: func(string) (string, error) { return "/dev/disk3s1s1", nil }}
+	a := &Adapter{Runner: fixtureRunner{data: []byte(apfsFixture)}, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: func(context.Context, string) error { return nil }, Now: func() time.Time { return now }, Timeout: time.Second, AllocUnit: func(string) (int64, error) { return 4096, nil }, RootDevice: func(string) (string, error) { return "/dev/disk3s1s1", nil }}
 	o, err := a.Observe()
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +62,9 @@ func TestObserveAPFSContainerFactsAndAssurance(t *testing.T) {
 	clone := set["clone_backed_copy"].Constraints
 	if clone["same_filesystem_required"].Value != true || clone["same_filesystem_required"].Basis != "implementation" {
 		t.Fatalf("clone constraints = %+v", clone)
+	}
+	if apply := set["class_apply"]; apply.Status != "supported" || !apply.Executable || apply.ProbeState != "complete" {
+		t.Fatalf("class_apply = %+v", apply)
 	}
 }
 

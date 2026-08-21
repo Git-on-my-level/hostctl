@@ -334,6 +334,33 @@ Accepted when:
 Host B does not gain `apply` in this milestone. Its incumbent remains
 authoritative.
 
+### Two defects found by the first real mutating dogfood
+
+Both were found by running mutating apply against adversarial fixtures on a real
+filesystem, and neither is visible to the unit suite. Both block `auto` (M4) and
+therefore block any cutover (M5).
+
+**The operational journal is single-plan.** It is append-only and bound to one
+plan digest, so the second apply on a host refuses with `apply_journal_failed`
+until someone deletes the journal by hand. Verified: removing it restores
+service immediately. An unattended schedule would therefore succeed once and
+then fail on every subsequent tick. The journal needs a rotation or
+per-plan-scoping rule, and it needs one before anything runs unattended.
+
+**Safety gates are evaluated per action, not per candidate.** A candidate
+expands into many actions, and the gate runs on each one, so removing one entry
+can change the verdict for a later entry in the same run. The concrete case: a
+plan containing both a `.gitignore` and an ignored credential file beneath it
+can, in principle, remove the `.gitignore` first — after which the credential is
+no longer ignored, no longer inspected by the ignored-content gate, and becomes
+an ordinary untracked file. In the observed run the credential survived, but
+only because its name sorted earlier; that is luck, not a safety property.
+
+The fix is to make gating candidate-atomic, matching what the planner already
+does for budgets: evaluate the safety gate once for the whole target and either
+execute its entire expansion or skip all of it. A gate whose verdict can be
+invalidated by the same run that consulted it is not a gate.
+
 ### M2 decisions — original, frozen as written and superseded below
 
 The original M2 block chose the temp-directory class as the first mutating class

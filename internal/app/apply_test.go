@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"hostctl/internal/lock"
 	"hostctl/internal/schema"
 	"hostctl/internal/storage/apply"
+	"hostctl/internal/storage/darwinapfs"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 )
@@ -57,13 +59,15 @@ func TestParseStorageApplyGrammar(t *testing.T) {
 }
 
 // A mutator is unreachable when its adapter cannot make the class_apply
-// assurance. This is the production-adapter posture until those probes exist.
+// assurance, regardless of other adapter capabilities.
 func TestStorageApplyCapabilityRefusalPerformsNothing(t *testing.T) {
 	fixture := newApplyFixture(t)
-	planPath := fixture.freezePlan(t)
+	app := fixture.app()
+	app.Storage = &unavailableApplyStorage{}
+	planPath := writePlanFile(t, fixture.planWithApp(t, app))
 
 	before := appSnapshot(t, fixture.root)
-	envelope, exit := fixture.app().Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
 	if exit != contract.ExitRefusal {
 		t.Fatalf("exit=%d want %d envelope=%+v", exit, contract.ExitRefusal, envelope)
 	}
@@ -244,6 +248,61 @@ func TestStorageApplyMutatesInPlanOrderAndReplaysIdempotently(t *testing.T) {
 	replay := mutatingResultOf(t, envelope)
 	if replay.Summary.AlreadyAbsent != replay.Plan.ActionCount || replay.Summary.Applied != 0 || replay.Mutated {
 		t.Fatalf("replay=%+v", replay)
+	}
+}
+
+func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Darwin apply safety probe uses the platform lsof adapter")
+	}
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	storage := app.Storage.(*supportedApplyStorage)
+	storage.safety = darwinapfs.New().ProbeApplySafety
+	artifact := fixture.planWithApp(t, app)
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+
+	trackedIndex := -1
+	trackedPath := ""
+	for index, action := range artifact.Actions {
+		if action.Operation == "remove_file" {
+			trackedIndex, trackedPath = index, action.Path
+			break
+		}
+	}
+	if trackedIndex < 0 {
+		t.Fatal("fixture plan has no file action")
+	}
+	cmd := exec.Command("git", "-C", fixture.targets, "init", "-q")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, output)
+	}
+	app.ApplyBeforeAction = func(index int, action storageplan.Action) {
+		if index != trackedIndex {
+			return
+		}
+		rel, err := filepath.Rel(fixture.targets, action.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("git", "-C", fixture.targets, "add", "--", rel)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git add between plan and apply: %v: %s", err, output)
+		}
+	}
+
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitPartial {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := mutatingResultOf(t, envelope)
+	report := result.Actions[trackedIndex]
+	if report.Result != string(apply.ResultSkippedGate) || !strings.Contains(report.Reason, "tracked_content_present") {
+		t.Fatalf("tracked action report = %+v", report)
+	}
+	if _, err := os.Lstat(trackedPath); err != nil {
+		t.Fatalf("newly tracked path was removed: %v", err)
 	}
 }
 
@@ -683,9 +742,9 @@ func TestStorageApplyDryRunReachesEveryRecheckDecision(t *testing.T) {
 	if !result.Lock.WouldAcquire || result.Lock.State != "absent" {
 		t.Fatalf("lock=%+v", result.Lock)
 	}
-	// The capability a mutating apply needs is unavailable in this milestone, and
-	// the dry run says so rather than letting its own success imply otherwise.
-	if len(envelope.Warnings) != 1 || envelope.Warnings[0].Code != "apply_capability_unavailable" {
+	// This fixture now carries the production Darwin apply assurance, so the
+	// capability warning that guarded the pre-probe implementation is gone.
+	if len(envelope.Warnings) != 0 {
 		t.Fatalf("warnings=%+v", envelope.Warnings)
 	}
 	assertApplyResultMatchesSchema(t, result)
@@ -761,11 +820,15 @@ func TestWouldProceedIsNotWouldAct(t *testing.T) {
 	if unprovisioned.WouldProceed {
 		t.Fatal("would_proceed was true while the class lock inode does not exist")
 	}
-	// Every blocker at once, not just the first one an operator would hit.
-	for _, want := range []string{"class_lock_not_provisioned", "class_apply_unavailable"} {
+	// Every blocker at once, not just the first one an operator would hit. The
+	// apply capability is supported here, so only the unprovisioned lock blocks.
+	for _, want := range []string{"class_lock_not_provisioned"} {
 		if !blockerListed(unprovisioned.Blockers, want) {
 			t.Errorf("blockers did not name %s: %v", want, unprovisioned.Blockers)
 		}
+	}
+	if blockerListed(unprovisioned.Blockers, "class_apply_unavailable") {
+		t.Errorf("supported Darwin class_apply was reported unavailable: %v", unprovisioned.Blockers)
 	}
 
 	// A refused plan contributes its refusal codes as blockers too, so the field
@@ -883,6 +946,27 @@ type supportedApplyStorage struct {
 	fakeStorage
 	freeBytes  *int64
 	freeByCall []int64
+	safety     func(string) model.ApplySafety
+}
+
+type unavailableApplyStorage struct{ fakeStorage }
+
+func (s *unavailableApplyStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
+	set := s.fakeStorage.Capabilities(o, err, now)
+	unknown := contract.Constraint{Value: nil, Basis: "unknown", Evidence: nil, EvidenceKind: "unknown"}
+	evidence := "test-class-apply-unavailable@1"
+	set["class_apply"] = contract.Capability{Status: "unavailable", Executable: false, ProbedAt: now.UTC().Format(time.RFC3339), ValidUntil: now.Add(30 * time.Second).UTC().Format(time.RFC3339), ProbeState: "failed", Constraints: map[string]contract.Constraint{
+		"open_handle_probe": unknown, "tracked_content_probe": unknown, "ignored_content_probe": unknown,
+		"availability_reason": {Value: "fixture_unavailable", Basis: "implementation", Evidence: &evidence, EvidenceKind: "guarantee"},
+	}}
+	return set
+}
+
+func (s *supportedApplyStorage) ProbeApplySafety(path string) model.ApplySafety {
+	if s.safety != nil {
+		return s.safety(path)
+	}
+	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "closed-world test adapter completed every probe"}
 }
 
 func (s *supportedApplyStorage) Observe() (model.Observation, error) {
