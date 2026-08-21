@@ -41,17 +41,23 @@ func TestParseMacctlCleanupPlanFixture(t *testing.T) {
 			},
 		},
 		{
+			// A review class is discovered and matched but never acted on
+			// without a human. hostctl's review classes report zero eligible
+			// by construction (SPEC 11: candidates are retained with reason
+			// eligibility_review and the class contributes no plan actions),
+			// so counting the incumbent's review-listed entries as eligible
+			// made the two sides answer different questions and no review
+			// class could compare equal on any host. The entries still appear
+			// in the discovered total; they are simply not eligible.
 			class: "xcode-derived",
 			want: comparison.CandidateSet{
 				Class:           "xcode-derived",
 				DiscoveredCount: 2,
-				EligibleCount:   2,
-				Paths: []string{
-					"/Users/operator/Library/Developer/Xcode/DerivedData/ExampleApp-hash",
-					"/Users/operator/Library/Developer/Xcode/DerivedData/OtherApp-hash",
-				},
-				PathsComplete: true,
-				Notes:         []string{macctlBytesKindNote, macctlDeferredNote, macctlNoWalkNote},
+				EligibleCount:   0,
+				Paths:           []string{},
+				PathsComplete:   true,
+				SkipReasons:     map[string]int{"eligibility_review": 2},
+				Notes:           []string{macctlBytesKindNote, macctlDeferredNote},
 			},
 		},
 		{
