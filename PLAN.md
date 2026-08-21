@@ -64,7 +64,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M0 — contract kernel, read-only Darwin parity | criterion 1 recorded with two clauses explicitly unmet; 2–5 unrecorded |
 | M0L — headless Linux contract check | criteria 1 and 2 met and CI-gated; 3 not met |
 | M1 — planning and direction-2 drift | one half of criterion 1 recorded and **blocked** by a prescription defect; 2–5 unrecorded |
-| M2 — bounded Darwin mutation | read half dogfooded; no action callback exists yet |
+| M2 — bounded Darwin mutation | mutating apply and Darwin safety gates implemented and dogfooded; two defects found by that dogfood are open |
 | M2L — bounded headless Linux mutation | not started |
 | M3 — typed fleet collection | not started |
 | M4 — supervisor class and self-scheduling | not started |
@@ -287,9 +287,10 @@ That covers criterion 1's refusal table from the read side on live filesystems:
 removed targets, an inode substituted at a planned path, a directory replaced by
 a symlink to a sensitive system file, a rewritten action path, a foreign host,
 an expired plan, and a truncated plan were all refused or skipped correctly, and
-every refusal arrives as a set rather than one per run. What it does not cover is
-the half that matters most for M2 — that these paths perform zero *action
-callbacks* — because no action callback exists yet.
+every refusal arrives as a set rather than one per run. The action callback now
+exists, so the remaining question for criterion 1 is no longer whether the
+refusals are reachable but whether each of them performs zero action callbacks;
+that is asserted by tests and has not yet been recorded in a bundle.
 
 Scope: `storage apply` using an explicit plan file. First mutating dogfood is
 Host A, not Host B: its reapers are the second reference implementation and have
