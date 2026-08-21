@@ -591,16 +591,31 @@ shipping the worktree kind, not a follow-up to it**, and whoever ships v3 should
 add an `auto`-side refusal for any worktree-scoped class whose claim gate is
 absent, so the ordering cannot be got wrong by accident.
 
-**hostctl holds no live config source on Host A.** `config source status`
-there reports `state: absent`. Every recording so far ran against a staged
-config directory under a temp path — and that path had since been reclaimed, by
-exactly the kind of class under test. Host B is unchecked; the claim is recorded
-for the host it was actually observed on, and generalising it would be a guess.
+**hostctl holds no live config source on either Mac.** `config source status`
+reports `state: absent` on Host A and on Host B. Every recording so far ran
+against a staged config directory under a temp path — and on Host A that path
+had since been reclaimed, by exactly the kind of class under test.
 
 Nothing is wrong with the code. The point is that no milestone so far has
 required hostctl to hold durable config state on a real host, so nothing has
-established that it can on any host. `config source init` against the private
+established that it can on either. `config source init` against the private
 prescription repository is an M5 prerequisite and is unrecorded on both Macs.
+
+Two delivery facts belong with it, because both constrain how M5 can be
+executed at all:
+
+- **Host B has no Go toolchain and no package manager.** This confirms the
+  delivery constraint recorded under M0 as a live property of the machine, not
+  a hypothetical. Host B runs cross-compiled binaries shipped from Host A and
+  verified by digest; it cannot build, and therefore cannot run the test suite
+  that guards every claim in this document. Whatever M5 does about reversal, it
+  cannot assume a working toolchain is present at cutover time.
+- **The prescription repository has no remote.** It exists as a working copy per
+  machine, propagated by hand. `config source init` requires a remote and a ref,
+  so the config-source path is not merely unrecorded — it is currently
+  unreachable. Giving that repository a private remote is a prerequisite of M5,
+  and it is an owner decision, not an implementation detail: it is the first
+  time host prescriptions would leave the machines they describe.
 
 ## M5 — first cutover
 
