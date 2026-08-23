@@ -68,6 +68,7 @@ type Report struct {
 	Retained             []Candidate  `json:"-"`
 	MatchedPaths         []string     `json:"-"` // compared by doctor; serialising would be unbounded
 	vanishedPaths        map[string]struct{}
+	encounteredGitDirs   map[string]struct{}
 }
 
 type evaluatedCandidate struct {
@@ -77,7 +78,7 @@ type evaluatedCandidate struct {
 }
 
 func Evaluate(name string, class config.Class, now time.Time) Report {
-	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}}
+	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
 	report.SelectorDigest = selectorDigest(class)
 	if err := validateGlobs(class); err != nil {
 		report.State = "drift"
@@ -124,6 +125,9 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 				matched = append(matched, path)
 			}
 		}
+	}
+	if class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
+		reportOutsideScope(class, &report)
 	}
 	sort.Strings(matched)
 	selectable := make([]string, 0, len(matched))
@@ -382,6 +386,13 @@ func discoverLinked(root config.Root, class config.Class, report *Report) ([]str
 			return nil
 		}
 		report.DiscoveredCandidates++
+		if gitDir, err := vcs.AdminDir(path); err == nil {
+			if common, err := vcs.CommonGitDir(gitDir); err == nil {
+				report.encounteredGitDirs[common] = struct{}{}
+			} else {
+				report.encounteredGitDirs[gitDir] = struct{}{}
+			}
+		}
 		registered, err := vcs.IsRegisteredLinked(path)
 		if err != nil {
 			report.State = "indeterminate"
@@ -396,6 +407,32 @@ func discoverLinked(root config.Root, class config.Class, report *Report) ([]str
 		return filepath.SkipDir
 	})
 	return matched, err
+}
+
+func reportOutsideScope(class config.Class, report *Report) {
+	roots := make([]string, 0, len(class.Roots))
+	for _, root := range class.Roots {
+		roots = append(roots, root.Path)
+	}
+	seen := map[string]bool{}
+	for gitDir := range report.encounteredGitDirs {
+		listed, err := vcs.ListRegistered(gitDir)
+		if err != nil {
+			report.State = "indeterminate"
+			addEvidence(report, gitDir, "worktree_indeterminate", err.Error())
+			continue
+		}
+		for _, path := range listed {
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+			if vcs.UnderAnyRoot(path, roots) {
+				continue
+			}
+			addEvidence(report, path, "worktree_outside_scope", "registry names a worktree under no configured root")
+		}
+	}
 }
 
 func selectorMatches(path, name string, isDir, allChildren bool, class config.Class) (bool, error) {
