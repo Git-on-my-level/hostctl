@@ -45,6 +45,13 @@ I would flip Host B today: **yes**, once David explicitly names `hostctl` as the
 single storage authority. The binary and prescription are ready for a named,
 reversible cutover, but this record does not authorize that owner decision.
 
+The incumbent remains loaded and is still the sole scheduled authority:
+`gui/501/com.dazheng.mac-cleanup`, sourced from
+`~/Library/LaunchAgents/com.dazheng.mac-cleanup.plist`, runs
+`~/machine-config/macctl cleanup auto --quiet` daily at 04:15. The 2026-08-23
+readback showed it idle, with one prior run and last exit 0. No hostctl schedule
+was installed.
+
 At the named cutover, first re-run `hostctl storage doctor` and save/review a
 fresh `hostctl storage plan`. Stop and unload the incumbent cleanup unit before
 any `hostctl storage auto` invocation or schedule is enabled. Record the exact
