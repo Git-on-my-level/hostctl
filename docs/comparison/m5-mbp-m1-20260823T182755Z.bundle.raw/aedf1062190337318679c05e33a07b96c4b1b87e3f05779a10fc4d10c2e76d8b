@@ -1,0 +1,317 @@
+{
+  "candidate_bytes": 9753264128,
+  "candidate_bytes_kind": "allocated-by-path; APFS physical reclaim may be lower",
+  "candidate_count": 16,
+  "candidates": [
+    {
+      "age_hours": 112.28,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1787105494173661440,
+        "device": 16777230,
+        "inode": 71700795,
+        "mode": 16877,
+        "mtime_ns": 1787105497024035092
+      },
+      "path": "/Volumes/Ephemeral/scratch/director-measure",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 7995453440
+    },
+    {
+      "age_hours": 213.84,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786739752433031680,
+        "device": 16777230,
+        "inode": 65324439,
+        "mode": 16877,
+        "mtime_ns": 1786739864933984878
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-lane-monorepo-merge-frontend-filter",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 1295978496
+    },
+    {
+      "age_hours": 226.39,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786612143683436032,
+        "device": 16777230,
+        "inode": 42539202,
+        "mode": 16877,
+        "mtime_ns": 1786694688568873504
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-production-artifacts",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 322453504
+    },
+    {
+      "age_hours": 227.3,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786691359749694976,
+        "device": 16777230,
+        "inode": 60800602,
+        "mode": 16877,
+        "mtime_ns": 1786691438306676387
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-image-build-78c2708c",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 58519552
+    },
+    {
+      "age_hours": 227.93,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786688894990865920,
+        "device": 16777230,
+        "inode": 60623053,
+        "mode": 16877,
+        "mtime_ns": 1786689142495472162
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-image-build-0a8f8135",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 49885184
+    },
+    {
+      "age_hours": 214.98,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786735131022762752,
+        "device": 16777230,
+        "inode": 65046490,
+        "mode": 16877,
+        "mtime_ns": 1786735784834457395
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-l3-evidence-repro",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 10260480
+    },
+    {
+      "age_hours": 231.14,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786677590609128704,
+        "device": 16777230,
+        "inode": 58892239,
+        "mode": 16877,
+        "mtime_ns": 1786677600963628114
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-polish-b04b-runtime120-macos264-iosax168-aggregate",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 6860800
+    },
+    {
+      "age_hours": 232.54,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786672568502317312,
+        "device": 16777230,
+        "inode": 57999194,
+        "mode": 16877,
+        "mtime_ns": 1786672578854012669
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-polish-b04b-runtime120-macos264-iosax104-aggregate",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 6590464
+    },
+    {
+      "age_hours": 233.58,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786668817828906240,
+        "device": 16777230,
+        "inode": 57157958,
+        "mode": 16877,
+        "mtime_ns": 1786668828957821735
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-polish-b04b-runtime120-macos264-iosax54-aggregate",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 6377472
+    },
+    {
+      "age_hours": 207.92,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786761193954777344,
+        "device": 16777230,
+        "inode": 65779585,
+        "mode": 16832,
+        "mtime_ns": 1786761193955049309
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-postgres-tests",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 819200
+    },
+    {
+      "age_hours": 224.82,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786695797506469888,
+        "device": 16777230,
+        "inode": 60983831,
+        "mode": 33261,
+        "mtime_ns": 1786700340052825808
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-polish-f0d053-ios-ax-loop.sh",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 16384
+    },
+    {
+      "age_hours": 204.76,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786761194286356224,
+        "device": 16777230,
+        "inode": 65779591,
+        "mode": 16832,
+        "mtime_ns": 1786772567718638515
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-prod-local-identity",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 16384
+    },
+    {
+      "age_hours": 225.21,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786690024929270784,
+        "device": 16777230,
+        "inode": 60704705,
+        "mode": 33261,
+        "mtime_ns": 1786698951393752805
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-polish-f0d053-ios-runtime-loop.sh",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 12288
+    },
+    {
+      "age_hours": 225.0,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786695757310548224,
+        "device": 16777230,
+        "inode": 60972628,
+        "mode": 33261,
+        "mtime_ns": 1786699707973592178
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-polish-f0d053-ios-screenshot-loop.sh",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 12288
+    },
+    {
+      "age_hours": 213.85,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786739861390804736,
+        "device": 16777230,
+        "inode": 65337760,
+        "mode": 33188,
+        "mtime_ns": 1786739861392713764
+      },
+      "path": "/Volumes/Ephemeral/scratch/omi-lane-monorepo-merge-filter-paths.txt",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 4096
+    },
+    {
+      "age_hours": 228.49,
+      "class": "scratch-unlabelled",
+      "eligibility": "review",
+      "handler": "filesystem",
+      "identity": {
+        "birth_ns": 1786687142659176704,
+        "device": 16777230,
+        "inode": 60604272,
+        "mode": 33188,
+        "mtime_ns": 1786687142659729681
+      },
+      "path": "/Volumes/Ephemeral/scratch/pr-macos-chat-prompt-rail.md",
+      "reason": "policy-pattern",
+      "root": "/Volumes/Ephemeral/scratch",
+      "size_bytes": 4096
+    }
+  ],
+  "classes": [
+    "scratch-unlabelled"
+  ],
+  "container": {
+    "capacity_bytes": 1995165736960,
+    "free_bytes": 952512315392,
+    "growth_gib_per_hour": 1.27,
+    "level": "ok",
+    "recorded_at": "2026-08-23T18:28:25Z",
+    "reference": "disk3",
+    "used_bytes": 1042653421568,
+    "volumes": {
+      "Data": 408119701504,
+      "Ephemeral": 610874961920,
+      "Macintosh HD": 12639219712,
+      "Preboot": 9076879360,
+      "Recovery": 1640009728,
+      "Update": 3215360,
+      "VM": 20480
+    }
+  },
+  "created_at": "2026-08-23T18:28:26Z",
+  "deferred_bytes": 0,
+  "deferred_count": 0,
+  "eligibility": "all",
+  "id": "20260823T182826Z-3c616e367e93",
+  "nonce": 1787509706451702000,
+  "paths": [],
+  "policy_sha256": "1259f1b2a0401bf488c5be3306e30f402591a3d0605fcfb092fc6ce54a635af0",
+  "protected_paths": [
+    {
+      "created_at": "2026-08-15T00:05:24Z",
+      "owner": "dazheng",
+      "path": "/Volumes/Ephemeral/scratch/worktrees/omi-verify-merge",
+      "reason": "High-value active WIP lane; owner requested preservation on 2026-08-14"
+    }
+  ],
+  "schema_version": 1
+}

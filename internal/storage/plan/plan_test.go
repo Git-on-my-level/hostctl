@@ -232,7 +232,11 @@ func TestWorktreeReclaimPlanEndsWithAdminDir(t *testing.T) {
 	linked := filepath.Join(root, "linked")
 	run := func(dir string, args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
+		gitBinary := "git"
+		if _, err := os.Stat("/usr/bin/git"); err == nil {
+			gitBinary = "/usr/bin/git"
+		}
+		cmd := exec.Command(gitBinary, args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
 		if out, err := cmd.CombinedOutput(); err != nil {

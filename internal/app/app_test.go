@@ -602,6 +602,39 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 	}
 }
 
+func TestSuccessfulAgentFacingCommandsOfferOneObviousNextAction(t *testing.T) {
+	now := fixtureNow()
+	hostID := "darwin:LIVE"
+	configRoot := t.TempDir()
+	appWriteConfig(t, configRoot, appConfig(hostID, now.Add(-time.Hour), now.Add(time.Hour), ""))
+	appInitGit(t, configRoot)
+	a := &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: &fakeStorage{}, Host: func() contract.Host {
+		evidence := "fixture"
+		return contract.Host{ID: &hostID, Basis: "probe", Evidence: &evidence}
+	}}
+
+	for _, test := range []struct {
+		command string
+		code    string
+	}{
+		{"help", "next_context"},
+		{"storage.doctor", "next_storage_plan"},
+		{"storage.plan", "next_storage_apply_dry_run"},
+	} {
+		envelope, exit := a.Run(Request{Command: test.command, ConfigPath: configRoot})
+		if exit != contract.ExitOK {
+			t.Fatalf("%s exit=%d envelope=%+v", test.command, exit, envelope)
+		}
+		if len(envelope.NextActions) != 1 || envelope.NextActions[0].Code != test.code {
+			t.Fatalf("%s next_actions=%+v want one %s", test.command, envelope.NextActions, test.code)
+		}
+		argv, ok := envelope.NextActions[0].Details["argv"].([]string)
+		if !ok || len(argv) == 0 || argv[0] != "hostctl" {
+			t.Fatalf("%s next action has no executable argv: %+v", test.command, envelope.NextActions[0])
+		}
+	}
+}
+
 func TestConfigStatesCommandExitAndNoMutation(t *testing.T) {
 	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
 	hostID := "darwin:LIVE"

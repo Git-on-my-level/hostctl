@@ -651,6 +651,13 @@ func candidatePaths(report Report) []string {
 	return paths
 }
 
+func testGitBinary() string {
+	if _, err := os.Stat("/usr/bin/git"); err == nil {
+		return "/usr/bin/git"
+	}
+	return "git"
+}
+
 func twoDigits(value int) string { return string(rune('0'+value/10)) + string(rune('0'+value%10)) }
 
 func TestMidRebaseEmptyStatusIsRetained(t *testing.T) {
@@ -658,7 +665,7 @@ func TestMidRebaseEmptyStatusIsRetained(t *testing.T) {
 	worktree := filepath.Join(root, "wt")
 	run := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
+		cmd := exec.Command(testGitBinary(), args...)
 		cmd.Dir = worktree
 		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -676,7 +683,7 @@ func TestMidRebaseEmptyStatusIsRetained(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(worktree, ".build"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	status, err := exec.Command("git", "-C", worktree, "status", "--porcelain").CombinedOutput()
+	status, err := exec.Command(testGitBinary(), "-C", worktree, "status", "--porcelain").CombinedOutput()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -703,7 +710,7 @@ func TestLinkedWorktreeUnregisteredIsNotMatched(t *testing.T) {
 	fake := filepath.Join(root, "fake")
 	run := func(dir string, args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
+		cmd := exec.Command(testGitBinary(), args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -754,7 +761,7 @@ func TestLinkedWorktreeOutsideScopeIsFindingNotCandidate(t *testing.T) {
 	gone := filepath.Join(outside, "gone")
 	run := func(dir string, args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
+		cmd := exec.Command(testGitBinary(), args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
 		if out, err := cmd.CombinedOutput(); err != nil {
