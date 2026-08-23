@@ -60,6 +60,14 @@ the plan contains only the reviewed host roots, and the runtime storage lock is
 reported provisioned. Scheduling is a separate cutover decision: never enable
 `hostctl storage auto` while another cleanup authority is enabled.
 
+Do **not** copy Host B's cutover. Another Mac or Linux box needs its own
+`hosts/<name>/` file (`host_id`, roots, and if it will self-schedule, a
+`supervisor.previous_authority` that names *that* host's incumbent unit and
+plist/service path). `m4-air` and `pve1` can install the binary and init the
+config source today; they must not apply `supervisor … cutover` until that
+block exists and a recorded comparison on that host is honest. Linux
+`/var/tmp` stays refused for unattended apply.
+
 For Linux, also run `make ci` in a Linux checkout or the repository's Linux CI
 container before enrollment. The existing `pve1` prescription demonstrates the
 `var-tmp-aged` shape; its refusal of `systemd-private-*` and `/proc`-observed
