@@ -803,7 +803,38 @@ func containsAnyMarker(dir string, markers []string) (bool, error) {
 }
 
 func candidateSize(path string, report *Report) (int64, error) {
-	_, size, err := ageAndSize(path, config.AgePolicy{Source: "self"}, report)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if info.Mode().IsRegular() {
+		return info.Size(), nil
+	}
+	if !info.IsDir() {
+		return 0, nil
+	}
+	// Directory inode size is a filesystem accident (96 B on APFS, 4096 B on
+	// ext4). Selection by min_size_bytes is about reclaimable content.
+	var size int64
+	err = filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if current != path && recordVanished(report, current, walkErr) {
+				return nil
+			}
+			return walkErr
+		}
+		if entry.Type().IsRegular() {
+			entryInfo, err := entry.Info()
+			if err != nil {
+				if current != path && recordVanished(report, current, err) {
+					return nil
+				}
+				return err
+			}
+			size += entryInfo.Size()
+		}
+		return nil
+	})
 	return size, err
 }
 
