@@ -76,6 +76,9 @@ type Request struct {
 	// switch for `config source init|update`.
 	PlanPath string
 	DryRun   bool
+	// MatchedSet is the inventory-only opt-in that includes the pre-budget
+	// matched candidate paths in the result. Default inventory stays bounded.
+	MatchedSet bool
 }
 
 func (a *App) Run(request Request) (contract.Envelope, int) {
@@ -230,8 +233,12 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		notReadyNextActions(&envelope, request, source, true)
 		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "prescription agreement requires a ready config source", contract.ConfigStateDetails(source.Identity))
 	}
+	if request.Command == "storage.inventory" && request.MatchedSet && source.Identity.State != "ready" {
+		notReadyNextActions(&envelope, request, source, true)
+		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "matched-set inventory requires a ready config source", contract.ConfigStateDetails(source.Identity))
+	}
 	storage := source.Storage
-	if (request.Command == "storage.doctor" || request.Command == "storage.plan") && request.Class != "" {
+	if (request.Command == "storage.doctor" || request.Command == "storage.plan" || (request.Command == "storage.inventory" && request.MatchedSet)) && request.Class != "" {
 		scoped, err := scopedStorage(source.Storage, request.Class)
 		if err != nil {
 			return envelope, envelope.Fail(contract.ExitConfig, "storage_class_unknown", err.Error(), map[string]any{"class": request.Class})
@@ -327,7 +334,11 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the host was probed"); changed {
 			return envelope, exit
 		}
-		envelope.Result = inventoryResult(first)
+		result := inventoryResult(first)
+		if request.MatchedSet {
+			result["matched_set"] = matchedSetResult(evaluateClasses(storage, a.Now()))
+		}
+		envelope.Result = result
 		return envelope, contract.ExitOK
 	}
 	a.Sleep(time.Second)
@@ -453,6 +464,26 @@ func inventoryResult(o model.Observation) map[string]any {
 		"capacity": map[string]any{"kind": o.CapacityKind, "reference": o.CapacityReference, "uuid": o.CapacityUUID, "total_bytes": o.TotalBytes, "free_bytes": o.FreeBytes, "used_bytes": o.UsedBytes, "allocation_unit_bytes": o.AllocationUnit, "backing_pool": o.BackingPool, "evidence": o.Evidence},
 		"devices":  o.Devices,
 	}
+}
+
+func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
+	names := make([]string, 0, len(reports))
+	for name := range reports {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	classes := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		report := reports[name]
+		paths := append([]string{}, report.MatchedPaths...)
+		sort.Strings(paths)
+		classes = append(classes, map[string]any{
+			"name":                name,
+			"matched_candidates":  report.MatchedCandidates,
+			"paths":               paths,
+		})
+	}
+	return map[string]any{"classes": classes}
 }
 
 func statusResult(o model.Observation, growth model.Growth, storage *config.Storage) map[string]any {
@@ -1019,6 +1050,11 @@ func (a *App) Parse(args []string) (Request, error) {
 				return Request{}, fmt.Errorf("--dry-run may be specified once")
 			}
 			request.DryRun = true
+		case "--matched-set":
+			if request.MatchedSet {
+				return Request{}, fmt.Errorf("--matched-set may be specified once")
+			}
+			request.MatchedSet = true
 		default:
 			positionals = append(positionals, args[i])
 		}
@@ -1044,8 +1080,11 @@ func (a *App) Parse(args []string) (Request, error) {
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
 	}
-	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" {
-		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, and storage auto")
+	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.inventory" {
+		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, and storage inventory")
+	}
+	if request.MatchedSet && request.Command != "storage.inventory" {
+		return Request{}, fmt.Errorf("--matched-set is valid only for storage inventory")
 	}
 	// SPEC §5: apply receives exactly one explicit plan reference, always. There
 	// is no invocation of apply without one, so a missing --plan is a usage error

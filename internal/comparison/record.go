@@ -649,15 +649,14 @@ func inventoryFreeBytes(result json.RawMessage) (int64, error) {
 	return *decoded.Capacity.FreeBytes, nil
 }
 
-// planCandidates runs one `storage plan --class` and reduces it to a
-// CandidateSet. The returned reason is empty on success and is the recorded
-// unavailability text otherwise.
+// planCandidates runs inventory --matched-set so the compared path set is the
+// pre-budget matched set, not the budgeted plan action expansion (finding 7).
 func (r *Recorder) planCandidates(configPath, class string) (CandidateSet, string) {
-	_, decoded, err := r.hostctl("storage", "plan", "--config", configPath, "--class", class)
+	_, decoded, err := r.hostctl("storage", "inventory", "--config", configPath, "--class", class, "--matched-set")
 	if err != nil {
 		return CandidateSet{Class: class}, err.Error()
 	}
-	set, err := PlanCandidateSet(decoded.Result, class)
+	set, err := InventoryMatchedSet(decoded.Result, class)
 	if err != nil {
 		return CandidateSet{Class: class}, err.Error()
 	}
@@ -819,6 +818,42 @@ func PlanCandidateSet(result json.RawMessage, class string) (CandidateSet, error
 	}
 	set.Normalize()
 	return set, nil
+}
+
+// InventoryMatchedSet reduces a storage inventory --matched-set result to the
+// pre-budget matched path set for one class. That is the set M1's subset check
+// must examine; a plan is the wrong source because it is budget-truncated.
+func InventoryMatchedSet(result json.RawMessage, class string) (CandidateSet, error) {
+	var inventory struct {
+		MatchedSet *struct {
+			Classes []struct {
+				Name               string   `json:"name"`
+				MatchedCandidates  int      `json:"matched_candidates"`
+				Paths              []string `json:"paths"`
+			} `json:"classes"`
+		} `json:"matched_set"`
+	}
+	if err := json.Unmarshal(result, &inventory); err != nil {
+		return CandidateSet{}, fmt.Errorf("decode storage inventory: %w", err)
+	}
+	if inventory.MatchedSet == nil {
+		return CandidateSet{}, fmt.Errorf("storage inventory has no matched_set; pass --matched-set")
+	}
+	for _, entry := range inventory.MatchedSet.Classes {
+		if entry.Name != class {
+			continue
+		}
+		set := CandidateSet{
+			Class:           class,
+			DiscoveredCount: entry.MatchedCandidates,
+			EligibleCount:   -1,
+			Paths:           append([]string{}, entry.Paths...),
+			PathsComplete:   true,
+		}
+		set.Normalize()
+		return set, nil
+	}
+	return CandidateSet{}, fmt.Errorf("storage inventory matched_set has no class %q", class)
 }
 
 func dedupe(values []string) []string {

@@ -76,7 +76,7 @@
       "side_effect_class": "read_only",
       "requires_ready_config": false,
       "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "flags": ["--config", "--matched-set", "--class"],
       "result_schema": "storage-inventory.schema.json"
     },
     "storage.doctor": {

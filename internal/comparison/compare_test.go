@@ -893,6 +893,29 @@ func TestHostctlCandidateSetDeduplicatesExpansions(t *testing.T) {
 	}
 }
 
+func TestInventoryMatchedSetIsPreBudget(t *testing.T) {
+	raw := `{"adapter":{"id":"storage/linux-fs","version":"0.1.0"},"observed_at":"2026-08-22T00:00:00Z","capacity":{"kind":"filesystem","reference":"1","uuid":null,"total_bytes":1,"free_bytes":1,"used_bytes":0,"allocation_unit_bytes":4096,"backing_pool":null,"evidence":["x"]},"devices":[{"device_identifier":"d","uuid":null,"name":"n","mount_point":"/","filesystem_type":"ext4","used_bytes":0}],"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":3,"paths":["/tmp/c","/tmp/a","/tmp/b"]}]}}`
+	got, err := InventoryMatchedSet(json.RawMessage(raw), "labelled-trash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.PathsComplete || got.EligibleCount != -1 {
+		t.Fatalf("complete=%v eligible=%d", got.PathsComplete, got.EligibleCount)
+	}
+	want := []string{"/tmp/a", "/tmp/b", "/tmp/c"}
+	if len(got.Paths) != len(want) {
+		t.Fatalf("paths=%v want %v", got.Paths, want)
+	}
+	for i := range want {
+		if got.Paths[i] != want[i] {
+			t.Fatalf("paths=%v want %v", got.Paths, want)
+		}
+	}
+	if _, err := InventoryMatchedSet(json.RawMessage(`{"devices":[]}`), "labelled-trash"); err == nil {
+		t.Fatal("missing matched_set succeeded")
+	}
+}
+
 // A plan without candidate_root predates candidate-atomic gating. Its action
 // paths are an expansion, and silently comparing them would resurrect the
 // defect as a wrong answer rather than an error.
