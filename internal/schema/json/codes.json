@@ -208,6 +208,11 @@
       "meaning": "More than 50 diagnostics were produced and the remainder were omitted; the reported list is incomplete.",
       "remediation": "Fix the reported diagnostics and re-run the command to reveal the omitted ones."
     },
+    "config_destroy_scope_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A worktree_reclaim class is missing destroy.scope or sets it to a value other than worktree or artifacts.",
+      "remediation": "Set classes.<name>.destroy.scope to worktree or artifacts. The destructive scope is auditable policy, not a handler branch."
+    },
     "config_dirty": {
       "kind": "warning",
       "meaning": "The config source has uncommitted or untracked content, so the prescription has no reviewable provenance and is not enforced.",
@@ -215,8 +220,8 @@
     },
     "config_discovery_mode_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "A class handler_parameters.discovery.mode is not one of bounded or staged_worktrees.",
-      "remediation": "Set the class discovery mode to bounded or staged_worktrees in the prescription."
+      "meaning": "A class handler_parameters.discovery.mode is not one of bounded, staged_worktrees, or linked_worktrees.",
+      "remediation": "Set the class discovery mode to bounded, staged_worktrees, or linked_worktrees in the prescription."
     },
     "config_eligibility_invalid": {
       "kind": "config_diagnostic",
@@ -260,13 +265,13 @@
     },
     "config_handler_discovery_mismatch": {
       "kind": "config_diagnostic",
-      "meaning": "A class handler and its discovery mode disagree; bounded_tree requires bounded discovery and worktree_artifacts requires staged_worktrees.",
+      "meaning": "A class handler and its discovery mode disagree; bounded_tree requires bounded, worktree_artifacts requires staged_worktrees, and worktree_reclaim requires linked_worktrees.",
       "remediation": "Make the class handler and handler_parameters.discovery.mode agree in the prescription."
     },
     "config_handler_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "A class handler is not one of the supported handlers bounded_tree or worktree_artifacts.",
-      "remediation": "Set the class handler to bounded_tree or worktree_artifacts in the prescription."
+      "meaning": "A class handler is not one of the supported handlers bounded_tree, worktree_artifacts, or worktree_reclaim.",
+      "remediation": "Set the class handler to bounded_tree, worktree_artifacts, or worktree_reclaim in the prescription."
     },
     "config_host_mismatch": {
       "kind": [

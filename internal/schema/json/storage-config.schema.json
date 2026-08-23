@@ -29,7 +29,7 @@
       "required": ["eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description"],
       "properties": {
         "eligibility": {"enum": ["auto", "review"]},
-        "handler": {"enum": ["bounded_tree", "worktree_artifacts"]},
+        "handler": {"enum": ["bounded_tree", "worktree_artifacts", "worktree_reclaim"]},
         "handler_parameters": {"$ref": "#/$defs/handler_parameters"},
         "roots": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/root"}},
         "name_globs": {"type": "array", "items": {"type": "string"}},
@@ -51,11 +51,20 @@
             "authority_id": {"type": "string", "minLength": 1},
             "document": {"type": "string", "pattern": "^/"}
           }
+        },
+        "destroy": {
+          "type": "object", "additionalProperties": false,
+          "required": ["scope"],
+          "properties": {
+            "scope": {"enum": ["worktree", "artifacts"]},
+            "artifact_names": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[^/]+$"}}
+          }
         }
       },
       "allOf": [
         {"if": {"properties": {"handler": {"const": "bounded_tree"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "bounded"}}}}}}}},
-        {"if": {"properties": {"handler": {"const": "worktree_artifacts"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "staged_worktrees"}}}}}}}}
+        {"if": {"properties": {"handler": {"const": "worktree_artifacts"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "staged_worktrees"}}}}}}}},
+        {"if": {"properties": {"handler": {"const": "worktree_reclaim"}}}, "then": {"required": ["destroy"], "properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "linked_worktrees"}}}}}}}}
       ]
     },
     "root": {
@@ -69,7 +78,7 @@
         "discovery": {
           "type": "object", "additionalProperties": false, "required": ["mode"],
           "properties": {
-            "mode": {"enum": ["bounded", "staged_worktrees"]},
+            "mode": {"enum": ["bounded", "staged_worktrees", "linked_worktrees"]},
             "worktree_marker": {"type": "string"}, "worktree_max_depth": {"type": "integer", "minimum": 0},
             "artifact_names": {"type": "array", "items": {"type": "string"}}, "artifact_max_depth": {"type": "integer", "minimum": 0},
             "prune_at_artifact_match": {"type": "boolean"},
