@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "host_id": "darwin:7D2F29F4-EB3F-5C28-B819-31BB1B800B20",
+  "derived": {
+    "adapter": "supervisor/launchd-user",
+    "binary": "/Users/dazheng/.local/bin/hostctl",
+    "config": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout",
+    "home": "/Users/dazheng",
+    "schedule": {"hour": 4, "minute": 15}
+  },
+  "incumbent": {
+    "unit": "gui/501/com.dazheng.mac-cleanup",
+    "path": "/Users/dazheng/Library/LaunchAgents/com.dazheng.mac-cleanup.plist"
+  },
+  "compare": ["schedule", "argv", "environment", "working_directory", "priority", "logs"],
+  "safety": {
+    "read_only": true,
+    "forbid_commands": ["launchctl bootstrap", "launchctl bootout", "hostctl supervisor apply"]
+  }
+}
