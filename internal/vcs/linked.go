@@ -2,6 +2,7 @@ package vcs
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -64,4 +65,60 @@ func IsRegisteredLinked(path string) (bool, error) {
 // .git pointer. Plan expands it after the working tree.
 func AdminDir(path string) (string, error) {
 	return resolveGitDir(path)
+}
+
+// CommonGitDir resolves the shared repository git directory from a worktree
+// gitdir so one registry is enumerated once per repository.
+func CommonGitDir(gitDir string) (string, error) {
+	out, err := exec.Command("git", "--git-dir", gitDir, "rev-parse", "--git-common-dir").CombinedOutput()
+	if err != nil {
+		return "", err
+	}
+	common := strings.TrimSpace(string(out))
+	if common == "" {
+		return "", fmt.Errorf("empty git-common-dir")
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitDir, common)
+	}
+	return filepath.Clean(common), nil
+}
+
+// ListRegistered returns every worktree path the repository currently claims.
+func ListRegistered(gitDir string) ([]string, error) {
+	common, err := CommonGitDir(gitDir)
+	if err != nil {
+		common = gitDir
+	}
+	out, err := exec.Command("git", "--git-dir", common, "worktree", "list", "--porcelain").CombinedOutput()
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, line := range strings.Split(string(out), "\n") {
+		const prefix = "worktree "
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		paths = append(paths, filepath.Clean(strings.TrimPrefix(line, prefix)))
+	}
+	return paths, nil
+}
+
+// UnderAnyRoot reports whether path is at or below any configured root.
+func UnderAnyRoot(path string, roots []string) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		resolved = filepath.Clean(path)
+	}
+	for _, root := range roots {
+		rootResolved, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			rootResolved = filepath.Clean(root)
+		}
+		if resolved == rootResolved || strings.HasPrefix(resolved, strings.TrimSuffix(rootResolved, string(filepath.Separator))+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
