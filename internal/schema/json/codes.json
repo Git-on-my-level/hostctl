@@ -574,9 +574,19 @@
       "meaning": "Suggested next command: plan a config source update, because the prescription in use is stale (its validity window has elapsed) and a newer reviewed commit may already exist.",
       "remediation": "Run the argv in details.argv: `hostctl config source update --plan`; run it without --plan to apply."
     },
+    "next_context": {
+      "kind": "next_action",
+      "meaning": "Suggested next command after general help: inspect the current host identity, selected config source, adapter, and runtime lock before choosing an operation.",
+      "remediation": "Run the argv in details.argv: `hostctl context`."
+    },
+    "next_storage_apply_dry_run": {
+      "kind": "next_action",
+      "meaning": "Suggested next command after an untruncated plan: save the frozen plan artifact, review it, and pass it through apply's full re-check path without mutation.",
+      "remediation": "Save the plan envelope's result as a plan artifact, replace `<saved-plan.json>` in details.argv with that path, and run `hostctl storage apply --plan <saved-plan.json> --dry-run`."
+    },
     "next_storage_plan": {
       "kind": "next_action",
-      "meaning": "Suggested next command: freeze a fresh plan, because the artifact on disk did not pass the whole-plan gates and no edit of it can make it applyable.",
+      "meaning": "Suggested next command: freeze and review the current host's storage plan, either after a healthy doctor result or because an older artifact did not pass the whole-plan gates.",
       "remediation": "Run the argv in details.argv: `hostctl storage plan`, review the result, and save it as the new plan artifact."
     },
     "next_storage_plan_class": {

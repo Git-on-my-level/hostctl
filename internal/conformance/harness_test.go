@@ -293,8 +293,12 @@ func harnessConfigJSON(host string, reviewed, valid time.Time, extra string) str
 
 func harnessInitGit(t *testing.T, root string) {
 	t.Helper()
+	gitBinary := "git"
+	if _, err := os.Stat("/usr/bin/git"); err == nil {
+		gitBinary = "/usr/bin/git"
+	}
 	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "commit", "-qm", "conformance fixture"}} {
-		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd := exec.Command(gitBinary, append([]string{"-C", root}, args...)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}

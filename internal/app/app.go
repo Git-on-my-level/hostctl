@@ -327,6 +327,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			for _, class := range truncatedClasses(planning.Artifact) {
 				nextStoragePlanClass(&envelope, class)
 			}
+		} else {
+			nextStorageApplyDryRun(&envelope)
 		}
 		return envelope, contract.ExitOK
 	}
@@ -382,6 +384,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		envelope.Errors = append(envelope.Errors, contract.Message{Code: "storage_prescription_drift", Message: "host facts do not satisfy the storage prescription", Details: map[string]any{}})
 		return envelope, contract.ExitRefusal
 	}
+	nextStoragePlan(&envelope)
 	return envelope, contract.ExitOK
 }
 
@@ -776,6 +779,7 @@ func runHelp(request Request, envelope contract.Envelope) (contract.Envelope, in
 		"argv_parse_failure":      table.ArgvParseFailure,
 		"output_text":             table.OutputText,
 	}
+	nextContext(&envelope)
 	return envelope, contract.ExitOK
 }
 
@@ -927,7 +931,15 @@ func nextStoragePlanClass(envelope *contract.Envelope, class string) {
 }
 
 func nextStoragePlan(envelope *contract.Envelope) {
-	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan", Message: "the plan on disk may not be applied; freeze a fresh one and review it", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}})
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan", Message: "freeze and review the current host's storage plan", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}})
+}
+
+func nextContext(envelope *contract.Envelope) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_context", Message: "inspect this host's identity, config source, adapter, and runtime lock before choosing an operation", Details: map[string]any{"argv": []string{"hostctl", "context"}}})
+}
+
+func nextStorageApplyDryRun(envelope *contract.Envelope) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_apply_dry_run", Message: "save this frozen plan, review it, then re-check it through the apply path without mutating the host", Details: map[string]any{"argv": []string{"hostctl", "storage", "apply", "--plan", "<saved-plan.json>", "--dry-run"}}})
 }
 
 // configDirectory is the directory a caller can point `config lint` at: the
