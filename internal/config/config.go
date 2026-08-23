@@ -117,6 +117,15 @@ type Class struct {
 	ExactPins         []string            `json:"exact_pins"`
 	Coverage          Coverage            `json:"coverage"`
 	Description       string              `json:"description"`
+	// ActiveClaim is the §11.3 document the class asks before auto-reclaiming
+	// a worktree-scoped candidate. Required when eligibility is auto and the
+	// handler discovers worktrees.
+	ActiveClaim *ActiveClaim `json:"active_claim,omitempty"`
+}
+
+type ActiveClaim struct {
+	AuthorityID string `json:"authority_id"`
+	Document    string `json:"document"`
 }
 
 type Storage struct {
@@ -951,6 +960,9 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		classPath := joinPointer("/classes", name)
 		check(name == "", "config_class_name_invalid", "class name must not be empty", "/classes", name)
 		check(class.Eligibility != "auto" && class.Eligibility != "review", "config_eligibility_invalid", fmt.Sprintf("class %s eligibility must be auto or review", name), classPath+"/eligibility", class.Eligibility)
+		if class.Eligibility == "auto" && class.Handler == "worktree_reclaim" && (class.ActiveClaim == nil || class.ActiveClaim.Document == "") {
+			check(true, "config_auto_worktree_claim_required", fmt.Sprintf("class %s is eligibility:auto on worktree_reclaim and must declare active_claim; absence of a human is not approval", name), classPath+"/active_claim", nil)
+		}
 		check(class.Handler != "bounded_tree" && class.Handler != "worktree_artifacts", "config_handler_invalid", fmt.Sprintf("class %s handler is not supported", name), classPath+"/handler", class.Handler)
 		check(class.Age.MinAgeHours < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_age_hours must not be negative", name), classPath+"/age/min_age_hours", class.Age.MinAgeHours)
 		check(class.Coverage.MinDiscoveredItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_discovered_items must not be negative", name), classPath+"/coverage/min_discovered_items", class.Coverage.MinDiscoveredItems)

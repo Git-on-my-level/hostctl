@@ -1,0 +1,95 @@
+// Package vcs answers SPEC §11.1's broadened vcs_clean question: a clean
+// working tree is not an absence of local work.
+package vcs
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// State is the recoverable-local-work verdict for one worktree.
+type State struct {
+	Clean  bool
+	Reason string
+	GitDir string
+}
+
+var inProgressMarkers = []string{
+	"rebase-merge",
+	"rebase-apply",
+	"MERGE_HEAD",
+	"CHERRY_PICK_HEAD",
+	"REVERT_HEAD",
+	"BISECT_LOG",
+}
+
+// Inspect walks from path to the enclosing Git directory and reports whether
+// removal would destroy private recorded state. A mid-rebase worktree with an
+// empty status is not clean.
+func Inspect(path string) State {
+	gitDir, err := resolveGitDir(path)
+	if err != nil {
+		return State{Clean: false, Reason: "vcs_indeterminate:" + err.Error()}
+	}
+	for _, marker := range inProgressMarkers {
+		if exists(filepath.Join(gitDir, marker)) {
+			return State{Clean: false, Reason: "operation_in_progress:" + marker, GitDir: gitDir}
+		}
+	}
+	out, err := exec.Command("git", "-C", path, "status", "--porcelain", "--untracked-files=no").CombinedOutput()
+	if err != nil {
+		return State{Clean: false, Reason: fmt.Sprintf("vcs_indeterminate:git status: %v", err), GitDir: gitDir}
+	}
+	if strings.TrimSpace(string(out)) != "" {
+		return State{Clean: false, Reason: "tracked_modifications", GitDir: gitDir}
+	}
+	return State{Clean: true, Reason: "clean", GitDir: gitDir}
+}
+
+func resolveGitDir(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	start := path
+	if !info.IsDir() {
+		start = filepath.Dir(path)
+	}
+	dir := start
+	for {
+		gitPath := filepath.Join(dir, ".git")
+		st, err := os.Stat(gitPath)
+		if err == nil {
+			if st.IsDir() {
+				return gitPath, nil
+			}
+			data, err := os.ReadFile(gitPath)
+			if err != nil {
+				return "", err
+			}
+			line := strings.TrimSpace(string(data))
+			const prefix = "gitdir: "
+			if !strings.HasPrefix(line, prefix) {
+				return "", fmt.Errorf("unreadable gitdir pointer at %s", gitPath)
+			}
+			pointed := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+			if !filepath.IsAbs(pointed) {
+				pointed = filepath.Join(dir, pointed)
+			}
+			return pointed, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("no git directory above %s", path)
+		}
+		dir = parent
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}

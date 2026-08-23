@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 	"hostctl/internal/schema"
@@ -86,6 +87,22 @@ func TestStorageAutoRefusesNamedReviewClass(t *testing.T) {
 	}
 	if after := appSnapshot(t, reviewRoot); after != beforeReview {
 		t.Fatalf("named review class mutated review targets")
+	}
+}
+
+func TestWorktreeAutoMissingClaim(t *testing.T) {
+	name, class := worktreeAutoMissingClaim(&config.Storage{Classes: map[string]config.Class{
+		"trees": {Handler: "worktree_reclaim", Eligibility: "auto"},
+	}})
+	if name != "trees" || class.Handler != "worktree_reclaim" {
+		t.Fatalf("missing claim not detected: name=%q class=%+v", name, class)
+	}
+	name, _ = worktreeAutoMissingClaim(&config.Storage{Classes: map[string]config.Class{
+		"trees": {Handler: "worktree_reclaim", Eligibility: "auto", ActiveClaim: &config.ActiveClaim{Document: "/var/lib/claims.json"}},
+		"trash": {Handler: "bounded_tree", Eligibility: "auto"},
+	}})
+	if name != "" {
+		t.Fatalf("declared claim still refused: %q", name)
 	}
 }
 

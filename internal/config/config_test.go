@@ -779,6 +779,33 @@ func gitValue(t *testing.T, root string, args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+func TestAutoWorktreeReclaimRequiresActiveClaim(t *testing.T) {
+	s := Storage{SchemaVersion: "2.3", HostID: "linux:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{
+		"trees": {
+			Eligibility:       "auto",
+			Handler:           "worktree_reclaim",
+			HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "bounded"}, SubActions: []SubAction{}},
+			Roots:             []Root{{Path: "/tmp/trees", MaxDepth: 1, AllChildren: true}},
+			Age:               AgePolicy{Source: "self"},
+			Coverage:          Coverage{MinDiscoveredItems: 0, AllowNoMatches: &NoMatchesException{Reason: "fixture", ExpiresAt: "2099-01-01T00:00:00Z"}},
+		},
+	}
+	diagnostics := validateStorage(&s)
+	found := false
+	for _, item := range diagnostics {
+		if item.Code == "config_auto_worktree_claim_required" && item.Path == "/classes/trees/active_claim" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("auto worktree_reclaim without claim was accepted: %+v", diagnostics)
+	}
+}
+
 func snapshot(t *testing.T, root string) string {
 	t.Helper()
 	var records []string

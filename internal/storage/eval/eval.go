@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"hostctl/internal/claims"
 	"hostctl/internal/config"
+	"hostctl/internal/vcs"
 )
 
 const evidenceLimit = 8
@@ -175,6 +177,11 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		items = append(items, evaluatedCandidate{candidate, safe, pinned})
 		if !safe {
 			addEvidence(&report, path, "ineligible", candidate.Reason)
+			if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "active_claim") {
+				report.Retained = append(report.Retained, candidate)
+				addEvidence(&report, path, "retained", candidate.Reason)
+			}
+			continue
 		}
 	}
 
@@ -367,6 +374,25 @@ func evaluateCandidate(path string, class config.Class, now time.Time, report *R
 	pathInfo, err := os.Lstat(path)
 	if err != nil {
 		return c, false, false, err
+	}
+	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" {
+		state := vcs.Inspect(path)
+		if !state.Clean {
+			c.Reason = "vcs_clean:" + state.Reason
+			return c, false, false, nil
+		}
+	}
+	if class.ActiveClaim != nil && class.ActiveClaim.Document != "" {
+		document, err := claims.Read(class.ActiveClaim.Document)
+		if err != nil {
+			c.Reason = "active_claim_indeterminate:" + err.Error()
+			return c, false, false, nil
+		}
+		answer := claims.Evaluate(document, path, now)
+		if answer.Verdict != claims.Passed {
+			c.Reason = "active_claim:" + string(answer.Verdict) + ":" + answer.Reason
+			return c, false, false, nil
+		}
 	}
 	for _, marker := range class.ProtectMarkers {
 		if !pathInfo.IsDir() {

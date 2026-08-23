@@ -62,6 +62,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			return envelope, envelope.Fail(contract.ExitRefusal, "auto_no_eligible_classes", "no eligibility:auto storage class is prescribed", map[string]any{})
 		}
 	}
+	if name, class := worktreeAutoMissingClaim(storage); name != "" {
+		return envelope, envelope.Fail(contract.ExitRefusal, "auto_worktree_claim_required", "a worktree_reclaim class cannot run unattended without active_claim; absence of a human is not approval", map[string]any{"class": name, "handler": class.Handler})
+	}
 
 	held, err := lock.AcquireExclusive("storage")
 	if err != nil {
@@ -211,4 +214,16 @@ func enrichAutoCapabilityRefusal(envelope *contract.Envelope, capabilities contr
 		details["capability"] = evidence
 		envelope.Errors[i].Details = details
 	}
+}
+
+func worktreeAutoMissingClaim(storage *config.Storage) (string, config.Class) {
+	if storage == nil {
+		return "", config.Class{}
+	}
+	for name, class := range storage.Classes {
+		if class.Handler == "worktree_reclaim" && class.Eligibility == "auto" && (class.ActiveClaim == nil || class.ActiveClaim.Document == "") {
+			return name, class
+		}
+	}
+	return "", config.Class{}
 }
