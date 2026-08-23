@@ -98,9 +98,13 @@ Planning emits a frozen, digested artifact but never writes it. `storage apply`
 re-checks a saved plan against the host. `--dry-run` reports what a mutating
 apply would do and changes nothing. Without `--dry-run` it mutates only the
 frozen plan's targets, after the same re-checks. `storage auto` plans and
-applies in one process under a single exclusive class lock. Nothing derives or
-installs a supervisor unit yet, so nothing schedules `auto`.
+applies in one process under a single exclusive class lock. Nothing installs a
+supervisor unit implicitly. `supervisor plan --operation` derives an explicit
+frozen install, enable, disable, remove, cutover, or reverse action;
+`supervisor apply --plan` is the only mutation path. `capabilities supervisor`
+reports whether the user supervisor is manageable, and `storage doctor` reports
+derived-unit drift without repairing it. Darwin uses a LaunchAgent in the user
+domain; Linux uses a systemd user timer plus one-shot service.
 
 Not implemented, and named here so the gap is not mistaken for a feature:
-the `supervisor` class and self-scheduling units, and every class other than
-`storage`.
+every operational class other than `storage` and `supervisor`.

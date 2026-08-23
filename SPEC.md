@@ -1247,6 +1247,14 @@ managed — no supervisor, insufficient privilege, an immutable image — report
 `unavailable` with evidence, and `hostctl` remains fully usable there as a
 manually invoked tool. Self-scheduling is a capability, not a requirement.
 
+**Command surface.** `capabilities supervisor` and the supervisor projection in
+`storage doctor` are read-only. Mutation is two-step: `supervisor plan
+--operation <install|enable|disable|remove|cutover|reverse>` emits the exact
+derived artifacts and previous-authority identity, and `supervisor apply --plan
+<path>` re-derives and verifies that artifact before acting. Cutover and reverse
+are therefore individually reviewable operations rather than modes hidden in
+installation or doctor.
+
 ## 13. Class: secrets (v2, sketch)
 
 Not in v1, deliberately: its incumbent implementation depends on an interactive

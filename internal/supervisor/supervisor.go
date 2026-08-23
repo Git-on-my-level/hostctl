@@ -1,0 +1,491 @@
+package supervisor
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"syscall"
+
+	"hostctl/internal/config"
+)
+
+const Marker = "hostctl-derived-v1"
+
+type Paths struct {
+	Home, Binary, Config string
+}
+
+type Artifact struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type State struct {
+	Available         bool      `json:"available"`
+	Writable          bool      `json:"writable"`
+	WillSurviveReboot bool      `json:"will_survive_reboot"`
+	Adapter           string    `json:"adapter"`
+	Evidence          string    `json:"evidence"`
+	Installed         bool      `json:"installed"`
+	Loaded            bool      `json:"loaded"`
+	Active            bool      `json:"active"`
+	Drift             []Drift   `json:"drift"`
+	Incumbent         UnitState `json:"incumbent"`
+}
+
+type UnitState struct {
+	Enabled bool `json:"enabled"`
+	Active  bool `json:"active"`
+}
+type Drift struct {
+	Artifact string `json:"artifact"`
+	Property string `json:"property"`
+	Expected string `json:"expected"`
+	Actual   string `json:"actual"`
+}
+
+type Runner interface {
+	Run(name string, args ...string) ([]byte, error)
+}
+type OSRunner struct{}
+
+func (OSRunner) Run(name string, args ...string) ([]byte, error) {
+	return exec.Command(name, args...).CombinedOutput()
+}
+
+// Adapter is the one supervisor interface. Unsupported hosts use Unavailable;
+// they are not a second mutation implementation.
+type Adapter interface {
+	ID() string
+	Derive(config.Supervisor, Paths) ([]Artifact, error)
+	Observe(config.Supervisor, Paths, []Artifact) State
+	Apply(string, config.Supervisor, Paths, []Artifact) error
+}
+
+func New(goos string, runner Runner) Adapter {
+	if runner == nil {
+		runner = OSRunner{}
+	}
+	switch goos {
+	case "darwin":
+		return &launchd{runner}
+	case "linux":
+		return &systemd{runner}
+	default:
+		return unavailable{goos}
+	}
+}
+func Default() Adapter { return New(runtime.GOOS, nil) }
+
+func HostPaths(home, binary, configPath string) Paths {
+	return Paths{Home: home, Binary: binary, Config: configPath}
+}
+
+func Digest(artifacts []Artifact) string {
+	h := sha256.New()
+	for _, a := range artifacts {
+		h.Write([]byte(a.Name))
+		h.Write([]byte{0})
+		h.Write([]byte(a.Content))
+		h.Write([]byte{0})
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+type Plan struct {
+	SchemaVersion string                   `json:"schema_version"`
+	Operation     string                   `json:"operation"`
+	Adapter       string                   `json:"adapter"`
+	Digest        string                   `json:"digest"`
+	Artifacts     []Artifact               `json:"artifacts"`
+	Incumbent     config.PreviousAuthority `json:"incumbent"`
+}
+
+func BuildPlan(operation string, adapter Adapter, spec config.Supervisor, paths Paths) (Plan, error) {
+	switch operation {
+	case "install", "enable", "disable", "remove", "cutover", "reverse":
+	default:
+		return Plan{}, fmt.Errorf("unknown operation %q", operation)
+	}
+	a, err := adapter.Derive(spec, paths)
+	if err != nil {
+		return Plan{}, err
+	}
+	p := Plan{SchemaVersion: "1.0", Operation: operation, Adapter: adapter.ID(), Artifacts: a, Incumbent: spec.PreviousAuthority}
+	p.Digest = planDigest(p)
+	return p, nil
+}
+
+func planDigest(p Plan) string {
+	p.Digest = ""
+	b, _ := json.Marshal(p)
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func DecodePlan(data []byte) (Plan, error) {
+	var p Plan
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&p); err != nil {
+		return p, err
+	}
+	if p.SchemaVersion != "1.0" || p.Digest != planDigest(p) {
+		return p, errors.New("supervisor plan digest mismatch")
+	}
+	return p, nil
+}
+
+func ownedOrAbsent(a Artifact) error {
+	b, err := os.ReadFile(a.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(b, []byte(Marker)) {
+		return fmt.Errorf("ownership marker failed for %s", a.Path)
+	}
+	return nil
+}
+
+func install(artifacts []Artifact) error {
+	for _, a := range artifacts {
+		if err := ownedOrAbsent(a); err != nil {
+			return err
+		}
+	}
+	for _, a := range artifacts {
+		if err := os.MkdirAll(filepath.Dir(a.Path), 0o755); err != nil {
+			return err
+		}
+		tmp := a.Path + ".hostctl-new"
+		if err := os.WriteFile(tmp, []byte(a.Content), 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, a.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func remove(artifacts []Artifact) error {
+	for _, a := range artifacts {
+		if err := ownedOrAbsent(a); err != nil {
+			return err
+		}
+	}
+	for _, a := range artifacts {
+		if err := os.Remove(a.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+func requireDerivedInstalled(artifacts []Artifact) error {
+	for _, a := range artifacts {
+		b, err := os.ReadFile(a.Path)
+		if err != nil {
+			return fmt.Errorf("derived artifact %s is not installed: %w", a.Path, err)
+		}
+		if string(b) != a.Content {
+			return fmt.Errorf("derived artifact %s has content drift", a.Path)
+		}
+	}
+	return nil
+}
+func drift(artifacts []Artifact) []Drift {
+	var out []Drift
+	for _, a := range artifacts {
+		b, err := os.ReadFile(a.Path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			out = append(out, Drift{a.Name, "exists", "true", "false"})
+		case err != nil:
+			out = append(out, Drift{a.Name, "readable", "true", err.Error()})
+		case string(b) != a.Content:
+			out = append(out, Drift{a.Name, "content", Digest([]Artifact{a}), "different"})
+		}
+	}
+	return out
+}
+
+func domainWritable(path string) bool {
+	for {
+		info, err := os.Stat(path)
+		if err == nil {
+			perm := info.Mode().Perm()
+			if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) == os.Geteuid() {
+				return perm&0o200 != 0
+			}
+			return perm&0o002 != 0
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
+}
+
+func commandAvailable(r Runner, name string) bool {
+	if _, ok := r.(OSRunner); !ok {
+		return true
+	}
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
+type unavailable struct{ goos string }
+
+func (u unavailable) ID() string { return "unavailable" }
+func (u unavailable) Derive(config.Supervisor, Paths) ([]Artifact, error) {
+	return nil, fmt.Errorf("no supported user supervisor on %s", u.goos)
+}
+func (u unavailable) Observe(config.Supervisor, Paths, []Artifact) State {
+	return State{Available: false, Adapter: u.ID(), Evidence: "no supported user supervisor"}
+}
+func (u unavailable) Apply(string, config.Supervisor, Paths, []Artifact) error {
+	return errors.New("supervisor unavailable")
+}
+
+type launchd struct{ run Runner }
+
+func (l *launchd) ID() string { return "supervisor/launchd-user" }
+func (l *launchd) Derive(s config.Supervisor, p Paths) ([]Artifact, error) {
+	if p.Home == "" || p.Binary == "" || p.Config == "" {
+		return nil, errors.New("supervisor host paths incomplete")
+	}
+	path := filepath.Join(p.Home, "Library/LaunchAgents/dev.hostctl.storage-auto.plist")
+	logs := filepath.Join(p.Home, "Library/Logs/hostctl")
+	c := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- %s -->
+<key>Label</key><string>dev.hostctl.storage-auto</string>
+<key>ProgramArguments</key><array><string>%s</string><string>--config</string><string>%s</string><string>storage</string><string>auto</string></array>
+<key>StartCalendarInterval</key><dict><key>Hour</key><integer>%d</integer><key>Minute</key><integer>%d</integer></dict>
+<key>WorkingDirectory</key><string>%s</string>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+<key>ProcessType</key><string>Background</string>
+<key>LowPriorityIO</key><true/>
+<key>StandardOutPath</key><string>%s/storage-auto.log</string><key>StandardErrorPath</key><string>%s/storage-auto.err.log</string>
+</dict></plist>
+`, Marker, xml(p.Binary), xml(p.Config), s.Schedule.Hour, s.Schedule.Minute, xml(p.Home), xml(logs), xml(logs))
+	return []Artifact{{"dev.hostctl.storage-auto", path, c}}, nil
+}
+func (l *launchd) Observe(s config.Supervisor, p Paths, a []Artifact) State {
+	writable := domainWritable(filepath.Join(p.Home, "Library", "LaunchAgents"))
+	available := writable && commandAvailable(l.run, "launchctl")
+	st := State{Available: available, Writable: writable, Adapter: l.ID(), Evidence: "launchctl user domain", Drift: drift(a)}
+	if !available {
+		st.Evidence = "launchctl absent or user LaunchAgents domain is not writable"
+		return st
+	}
+	st.Installed = len(st.Drift) == 0
+	st.WillSurviveReboot = st.Installed
+	out, e := l.run.Run("launchctl", "print", fmt.Sprintf("gui/%d/dev.hostctl.storage-auto", os.Getuid()))
+	st.Loaded = e == nil
+	st.Active = st.Loaded && !bytes.Contains(out, []byte("state = not running")) && !bytes.Contains(out, []byte("active count = 0"))
+	incumbentOut, e := l.run.Run("launchctl", "print", s.PreviousAuthority.Unit)
+	incumbentEnabled := e == nil
+	incumbentActive := incumbentEnabled && !bytes.Contains(incumbentOut, []byte("state = not running")) && !bytes.Contains(incumbentOut, []byte("active count = 0"))
+	st.Incumbent = UnitState{Enabled: incumbentEnabled, Active: incumbentActive}
+	return st
+}
+func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) error {
+	if !domainWritable(filepath.Join(p.Home, "Library", "LaunchAgents")) || !commandAvailable(l.run, "launchctl") {
+		return errors.New("launchctl absent or user LaunchAgents domain is not writable")
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	own := domain + "/dev.hostctl.storage-auto"
+	switch op {
+	case "install":
+		for _, x := range a {
+			if err := ownedOrAbsent(x); err != nil {
+				return err
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(p.Home, "Library/Logs/hostctl"), 0o700); err != nil {
+			return err
+		}
+		return install(a)
+	case "enable":
+		if e := requireDerivedInstalled(a); e != nil {
+			return e
+		}
+		if st := l.Observe(s, p, a); st.Incumbent.Enabled {
+			return errors.New("previous authority is still enabled")
+		}
+		if len(a) != 1 {
+			return errors.New("derived artifact count")
+		}
+		_, e := l.run.Run("launchctl", "bootstrap", domain, a[0].Path)
+		return e
+	case "disable":
+		if err := ownedOrAbsent(a[0]); err != nil {
+			return err
+		}
+		_, e := l.run.Run("launchctl", "bootout", own)
+		return ignoreNotLoaded(e)
+	case "remove":
+		for _, x := range a {
+			if err := ownedOrAbsent(x); err != nil {
+				return err
+			}
+		}
+		if l.Observe(s, p, a).Loaded {
+			return errors.New("derived unit is still loaded")
+		}
+		return remove(a)
+	case "cutover":
+		if _, e := os.Stat(s.PreviousAuthority.Path); e != nil {
+			return fmt.Errorf("incumbent unit not observed: %w", e)
+		}
+		if _, e := l.run.Run("launchctl", "bootout", s.PreviousAuthority.Unit); e != nil {
+			return e
+		}
+		if _, e := l.run.Run("launchctl", "print", s.PreviousAuthority.Unit); e == nil {
+			return errors.New("incumbent remained active")
+		}
+		return l.Apply("enable", s, p, a)
+	case "reverse":
+		if e := l.Apply("disable", s, p, a); e != nil {
+			return e
+		}
+		if _, e := l.run.Run("launchctl", "print", own); e == nil {
+			return errors.New("hostctl unit remained active")
+		}
+		_, e := l.run.Run("launchctl", "bootstrap", domain, s.PreviousAuthority.Path)
+		return e
+	}
+	return errors.New("unsupported operation")
+}
+
+type systemd struct{ run Runner }
+
+func (s *systemd) ID() string { return "supervisor/systemd-user" }
+func (s *systemd) Derive(c config.Supervisor, p Paths) ([]Artifact, error) {
+	if p.Home == "" || p.Binary == "" || p.Config == "" {
+		return nil, errors.New("supervisor host paths incomplete")
+	}
+	dir := filepath.Join(p.Home, ".config/systemd/user")
+	logs := filepath.Join(p.Home, ".local/state/hostctl")
+	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nWorkingDirectory=%s\nExecStart=%s --config %s storage auto\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, systemdQuote(p.Home), systemdQuote(p.Binary), systemdQuote(p.Config), systemdQuote(filepath.Join(logs, "storage-auto.log")), systemdQuote(filepath.Join(logs, "storage-auto.err.log")))
+	timer := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage schedule\n[Timer]\nOnCalendar=*-*-* %02d:%02d:00\nPersistent=true\nUnit=hostctl-storage-auto.service\n[Install]\nWantedBy=timers.target\n", Marker, c.Schedule.Hour, c.Schedule.Minute)
+	return []Artifact{{"hostctl-storage-auto.service", filepath.Join(dir, "hostctl-storage-auto.service"), service}, {"hostctl-storage-auto.timer", filepath.Join(dir, "hostctl-storage-auto.timer"), timer}}, nil
+}
+func (s *systemd) Observe(c config.Supervisor, p Paths, a []Artifact) State {
+	writable := domainWritable(filepath.Join(p.Home, ".config/systemd/user"))
+	available := writable && commandAvailable(s.run, "systemctl")
+	st := State{Available: available, Writable: writable, Adapter: s.ID(), Evidence: "systemd --user", Drift: drift(a)}
+	if !available {
+		st.Evidence = "systemctl absent or systemd user domain is not writable"
+		return st
+	}
+	st.Installed = len(st.Drift) == 0
+	_, e := s.run.Run("systemctl", "--user", "is-enabled", "hostctl-storage-auto.timer")
+	st.Loaded = e == nil
+	st.WillSurviveReboot = st.Loaded
+	_, e = s.run.Run("systemctl", "--user", "is-active", "hostctl-storage-auto.service")
+	st.Active = e == nil
+	_, e = s.run.Run("systemctl", "--user", "is-enabled", c.PreviousAuthority.Unit)
+	st.Incumbent.Enabled = e == nil
+	_, e = s.run.Run("systemctl", "--user", "is-active", c.PreviousAuthority.Unit)
+	st.Incumbent.Active = e == nil
+	return st
+}
+func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) error {
+	if !domainWritable(filepath.Join(p.Home, ".config/systemd/user")) || !commandAvailable(s.run, "systemctl") {
+		return errors.New("systemctl absent or systemd user domain is not writable")
+	}
+	switch op {
+	case "install":
+		for _, x := range a {
+			if err := ownedOrAbsent(x); err != nil {
+				return err
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(p.Home, ".local/state/hostctl"), 0o700); err != nil {
+			return err
+		}
+		if e := install(a); e != nil {
+			return e
+		}
+		_, e := s.run.Run("systemctl", "--user", "daemon-reload")
+		return e
+	case "enable":
+		if e := requireDerivedInstalled(a); e != nil {
+			return e
+		}
+		if st := s.Observe(c, p, a); st.Incumbent.Enabled {
+			return errors.New("previous authority is still enabled")
+		}
+		_, e := s.run.Run("systemctl", "--user", "enable", "--now", "hostctl-storage-auto.timer")
+		return e
+	case "disable":
+		for _, x := range a {
+			if e := ownedOrAbsent(x); e != nil {
+				return e
+			}
+		}
+		_, e := s.run.Run("systemctl", "--user", "disable", "--now", "hostctl-storage-auto.timer")
+		return ignoreNotLoaded(e)
+	case "remove":
+		for _, x := range a {
+			if err := ownedOrAbsent(x); err != nil {
+				return err
+			}
+		}
+		if s.Observe(c, p, a).Loaded {
+			return errors.New("derived timer is still enabled")
+		}
+		if err := remove(a); err != nil {
+			return err
+		}
+		_, e := s.run.Run("systemctl", "--user", "daemon-reload")
+		return e
+	case "cutover":
+		if _, e := s.run.Run("systemctl", "--user", "disable", "--now", c.PreviousAuthority.Unit); e != nil {
+			return e
+		}
+		if _, e := s.run.Run("systemctl", "--user", "is-active", c.PreviousAuthority.Unit); e == nil {
+			return errors.New("incumbent remained active")
+		}
+		return s.Apply("enable", c, p, a)
+	case "reverse":
+		if e := s.Apply("disable", c, p, a); e != nil {
+			return e
+		}
+		if _, e := s.run.Run("systemctl", "--user", "is-active", "hostctl-storage-auto.service"); e == nil {
+			return errors.New("hostctl unit remained active")
+		}
+		_, e := s.run.Run("systemctl", "--user", "enable", "--now", c.PreviousAuthority.Unit)
+		return e
+	}
+	return errors.New("unsupported operation")
+}
+
+func xml(v string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+	return r.Replace(v)
+}
+func systemdQuote(v string) string { return `"` + strings.ReplaceAll(v, `"`, `\"`) + `"` }
+func ignoreNotLoaded(err error) error {
+	if err != nil && strings.Contains(err.Error(), "not loaded") {
+		return nil
+	}
+	return err
+}
+func SortArtifacts(a []Artifact) { sort.Slice(a, func(i, j int) bool { return a[i].Name < a[j].Name }) }

@@ -134,6 +134,25 @@ type ActiveClaim struct {
 	Document    string `json:"document"`
 }
 
+// Supervisor is the data-only prescription from which the platform adapter
+// derives hostctl's scheduled one-shot. It names the previous authority as a
+// host fact; no incumbent executable or platform-specific policy is built into
+// hostctl.
+type Supervisor struct {
+	Schedule          Schedule          `json:"schedule"`
+	PreviousAuthority PreviousAuthority `json:"previous_authority"`
+}
+
+type Schedule struct {
+	Hour   int `json:"hour"`
+	Minute int `json:"minute"`
+}
+
+type PreviousAuthority struct {
+	Unit string `json:"unit"`
+	Path string `json:"path"`
+}
+
 type Storage struct {
 	SchemaVersion string `json:"schema_version"`
 	HostID        string `json:"host_id"`
@@ -152,7 +171,8 @@ type Storage struct {
 		MaxItems    int     `json:"max_items"`
 		MaxBytesGiB float64 `json:"max_bytes_gib"`
 	} `json:"automatic"`
-	Classes map[string]Class `json:"classes"`
+	Supervisor *Supervisor      `json:"supervisor,omitempty"`
+	Classes    map[string]Class `json:"classes"`
 }
 
 type Source struct {
@@ -515,7 +535,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		return c.finish()
 	}
 	requireKeys(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes")
-	rejectUnknown(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes")
+	rejectUnknown(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "supervisor", "classes")
 	checkStrings(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until")
 	headroom, ok := top["headroom"].(map[string]any)
 	if !ok {
@@ -547,6 +567,29 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib")
 		checkIntegers(c, automatic, "/automatic", "max_items")
 		checkNumbers(c, automatic, "/automatic", "max_bytes_gib")
+	}
+	if raw, exists := top["supervisor"]; exists {
+		sup, ok := raw.(map[string]any)
+		if !ok {
+			c.add("config_type_invalid", "supervisor must be an object", "/supervisor", safeValue(raw))
+		} else {
+			requireKeys(c, sup, "/supervisor", "schedule", "previous_authority")
+			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority")
+			if schedule, ok := sup["schedule"].(map[string]any); !ok {
+				c.add("config_type_invalid", "supervisor schedule must be an object", "/supervisor/schedule", safeValue(sup["schedule"]))
+			} else {
+				requireKeys(c, schedule, "/supervisor/schedule", "hour", "minute")
+				rejectUnknown(c, schedule, "/supervisor/schedule", "hour", "minute")
+				checkIntegers(c, schedule, "/supervisor/schedule", "hour", "minute")
+			}
+			if previous, ok := sup["previous_authority"].(map[string]any); !ok {
+				c.add("config_type_invalid", "previous_authority must be an object", "/supervisor/previous_authority", safeValue(sup["previous_authority"]))
+			} else {
+				requireKeys(c, previous, "/supervisor/previous_authority", "unit", "path")
+				rejectUnknown(c, previous, "/supervisor/previous_authority", "unit", "path")
+				checkStrings(c, previous, "/supervisor/previous_authority", "unit", "path")
+			}
+		}
 	}
 	classes, ok := top["classes"].(map[string]any)
 	if !ok || len(classes) == 0 {
@@ -953,6 +996,12 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 	check(s.Plans.MaxAgeMinutes <= 0, "config_value_out_of_range", "max_age_minutes must be positive", "/plans/max_age_minutes", s.Plans.MaxAgeMinutes)
 	check(s.Automatic.MaxItems <= 0 || s.Automatic.MaxItems > 10_000_000, "config_value_out_of_range", "max_items must be between 1 and 10000000", "/automatic/max_items", s.Automatic.MaxItems)
 	check(s.Automatic.MaxBytesGiB < 0 || s.Automatic.MaxBytesGiB > 8_388_607, "config_value_out_of_range", "max_bytes_gib must be between 0 and 8388607", "/automatic/max_bytes_gib", s.Automatic.MaxBytesGiB)
+	if s.Supervisor != nil {
+		check(s.Supervisor.Schedule.Hour < 0 || s.Supervisor.Schedule.Hour > 23, "config_value_out_of_range", "supervisor schedule hour must be between 0 and 23", "/supervisor/schedule/hour", s.Supervisor.Schedule.Hour)
+		check(s.Supervisor.Schedule.Minute < 0 || s.Supervisor.Schedule.Minute > 59, "config_value_out_of_range", "supervisor schedule minute must be between 0 and 59", "/supervisor/schedule/minute", s.Supervisor.Schedule.Minute)
+		check(strings.TrimSpace(s.Supervisor.PreviousAuthority.Unit) == "", "config_value_required", "previous authority unit is required", "/supervisor/previous_authority/unit", s.Supervisor.PreviousAuthority.Unit)
+		check(!filepath.IsAbs(s.Supervisor.PreviousAuthority.Path), "config_previous_authority_path_not_absolute", "previous authority path must be absolute", "/supervisor/previous_authority/path", s.Supervisor.PreviousAuthority.Path)
+	}
 	check(s.Headroom.WarnFreeGiB < 0, "config_value_out_of_range", "warn_free_gib must not be negative", "/headroom/warn_free_gib", s.Headroom.WarnFreeGiB)
 	check(s.Headroom.CriticalFreeGiB < 0, "config_value_out_of_range", "critical_free_gib must not be negative", "/headroom/critical_free_gib", s.Headroom.CriticalFreeGiB)
 	check(s.Headroom.ProtectedReserveGiB < 0, "config_value_out_of_range", "protected_reserve_gib must not be negative", "/headroom/protected_reserve_gib", s.Headroom.ProtectedReserveGiB)

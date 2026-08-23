@@ -764,6 +764,30 @@
       "meaning": "Measured free space on the capacity is at or below the prescription's warning threshold.",
       "remediation": "Plan reclaim before the critical threshold is reached; `hostctl storage plan` shows the actions the prescription permits."
     },
+    "config_previous_authority_path_not_absolute": {
+      "kind": "config_diagnostic", "meaning": "The prescribed previous-authority unit path is not absolute.", "remediation": "Record the exact absolute unit path observed on the host."
+    },
+    "supervisor_apply_refused": {
+      "kind": "error", "meaning": "A supervisor mutation failed an ownership, state, or platform operation gate.", "remediation": "Inspect the operation detail; never edit or adopt a unit that lacks hostctl's derivation marker."
+    },
+    "supervisor_operation_invalid": {
+      "kind": "error", "meaning": "The requested supervisor plan operation is not in the closed operation vocabulary.", "remediation": "Use install, enable, disable, remove, cutover, or reverse."
+    },
+    "supervisor_plan_invalid": {
+      "kind": "error", "meaning": "The supervisor plan is malformed or its content digest does not match.", "remediation": "Freeze a new plan with `hostctl supervisor plan --operation <operation>`."
+    },
+    "supervisor_plan_stale": {
+      "kind": "error", "meaning": "The supervisor plan no longer matches the prescription, binary contract, adapter, or host paths.", "remediation": "Freeze and review a new supervisor plan."
+    },
+    "supervisor_plan_unreadable": {
+      "kind": "error", "meaning": "The explicit supervisor plan file could not be read.", "remediation": "Check the path or freeze and save a new supervisor plan."
+    },
+    "supervisor_unavailable": {
+      "kind": ["error", "finding"], "meaning": "The user supervisor cannot be derived or managed on this host, with evidence.", "remediation": "Invoke hostctl manually until a supported writable user supervisor is available."
+    },
+    "supervisor_unit_drift": {
+      "kind": "finding", "meaning": "An installed hostctl-owned supervisor artifact differs from the pure derived result.", "remediation": "Review a supervisor install plan and apply it explicitly."
+    },
     "usage_error": {
       "kind": "error",
       "meaning": "The requested command is not implemented in this build.",

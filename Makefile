@@ -55,8 +55,10 @@ CONTAINER ?= $(shell command -v docker 2>/dev/null || command -v podman 2>/dev/n
 
 test-linux:
 	@test -n "$(CONTAINER)" || { echo "test-linux needs docker or podman: the Linux half of the contract cannot be checked from Darwin alone."; echo "Run 'make ci-darwin' to run only the gates this machine can honestly check."; exit 2; }
-	$(CONTAINER) run --rm -v "$(CURDIR)":/src:ro -e GOCACHE=/tmp/gocache -e HOME=/tmp $(LINUX_IMAGE) \
-		sh -c 'cp -r /src /work && cd /work && go vet ./... && go test ./...'
+	@# Stream the tree instead of bind-mounting it: Docker Desktop cannot mount
+	@# worktrees on volumes outside its file-sharing allowlist.
+	COPYFILE_DISABLE=1 tar --no-xattrs -cf - . | $(CONTAINER) run --rm -i -e GOCACHE=/tmp/gocache -e HOME=/tmp $(LINUX_IMAGE) \
+		sh -c 'mkdir /work && tar -xf - -C /work && cd /work && go vet ./... && go test ./...'
 
 # ci-darwin is every gate this machine can check by itself. ci adds the Linux
 # run, because a tool that claims to work on a fleet has to be tested on more
