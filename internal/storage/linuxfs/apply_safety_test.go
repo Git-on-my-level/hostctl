@@ -1,0 +1,142 @@
+package linuxfs
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"hostctl/internal/contract"
+	"hostctl/internal/storage/model"
+)
+
+func TestProbeApplySafetyRefusesSystemdPrivateTemp(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "var", "tmp", "systemd-private-abc-caddy.service-XYZ", "tmp")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := New()
+	a.ReadDir = func(string) ([]os.DirEntry, error) { return nil, nil }
+	a.ReadLink = func(string) (string, error) { return "", os.ErrNotExist }
+	verdict := a.ProbeApplySafety(target)
+	if verdict.Safe || verdict.Code != "service_private_tmp" {
+		t.Fatalf("systemd-private verdict = %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyDetectsProcessCwdUnderTarget(t *testing.T) {
+	target := t.TempDir()
+	a := New()
+	a.ReadDir = func(path string) ([]os.DirEntry, error) {
+		if path == "/proc" {
+			return []os.DirEntry{fakeDir("1"), fakeDir("self"), fakeDir("stat")}, nil
+		}
+		return nil, nil
+	}
+	a.ReadLink = func(path string) (string, error) {
+		if path == "/proc/1/cwd" {
+			return filepath.Join(target, "nested"), nil
+		}
+		return "", os.ErrNotExist
+	}
+	verdict := a.ProbeApplySafety(target)
+	if verdict.Safe || verdict.Code != "open_handle_present" {
+		t.Fatalf("cwd under target verdict = %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyClearWhenProcShowsNoHandles(t *testing.T) {
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, "note"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := New()
+	a.ReadDir = func(path string) ([]os.DirEntry, error) {
+		if path == "/proc" {
+			return []os.DirEntry{fakeDir("1")}, nil
+		}
+		return nil, nil
+	}
+	a.ReadLink = func(string) (string, error) { return "/unrelated", nil }
+	verdict := a.ProbeApplySafety(filepath.Join(target, "note"))
+	if !verdict.Safe || verdict.Code != "apply_safety_complete" {
+		t.Fatalf("clear fixture verdict = %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyIgnoresUnreadableForeignFds(t *testing.T) {
+	target := t.TempDir()
+	a := New()
+	a.ReadDir = func(path string) ([]os.DirEntry, error) {
+		switch path {
+		case "/proc":
+			return []os.DirEntry{fakeDir("1"), fakeDir("self")}, nil
+		case "/proc/1/fd":
+			return nil, os.ErrPermission
+		case "/proc/self/fd":
+			return []os.DirEntry{}, nil
+		default:
+			return nil, nil
+		}
+	}
+	a.ReadLink = func(string) (string, error) { return "/unrelated", nil }
+	verdict := a.ProbeApplySafety(target)
+	if !verdict.Safe || verdict.Code != "apply_safety_complete" {
+		t.Fatalf("foreign fd EACCES should not block a clear target: %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyFailsClosedWhenProcUnreadable(t *testing.T) {
+	target := t.TempDir()
+	a := New()
+	a.ReadDir = func(string) ([]os.DirEntry, error) { return nil, os.ErrPermission }
+	verdict := a.ProbeApplySafety(target)
+	if verdict.Safe || verdict.Code != "open_handle_probe_permission_denied" {
+		t.Fatalf("unreadable /proc verdict = %+v", verdict)
+	}
+}
+
+func TestLinuxClassApplyIsSupportedWhenProcReadable(t *testing.T) {
+	now := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
+	a := New()
+	a.Now = func() time.Time { return now }
+	a.ReadDir = func(path string) ([]os.DirEntry, error) {
+		if path == "/proc" {
+			return []os.DirEntry{}, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	set := a.Capabilities(&model.Observation{CapacityReference: "1:0", AllocationUnit: 4096, Facts: map[string]model.Fact{"shared_free_pool": {Known: true, Value: false, Evidence: "x", ProbeState: "complete"}}}, nil, now)
+	if err := contract.ValidateCapabilities(set, contract.StorageBaselines, now); err != nil {
+		t.Fatal(err)
+	}
+	apply := set["class_apply"]
+	if apply.Status != "supported" || !apply.Executable {
+		t.Fatalf("class_apply = %+v", apply)
+	}
+	if apply.Constraints["open_handle_probe"].Basis != "implementation" {
+		t.Fatalf("open_handle_probe = %+v", apply.Constraints["open_handle_probe"])
+	}
+}
+
+func TestSystemdPrivateNameIsDetectedInAncestors(t *testing.T) {
+	if !systemdPrivatePath("/var/tmp/systemd-private-x-chrony.service-yy/tmp/foo") {
+		t.Fatal("expected systemd-private ancestor")
+	}
+	if systemdPrivatePath("/tmp/hc-fx/drop-apc-trashed") {
+		t.Fatal("ordinary fixture must not look private")
+	}
+}
+
+type fakeEnt struct {
+	name  string
+	isDir bool
+}
+
+func (e fakeEnt) Name() string               { return e.name }
+func (e fakeEnt) IsDir() bool                { return e.isDir }
+func (e fakeEnt) Type() os.FileMode          { return 0 }
+func (e fakeEnt) Info() (os.FileInfo, error) { return nil, os.ErrNotExist }
+
+func fakeDir(name string) os.DirEntry { return fakeEnt{name: name, isDir: true} }
