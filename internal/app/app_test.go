@@ -754,6 +754,94 @@ func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	}
 }
 
+func TestParseInventoryMatchedSet(t *testing.T) {
+	a := New()
+	request, err := a.Parse([]string{"storage", "inventory", "--matched-set"})
+	if err != nil || request.Command != "storage.inventory" || !request.MatchedSet {
+		t.Fatalf("inventory --matched-set parse=%+v err=%v", request, err)
+	}
+	if _, err := a.Parse([]string{"storage", "status", "--matched-set"}); err == nil {
+		t.Fatal("--matched-set was accepted for storage status")
+	}
+	if _, err := a.Parse([]string{"storage", "inventory", "--matched-set", "--matched-set"}); err == nil {
+		t.Fatal("duplicate --matched-set succeeded")
+	}
+}
+
+func TestInventoryMatchedSetIsOptInAndPreBudget(t *testing.T) {
+	root := t.TempDir()
+	fixture := filepath.Join(root, "drop-apc-trashed")
+	if err := os.Mkdir(fixture, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture, ".macctl-disposable"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(fixture, time.Unix(0, 0), time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	hostID := "darwin:inventory-matched-set"
+	cfg := t.TempDir()
+	now := time.Date(2026, 8, 22, 12, 0, 0, 0, time.UTC)
+	appWriteConfig(t, cfg, fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"headroom":{"warn_free_gib":1,"critical_free_gib":1,"protected_reserve_gib":1,"growth_warn_gib_per_hour":1},"plans":{"max_age_minutes":30},"automatic":{"max_items":1,"max_bytes_gib":1},"classes":{"labelled-trash":{"eligibility":"auto","handler":"bounded_tree","handler_parameters":{"discovery":{"mode":"bounded"},"sub_actions":[]},"roots":[{"path":%q,"max_depth":1,"all_children":true,"exclude_names":[]}],"name_globs":["*-apc-trashed"],"protect_markers":[],"disposable_markers":[".macctl-disposable"],"sentinels":{},"require_sentinels":[],"age":{"source":"self","min_age_hours":1,"exclude_globs":[]},"exact_pins":[],"coverage":{"min_discovered_items":0,"allow_no_matches":{"reason":"test","expires_at":"2027-01-01T00:00:00Z"}},"description":"fixture"}}}`, hostID, now.Format(time.RFC3339), now.Add(24*time.Hour).Format(time.RFC3339), root))
+	a := &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: &fakeStorage{}, Host: func() contract.Host { return contract.Host{ID: &hostID, Basis: "probe"} }}
+
+	plain, exit := a.Run(Request{Command: "storage.inventory", ConfigPath: cfg})
+	if exit != contract.ExitOK {
+		t.Fatalf("default inventory exit=%d errors=%v", exit, plain.Errors)
+	}
+	plainResult := plain.Result.(map[string]any)
+	if _, ok := plainResult["matched_set"]; ok {
+		t.Fatalf("default inventory included matched_set: %#v", plainResult)
+	}
+
+	absent, exit := a.Run(Request{Command: "storage.inventory", MatchedSet: true, ConfigPath: filepath.Join(t.TempDir(), "absent")})
+	if exit != contract.ExitConfig {
+		t.Fatalf("matched-set without ready config exit=%d envelope=%+v", exit, absent)
+	}
+
+	got, exit := a.Run(Request{Command: "storage.inventory", MatchedSet: true, ConfigPath: cfg})
+	if exit != contract.ExitOK {
+		t.Fatalf("matched-set inventory exit=%d errors=%v", exit, got.Errors)
+	}
+	result := got.Result.(map[string]any)
+	raw, ok := result["matched_set"]
+	if !ok {
+		t.Fatalf("matched-set inventory missing matched_set: %#v", result)
+	}
+	set := raw.(map[string]any)
+	var classes []map[string]any
+	switch typed := set["classes"].(type) {
+	case []map[string]any:
+		classes = typed
+	case []any:
+		for _, item := range typed {
+			classes = append(classes, item.(map[string]any))
+		}
+	default:
+		t.Fatalf("classes type %T %#v", set["classes"], set["classes"])
+	}
+	if len(classes) != 1 {
+		t.Fatalf("classes=%#v", classes)
+	}
+	entry := classes[0]
+	if entry["name"] != "labelled-trash" {
+		t.Fatalf("class name=%v", entry["name"])
+	}
+	paths, _ := entry["paths"].([]string)
+	if paths == nil {
+		if anyPaths, ok := entry["paths"].([]any); ok {
+			paths = make([]string, len(anyPaths))
+			for i, p := range anyPaths {
+				paths[i] = p.(string)
+			}
+		}
+	}
+	if len(paths) != 1 || paths[0] != fixture {
+		t.Fatalf("pre-budget paths=%v want [%s]", paths, fixture)
+	}
+}
+
 func appWriteConfig(t *testing.T, root, contents string) {
 	t.Helper()
 	contents = strings.ReplaceAll(contents, `"handler":"cache"`, `"handler":"bounded_tree"`)

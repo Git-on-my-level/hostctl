@@ -21,6 +21,24 @@
           "filesystem_type": {"type": ["string", "null"]}, "used_bytes": {"type": ["integer", "null"], "minimum": 0}
         }
       }
+    },
+    "matched_set": {
+      "type": "object", "additionalProperties": false,
+      "required": ["classes"],
+      "properties": {
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["name", "matched_candidates", "paths"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "matched_candidates": {"type": "integer", "minimum": 0},
+              "paths": {"type": "array", "items": {"type": "string", "minLength": 1}}
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {

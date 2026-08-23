@@ -57,7 +57,7 @@ built. Available commands are:
 hostctl context
 hostctl capabilities storage [--require capability.constraint=JSON]
 hostctl storage status
-hostctl storage inventory
+hostctl storage inventory [--matched-set]
 hostctl storage doctor
 hostctl storage plan
 hostctl storage apply --plan PATH [--dry-run]
