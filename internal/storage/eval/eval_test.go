@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -650,6 +652,49 @@ func candidatePaths(report Report) []string {
 }
 
 func twoDigits(value int) string { return string(rune('0'+value/10)) + string(rune('0'+value%10)) }
+
+func TestMidRebaseEmptyStatusIsRetained(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "wt")
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = worktree
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.Mkdir(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run("init", "-q")
+	run("commit", "--allow-empty", "-qm", "one")
+	if err := os.MkdirAll(filepath.Join(worktree, ".git", "rebase-merge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(worktree, ".build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	status, err := exec.Command("git", "-C", worktree, "status", "--porcelain").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(status) != "" {
+		t.Fatalf("wanted empty status, got %q", status)
+	}
+	class := basicClass(root)
+	class.Handler = "worktree_artifacts"
+	class.HandlerParameters.Discovery = config.Discovery{Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1, ArtifactNames: []string{".build"}, ArtifactMaxDepth: 1, PruneAtArtifactMatch: true}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	report := Evaluate("artifacts", class, time.Now().Add(time.Second))
+	if report.EligibleCandidates != 0 {
+		t.Fatalf("mid-rebase candidate was eligible: %+v", report.Candidates)
+	}
+	if len(report.Retained) != 1 || !strings.Contains(report.Retained[0].Reason, "operation_in_progress:rebase-merge") {
+		t.Fatalf("mid-rebase empty status was not retained: %+v", report.Retained)
+	}
+}
 
 func assertionStatus(assertions []Assertion, name string) string {
 	for _, assertion := range assertions {

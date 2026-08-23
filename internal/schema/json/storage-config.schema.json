@@ -43,7 +43,15 @@
         "retention": {"$ref": "#/$defs/retention"},
         "exact_pins": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}},
         "coverage": {"$ref": "#/$defs/coverage"},
-        "description": {"type": "string"}
+        "description": {"type": "string"},
+        "active_claim": {
+          "type": "object", "additionalProperties": false,
+          "required": ["authority_id", "document"],
+          "properties": {
+            "authority_id": {"type": "string", "minLength": 1},
+            "document": {"type": "string", "pattern": "^/"}
+          }
+        }
       },
       "allOf": [
         {"if": {"properties": {"handler": {"const": "bounded_tree"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "bounded"}}}}}}}},
