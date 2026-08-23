@@ -88,6 +88,7 @@ func parseMacctlCleanupPlan(class string, stdout []byte) (comparison.CandidateSe
 		skips      = map[string]int{}
 		arrayCount int
 		seen       bool
+		eligible   int
 	)
 	for index, candidate := range plan.Candidates {
 		if candidate.Class == "" {
@@ -112,6 +113,9 @@ func parseMacctlCleanupPlan(class string, stdout []byte) (comparison.CandidateSe
 			continue
 		}
 		paths = append(paths, filepath.Clean(candidate.Path))
+		if candidate.Eligibility == "auto" {
+			eligible++
+		}
 	}
 
 	if !present && !seen {
@@ -131,8 +135,7 @@ func parseMacctlCleanupPlan(class string, stdout []byte) (comparison.CandidateSe
 		}
 	}
 
-	eligible := len(paths)
-	discovered := eligible
+	discovered := len(paths)
 	for _, count := range skips {
 		discovered += count
 	}
@@ -177,16 +180,10 @@ func macctlCandidateSkip(candidate macctlCandidate) (bool, string) {
 	case "auto":
 		return false, ""
 	case "review":
-		// A review candidate is discovered and matched but will never be acted
-		// on without a human, which is exactly what hostctl means by a review
-		// class: SPEC 11 retains such candidates with reason eligibility_review
-		// and contributes no plan actions, so its eligible count for a review
-		// class is always zero. Counting the incumbent's review-listed entries
-		// as eligible would hold "passed every gate including auto-eligibility"
-		// against "would be listed for a human to look at", and no review class
-		// could ever compare equal on any host. Recorded as a skip so the entry
-		// still appears in the discovered total.
-		return true, "eligibility_review"
+		// Review is matched, not eligible. Paths must still carry the entry so
+		// M1 can compare hostctl's matched set against what the incumbent listed
+		// for a human. EligibleCount stays 0.
+		return false, ""
 	default:
 		if candidate.Reason != "" {
 			return true, candidate.Reason
