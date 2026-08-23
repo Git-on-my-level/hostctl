@@ -891,6 +891,11 @@ type applyFixture struct {
 func newApplyFixture(t *testing.T) *applyFixture {
 	t.Helper()
 	root := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = resolved
 	fixture := &applyFixture{
 		root:      root,
 		targets:   filepath.Join(root, "targets"),

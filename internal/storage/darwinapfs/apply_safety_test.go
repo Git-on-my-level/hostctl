@@ -260,6 +260,9 @@ func TestDarwinHostApplyToolsProduceSupportedCapability(t *testing.T) {
 func newGitProbeFixture(t *testing.T, relative, content, ignore string) string {
 	t.Helper()
 	repo := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(repo); err == nil {
+		repo = resolved
+	}
 	gitRun(t, repo, "init", "-q")
 	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(ignore), 0o600); err != nil {
 		t.Fatal(err)

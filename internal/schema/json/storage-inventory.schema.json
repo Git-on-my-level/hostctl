@@ -30,10 +30,11 @@
           "type": "array",
           "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["name", "matched_candidates", "paths"],
+            "required": ["name", "matched_candidates", "eligible_candidates", "paths"],
             "properties": {
               "name": {"type": "string", "minLength": 1},
               "matched_candidates": {"type": "integer", "minimum": 0},
+              "eligible_candidates": {"type": "integer", "minimum": 0},
               "paths": {"type": "array", "items": {"type": "string", "minLength": 1}}
             }
           }
