@@ -1,0 +1,11 @@
+domain: gui/501
+unit: com.dazheng.mac-cleanup
+path: /Users/dazheng/Library/LaunchAgents/com.dazheng.mac-cleanup.plist
+state: not running
+active count: 0
+runs: 1
+last exit code: 0
+calendar hour: 4
+calendar minute: 15
+spawn type: background
+properties: low priority i/o | inferred program | managed LWCR

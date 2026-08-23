@@ -1,0 +1,77 @@
+package app
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"hostctl/internal/config"
+	"hostctl/internal/contract"
+	"hostctl/internal/supervisor"
+)
+
+type commandSupervisor struct{ applied []string }
+
+func (f *commandSupervisor) ID() string { return "supervisor/test" }
+func (f *commandSupervisor) Derive(_ config.Supervisor, p supervisor.Paths) ([]supervisor.Artifact, error) {
+	return []supervisor.Artifact{{Name: "hostctl.test", Path: filepath.Join(p.Home, "unit"), Content: "hostctl-derived-v1\n"}}, nil
+}
+func (f *commandSupervisor) Observe(_ config.Supervisor, _ supervisor.Paths, a []supervisor.Artifact) supervisor.State {
+	return supervisor.State{Available: true, Writable: true, Adapter: f.ID(), Evidence: "fixture", Drift: []supervisor.Drift{{Artifact: a[0].Name, Property: "exists", Expected: "true", Actual: "false"}}}
+}
+func (f *commandSupervisor) Apply(op string, _ config.Supervisor, _ supervisor.Paths, _ []supervisor.Artifact) error {
+	f.applied = append(f.applied, op)
+	return nil
+}
+
+func TestSupervisorPlanApplyRoundTripIsExplicit(t *testing.T) {
+	now := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
+	configRoot := t.TempDir()
+	data, err := os.ReadFile(filepath.Join("testdata", "storage-m5-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := strings.ReplaceAll(string(data), "__ROOT__", t.TempDir())
+	contents = strings.Replace(contents, `"classes": {`, `"supervisor":{"schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"previous.test","path":"/previous.test"}},"classes": {`, 1)
+	appWriteConfig(t, configRoot, contents)
+	appInitGit(t, configRoot)
+	home := t.TempDir()
+	fake := &commandSupervisor{}
+	hostID := "darwin:LIVE"
+	a := &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: &fakeStorage{}, Supervisor: fake, Host: func() contract.Host { return contract.Host{ID: &hostID, Basis: "fixture"} }, SupervisorPaths: func(config.Source) (supervisor.Paths, error) {
+		return supervisor.Paths{Home: home, Binary: "/bin/hostctl", Config: configRoot}, nil
+	}}
+	before := appSnapshot(t, home)
+	doctor, doctorExit := a.Run(Request{Command: "storage.doctor", ConfigPath: configRoot})
+	if doctorExit != contract.ExitRefusal {
+		t.Fatalf("doctor exit=%d envelope=%+v", doctorExit, doctor)
+	}
+	if _, ok := doctor.Result.(map[string]any)["supervisor"]; !ok {
+		t.Fatal("doctor omitted supervisor drift projection")
+	}
+	if got := appSnapshot(t, home); got != before || len(fake.applied) != 0 {
+		t.Fatalf("doctor mutated supervisor domain or applied: before=%s after=%s calls=%v", before, got, fake.applied)
+	}
+	planned, exit := a.Run(Request{Command: "supervisor.plan", ConfigPath: configRoot, Operation: "install"})
+	if exit != 0 || !planned.OK {
+		t.Fatalf("plan exit=%d envelope=%+v", exit, planned)
+	}
+	if got := appSnapshot(t, home); got != before {
+		t.Fatalf("plan mutated home\nbefore=%s\nafter=%s", before, got)
+	}
+	planData, err := json.Marshal(planned.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(planPath, planData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	applied, exit := a.Run(Request{Command: "supervisor.apply", ConfigPath: configRoot, PlanPath: planPath})
+	if exit != 0 || !applied.OK || len(fake.applied) != 1 || fake.applied[0] != "install" {
+		t.Fatalf("apply exit=%d envelope=%+v calls=%v", exit, applied, fake.applied)
+	}
+}

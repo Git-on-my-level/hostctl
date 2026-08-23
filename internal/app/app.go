@@ -19,6 +19,7 @@ import (
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/supervisor"
 )
 
 var Version = "0.3.0-dev"
@@ -39,11 +40,13 @@ type StorageApplySafetyProber interface {
 }
 
 type App struct {
-	Now         func() time.Time
-	Sleep       func(time.Duration)
-	Storage     StorageAdapter
-	Host        func() contract.Host
-	SourcePaths func() (configsource.Paths, error)
+	Now             func() time.Time
+	Sleep           func(time.Duration)
+	Storage         StorageAdapter
+	Supervisor      supervisor.Adapter
+	Host            func() contract.Host
+	SourcePaths     func() (configsource.Paths, error)
+	SupervisorPaths func(config.Source) (supervisor.Paths, error)
 	// ApplyRemove and ApplyBeforeAction are narrow test seams around the only
 	// destructive syscall in hostctl. Production leaves them nil and therefore
 	// uses os.Remove with no callback.
@@ -56,7 +59,7 @@ type App struct {
 }
 
 func New() *App {
-	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Host: host.Identity, SourcePaths: configsource.DefaultPaths}
+	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths}
 }
 
 type Request struct {
@@ -74,8 +77,9 @@ type Request struct {
 	// explicit reference to a complete plan artifact SPEC §5 requires. It is a
 	// separate field from Plan because the same flag token is a boolean dry-run
 	// switch for `config source init|update`.
-	PlanPath string
-	DryRun   bool
+	PlanPath  string
+	DryRun    bool
+	Operation string
 	// MatchedSet is the inventory-only opt-in that includes the pre-budget
 	// matched candidate paths in the result. Default inventory stays bounded.
 	MatchedSet bool
@@ -129,12 +133,33 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		return a.runStorageApply(request, source, envelope)
 	case "storage.auto":
 		return a.runStorageAuto(request, source, envelope)
+	case "capabilities.supervisor":
+		return a.runSupervisorCapabilities(request, source, envelope)
+	case "supervisor.plan":
+		return a.runSupervisorPlan(request, source, envelope)
+	case "supervisor.apply":
+		return a.runSupervisorApply(request, source, envelope)
 	default:
 		// Unreachable through Parse, which only ever produces commands declared in
 		// command-contract.json; kept as the fail-closed answer for a programmatic
 		// caller that builds a Request and calls Run directly.
 		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "command is not implemented", map[string]any{"command": request.Command})
 	}
+}
+
+func defaultSupervisorPaths(source config.Source) (supervisor.Paths, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return supervisor.Paths{}, err
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		return supervisor.Paths{}, err
+	}
+	if source.Identity.Source == nil {
+		return supervisor.Paths{}, errors.New("config source path unavailable")
+	}
+	return supervisor.HostPaths(home, binary, *source.Identity.Source), nil
 }
 
 func (a *App) resolveConfig(explicit string, hostID *string, now time.Time) (config.Source, configsource.Status) {
@@ -378,6 +403,22 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 	}
 	result, healthy := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
+	if source.Storage.Supervisor != nil {
+		state, observeErr := a.observeSupervisor(source)
+		if observeErr != nil {
+			result["supervisor"] = map[string]any{"available": false, "evidence": observeErr.Error()}
+			fs := result["findings"].([]finding)
+			result["findings"] = append(fs, finding{"supervisor_unavailable", "information", "the prescribed user supervisor could not be observed", map[string]any{"error": observeErr.Error()}})
+		} else {
+			result["supervisor"] = state
+			if len(state.Drift) > 0 {
+				healthy = false
+				result["healthy"] = false
+				fs := result["findings"].([]finding)
+				result["findings"] = append(fs, finding{"supervisor_unit_drift", "critical", "derived supervisor artifacts differ from the installed artifacts", map[string]any{"drift": state.Drift}})
+			}
+		}
+	}
 	envelope.Result = result
 	if !healthy {
 		envelope.OK = false
@@ -1063,6 +1104,12 @@ func (a *App) Parse(args []string) (Request, error) {
 				return Request{}, fmt.Errorf("--dry-run may be specified once")
 			}
 			request.DryRun = true
+		case "--operation":
+			if i+1 >= len(args) || request.Operation != "" {
+				return Request{}, fmt.Errorf("--operation requires exactly one operation")
+			}
+			i++
+			request.Operation = args[i]
 		case "--matched-set":
 			if request.MatchedSet {
 				return Request{}, fmt.Errorf("--matched-set may be specified once")
@@ -1079,6 +1126,10 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "config.lint"
 	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "storage":
 		request.Command = "capabilities.storage"
+	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "supervisor":
+		request.Command = "capabilities.supervisor"
+	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
+		request.Command = "supervisor." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto"):
 		request.Command = "storage." + positionals[1]
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
@@ -1088,7 +1139,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
 		// documented no-envelope exception, and `hostctl help` is its structured
 		// counterpart.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {help [--topic NAME]|explain --code CODE|context|schema|version|capabilities storage|storage status|storage inventory|storage doctor|storage plan|storage auto|config lint --config DIR|config source init|status|update}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {help [--topic NAME]|explain --code CODE|context|schema|version|capabilities storage|supervisor|storage status|inventory|doctor|plan|apply|auto|supervisor plan|apply|config lint --config DIR|config source init|status|update}")
 	}
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
@@ -1105,8 +1156,17 @@ func (a *App) Parse(args []string) (Request, error) {
 	if request.Command == "storage.apply" && request.PlanPath == "" {
 		return Request{}, fmt.Errorf("storage apply requires --plan PATH")
 	}
-	if request.PlanPath != "" && request.Command != "storage.apply" {
-		return Request{}, fmt.Errorf("--plan takes a plan artifact path only for storage apply")
+	if request.Command == "supervisor.apply" && request.PlanPath == "" {
+		return Request{}, fmt.Errorf("supervisor apply requires --plan PATH")
+	}
+	if request.PlanPath != "" && request.Command != "storage.apply" && request.Command != "supervisor.apply" {
+		return Request{}, fmt.Errorf("--plan takes a plan artifact path only for storage apply or supervisor apply")
+	}
+	if request.Command == "supervisor.plan" && request.Operation == "" {
+		return Request{}, fmt.Errorf("supervisor plan requires --operation")
+	}
+	if request.Operation != "" && request.Command != "supervisor.plan" {
+		return Request{}, fmt.Errorf("--operation is valid only for supervisor plan")
 	}
 	if request.DryRun && request.Command != "storage.apply" {
 		return Request{}, fmt.Errorf("--dry-run is valid only for storage apply")

@@ -67,7 +67,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M2 — bounded Darwin mutation | mutating apply, safety gates, candidate-atomic gating and journal rotation implemented; both dogfood defects fixed and re-dogfooded |
 | M2L — bounded headless Linux mutation | not started |
 | M3 — typed fleet collection | not started |
-| M4 — supervisor class and self-scheduling | `auto` verb landed; criteria 3 and 4 met. Criteria 1, 2, 5–7 (supervisor units) not started |
+| M4 — supervisor class and self-scheduling | criteria 1–7 implemented and test-gated; real-host unit comparison recorded; cutover intentionally not performed while the incumbent is loaded |
 | M5 — first cutover | not started; scope changed to full cutover, all five Host B classes |
 | M6 — the next class | not started |
 
@@ -601,8 +601,11 @@ outcomes, and an `auto` run whose every action is `already_absent` exits nonzero
 with `ineffective_reclaim`. The truncation test asserts the *tree* is unchanged,
 not merely the exit code.
 
-Criteria 1, 2 and 5–7 are untouched: no unit derivation, no ownership boundary,
-no recorded unit comparison. `auto` exists; nothing schedules it yet.
+Criteria 1, 2 and 5–7 landed with the shared supervisor interface. Golden and
+lifecycle tests cover the derived Darwin LaunchAgent and Linux systemd user
+timer/service; the real-host field comparison is recorded under
+`docs/comparison/m5-mbp-m4-supervisor-findings.md`. The live incumbent remains
+loaded, so the refusal gate deliberately prevents enabling hostctl there.
 
 ### Two gaps this exposed
 

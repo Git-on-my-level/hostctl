@@ -121,6 +121,8 @@ func harnessRequiredFlagArgs(command harnessCommand) []string {
 			// (SPEC §5). A path that names nothing is deliberate: apply must
 			// produce a well-formed envelope for a plan that is not there.
 			args = append(args, "--plan", "/nonexistent/conformance-plan.json")
+		case "--operation":
+			args = append(args, "--operation", "install")
 		default:
 			args = append(args, flag)
 		}

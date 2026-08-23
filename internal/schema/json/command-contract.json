@@ -63,6 +63,14 @@
       "flags": ["--config", "--require"],
       "result_schema": "capabilities.schema.json"
     },
+    "capabilities.supervisor": {
+      "argv": ["capabilities", "supervisor"],
+      "description": "Report the common user-supervisor capability and observed derived-unit state. This command is read-only.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 4, 5],
+      "flags": ["--config"]
+    },
     "storage.status": {
       "argv": ["storage", "status"],
       "side_effect_class": "read_only",
@@ -115,6 +123,24 @@
       "allowed_exits": [0, 2, 3, 4, 5],
       "flags": ["--config", "--class"],
       "result_schema": "storage-auto-result.schema.json"
+    },
+    "supervisor.plan": {
+      "argv": ["supervisor", "plan"],
+      "description": "Derive a frozen supervisor plan for install, enable, disable, remove, cutover, or reverse. Produces no host mutation.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 1, 4, 5],
+      "flags": ["--config", "--operation"],
+      "required_flags": ["--operation"]
+    },
+    "supervisor.apply": {
+      "argv": ["supervisor", "apply"],
+      "description": "Validate and execute one frozen supervisor plan. Ownership and single-authority gates are re-checked immediately before mutation.",
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--plan"],
+      "required_flags": ["--plan"]
     },
     "config.source.status": {
       "argv": ["config", "source", "status"],
