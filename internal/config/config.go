@@ -121,6 +121,12 @@ type Class struct {
 	// a worktree-scoped candidate. Required when eligibility is auto and the
 	// handler discovers worktrees.
 	ActiveClaim *ActiveClaim `json:"active_claim,omitempty"`
+	Destroy     *Destroy     `json:"destroy,omitempty"`
+}
+
+type Destroy struct {
+	Scope         string   `json:"scope"`
+	ArtifactNames []string `json:"artifact_names,omitempty"`
 }
 
 type ActiveClaim struct {
@@ -963,7 +969,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		if class.Eligibility == "auto" && class.Handler == "worktree_reclaim" && (class.ActiveClaim == nil || class.ActiveClaim.Document == "") {
 			check(true, "config_auto_worktree_claim_required", fmt.Sprintf("class %s is eligibility:auto on worktree_reclaim and must declare active_claim; absence of a human is not approval", name), classPath+"/active_claim", nil)
 		}
-		check(class.Handler != "bounded_tree" && class.Handler != "worktree_artifacts", "config_handler_invalid", fmt.Sprintf("class %s handler is not supported", name), classPath+"/handler", class.Handler)
+		check(class.Handler != "bounded_tree" && class.Handler != "worktree_artifacts" && class.Handler != "worktree_reclaim", "config_handler_invalid", fmt.Sprintf("class %s handler is not supported", name), classPath+"/handler", class.Handler)
 		check(class.Age.MinAgeHours < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_age_hours must not be negative", name), classPath+"/age/min_age_hours", class.Age.MinAgeHours)
 		check(class.Coverage.MinDiscoveredItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_discovered_items must not be negative", name), classPath+"/coverage/min_discovered_items", class.Coverage.MinDiscoveredItems)
 		check(class.Coverage.MinMatchedItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_matched_items must not be negative", name), classPath+"/coverage/min_matched_items", class.Coverage.MinMatchedItems)
@@ -977,8 +983,17 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 
 		discovery := class.HandlerParameters.Discovery
 		discoveryPath := classPath + "/handler_parameters/discovery"
-		check(discovery.Mode != "bounded" && discovery.Mode != "staged_worktrees", "config_discovery_mode_invalid", fmt.Sprintf("class %s discovery mode is not supported", name), discoveryPath+"/mode", discovery.Mode)
+		check(discovery.Mode != "bounded" && discovery.Mode != "staged_worktrees" && discovery.Mode != "linked_worktrees", "config_discovery_mode_invalid", fmt.Sprintf("class %s discovery mode is not supported", name), discoveryPath+"/mode", discovery.Mode)
 		check((class.Handler == "bounded_tree") != (discovery.Mode == "bounded"), "config_handler_discovery_mismatch", fmt.Sprintf("class %s handler and discovery mode disagree", name), discoveryPath+"/mode", discovery.Mode)
+		check((class.Handler == "worktree_reclaim") != (discovery.Mode == "linked_worktrees"), "config_handler_discovery_mismatch", fmt.Sprintf("class %s handler and discovery mode disagree", name), discoveryPath+"/mode", discovery.Mode)
+		if class.Handler == "worktree_reclaim" {
+			if class.Destroy == nil || (class.Destroy.Scope != "worktree" && class.Destroy.Scope != "artifacts") {
+				check(true, "config_destroy_scope_invalid", fmt.Sprintf("class %s worktree_reclaim requires destroy.scope worktree or artifacts", name), classPath+"/destroy/scope", nil)
+			}
+			if class.Destroy != nil && class.Destroy.Scope == "worktree" && discovery.WorktreeMaxDepth < 0 {
+				check(true, "config_value_out_of_range", fmt.Sprintf("class %s worktree_max_depth must not be negative", name), discoveryPath+"/worktree_max_depth", discovery.WorktreeMaxDepth)
+			}
+		}
 		if discovery.Mode == "staged_worktrees" {
 			check(discovery.WorktreeMarker == "", "config_value_required", fmt.Sprintf("class %s worktree_marker must not be empty", name), discoveryPath+"/worktree_marker", discovery.WorktreeMarker)
 			check(discovery.WorktreeMaxDepth < 0, "config_value_out_of_range", fmt.Sprintf("class %s worktree_max_depth must not be negative", name), discoveryPath+"/worktree_max_depth", discovery.WorktreeMaxDepth)

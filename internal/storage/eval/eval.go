@@ -109,6 +109,8 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		var found []string
 		if class.HandlerParameters.Discovery.Mode == "staged_worktrees" {
 			found, err = discoverStaged(root, class, &report)
+		} else if class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
+			found, err = discoverLinked(root, class, &report)
 		} else {
 			found, err = discoverBounded(root, class, &report)
 		}
@@ -352,6 +354,50 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 	return matches, nil
 }
 
+func discoverLinked(root config.Root, class config.Class, report *Report) ([]string, error) {
+	maxDepth := class.HandlerParameters.Discovery.WorktreeMaxDepth
+	var matched []string
+	err := filepath.WalkDir(root.Path, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if path != root.Path && recordVanished(report, path, walkErr) {
+				return nil
+			}
+			return walkErr
+		}
+		if path == root.Path {
+			return nil
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(root.Path, path)
+		if pathDepth(rel) > maxDepth {
+			return filepath.SkipDir
+		}
+		linked, err := vcs.IsLinkedWorktree(path)
+		if err != nil {
+			return err
+		}
+		if !linked {
+			return nil
+		}
+		report.DiscoveredCandidates++
+		registered, err := vcs.IsRegisteredLinked(path)
+		if err != nil {
+			report.State = "indeterminate"
+			addEvidence(report, path, "worktree_indeterminate", err.Error())
+			return filepath.SkipDir
+		}
+		if !registered {
+			addEvidence(report, path, "worktree_unregistered", "registry does not claim this path")
+			return filepath.SkipDir
+		}
+		matched = append(matched, path)
+		return filepath.SkipDir
+	})
+	return matched, err
+}
+
 func selectorMatches(path, name string, isDir, allChildren bool, class config.Class) (bool, error) {
 	matched := allChildren
 	ok, err := matchesAnyGlob(class.NameGlobs, name)
@@ -375,7 +421,7 @@ func evaluateCandidate(path string, class config.Class, now time.Time, report *R
 	if err != nil {
 		return c, false, false, err
 	}
-	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" {
+	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" || class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
 		state := vcs.Inspect(path)
 		if !state.Clean {
 			c.Reason = "vcs_clean:" + state.Reason

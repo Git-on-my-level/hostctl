@@ -25,7 +25,7 @@
         "properties": {
           "name": {"type": "string", "minLength": 1},
           "eligibility": {"enum": ["auto", "review"]},
-          "handler": {"enum": ["bounded_tree", "worktree_artifacts"]},
+          "handler": {"enum": ["bounded_tree", "worktree_artifacts", "worktree_reclaim"]},
           "root_count": {"type": "integer", "minimum": 1}
         }
       }

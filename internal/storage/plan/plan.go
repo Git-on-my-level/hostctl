@@ -16,6 +16,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/eval"
+	"hostctl/internal/vcs"
 )
 
 const SchemaVersion = "2.0"
@@ -170,6 +171,20 @@ func Build(input BuildInput) (Artifact, error) {
 			actions, err := expand(className, path, &report)
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
+			}
+			if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+				admin, adminErr := vcs.AdminDir(path)
+				if adminErr != nil {
+					return Artifact{}, fmt.Errorf("class %s target %s admin dir: %w", className, path, adminErr)
+				}
+				adminActions, adminErr := expand(className, admin, &report)
+				if adminErr != nil {
+					return Artifact{}, fmt.Errorf("class %s target %s admin expand: %w", className, path, adminErr)
+				}
+				for i := range adminActions {
+					adminActions[i].CandidateRoot = path
+				}
+				actions = append(actions, adminActions...)
 			}
 			if len(actions) == 0 {
 				continue

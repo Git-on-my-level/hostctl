@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -222,5 +223,64 @@ func TestReviewClassContributesNoPlanActions(t *testing.T) {
 	}
 	if len(artifact.Actions) != 0 || artifact.ClassCounts["review"].PlannedActions != 0 {
 		t.Fatalf("review class leaked automatic actions: %+v", artifact)
+	}
+}
+
+func TestWorktreeReclaimPlanEndsWithAdminDir(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	linked := filepath.Join(root, "linked")
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(main, "init", "-q")
+	run(main, "commit", "--allow-empty", "-qm", "one")
+	run(main, "worktree", "add", "-q", linked)
+	admin, err := os.ReadFile(filepath.Join(linked, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminDir := strings.TrimSpace(strings.TrimPrefix(string(admin), "gitdir: "))
+	class := config.Class{Eligibility: "auto", Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree"}, HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}}
+	report := eval.Evaluate("trees", class, time.Now().Add(time.Second))
+	if report.EligibleCandidates != 1 {
+		t.Fatalf("eligible=%d retained=%+v evidence=%+v", report.EligibleCandidates, report.Retained, report.EvidenceSample)
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 10000
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{HostID: "linux:LIVE", AdapterID: "storage/linux-fs", AdapterVersion: "2.1.0", HostctlVersion: "0.3.0", Now: time.Date(2026, 8, 22, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Reports: map[string]eval.Report{"trees": report}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) < 3 {
+		t.Fatalf("expected worktree + admin expansion, got %d: %+v", len(artifact.Actions), artifact.Actions)
+	}
+	last := artifact.Actions[len(artifact.Actions)-1].Path
+	if last != adminDir {
+		t.Fatalf("last action %s want admin %s", last, adminDir)
+	}
+	sawWorktree := -1
+	for i, action := range artifact.Actions {
+		if action.Path == linked {
+			sawWorktree = i
+		}
+		if action.Operation == "git_worktree_remove" {
+			t.Fatalf("plan used VCS remove primitive: %+v", action)
+		}
+	}
+	if sawWorktree < 0 || sawWorktree >= len(artifact.Actions)-1 {
+		t.Fatalf("worktree dir missing or after admin: last=%s actions=%+v", last, artifact.Actions)
 	}
 }

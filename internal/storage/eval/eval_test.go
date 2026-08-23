@@ -696,6 +696,55 @@ func TestMidRebaseEmptyStatusIsRetained(t *testing.T) {
 	}
 }
 
+func TestLinkedWorktreeUnregisteredIsNotMatched(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	linked := filepath.Join(root, "linked")
+	fake := filepath.Join(root, "fake")
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(main, "init", "-q")
+	run(main, "commit", "--allow-empty", "-qm", "one")
+	run(main, "worktree", "add", "-q", linked)
+	if err := os.Mkdir(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fake, ".git"), []byte("gitdir: /tmp/does-not-exist\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Handler = "worktree_reclaim"
+	class.Destroy = &config.Destroy{Scope: "worktree"}
+	class.HandlerParameters.Discovery = config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	report := Evaluate("trees", class, time.Now().Add(time.Second))
+	if report.DiscoveredCandidates != 2 {
+		t.Fatalf("discovered=%d want 2 (linked + fake): state=%s evidence=%+v", report.DiscoveredCandidates, report.State, report.EvidenceSample)
+	}
+	if report.MatchedCandidates != 1 || len(report.MatchedPaths) != 1 || report.MatchedPaths[0] != linked {
+		t.Fatalf("matched=%v want only %s", report.MatchedPaths, linked)
+	}
+	unregistered := 0
+	for _, ev := range report.EvidenceSample {
+		if ev.Outcome == "worktree_unregistered" && ev.Path == fake {
+			unregistered++
+		}
+	}
+	if unregistered != 1 {
+		t.Fatalf("unregistered finding missing: %+v", report.EvidenceSample)
+	}
+}
+
 func assertionStatus(assertions []Assertion, name string) string {
 	for _, assertion := range assertions {
 		if assertion.Name == name {
