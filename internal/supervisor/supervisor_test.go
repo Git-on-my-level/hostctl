@@ -356,11 +356,24 @@ func TestCutoverAndReverseNeverOverlapAuthorities(t *testing.T) {
 			if r.incumbent || !r.loaded {
 				t.Fatalf("cutover state incumbent=%v hostctl=%v", r.incumbent, r.loaded)
 			}
+			if goos == "darwin" {
+				if _, err := os.Stat(spec.PreviousAuthority.Path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("incumbent plist still in the auto-load path after cutover")
+				}
+				if _, err := os.Stat(spec.PreviousAuthority.Path + ".hostctl-cutover-disabled"); err != nil {
+					t.Fatalf("incumbent was not parked: %v", err)
+				}
+			}
 			if err := a.Apply("reverse", spec, paths, artifacts); err != nil {
 				t.Fatal(err)
 			}
 			if !r.incumbent || r.loaded {
 				t.Fatalf("reverse state incumbent=%v hostctl=%v", r.incumbent, r.loaded)
+			}
+			if goos == "darwin" {
+				if _, err := os.Stat(spec.PreviousAuthority.Path); err != nil {
+					t.Fatalf("reverse did not restore incumbent plist: %v", err)
+				}
 			}
 		})
 	}

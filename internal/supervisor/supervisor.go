@@ -350,14 +350,19 @@ func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 		}
 		return remove(a)
 	case "cutover":
-		if _, e := os.Stat(s.PreviousAuthority.Path); e != nil {
-			return fmt.Errorf("incumbent unit not observed: %w", e)
+		if e := requireDerivedInstalled(a); e != nil {
+			return e
 		}
 		if _, e := l.run.Run("launchctl", "bootout", s.PreviousAuthority.Unit); e != nil {
-			return e
+			if e := ignoreNotLoaded(e); e != nil {
+				return e
+			}
 		}
 		if _, e := l.run.Run("launchctl", "print", s.PreviousAuthority.Unit); e == nil {
 			return errors.New("incumbent remained active")
+		}
+		if e := persistDisableIncumbent(s.PreviousAuthority.Path); e != nil {
+			return e
 		}
 		return l.Apply("enable", s, p, a)
 	case "reverse":
@@ -366,6 +371,9 @@ func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 		}
 		if _, e := l.run.Run("launchctl", "print", own); e == nil {
 			return errors.New("hostctl unit remained active")
+		}
+		if e := restoreIncumbent(s.PreviousAuthority.Path); e != nil {
+			return e
 		}
 		_, e := l.run.Run("launchctl", "bootstrap", domain, s.PreviousAuthority.Path)
 		return e
@@ -482,6 +490,32 @@ func xml(v string) string {
 	return r.Replace(v)
 }
 func systemdQuote(v string) string { return `"` + strings.ReplaceAll(v, `"`, `\"`) + `"` }
+func persistDisableIncumbent(path string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("incumbent path is empty")
+	}
+	disabled := path + ".hostctl-cutover-disabled"
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if _, disabledErr := os.Stat(disabled); disabledErr == nil {
+				return nil
+			}
+		}
+		return fmt.Errorf("incumbent unit not observed: %w", err)
+	}
+	return os.Rename(path, disabled)
+}
+
+func restoreIncumbent(path string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("incumbent path is empty")
+	}
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	return os.Rename(path+".hostctl-cutover-disabled", path)
+}
+
 func ignoreNotLoaded(err error) error {
 	if err != nil && strings.Contains(err.Error(), "not loaded") {
 		return nil
