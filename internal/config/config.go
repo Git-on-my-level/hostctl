@@ -564,7 +564,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			continue
 		}
 		requireKeys(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description")
-		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description")
+		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description", "active_claim", "destroy")
 		checkStrings(c, class, classPath, "eligibility", "handler", "description")
 		checkStringArrays(c, class, classPath, "name_globs", "protect_markers", "disposable_markers", "require_sentinels", "exact_pins", "entry_types")
 		checkIntegers(c, class, classPath, "min_size_bytes")
@@ -633,6 +633,8 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
+		{"destroy", []string{"scope", "artifact_names"}},
+		{"active_claim", []string{"authority_id", "document"}},
 	}
 	for _, item := range objects {
 		raw, exists := class[item.key]
