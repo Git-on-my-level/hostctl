@@ -4,7 +4,7 @@
   "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
   "host_nick": "m5-mbp",
   "hostctl_binary": "/tmp/hostctl-m1/hostctl",
-  "config_path": "/tmp/hostctl-m1/config",
+  "config_path": "/tmp/hostctl-m1/config-current",
   "quiescence": {
     "basis": "A host whose TMPDIR is one of the classes under test is never byte-for-byte quiescent, so requiring an unchanged inventory digest would make every window unusable and would tempt a later reviewer to explain the change away. The gate is instead structural: adapter identity, container identity and total size, allocation unit, volume membership, and each volume's identity must be unchanged across the window. Byte counters and the observation timestamp move continuously on a live machine and are compared as tolerance-bearing measurements, not as identity. Candidate-set stability is gated separately and per class, by re-running plan after the incumbent (plan A vs plan B).",
     "volatile_pointers": [
@@ -36,12 +36,6 @@
         "plan",
         "--class",
         "labelled-trash",
-        "--class",
-        "os-temp-omi",
-        "--class",
-        "xcode-derived",
-        "--class",
-        "scratch-unlabelled",
         "--json"
       ],
       "incumbent_timeout_seconds": 300
@@ -54,13 +48,7 @@
         "cleanup",
         "plan",
         "--class",
-        "labelled-trash",
-        "--class",
         "os-temp-omi",
-        "--class",
-        "xcode-derived",
-        "--class",
-        "scratch-unlabelled",
         "--json"
       ],
       "incumbent_timeout_seconds": 300
@@ -73,13 +61,7 @@
         "cleanup",
         "plan",
         "--class",
-        "labelled-trash",
-        "--class",
-        "os-temp-omi",
-        "--class",
         "xcode-derived",
-        "--class",
-        "scratch-unlabelled",
         "--json"
       ],
       "incumbent_timeout_seconds": 300
@@ -92,16 +74,23 @@
         "cleanup",
         "plan",
         "--class",
-        "labelled-trash",
-        "--class",
-        "os-temp-omi",
-        "--class",
-        "xcode-derived",
-        "--class",
         "scratch-unlabelled",
         "--json"
       ],
-      "incumbent_timeout_seconds": 300
+      "incumbent_timeout_seconds": 600
+    },
+    {
+      "class": "worktrees",
+      "parser": "macctl_cleanup_plan",
+      "incumbent_argv": [
+        "/Users/dazheng/.local/bin/macctl",
+        "cleanup",
+        "plan",
+        "--class",
+        "worktrees",
+        "--json"
+      ],
+      "incumbent_timeout_seconds": 600
     }
   ],
   "evidence": [
@@ -149,8 +138,15 @@
     },
     {
       "kind": "filesystem_snapshot",
+      "description": "worktrees class root: linked worktrees registered by their repositories",
+      "path": "/Volumes/Ephemeral/scratch/worktrees",
+      "method": "listing_digest",
+      "max_depth": 1
+    },
+    {
+      "kind": "filesystem_snapshot",
       "description": "the shipped prescription: a read-only run must not touch the config tree the recorder handed hostctl",
-      "path": "/tmp/hostctl-m1/config",
+      "path": "/tmp/hostctl-m1/config-current",
       "method": "listing_digest",
       "max_depth": 3
     },
