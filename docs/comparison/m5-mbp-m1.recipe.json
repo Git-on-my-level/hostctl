@@ -4,7 +4,7 @@
   "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
   "host_nick": "m5-mbp",
   "hostctl_binary": "/tmp/hostctl-m1/hostctl",
-  "config_path": "/tmp/hostctl-m1/config-current",
+  "config_path": "/tmp/hostctl-m1/config-current/hosts/m5-mbp",
   "quiescence": {
     "basis": "A host whose TMPDIR is one of the classes under test is never byte-for-byte quiescent, so requiring an unchanged inventory digest would make every window unusable and would tempt a later reviewer to explain the change away. The gate is instead structural: adapter identity, container identity and total size, allocation unit, volume membership, and each volume's identity must be unchanged across the window. Byte counters and the observation timestamp move continuously on a live machine and are compared as tolerance-bearing measurements, not as identity. Candidate-set stability is gated separately and per class, by re-running plan after the incumbent (plan A vs plan B).",
     "volatile_pointers": [
@@ -146,7 +146,7 @@
     {
       "kind": "filesystem_snapshot",
       "description": "the shipped prescription: a read-only run must not touch the config tree the recorder handed hostctl",
-      "path": "/tmp/hostctl-m1/config-current",
+      "path": "/tmp/hostctl-m1/config-current/hosts/m5-mbp",
       "method": "listing_digest",
       "max_depth": 3
     },
