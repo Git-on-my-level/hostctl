@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0",
-  "host_id": "darwin:7D2F29F4-EB3F-5C28-B819-31BB1B800B20",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
   "derived": {
     "adapter": "supervisor/launchd-user",
     "binary": "/Users/dazheng/.local/bin/hostctl",
-    "config": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout",
+    "config": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
     "home": "/Users/dazheng",
     "schedule": {"hour": 4, "minute": 15}
   },
