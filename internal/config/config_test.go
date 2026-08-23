@@ -44,9 +44,13 @@ func TestResolveWithManagedSelectsHostAndPreservesExplicitOverride(t *testing.T)
 	explicit := filepath.Join(base, "explicit")
 	writeConfig(t, explicit, configJSON(live, now.Add(-time.Hour), now.Add(time.Hour), ""))
 	initGit(t, explicit)
+	want, err := filepath.EvalSymlinks(explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	source, _ = ResolveWithManaged(explicit, &live, now, paths)
-	if source.Identity.Source == nil || *source.Identity.Source != explicit || source.Identity.State != "ready" {
-		t.Fatalf("explicit did not win: %+v", source.Identity)
+	if source.Identity.Source == nil || *source.Identity.Source != want || source.Identity.State != "ready" {
+		t.Fatalf("explicit did not win: %+v want %s", source.Identity, want)
 	}
 }
 

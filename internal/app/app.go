@@ -478,9 +478,10 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 		paths := append([]string{}, report.MatchedPaths...)
 		sort.Strings(paths)
 		classes = append(classes, map[string]any{
-			"name":               name,
-			"matched_candidates": report.MatchedCandidates,
-			"paths":              paths,
+			"name":                name,
+			"matched_candidates":  report.MatchedCandidates,
+			"eligible_candidates": report.EligibleCandidates,
+			"paths":               paths,
 		})
 	}
 	return map[string]any{"classes": classes}

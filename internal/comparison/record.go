@@ -827,9 +827,10 @@ func InventoryMatchedSet(result json.RawMessage, class string) (CandidateSet, er
 	var inventory struct {
 		MatchedSet *struct {
 			Classes []struct {
-				Name              string   `json:"name"`
-				MatchedCandidates int      `json:"matched_candidates"`
-				Paths             []string `json:"paths"`
+				Name               string   `json:"name"`
+				MatchedCandidates  int      `json:"matched_candidates"`
+				EligibleCandidates int      `json:"eligible_candidates"`
+				Paths              []string `json:"paths"`
 			} `json:"classes"`
 		} `json:"matched_set"`
 	}
@@ -846,7 +847,7 @@ func InventoryMatchedSet(result json.RawMessage, class string) (CandidateSet, er
 		set := CandidateSet{
 			Class:           class,
 			DiscoveredCount: entry.MatchedCandidates,
-			EligibleCount:   -1,
+			EligibleCount:   entry.EligibleCandidates,
 			Paths:           append([]string{}, entry.Paths...),
 			PathsComplete:   true,
 		}

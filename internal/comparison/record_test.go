@@ -82,27 +82,13 @@ func inventoryResult(freeBytes, totalBytes int64) map[string]any {
 	}
 }
 
-func planResult(class string, matched, eligible int, paths []string, truncated bool) map[string]any {
-	actions := []any{}
-	for _, path := range paths {
-		// Fixture candidates are single-entry expansions, so the candidate
-		// root is the path itself. That is what the comparison holds against
-		// the incumbent's candidate set.
-		actions = append(actions, map[string]any{"class": class, "candidate_root": path, "path": path})
-	}
-	reasons := []any{}
-	if truncated {
-		reasons = append(reasons, "max_action_items")
-	}
+func matchedSetResult(class string, matched, eligible int, paths []string) map[string]any {
 	return map[string]any{
-		"storage_classes": []any{class},
-		"class_counts": map[string]any{class: map[string]any{
-			"matched_candidates": matched, "eligible_candidates": eligible,
-			"planned_candidates": eligible, "planned_actions": len(paths), "vanished_candidates": 0,
-			"truncated": truncated, "truncation_reasons": reasons,
-		}},
-		"actions": actions,
-		"limits":  map[string]any{"truncated": false, "reasons": []any{}},
+		"matched_set": map[string]any{
+			"classes": []any{
+				map[string]any{"name": class, "matched_candidates": matched, "eligible_candidates": eligible, "paths": paths},
+			},
+		},
 	}
 }
 
@@ -148,7 +134,7 @@ func newHarness(t *testing.T, inventories [][]byte, planStdout []byte, incumbent
 	versionStdout := okEnvelope(t, map[string]any{"version": "0.3.0-m1"})
 	configPath := recipe.ConfigPath
 	inventoryKey := strings.Join([]string{binaryPath, "storage", "inventory", "--config", configPath}, " ")
-	planKey := strings.Join([]string{binaryPath, "storage", "plan", "--config", configPath, "--class", class}, " ")
+	matchedKey := strings.Join([]string{binaryPath, "storage", "inventory", "--config", configPath, "--class", class, "--matched-set"}, " ")
 
 	inventoryResults := make([]CommandResult, 0, len(inventories))
 	for _, stdout := range inventories {
@@ -158,7 +144,7 @@ func newHarness(t *testing.T, inventories [][]byte, planStdout []byte, incumbent
 	runner := &scriptedRunner{t: t, responses: map[string][]CommandResult{
 		strings.Join([]string{binaryPath, "version"}, " "): {{Stdout: versionStdout}},
 		inventoryKey: inventoryResults,
-		planKey:      {{Stdout: planStdout}},
+		matchedKey:   {{Stdout: planStdout}, {Stdout: planStdout}},
 		strings.Join(recipe.Classes[0].IncumbentArgv, " "): {{Stdout: incumbentStdout}},
 		strings.Join(recipe.FreeSpace.IncumbentArgv, " "):  {{Stdout: freeStdout}},
 		"/bin/ps -Ao pid,comm":                             {{Stdout: []byte("  PID COMM\n    1 /sbin/launchd\n")}},
@@ -224,7 +210,7 @@ func TestRecordedBundleValidatesAgainstSchema(t *testing.T) {
 	inventory := okEnvelope(t, inventoryResult(500_000_000_000, 1_000_000_000_000))
 	harness := newHarness(t,
 		[][]byte{inventory, inventory},
-		okEnvelope(t, planResult(class, 4, 2, paths, false)),
+		okEnvelope(t, matchedSetResult(class, 4, 2, paths)),
 		incumbentJSON(t, CandidateSet{Class: class, DiscoveredCount: 4, EligibleCount: 2, Paths: paths, PathsComplete: true}),
 		[]byte("500000000000\n"),
 	)
@@ -271,12 +257,12 @@ func TestRecordedBundleValidatesAgainstSchema(t *testing.T) {
 	// Plan A, the incumbent, and plan B, in that order, per class.
 	planKey := ""
 	for _, call := range harness.runner.calls {
-		if strings.Contains(call, "storage plan") {
+		if strings.Contains(call, "storage inventory") && strings.Contains(call, "--matched-set") {
 			planKey = call
 		}
 	}
 	if planKey == "" {
-		t.Fatal("storage plan was never run")
+		t.Fatal("storage inventory --matched-set was never run")
 	}
 	order := []int{}
 	for index, call := range harness.runner.calls {
@@ -332,7 +318,7 @@ func TestRecordDiscardsAWindowWhoseStructuralDigestMoved(t *testing.T) {
 	after := okEnvelope(t, inventoryResult(500_000_000_000, 999_999_999_999)) // total_bytes is not declared volatile
 	harness := newHarness(t,
 		[][]byte{before, after},
-		okEnvelope(t, planResult(class, 1, 1, paths, false)),
+		okEnvelope(t, matchedSetResult(class, 1, 1, paths)),
 		incumbentJSON(t, CandidateSet{Class: class, DiscoveredCount: 1, EligibleCount: 1, Paths: paths, PathsComplete: true}),
 		[]byte("500000000000\n"),
 	)
@@ -364,7 +350,7 @@ func TestRecordIgnoresDeclaredVolatilePointers(t *testing.T) {
 	after := okEnvelope(t, inventoryResult(499_000_000_000, 1_000_000_000_000))
 	harness := newHarness(t,
 		[][]byte{before, after},
-		okEnvelope(t, planResult(class, 1, 1, paths, false)),
+		okEnvelope(t, matchedSetResult(class, 1, 1, paths)),
 		incumbentJSON(t, CandidateSet{Class: class, DiscoveredCount: 1, EligibleCount: 1, Paths: paths, PathsComplete: true}),
 		[]byte("500000000000\n"),
 	)
@@ -387,7 +373,7 @@ func TestRecordRefusesTheWrongHost(t *testing.T) {
 	inventory := okEnvelope(t, inventoryResult(1, 2))
 	harness := newHarness(t,
 		[][]byte{inventory, inventory},
-		okEnvelope(t, planResult(class, 0, 0, nil, false)),
+		okEnvelope(t, matchedSetResult(class, 0, 0, nil)),
 		incumbentJSON(t, CandidateSet{Class: class}),
 		[]byte("1\n"),
 	)
@@ -407,7 +393,7 @@ func TestRecordMarksIncompleteWhenAnEvidenceItemCannotBeCaptured(t *testing.T) {
 	inventory := okEnvelope(t, inventoryResult(1, 2))
 	harness := newHarness(t,
 		[][]byte{inventory, inventory},
-		okEnvelope(t, planResult(class, 0, 0, nil, false)),
+		okEnvelope(t, matchedSetResult(class, 0, 0, nil)),
 		incumbentJSON(t, CandidateSet{Class: class, PathsComplete: true}),
 		[]byte("1\n"),
 	)
