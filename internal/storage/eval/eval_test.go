@@ -752,6 +752,53 @@ func TestLinkedWorktreeUnregisteredIsNotMatched(t *testing.T) {
 	}
 }
 
+func TestLinkedWorktreeProtectMarkerIsRetained(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	linked := filepath.Join(root, "protected")
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(testGitBinary(), args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\\n%s", args, err, out)
+		}
+	}
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(main, "init", "-q")
+	run(main, "commit", "--allow-empty", "-qm", "one")
+	run(main, "worktree", "add", "-q", linked)
+	if err := os.WriteFile(filepath.Join(linked, "DISK_SPACE_KEEP"), []byte("owner=human\\nreason=preserve active WIP\\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	class := basicClass(root)
+	class.Handler = "worktree_reclaim"
+	class.Destroy = &config.Destroy{Scope: "worktree"}
+	class.HandlerParameters.Discovery = config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}
+	class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	report := Evaluate("trees", class, time.Now().Add(time.Second))
+	if report.MatchedCandidates != 1 || len(report.MatchedPaths) != 1 || report.MatchedPaths[0] != linked {
+		t.Fatalf("matched=%v want protected linked worktree", report.MatchedPaths)
+	}
+	if report.EligibleCandidates != 0 {
+		t.Fatalf("protect-marked linked worktree became eligible: %+v", report.Candidates)
+	}
+	protected := 0
+	for _, evidence := range report.EvidenceSample {
+		if evidence.Path == linked && evidence.Outcome == "ineligible" && len(evidence.Details) == 1 && evidence.Details[0] == "protect_marker:DISK_SPACE_KEEP" {
+			protected++
+		}
+	}
+	if protected != 1 {
+		t.Fatalf("protect marker was not reported as ineligible: %+v", report.EvidenceSample)
+	}
+}
+
 func TestLinkedWorktreeOutsideScopeIsFindingNotCandidate(t *testing.T) {
 	root := t.TempDir()
 	scoped := filepath.Join(root, "scoped")
