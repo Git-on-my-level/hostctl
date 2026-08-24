@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "host_id": "linux:fedcba9876543210fedcba9876543210",
+  "reviewed_at": "2026-08-24T00:00:00Z",
+  "valid_until": "2027-08-24T00:00:00Z",
+  "authorities": {"fixture-documents": {"kind": "directory", "root": "/authority"}},
+  "references": {
+    "alpha": {
+      "source": {"authority": "fixture-documents", "path": "docs/alpha", "kind": "regular_file", "sha256": "sha256:0849b65c6b3bf243a8e020b2e2b9878439e158255ec04ca95f50e97d24d2711e", "max_bytes": 1024},
+      "target": {"path": "/targets/alpha", "kind": "symlink", "link_style": "absolute"},
+      "expect": "current", "description": "Current link fixture"
+    },
+    "beta": {
+      "source": {"authority": "fixture-documents", "path": "docs/beta", "kind": "regular_file", "sha256": "sha256:1240351b4a3cc0e1f5c7194dc4fd412014153cbea3de6988d8cf086a87c990d8", "max_bytes": 1024},
+      "target": {"path": "/targets/beta", "kind": "symlink", "link_style": "absolute"},
+      "expect": "current", "description": "Absent link fixture"
+    },
+    "gamma": {
+      "source": {"authority": "fixture-documents", "path": "docs/gamma", "kind": "regular_file", "sha256": "sha256:9b432425b4a08d30ada716801f37e97eee045d91afa0d284535ecb0ffc2d4066", "max_bytes": 1024},
+      "target": {"path": "/targets/gamma", "kind": "symlink", "link_style": "absolute"},
+      "expect": "current", "description": "Collision fixture"
+    }
+  },
+  "coverage": {"min_current": 1}
+}
