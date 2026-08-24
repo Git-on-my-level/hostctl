@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "milestone": "packages-v1-ownership-cutover",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "host_nick": "m5-mbp",
+  "hostctl_binary": "./hostctl",
+  "config_path": "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-packages-catalog/hosts/m5-mbp",
+  "quiescence": {
+    "basis": "The class is already converged. This read-only window exercises hostctl to retained Homebrew declaration ownership and back while requiring an unchanged complete package inventory and stable storage identity.",
+    "volatile_pointers": ["/observed_at", "/capacity/free_bytes", "/capacity/used_bytes", "/capacity/backing_pool/free_bytes", "/devices/*/used_bytes"]
+  },
+  "status": {
+    "hostctl_command": ["packages", "status"],
+    "incumbent_argv": ["/usr/bin/env", "HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_ANALYTICS=1", "/bin/zsh", "/Volumes/Ephemeral/scratch/worktrees/hostctl-packages-mutation/scripts/comparison/incumbent-package-catalog-status.zsh", "/Users/dazheng/machine-config/Brewfile", "/opt/homebrew/bin/brew"],
+    "incumbent_timeout_seconds": 60,
+    "fields": [
+      {"field":"references","kind":"exact","hostctl_pointer":"/references","incumbent_pointer":"/references"},
+      {"field":"reference_total","kind":"numeric","hostctl_pointer":"/counts/total","incumbent_pointer":"/counts/total","tolerance":0},
+      {"field":"reference_present","kind":"numeric","hostctl_pointer":"/counts/present","incumbent_pointer":"/counts/present","tolerance":0},
+      {"field":"reference_absent","kind":"numeric","hostctl_pointer":"/counts/absent","incumbent_pointer":"/counts/absent","tolerance":0},
+      {"field":"reference_current","kind":"numeric","hostctl_pointer":"/counts/current","incumbent_pointer":"/counts/current","tolerance":0},
+      {"field":"reference_outdated","kind":"numeric","hostctl_pointer":"/counts/outdated","incumbent_pointer":"/counts/outdated","tolerance":0},
+      {"field":"reference_not_requested","kind":"numeric","hostctl_pointer":"/counts/not_requested","incumbent_pointer":"/counts/not_requested","tolerance":0}
+    ]
+  },
+  "evidence": [
+    {
+      "kind":"command_output",
+      "description":"read-only forward, ownership reversal to retained Homebrew bundle authority, and forward-again exercise with unchanged inventory",
+      "method":"command",
+      "capture":"after",
+      "argv":["/bin/zsh","./scripts/comparison/package-owner-reversal-window.zsh","./hostctl","/Volumes/Ephemeral/scratch/worktrees/hostctl-config-packages-catalog/hosts/m5-mbp","/Users/dazheng/machine-config/Brewfile","/opt/homebrew/bin/brew"],
+      "timeout_seconds":120
+    }
+  ]
+}
