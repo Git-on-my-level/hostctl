@@ -109,12 +109,15 @@ snapshot indeterminate; it never produces a partially healthy result.
 
 ## 5. States and output
 
-Each prescribed reference has one of three states:
+Each prescribed reference has one of two states after a complete snapshot:
 
 - `present` — the exact authority identity is installed;
 - `absent` — the complete authority snapshot was obtained and did not contain
   the identity;
-- `indeterminate` — the authority snapshot was not complete or trustworthy.
+
+Indeterminacy is snapshot-wide, not a fabricated per-reference observation. If
+the authority snapshot is incomplete or untrustworthy, the command refuses
+with `package_snapshot_indeterminate` and emits no mixture of presence states.
 
 `status` and `inventory` sort by logical reference. They report manager,
 adapter, authority name and kind, state, and a non-null `observed_versions`
@@ -122,8 +125,9 @@ array. Status may retain the versions because they are package metadata, not
 secret content; inventory additionally reports the snapshot count and exact
 capability assurance used to interpret them.
 
-Doctor emits typed findings for absent references, an indeterminate snapshot,
-and a present count below `coverage.min_present`. Unprescribed dependencies and
+Doctor emits typed findings for absent references and a present count below
+`coverage.min_present`. Snapshot indeterminacy refuses before doctor can claim
+any finding set. Unprescribed dependencies and
 tools are facts outside the class's desired set; v1 neither reports them as
 drift nor proposes their removal.
 
@@ -131,7 +135,9 @@ drift nor proposes their removal.
 
 All four commands:
 
-- take the shared packages class lock without creating it;
+- take a shared lock on the running executable inode without creating it; this
+  read-only milestone has no packages mutator, and a fixed packages lock inode
+  must be provisioned before any later exclusive mutation surface lands;
 - resolve and validate the prescription before invoking an authority;
 - use an absolute authority executable selected by the compiled platform
   adapter, never an executable named by config;
