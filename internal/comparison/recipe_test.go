@@ -326,6 +326,22 @@ func TestLoadRecipeFailsClosed(t *testing.T) {
 			wantSub: "unknown method",
 		},
 		{
+			name: "unknown evidence capture",
+			mutate: func(r map[string]any) {
+				r["evidence"].([]any)[0].(map[string]any)["capture"] = "whenever"
+			},
+			wantSub: "capture",
+		},
+		{
+			name: "no before evidence",
+			mutate: func(r map[string]any) {
+				for _, item := range r["evidence"].([]any) {
+					item.(map[string]any)["capture"] = "after"
+				}
+			},
+			wantSub: "no before observation",
+		},
+		{
 			name: "relative evidence path",
 			mutate: func(r map[string]any) {
 				r["evidence"].([]any)[0].(map[string]any)["path"] = "tmp"

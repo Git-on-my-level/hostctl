@@ -48,6 +48,7 @@
       "kind": "command_output",
       "description": "disposable native Keychain create, overwrite refusal, attended overwrite, receipt verification, output and journal leak checks, and exact fixture cleanup",
       "method": "command",
+      "capture": "after",
       "argv": [
         "/opt/homebrew/bin/go",
         "run",
