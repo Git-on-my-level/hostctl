@@ -706,6 +706,34 @@ Accepted when:
    deliver values to them. The incumbent stays installed and re-enableable;
    deleting it is not part of M6.
 
+## M7 — packages read contract
+
+Scope: independent packages v1 prescriptions and read-only adapters for a
+headed Darwin Homebrew authority and a headless Linux dpkg authority. Package
+managers remain authoritative for dependency resolution, repositories,
+transactions, installation, upgrades, and removal. There is no package plan,
+apply, auto, or supervisor surface in this milestone.
+
+Accepted when:
+
+1. Both adapters produce one bounded local authority snapshot and project only
+   reviewed references from it. Timeout, output overflow, malformed records,
+   or a non-zero authority exit refuse the whole observation rather than
+   inventing absence.
+2. The command and capability contract is shared across Darwin and Linux,
+   versions are observations with adapter-specific semantics, and the real
+   binary read-only gate proves no config, runtime, manager, network, or host
+   mutation.
+3. A recipe committed before the headed run compares every prescribed name,
+   authority kind, and presence state against the incumbent declaration and
+   direct package-authority output. A corresponding headless run compares a
+   reviewed fixture prescription with direct dpkg installed-status records.
+4. Every disagreement is explained. An absent class, partial snapshot, or
+   omitted reference is not an empty or successful result.
+5. Any later mutation milestone separately specifies repository/network
+   effects, privilege and manager-lock boundaries, prompt refusal, transaction
+   evidence, and honest reversal before adding verbs to this class.
+
 ## Deferred
 
 - Managed root directory. Config-source state currently lives entirely in the
