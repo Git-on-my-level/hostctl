@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"sort"
@@ -16,6 +17,8 @@ import (
 	"hostctl/internal/host"
 	"hostctl/internal/lock"
 	"hostctl/internal/schema"
+	"hostctl/internal/secrets"
+	secretconfig "hostctl/internal/secrets/config"
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
@@ -43,6 +46,7 @@ type App struct {
 	Now             func() time.Time
 	Sleep           func(time.Duration)
 	Storage         StorageAdapter
+	Secrets         secrets.Adapter
 	Supervisor      supervisor.Adapter
 	Host            func() contract.Host
 	SourcePaths     func() (configsource.Paths, error)
@@ -56,10 +60,11 @@ type App struct {
 	// Production derives item, byte, time, and probe ceilings from the frozen
 	// plan; callers cannot weaken them through argv.
 	ApplyBudget *ApplyBudget
+	Input       io.Reader
 }
 
 func New() *App {
-	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths}
+	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Secrets: defaultSecretsAdapter(), Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths, Input: os.Stdin}
 }
 
 type Request struct {
@@ -83,9 +88,15 @@ type Request struct {
 	// MatchedSet is the inventory-only opt-in that includes the pre-budget
 	// matched candidate paths in the result. Default inventory stays bounded.
 	MatchedSet bool
+	SecretRef  string
+	Overwrite  bool
+	Attended   bool
 }
 
 func (a *App) Run(request Request) (contract.Envelope, int) {
+	if a.Secrets == nil {
+		a.Secrets = defaultSecretsAdapter()
+	}
 	now := a.Now()
 	hostIdentity := a.Host()
 	if strings.HasPrefix(request.Command, "config.source.") {
@@ -110,7 +121,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		}
 		envelope.Result = map[string]any{
 			"schemas":                  entries,
-			"accepted_schema_versions": map[string]any{"storage": config.AcceptedStorageSchemaVersions()},
+			"accepted_schema_versions": map[string]any{"storage": config.AcceptedStorageSchemaVersions(), "secrets": []string{secretconfig.SchemaVersion}},
 			"exit_codes":               exitTable(),
 		}
 		return envelope, contract.ExitOK
@@ -121,7 +132,10 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 			"config_source":  sourceStatus,
 			"runtime_lock":   runtimeLockResult(executable),
 			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": a.Storage.AdapterID()},
-			"human_gates":    []any{map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "mutating apply remains capability-gated until the adapter can prove every class_apply assurance", "evidence": "class_apply-capability"}},
+			"human_gates": []any{
+				map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "mutating apply remains capability-gated until the adapter can prove every class_apply assurance", "evidence": "class_apply-capability"},
+				map[string]any{"id": "secret_set_attended", "status": "required", "reason": "secret writes require an explicit attended invocation and existing references require overwrite authorization", "evidence": "secrets-set-contract"},
+			},
 		}
 		if source.Identity.State != "ready" {
 			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity))
@@ -135,6 +149,10 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		return a.runStorageAuto(request, source, envelope)
 	case "capabilities.supervisor":
 		return a.runSupervisorCapabilities(request, source, envelope)
+	case "capabilities.secrets":
+		return a.runSecretsCapabilities(request, envelope)
+	case "secrets.status", "secrets.inventory", "secrets.doctor", "secrets.set":
+		return a.runSecrets(request, source, envelope)
 	case "supervisor.plan":
 		return a.runSupervisorPlan(request, source, envelope)
 	case "supervisor.apply":
@@ -238,7 +256,14 @@ func runtimeLockResult(executable string) map[string]any {
 			exclusive["provisioned"] = true
 		}
 	}
-	return map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false, "exclusive": exclusive}
+	secretsExclusive := map[string]any{"class": "secrets", "path": nil, "provisioned": false}
+	if path, err := lock.LockPath("secrets"); err == nil {
+		secretsExclusive["path"] = path
+		if info, statErr := os.Lstat(path); statErr == nil && info.Mode().IsRegular() {
+			secretsExclusive["provisioned"] = true
+		}
+	}
+	return map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false, "exclusive": exclusive, "secrets_exclusive": secretsExclusive}
 }
 
 func configSourceFailure(envelope contract.Envelope, err error) (contract.Envelope, int) {
@@ -1115,6 +1140,16 @@ func (a *App) Parse(args []string) (Request, error) {
 				return Request{}, fmt.Errorf("--matched-set may be specified once")
 			}
 			request.MatchedSet = true
+		case "--overwrite":
+			if request.Overwrite {
+				return Request{}, fmt.Errorf("--overwrite may be specified once")
+			}
+			request.Overwrite = true
+		case "--attended":
+			if request.Attended {
+				return Request{}, fmt.Errorf("--attended may be specified once")
+			}
+			request.Attended = true
 		default:
 			positionals = append(positionals, args[i])
 		}
@@ -1128,6 +1163,10 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "capabilities.storage"
 	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "supervisor":
 		request.Command = "capabilities.supervisor"
+	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "secrets":
+		request.Command = "capabilities.secrets"
+	case len(positionals) == 2 && positionals[0] == "secrets" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "set"):
+		request.Command = "secrets." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
 		request.Command = "supervisor." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto"):
@@ -1139,16 +1178,32 @@ func (a *App) Parse(args []string) (Request, error) {
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
 		// documented no-envelope exception, and `hostctl help` is its structured
 		// counterpart.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {help [--topic NAME]|explain --code CODE|context|schema|version|capabilities storage|supervisor|storage status|inventory|doctor|plan|apply|auto|supervisor plan|apply|config lint --config DIR|config source init|status|update}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {help|explain|context|schema|version|capabilities storage|supervisor|secrets|storage ...|secrets status|inventory|doctor|set|supervisor ...|config ...}")
 	}
-	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
-		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
+	if request.Command == "secrets.set" {
+		request.SecretRef = request.Ref
+		request.Ref = ""
+	}
+	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" && request.Command != "capabilities.secrets" {
+		return Request{}, fmt.Errorf("--require is valid only for capabilities storage or capabilities secrets")
 	}
 	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.inventory" {
 		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, and storage inventory")
 	}
 	if request.MatchedSet && request.Command != "storage.inventory" {
 		return Request{}, fmt.Errorf("--matched-set is valid only for storage inventory")
+	}
+	if request.Command == "secrets.set" && request.SecretRef == "" {
+		return Request{}, fmt.Errorf("secrets set requires --ref NAME")
+	}
+	if request.SecretRef != "" && request.Command != "secrets.set" {
+		return Request{}, fmt.Errorf("secret --ref is valid only for secrets set")
+	}
+	if request.Overwrite && request.Command != "secrets.set" {
+		return Request{}, fmt.Errorf("--overwrite is valid only for secrets set")
+	}
+	if request.Attended && request.Command != "secrets.set" {
+		return Request{}, fmt.Errorf("--attended is valid only for secrets set")
 	}
 	// SPEC §5: apply receives exactly one explicit plan reference, always. There
 	// is no invocation of apply without one, so a missing --plan is a usage error
