@@ -33,3 +33,15 @@ func TestSetRejectsValuesTheVerifiedTransportCannotRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestExistingItemAssuranceDoesNotClaimUnverifiedACL(t *testing.T) {
+	ref := secretconfig.Reference{Name: "existing", Backing: "os_keychain", Item: secretconfig.Item{Account: "current_user", Service: "example"}}
+	observed := New().Assurance(ref)["access_control"]
+	if observed.Basis != "unknown" {
+		t.Fatalf("observed access-control basis=%q want unknown", observed.Basis)
+	}
+	postWrite := New().WriteAssurance(ref)["access_control"]
+	if postWrite.Basis != "implementation" || postWrite.Value != "any_same_user_process" {
+		t.Fatalf("post-write access control=%+v", postWrite)
+	}
+}

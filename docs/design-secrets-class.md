@@ -574,7 +574,11 @@ recorded conformance fixtures on the reference platform):
   the consumer, compares exact bytes in memory, zeroes both captures, and emits
   only a typed verdict. This is the still-pending real-host graduation gate for
   consumer-native background access; it does not add a get verb or make hostctl
-  a broker.
+    a broker.
+11. **Current and post-write assurance are separate** — an existing item does
+    not inherit the adapter's write guarantee. A successful write records its
+    non-secret post-write constraints in the receipt; only that receipt may
+    upgrade later per-item assurance.
 - The reference Linux implementation supports owner-only files and TPM2-only
   `systemd-creds` sealing. Hardware backing is true only after the live
   `has-tpm2` probe; absence never falls back to a plain file.

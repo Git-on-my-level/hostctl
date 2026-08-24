@@ -24,6 +24,9 @@ func (*fakeSecretsAdapter) Capabilities(time.Time) contract.CapabilitySet { retu
 func (*fakeSecretsAdapter) Assurance(secretconfig.Reference) map[string]contract.Constraint {
 	return map[string]contract.Constraint{}
 }
+func (*fakeSecretsAdapter) WriteAssurance(secretconfig.Reference) map[string]contract.Constraint {
+	return map[string]contract.Constraint{}
+}
 func (*fakeSecretsAdapter) Presence(secretconfig.Reference) (secrets.Presence, error) {
 	return secrets.Presence{State: "absent", Attributes: map[string]any{"backing": "file"}}, nil
 }
@@ -100,5 +103,22 @@ func TestSecretSetNeverSerializesOrJournalsValue(t *testing.T) {
 	}
 	if bytes.Contains(journalBytes, literal) {
 		t.Fatal("secret appeared in the access journal or receipt")
+	}
+}
+
+func TestReceiptUpgradesOnlyRecordedSecretAssurance(t *testing.T) {
+	base := map[string]contract.Constraint{
+		"encrypted_at_rest": secrets.Implementation(true, "base"),
+		"access_control":    secrets.Unknown("unverified"),
+	}
+	receipt := &secrets.Receipt{Assurance: map[string]contract.Constraint{
+		"access_control": secrets.Implementation("any_same_user_process", "verified write"),
+	}}
+	effective := effectiveSecretAssurance(base, receipt)
+	if effective["access_control"].Value != "any_same_user_process" || effective["access_control"].Basis != "implementation" {
+		t.Fatalf("effective assurance=%+v", effective)
+	}
+	if base["access_control"].Basis != "unknown" {
+		t.Fatal("base assurance was mutated")
 	}
 }

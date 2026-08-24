@@ -16,23 +16,25 @@ import (
 	"syscall"
 	"time"
 
+	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 )
 
 type journalRecord struct {
-	SchemaVersion string `json:"schema_version"`
-	Kind          string `json:"kind"`
-	Timestamp     string `json:"timestamp"`
-	Reference     string `json:"reference"`
-	Capability    string `json:"capability,omitempty"`
-	Outcome       string `json:"outcome,omitempty"`
-	Command       string `json:"command,omitempty"`
-	RequestID     string `json:"request_id,omitempty"`
-	Receipt       string `json:"receipt,omitempty"`
-	Length        *int   `json:"length,omitempty"`
-	Salt          string `json:"salt,omitempty"`
-	Digest        string `json:"digest,omitempty"`
-	Overwrite     *bool  `json:"overwrite,omitempty"`
+	SchemaVersion string                         `json:"schema_version"`
+	Kind          string                         `json:"kind"`
+	Timestamp     string                         `json:"timestamp"`
+	Reference     string                         `json:"reference"`
+	Capability    string                         `json:"capability,omitempty"`
+	Outcome       string                         `json:"outcome,omitempty"`
+	Command       string                         `json:"command,omitempty"`
+	RequestID     string                         `json:"request_id,omitempty"`
+	Receipt       string                         `json:"receipt,omitempty"`
+	Length        *int                           `json:"length,omitempty"`
+	Salt          string                         `json:"salt,omitempty"`
+	Digest        string                         `json:"digest,omitempty"`
+	Overwrite     *bool                          `json:"overwrite,omitempty"`
+	Assurance     map[string]contract.Constraint `json:"assurance,omitempty"`
 }
 
 type Receipt struct {
@@ -41,6 +43,7 @@ type Receipt struct {
 	Salt      []byte
 	Digest    []byte
 	Overwrite bool
+	Assurance map[string]contract.Constraint
 }
 
 type Journal struct {
@@ -60,8 +63,8 @@ func (j Journal) RecordAccess(reference, capability, outcome, command, requestID
 	return j.append(journalRecord{SchemaVersion: "1.0", Kind: "access", Timestamp: j.now().UTC().Format(time.RFC3339Nano), Reference: reference, Capability: capability, Outcome: outcome, Command: command, RequestID: requestID})
 }
 
-func (j Journal) RecordReceipt(reference, mode string, value *Value, overwrite bool) error {
-	record := journalRecord{SchemaVersion: "1.0", Kind: "receipt", Timestamp: j.now().UTC().Format(time.RFC3339Nano), Reference: reference, Receipt: mode, Overwrite: &overwrite}
+func (j Journal) RecordReceipt(reference, mode string, value *Value, overwrite bool, assurance map[string]contract.Constraint) error {
+	record := journalRecord{SchemaVersion: "1.0", Kind: "receipt", Timestamp: j.now().UTC().Format(time.RFC3339Nano), Reference: reference, Receipt: mode, Overwrite: &overwrite, Assurance: assurance}
 	length := value.Len()
 	record.Length = &length
 	switch mode {
@@ -109,7 +112,7 @@ func (j Journal) LatestReceipt(reference string) (*Receipt, error) {
 				if record.Length == nil {
 					return nil, fmt.Errorf("receipt length missing")
 				}
-				receipt := &Receipt{Mode: record.Receipt, Length: *record.Length}
+				receipt := &Receipt{Mode: record.Receipt, Length: *record.Length, Assurance: record.Assurance}
 				if record.Overwrite != nil {
 					receipt.Overwrite = *record.Overwrite
 				}

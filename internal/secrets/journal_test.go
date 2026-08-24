@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"hostctl/internal/contract"
 )
 
 func TestJournalRecordsAccessAndReceiptWithoutValue(t *testing.T) {
@@ -16,7 +18,7 @@ func TestJournalRecordsAccessAndReceiptWithoutValue(t *testing.T) {
 	if err := journal.RecordAccess("example", "verify", "started", "secrets.doctor", "request-id"); err != nil {
 		t.Fatal(err)
 	}
-	if err := journal.RecordReceipt("example", "salted_digest", value, false); err != nil {
+	if err := journal.RecordReceipt("example", "salted_digest", value, false, map[string]contract.Constraint{"access_control": Implementation("any_same_user_process", "test")}); err != nil {
 		t.Fatal(err)
 	}
 	receipt, err := journal.LatestReceipt("example")
@@ -25,6 +27,9 @@ func TestJournalRecordsAccessAndReceiptWithoutValue(t *testing.T) {
 	}
 	if receipt == nil || !VerifyReceipt(receipt, value) {
 		t.Fatal("receipt did not verify")
+	}
+	if got := receipt.Assurance["access_control"]; got.Basis != "implementation" || got.Value != "any_same_user_process" {
+		t.Fatalf("receipt assurance=%+v", got)
 	}
 	data, err := os.ReadFile(journal.Path)
 	if err != nil {

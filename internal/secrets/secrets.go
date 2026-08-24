@@ -73,6 +73,7 @@ type Adapter interface {
 	ID() string
 	Capabilities(time.Time) contract.CapabilitySet
 	Assurance(secretconfig.Reference) map[string]contract.Constraint
+	WriteAssurance(secretconfig.Reference) map[string]contract.Constraint
 	Presence(secretconfig.Reference) (Presence, error)
 	Get(secretconfig.Reference) (*Value, error)
 	Set(secretconfig.Reference, *Value, bool) error
