@@ -80,6 +80,15 @@
       "flags": ["--config", "--require"],
       "result_schema": "capabilities.schema.json"
     },
+    "capabilities.packages": {
+      "argv": ["capabilities", "packages"],
+      "description": "Report package authority enumeration and presence capabilities with typed assurance. This command performs no network access or mutation.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 2, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "capabilities.schema.json"
+    },
     "secrets.status": {
       "argv": ["secrets", "status"],
       "description": "Report promptless attribute-only presence for prescribed references. It never reads or journals a value.",
@@ -116,6 +125,33 @@
       "flags": ["--config", "--ref", "--overwrite", "--attended"],
       "required_flags": ["--ref"],
       "result_schema": "secrets-set.schema.json"
+    },
+    "packages.status": {
+      "argv": ["packages", "status"],
+      "description": "Project prescribed package references against one complete local package-authority snapshot without network access or mutation.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "packages-status.schema.json"
+    },
+    "packages.inventory": {
+      "argv": ["packages", "inventory"],
+      "description": "Report the prescribed package projection plus local authority snapshot count and capability assurance.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "packages-status.schema.json"
+    },
+    "packages.doctor": {
+      "argv": ["packages", "doctor"],
+      "description": "Fail closed on absent prescribed packages or an unmet explicit coverage floor using one complete local authority snapshot.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "packages-doctor.schema.json"
     },
     "storage.status": {
       "argv": ["storage", "status"],
