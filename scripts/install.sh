@@ -83,6 +83,7 @@ case "$runtime_dir" in
 esac
 lockdir=$runtime_dir/locks
 storage_lock=$lockdir/storage.lock
+secrets_lock=$lockdir/secrets.lock
 
 version_json=$("$binary" version) || { echo "install: binary did not run on this host" >&2; exit 2; }
 version=$(printf '%s\n' "$version_json" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
@@ -135,6 +136,10 @@ provision_runtime() {
     : > "$storage_lock"
   fi
   chmod 0600 "$storage_lock"
+  if [ ! -e "$secrets_lock" ]; then
+    : > "$secrets_lock"
+  fi
+  chmod 0600 "$secrets_lock"
 }
 
 if [ "$plan" = false ]; then
@@ -160,6 +165,7 @@ if [ "$plan" = true ]; then
   echo "  write sentinel $sentinel"
   echo "  create owner-only runtime lock directory $lockdir (mode 0700)"
   echo "  provision storage class lock inode $storage_lock (mode 0600)"
+  echo "  provision secrets class lock inode $secrets_lock (mode 0600)"
   exit 0
 fi
 

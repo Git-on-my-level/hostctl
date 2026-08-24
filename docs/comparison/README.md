@@ -93,6 +93,11 @@ invalidates recorded evidence should fail loudly rather than quietly.
   capacity, and volume count agree; free and used differ by 16 384 bytes against
   a pre-fixed tolerance; growth disagrees deliberately; macctl publishes no
   thresholds in `--json`, which is recorded as an omission rather than skipped.
+- `m5-mbp-m6-20260824T045700Z` — M6 secrets inventory and promptless presence
+  comparison against the incumbent. All 12 prescribed reference names and all
+  12 presence states agree. The evidence window also records a healthy audited
+  read-and-discard doctor result for all 12 references; no value is embedded in
+  the bundle.
 
 ## Running on a host with no Go toolchain
 

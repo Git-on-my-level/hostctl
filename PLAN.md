@@ -69,7 +69,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M3 — typed fleet collection | not started |
 | M4 — supervisor class and self-scheduling | criteria 1–7 implemented and test-gated; real-host unit comparison recorded; cutover intentionally not performed while the incumbent is loaded |
 | M5 — first cutover | not started; scope changed to full cutover, all five Host B classes |
-| M6 — the next class | not started |
+| M6 — secrets class | adapters and conformance gates implemented; m5 inventory/presence/verify comparison recorded equal; attended write and headless real-host graduation remain gated |
 
 ## M0 — contract kernel and read-only Darwin parity
 
@@ -673,30 +673,38 @@ Accepted when:
    Removing it is a separate decision after the window, not part of this
    milestone.
 
-## M6 — the next class
+## M6 — secrets class
 
-Scope: whichever class next has **two independent implementations to derive its
-interface from** (SPEC §3). Candidate order follows what the reference hosts
-already run, not what is easiest to build.
+Scope: the independent secrets v1 prescription, headed Darwin Keychain and
+headless Linux file/TPM2-sealed adapters, attribute-only inventory, audited
+verification, attended overwrite-gated write, and a reversible class cutover
+from the headed incumbent. There is no external value broker, delete, plan,
+apply, auto, or supervisor surface in v1.
 
-There are no class-specific criteria here yet, deliberately. The point of this
-milestone is that the sequence is the same every time: typed read, recorded
-real-host comparison, bounded plan, dry run, mutation, and only then a
-supervisor unit. A class that tries to skip a step because it "obviously" cannot
-hurt anything is exactly the class that will.
+Accepted when:
 
-Strictly, `supervisor` (M4) is the second class, and the kernel-genericity
-proof starts there: M4 already runs the envelope, exit table, config-state,
-locking, and journal machinery for a non-storage class. But `supervisor` is a
-special tenant — its subject includes hostctl's own units — so M6 is where the
-claim is made in full, on a class with an outside incumbent: the envelope,
-exit table, config-state handling, locking, journal, and SPEC §10's
-prescription skeleton must carry it without special-casing. Anything that has
-to be special-cased for this class was never generic, and the fix belongs in
-the kernel rather than in the new class. That includes the gate vocabulary:
-M6's class defines its candidate kind and gate predicates under SPEC §10's
-admission rules, and a predicate that only makes sense for file deletion does
-not migrate into the generic vocabulary.
+1. Darwin and Linux tests share the command/envelope/capability contract. Every
+   write path makes the measured silent-truncation failure loud through a
+   same-invocation byte comparison, and snapshot tests prove planted values do
+   not appear in envelopes, errors, journals, argv, environments, or temp files.
+2. On the headed reference host, a recipe committed before the run compares the
+   incumbent name/presence set with hostctl's attribute-only set, verifies every
+   prescribed retrievable item through read-and-discard, records prompt/timeout
+   behavior, and captures no value. Any omitted name or indeterminate state is a
+   disagreement, not an empty result.
+3. On Linux, owner-only file roundtrips are recorded against filesystem
+   authority. TPM2 sealing is supported only where `systemd-creds has-tpm2`
+   succeeds live; otherwise the capability is unavailable and no file fallback
+   is substituted.
+4. `set` refuses terminal input, missing attendance, unknown references,
+   assurance misses, an existing item without `--overwrite`, a non-Aqua or SSH
+   Keychain session, an absent/insecure/held class lock, audit failure, channel
+   overflow or unsupported encoding, and any readback mismatch.
+5. The cutover document maps each incumbent secrets sub-surface separately.
+   Names/presence/verify may move after the recorded comparison. External
+   loaders and probes remain incumbent-owned because v1 deliberately cannot
+   deliver values to them. The incumbent stays installed and re-enableable;
+   deleting it is not part of M6.
 
 ## Deferred
 
@@ -706,10 +714,10 @@ not migrate into the generic vocabulary.
   root can absorb the whole `config-source/` directory as one unit; its checkout
   and state paths plus the context schema are the migration seam. No root is
   chosen here for locks, notes, scratch, journals, or other tool state.
-- `secrets` class. Designed in `docs/design-secrets-class.md` (SPEC §13) and
-  **not implemented**. This is the remaining `macctl` Keychain gap: the owner
-  intent is to retire `macctl` completely; hostctl is the macOS/Linux
-  replacement. Do not add features to `macctl`.
+- External secret brokering and loader migration. Secrets v1 intentionally has
+  no value-delivery surface for outside tools, so those incumbent sub-surfaces
+  remain until a separate adversarial design lands in hostctl. Do not extend
+  the incumbent while completing that replacement.
 - `network`, and any class for which a second implementation does not yet exist.
 - Removing an incumbent entirely. M5 makes hostctl a class's acting authority
   and deliberately leaves the incumbent installed and re-enablable. Uninstalling
