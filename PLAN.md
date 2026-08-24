@@ -734,6 +734,31 @@ Accepted when:
    effects, privilege and manager-lock boundaries, prompt refusal, transaction
    evidence, and honest reversal before adding verbs to this class.
 
+## M8 — managed-files read contract
+
+Scope: independent managed-files v1 prescriptions and read-only Darwin/Linux
+filesystem adapters for reviewed regular source documents and exact symbolic
+links. There is no copy, templating, directory synchronization, plan, apply,
+auto, or supervisor surface in this milestone.
+
+Accepted when:
+
+1. Both adapters verify prescribed source components without following
+   symlinks, enforce a per-reference byte bound, detect source identity races,
+   compare exact SHA-256 and exact link text, and never emit file content.
+2. Every reference produces one typed state; permission errors and ambiguous
+   observations are indeterminate, and the explicit current coverage floor is
+   independently enforced.
+3. A headed-Darwin recipe committed before the run compares every migrated
+   incumbent file link with direct filesystem authority. Credential loaders,
+   repository hooks, workspace routing, and supervisor units are recorded as
+   retained responsibilities rather than silently absorbed.
+4. A headless-Linux recipe committed before the run exercises the same contract
+   against a fixture document authority and direct filesystem observations.
+5. `make ci` proves every command is read only. Mutation requires a later
+   milestone with collision refusal, fixed locking, frozen plans, atomic link
+   replacement, receipts, and exercised exact reversal.
+
 ## Deferred
 
 - Managed root directory. Config-source state currently lives entirely in the

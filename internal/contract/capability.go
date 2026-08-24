@@ -89,6 +89,11 @@ var PackageBaselines = map[string][]string{
 	"package_presence": {"attribute_source", "prompt_risk", "version_semantics", "network_access", "mutation"},
 }
 
+var ManagedFileBaselines = map[string][]string{
+	"managed_file_list":   {"enumeration_scope", "source_authority", "network_access", "mutation"},
+	"managed_file_status": {"source_identity", "target_identity", "source_confinement", "observed_symlinks", "race_detection", "network_access", "mutation"},
+}
+
 func ValidateCapabilities(set CapabilitySet, baselines map[string][]string, now time.Time) error {
 	for name, required := range baselines {
 		capability, ok := set[name]
