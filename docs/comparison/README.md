@@ -109,6 +109,11 @@ invalidates recorded evidence should fail loudly rather than quietly.
   against the incumbent Brewfile plus direct local Homebrew observations. All
   42 prescribed names, authority kinds, and presence states agree across 129
   predeclared fields; findings are in `m5-mbp-packages-v1-findings.md`.
+- `m5-mbp-packages-catalog-v1-pre-20260824T194600Z` — complete pre-convergence
+  local-catalog comparison. Hostctl and direct Homebrew observations agree on
+  the exact 42-reference projection: 39 current and three outdated. Findings
+  and the required post-convergence condition are in
+  `m5-mbp-packages-catalog-v1-findings.md`.
 - `linux-packages-v1-20260824T183000Z` — M7 disposable headless-Linux packages
   comparison against direct dpkg installed-status records. All three fixture
   names, `deb` kinds, and presence states agree across 12 predeclared fields;
