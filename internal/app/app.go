@@ -16,6 +16,8 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/host"
 	"hostctl/internal/lock"
+	"hostctl/internal/managedfiles"
+	managedconfig "hostctl/internal/managedfiles/config"
 	"hostctl/internal/schema"
 	"hostctl/internal/secrets"
 	secretconfig "hostctl/internal/secrets/config"
@@ -47,6 +49,7 @@ type App struct {
 	Sleep           func(time.Duration)
 	Storage         StorageAdapter
 	Secrets         secrets.Adapter
+	ManagedFiles    managedfiles.Adapter
 	Supervisor      supervisor.Adapter
 	Host            func() contract.Host
 	SourcePaths     func() (configsource.Paths, error)
@@ -64,7 +67,7 @@ type App struct {
 }
 
 func New() *App {
-	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Secrets: defaultSecretsAdapter(), Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths, Input: os.Stdin}
+	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Secrets: defaultSecretsAdapter(), ManagedFiles: defaultManagedFilesAdapter(), Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths, Input: os.Stdin}
 }
 
 type Request struct {
@@ -97,6 +100,9 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 	if a.Secrets == nil {
 		a.Secrets = defaultSecretsAdapter()
 	}
+	if a.ManagedFiles == nil {
+		a.ManagedFiles = defaultManagedFilesAdapter()
+	}
 	now := a.Now()
 	hostIdentity := a.Host()
 	if strings.HasPrefix(request.Command, "config.source.") {
@@ -121,7 +127,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		}
 		envelope.Result = map[string]any{
 			"schemas":                  entries,
-			"accepted_schema_versions": map[string]any{"storage": config.AcceptedStorageSchemaVersions(), "secrets": []string{secretconfig.SchemaVersion}},
+			"accepted_schema_versions": map[string]any{"storage": config.AcceptedStorageSchemaVersions(), "secrets": []string{secretconfig.SchemaVersion}, "managed-files": []string{managedconfig.SchemaVersion}},
 			"exit_codes":               exitTable(),
 		}
 		return envelope, contract.ExitOK
@@ -153,6 +159,10 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		return a.runSecretsCapabilities(request, envelope)
 	case "secrets.status", "secrets.inventory", "secrets.doctor", "secrets.set":
 		return a.runSecrets(request, source, envelope)
+	case "capabilities.managed-files":
+		return a.runManagedFilesCapabilities(request, envelope)
+	case "managed-files.status", "managed-files.inventory", "managed-files.doctor":
+		return a.runManagedFiles(request, source, envelope)
 	case "supervisor.plan":
 		return a.runSupervisorPlan(request, source, envelope)
 	case "supervisor.apply":
@@ -1165,8 +1175,12 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "capabilities.supervisor"
 	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "secrets":
 		request.Command = "capabilities.secrets"
+	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "managed-files":
+		request.Command = "capabilities.managed-files"
 	case len(positionals) == 2 && positionals[0] == "secrets" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "set"):
 		request.Command = "secrets." + positionals[1]
+	case len(positionals) == 2 && positionals[0] == "managed-files" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor"):
+		request.Command = "managed-files." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
 		request.Command = "supervisor." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto"):
@@ -1178,14 +1192,14 @@ func (a *App) Parse(args []string) (Request, error) {
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
 		// documented no-envelope exception, and `hostctl help` is its structured
 		// counterpart.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {help|explain|context|schema|version|capabilities storage|supervisor|secrets|storage ...|secrets status|inventory|doctor|set|supervisor ...|config ...}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {help|explain|context|schema|version|capabilities storage|supervisor|secrets|managed-files|storage ...|secrets ...|managed-files status|inventory|doctor|supervisor ...|config ...}")
 	}
 	if request.Command == "secrets.set" {
 		request.SecretRef = request.Ref
 		request.Ref = ""
 	}
-	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" && request.Command != "capabilities.secrets" {
-		return Request{}, fmt.Errorf("--require is valid only for capabilities storage or capabilities secrets")
+	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" && request.Command != "capabilities.secrets" && request.Command != "capabilities.managed-files" {
+		return Request{}, fmt.Errorf("--require is valid only for capabilities storage, capabilities secrets, or capabilities managed-files")
 	}
 	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.inventory" {
 		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, and storage inventory")

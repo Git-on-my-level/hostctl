@@ -80,6 +80,15 @@
       "flags": ["--config", "--require"],
       "result_schema": "capabilities.schema.json"
     },
+    "capabilities.managed-files": {
+      "argv": ["capabilities", "managed-files"],
+      "description": "Report managed source-document and exact-link inspection capabilities with typed assurance.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 2, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "capabilities.schema.json"
+    },
     "secrets.status": {
       "argv": ["secrets", "status"],
       "description": "Report promptless attribute-only presence for prescribed references. It never reads or journals a value.",
@@ -116,6 +125,33 @@
       "flags": ["--config", "--ref", "--overwrite", "--attended"],
       "required_flags": ["--ref"],
       "result_schema": "secrets-set.schema.json"
+    },
+    "managed-files.status": {
+      "argv": ["managed-files", "status"],
+      "description": "Inspect prescribed regular source documents and exact symlink text without following target links or emitting content.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "managed-files-status.schema.json"
+    },
+    "managed-files.inventory": {
+      "argv": ["managed-files", "inventory"],
+      "description": "Report managed-file states, bounded source metadata, and capability assurance without file content.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "managed-files-status.schema.json"
+    },
+    "managed-files.doctor": {
+      "argv": ["managed-files", "doctor"],
+      "description": "Fail closed on source drift, missing or wrong links, collisions, indeterminacy, or an unmet current-reference floor.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "managed-files-doctor.schema.json"
     },
     "storage.status": {
       "argv": ["storage", "status"],

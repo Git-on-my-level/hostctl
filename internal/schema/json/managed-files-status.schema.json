@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/managed-files-status.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["adapter", "references", "counts"],
+  "properties": {
+    "adapter": {"type": "string"},
+    "references": {"type": "array", "items": {"$ref": "#/$defs/reference"}},
+    "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
+    "capabilities": {"type": "object"}
+  },
+  "$defs": {
+    "reference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "description", "observation"],
+      "properties": {
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "observation": {
+          "type": "object", "additionalProperties": false,
+          "required": ["state", "source_path", "target_path", "expected_digest", "observed_digest", "source_bytes", "observed_link", "indeterminate_by"],
+          "properties": {
+            "state": {"enum": ["current", "absent", "wrong_link", "collision", "source_missing", "source_drift", "indeterminate"]},
+            "source_path": {"type": "string"},
+            "target_path": {"type": "string"},
+            "expected_digest": {"type": "string"},
+            "observed_digest": {"type": ["string", "null"]},
+            "source_bytes": {"type": ["integer", "null"]},
+            "observed_link": {"type": ["string", "null"]},
+            "indeterminate_by": {"type": ["string", "null"]}
+          }
+        }
+      }
+    }
+  }
+}

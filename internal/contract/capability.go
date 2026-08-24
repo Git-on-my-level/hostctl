@@ -84,6 +84,11 @@ var SecretBaselines = map[string][]string{
 	"secret_set":      {"backing", "hardware_backed", "encrypted_at_rest", "access_control", "requires_interactive_session", "unlock_state", "prompt_risk", "write_verification", "max_value_bytes", "value_encoding"},
 }
 
+var ManagedFileBaselines = map[string][]string{
+	"managed_file_list":   {"enumeration_scope", "source_authority", "network_access", "mutation"},
+	"managed_file_status": {"source_identity", "target_identity", "source_confinement", "observed_symlinks", "race_detection", "network_access", "mutation"},
+}
+
 func ValidateCapabilities(set CapabilitySet, baselines map[string][]string, now time.Time) error {
 	for name, required := range baselines {
 		capability, ok := set[name]
