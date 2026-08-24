@@ -1,0 +1,295 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M1",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "interval": {
+    "started_at": "2026-08-24T15:02:58Z",
+    "ended_at": "2026-08-24T15:03:13Z"
+  },
+  "hostctl": {
+    "version": "0.3.0-dev",
+    "binary_digest": "sha256:73f87952928c0560ef4172c38d4ced85f63b5af1ba7bb6b864ea5b74b9dcd07c"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+    "commit": "19c65661c8015301692d5a8fcf5809d24235f250",
+    "content_digest": "sha256:3d5f687dfa0f0aef252cea73439f6df886d56311ece89b908f8911e03a3efd65",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/bin/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:220de7eba2888684f2c23a806f0959694a042748b97b489dbf50221c476fc25d",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T15:02:59Z",
+        "ended_at": "2026-08-24T15:02:59Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:c534953f760058cedc7a6141ec68cb751750796e9c3cacfa9c463062f5c3f80f",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T15:02:59Z",
+        "ended_at": "2026-08-24T15:03:00Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+        "--class",
+        "os-temp-omi",
+        "--matched-set"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:ed1ef0d3076c44690aac5a1a7ca6e7284269925d2397571b2adc9b1b08457ede",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T15:03:00Z",
+        "ended_at": "2026-08-24T15:03:04Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/Users/dazheng/.local/bin/macctl",
+        "cleanup",
+        "plan",
+        "--class",
+        "os-temp-omi",
+        "--json"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:a56da84a0655120efffac2feb694db4e327b97d01119a1b5b44ad44d66226a8b",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T15:03:04Z",
+        "ended_at": "2026-08-24T15:03:08Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+        "--class",
+        "os-temp-omi",
+        "--matched-set"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:b623f7ab2abe20e9317515198b590130d335e820d7da1e7586904354d06335c6",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T15:03:08Z",
+        "ended_at": "2026-08-24T15:03:12Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:c687c2d64f67755208bbe0020b70cfaf50c690d3bf259a720e55733f0af7b649",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T15:03:12Z",
+        "ended_at": "2026-08-24T15:03:13Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "os-temp-omi.candidate_set_stable",
+      "finding": "indeterminate",
+      "hostctl_value": {
+        "discovered_count": 4,
+        "eligible_count": 0,
+        "path_count": 4,
+        "paths_complete": true
+      },
+      "incumbent_value": {
+        "discovered_count": 3,
+        "eligible_count": 0,
+        "path_count": 3,
+        "paths_complete": true
+      },
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58"
+    },
+    {
+      "field": "os-temp-omi.discovered_count",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58"
+    },
+    {
+      "field": "os-temp-omi.eligible_count",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58"
+    },
+    {
+      "field": "os-temp-omi.candidate_paths",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58"
+    },
+    {
+      "field": "os-temp-omi.incumbent_paths_covered",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58"
+    },
+    {
+      "field": "os-temp-omi.hostctl_only_paths",
+      "finding": "indeterminate",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the Darwin user temporary root containing the explicitly excluded platform-owned TemporaryItems subtree",
+        "path": "/var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T",
+        "digest": "sha256:7d8096b4925997a53b66117c8e412a06643d86a74d472c85c051371dc8291ddc",
+        "captured_at": "2026-08-24T15:02:58Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the second os-temp-omi root under the platform temporary directory",
+        "path": "/private/tmp",
+        "digest": "sha256:44290742ced71e526e75e5f40353e0f2969c9374b7c70b9a9c5bc718848d5271",
+        "captured_at": "2026-08-24T15:02:58Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the committed managed prescription carrying the exact-name traversal exclusion",
+        "path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+        "digest": "sha256:50754de2be204f524411869d70bb4d963f0eeac1a97af731322c93b8a82e59e5",
+        "captured_at": "2026-08-24T15:02:58Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "running processes, so a concurrent cleanup actor is visible during the comparison window",
+        "path": null,
+        "digest": "sha256:6b1fc43a984206a8f1d57c96103786ad78e6783c88a883a2add2181ab510854d",
+        "captured_at": "2026-08-24T15:02:58Z"
+      },
+      {
+        "kind": "launchd_domain",
+        "description": "the user launchd domain, recording that hostctl is the sole loaded scheduled cleanup authority",
+        "path": null,
+        "digest": "sha256:9a5599fee709635bbd5733534f121f1c60b021bb477f9f2f6c3d0fe67bcec015",
+        "captured_at": "2026-08-24T15:02:58Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the Darwin user temporary root containing the explicitly excluded platform-owned TemporaryItems subtree",
+        "path": "/var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T",
+        "digest": "sha256:a52dc2a4728b0c317341e997beafd690319676b89963b6b94cfe4c4b3cad71aa",
+        "captured_at": "2026-08-24T15:03:13Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the second os-temp-omi root under the platform temporary directory",
+        "path": "/private/tmp",
+        "digest": "sha256:a1b8272389a01a6b1305098a310a3c000743c7d72f2e4747c059420aca25603a",
+        "captured_at": "2026-08-24T15:03:13Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the committed managed prescription carrying the exact-name traversal exclusion",
+        "path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+        "digest": "sha256:50754de2be204f524411869d70bb4d963f0eeac1a97af731322c93b8a82e59e5",
+        "captured_at": "2026-08-24T15:03:13Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "running processes, so a concurrent cleanup actor is visible during the comparison window",
+        "path": null,
+        "digest": "sha256:d7274545be8376c34e572870f571bcc7c0b6cab6fae4836edea348bc5a8d5967",
+        "captured_at": "2026-08-24T15:03:13Z"
+      },
+      {
+        "kind": "launchd_domain",
+        "description": "the user launchd domain, recording that hostctl is the sole loaded scheduled cleanup authority",
+        "path": null,
+        "digest": "sha256:2c873629e38e4a8d0531bb087a958123f4b87230e2dbea701dfccbabeef1f295",
+        "captured_at": "2026-08-24T15:03:13Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": false,
+  "notes": [
+    "hostctl_binary \"/Users/dazheng/.local/bin/hostctl\" resolved to /Users/dazheng/.local/bin/hostctl",
+    "structural quiescence basis: The temp root is live, so timestamps and byte counters are volatile. Adapter identity, APFS container identity and size, allocation unit, and volume membership must remain fixed; candidate-set stability is checked by the recorder's plan A and plan B window.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:98c25c188cc0574e72444d3518f419c96a0e377729fbc677a86cf903cc8e3ccc after=sha256:98c25c188cc0574e72444d3518f419c96a0e377729fbc677a86cf903cc8e3ccc",
+    "recipe /Volumes/Ephemeral/scratch/worktrees/hostctl-protected-traversal/docs/comparison/m5-mbp-m1-os-temp-traversal.recipe.json sha256=sha256:5161765a0135dedc198c4a7001bb6ba09ae723d69baf170ff9f709b93fedf3b9",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m5-mbp-m1-os-temp-traversal-20260824T150252Z.bundle.raw/, one file per digest",
+    "complete = false for 6 reason(s):",
+    "  - os-temp-omi.candidate_set_stable is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58",
+    "  - os-temp-omi.discovered_count is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58",
+    "  - os-temp-omi.eligible_count is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58",
+    "  - os-temp-omi.candidate_paths is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58",
+    "  - os-temp-omi.incumbent_paths_covered is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58",
+    "  - os-temp-omi.hostctl_only_paths is indeterminate: hostctl's candidate set for this class moved between plan A and plan B, so no verdict is available in either direction: discovered_count 4 -\u003e 3; present in plan A only: /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/omi-runtime-image-notifications-job-cj05fv58"
+  ]
+}

@@ -300,6 +300,44 @@ func TestExcludeGlobsOmitFromDiscoveryAndCounts(t *testing.T) {
 	}
 }
 
+func TestExcludeNamesPruneBeforeDescendantTraversal(t *testing.T) {
+	root := t.TempDir()
+	protected := filepath.Join(root, "TemporaryItems")
+	if err := os.MkdirAll(filepath.Join(protected, "omi-hidden"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	visible := filepath.Join(root, "omi-visible")
+	if err := os.Mkdir(visible, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	class := basicClass(root)
+	class.Roots[0].MaxDepth = 2
+	class.Roots[0].ExcludeNames = []string{"TemporaryItems"}
+	class.NameGlobs = []string{"omi-*"}
+	class.HandlerParameters.Discovery.PruneAtMatch = true
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	report := Evaluate("os-temp", class, time.Now().Add(time.Second))
+	if report.State != "healthy" || report.DiscoveredCandidates != 1 || report.MatchedCandidates != 1 {
+		t.Fatalf("excluded subtree affected evaluation: %+v", report)
+	}
+	if got := report.MatchedPaths; len(got) != 1 || got[0] != visible {
+		t.Fatalf("matched paths=%v want only %s", got, visible)
+	}
+
+	without := class
+	without.Roots = append([]config.Root(nil), class.Roots...)
+	without.Roots[0].ExcludeNames = []string{}
+	without.Coverage = config.Coverage{MinDiscoveredItems: 3, MinMatchedItems: 2}
+	withoutReport := Evaluate("os-temp", without, time.Now().Add(time.Second))
+	if withoutReport.MatchedCandidates != 2 {
+		t.Fatalf("control did not traverse the unexcluded subtree: %+v", withoutReport)
+	}
+	if report.SelectorDigest == withoutReport.SelectorDigest {
+		t.Fatal("exclude_names did not move the selector digest")
+	}
+}
+
 func TestOmitExcludeGlobsIsByteIdenticalToEmpty(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"keep", "drop-suffix"} {
