@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -28,8 +29,8 @@ func (*Adapter) ID() string      { return "services/systemd-user" }
 func (*Adapter) Manager() string { return "systemd_user" }
 
 func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
-	path, err := exec.LookPath("systemctl")
-	available := err == nil && probeManager(path, a.timeout())
+	path, available := systemctlExecutable()
+	available = available && probeManager(path, a.timeout())
 	status, state, proof := "supported", "complete", "systemctl-user-manager"
 	if !available {
 		status, state, proof = "unavailable", "failed", "systemctl-not-found"
@@ -54,8 +55,8 @@ func probeManager(path string, timeout time.Duration) bool {
 }
 
 func (a *Adapter) Observe(names []string) (services.Snapshot, error) {
-	path, err := exec.LookPath("systemctl")
-	if err != nil {
+	path, available := systemctlExecutable()
+	if !available {
 		return services.Snapshot{}, services.ErrAuthorityUnavailable
 	}
 	out := make(map[string]services.Observation, len(names))
@@ -73,6 +74,16 @@ func (a *Adapter) Observe(names []string) (services.Snapshot, error) {
 		out[name] = observation
 	}
 	return services.Snapshot{ObservedAt: a.now().UTC(), Services: out}, nil
+}
+
+func systemctlExecutable() (string, bool) {
+	for _, path := range []string{"/usr/bin/systemctl", "/bin/systemctl"} {
+		info, err := os.Stat(path)
+		if err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return path, true
+		}
+	}
+	return "", false
 }
 
 func parse(name string, data []byte) (services.Observation, error) {

@@ -23,14 +23,20 @@ observe() {
       case "$native_state" in
         running) activity="running" ;;
         "not running") activity="waiting" ;;
-        *) activity="other" ;;
+        *) print -u2 "launchctl returned an unknown state for ${label}"; exit 1 ;;
       esac
+	  if [[ "$activity" == waiting ]]; then
+	    last_exit="$(print -r -- "$output" | /usr/bin/awk -F' = ' '/^[[:space:]]*last exit code = -?[0-9]+$/ {print $2; exit}')"
+	    if [[ -n "$last_exit" && "$last_exit" != 0 ]]; then
+	      activity="failed"
+	    fi
+	  fi
     elif (( command_rc != 113 )); then
       print -u2 "launchctl could not determine ${label}"
       exit 1
     fi
     satisfied=false
-    if [[ "$state" == loaded && ( "$expect" == loaded || "$activity" == running ) ]]; then
+    if [[ "$state" == loaded && ( ( "$expect" == loaded && ( "$activity" == running || "$activity" == waiting ) ) || ( "$expect" == running && "$activity" == running ) ) ]]; then
       satisfied=true
     fi
     /usr/bin/jq -nc --arg name "$name" --arg authority_name "$label" --arg authority_kind "$kind" --arg expect "$expect" --arg state "$state" --arg activity "$activity" --argjson satisfied "$satisfied" \

@@ -9,6 +9,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/services"
+	serviceconfig "hostctl/internal/services/config"
 )
 
 type fakeServicesAdapter struct {
@@ -56,6 +57,17 @@ func TestServicesDoctorFailsUnmetRunningExpectation(t *testing.T) {
 	_, exit := a.runServices(Request{Command: "services.doctor", ConfigPath: root}, source, envelope)
 	if exit != contract.ExitRefusal {
 		t.Fatalf("exit=%d", exit)
+	}
+}
+
+func TestProjectServicesDoesNotTreatLoadedFailureAsSatisfied(t *testing.T) {
+	config, err := serviceconfig.Decode([]byte(`{"schema_version":"1.0","host_id":"host","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"unit":{"authority":{"name":"com.example.unit","kind":"agent"},"expect":"loaded","description":"unit"}},"coverage":{"min_satisfied":1}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := projectServices(serviceconfig.SortedReferences(config), services.Snapshot{Services: map[string]services.Observation{"com.example.unit": {Name: "com.example.unit", State: "loaded", Activity: "failed"}}})
+	if err != nil || len(results) != 1 || results[0].Satisfied {
+		t.Fatalf("results=%#v err=%v", results, err)
 	}
 }
 

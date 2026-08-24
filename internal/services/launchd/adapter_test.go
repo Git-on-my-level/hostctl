@@ -19,3 +19,16 @@ func TestParseRefusesMissingState(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestParseWaitingNonzeroExitIsFailed(t *testing.T) {
+	got, err := parse("example", []byte("gui/501/example = {\n\tstate = not running\n\tlast exit code = 7\n}\n"))
+	if err != nil || got.Activity != "failed" {
+		t.Fatalf("got %#v err %v", got, err)
+	}
+}
+
+func TestParseRefusesUnknownOuterState(t *testing.T) {
+	if _, err := parse("example", []byte("gui/501/example = {\n\tstate = surprising\n}\n")); err == nil {
+		t.Fatal("expected error")
+	}
+}
