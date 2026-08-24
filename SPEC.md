@@ -1329,6 +1329,14 @@ from SSH or another non-graphical session fails before Keychain mutation with
 constraint, not an error to bypass. Headed Keychain get, verify, and set remain
 `degraded` because session and per-item ACLs are material constraints.
 
+A newly created login-Keychain item begins with caller-scoped access. To meet
+the adapter's declared `any_same_user_process` assurance and permit independent
+same-invocation readback, the attended create path modifies the new item's live
+decrypt ACL and installs it back through the native framework. That installation
+may present one platform authorization prompt. Denial is not retried or
+translated into success; the exact new item is rolled back where the authority
+permits, and any surviving item remains observable as an unsuccessful write.
+
 `secrets/linux-file-sealed` supports two honest headless shapes. `file` requires
 an owner-only regular file under an owner-only directory and is permanently
 `degraded`: same-user processes can read it and hardware backing is false.

@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"hostctl/internal/secrets"
 )
@@ -55,6 +57,7 @@ type report struct {
 	Backing       string `json:"backing"`
 	Steps         []step `json:"steps"`
 	Failure       *step  `json:"failure,omitempty"`
+	AuthorityRead string `json:"authority_readback,omitempty"`
 	LeakDetected  bool   `json:"leak_detected"`
 	Cleanup       string `json:"cleanup"`
 }
@@ -77,8 +80,8 @@ type statusResult struct {
 }
 
 func main() {
-	hostctl := flag.String("hostctl", "", "absolute hostctl binary path")
-	config := flag.String("config", "", "absolute fixture config root containing secrets/secrets.json")
+	hostctl := flag.String("hostctl", "", "hostctl binary path (absolute or relative to the recorder working directory)")
+	config := flag.String("config", "", "fixture config root containing secrets/secrets.json")
 	storageConfig := flag.String("storage-config", "", "absolute applied storage prescription copied into the temporary complete config")
 	flag.Parse()
 
@@ -97,10 +100,14 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 	if runtime.GOOS != "darwin" {
 		return out, errors.New("Darwin fixture runner requires Darwin")
 	}
-	if !absolute(hostctl) || fixtureConfig == "" || !absolute(storageConfig) {
-		return out, errors.New("absolute --hostctl and --storage-config plus --config are required")
+	if hostctl == "" || fixtureConfig == "" || !absolute(storageConfig) {
+		return out, errors.New("--hostctl and --config plus absolute --storage-config are required")
 	}
-	fixtureConfig, err := filepath.Abs(fixtureConfig)
+	hostctl, err := filepath.Abs(hostctl)
+	if err != nil {
+		return out, fmt.Errorf("resolve hostctl binary: %w", err)
+	}
+	fixtureConfig, err = filepath.Abs(fixtureConfig)
 	if err != nil {
 		return out, fmt.Errorf("resolve fixture config: %w", err)
 	}
@@ -165,6 +172,9 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 	if err != nil || leaked(create, values...) || !validSet(create, false) {
 		out.LeakDetected = leaked(create, values...)
 		out.Failure = failureStep("attended_create", create)
+		if created {
+			out.AuthorityRead = nativeFixtureReadback(first)
+		}
 		return finish(errors.New("attended create failed"))
 	}
 	if !created {
@@ -364,6 +374,31 @@ func deleteFixture() error {
 		return fmt.Errorf("delete exact fixture item: %w", err)
 	}
 	return nil
+}
+
+func nativeFixtureReadback(expected []byte) string {
+	current, err := user.Current()
+	if err != nil || current.Username == "" {
+		return "account_unavailable"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-a", current.Username, "-s", fixtureService, "-w")
+	command.Stderr = nil
+	var stdout limitedBuffer
+	command.Stdout = &stdout
+	if err := command.Run(); err != nil || ctx.Err() != nil || stdout.overflow {
+		return "unavailable"
+	}
+	actual := stdout.Bytes()
+	if len(actual) > 0 && actual[len(actual)-1] == '\n' {
+		actual = actual[:len(actual)-1]
+	}
+	defer zero(actual)
+	if bytes.Equal(actual, expected) {
+		return "exact_match"
+	}
+	return "different_bytes"
 }
 
 func journalLeak(values ...[]byte) bool {
