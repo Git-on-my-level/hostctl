@@ -467,6 +467,10 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	if remove == nil {
 		remove = os.Remove
 	}
+	candidateActionCount := map[string]int{}
+	for _, action := range artifact.Actions {
+		candidateActionCount[action.CandidateRoot]++
+	}
 	processed, authorizedBytes, probes := 0, int64(0), 0
 	limitedReason := ""
 	// Safety gating is candidate-atomic. A candidate expands into many actions,
@@ -549,8 +553,13 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
 							return finishMutatingApply(envelope, result, held, journal, before, source, a, contract.ExitOperational, "apply_journal_failed", report.Reason, "")
 						}
-						measuredBytes := info.Size()
-						if removeErr := remove(action.Path); removeErr != nil {
+						directoryUnit := a.ApplyRemove == nil && action.Operation == "remove_directory" && action.Path == action.CandidateRoot && candidateActionCount[action.CandidateRoot] == 1
+						measuredBytes := reclaimableBytes(action.Path, info, directoryUnit)
+						doRemove := remove
+						if directoryUnit {
+							doRemove = os.RemoveAll
+						}
+						if removeErr := doRemove(action.Path); removeErr != nil {
 							report.Result, report.Reason = string(apply.ResultFailed), removeErr.Error()
 						} else {
 							report.MeasuredBytes = measuredBytes
@@ -1041,4 +1050,32 @@ func capabilityStatus(set contract.CapabilitySet, name string) string {
 type applySafetyVerdict struct {
 	safe   bool
 	reason string
+}
+
+// reclaimableBytes is what the journal should compare to df. A directory inode
+// size is metadata, not the tree. Directory-unit apply must count regular files
+// before RemoveAll or ineffective_reclaim fires on every real reclaim.
+func reclaimableBytes(path string, info os.FileInfo, directoryUnit bool) int64 {
+	if info == nil {
+		return 0
+	}
+	if !directoryUnit || !info.IsDir() {
+		return info.Size()
+	}
+	var total int64
+	_ = filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		fi, err := entry.Info()
+		if err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
+		total += fi.Size()
+		return nil
+	})
+	if total == 0 {
+		return info.Size()
+	}
+	return total
 }

@@ -170,6 +170,7 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		wantCode string
 	}{
 		{name: "generated", ignore: ".build/\n", path: ".build/cache.bin", content: "object code", safe: true},
+		{name: "venv", ignore: ".venv/\n", path: ".venv/.gitignore", content: "*", safe: true},
 		{name: "unknown", ignore: ".cache/\n", path: ".cache/cache.bin", content: "opaque", wantCode: "ignored_content_not_allowlisted"},
 		{name: "credential marker", ignore: ".build/\n", path: ".build/.env", content: "MODE=test", wantCode: "ignored_credential_marker"},
 		{name: "secret pattern", ignore: ".build/\n", path: ".build/cache.txt", content: "api_key=1234567890abcdef", wantCode: "ignored_secret_pattern"},

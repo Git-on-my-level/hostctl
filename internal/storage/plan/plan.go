@@ -168,7 +168,16 @@ func Build(input BuildInput) (Artifact, error) {
 		classItems := 0
 		classBytes := int64(0)
 		for _, path := range unique(paths) {
-			actions, err := expand(className, path, &report)
+			var actions []Action
+			var err error
+			if class.Handler == "worktree_artifacts" {
+				// A venv or .build tree can be tens of thousands of files.
+				// Expanding them exceeds Automatic.MaxItems and plans nothing.
+				// Apply remove_directory uses RemoveAll after re-checking the root.
+				actions, err = expandRoot(className, path, &report)
+			} else {
+				actions, err = expand(className, path, &report)
+			}
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
 			}
@@ -236,6 +245,56 @@ func Build(input BuildInput) (Artifact, error) {
 		return Artifact{}, fmt.Errorf("canonicalize plan: %w", err)
 	}
 	return artifact, nil
+}
+
+func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
+	info, err := os.Lstat(root)
+	if err != nil {
+		if eval.RecordVanished(report, root, err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil, fmt.Errorf("lstat identity unavailable")
+	}
+	operation := "remove_file"
+	if info.IsDir() {
+		operation = "remove_directory"
+	}
+	device := strconv.FormatUint(uint64(stat.Dev), 10)
+	size := info.Size()
+	if info.IsDir() {
+		if walked := apparentTreeBytes(root); walked > 0 {
+			size = walked
+		}
+	}
+	return []Action{{
+		Class:              class,
+		CandidateRoot:      root,
+		Path:               root,
+		Operation:          operation,
+		FilesystemIdentity: device,
+		TargetIdentity:     Identity{device, strconv.FormatUint(uint64(stat.Ino), 10)},
+		Metadata:           Metadata{uint32(info.Mode()), size, info.ModTime().UTC().Format(time.RFC3339Nano)},
+	}}, nil
+}
+
+func apparentTreeBytes(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		total += info.Size()
+		return nil
+	})
+	return total
 }
 
 func expand(class, root string, report *eval.Report) ([]Action, error) {
