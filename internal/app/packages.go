@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 
 	"hostctl/internal/config"
@@ -15,7 +16,9 @@ type packageReferenceResult struct {
 	Name             string   `json:"name"`
 	AuthorityName    string   `json:"authority_name"`
 	AuthorityKind    string   `json:"authority_kind"`
+	Expect           string   `json:"expect"`
 	State            string   `json:"state"`
+	CatalogState     string   `json:"catalog_state"`
 	ObservedVersions []string `json:"observed_versions"`
 }
 
@@ -63,7 +66,10 @@ func (a *App) runPackages(request Request, source config.Source, envelope contra
 	if snapshotErr != nil {
 		return envelope, envelope.Fail(contract.ExitRefusal, "package_snapshot_indeterminate", "the package authority did not produce a complete trustworthy snapshot", map[string]any{"adapter": a.Packages.ID()})
 	}
-	results := projectPackages(prescription, snapshot)
+	results, projectionErr := projectPackages(prescription, snapshot)
+	if projectionErr != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "package_catalog_indeterminate", "the package authority cannot prove the prescribed catalog-current state", map[string]any{"error": projectionErr.Error(), "adapter": a.Packages.ID()})
+	}
 	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the package authority snapshot was inspected"); changed {
 		return envelope, exit
 	}
@@ -93,6 +99,9 @@ func (a *App) runPackages(request Request, source config.Source, envelope contra
 		if result.State == "absent" {
 			findings = append(findings, finding{Code: "package_absent", Severity: "critical", Message: "prescribed package is absent", Evidence: map[string]any{"reference": result.Name, "authority_name": result.AuthorityName, "authority_kind": result.AuthorityKind}})
 		}
+		if result.State == "present" && result.Expect == "catalog_current" && result.CatalogState == "outdated" {
+			findings = append(findings, finding{Code: "package_outdated", Severity: "critical", Message: "prescribed package is behind the installed local package catalog", Evidence: map[string]any{"reference": result.Name, "authority_name": result.AuthorityName, "authority_kind": result.AuthorityKind, "freshness_semantics": "current_in_installed_local_catalog"}})
+		}
 	}
 	if counts["present"] < prescription.Coverage.MinPresent {
 		findings = append(findings, finding{Code: "package_coverage_unmet", Severity: "critical", Message: "present package count is below the configured floor", Evidence: map[string]any{"present": counts["present"], "min_present": prescription.Coverage.MinPresent}})
@@ -114,7 +123,7 @@ func (a *App) runPackages(request Request, source config.Source, envelope contra
 	return envelope, contract.ExitOK
 }
 
-func projectPackages(config *packageconfig.Config, snapshot packages.Snapshot) []packageReferenceResult {
+func projectPackages(config *packageconfig.Config, snapshot packages.Snapshot) ([]packageReferenceResult, error) {
 	references := packageconfig.SortedReferences(config)
 	results := make([]packageReferenceResult, 0, len(references))
 	for _, reference := range references {
@@ -122,20 +131,28 @@ func projectPackages(config *packageconfig.Config, snapshot packages.Snapshot) [
 		observed, present := snapshot.Packages[identity]
 		state := "absent"
 		versions := []string{}
+		catalogState := "not_requested"
 		if present {
 			state = "present"
 			versions = append(versions, observed.Versions...)
 			sort.Strings(versions)
+			if reference.Expect == "catalog_current" {
+				if observed.CatalogState != "current" && observed.CatalogState != "outdated" {
+					return nil, fmt.Errorf("reference %s catalog state is unavailable", reference.Name)
+				}
+				catalogState = observed.CatalogState
+			}
 		}
-		results = append(results, packageReferenceResult{Name: reference.Name, AuthorityName: identity.Name, AuthorityKind: identity.Kind, State: state, ObservedVersions: versions})
+		results = append(results, packageReferenceResult{Name: reference.Name, AuthorityName: identity.Name, AuthorityKind: identity.Kind, Expect: reference.Expect, State: state, CatalogState: catalogState, ObservedVersions: versions})
 	}
-	return results
+	return results, nil
 }
 
 func packageCounts(results []packageReferenceResult) map[string]int {
-	counts := map[string]int{"total": len(results), "present": 0, "absent": 0}
+	counts := map[string]int{"total": len(results), "present": 0, "absent": 0, "current": 0, "outdated": 0, "not_requested": 0}
 	for _, result := range results {
 		counts[result.State]++
+		counts[result.CatalogState]++
 	}
 	return counts
 }

@@ -1278,6 +1278,33 @@ order. Intent is durable before the target syscall; an intent without outcome is
 uncertain and MUST block retry. Neither a current-looking link nor a digest
 alone substitutes for the receipt. Dry runs create nothing.
 
+## 12B. Class: packages (v1 retained authority)
+
+The class owns the reviewed package reference set and its health projection;
+the selected platform package manager remains the installation, dependency,
+repository, transaction, prompt, and removal authority. Hostctl MUST NOT add a
+second package transaction engine or invoke package mutation from read commands.
+
+A reference expects either `present` or `catalog_current`. The latter means
+current according to the authority's already-installed local catalog with
+network refresh disabled. It is not a version pin and MUST NOT be reported as
+global freshness. An adapter that cannot prove candidate state reports
+`package_catalog_state` unavailable, and a prescription requiring it refuses
+with `package_catalog_indeterminate`; presence never implies currency.
+
+The Homebrew adapter obtains complete bounded formula, cask, and outdated JSON
+snapshots with auto-update and analytics disabled. The dpkg status adapter can
+prove installed presence but has no candidate catalog, so catalog currency is
+unavailable there. Any future Linux catalog adapter must define its catalog
+freshness and privilege boundary rather than inferring either from dpkg status.
+
+After recorded declaration, presence, and catalog-state comparisons, cutover
+parks the incumbent aggregate package workflow. Native package-manager commands
+remain the explicit convergence path. Ownership reversal restores the prior
+reviewed declaration as acting input; it MUST NOT uninstall packages installed
+during the forward window, because package removal cannot reconstruct the prior
+dependency graph.
+
 ## 13. Class: secrets (v1)
 
 The secrets class is a reference-and-assurance contract, not a general

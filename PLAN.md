@@ -734,6 +734,13 @@ Accepted when:
    effects, privilege and manager-lock boundaries, prompt refusal, transaction
    evidence, and honest reversal before adding verbs to this class.
 
+The post-comparison ownership decision is to retain the platform package
+manager, not the incumbent aggregate command and not a new hostctl transaction
+engine, as the mutating authority. `catalog_current` closes the observed gap
+between mere presence and an incumbent bundle check using the installed local
+catalog without network access. A recorded reverse/forward authority window is
+required before parking the incumbent package workflow.
+
 ## M8 — managed-files read contract
 
 Scope: independent managed-files v1 prescriptions and read-only Darwin/Linux

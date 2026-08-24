@@ -30,6 +30,9 @@ func (*fakePackagesAdapter) Capabilities(now time.Time) contract.CapabilitySet {
 		"package_presence": capability(map[string]contract.Constraint{
 			"attribute_source": packages.Implementation("homebrew_installed_database", "test"), "prompt_risk": packages.Implementation(false, "test"), "version_semantics": packages.Implementation("set_of_installed_versions", "test"), "network_access": packages.Implementation(false, "test"), "mutation": packages.Implementation(false, "test"),
 		}),
+		"package_catalog_state": capability(map[string]contract.Constraint{
+			"catalog_source": packages.Implementation("test_catalog", "test"), "freshness_semantics": packages.Implementation("current_in_installed_local_catalog", "test"), "network_access": packages.Implementation(false, "test"), "mutation": packages.Implementation(false, "test"),
+		}),
 	}
 }
 func (f *fakePackagesAdapter) Snapshot() (packages.Snapshot, error) { return f.snapshot, f.err }
@@ -64,6 +67,35 @@ func TestPackagesStatusAndDoctorProjectOneCompleteSnapshot(t *testing.T) {
 	envelope, exit = a.runPackages(Request{Command: "packages.doctor", ConfigPath: root}, source, envelope)
 	if exit != contract.ExitRefusal || envelope.OK || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "package_doctor_findings" {
 		t.Fatalf("doctor exit=%d envelope=%+v", exit, envelope)
+	}
+}
+
+func TestPackagesDoctorReportsCatalogDrift(t *testing.T) {
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	hostID := "darwin:LIVE"
+	root := packageConfigFixture(t, hostID)
+	documentPath := filepath.Join(root, "packages", "packages.json")
+	document, err := os.ReadFile(documentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document = bytes.Replace(document, []byte(`"expect":"present"`), []byte(`"expect":"catalog_current"`), 1)
+	if err := os.WriteFile(documentPath, document, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := config.Resolve(root, &hostID, now)
+	identity := packages.Identity{Kind: "formula", Name: "git"}
+	adapter := &fakePackagesAdapter{snapshot: packages.Snapshot{ObservedAt: now, Packages: map[packages.Identity]packages.Observed{identity: {Identity: identity, Versions: []string{"2.52.0"}, CatalogState: "outdated"}}}}
+	a := &App{Now: func() time.Time { return now }, Packages: adapter}
+	envelope := contract.NewEnvelope("packages.doctor", now, contract.Host{ID: &hostID, Basis: "probe"}, source.Identity)
+	envelope, exit := a.runPackages(Request{Command: "packages.doctor", ConfigPath: root}, source, envelope)
+	if exit != contract.ExitRefusal || envelope.OK {
+		t.Fatalf("doctor exit=%d envelope=%+v", exit, envelope)
+	}
+	result := envelope.Result.(map[string]any)
+	findings := result["findings"].([]finding)
+	if len(findings) != 3 || findings[1].Code != "package_outdated" {
+		t.Fatalf("findings=%+v", findings)
 	}
 }
 

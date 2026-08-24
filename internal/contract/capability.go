@@ -85,8 +85,9 @@ var SecretBaselines = map[string][]string{
 }
 
 var PackageBaselines = map[string][]string{
-	"package_list":     {"authority", "enumeration_scope", "version_source", "network_access", "mutation"},
-	"package_presence": {"attribute_source", "prompt_risk", "version_semantics", "network_access", "mutation"},
+	"package_list":          {"authority", "enumeration_scope", "version_source", "network_access", "mutation"},
+	"package_presence":      {"attribute_source", "prompt_risk", "version_semantics", "network_access", "mutation"},
+	"package_catalog_state": {"catalog_source", "freshness_semantics", "network_access", "mutation"},
 }
 
 var ManagedFileBaselines = map[string][]string{
