@@ -59,7 +59,33 @@ cleanup="$state_dir/cleanup-reverse.json"
 
 /usr/bin/jq -cn \
   --arg plan_digest "$(/usr/bin/jq -r '.digest' "$plan")" \
-  '{schema_version:"1.0",plan_digest:$plan_digest,dry_run:"would_apply",first_forward:"applied",first_reverse:"reversed",second_forward:"applied",cleanup_reverse:"reversed",final_state:"absent",secret_values_observed:0}' > "$summary.new"
+  --slurpfile dry "$dry" \
+  --slurpfile first "$first" \
+  --slurpfile reverse "$reverse" \
+  --slurpfile second "$second" \
+  --slurpfile cleanup "$cleanup" '
+    def selected($envelope): {
+      ok: $envelope.ok,
+      dry_run: $envelope.result.dry_run,
+      mutated: $envelope.result.mutated,
+      direction: $envelope.result.direction,
+      plan_digest: $envelope.result.plan_digest,
+      applied: $envelope.result.applied,
+      unchanged: $envelope.result.unchanged,
+      actions: ($envelope.result.actions | map({name,operation,result}))
+    };
+    {
+      schema_version:"1.0",
+      plan_digest:$plan_digest,
+      dry_run:selected($dry[0]),
+      first_forward:selected($first[0]),
+      first_reverse:selected($reverse[0]),
+      second_forward:selected($second[0]),
+      cleanup_reverse:selected($cleanup[0]),
+      final_state:"absent",
+      secret_values_observed:0
+    }
+  ' > "$summary.new"
 chmod 0600 "$summary.new"
 mv "$summary.new" "$summary"
 /usr/bin/jq -ce . "$summary"
