@@ -3,7 +3,7 @@
   "milestone": "M6",
   "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
   "host_nick": "m5-mbp",
-  "hostctl_binary": "/Users/dazheng/.local/bin/hostctl",
+  "hostctl_binary": "./hostctl",
   "config_path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
   "quiescence": {
     "basis": "The fixture mutates only one uniquely named disposable Keychain item and its hostctl audit receipt. Storage identity must remain fixed; observation time and live byte counters are volatile on an in-use host.",
@@ -53,7 +53,7 @@
         "run",
         "./scripts/secret-fixture",
         "--hostctl",
-        "/Users/dazheng/.local/bin/hostctl",
+        "./hostctl",
         "--config",
         "./docs/comparison/fixtures/m5-mbp-m6-write",
         "--storage-config",

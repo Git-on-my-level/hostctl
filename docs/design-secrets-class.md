@@ -546,6 +546,15 @@ recorded conformance fixtures on the reference platform):
   native writes, but transports existing value bytes from the platform's own
   `security` authority through a bounded anonymous pipe with a hard deadline.
   Account and service labels are non-secret argv; values never are.
+- A native generic-password create initially gives the creating executable a
+  caller-scoped decrypt ACL. Passing a freshly constructed access object into
+  creation did not make the independent platform-client readback executable on
+  the reference headed platform. The attended create path therefore copies the
+  new item's live access object, changes its decrypt ACL to the class's declared
+  `any_same_user_process` assurance, and installs it back. That installation is
+  a real platform authorization gate and may display one approval prompt; a
+  denial fails the write and triggers exact-item rollback. The adapter never
+  suppresses, simulates, or retries the prompt.
 - The caller security session is directly probed. Local graphical non-remote
   sessions are eligible for value access; SSH, remote, and non-graphical
   sessions fail before a write or value read.
