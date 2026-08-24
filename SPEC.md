@@ -1255,17 +1255,116 @@ derived artifacts and previous-authority identity, and `supervisor apply --plan
 are therefore individually reviewable operations rather than modes hidden in
 installation or doctor.
 
-## 13. Class: secrets (v2, sketch)
+## 13. Class: secrets (v1)
 
-Not in v1, deliberately: its incumbent implementation depends on an interactive
-Keychain session that cannot run over SSH, so a first cut derived from it would
-encode "a human is logged in" as an assumption. It is specified only when both a
-headed and a headless adapter are written together.
+The secrets class is a reference-and-assurance contract, not a general
+credential broker. Desired state names references and their required backing;
+values remain in the platform authority. `hostctl` never templates a value into
+a file, emits it in an envelope, places it in argv or an environment, or execs a
+consumer with it. `secret_get` exists only for compiled in-process consumers and
+has no CLI verb.
 
-Capabilities: `secret_list`, `secret_get`, `secret_set`, `secret_probe`.
-`secret_set` on a headed macOS host is `degraded` with
-`requires_interactive_session: true`; it MUST NOT be reported as `supported`
-merely because the CLI accepts the verb.
+The independent `secrets-config` schema is version 1.0. It is not coupled to a
+storage schema version. A prescription names `host_id`, validity, mandatory
+access auditing, references, and `coverage.min_present`. A reference names one
+of `os_keychain`, `hardware_sealed`, or `file`; its authority item; minimum
+length; receipt policy (`none`, `length_only`, or `salted_digest`); verification
+policy (`never` or `non_interactive`); and conjunctive assurance requirements.
+No value or value-derived byte is desired state. Rotation changes the authority
+and receipt, never the prescription digest.
+
+### 13.1 Capabilities and states
+
+Every adapter reports five capabilities with the assurance baselines in the
+bundled capability contract:
+
+- `secret_list` enumerates prescribed references and attributes only.
+- `secret_presence` performs an attribute-only query that cannot prompt, never
+  reads a value, and is not an access-journal event.
+- `secret_verify` performs an explicit audited read-and-discard, checks the
+  configured minimum and the latest receipt, and reports only typed facts.
+- `secret_get` supplies a value only to a compiled in-process consumer.
+- `secret_set` is attended, overwrite-gated, audited, capacity-bounded, and
+  same-invocation roundtrip verified.
+
+Presence and retrievability are distinct. The states are `present_unread`,
+`retrievable_now`, `present_locked`, `absent`, and `indeterminate`. An error,
+timeout, denied authority, or ambiguous probe is `indeterminate`, never
+`absent`. Verification that would prompt refuses as `present_locked` /
+`secret_would_prompt`; it never manufactures a human gate or hangs waiting for
+one.
+
+### 13.2 Headed and headless adapters
+
+`secrets/darwin-keychain` uses promptless attribute queries against the login
+Keychain. Value retrieval is permitted only from a local graphical, non-remote
+security session and is transported from the platform authority through a
+bounded anonymous pipe; the value is never a command argument. Writes use the
+native Security framework so the value never enters a child process. A write
+from SSH or another non-graphical session fails before Keychain mutation with
+`secret_interaction_not_allowed`; "User interaction is not allowed" is a
+constraint, not an error to bypass. Headed Keychain get, verify, and set remain
+`degraded` because session and per-item ACLs are material constraints.
+
+`secrets/linux-file-sealed` supports two honest headless shapes. `file` requires
+an owner-only regular file under an owner-only directory and is permanently
+`degraded`: same-user processes can read it and hardware backing is false.
+`hardware_sealed` uses the platform credential authority with TPM2-only sealing
+when its live probe succeeds; otherwise that backing is unavailable, never
+quietly replaced by a plain file. Secret bytes enter the sealing authority on
+stdin and return on a bounded anonymous pipe, never through argv or the child
+environment. Both shapes are non-interactive and enforce identical write
+roundtrip obligations.
+
+### 13.3 Commands and mutation
+
+The CLI surface is `capabilities secrets`, `secrets status`, `secrets
+inventory`, `secrets doctor`, and `secrets set --ref NAME --attended
+[--overwrite]`. There is no CLI get, delete, plan, apply, auto, template, or
+exec-with-environment surface.
+
+`status` and `inventory` are read-only and attributes-only. `doctor` is
+`local_operational_write` because references configured for non-interactive
+verification append access records. `set` reads one exact non-empty value from
+an inherited pipe or descriptor; a terminal input is refused. Existing items
+are refused unless `--overwrite` is explicit. There is no delete verb in v1.
+
+Every mutation and audited verification takes the pre-provisioned secrets class
+lock without waiting. The installer owns that lock inode; an absent, insecure,
+or held inode is a refusal. No command repairs it in passing.
+
+### 13.4 Integrity and audit
+
+Every adapter write path MUST read the stored value back and byte-compare it in
+the same invocation. A channel whose capacity or encoding has not been verified
+MUST refuse its input. `secret_write_mismatch` means the authority now holds a
+value that is not trusted; success is impossible after truncation or any other
+byte change.
+
+Before get, verify, or set touches the value, hostctl durably appends an
+owner-only access-intent record containing timestamp, reference, capability,
+command, request id, and no content. Failure of that append prevents the
+access. It appends the outcome afterward; outcome failure is loud. Presence is
+not journaled. Receipts record only length or an optional salted digest. The
+salted-digest brute-force risk for low-entropy values is why `length_only`
+exists and why an incumbent-written item may begin with `none` until rotated.
+
+The value type has no exported serializable fields and redacts every formatter.
+Buffers are best-effort zeroed after use; a garbage-collected runtime cannot
+prove every transient copy was erased, so the never-serialized and
+never-persisted boundary is the load-bearing guarantee.
+
+### 13.5 Graduation and cutover
+
+The interface was derived from one headed incumbent plus independent headless
+platform authorities, rather than pretending a second incumbent exists. Both
+adapters and their conformance fixtures land together. No class cutover occurs
+until a recipe committed before the run produces a real-host comparison bundle
+covering names, attribute-only presence, prompt behavior, verified reads,
+output hygiene, and the measured truncation boundary. Cutover is reversible and
+class-by-class. The incumbent remains installed and re-enableable; this v1 does
+not replace any external loader or broker workflow because hostctl deliberately
+has no external value-delivery surface.
 
 ## 14. Open questions
 

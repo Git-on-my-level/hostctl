@@ -1,9 +1,8 @@
 # Design: the secrets class — headed and headless together
 
-Status: design proposal for a normative addition to `SPEC.md` (a new class
-section alongside §11, superseding the §13 sketch). Not yet normative.
-Normative words below (MUST, MUST NOT, SHOULD, MAY) state what the addition
-would require if adopted. Design only; no code accompanies it.
+Status: implemented and adopted normatively in SPEC §13. The m5 implementation
+and real-host comparison are the first graduation evidence; class cutover
+remains separately gated and reversible.
 
 The owner's instruction is that secrets management work in `hostctl` and be
 *better* than the incumbent's — the bar is demonstrable improvement, not
@@ -536,24 +535,30 @@ recorded conformance fixtures on the reference platform):
 2. That attribute-level presence reads never trigger an authorization
    prompt, including on ACL-restricted items.
 
-**Inferred, and must be probed before the interface freezes:**
+**Resolved by the first implementation and recorded comparison:**
+
+- Direct `SecItemCopyMatching` value reads against incumbent-created login
+  Keychain items blocked in the security server despite a no-interaction
+  `LAContext`. A sampled stack recorded the block in Keychain decryption. The
+  Darwin adapter therefore keeps native, promptless attribute queries and
+  native writes, but transports existing value bytes from the platform's own
+  `security` authority through a bounded anonymous pipe with a hard deadline.
+  Account and service labels are non-secret argv; values never are.
+- The caller security session is directly probed. Local graphical non-remote
+  sessions are eligible for value access; SSH, remote, and non-graphical
+  sessions fail before a write or value read.
+- The reference Linux implementation supports owner-only files and TPM2-only
+  `systemd-creds` sealing. Hardware backing is true only after the live
+  `has-tpm2` probe; absence never falls back to a plain file.
+
+**Still inferred or host-dependent:**
 
 3. Whether the headed platform's store-lock state can be queried promptlessly
    (the `present_locked` state depends on it; if it cannot, `present_locked`
    collapses into `indeterminate` on that platform and the design should say
    so then, not discover it later).
-4. Whether a compliant write channel (no argv, no environment, no lossy
-   prompt) exists via the platform CLI at all, or whether the headed adapter
-   must call the platform API directly — and whether direct API use fits the
-   zero-third-party-dependency rule (system frameworks likely yes; to be
-   confirmed as a build decision).
-5. Whether the headless reference host has a usable sealing facility (shape
-   1) or lands on shape 2; nothing in the design assumes either answer.
-6. Behaviour of a would-be prompt over SSH on the headed platform: clean
-   refusal versus hang. The design mandates refusal; the platform's actual
-   failure mode determines how hard the adapter must work to guarantee it
-   (pre-checking `prompt_risk` before every retrieval rather than trusting
-   the store to fail fast).
+4. Whether every supported Linux reference host has a usable TPM2 sealing
+   facility or lands on the owner-only file shape; nothing assumes either.
 7. What access-control and hardware-backing the headed platform can grant
    `hostctl`'s own items, versus what the incumbent's items have — the §7
    claim that this is "a probe result, not a design assertion" cuts both

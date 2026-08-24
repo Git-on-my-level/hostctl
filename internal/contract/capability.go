@@ -76,6 +76,14 @@ var StorageBaselines = map[string][]string{
 	"clone_backed_copy": {"mechanism", "copy_on_write", "same_filesystem_required", "device_identity", "lock_coverage"},
 }
 
+var SecretBaselines = map[string][]string{
+	"secret_list":     {"backing", "enumeration_scope"},
+	"secret_presence": {"prompt_risk", "attribute_source"},
+	"secret_verify":   {"prompt_risk", "receipt_check", "requires_interactive_session"},
+	"secret_get":      {"backing", "hardware_backed", "encrypted_at_rest", "access_control", "requires_interactive_session", "unlock_state", "prompt_risk"},
+	"secret_set":      {"backing", "hardware_backed", "encrypted_at_rest", "access_control", "requires_interactive_session", "unlock_state", "prompt_risk", "write_verification", "max_value_bytes", "value_encoding"},
+}
+
 func ValidateCapabilities(set CapabilitySet, baselines map[string][]string, now time.Time) error {
 	for name, required := range baselines {
 		capability, ok := set[name]
