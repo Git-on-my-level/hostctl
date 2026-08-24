@@ -324,7 +324,11 @@ func TestStorageApplyPreservesUnplannedChildAndSkipsSubstitution(t *testing.T) {
 		t.Fatal(err)
 	}
 	swapped := filepath.Join(fixture.targets, "swapped", "leaf")
-	if err := os.Remove(swapped); err != nil {
+	// Keep the planned inode allocated while installing the replacement. Some
+	// filesystems (notably the Linux container overlay used by make ci) may
+	// immediately reuse an inode after unlink, which would make the test's
+	// intended substitution indistinguishable from the planned object.
+	if err := os.Rename(swapped, filepath.Join(fixture.root, "displaced-swapped-leaf")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(swapped, []byte("replacement"), 0o600); err != nil {
