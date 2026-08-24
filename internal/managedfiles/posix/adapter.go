@@ -44,6 +44,29 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":     managedfiles.Implementation(false, "managed-files-read-no-network@1"),
 			"mutation":           managedfiles.Implementation(false, "managed-files-read-no-mutation@1"),
 		}),
+		"managed_file_plan": capability(map[string]contract.Constraint{
+			"frozen_preconditions": managedfiles.Implementation("source_target_parent_identity", "managed-files-plan-binding@1"),
+			"parent_gate":          managedfiles.Implementation("owner_not_group_or_world_writable", "managed-files-parent-gate@1"),
+			"collision_policy":     managedfiles.Implementation("refuse_non_symlink", "managed-files-collision-refusal@1"),
+			"network_access":       managedfiles.Implementation(false, "managed-files-plan-no-network@1"),
+			"mutation":             managedfiles.Implementation(false, "managed-files-plan-read-only@1"),
+		}),
+		"managed_file_apply": capability(map[string]contract.Constraint{
+			"class_lock":          managedfiles.Implementation("preprovisioned_exclusive_inode", "managed-files-lock@1"),
+			"source_revalidation": managedfiles.Implementation("exact_sha256_before_mutation", "managed-files-source-recheck@1"),
+			"atomic_replacement":  managedfiles.Implementation("same_parent_symlink_rename", "managed-files-atomic-link@1"),
+			"receipt":             managedfiles.Implementation("durable_owner_only_state_machine", "managed-files-receipt@1"),
+			"network_access":      managedfiles.Implementation(false, "managed-files-apply-no-network@1"),
+			"mutation":            managedfiles.Implementation(true, "managed-files-apply-mutation@1"),
+		}),
+		"managed_file_reverse": capability(map[string]contract.Constraint{
+			"class_lock":        managedfiles.Implementation("preprovisioned_exclusive_inode", "managed-files-lock@1"),
+			"exact_prior_state": managedfiles.Implementation("absence_or_exact_link_text", "managed-files-reverse-prior@1"),
+			"receipt":           managedfiles.Implementation("durable_owner_only_state_machine", "managed-files-receipt@1"),
+			"reverse_order":     managedfiles.Implementation(true, "managed-files-reverse-order@1"),
+			"network_access":    managedfiles.Implementation(false, "managed-files-reverse-no-network@1"),
+			"mutation":          managedfiles.Implementation(true, "managed-files-reverse-mutation@1"),
+		}),
 	}
 }
 

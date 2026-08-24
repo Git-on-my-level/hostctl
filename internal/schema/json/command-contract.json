@@ -189,6 +189,39 @@
       "flags": ["--config"],
       "result_schema": "managed-files-doctor.schema.json"
     },
+    "managed-files.plan": {
+      "argv": ["managed-files", "plan"],
+      "description": "Freeze source, target, parent, prescription, host, adapter, and capability preconditions for exact symlink convergence. The command writes nothing.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "managed-files-plan.schema.json"
+    },
+    "managed-files.apply": {
+      "argv": ["managed-files", "apply"],
+      "description": "Apply one explicit frozen managed-files plan under the pre-provisioned class lock with source revalidation, atomic same-parent symlink replacement, and durable receipts.",
+      "side_effect_class": "local_operational_write",
+      "dry_run_flag_side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--plan", "--dry-run"],
+      "required_flags": ["--plan"],
+      "result_schema": "managed-files-mutation.schema.json",
+      "dry_run_flag_result_schema": "managed-files-mutation.schema.json"
+    },
+    "managed-files.reverse": {
+      "argv": ["managed-files", "reverse"],
+      "description": "Reverse an applied managed-files plan in reverse order to exact prior absence or link text, gated by the durable receipt and current desired link state.",
+      "side_effect_class": "local_operational_write",
+      "dry_run_flag_side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--plan", "--dry-run"],
+      "required_flags": ["--plan"],
+      "result_schema": "managed-files-mutation.schema.json",
+      "dry_run_flag_result_schema": "managed-files-mutation.schema.json"
+    },
     "storage.status": {
       "argv": ["storage", "status"],
       "side_effect_class": "read_only",

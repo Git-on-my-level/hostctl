@@ -1,0 +1,166 @@
+package mutate
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	managedplan "hostctl/internal/managedfiles/plan"
+)
+
+func TestForwardReverseForwardExactAbsence(t *testing.T) {
+	artifact, target := fixtureArtifact(t, "absent", "")
+	result, err := Execute(artifact, "forward", false, time.Now())
+	if err != nil || !result.Mutated {
+		t.Fatalf("forward=%+v err=%v", result, err)
+	}
+	if link, err := os.Readlink(target); err != nil || link != artifact.Actions[0].DesiredLinkText {
+		t.Fatalf("link=%q err=%v", link, err)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) == "" || contains(string(encoded), "source\\n") {
+		t.Fatal("source content appeared in mutation result")
+	}
+	result, err = Execute(artifact, "reverse", false, time.Now())
+	if err != nil || !result.Mutated {
+		t.Fatalf("reverse=%+v err=%v", result, err)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("reverse did not restore absence: %v", err)
+	}
+	result, err = Execute(artifact, "forward", false, time.Now())
+	if err != nil || !result.Mutated {
+		t.Fatalf("second forward=%+v err=%v", result, err)
+	}
+}
+
+func contains(value, fragment string) bool { return strings.Contains(value, fragment) }
+
+func TestReverseRestoresExactPriorLinkText(t *testing.T) {
+	artifact, target := fixtureArtifact(t, "wrong_link", "/prior/exact-text")
+	if _, err := Execute(artifact, "forward", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(artifact, "reverse", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if link, err := os.Readlink(target); err != nil || link != "/prior/exact-text" {
+		t.Fatalf("link=%q err=%v", link, err)
+	}
+}
+
+func TestPreconditionChangeAndMissingReversalReceiptFailClosed(t *testing.T) {
+	artifact, target := fixtureArtifact(t, "absent", "")
+	if err := os.Symlink("/other", target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(artifact, "forward", true, time.Now()); err == nil {
+		t.Fatal("changed target passed dry run")
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(artifact.Actions[0].DesiredLinkText, target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(artifact, "reverse", true, time.Now()); err == nil {
+		t.Fatal("reversal without receipt passed")
+	}
+}
+
+func TestUncertainIntentAndStagingCollisionBlockRetry(t *testing.T) {
+	artifact, target := fixtureArtifact(t, "absent", "")
+	receiptPath, err := ReceiptPath(artifact.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	receipt := Receipt{SchemaVersion: receiptSchemaVersion, PlanDigest: artifact.Digest, Actions: map[string]ActionReceipt{"doc": {Name: "doc", State: "applying", UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)}}}
+	data, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(receiptPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(artifact, "forward", false, time.Now()); err == nil {
+		t.Fatal("uncertain intent did not block retry")
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("uncertain retry mutated target: %v", err)
+	}
+	if err := os.Remove(receiptPath); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(filepath.Dir(target), tempName(artifact.Digest, "doc"))
+	if err := os.Symlink("/foreign", stage); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(artifact, "forward", true, time.Now()); err == nil {
+		t.Fatal("staging collision passed dry run")
+	}
+}
+
+func fixtureArtifact(t *testing.T, prior, priorLink string) (managedplan.Artifact, string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if runtime.GOOS == "linux" {
+		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	}
+	runtimeDir, err := runtimeDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	target := filepath.Join(parent, "target")
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, []byte("source\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parentIdentity, err := managedplan.InspectParent(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priorTarget := managedplan.PriorTarget{State: prior}
+	if prior == "wrong_link" {
+		if err := os.Symlink(priorLink, target); err != nil {
+			t.Fatal(err)
+		}
+		identity, err := managedplan.InspectSymlink(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		priorTarget.LinkText, priorTarget.Identity = &priorLink, &identity
+	}
+	artifact := managedplan.Artifact{SchemaVersion: managedplan.SchemaVersion, HostID: "fixture", Class: "managed-files", AdapterID: "fixture", CreatedAt: time.Now().UTC().Format(time.RFC3339), ExpiresAt: time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339), Prescription: managedplan.ConfigBinding{Source: "/config", Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, CapabilityDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ReferenceCount: 1, Actions: []managedplan.Action{{Name: "doc", SourcePath: source, SourceSHA256: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", TargetPath: target, DesiredLinkText: source, Parent: parentIdentity, Prior: priorTarget}}}
+	artifact.Digest, err = managedplan.Digest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return artifact, target
+}
+
+func runtimeDirectory() (string, error) {
+	if runtime.GOOS == "darwin" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, "Library", "Application Support", "hostctl", "runtime"), nil
+	}
+	state := os.Getenv("XDG_STATE_HOME")
+	return filepath.Join(state, "hostctl", "runtime"), nil
+}

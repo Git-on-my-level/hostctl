@@ -50,8 +50,8 @@ structured output is what a fleet observer reads.
 contract gets earned.
 
 Status: the contract kernel is implemented for Darwin/APFS and Linux filesystems.
-`storage`, derived `supervisor` units, and the headed/headless `secrets` class
-are implemented. Secrets values never have a CLI get surface: status and
+`storage`, derived `supervisor` units, `packages`, `managed-files`, and the
+headed/headless `secrets` class are implemented. Secrets values never have a CLI get surface: status and
 inventory are attributes-only, doctor performs configured audited
 read-and-discard verification, and set is attended and overwrite-gated.
 Available commands are:
@@ -60,6 +60,8 @@ Available commands are:
 hostctl context
 hostctl capabilities storage [--require capability.constraint=JSON]
 hostctl capabilities secrets [--require capability.constraint=JSON]
+hostctl capabilities packages [--require capability.constraint=JSON]
+hostctl capabilities managed-files [--require capability.constraint=JSON]
 hostctl storage status
 hostctl storage inventory [--matched-set]
 hostctl storage doctor
@@ -70,6 +72,11 @@ hostctl secrets status
 hostctl secrets inventory
 hostctl secrets doctor
 hostctl secrets set --ref NAME --attended [--overwrite]
+hostctl packages status|inventory|doctor
+hostctl managed-files status|inventory|doctor
+hostctl managed-files plan
+hostctl managed-files apply --plan PATH [--dry-run]
+hostctl managed-files reverse --plan PATH [--dry-run]
 hostctl config source init --remote GIT_URL --ref REF --plan
 hostctl config source init --remote GIT_URL --ref REF
 hostctl config source status
@@ -115,5 +122,6 @@ derived-unit drift without repairing it. Darwin uses a LaunchAgent in the user
 domain; Linux uses a systemd user timer plus one-shot service.
 
 Not implemented, and named here so the gap is not mistaken for a feature:
-external secret brokering or loader replacement, secret deletion, and every
-operational class other than `storage`, `supervisor`, and `secrets`.
+external secret brokering or loader replacement, secret deletion, package
+mutation, managed-files auto/templating/copy, and the remaining operational
+classes named in SPEC §3.

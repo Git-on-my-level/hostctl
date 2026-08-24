@@ -43,7 +43,7 @@ func (u Unsupported) Capabilities(now time.Time) contract.CapabilitySet {
 	capability := func() contract.Capability {
 		return contract.Capability{Status: "unavailable", Executable: false, Constraints: map[string]contract.Constraint{}, ProbedAt: probed, ValidUntil: until, ProbeState: "failed"}
 	}
-	return contract.CapabilitySet{"managed_file_list": capability(), "managed_file_status": capability()}
+	return contract.CapabilitySet{"managed_file_list": capability(), "managed_file_status": capability(), "managed_file_plan": capability(), "managed_file_apply": capability(), "managed_file_reverse": capability()}
 }
 func (Unsupported) Inspect(config *managedconfig.Config, reference managedconfig.Reference) Observation {
 	reason := "platform_adapter_unavailable"

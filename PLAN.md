@@ -759,6 +759,29 @@ Accepted when:
    milestone with collision refusal, fixed locking, frozen plans, atomic link
    replacement, receipts, and exercised exact reversal.
 
+## M9 — managed-files mutation and reversal
+
+Scope: graduate the reviewed-document and exact-link class from observation to
+bounded convergence without expanding it into generic configuration management.
+
+Accepted when:
+
+1. Planning freezes host, prescription, adapter, capability, source, target, and
+   parent identities under the pre-provisioned shared class lock and refuses
+   collisions, unsafe parents, source failures, or ambiguity.
+2. Apply requires one fresh complete artifact, takes the exclusive class lock,
+   revalidates the exact source and every target precondition, and installs only
+   an exact symbolic link through a same-parent atomic rename.
+3. A durable owner-only receipt records intent before each syscall and outcome
+   afterward. An interrupted intent is uncertain and blocks automatic retry.
+4. Reverse requires an applied receipt, restores exact prior absence or link
+   text in reverse action order, and the same plan can move forward again only
+   from a recorded reversed state.
+5. Darwin and Linux mutation fixtures cover absence, wrong-link restoration,
+   collision refusal, unsafe parents, changed preconditions, interruption, and
+   no-content output. A headed real-host bundle records a complete
+   reverse/forward window before ownership changes.
+
 ## Deferred
 
 - Managed root directory. Config-source state currently lives entirely in the

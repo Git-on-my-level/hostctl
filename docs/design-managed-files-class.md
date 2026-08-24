@@ -8,7 +8,7 @@ own package installation, credential values or loaders, repository hooks,
 workspace placement, supervisor units, application state, or arbitrary
 directory synchronization.
 
-The first graduated slice is typed read only:
+The first graduated slice was typed read only:
 
 - `capabilities managed-files` reports source and link inspection assurance;
 - `managed-files status` reports each prescribed reference state;
@@ -17,8 +17,9 @@ The first graduated slice is typed read only:
 - `managed-files doctor` checks exact links, exact source digests, and an
   explicit current-reference coverage floor.
 
-There is no plan, apply, auto, templating, copy, delete, recursive traversal,
-or supervisor surface in this slice.
+The mutation graduation adds `plan`, `apply --plan`, and `reverse --plan`.
+There remains no auto, templating, copy, recursive traversal, or supervisor
+surface.
 
 ## 2. Independent implementations
 
@@ -157,7 +158,7 @@ The capability is unavailable when the platform has no adapter. Individual
 authority or reference failures remain typed reference states and cannot be
 used to claim healthy coverage.
 
-## 7. Graduation and later mutation
+## 7. Read graduation
 
 Before mutation is designed:
 
@@ -169,10 +170,34 @@ Before mutation is designed:
    config, runtime, process, or network state.
 4. Explain every omitted incumbent mapping and every disagreement.
 
-A later mutation milestone must add a pre-provisioned class lock, frozen plan,
-non-symlink collision refusal, parent ownership and mode gates, atomic symlink
-installation, per-target precondition revalidation, a durable receipt, exact
-reversal to the prior absence or link text, and a real exercised reverse/forward
-window. It may not acquire ownership of credential loaders, hooks, workspace
-links, or supervisor units merely because those objects are also filesystem
-entries.
+## 8. Mutation and exact reversal
+
+`managed-files plan` takes the pre-provisioned shared class lock and freezes the
+host, config digest and commit, adapter, capability digest, source digest,
+target state, target identity where present, and immediate parent identity.
+Planning refuses every non-symlink collision, unsafe parent, source drift,
+missing source, and indeterminate observation. A plan expires after 15 minutes.
+
+`managed-files apply --plan PATH` accepts only the complete canonical artifact.
+Immediately before acting it takes the pre-provisioned exclusive class lock,
+revalidates the config and exact source SHA-256, opens the planned parent as an
+`os.Root`, rechecks its frozen identity, and rechecks exact prior absence or
+symlink identity and text. It creates a new symlink under a random unused name
+inside that already-open parent and renames it atomically over the target.
+
+Before each target syscall, apply durably records an owner-only `applying`
+receipt state. It records `applied` only after the atomic mutation. An
+interrupted intent is explicitly uncertain and blocks retries. Receipts are
+bound to the canonical plan digest and are never inferred from a target that
+merely looks current.
+
+`managed-files reverse --plan PATH` requires that receipt, processes actions in
+reverse order, rechecks that each target is still the exact desired link, and
+restores exact prior link text or prior absence. It durably transitions through
+`reversing` to `reversed`. The same frozen plan may then move from `reversed`
+back to `applied`, which is the exercised reverse/forward contract.
+
+Dry runs perform all available receipt, parent, and target checks without
+creating a lock, receipt, temp link, or directory. The mutation surface does not
+acquire ownership of credential loaders, hooks, workspace routing, or
+supervisor units merely because those objects are filesystem entries.
