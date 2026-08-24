@@ -1,0 +1,62 @@
+package plan
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"hostctl/internal/contract"
+	"hostctl/internal/managedfiles"
+	managedconfig "hostctl/internal/managedfiles/config"
+)
+
+func TestBuildBindsAbsentTargetAndDigest(t *testing.T) {
+	parent := t.TempDir()
+	sourceRoot := t.TempDir()
+	source := filepath.Join(sourceRoot, "source")
+	if err := os.WriteFile(source, []byte("document\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(parent, "target")
+	host, configDigest := "linux:fixture", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	sourcePath := "/config/host"
+	prescription := &managedconfig.Config{References: map[string]managedconfig.Reference{"doc": {Name: "doc", Source: managedconfig.Source{Authority: "docs", Path: "source", SHA256: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, Target: managedconfig.Target{Path: target}}}, Authorities: map[string]managedconfig.Authority{"docs": {Root: sourceRoot}}}
+	capabilities := contract.CapabilitySet{"x": {Status: "supported", Constraints: map[string]contract.Constraint{}}}
+	artifact, err := Build(BuildInput{HostID: host, AdapterID: "managed-files/linux-posix", Now: time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &configDigest}, Prescription: prescription, Capabilities: capabilities, Observations: map[string]managedfiles.Observation{"doc": {State: "absent", SourcePath: source, TargetPath: target}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Prior.State != "absent" || artifact.Digest == "" {
+		t.Fatalf("artifact=%+v", artifact)
+	}
+	if got, err := Digest(artifact); err != nil || got != artifact.Digest {
+		t.Fatalf("digest=%s err=%v want=%s", got, err, artifact.Digest)
+	}
+	artifact.Actions[0].TargetPath += "-tampered"
+	if got, _ := Digest(artifact); got == artifact.Digest {
+		t.Fatal("target tamper did not move digest")
+	}
+}
+
+func TestBuildRefusesCollisionAndUnsafeParent(t *testing.T) {
+	parent := t.TempDir()
+	sourceRoot := t.TempDir()
+	source := filepath.Join(sourceRoot, "source")
+	_ = os.WriteFile(source, []byte("x"), 0o600)
+	target := filepath.Join(parent, "target")
+	host, digest, configPath := "linux:fixture", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "/config/host"
+	prescription := &managedconfig.Config{References: map[string]managedconfig.Reference{"doc": {Name: "doc", Source: managedconfig.Source{Authority: "docs", Path: "source", SHA256: digest}, Target: managedconfig.Target{Path: target}}}, Authorities: map[string]managedconfig.Authority{"docs": {Root: sourceRoot}}}
+	base := BuildInput{HostID: host, AdapterID: "adapter", Now: time.Now(), Source: contract.Config{Source: &configPath, Digest: &digest}, Prescription: prescription, Capabilities: contract.CapabilitySet{"x": {Status: "supported", Constraints: map[string]contract.Constraint{}}}}
+	base.Observations = map[string]managedfiles.Observation{"doc": {State: "collision", SourcePath: source}}
+	if _, err := Build(base); err == nil {
+		t.Fatal("collision was planned")
+	}
+	base.Observations["doc"] = managedfiles.Observation{State: "absent", SourcePath: source}
+	if err := os.Chmod(parent, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(base); err == nil {
+		t.Fatal("world-writable parent was planned")
+	}
+}

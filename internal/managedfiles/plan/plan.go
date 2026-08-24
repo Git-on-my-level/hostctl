@@ -1,0 +1,290 @@
+package plan
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"hostctl/internal/canonical"
+	"hostctl/internal/contract"
+	"hostctl/internal/managedfiles"
+	managedconfig "hostctl/internal/managedfiles/config"
+)
+
+const SchemaVersion = "1.0"
+
+type Identity struct {
+	Device string `json:"device"`
+	Inode  string `json:"inode"`
+	Mode   uint32 `json:"mode"`
+	UID    uint32 `json:"uid"`
+}
+
+type PriorTarget struct {
+	State    string    `json:"state"`
+	LinkText *string   `json:"link_text"`
+	Identity *Identity `json:"identity"`
+}
+
+type Action struct {
+	Name            string      `json:"name"`
+	SourcePath      string      `json:"source_path"`
+	SourceSHA256    string      `json:"source_sha256"`
+	TargetPath      string      `json:"target_path"`
+	DesiredLinkText string      `json:"desired_link_text"`
+	Parent          Identity    `json:"parent_identity"`
+	Prior           PriorTarget `json:"prior_target"`
+}
+
+type ConfigBinding struct {
+	Source string  `json:"source"`
+	Digest string  `json:"digest"`
+	Commit *string `json:"commit"`
+	Clean  *bool   `json:"clean"`
+}
+
+type Artifact struct {
+	SchemaVersion       string        `json:"schema_version"`
+	HostID              string        `json:"host_id"`
+	Class               string        `json:"class"`
+	AdapterID           string        `json:"adapter_id"`
+	CreatedAt           string        `json:"created_at"`
+	ExpiresAt           string        `json:"expires_at"`
+	Prescription        ConfigBinding `json:"prescription"`
+	CapabilityDigest    string        `json:"capability_digest"`
+	ReferenceCount      int           `json:"reference_count"`
+	AlreadyCurrentCount int           `json:"already_current_count"`
+	Actions             []Action      `json:"actions"`
+	Digest              string        `json:"digest"`
+}
+
+type BuildInput struct {
+	HostID       string
+	AdapterID    string
+	Now          time.Time
+	Source       contract.Config
+	Prescription *managedconfig.Config
+	Capabilities contract.CapabilitySet
+	Observations map[string]managedfiles.Observation
+}
+
+func Build(input BuildInput) (Artifact, error) {
+	if input.HostID == "" || input.AdapterID == "" || input.Source.Source == nil || input.Source.Digest == nil || input.Prescription == nil {
+		return Artifact{}, errors.New("managed-files plan binding is incomplete")
+	}
+	capabilityDigest, err := input.Capabilities.StableDigest()
+	if err != nil {
+		return Artifact{}, fmt.Errorf("canonicalize capabilities: %w", err)
+	}
+	created := input.Now.UTC().Truncate(time.Second)
+	artifact := Artifact{
+		SchemaVersion: SchemaVersion, HostID: input.HostID, Class: "managed-files", AdapterID: input.AdapterID,
+		CreatedAt: created.Format(time.RFC3339), ExpiresAt: created.Add(15 * time.Minute).Format(time.RFC3339),
+		Prescription:     ConfigBinding{Source: *input.Source.Source, Digest: *input.Source.Digest, Commit: input.Source.Commit, Clean: input.Source.Clean},
+		CapabilityDigest: capabilityDigest, ReferenceCount: len(input.Prescription.References), Actions: []Action{},
+	}
+	for _, reference := range managedconfig.SortedReferences(input.Prescription) {
+		observation, ok := input.Observations[reference.Name]
+		if !ok {
+			return Artifact{}, fmt.Errorf("reference %s was not observed", reference.Name)
+		}
+		switch observation.State {
+		case "current":
+			artifact.AlreadyCurrentCount++
+			continue
+		case "absent", "wrong_link":
+		case "collision":
+			return Artifact{}, fmt.Errorf("reference %s target is a non-symlink collision", reference.Name)
+		default:
+			return Artifact{}, fmt.Errorf("reference %s state %s is not safe to plan", reference.Name, observation.State)
+		}
+		parent, err := inspectParent(filepath.Dir(reference.Target.Path))
+		if err != nil {
+			return Artifact{}, fmt.Errorf("reference %s parent: %w", reference.Name, err)
+		}
+		prior := PriorTarget{State: observation.State}
+		if observation.State == "wrong_link" {
+			if observation.ObservedLink == nil {
+				return Artifact{}, fmt.Errorf("reference %s wrong link has no observed text", reference.Name)
+			}
+			identity, err := inspectSymlink(reference.Target.Path)
+			if err != nil {
+				return Artifact{}, fmt.Errorf("reference %s target identity: %w", reference.Name, err)
+			}
+			link := *observation.ObservedLink
+			prior.LinkText, prior.Identity = &link, &identity
+		}
+		artifact.Actions = append(artifact.Actions, Action{
+			Name: reference.Name, SourcePath: observation.SourcePath, SourceSHA256: reference.Source.SHA256,
+			TargetPath: reference.Target.Path, DesiredLinkText: observation.SourcePath, Parent: parent, Prior: prior,
+		})
+	}
+	artifact.Digest, err = Digest(artifact)
+	if err != nil {
+		return Artifact{}, err
+	}
+	return artifact, nil
+}
+
+func Read(path string) (Artifact, error) {
+	if path == "" || !filepath.IsAbs(path) {
+		return Artifact{}, errors.New("plan path must be absolute")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Artifact{}, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var artifact Artifact
+	if err := decoder.Decode(&artifact); err != nil {
+		return Artifact{}, err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return Artifact{}, errors.New("plan contains multiple JSON documents")
+	}
+	if err := ValidateShape(artifact); err != nil {
+		return Artifact{}, err
+	}
+	expected, err := Digest(artifact)
+	if err != nil {
+		return Artifact{}, err
+	}
+	if artifact.Digest != expected {
+		return Artifact{}, fmt.Errorf("plan digest mismatch: have %s want %s", artifact.Digest, expected)
+	}
+	return artifact, nil
+}
+
+func Digest(artifact Artifact) (string, error) {
+	artifact.Digest = ""
+	return canonical.Digest(artifact)
+}
+
+func ValidateShape(artifact Artifact) error {
+	if artifact.SchemaVersion != SchemaVersion || artifact.Class != "managed-files" || artifact.HostID == "" || artifact.AdapterID == "" {
+		return errors.New("plan identity is invalid")
+	}
+	created, err1 := time.Parse(time.RFC3339, artifact.CreatedAt)
+	expires, err2 := time.Parse(time.RFC3339, artifact.ExpiresAt)
+	if err1 != nil || err2 != nil || !expires.After(created) || expires.Sub(created) > 15*time.Minute {
+		return errors.New("plan time window is invalid")
+	}
+	if !filepath.IsAbs(artifact.Prescription.Source) || !ValidDigest(artifact.Prescription.Digest) || !ValidDigest(artifact.CapabilityDigest) || artifact.ReferenceCount < 1 || artifact.AlreadyCurrentCount < 0 || artifact.AlreadyCurrentCount+len(artifact.Actions) != artifact.ReferenceCount {
+		return errors.New("plan binding or counts are invalid")
+	}
+	seenNames, seenTargets := map[string]bool{}, map[string]bool{}
+	for _, action := range artifact.Actions {
+		if !validName(action.Name) || !cleanAbsolute(action.SourcePath) || !cleanAbsolute(action.TargetPath) || action.DesiredLinkText != action.SourcePath || !ValidDigest(action.SourceSHA256) || !validIdentity(action.Parent) || seenNames[action.Name] || seenTargets[action.TargetPath] {
+			return fmt.Errorf("plan action %q is invalid", action.Name)
+		}
+		seenNames[action.Name], seenTargets[action.TargetPath] = true, true
+		if action.Prior.State != "absent" && action.Prior.State != "wrong_link" {
+			return fmt.Errorf("plan action %s has invalid prior state", action.Name)
+		}
+		if action.Prior.State == "absent" && (action.Prior.LinkText != nil || action.Prior.Identity != nil) {
+			return fmt.Errorf("plan action %s absent prior carries identity", action.Name)
+		}
+		if action.Prior.State == "wrong_link" && (action.Prior.LinkText == nil || action.Prior.Identity == nil || *action.Prior.LinkText == action.DesiredLinkText || strings.ContainsAny(*action.Prior.LinkText, "\x00\r\n\t")) {
+			return fmt.Errorf("plan action %s wrong-link prior is incomplete", action.Name)
+		}
+		if action.Prior.Identity != nil && !validIdentity(*action.Prior.Identity) {
+			return fmt.Errorf("plan action %s prior identity is invalid", action.Name)
+		}
+	}
+	return nil
+}
+
+func InspectParent(path string) (Identity, error)  { return inspectParent(path) }
+func InspectSymlink(path string) (Identity, error) { return inspectSymlink(path) }
+func IdentityFromInfo(info fs.FileInfo) (Identity, error) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return Identity{}, errors.New("filesystem identity unavailable")
+	}
+	return identity(info, stat), nil
+}
+
+func inspectParent(path string) (Identity, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return Identity{}, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return Identity{}, errors.New("parent is not a real directory")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return Identity{}, errors.New("parent identity unavailable")
+	}
+	if int(stat.Uid) != os.Geteuid() {
+		return Identity{}, fmt.Errorf("parent uid %d is not the effective uid", stat.Uid)
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return Identity{}, fmt.Errorf("parent mode %04o permits group or world writes", info.Mode().Perm())
+	}
+	return identity(info, stat), nil
+}
+
+func inspectSymlink(path string) (Identity, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return Identity{}, err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return Identity{}, errors.New("target is not a symbolic link")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return Identity{}, errors.New("target identity unavailable")
+	}
+	return identity(info, stat), nil
+}
+
+func SameIdentity(left, right Identity) bool {
+	return left.Device == right.Device && left.Inode == right.Inode && left.Mode == right.Mode && left.UID == right.UID
+}
+
+func identity(info fs.FileInfo, stat *syscall.Stat_t) Identity {
+	return Identity{Device: strconv.FormatUint(uint64(stat.Dev), 10), Inode: strconv.FormatUint(uint64(stat.Ino), 10), Mode: uint32(info.Mode()), UID: stat.Uid}
+}
+
+func ValidDigest(value string) bool {
+	if !strings.HasPrefix(value, "sha256:") || len(value) != 71 {
+		return false
+	}
+	for _, r := range value[7:] {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func validName(value string) bool {
+	if value == "" || value == "." || value == ".." {
+		return false
+	}
+	for _, r := range value {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' && r != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func cleanAbsolute(value string) bool {
+	return value != "" && filepath.IsAbs(value) && filepath.Clean(value) == value && !strings.ContainsAny(value, "\x00\r\n\t")
+}
+func validIdentity(value Identity) bool {
+	return value.Device != "" && value.Inode != "" && value.Mode != 0
+}

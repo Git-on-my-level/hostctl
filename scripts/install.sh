@@ -84,6 +84,7 @@ esac
 lockdir=$runtime_dir/locks
 storage_lock=$lockdir/storage.lock
 secrets_lock=$lockdir/secrets.lock
+managed_files_lock=$lockdir/managed-files.lock
 
 version_json=$("$binary" version) || { echo "install: binary did not run on this host" >&2; exit 2; }
 version=$(printf '%s\n' "$version_json" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
@@ -140,6 +141,10 @@ provision_runtime() {
     : > "$secrets_lock"
   fi
   chmod 0600 "$secrets_lock"
+  if [ ! -e "$managed_files_lock" ]; then
+    : > "$managed_files_lock"
+  fi
+  chmod 0600 "$managed_files_lock"
 }
 
 if [ "$plan" = false ]; then
@@ -166,6 +171,7 @@ if [ "$plan" = true ]; then
   echo "  create owner-only runtime lock directory $lockdir (mode 0700)"
   echo "  provision storage class lock inode $storage_lock (mode 0600)"
   echo "  provision secrets class lock inode $secrets_lock (mode 0600)"
+  echo "  provision managed-files class lock inode $managed_files_lock (mode 0600)"
   exit 0
 fi
 

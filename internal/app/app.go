@@ -47,16 +47,18 @@ type StorageApplySafetyProber interface {
 }
 
 type App struct {
-	Now             func() time.Time
-	Sleep           func(time.Duration)
-	Storage         StorageAdapter
-	Secrets         secrets.Adapter
-	Packages        packages.Adapter
-	ManagedFiles    managedfiles.Adapter
-	Supervisor      supervisor.Adapter
-	Host            func() contract.Host
-	SourcePaths     func() (configsource.Paths, error)
-	SupervisorPaths func(config.Source) (supervisor.Paths, error)
+	Now                       func() time.Time
+	Sleep                     func(time.Duration)
+	Storage                   StorageAdapter
+	Secrets                   secrets.Adapter
+	Packages                  packages.Adapter
+	ManagedFiles              managedfiles.Adapter
+	ManagedFilesSharedLock    func() (io.Closer, error)
+	ManagedFilesExclusiveLock func() (io.Closer, error)
+	Supervisor                supervisor.Adapter
+	Host                      func() contract.Host
+	SourcePaths               func() (configsource.Paths, error)
+	SupervisorPaths           func(config.Source) (supervisor.Paths, error)
 	// ApplyRemove and ApplyBeforeAction are narrow test seams around the only
 	// destructive syscall in hostctl. Production leaves them nil and therefore
 	// uses os.Remove with no callback.
@@ -70,7 +72,7 @@ type App struct {
 }
 
 func New() *App {
-	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Secrets: defaultSecretsAdapter(), Packages: defaultPackagesAdapter(), ManagedFiles: defaultManagedFilesAdapter(), Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths, Input: os.Stdin}
+	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Secrets: defaultSecretsAdapter(), Packages: defaultPackagesAdapter(), ManagedFiles: defaultManagedFilesAdapter(), ManagedFilesSharedLock: defaultManagedFilesSharedLock, ManagedFilesExclusiveLock: defaultManagedFilesExclusiveLock, Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths, Input: os.Stdin}
 }
 
 type Request struct {
@@ -108,6 +110,12 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 	}
 	if a.ManagedFiles == nil {
 		a.ManagedFiles = defaultManagedFilesAdapter()
+	}
+	if a.ManagedFilesSharedLock == nil {
+		a.ManagedFilesSharedLock = defaultManagedFilesSharedLock
+	}
+	if a.ManagedFilesExclusiveLock == nil {
+		a.ManagedFilesExclusiveLock = defaultManagedFilesExclusiveLock
 	}
 	now := a.Now()
 	hostIdentity := a.Host()
@@ -173,6 +181,10 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		return a.runManagedFilesCapabilities(request, envelope)
 	case "managed-files.status", "managed-files.inventory", "managed-files.doctor":
 		return a.runManagedFiles(request, source, envelope)
+	case "managed-files.plan":
+		return a.runManagedFilesPlan(request, source, envelope)
+	case "managed-files.apply", "managed-files.reverse":
+		return a.runManagedFilesMutation(request, source, envelope)
 	case "supervisor.plan":
 		return a.runSupervisorPlan(request, source, envelope)
 	case "supervisor.apply":
@@ -283,7 +295,14 @@ func runtimeLockResult(executable string) map[string]any {
 			secretsExclusive["provisioned"] = true
 		}
 	}
-	return map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false, "exclusive": exclusive, "secrets_exclusive": secretsExclusive}
+	managedFilesExclusive := map[string]any{"class": "managed-files", "path": nil, "provisioned": false}
+	if path, err := lock.LockPath("managed-files"); err == nil {
+		managedFilesExclusive["path"] = path
+		if info, statErr := os.Lstat(path); statErr == nil && info.Mode().IsRegular() {
+			managedFilesExclusive["provisioned"] = true
+		}
+	}
+	return map[string]any{"mode": "shared_executable_inode", "path": nullableString(executable), "artifact_created": false, "exclusive": exclusive, "secrets_exclusive": secretsExclusive, "managed_files_exclusive": managedFilesExclusive}
 }
 
 func configSourceFailure(envelope contract.Envelope, err error) (contract.Envelope, int) {
@@ -1074,7 +1093,7 @@ func (a *App) Parse(args []string) (Request, error) {
 	// the verb decides, before any flag is read.
 	planTakesValue := false
 	for _, arg := range args {
-		if arg == "apply" {
+		if arg == "apply" || arg == "reverse" {
 			planTakesValue = true
 		}
 	}
@@ -1193,7 +1212,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "secrets." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "packages" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor"):
 		request.Command = "packages." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "managed-files" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor"):
+	case len(positionals) == 2 && positionals[0] == "managed-files" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "reverse"):
 		request.Command = "managed-files." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
 		request.Command = "supervisor." + positionals[1]
@@ -1206,7 +1225,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
 		// documented no-envelope exception, and `hostctl help` is its structured
 		// counterpart.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {help|explain|context|schema|version|capabilities storage|supervisor|secrets|packages|managed-files|storage ...|secrets ...|packages status|inventory|doctor|managed-files status|inventory|doctor|supervisor ...|config ...}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {help|explain|context|schema|version|capabilities storage|supervisor|secrets|packages|managed-files|storage ...|secrets ...|packages status|inventory|doctor|managed-files status|inventory|doctor|plan|apply|reverse|supervisor ...|config ...}")
 	}
 	if request.Command == "secrets.set" {
 		request.SecretRef = request.Ref
@@ -1242,8 +1261,11 @@ func (a *App) Parse(args []string) (Request, error) {
 	if request.Command == "supervisor.apply" && request.PlanPath == "" {
 		return Request{}, fmt.Errorf("supervisor apply requires --plan PATH")
 	}
-	if request.PlanPath != "" && request.Command != "storage.apply" && request.Command != "supervisor.apply" {
-		return Request{}, fmt.Errorf("--plan takes a plan artifact path only for storage apply or supervisor apply")
+	if (request.Command == "managed-files.apply" || request.Command == "managed-files.reverse") && request.PlanPath == "" {
+		return Request{}, fmt.Errorf("%s requires --plan PATH", strings.ReplaceAll(request.Command, ".", " "))
+	}
+	if request.PlanPath != "" && request.Command != "storage.apply" && request.Command != "supervisor.apply" && request.Command != "managed-files.apply" && request.Command != "managed-files.reverse" {
+		return Request{}, fmt.Errorf("--plan takes a plan artifact path only for storage apply, supervisor apply, managed-files apply, or managed-files reverse")
 	}
 	if request.Command == "supervisor.plan" && request.Operation == "" {
 		return Request{}, fmt.Errorf("supervisor plan requires --operation")
@@ -1251,8 +1273,8 @@ func (a *App) Parse(args []string) (Request, error) {
 	if request.Operation != "" && request.Command != "supervisor.plan" {
 		return Request{}, fmt.Errorf("--operation is valid only for supervisor plan")
 	}
-	if request.DryRun && request.Command != "storage.apply" {
-		return Request{}, fmt.Errorf("--dry-run is valid only for storage apply")
+	if request.DryRun && request.Command != "storage.apply" && request.Command != "managed-files.apply" && request.Command != "managed-files.reverse" {
+		return Request{}, fmt.Errorf("--dry-run is valid only for storage apply, managed-files apply, or managed-files reverse")
 	}
 	if request.Command == "config.source.init" {
 		if request.Remote == "" || request.Ref == "" {

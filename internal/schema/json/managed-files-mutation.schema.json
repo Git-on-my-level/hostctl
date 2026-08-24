@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/managed-files-mutation/1.0",
+  "type": "object", "additionalProperties": false,
+  "required": ["dry_run", "mutated", "direction", "plan_digest", "receipt_path", "actions", "applied", "unchanged"],
+  "properties": {
+    "dry_run": {"type": "boolean"}, "mutated": {"type": "boolean"}, "direction": {"enum": ["forward", "reverse"]},
+    "plan_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "receipt_path": {"type": "string", "pattern": "^/"},
+    "applied": {"type": "integer", "minimum": 0}, "unchanged": {"type": "integer", "minimum": 0},
+    "actions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name", "target_path", "operation", "result", "reason"], "properties": {"name": {"type": "string"}, "target_path": {"type": "string", "pattern": "^/"}, "operation": {"enum": ["install_symlink", "restore_absence", "restore_prior_symlink"]}, "result": {"enum": ["would_apply", "applied", "reversed", "already_done"]}, "reason": {"type": "string"}}}}
+  }
+}

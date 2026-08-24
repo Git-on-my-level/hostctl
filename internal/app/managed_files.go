@@ -2,12 +2,17 @@ package app
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"time"
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 	"hostctl/internal/managedfiles"
 	managedconfig "hostctl/internal/managedfiles/config"
+	"hostctl/internal/managedfiles/mutate"
+	managedplan "hostctl/internal/managedfiles/plan"
 )
 
 type managedFileReferenceResult struct {
@@ -48,7 +53,7 @@ func (a *App) runManagedFiles(request Request, source config.Source, envelope co
 	if err != nil {
 		return managedFilesConfigFailure(envelope, err)
 	}
-	held, lockErr := lock.AcquireShared()
+	held, lockErr := a.acquireManagedFilesShared()
 	if lockErr != nil {
 		return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_lock_unavailable", "managed-files read lock could not be acquired", map[string]any{"error": lockErr.Error()})
 	}
@@ -125,6 +130,178 @@ func (a *App) runManagedFiles(request Request, source config.Source, envelope co
 		return envelope, contract.ExitRefusal
 	}
 	return envelope, contract.ExitOK
+}
+
+func (a *App) runManagedFilesPlan(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
+	if source.Identity.State != "ready" || source.Identity.Source == nil {
+		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "managed-files planning requires a ready prescription source", contract.ConfigStateDetails(source.Identity))
+	}
+	prescription, _, err := managedconfig.Load(*source.Identity.Source, envelope.Host.ID, a.Now())
+	if err != nil {
+		return managedFilesConfigFailure(envelope, err)
+	}
+	held, err := a.acquireManagedFilesShared()
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_lock_unavailable", "managed-files planning lock could not be acquired", map[string]any{"error": err.Error()})
+	}
+	defer held.Close()
+	observations := map[string]managedfiles.Observation{}
+	for _, reference := range managedconfig.SortedReferences(prescription) {
+		observations[reference.Name] = a.ManagedFiles.Inspect(prescription, reference)
+	}
+	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "managed-file mutation plan was being frozen"); changed {
+		return envelope, exit
+	}
+	artifact, err := managedplan.Build(managedplan.BuildInput{HostID: valueOrEmpty(envelope.Host.ID), AdapterID: a.ManagedFiles.ID(), Now: a.Now(), Source: source.Identity, Prescription: prescription, Capabilities: a.ManagedFiles.Capabilities(a.Now()), Observations: observations})
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_plan_refused", "managed-files plan could not be frozen safely", map[string]any{"error": err.Error()})
+	}
+	envelope.Result = artifact
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_managed_files_apply_dry_run", Message: "save this frozen plan, review it, then re-check it without mutation", Details: map[string]any{"argv": []string{"hostctl", "managed-files", "apply", "--plan", "<saved-plan.json>", "--dry-run"}}})
+	return envelope, contract.ExitOK
+}
+
+func (a *App) runManagedFilesMutation(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
+	if !request.DryRun {
+		envelope.SideEffectClass = "local_operational_write"
+	}
+	if source.Identity.State != "ready" || source.Identity.Source == nil {
+		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "managed-files mutation requires a ready prescription source", contract.ConfigStateDetails(source.Identity))
+	}
+	artifact, err := managedplan.Read(request.PlanPath)
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_plan_invalid", "managed-files plan could not be validated", map[string]any{"error": err.Error()})
+	}
+	if err := validateManagedFilePlanBinding(artifact, source, envelope, a.ManagedFiles.ID(), a.ManagedFiles.Capabilities(a.Now()), a.Now()); err != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_plan_stale", "managed-files plan no longer binds the live host and prescription", map[string]any{"error": err.Error()})
+	}
+	prescription, _, err := managedconfig.Load(*source.Identity.Source, envelope.Host.ID, a.Now())
+	if err != nil {
+		return managedFilesConfigFailure(envelope, err)
+	}
+	if err := validateManagedFileActions(artifact, prescription); err != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_plan_stale", "managed-files plan actions no longer match the prescription", map[string]any{"error": err.Error()})
+	}
+	if request.DryRun {
+		held, lockErr := a.acquireManagedFilesShared()
+		if lockErr != nil {
+			return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_lock_unavailable", "managed-files dry-run lock could not be acquired", map[string]any{"error": lockErr.Error()})
+		}
+		defer held.Close()
+		result, err := mutate.Execute(artifact, directionForManagedCommand(request.Command), true, a.Now())
+		if err != nil {
+			return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_precondition_changed", "managed-files dry run found a changed precondition", map[string]any{"error": err.Error()})
+		}
+		envelope.Result = result
+		return envelope, contract.ExitOK
+	}
+	held, err := a.ManagedFilesExclusiveLock()
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_lock_unavailable", "managed-files exclusive lock could not be acquired", map[string]any{"error": err.Error()})
+	}
+	defer held.Close()
+	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "managed-file mutation was about to start"); changed {
+		return envelope, exit
+	}
+	if request.Command == "managed-files.apply" {
+		for _, action := range artifact.Actions {
+			reference := prescription.References[action.Name]
+			observation := a.ManagedFiles.Inspect(prescription, reference)
+			if observation.ObservedDigest == nil || *observation.ObservedDigest != action.SourceSHA256 || observation.State == "source_drift" || observation.State == "source_missing" || observation.State == "indeterminate" || observation.State == "collision" {
+				return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_source_revalidation_failed", "managed-file source or target could not be revalidated", map[string]any{"reference": action.Name, "state": observation.State})
+			}
+		}
+	}
+	result, err := mutate.Execute(artifact, directionForManagedCommand(request.Command), false, a.Now())
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "managed_file_mutation_failed", "managed-files mutation did not complete", map[string]any{"error": err.Error()})
+	}
+	envelope.Result = result
+	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "managed-file mutation completed"); changed {
+		return envelope, exit
+	}
+	return envelope, contract.ExitOK
+}
+
+func directionForManagedCommand(command string) string {
+	if command == "managed-files.reverse" {
+		return "reverse"
+	}
+	return "forward"
+}
+
+func validateManagedFilePlanBinding(artifact managedplan.Artifact, source config.Source, envelope contract.Envelope, adapterID string, capabilities contract.CapabilitySet, now time.Time) error {
+	if envelope.Host.ID == nil || artifact.HostID != *envelope.Host.ID {
+		return errors.New("host identity differs")
+	}
+	if artifact.AdapterID != adapterID {
+		return errors.New("adapter identity differs")
+	}
+	if source.Identity.Source == nil || source.Identity.Digest == nil || artifact.Prescription.Source != *source.Identity.Source || artifact.Prescription.Digest != *source.Identity.Digest {
+		return errors.New("config source or digest differs")
+	}
+	if !sameOptionalString(artifact.Prescription.Commit, source.Identity.Commit) || !sameOptionalBool(artifact.Prescription.Clean, source.Identity.Clean) {
+		return errors.New("config commit or cleanliness differs")
+	}
+	expires, err := time.Parse(time.RFC3339, artifact.ExpiresAt)
+	if err != nil || !now.Before(expires) {
+		return errors.New("plan has expired")
+	}
+	digest, err := capabilities.StableDigest()
+	if err != nil || digest != artifact.CapabilityDigest {
+		return errors.New("capability assurance differs")
+	}
+	return nil
+}
+
+func validateManagedFileActions(artifact managedplan.Artifact, prescription *managedconfig.Config) error {
+	if artifact.ReferenceCount != len(prescription.References) {
+		return errors.New("reference count differs")
+	}
+	for _, action := range artifact.Actions {
+		reference, ok := prescription.References[action.Name]
+		if !ok {
+			return fmt.Errorf("reference %s is absent", action.Name)
+		}
+		if managedconfig.ExpectedSourcePath(prescription, reference) != action.SourcePath || reference.Source.SHA256 != action.SourceSHA256 || reference.Target.Path != action.TargetPath || action.DesiredLinkText != action.SourcePath {
+			return fmt.Errorf("reference %s mapping differs", action.Name)
+		}
+	}
+	return nil
+}
+
+func sameOptionalString(left, right *string) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+func sameOptionalBool(left, right *bool) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+func valueOrEmpty(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func defaultManagedFilesSharedLock() (io.Closer, error) {
+	return lock.AcquireSharedClass("managed-files")
+}
+func defaultManagedFilesExclusiveLock() (io.Closer, error) {
+	return lock.AcquireExclusive("managed-files")
+}
+func (a *App) acquireManagedFilesShared() (io.Closer, error) {
+	if a.ManagedFilesSharedLock != nil {
+		return a.ManagedFilesSharedLock()
+	}
+	// Direct unit tests of the read helper predate mutation; the real Run path
+	// always installs the fixed class-lock function above.
+	return lock.AcquireShared()
 }
 
 func managedFilesConfigFailure(envelope contract.Envelope, err error) (contract.Envelope, int) {

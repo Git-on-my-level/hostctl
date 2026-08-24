@@ -90,8 +90,11 @@ var PackageBaselines = map[string][]string{
 }
 
 var ManagedFileBaselines = map[string][]string{
-	"managed_file_list":   {"enumeration_scope", "source_authority", "network_access", "mutation"},
-	"managed_file_status": {"source_identity", "target_identity", "source_confinement", "observed_symlinks", "race_detection", "network_access", "mutation"},
+	"managed_file_list":    {"enumeration_scope", "source_authority", "network_access", "mutation"},
+	"managed_file_status":  {"source_identity", "target_identity", "source_confinement", "observed_symlinks", "race_detection", "network_access", "mutation"},
+	"managed_file_plan":    {"frozen_preconditions", "parent_gate", "collision_policy", "network_access", "mutation"},
+	"managed_file_apply":   {"class_lock", "source_revalidation", "atomic_replacement", "receipt", "network_access", "mutation"},
+	"managed_file_reverse": {"class_lock", "exact_prior_state", "receipt", "reverse_order", "network_access", "mutation"},
 }
 
 func ValidateCapabilities(set CapabilitySet, baselines map[string][]string, now time.Time) error {
