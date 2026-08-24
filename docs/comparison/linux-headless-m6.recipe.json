@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M6",
+  "host_id": "linux:4762ab8307e140e3abdf569681067deb",
+  "host_nick": "headless-linux-guest",
+  "hostctl_binary": "/home/admin/.local/bin/hostctl",
+  "config_path": "/tmp/hostctl-linux-secrets-967099e-v2/linux-headless-m6",
+  "quiescence": {
+    "basis": "The disposable fixture mutates only its two exact secrets paths and hostctl audit receipts. Filesystem identity, total size, allocation unit, and device membership must stay fixed; observation time and live used/free byte counters are volatile.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": ["secrets", "status"],
+    "incumbent_argv": [
+      "/tmp/linux-secret-status.sh",
+      "headless-file-fixture",
+      "/home/admin/.local/share/hostctl-secrets-fixture/secrets/file-api",
+      "headless-sealed-fixture",
+      "/home/admin/.local/share/hostctl-secrets-fixture/secrets/sealed-api.cred"
+    ],
+    "incumbent_timeout_seconds": 30,
+    "fields": [
+      {
+        "field": "reference_total",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/total",
+        "incumbent_pointer": "/counts/total",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_present",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/present",
+        "incumbent_pointer": "/counts/present",
+        "tolerance": 0
+      },
+      {
+        "field": "file_reference_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/0/name",
+        "incumbent_pointer": "/references/0/name"
+      },
+      {
+        "field": "file_reference_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/0/state",
+        "incumbent_pointer": "/references/0/state"
+      },
+      {
+        "field": "sealed_reference_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/1/name",
+        "incumbent_pointer": "/references/1/name"
+      },
+      {
+        "field": "sealed_reference_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/1/state",
+        "incumbent_pointer": "/references/1/state"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "disposable owner-only file create, overwrite refusal, attended overwrite, receipt verification, TPM2-only fail-closed behavior, leak checks, and exact cleanup",
+      "method": "command",
+      "argv": [
+        "/tmp/linux-secret-fixture",
+        "--hostctl", "/home/admin/.local/bin/hostctl",
+        "--config", "/tmp/hostctl-linux-secrets-967099e-v2/linux-headless-m6",
+        "--file-ref", "headless-file-fixture",
+        "--sealed-ref", "headless-sealed-fixture",
+        "--file-path", "/home/admin/.local/share/hostctl-secrets-fixture/secrets/file-api",
+        "--sealed-path", "/home/admin/.local/share/hostctl-secrets-fixture/secrets/sealed-api.cred"
+      ],
+      "timeout_seconds": 120
+    },
+    {
+      "kind": "command_output",
+      "description": "typed headless secrets capabilities and live TPM2 availability basis",
+      "method": "command",
+      "argv": [
+        "/home/admin/.local/bin/hostctl",
+        "capabilities",
+        "secrets"
+      ],
+      "timeout_seconds": 30
+    },
+    {
+      "kind": "command_output",
+      "description": "platform credential authority TPM2 probe; partial or absent support must not be treated as sealed availability",
+      "method": "command",
+      "argv": ["/usr/bin/systemd-creds", "has-tpm2"],
+      "timeout_seconds": 30
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "fixture directory metadata after exact item cleanup; no value content is captured",
+      "method": "listing_digest",
+      "path": "/home/admin/.local/share/hostctl-secrets-fixture/secrets",
+      "max_depth": 1
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "owner-only hostctl audit and receipt metadata after the fixture",
+      "method": "listing_digest",
+      "path": "/home/admin/.local/state/hostctl/runtime",
+      "max_depth": 3
+    }
+  ]
+}
