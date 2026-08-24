@@ -32,7 +32,9 @@ It is deliberately **not** a general credential broker in v1. `hostctl` does
 not export secrets to other tools, does not template them into files, and does
 not exec consumers with injected environments. The v1 consumers of a secret
 value are `hostctl`'s own compiled probes, in process. §10 states why, and the
-brokering question is handed back rather than half-answered.
+external boundary does not weaken it: an outside consumer may read the platform
+credential authority directly under that authority's own access policy. That
+is consumer-native access, not a hostctl value-delivery surface.
 
 It is also **not** a destructive class in v1: there is no delete verb, and
 overwrite — the one destructive thing a write can do — is gated (§9). This is
@@ -75,6 +77,10 @@ way no comparison bundle can check afterward.
    rotation changes the store, never the prescription digest. (§13.)
 9. **Independent schema, `secrets-config` v1** — this class does not ride the
    storage v3 major and shares nothing with it but the §10 skeleton. (§13.)
+10. **Outside consumers stay native** — hostctl inventories, verifies, and
+    rotates a reference, while an outside process reads the platform authority
+    directly. A claimed non-interactive boundary graduates only after an
+    independent process proves exact readback without output or a prompt. (§16.)
 
 ## 3. The graduation problem, answered honestly
 
@@ -558,6 +564,14 @@ recorded conformance fixtures on the reference platform):
 - The caller security session is directly probed. Local graphical non-remote
   sessions are eligible for value access; SSH, remote, and non-graphical
   sessions fail before a write or value read.
+- The headed write recipe requires its fixture to invoke an independent platform
+  credential client from the caller's Background supervisor domain after the
+  attended ACL change. The fixture sends expected bytes through an owner-only
+  local socket, captures the authority read on a bounded anonymous pipe inside
+  the consumer, compares exact bytes in memory, zeroes both captures, and emits
+  only a typed verdict. This is the still-pending real-host graduation gate for
+  consumer-native background access; it does not add a get verb or make hostctl
+  a broker.
 - The reference Linux implementation supports owner-only files and TPM2-only
   `systemd-creds` sealing. Hardware backing is true only after the live
   `has-tpm2` probe; absence never falls back to a plain file.
@@ -581,11 +595,12 @@ recorded conformance fixtures on the reference platform):
 
 ## 17. Open questions handed back
 
-1. **Brokering to external consumers.** Descriptor handoff or
-   exec-with-environment for tools outside `hostctl` is deferred, and full
-   replacement of the incumbent's loader ecosystem depends on it. It needs
-   its own adversarial design pass — it is the point where this class could
-   quietly become a plugin runtime or an escape hatch.
+1. **Remote brokering to external consumers.** Local consumers use
+   consumer-native platform access and do not require a hostctl broker.
+   Descriptor handoff, remote delivery, or exec-with-environment remains
+   forbidden in v1; adding any of them would need a separate adversarial design
+   because that is where this class could become a plugin runtime or escape
+   hatch.
 2. **The remote secrets service shape.** A third backing (a network secrets
    service) would test the interface the way M0L tested storage; whether and
    when to add it is a scope decision, and §10.4's external-fact rules would

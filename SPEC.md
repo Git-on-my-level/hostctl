@@ -1392,10 +1392,20 @@ platform authorities, rather than pretending a second incumbent exists. Both
 adapters and their conformance fixtures land together. No class cutover occurs
 until a recipe committed before the run produces a real-host comparison bundle
 covering names, attribute-only presence, prompt behavior, verified reads,
-output hygiene, and the measured truncation boundary. Cutover is reversible and
-class-by-class. The incumbent remains installed and re-enableable; this v1 does
-not replace any external loader or broker workflow because hostctl deliberately
-has no external value-delivery surface.
+output hygiene, the measured truncation boundary, and an independent native
+consumer read where a hostctl-written access policy claims one is possible.
+Cutover is reversible and class-by-class. The incumbent remains installed and
+re-enableable during the ownership window.
+
+An outside consumer reads its platform credential authority directly; it does
+not obtain a value from hostctl. On Darwin, an attended rotation MAY install an
+item policy that permits a same-user background process to read the login
+Keychain without interaction, but that boundary is graduated only by a recorded
+exact-byte comparison in the Background supervisor domain. Existing items do
+not inherit that assurance. Until each required item has been rotated and its
+consumer has passed the recorded check, its incumbent loader or rollback bridge
+remains in place. Hostctl still has no external loader, broker, template, or
+exec-with-environment surface.
 
 ## 14. Open questions
 
