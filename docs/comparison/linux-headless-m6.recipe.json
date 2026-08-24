@@ -96,7 +96,7 @@
       "kind": "command_output",
       "description": "platform credential authority TPM2 probe; partial or absent support must not be treated as sealed availability",
       "method": "command",
-      "argv": ["/usr/bin/systemd-creds", "has-tpm2"],
+      "argv": ["/tmp/linux-secret-status.sh", "--tpm2-probe"],
       "timeout_seconds": 30
     },
     {
