@@ -1,8 +1,10 @@
 # Design: the secrets class — headed and headless together
 
-Status: implemented and adopted normatively in SPEC §13. The m5 implementation
-and real-host comparison are the first graduation evidence; class cutover
-remains separately gated and reversible.
+Status: implemented and adopted normatively in SPEC §13. The committed m5
+comparison records equal names and presence for all prescribed references plus
+successful audited verification. Inventory, presence, and verify may therefore
+move class-by-class under the reversible cutover plan; attended writes and
+external value delivery remain separately gated.
 
 The owner's instruction is that secrets management work in `hostctl` and be
 *better* than the incumbent's — the bar is demonstrable improvement, not

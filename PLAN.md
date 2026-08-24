@@ -69,7 +69,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M3 — typed fleet collection | not started |
 | M4 — supervisor class and self-scheduling | criteria 1–7 implemented and test-gated; real-host unit comparison recorded; cutover intentionally not performed while the incumbent is loaded |
 | M5 — first cutover | not started; scope changed to full cutover, all five Host B classes |
-| M6 — secrets class | headed and headless adapters implemented; m5 comparison and reversible class cutover remain acceptance gates |
+| M6 — secrets class | adapters and conformance gates implemented; m5 inventory/presence/verify comparison recorded equal; attended write and headless real-host graduation remain gated |
 
 ## M0 — contract kernel and read-only Darwin parity
 
