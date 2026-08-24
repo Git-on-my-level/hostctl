@@ -105,6 +105,12 @@ invalidates recorded evidence should fail loudly rather than quietly.
   12 presence states agree. The evidence window also records a healthy audited
   read-and-discard doctor result for all 12 references; no value is embedded in
   the bundle.
+- `m5-mbp-m6-write-20260824T211217Z` — complete promptless Darwin write
+  boundary. A generated disposable Keychain records create, overwrite refusal,
+  approved overwrite, Background-domain exact read after explicit unlock,
+  unchanged user search list, exact cleanup, and no emitted value. It does not
+  claim that Background can unlock the login Keychain; findings are in
+  `m5-mbp-m6-write-findings.md`.
 - `m5-mbp-packages-v1-20260824T182300Z` — M7 headed-Darwin packages comparison
   against the incumbent Brewfile plus direct local Homebrew observations. All
   42 prescribed names, authority kinds, and presence states agree across 129

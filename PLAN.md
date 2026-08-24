@@ -67,9 +67,12 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M2 — bounded Darwin mutation | mutating apply, safety gates, candidate-atomic gating and journal rotation implemented; both dogfood defects fixed and re-dogfooded |
 | M2L — bounded headless Linux mutation | not started |
 | M3 — typed fleet collection | not started |
-| M4 — supervisor class and self-scheduling | criteria 1–7 implemented and test-gated; real-host unit comparison recorded; cutover intentionally not performed while the incumbent is loaded |
-| M5 — first cutover | not started; scope changed to full cutover, all five Host B classes |
-| M6 — secrets class | adapters and conformance gates implemented; m5 inventory/presence/verify comparison recorded equal; attended write and headless real-host graduation remain gated |
+| M4 — supervisor class and self-scheduling | accepted on Host B; the hostctl unit is live, a real tick and live reverse/forward exercise are recorded, and the exact incumbent remains parked and re-enableable |
+| M5 — first cutover | accepted on Host B for the five prescribed classes; storage, secrets, packages, managed-files, and services each have recorded evidence and an explicit retained-authority split |
+| M6 — secrets class | accepted on headed Darwin and headless Linux; promptless disposable-authority write evidence qualifies the implementation, while login-Keychain Background delivery truthfully remains outside v1 |
+| M7 — packages read contract | accepted on headed Darwin and headless Linux; Host B ownership reversal through the retained Homebrew declaration is recorded |
+| M8/M9 — managed-files read, mutation, and reversal | accepted on headed Darwin and headless Linux; Host B forward/reverse/forward evidence is recorded |
+| M10 — retained native services read contract | accepted on launchd and systemd-user; Host B aggregate-incumbent reversal is recorded and the five native units remain launchd-owned |
 
 ## M0 — contract kernel and read-only Darwin parity
 

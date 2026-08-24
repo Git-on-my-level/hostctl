@@ -30,6 +30,19 @@ has been consumed. The recipe must still run its non-interactive Background
 preflight before any attended mutation, and denial or timeout must continue to
 fail closed without a retry.
 
+## 2026-08-24T21:00:00Z — live rotation recipe refused
+
+Bundle `m5-mbp-m6-write-20260824T210000Z.bundle.json` is incomplete and remains
+refusal evidence. Its precommitted recipe still required a live same-value GLM
+rotation and Background exact read. The attended fixture exited nonzero, so the
+recorder marked the after observation uncaptured and did not treat the run as
+acceptance. The structural storage digest remained unchanged, and the raw
+sidecar contains only the typed capture failure and value-free observations.
+
+The next recipe deliberately narrowed acceptance to a generated disposable
+authority. That is a contract correction, not a retry until green: it stops
+claiming that an item ACL can erase the login Keychain security-session boundary.
+
 ## 2026-08-24T21:12:21Z — promptless authority boundary accepted
 
 Bundle `m5-mbp-m6-write-20260824T211217Z.bundle.json` is complete. The
