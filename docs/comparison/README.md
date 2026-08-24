@@ -120,6 +120,11 @@ invalidates recorded evidence should fail loudly rather than quietly.
 - `m5-mbp-packages-ownership-v1-20260824T195500Z` — complete ownership-window
   run. It records hostctl -> retained Homebrew declaration -> hostctl with both
   projections healthy and an unchanged complete package inventory.
+- `m5-mbp-services-v1-20260824T202000Z` — compares five exact reviewed native
+  launchd units against direct `launchctl print` authority. All 19 fields agree:
+  five loaded, zero absent, five satisfied, with equal per-unit state and
+  activity. This is Darwin read evidence only; lifecycle ownership remains with
+  launchd and the class still requires recorded headless-Linux evidence.
 - `linux-packages-v1-20260824T183000Z` — M7 disposable headless-Linux packages
   comparison against direct dpkg installed-status records. All three fixture
   names, `deb` kinds, and presence states agree across 12 predeclared fields;
