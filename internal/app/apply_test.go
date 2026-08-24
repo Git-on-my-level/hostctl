@@ -1393,3 +1393,24 @@ func TestStorageApplyRotatesTheJournalForANewPlan(t *testing.T) {
 		t.Fatalf("journal directory holds %d retained journals, want exactly 1: %v", previous, entries)
 	}
 }
+
+func TestReclaimableBytesCountsDirectoryTree(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "lib")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "mod.py"), []byte("xxxxxxxxxxxxxxxxxxxx"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reclaimableBytes(root, info, false); got != info.Size() {
+		t.Fatalf("file-unit should journal inode size, got %d want %d", got, info.Size())
+	}
+	if got := reclaimableBytes(root, info, true); got != 20 {
+		t.Fatalf("directory-unit should journal file bytes, got %d", got)
+	}
+}
