@@ -106,6 +106,14 @@ invalidates recorded evidence should fail loudly rather than quietly.
   comparison against direct dpkg installed-status records. All three fixture
   names, `deb` kinds, and presence states agree across 12 predeclared fields;
   findings are in `linux-packages-v1-findings.md`.
+- `m5-mbp-managed-files-v1-20260824T185600Z` — M8 headed-Darwin managed-files
+  comparison against direct incumbent filesystem observations. All 11 names,
+  source digests, and exact link states agree across 39 predeclared fields;
+  findings are in `m5-mbp-managed-files-v1-findings.md`.
+- `linux-managed-files-v1-20260824T190100Z` — M8 disposable headless-Linux
+  managed-files comparison against direct filesystem observations. The current,
+  absent, and collision fixture states agree across 15 predeclared fields;
+  findings are in `linux-managed-files-v1-findings.md`.
 
 ## Running on a host with no Go toolchain
 
