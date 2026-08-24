@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M1",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "host_nick": "m5-mbp",
+  "hostctl_binary": "/Users/dazheng/.local/bin/hostctl",
+  "config_path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+  "quiescence": {
+    "basis": "The temp root is live, so timestamps and byte counters are volatile. Adapter identity, APFS container identity and size, allocation unit, and volume membership must remain fixed; candidate-set stability is checked by the recorder's plan A and plan B window.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/capacity/backing_pool/free_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "classes": [
+    {
+      "class": "os-temp-omi",
+      "parser": "macctl_cleanup_plan",
+      "incumbent_argv": [
+        "/Users/dazheng/.local/bin/macctl",
+        "cleanup",
+        "plan",
+        "--class",
+        "os-temp-omi",
+        "--json"
+      ],
+      "incumbent_timeout_seconds": 300
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the Darwin user temporary root containing the explicitly excluded platform-owned TemporaryItems subtree",
+      "path": "/var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T",
+      "method": "listing_digest",
+      "max_depth": 1
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the second os-temp-omi root under the platform temporary directory",
+      "path": "/private/tmp",
+      "method": "listing_digest",
+      "max_depth": 1
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the committed managed prescription carrying the exact-name traversal exclusion",
+      "path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+      "method": "listing_digest",
+      "max_depth": 3
+    },
+    {
+      "kind": "process_snapshot",
+      "description": "running processes, so a concurrent cleanup actor is visible during the comparison window",
+      "method": "command",
+      "argv": [
+        "/bin/ps",
+        "-Ao",
+        "pid,ppid,comm"
+      ],
+      "timeout_seconds": 30
+    },
+    {
+      "kind": "launchd_domain",
+      "description": "the user launchd domain, recording that hostctl is the sole loaded scheduled cleanup authority",
+      "method": "command",
+      "argv": [
+        "/bin/launchctl",
+        "list"
+      ],
+      "timeout_seconds": 30
+    }
+  ]
+}
