@@ -117,7 +117,7 @@ func parse(name string, output []byte) (services.Observation, error) {
 		activity = "waiting"
 	}
 	if activity != "running" && activity != "waiting" {
-		activity = "other"
+		return services.Observation{}, fmt.Errorf("launchd unit %s reported unknown state: %w", name, services.ErrObservationIncomplete)
 	}
 	observation := services.Observation{Name: name, State: "loaded", Activity: activity}
 	if match := exitPattern.FindSubmatch(output); len(match) == 2 {
@@ -126,6 +126,9 @@ func parse(name string, output []byte) (services.Observation, error) {
 			return services.Observation{}, services.ErrObservationIncomplete
 		}
 		observation.LastExitCode = &value
+		if observation.Activity == "waiting" && value != 0 {
+			observation.Activity = "failed"
+		}
 	}
 	return observation, nil
 }

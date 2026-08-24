@@ -86,7 +86,7 @@ func inspect(name string, item reference) (observed, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "systemctl", "--user", "show", item.Authority.Name, "--property=LoadState,ActiveState,SubState,Result", "--no-pager")
+	command := exec.CommandContext(ctx, "/usr/bin/systemctl", "--user", "show", item.Authority.Name, "--property=LoadState,ActiveState,SubState,Result", "--no-pager")
 	command.Stdin = nil
 	var stdout bytes.Buffer
 	command.Stdout = &stdout
@@ -117,7 +117,7 @@ func inspect(name string, item reference) (observed, error) {
 			activity = "failed"
 		}
 	}
-	satisfied := state == "loaded" && (item.Expect == "loaded" || activity == "running")
+	satisfied := state == "loaded" && ((item.Expect == "loaded" && (activity == "running" || activity == "waiting")) || (item.Expect == "running" && activity == "running"))
 	return observed{Name: name, AuthorityName: item.Authority.Name, AuthorityKind: item.Authority.Kind, Expect: item.Expect, State: state, Activity: activity, Satisfied: satisfied}, nil
 }
 func safe(value string) bool {

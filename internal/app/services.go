@@ -129,7 +129,7 @@ func projectServices(references []serviceconfig.Reference, snapshot services.Sna
 		if !ok {
 			return nil, services.ErrObservationIncomplete
 		}
-		satisfied := observed.State == "loaded" && (reference.Expect == "loaded" || observed.Activity == "running")
+		satisfied := observed.State == "loaded" && ((reference.Expect == "loaded" && (observed.Activity == "running" || observed.Activity == "waiting")) || (reference.Expect == "running" && observed.Activity == "running"))
 		results = append(results, serviceReferenceResult{Name: reference.Name, AuthorityName: reference.Authority.Name, AuthorityKind: reference.Authority.Kind, Expect: reference.Expect, State: observed.State, Activity: observed.Activity, LastExitCode: observed.LastExitCode, Satisfied: satisfied})
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].Name < results[j].Name })
