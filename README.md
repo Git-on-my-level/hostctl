@@ -9,6 +9,9 @@ it intends to change, and makes that change within stated bounds — identical t
 call on a laptop and on a headless server, and honest about what it can
 actually guarantee.
 
+`macctl` is the headed-Mac incumbent being retired. `hostctl` is its
+replacement on macOS and Linux. New work goes here; do not extend `macctl`.
+
 - **Behaviour here, facts there.** This repository ships algorithms, adapters,
   and schemas, and contains no machine facts. A private per-host config repo
   ships roots, thresholds, names, and pins, and contains no behaviour.
