@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "host_id": "linux:0123456789abcdef0123456789abcdef",
+  "reviewed_at": "2026-08-24T00:00:00Z",
+  "valid_until": "2027-08-24T00:00:00Z",
+  "manager": "systemd_user",
+  "references": {
+    "dormant": {"authority": {"name": "fixture-dormant.service", "kind": "service"}, "expect": "loaded", "description": "Installed dormant fixture"},
+    "missing": {"authority": {"name": "fixture-missing.service", "kind": "service"}, "expect": "loaded", "description": "Authoritatively absent fixture"},
+    "running": {"authority": {"name": "fixture-running.service", "kind": "service"}, "expect": "running", "description": "Active user-service fixture"}
+  },
+  "coverage": {"min_satisfied": 2}
+}
