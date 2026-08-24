@@ -114,6 +114,12 @@ invalidates recorded evidence should fail loudly rather than quietly.
   the exact 42-reference projection: 39 current and three outdated. Findings
   and the required post-convergence condition are in
   `m5-mbp-packages-catalog-v1-findings.md`.
+- `m5-mbp-packages-catalog-v1-post-20260824T195000Z` — complete
+  post-convergence run from the same precommitted recipe. The exact projection
+  agrees at 42 present/current and zero absent/outdated.
+- `m5-mbp-packages-ownership-v1-20260824T195500Z` — complete ownership-window
+  run. It records hostctl -> retained Homebrew declaration -> hostctl with both
+  projections healthy and an unchanged complete package inventory.
 - `linux-packages-v1-20260824T183000Z` — M7 disposable headless-Linux packages
   comparison against direct dpkg installed-status records. All three fixture
   names, `deb` kinds, and presence states agree across 12 predeclared fields;
