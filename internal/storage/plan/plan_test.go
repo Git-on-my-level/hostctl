@@ -3,6 +3,7 @@ package plan
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -286,5 +287,51 @@ func TestWorktreeReclaimPlanEndsWithAdminDir(t *testing.T) {
 	}
 	if sawWorktree < 0 || sawWorktree >= len(artifact.Actions)-1 {
 		t.Fatalf("worktree dir missing or after admin: last=%s actions=%+v", last, artifact.Actions)
+	}
+}
+
+func TestWorktreeArtifactsPlanOneActionForAFatTree(t *testing.T) {
+	root := t.TempDir()
+	venv := filepath.Join(root, ".venv")
+	if err := os.Mkdir(venv, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		if err := os.WriteFile(filepath.Join(venv, fmt.Sprintf("f%02d", i)), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := config.Class{
+		Eligibility: "auto", Handler: "worktree_artifacts",
+		HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "staged_worktrees"}, SubActions: []config.SubAction{}},
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"worktree-artifacts": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 10
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	report := eval.Report{
+		State: "healthy", EligibleCandidates: 1, MatchedCandidates: 1,
+		Candidates: []eval.Candidate{{Path: venv}},
+	}
+	input := BuildInput{
+		HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "0.1.0",
+		HostctlVersion: "0.3.0-dev", Now: time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC),
+		Source:  contract.Config{Source: &sourcePath, Digest: &sourceDigest},
+		Storage: storage, Capabilities: contract.CapabilitySet{},
+		Reports: map[string]eval.Report{"worktree-artifacts": report},
+	}
+	artifact, err := Build(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Path != venv || artifact.Actions[0].Operation != "remove_directory" {
+		t.Fatalf("fat tree must plan one remove_directory, got %+v", artifact.Actions)
+	}
+	if artifact.Limits.Truncated {
+		t.Fatalf("fat tree was truncated: %+v", artifact.Limits)
+	}
+	if artifact.Actions[0].Metadata.SizeBytes < 20 {
+		t.Fatalf("directory-unit plan must journal file bytes, got %d", artifact.Actions[0].Metadata.SizeBytes)
 	}
 }

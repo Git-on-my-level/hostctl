@@ -60,12 +60,14 @@ func (ExecApplyProbeRunner) Run(ctx context.Context, name string, args ...string
 }
 
 var generatedArtifactComponents = map[string]string{
-	".build":       "SwiftPM build products",
-	".dart_tool":   "Dart tool state and build products",
-	"DerivedData":  "Xcode derived build products",
-	"Pods":         "CocoaPods installed dependencies",
-	"build":        "language and application build products",
-	"node_modules": "package-manager installed dependencies",
+	".build":        "SwiftPM build products",
+	".dart_tool":    "Dart tool state and build products",
+	"DerivedData":   "Xcode derived build products",
+	"Pods":          "CocoaPods installed dependencies",
+	"build":         "language and application build products",
+	"node_modules":  "package-manager installed dependencies",
+	".venv":         "Python virtualenv",
+	".openapi-venv": "Python OpenAPI virtualenv",
 }
 
 var credentialMarkerNames = map[string]struct{}{
@@ -233,6 +235,13 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 		}
 		if !generatedArtifactPath(ignoredRel) {
 			return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", ignoredRel))
+		}
+		if venvTreePath(ignoredRel) {
+			base := strings.ToLower(filepath.Base(ignoredRel))
+			if base == ".env" || base == "credentials.json" || base == "auth.json" || base == "secrets.json" {
+				return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, base))
+			}
+			continue
 		}
 		if marker := credentialMarker(ignoredRel); marker != "" {
 			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
@@ -423,6 +432,15 @@ func withinLiteralPath(candidate, path string) bool {
 func generatedArtifactPath(path string) bool {
 	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
 		if _, ok := generatedArtifactComponents[component]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func venvTreePath(path string) bool {
+	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+		if component == ".venv" || component == ".openapi-venv" {
 			return true
 		}
 	}
