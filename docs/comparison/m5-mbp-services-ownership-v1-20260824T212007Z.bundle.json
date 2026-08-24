@@ -1,0 +1,204 @@
+{
+  "schema_version": "1.0",
+  "milestone": "services-v1-ownership-cutover",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "interval": {
+    "started_at": "2026-08-24T21:20:11Z",
+    "ended_at": "2026-08-24T21:20:14Z"
+  },
+  "hostctl": {
+    "version": "0.3.0-dev",
+    "binary_digest": "sha256:2ddd325180615441dc041ad47d7bc1fa490cfe19292a8a4aff84ed620a418740"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+    "commit": "b41d1335e3fca0c88cf6f57745e638bc65ff0bbb",
+    "content_digest": "sha256:44200b56b6ca2ba7110ea39af9f98d4806107d5d7cef2eac16d2930434ff1617",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:d9db5d921899d875fbfdd48e0de2ce1a2795bffc5ada0524778f2a8f45494a55",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T21:20:11Z",
+        "ended_at": "2026-08-24T21:20:12Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:90fb6d9f32ca638b56350b90bf3cc6d49d83f93b7822f777c067aa672049af05",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T21:20:12Z",
+        "ended_at": "2026-08-24T21:20:12Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "services",
+        "status",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:a9e1ec34ea42afd664fbf5927cc9ddd5c460ce804e4a74b015e25164db6ffaf4",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T21:20:12Z",
+        "ended_at": "2026-08-24T21:20:12Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/bin/zsh",
+        "./scripts/comparison/incumbent-launchd-services.zsh",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/services/services.json"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:3f576488f3d4e18cf8cf90753e6d921a410e9d81840f5aecc7b9a5bf0ace95a5",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T21:20:12Z",
+        "ended_at": "2026-08-24T21:20:12Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:778c8739fdfa7ccae71490cbed72b706297836fc26d0965d28e8fe21ba67cf50",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T21:20:12Z",
+        "ended_at": "2026-08-24T21:20:13Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "count_total",
+      "finding": "equal",
+      "hostctl_value": 5,
+      "incumbent_value": 5,
+      "evidence": "both implementations report 5."
+    },
+    {
+      "field": "count_loaded",
+      "finding": "equal",
+      "hostctl_value": 5,
+      "incumbent_value": 5,
+      "evidence": "both implementations report 5."
+    },
+    {
+      "field": "count_absent",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "count_satisfied",
+      "finding": "equal",
+      "hostctl_value": 5,
+      "incumbent_value": 5,
+      "evidence": "both implementations report 5."
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the retained exact incumbent launchd artifact after final park",
+        "path": "/Users/dazheng/Library/LaunchAgents/com.dazheng.mac-health.plist",
+        "digest": "sha256:93a560153cc994eda10ea0f99fd53756a6cd0b22c812f311a9bd300d33c39403",
+        "captured_at": "2026-08-24T21:20:11Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "the process table after the exact ownership window",
+        "path": null,
+        "digest": "sha256:7582e6ba3ba3c47ecabd23cceca70b5048f572f2e7fd931c1ab94cb9fdd9c761",
+        "captured_at": "2026-08-24T21:20:11Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "exact services ownership forward, exercised incumbent reversal, second forward, unchanged five-unit native projection, and retained parked incumbent artifact",
+        "path": null,
+        "digest": "sha256:116069c49cfc45101be9458df77debb73afc59bb594e7d6e1ea2e06909ff97e7",
+        "captured_at": "2026-08-24T21:20:13Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the retained exact incumbent launchd artifact after final park",
+        "path": "/Users/dazheng/Library/LaunchAgents/com.dazheng.mac-health.plist",
+        "digest": "sha256:93a560153cc994eda10ea0f99fd53756a6cd0b22c812f311a9bd300d33c39403",
+        "captured_at": "2026-08-24T21:20:14Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "the process table after the exact ownership window",
+        "path": null,
+        "digest": "sha256:1381c7ffe54e5c4b7e7f71b2b549525371a06927ad5ac3f263b07dac43657cae",
+        "captured_at": "2026-08-24T21:20:14Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"./hostctl\" resolved to /Volumes/Ephemeral/scratch/worktrees/hostctl-services-read/hostctl",
+    "structural quiescence basis: The window changes only the loaded state of the exact retained aggregate health unit. The five prescribed native units must remain healthy and byte-for-byte equal in the fixture projection; storage identity must remain fixed while observation time and live byte counters are volatile on an in-use host.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:98c25c188cc0574e72444d3518f419c96a0e377729fbc677a86cf903cc8e3ccc after=sha256:98c25c188cc0574e72444d3518f419c96a0e377729fbc677a86cf903cc8e3ccc",
+    "recipe /Volumes/Ephemeral/scratch/worktrees/hostctl-services-read/docs/comparison/m5-mbp-services-ownership-v1.recipe.json sha256=sha256:87cb2770159eca1890fe3b144098f22d8cc3d7f19a5695921164e1ec33ad3b5a",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m5-mbp-services-ownership-v1-20260824T212007Z.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}
