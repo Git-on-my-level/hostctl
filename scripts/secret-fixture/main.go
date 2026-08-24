@@ -54,6 +54,7 @@ type report struct {
 	Fixture       string `json:"fixture"`
 	Backing       string `json:"backing"`
 	Steps         []step `json:"steps"`
+	Failure       *step  `json:"failure,omitempty"`
 	LeakDetected  bool   `json:"leak_detected"`
 	Cleanup       string `json:"cleanup"`
 }
@@ -163,6 +164,7 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 	created = fixturePresent(hostctl, config)
 	if err != nil || leaked(create, values...) || !validSet(create, false) {
 		out.LeakDetected = leaked(create, values...)
+		out.Failure = failureStep("attended_create", create)
 		return finish(errors.New("attended create failed"))
 	}
 	if !created {
@@ -173,6 +175,7 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 	refusal, _ := runHostctl(hostctl, config, second, "secrets", "set", "--ref", fixtureReference, "--attended")
 	if leaked(refusal, values...) || refusal.ExitCode != 2 || firstCode(refusal.Envelope) != "secret_overwrite_required" {
 		out.LeakDetected = leaked(refusal, values...)
+		out.Failure = failureStep("overwrite_without_gate", refusal)
 		return finish(errors.New("overwrite refusal did not match the contract"))
 	}
 	out.Steps = append(out.Steps, step{Name: "overwrite_without_gate", Result: "refused", Code: "secret_overwrite_required"})
@@ -180,6 +183,7 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 	overwrite, err := runHostctl(hostctl, config, second, "secrets", "set", "--ref", fixtureReference, "--attended", "--overwrite")
 	if err != nil || leaked(overwrite, values...) || !validSet(overwrite, true) {
 		out.LeakDetected = leaked(overwrite, values...)
+		out.Failure = failureStep("attended_overwrite", overwrite)
 		return finish(errors.New("attended overwrite failed"))
 	}
 	out.Steps = append(out.Steps, step{Name: "attended_overwrite", Result: "roundtrip_verified"})
@@ -187,6 +191,7 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 	doctor, err := runHostctl(hostctl, config, nil, "secrets", "doctor")
 	if err != nil || leaked(doctor, values...) || !validDoctor(doctor) {
 		out.LeakDetected = leaked(doctor, values...)
+		out.Failure = failureStep("receipt_verify", doctor)
 		return finish(errors.New("receipt verification failed"))
 	}
 	out.Steps = append(out.Steps, step{Name: "receipt_verify", Result: "verified_length_only"})
@@ -337,6 +342,14 @@ func firstCode(envelope commandEnvelope) string {
 		return ""
 	}
 	return envelope.Errors[0].Code
+}
+
+func failureStep(name string, result commandResult) *step {
+	code := firstCode(result.Envelope)
+	if code == "" {
+		code = fmt.Sprintf("exit_%d", result.ExitCode)
+	}
+	return &step{Name: name, Result: "failed", Code: code}
 }
 
 func deleteFixture() error {
