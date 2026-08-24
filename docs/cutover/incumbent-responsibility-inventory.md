@@ -18,7 +18,7 @@ the class's own schema, comparison, plan, dry run, mutation, and reversal.
 | Storage status, bounded artifact reclaim, and scheduled storage tick | hostctl with the incumbent cleanup unit preserved disabled | `storage` plus hostctl-owned supervisor unit | Acting authority on the reference host; whole-worktree reclaim remains outside the shipped schema | Complete the storage observation window; implement and compare storage schema v3 before whole-worktree cutover |
 | Secret name inventory, presence, and read-and-discard verification | hostctl | `secrets` | Recorded read comparison complete | Keep regression comparison and audit gates green |
 | Secret create and overwrite | incumbent for normal operations; hostctl candidate graduated in code | `secrets set`, attended only | Headed implementation and disposable direct roundtrip passed; headless file roundtrip and sealed refusal recorded | One attended recorded comparison run, followed by an exercised class reversal |
-| Credential delivery to shells, agents, and services | incumbent loaders plus platform credential stores | consumer-native platform access; hostctl remains inventory, verification, and rotation authority | Not ported. Secrets v1 deliberately has no value delivery, templating, or exec-with-env surface | Specify and compare the consumer boundary. A plaintext background file is a temporary rollback bridge, not a hostctl adapter |
+| Credential delivery to shells and agents | incumbent loaders plus platform credential stores | consumer-native platform access; hostctl remains inventory, verification, and rotation authority | Boundary specified; the one-run fixture now requires an independent exact read from the Background supervisor domain. Secrets v1 still has no value delivery, templating, or exec-with-env surface | Record the fixture, rotate each required reference, deploy a loader that reads the platform authority directly, remove the plaintext fallback, and exercise reversal |
 | Secret-aware service probes | incumbent | a typed service-health class using secret references in process | Not ported; must not be implemented by printing or exporting values | Two-platform class design and recorded comparison |
 | Pre-push content scanning | incumbent hook | a typed developer-policy/service class, or an explicitly retained VCS-native hook authority | Not ported | Decide portable authority, then compare detection and refusal semantics |
 | Shell files, tool links, agent instructions, editor settings, and other user-level links | incumbent config apply | future managed-files class | Existing config is not in a hostctl schema and is therefore not compatible yet | Darwin and Linux adapters, non-symlink collision refusal, exact-source digest, plan/dry-run/apply/reversal, recorded comparison |
@@ -61,6 +61,7 @@ schema and comparison would collapse "not examined" into "examined and equal."
 
 The remaining attended comparison is constructed so the disposable Keychain
 fixture runs once. Its one graphical authorization covers create, gated
-overwrite, readback receipt, leak check, and cleanup evidence. No preliminary
-fixture run is part of that recording. If the platform asks again, the run
-stops; it does not retry or weaken the attendance gate.
+overwrite, hostctl roundtrip, an independent exact read from the Background
+supervisor domain, receipt verification, leak checks, and cleanup evidence. No
+preliminary fixture run is part of that recording. If the platform asks again,
+the run stops; it does not retry or weaken the attendance gate.

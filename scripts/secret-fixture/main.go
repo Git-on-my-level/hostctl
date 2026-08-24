@@ -10,15 +10,21 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"time"
 
 	"hostctl/internal/secrets"
@@ -52,14 +58,15 @@ type step struct {
 }
 
 type report struct {
-	SchemaVersion string `json:"schema_version"`
-	Fixture       string `json:"fixture"`
-	Backing       string `json:"backing"`
-	Steps         []step `json:"steps"`
-	Failure       *step  `json:"failure,omitempty"`
-	AuthorityRead string `json:"authority_readback,omitempty"`
-	LeakDetected  bool   `json:"leak_detected"`
-	Cleanup       string `json:"cleanup"`
+	SchemaVersion  string `json:"schema_version"`
+	Fixture        string `json:"fixture"`
+	Backing        string `json:"backing"`
+	Steps          []step `json:"steps"`
+	Failure        *step  `json:"failure,omitempty"`
+	ConsumerDomain string `json:"consumer_domain,omitempty"`
+	AuthorityRead  string `json:"authority_readback,omitempty"`
+	LeakDetected   bool   `json:"leak_detected"`
+	Cleanup        string `json:"cleanup"`
 }
 
 type setResult struct {
@@ -83,7 +90,25 @@ func main() {
 	hostctl := flag.String("hostctl", "", "hostctl binary path (absolute or relative to the recorder working directory)")
 	config := flag.String("config", "", "fixture config root containing secrets/secrets.json")
 	storageConfig := flag.String("storage-config", "", "absolute applied storage prescription copied into the temporary complete config")
+	backgroundProbe := flag.Bool("background-probe", false, "internal: run the native consumer inside a disposable Background-domain service")
+	probeSocket := flag.String("probe-socket", "", "internal: owner-only local socket used by the background probe")
+	checkBackgroundDomain := flag.Bool("check-background-domain", false, "verify the disposable probe starts in the Background domain without reading a credential")
 	flag.Parse()
+	if *backgroundProbe {
+		os.Exit(backgroundProbeChild(*probeSocket))
+	}
+	if *checkBackgroundDomain {
+		domain, verdict, err := backgroundConsumerReadback(nil)
+		result := map[string]any{"domain": domain, "verdict": verdict, "ok": err == nil && domain == "Background"}
+		if err != nil {
+			result["error"] = err.Error()
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(result)
+		if err != nil || domain != "Background" {
+			os.Exit(1)
+		}
+		return
+	}
 
 	report, err := exercise(*hostctl, *config, *storageConfig)
 	encoded, marshalErr := json.Marshal(report)
@@ -197,6 +222,23 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 		return finish(errors.New("attended overwrite failed"))
 	}
 	out.Steps = append(out.Steps, step{Name: "attended_overwrite", Result: "roundtrip_verified"})
+
+	// The consumer boundary is intentionally outside hostctl. Prove that the
+	// item ACL installed by the attended create is usable by an independent
+	// platform client in the caller's Background launchd domain. Expected bytes
+	// cross only an owner-only local socket; authority bytes stay in the child,
+	// are compared and zeroed there, and only the typed verdict is emitted.
+	out.ConsumerDomain, out.AuthorityRead, err = backgroundConsumerReadback(second)
+	if err != nil || out.ConsumerDomain != "Background" {
+		out.Failure = &step{Name: "background_consumer_domain", Result: "failed", Code: "unavailable"}
+		return finish(errors.New("disposable platform client could not run in the Background launchd domain"))
+	}
+	out.Steps = append(out.Steps, step{Name: "background_consumer_domain", Result: "verified"})
+	if out.AuthorityRead != "exact_match" {
+		out.Failure = &step{Name: "background_consumer_read", Result: "failed", Code: out.AuthorityRead}
+		return finish(errors.New("independent background platform client could not read exact fixture bytes"))
+	}
+	out.Steps = append(out.Steps, step{Name: "background_consumer_read", Result: "exact_match"})
 
 	doctor, err := runHostctl(hostctl, config, nil, "secrets", "doctor")
 	if err != nil || leaked(doctor, values...) || !validDoctor(doctor) {
@@ -384,21 +426,258 @@ func nativeFixtureReadback(expected []byte) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-a", current.Username, "-s", fixtureService, "-w")
+	command.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + current.HomeDir}
 	command.Stderr = nil
 	var stdout limitedBuffer
 	command.Stdout = &stdout
 	if err := command.Run(); err != nil || ctx.Err() != nil || stdout.overflow {
 		return "unavailable"
 	}
-	actual := stdout.Bytes()
+	return classifyReadback(expected, stdout.Bytes())
+}
+
+func classifyReadback(expected, output []byte) string {
+	defer zero(output)
+	actual := output
 	if len(actual) > 0 && actual[len(actual)-1] == '\n' {
 		actual = actual[:len(actual)-1]
 	}
-	defer zero(actual)
 	if bytes.Equal(actual, expected) {
 		return "exact_match"
 	}
 	return "different_bytes"
+}
+
+type backgroundAnchor struct {
+	ASID string
+}
+
+var (
+	asidPattern       = regexp.MustCompile(`(?m)^\s*asid = ([0-9]+)$`)
+	backgroundPattern = regexp.MustCompile(`(?m)^\s*session = Background$`)
+)
+
+// backgroundConsumerReadback launches this fixture executable through a
+// disposable one-shot definition in the existing per-user Background session.
+// The child sends its PID first; the parent proves that PID carries the same
+// audit session as the Background domain before sending expected bytes over an
+// owner-only local socket. The child compares and zeroes the bytes and returns
+// one typed byte. The exact definition is unloaded before its temporary file is
+// removed; it is comparison infrastructure, never installed automation.
+func backgroundConsumerReadback(expected []byte) (domain string, verdict string, runErr error) {
+	current, err := user.Current()
+	if err != nil || current.Uid == "" {
+		return "unavailable", "unavailable", errors.New("current account unavailable for background probe")
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return "unavailable", "unavailable", errors.New("fixture executable unavailable")
+	}
+	root, err := os.MkdirTemp("", "hostctl-m6-background-probe-")
+	if err != nil {
+		return "unavailable", "unavailable", errors.New("create background probe directory")
+	}
+	defer os.RemoveAll(root)
+	socketPath := filepath.Join(root, "probe.sock")
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return "unavailable", "unavailable", errors.New("listen for background probe")
+	}
+	defer listener.Close()
+	if err := os.Chmod(socketPath, 0o600); err != nil {
+		return "unavailable", "unavailable", errors.New("protect background probe socket")
+	}
+	anchor, err := backgroundDomainAnchor(current.Uid)
+	if err != nil {
+		return "unavailable", "unavailable", err
+	}
+	label := fmt.Sprintf("dev.hostctl.m6-background-probe.%d", os.Getpid())
+	plistPath := filepath.Join(root, "probe.plist")
+	if err := os.WriteFile(plistPath, []byte(backgroundProbePlist(label, executable, socketPath)), 0o600); err != nil {
+		return "unavailable", "unavailable", errors.New("write background probe definition")
+	}
+	load := exec.Command("/bin/launchctl", "load", "-S", "Background", plistPath)
+	load.Stdout = io.Discard
+	load.Stderr = io.Discard
+	if err := load.Run(); err != nil {
+		return "unavailable", "unavailable", errors.New("load disposable Background probe")
+	}
+	defer func() {
+		unload := exec.Command("/bin/launchctl", "unload", "-S", "Background", plistPath)
+		unload.Stdout = io.Discard
+		unload.Stderr = io.Discard
+		_ = unload.Run()
+		probe := exec.Command("/bin/launchctl", "print", "user/"+current.Uid+"/"+label)
+		probe.Stdout = io.Discard
+		probe.Stderr = io.Discard
+		if err := probe.Run(); err == nil && runErr == nil {
+			runErr = errors.New("disposable Background probe remained loaded")
+		}
+	}()
+
+	unixListener, ok := listener.(*net.UnixListener)
+	if !ok {
+		return "unavailable", "unavailable", errors.New("background probe listener type unavailable")
+	}
+	if err := unixListener.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return "unavailable", "unavailable", errors.New("bound background probe deadline")
+	}
+	connection, err := listener.Accept()
+	if err != nil {
+		return "unavailable", "unavailable", errors.New("accept background probe")
+	}
+	defer connection.Close()
+	if err := connection.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return "unavailable", "unavailable", errors.New("bound background probe connection")
+	}
+	var childPID uint32
+	if err := binary.Read(connection, binary.BigEndian, &childPID); err != nil || childPID == 0 {
+		return "unavailable", "unavailable", errors.New("invalid background probe PID frame")
+	}
+	childASID, err := processASID(int(childPID))
+	if err != nil || childASID != anchor.ASID {
+		return "unavailable", "not_checked", fmt.Errorf("probe process audit session %q did not match Background %q", childASID, anchor.ASID)
+	}
+	domain = "Background"
+	if expected == nil {
+		return domain, "domain_only", nil
+	}
+	if len(expected) == 0 || len(expected) > secrets.MaxValueBytes {
+		return domain, "not_checked", errors.New("background probe expected value outside bound")
+	}
+	if err := binary.Write(connection, binary.BigEndian, uint32(len(expected))); err != nil {
+		return domain, "unavailable", errors.New("write background probe length")
+	}
+	if err := writeAll(connection, expected); err != nil {
+		return domain, "unavailable", errors.New("write background probe expected bytes")
+	}
+	response := []byte{0}
+	if _, err := io.ReadFull(connection, response); err != nil {
+		return domain, "unavailable", errors.New("read background probe verdict")
+	}
+	switch response[0] {
+	case 1:
+		return domain, "exact_match", nil
+	case 2:
+		return domain, "different_bytes", nil
+	default:
+		return domain, "unavailable", nil
+	}
+}
+
+func backgroundProbeChild(socketPath string) int {
+	if socketPath == "" {
+		return 1
+	}
+	connection, err := net.DialTimeout("unix", socketPath, 5*time.Second)
+	if err != nil {
+		return 1
+	}
+	defer connection.Close()
+	_ = connection.SetDeadline(time.Now().Add(10 * time.Second))
+	if err := binary.Write(connection, binary.BigEndian, uint32(os.Getpid())); err != nil {
+		return 1
+	}
+	var expectedLength uint32
+	if err := binary.Read(connection, binary.BigEndian, &expectedLength); err != nil {
+		// Domain-only preflight deliberately closes without sending a value.
+		return 0
+	}
+	if expectedLength == 0 || expectedLength > secrets.MaxValueBytes {
+		return 1
+	}
+	expected := make([]byte, int(expectedLength))
+	if _, err := io.ReadFull(connection, expected); err != nil {
+		zero(expected)
+		return 1
+	}
+	verdict := nativeFixtureReadback(expected)
+	zero(expected)
+	response := byte(3)
+	if verdict == "exact_match" {
+		response = 1
+	} else if verdict == "different_bytes" {
+		response = 2
+	}
+	if err := writeAll(connection, []byte{response}); err != nil {
+		return 1
+	}
+	return 0
+}
+
+func writeAll(writer io.Writer, value []byte) error {
+	for len(value) > 0 {
+		written, err := writer.Write(value)
+		if err != nil {
+			return err
+		}
+		if written <= 0 {
+			return io.ErrUnexpectedEOF
+		}
+		value = value[written:]
+	}
+	return nil
+}
+
+func backgroundProbePlist(label, executable, socketPath string) string {
+	escape := func(value string) string {
+		var encoded bytes.Buffer
+		_ = xml.EscapeText(&encoded, []byte(value))
+		return encoded.String()
+	}
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>%s</string>
+<key>ProgramArguments</key><array><string>%s</string><string>--background-probe</string><string>--probe-socket</string><string>%s</string></array>
+<key>RunAtLoad</key><true/>
+<key>ProcessType</key><string>Background</string>
+<key>LimitLoadToSessionType</key><string>Background</string>
+<key>StandardOutPath</key><string>/dev/null</string>
+<key>StandardErrorPath</key><string>/dev/null</string>
+</dict></plist>
+`, escape(label), escape(executable), escape(socketPath))
+}
+
+func backgroundDomainAnchor(uid string) (backgroundAnchor, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "/bin/launchctl", "print", "user/"+uid)
+	var output limitedBuffer
+	command.Stdout = &output
+	command.Stderr = io.Discard
+	if err := command.Run(); err != nil || ctx.Err() != nil || output.overflow {
+		return backgroundAnchor{}, errors.New("inspect Background launchd domain")
+	}
+	return parseBackgroundDomain(string(output.Bytes()))
+}
+
+func parseBackgroundDomain(output string) (backgroundAnchor, error) {
+	if !backgroundPattern.MatchString(output) {
+		return backgroundAnchor{}, errors.New("per-user launchd domain is not Background")
+	}
+	asid := asidPattern.FindStringSubmatch(output)
+	if len(asid) != 2 {
+		return backgroundAnchor{}, errors.New("Background launchd identity is incomplete")
+	}
+	return backgroundAnchor{ASID: asid[1]}, nil
+}
+
+func processASID(pid int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "/bin/launchctl", "print", "pid/"+strconv.Itoa(pid))
+	var output limitedBuffer
+	command.Stdout = &output
+	command.Stderr = io.Discard
+	if err := command.Run(); err != nil || ctx.Err() != nil || output.overflow {
+		return "", errors.New("inspect background probe audit session")
+	}
+	match := asidPattern.FindStringSubmatch(string(output.Bytes()))
+	if len(match) != 2 {
+		return "", errors.New("background probe audit session is missing")
+	}
+	return match[1], nil
 }
 
 func journalLeak(values ...[]byte) bool {
