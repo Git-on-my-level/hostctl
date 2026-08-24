@@ -1,8 +1,24 @@
 #!/bin/sh
 set -eu
 
+if [ "$#" -eq 1 ] && [ "$1" = "--tpm2-probe" ]; then
+  set +e
+  probe=$(systemd-creds has-tpm2 2>/dev/null)
+  probe_exit=$?
+  set -e
+  case "$probe" in
+    yes*) result=yes; available=true ;;
+    partial*) result=partial; available=false ;;
+    no*) result=no; available=false ;;
+    *) result=indeterminate; available=false ;;
+  esac
+  printf '{"authority":"systemd-creds","probe":"has-tpm2","result":"%s","available":%s,"exit_code":%s}\n' \
+    "$result" "$available" "$probe_exit"
+  exit 0
+fi
+
 [ "$#" -eq 4 ] || {
-  echo "usage: linux-secret-status.sh FILE_NAME FILE_PATH SEALED_NAME SEALED_PATH" >&2
+  echo "usage: linux-secret-status.sh --tpm2-probe | FILE_NAME FILE_PATH SEALED_NAME SEALED_PATH" >&2
   exit 2
 }
 
