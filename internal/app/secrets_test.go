@@ -1,0 +1,104 @@
+package app
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"hostctl/internal/config"
+	"hostctl/internal/contract"
+	"hostctl/internal/lock"
+	"hostctl/internal/secrets"
+	secretconfig "hostctl/internal/secrets/config"
+)
+
+type fakeSecretsAdapter struct {
+	stored []byte
+}
+
+func (*fakeSecretsAdapter) ID() string                                    { return "secrets/test" }
+func (*fakeSecretsAdapter) Capabilities(time.Time) contract.CapabilitySet { return nil }
+func (*fakeSecretsAdapter) Assurance(secretconfig.Reference) map[string]contract.Constraint {
+	return map[string]contract.Constraint{}
+}
+func (*fakeSecretsAdapter) Presence(secretconfig.Reference) (secrets.Presence, error) {
+	return secrets.Presence{State: "absent", Attributes: map[string]any{"backing": "file"}}, nil
+}
+func (f *fakeSecretsAdapter) Get(secretconfig.Reference) (*secrets.Value, error) {
+	return secrets.NewValue(f.stored), nil
+}
+func (f *fakeSecretsAdapter) Set(_ secretconfig.Reference, value *secrets.Value, _ bool) error {
+	f.stored = append([]byte(nil), value.Bytes()...)
+	return nil
+}
+
+func TestSecretSetNeverSerializesOrJournalsValue(t *testing.T) {
+	now := time.Date(2026, 8, 24, 4, 0, 0, 0, time.UTC)
+	hostID := "darwin:LIVE"
+	root := t.TempDir()
+	secretDir := filepath.Join(root, "secrets")
+	storageDir := filepath.Join(root, "storage")
+	if err := os.MkdirAll(secretDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(storageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	storageFixture, err := os.ReadFile(filepath.Join("testdata", "storage-m5-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageFixture = bytes.ReplaceAll(storageFixture, []byte("__ROOT__/m5"), []byte(filepath.Join(root, "storage-root")))
+	if err := os.WriteFile(filepath.Join(storageDir, "ephemeral.json"), storageFixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	document := `{"schema_version":"1.0","host_id":"darwin:LIVE","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","audit":{"record_accesses":true},"references":{"api":{"backing":"file","item":{"path":"/tmp/unused-secret-test-path"},"expect":{"min_length":1},"receipt":"salted_digest","verify":"non_interactive","require":{},"description":"test"}},"coverage":{"min_present":1}}`
+	if err := os.WriteFile(filepath.Join(secretDir, "secrets.json"), []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(t.TempDir(), "home")
+	t.Setenv("HOME", home)
+	lockPath, err := lock.LockPath("secrets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	literal := []byte("app-secret-literal-that-must-not-leak")
+	adapter := &fakeSecretsAdapter{}
+	a := &App{Now: func() time.Time { return now }, Secrets: adapter, Input: bytes.NewReader(literal)}
+	source := config.Resolve(root, &hostID, now)
+	if source.Identity.State != "ready" {
+		t.Fatalf("fixture source state=%s diagnostics=%+v", source.Identity.State, source.Identity.Diagnostics)
+	}
+	envelope := contract.NewEnvelope("secrets.set", now, contract.Host{ID: &hostID, Basis: "probe"}, source.Identity)
+	envelope, exit := a.runSecrets(Request{Command: "secrets.set", ConfigPath: root, SecretRef: "api", Attended: true}, source, envelope)
+	if exit != contract.ExitOK || !envelope.OK {
+		t.Fatalf("set exit=%d envelope=%+v", exit, envelope)
+	}
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(encoded, literal) {
+		t.Fatal("secret appeared in the result envelope")
+	}
+	journal, err := secrets.DefaultJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalBytes, err := os.ReadFile(journal.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(journalBytes, literal) {
+		t.Fatal("secret appeared in the access journal or receipt")
+	}
+}

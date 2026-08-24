@@ -49,22 +49,27 @@ structured output is what a fleet observer reads.
 [SPEC.md](SPEC.md) is the contract; [PLAN.md](PLAN.md) is the order in which the
 contract gets earned.
 
-Status: the contract kernel is implemented for Darwin/APFS and Linux/ext4, for
-one class (`storage`). Mutating `storage apply` and unattended `storage auto`
-are implemented. They still require a ready prescription, and `apply` still
-requires an explicit plan file. The `supervisor` class — unit derivation and
-self-scheduling — and every class other than `storage` are planned and not
-built. Available commands are:
+Status: the contract kernel is implemented for Darwin/APFS and Linux filesystems.
+`storage`, derived `supervisor` units, and the headed/headless `secrets` class
+are implemented. Secrets values never have a CLI get surface: status and
+inventory are attributes-only, doctor performs configured audited
+read-and-discard verification, and set is attended and overwrite-gated.
+Available commands are:
 
 ```text
 hostctl context
 hostctl capabilities storage [--require capability.constraint=JSON]
+hostctl capabilities secrets [--require capability.constraint=JSON]
 hostctl storage status
 hostctl storage inventory [--matched-set]
 hostctl storage doctor
 hostctl storage plan
 hostctl storage apply --plan PATH [--dry-run]
 hostctl storage auto
+hostctl secrets status
+hostctl secrets inventory
+hostctl secrets doctor
+hostctl secrets set --ref NAME --attended [--overwrite]
 hostctl config source init --remote GIT_URL --ref REF --plan
 hostctl config source init --remote GIT_URL --ref REF
 hostctl config source status
@@ -110,4 +115,5 @@ derived-unit drift without repairing it. Darwin uses a LaunchAgent in the user
 domain; Linux uses a systemd user timer plus one-shot service.
 
 Not implemented, and named here so the gap is not mistaken for a feature:
-every operational class other than `storage` and `supervisor`.
+external secret brokering or loader replacement, secret deletion, and every
+operational class other than `storage`, `supervisor`, and `secrets`.

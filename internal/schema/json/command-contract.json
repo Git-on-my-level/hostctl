@@ -71,6 +71,52 @@
       "allowed_exits": [0, 4, 5],
       "flags": ["--config"]
     },
+    "capabilities.secrets": {
+      "argv": ["capabilities", "secrets"],
+      "description": "Report headed or headless secrets capabilities and typed assurance without reading a secret value.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 2, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "capabilities.schema.json"
+    },
+    "secrets.status": {
+      "argv": ["secrets", "status"],
+      "description": "Report promptless attribute-only presence for prescribed references. It never reads or journals a value.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "secrets-status.schema.json"
+    },
+    "secrets.inventory": {
+      "argv": ["secrets", "inventory"],
+      "description": "List prescribed references, attributes, assurance, and receipt existence without reading values.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "secrets-status.schema.json"
+    },
+    "secrets.doctor": {
+      "argv": ["secrets", "doctor"],
+      "description": "Check presence and configured non-interactive retrievability. Verified reads are audited before access, so the command is an operational write.",
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "secrets-doctor.schema.json"
+    },
+    "secrets.set": {
+      "argv": ["secrets", "set"],
+      "description": "Read one value from an inherited pipe or descriptor, write it through the platform authority, and byte-verify it in the same invocation. Existing values require --overwrite and every write requires --attended.",
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--ref", "--overwrite", "--attended"],
+      "required_flags": ["--ref"],
+      "result_schema": "secrets-set.schema.json"
+    },
     "storage.status": {
       "argv": ["storage", "status"],
       "side_effect_class": "read_only",
