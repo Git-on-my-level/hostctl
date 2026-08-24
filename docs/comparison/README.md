@@ -102,6 +102,10 @@ invalidates recorded evidence should fail loudly rather than quietly.
   against the incumbent Brewfile plus direct local Homebrew observations. All
   42 prescribed names, authority kinds, and presence states agree across 129
   predeclared fields; findings are in `m5-mbp-packages-v1-findings.md`.
+- `linux-packages-v1-20260824T183000Z` — M7 disposable headless-Linux packages
+  comparison against direct dpkg installed-status records. All three fixture
+  names, `deb` kinds, and presence states agree across 12 predeclared fields;
+  findings are in `linux-packages-v1-findings.md`.
 
 ## Running on a host with no Go toolchain
 
