@@ -98,6 +98,15 @@
       "flags": ["--config", "--require"],
       "result_schema": "capabilities.schema.json"
     },
+    "capabilities.services": {
+      "argv": ["capabilities", "services"],
+      "description": "Report exact-unit native service observation capabilities without loading, unloading, starting, or stopping any unit.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 2, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "capabilities.schema.json"
+    },
     "secrets.status": {
       "argv": ["secrets", "status"],
       "description": "Report promptless attribute-only presence for prescribed references. It never reads or journals a value.",
@@ -221,6 +230,33 @@
       "required_flags": ["--plan"],
       "result_schema": "managed-files-mutation.schema.json",
       "dry_run_flag_result_schema": "managed-files-mutation.schema.json"
+    },
+    "services.status": {
+      "argv": ["services", "status"],
+      "description": "Project exact reviewed service references against direct native supervisor observations without mutation.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "services-status.schema.json"
+    },
+    "services.inventory": {
+      "argv": ["services", "inventory"],
+      "description": "Report exact reviewed unit state and service capability assurance from the retained native supervisor.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "services-status.schema.json"
+    },
+    "services.doctor": {
+      "argv": ["services", "doctor"],
+      "description": "Fail closed when an exact reviewed native unit is absent, does not satisfy its expected activity, or misses the coverage floor.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "services-doctor.schema.json"
     },
     "storage.status": {
       "argv": ["storage", "status"],

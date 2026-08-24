@@ -1305,6 +1305,34 @@ reviewed declaration as acting input; it MUST NOT uninstall packages installed
 during the forward window, because package removal cannot reconstruct the prior
 dependency graph.
 
+## 12C. Class: services (v1 retained authority)
+
+The class owns a reviewed projection of exact native user-service identities and
+their required `loaded` or `running` state. Launchd or systemd remains the sole
+lifecycle authority. Hostctl MUST NOT write a unit declaration or load, unload,
+start, stop, enable, or disable a unit through this class. The separate
+`supervisor` class continues to mutate only units that invoke hostctl itself.
+
+The independent services prescription names one manager (`launchd_user` or
+`systemd_user`), exact unit references, conjunctive expectations, and a current
+coverage floor. Unit names are data; prescriptions cannot name executable hooks.
+Every reference MUST receive one direct authority observation. A timeout,
+permission failure, unknown native state, malformed or oversized response, or
+omitted reference makes the complete observation indeterminate; none becomes
+absent or healthy.
+
+The Darwin adapter uses exact `launchctl print` queries after proving the user
+domain is reachable. The Linux adapter uses exact `systemctl --user show`
+queries after proving the user manager is reachable. Both report no network
+access, no prompt risk, and no mutation. `status` and `inventory` are read-only;
+`doctor` refuses on absence, an unmet loaded/running expectation, or an unmet
+`min_satisfied` floor.
+
+Application protocol health and authenticated probes are outside services v1.
+Process or unit state MUST NOT be presented as application readiness, and this
+class MUST NOT acquire a CLI secret-delivery, templating, environment, or
+exec-with-secret surface. See `docs/design-services-class.md`.
+
 ## 13. Class: secrets (v1)
 
 The secrets class is a reference-and-assurance contract, not a general

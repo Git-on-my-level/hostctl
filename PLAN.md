@@ -789,6 +789,24 @@ Accepted when:
    no-content output. A headed real-host bundle records a complete
    reverse/forward window before ownership changes.
 
+## M10 — retained native services read contract
+
+Scope: exact reviewed launchd-user and systemd-user units, with the native
+supervisor retained as lifecycle authority and no mutation surface.
+
+Accepted when:
+
+1. Both adapters prove their user-manager domain is reachable and observe every
+   exact prescribed unit once with bounded output and timeout.
+2. Absence is an authoritative native state; command errors, unknown states,
+   omitted fields, and partial snapshots are indeterminate and fail closed.
+3. `loaded` and `running` remain distinct reviewed expectations, and the
+   complete current observation enforces `coverage.min_satisfied`.
+4. Recorded Darwin and headless-Linux comparisons agree with direct native
+   authority on every reference and count.
+5. Cutover parks only the incumbent aggregate health wrapper. Native unit
+   ownership does not move, and reversal changes no native service state.
+
 ## Deferred
 
 - Managed root directory. Config-source state currently lives entirely in the

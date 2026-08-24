@@ -98,6 +98,11 @@ var ManagedFileBaselines = map[string][]string{
 	"managed_file_reverse": {"class_lock", "exact_prior_state", "receipt", "reverse_order", "network_access", "mutation"},
 }
 
+var ServiceBaselines = map[string][]string{
+	"service_list":  {"authority", "enumeration_scope", "network_access", "mutation"},
+	"service_state": {"attribute_source", "activity_semantics", "absence_semantics", "prompt_risk", "network_access", "mutation"},
+}
+
 func ValidateCapabilities(set CapabilitySet, baselines map[string][]string, now time.Time) error {
 	for name, required := range baselines {
 		capability, ok := set[name]
