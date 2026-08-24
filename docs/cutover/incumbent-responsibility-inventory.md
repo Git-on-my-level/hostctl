@@ -61,9 +61,11 @@ schema and comparison would collapse "not examined" into "examined and equal."
 
 ## Prompt budget for the headed secrets graduation
 
-The remaining attended comparison is constructed so the disposable Keychain
-fixture runs once. Its one graphical authorization covers create, gated
-overwrite, hostctl roundtrip, an independent exact read from the Background
-supervisor domain, receipt verification, leak checks, and cleanup evidence. No
-preliminary fixture run is part of that recording. If the platform asks again,
-the run stops; it does not retry or weaken the attendance gate.
+The remaining attended comparison is one process and one recorder window. It
+runs the disposable Keychain create/overwrite checks once, then performs a
+same-value rotation of the sole background-required live reference, verifies
+both independent Background-domain reads, records non-secret receipt assurance,
+checks for leaks, and cleans up only the disposable item. No preliminary write
+run is part of that recording. Platform dialogs are never suppressed, retried,
+or translated into success; the user receives one consolidated readiness
+request for the window.

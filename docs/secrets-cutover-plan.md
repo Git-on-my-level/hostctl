@@ -35,6 +35,14 @@ authorize deleting the incumbent or pretending external loaders have moved.
    Background supervisor domain without emitting the value. Then change the
    loader to read Keychain directly, remove any plaintext fallback, and retain
    the incumbent loader as the reversal artifact for the ownership window.
+
+On the reference host, the one attended comparison window performs the
+disposable adapter checks and then rotates the sole background-required
+reference with its existing bytes. The migration harness reads the incumbent
+authority into bounded memory, sends it only on hostctl's inherited stdin,
+verifies the post-write receipt assurance and an exact Background-domain native
+read, and zeroes both captures. It never emits or persists the value. This keeps
+the operator interaction consolidated without weakening either ACL gate.
 5. Leave secret-aware service probes and scanning routed through the incumbent
    until their own typed classes graduate. Continued rollback ownership is a
    named incomplete cutover, not two permanent products.
