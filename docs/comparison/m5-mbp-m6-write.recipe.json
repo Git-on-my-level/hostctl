@@ -58,7 +58,7 @@
     },
     {
       "kind": "command_output",
-      "description": "disposable native Keychain create, overwrite refusal, attended overwrite, independent Background-domain platform-client read, receipt verification, output and journal leak checks, and exact fixture cleanup",
+      "description": "one attended window covering disposable native Keychain create and overwrite checks, then same-value rotation of the existing background-required reference, independent Background-domain exact reads, receipt-assurance verification, leak checks, and exact disposable cleanup",
       "method": "command",
       "capture": "after",
       "argv": [
@@ -70,7 +70,15 @@
         "--config",
         "./docs/comparison/fixtures/m5-mbp-m6-write",
         "--storage-config",
-        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/storage/ephemeral.json"
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/storage/ephemeral.json",
+        "--rotation-config",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-secrets-background/hosts/m5-mbp",
+        "--rotation-ref",
+        "glm",
+        "--rotation-account",
+        "dazheng",
+        "--rotation-service",
+        "omi-glm-api-key"
       ],
       "timeout_seconds": 180
     },

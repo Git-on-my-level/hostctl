@@ -49,8 +49,8 @@ func TestParseBackgroundDomainRequiresSessionAndASID(t *testing.T) {
 }
 
 func TestBackgroundProbePlistHasExactDisposableBoundary(t *testing.T) {
-	plist := backgroundProbePlist("fixture.label", "/tmp/a&b/fixture", "/tmp/<socket>")
-	for _, expected := range []string{"fixture.label", "/tmp/a&amp;b/fixture", "/tmp/&lt;socket&gt;", "<string>--background-probe</string>", "<key>LimitLoadToSessionType</key><string>Background</string>", "<string>/dev/null</string>"} {
+	plist := backgroundProbePlist("fixture.label", "/tmp/a&b/fixture", "/tmp/<socket>", "a&b", "service<one>")
+	for _, expected := range []string{"fixture.label", "/tmp/a&amp;b/fixture", "/tmp/&lt;socket&gt;", "a&amp;b", "service&lt;one&gt;", "<string>--background-probe</string>", "<key>LimitLoadToSessionType</key><string>Background</string>", "<string>/dev/null</string>"} {
 		if !strings.Contains(plist, expected) {
 			t.Fatalf("plist missing %q: %s", expected, plist)
 		}
@@ -118,13 +118,13 @@ func TestSetValidationRequiresRoundtripAndReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := commandResult{Envelope: commandEnvelope{OK: true, Result: encoded}}
-	if !validSet(command, false) {
+	if !validSet(command, fixtureReference, false) {
 		t.Fatal("valid create was rejected")
 	}
 	result.RoundtripVerified = false
 	encoded, _ = json.Marshal(result)
 	command.Envelope.Result = encoded
-	if validSet(command, false) {
+	if validSet(command, fixtureReference, false) {
 		t.Fatal("unverified write was accepted")
 	}
 }

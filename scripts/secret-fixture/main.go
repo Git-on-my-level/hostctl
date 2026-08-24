@@ -58,15 +58,25 @@ type step struct {
 }
 
 type report struct {
-	SchemaVersion  string `json:"schema_version"`
-	Fixture        string `json:"fixture"`
-	Backing        string `json:"backing"`
-	Steps          []step `json:"steps"`
-	Failure        *step  `json:"failure,omitempty"`
-	ConsumerDomain string `json:"consumer_domain,omitempty"`
-	AuthorityRead  string `json:"authority_readback,omitempty"`
+	SchemaVersion  string          `json:"schema_version"`
+	Fixture        string          `json:"fixture"`
+	Backing        string          `json:"backing"`
+	Steps          []step          `json:"steps"`
+	Failure        *step           `json:"failure,omitempty"`
+	ConsumerDomain string          `json:"consumer_domain,omitempty"`
+	AuthorityRead  string          `json:"authority_readback,omitempty"`
+	LeakDetected   bool            `json:"leak_detected"`
+	Cleanup        string          `json:"cleanup"`
+	Rotation       *rotationReport `json:"live_rotation,omitempty"`
+}
+
+type rotationReport struct {
+	Reference      string `json:"reference"`
+	State          string `json:"state"`
+	ConsumerDomain string `json:"consumer_domain"`
+	AuthorityRead  string `json:"authority_readback"`
+	Receipt        string `json:"receipt"`
 	LeakDetected   bool   `json:"leak_detected"`
-	Cleanup        string `json:"cleanup"`
 }
 
 type setResult struct {
@@ -92,13 +102,19 @@ func main() {
 	storageConfig := flag.String("storage-config", "", "absolute applied storage prescription copied into the temporary complete config")
 	backgroundProbe := flag.Bool("background-probe", false, "internal: run the native consumer inside a disposable Background-domain service")
 	probeSocket := flag.String("probe-socket", "", "internal: owner-only local socket used by the background probe")
+	probeAccount := flag.String("probe-account", "", "internal: non-secret Keychain account label for the background probe")
+	probeService := flag.String("probe-service", "", "internal: non-secret Keychain service label for the background probe")
 	checkBackgroundDomain := flag.Bool("check-background-domain", false, "verify the disposable probe starts in the Background domain without reading a credential")
+	rotationConfig := flag.String("rotation-config", "", "complete reviewed config root for an optional existing-item rotation in the same attended window")
+	rotationRef := flag.String("rotation-ref", "", "existing prescribed reference to rotate without changing its value")
+	rotationAccount := flag.String("rotation-account", "", "non-secret platform account label for the existing rotation item")
+	rotationService := flag.String("rotation-service", "", "non-secret platform service label for the existing rotation item")
 	flag.Parse()
 	if *backgroundProbe {
-		os.Exit(backgroundProbeChild(*probeSocket))
+		os.Exit(backgroundProbeChild(*probeSocket, *probeAccount, *probeService))
 	}
 	if *checkBackgroundDomain {
-		domain, verdict, err := backgroundConsumerReadback(nil)
+		domain, verdict, err := backgroundConsumerReadback(nil, "", "")
 		result := map[string]any{"domain": domain, "verdict": verdict, "ok": err == nil && domain == "Background"}
 		if err != nil {
 			result["error"] = err.Error()
@@ -111,6 +127,16 @@ func main() {
 	}
 
 	report, err := exercise(*hostctl, *config, *storageConfig)
+	rotationRequested := *rotationConfig != "" || *rotationRef != "" || *rotationAccount != "" || *rotationService != ""
+	if err == nil && rotationRequested {
+		if *rotationConfig == "" || *rotationRef == "" || *rotationAccount == "" || *rotationService == "" {
+			err = errors.New("all rotation flags are required together")
+		} else {
+			rotation, rotationErr := rotateExisting(*hostctl, *rotationConfig, *rotationRef, *rotationAccount, *rotationService)
+			report.Rotation = &rotation
+			err = rotationErr
+		}
+	}
 	encoded, marshalErr := json.Marshal(report)
 	if marshalErr == nil {
 		_, _ = os.Stdout.Write(append(encoded, '\n'))
@@ -194,11 +220,11 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 
 	create, err := runHostctl(hostctl, config, first, "secrets", "set", "--ref", fixtureReference, "--attended")
 	created = fixturePresent(hostctl, config)
-	if err != nil || leaked(create, values...) || !validSet(create, false) {
+	if err != nil || leaked(create, values...) || !validSet(create, fixtureReference, false) {
 		out.LeakDetected = leaked(create, values...)
 		out.Failure = failureStep("attended_create", create)
 		if created {
-			out.AuthorityRead = nativeFixtureReadback(first)
+			out.AuthorityRead = nativeReadback(first, currentUsername(), fixtureService)
 		}
 		return finish(errors.New("attended create failed"))
 	}
@@ -216,7 +242,7 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 	out.Steps = append(out.Steps, step{Name: "overwrite_without_gate", Result: "refused", Code: "secret_overwrite_required"})
 
 	overwrite, err := runHostctl(hostctl, config, second, "secrets", "set", "--ref", fixtureReference, "--attended", "--overwrite")
-	if err != nil || leaked(overwrite, values...) || !validSet(overwrite, true) {
+	if err != nil || leaked(overwrite, values...) || !validSet(overwrite, fixtureReference, true) {
 		out.LeakDetected = leaked(overwrite, values...)
 		out.Failure = failureStep("attended_overwrite", overwrite)
 		return finish(errors.New("attended overwrite failed"))
@@ -228,7 +254,7 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 	// platform client in the caller's Background launchd domain. Expected bytes
 	// cross only an owner-only local socket; authority bytes stay in the child,
 	// are compared and zeroed there, and only the typed verdict is emitted.
-	out.ConsumerDomain, out.AuthorityRead, err = backgroundConsumerReadback(second)
+	out.ConsumerDomain, out.AuthorityRead, err = backgroundConsumerReadback(second, currentUsername(), fixtureService)
 	if err != nil || out.ConsumerDomain != "Background" {
 		out.Failure = &step{Name: "background_consumer_domain", Result: "failed", Code: "unavailable"}
 		return finish(errors.New("disposable platform client could not run in the Background launchd domain"))
@@ -241,7 +267,7 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 	out.Steps = append(out.Steps, step{Name: "background_consumer_read", Result: "exact_match"})
 
 	doctor, err := runHostctl(hostctl, config, nil, "secrets", "doctor")
-	if err != nil || leaked(doctor, values...) || !validDoctor(doctor) {
+	if err != nil || leaked(doctor, values...) || !validDoctor(doctor, fixtureReference) {
 		out.LeakDetected = leaked(doctor, values...)
 		out.Failure = failureStep("receipt_verify", doctor)
 		return finish(errors.New("receipt verification failed"))
@@ -251,6 +277,105 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 }
 
 func absolute(path string) bool { return path != "" && filepath.IsAbs(path) }
+
+func rotateExisting(hostctl, config, reference, account, service string) (rotationReport, error) {
+	out := rotationReport{Reference: reference, State: "not_started", ConsumerDomain: "unavailable", AuthorityRead: "not_checked", Receipt: "not_checked"}
+	if runtime.GOOS != "darwin" || hostctl == "" || !absolute(config) || reference == "" || account == "" || service == "" {
+		return out, errors.New("existing rotation requires Darwin and complete non-empty bindings")
+	}
+	preflight, err := runHostctl(hostctl, config, nil, "secrets", "status")
+	if err != nil || referenceState(preflight, reference) != "present_unread" {
+		return out, errors.New("existing rotation preflight did not prove presence")
+	}
+	value, err := readAuthorityValue(account, service)
+	if err != nil {
+		return out, err
+	}
+	defer value.Destroy()
+	set, err := runHostctl(hostctl, config, value.Bytes(), "secrets", "set", "--ref", reference, "--attended", "--overwrite")
+	if err != nil || leaked(set, value.Bytes()) || !validSet(set, reference, true) {
+		out.LeakDetected = leaked(set, value.Bytes())
+		out.State = "write_failed"
+		return out, errors.New("existing attended rotation failed")
+	}
+	out.State = "roundtrip_verified"
+	out.Receipt = "length_only"
+	out.ConsumerDomain, out.AuthorityRead, err = backgroundConsumerReadback(value.Bytes(), account, service)
+	if err != nil || out.ConsumerDomain != "Background" || out.AuthorityRead != "exact_match" {
+		return out, errors.New("existing rotation did not pass independent Background-domain exact read")
+	}
+	doctor, err := runHostctl(hostctl, config, nil, "secrets", "doctor")
+	if err != nil || leaked(doctor, value.Bytes()) || !validDoctor(doctor, reference) {
+		out.LeakDetected = leaked(doctor, value.Bytes())
+		return out, errors.New("existing rotation receipt assurance did not verify")
+	}
+	if journalLeak(value.Bytes()) {
+		out.LeakDetected = true
+		return out, errors.New("existing secret bytes appeared in the hostctl journal")
+	}
+	out.State = "verified_background_read"
+	return out, nil
+}
+
+func readAuthorityValue(account, service string) (*secrets.Value, error) {
+	current, err := user.Current()
+	if err != nil || current.HomeDir == "" {
+		return nil, errors.New("current account unavailable for existing rotation")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-a", account, "-s", service, "-w")
+	command.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + current.HomeDir}
+	command.Stderr = io.Discard
+	output := &secretOutput{limit: secrets.MaxValueBytes + 1}
+	command.Stdout = output
+	if err := command.Run(); err != nil || ctx.Err() != nil || output.overflow {
+		output.zero()
+		return nil, errors.New("existing platform authority read failed")
+	}
+	if len(output.bytes) > 0 && output.bytes[len(output.bytes)-1] == '\n' {
+		output.bytes = output.bytes[:len(output.bytes)-1]
+	}
+	if len(output.bytes) == 0 || len(output.bytes) > secrets.MaxValueBytes {
+		output.zero()
+		return nil, errors.New("existing platform authority value is outside the verified bound")
+	}
+	value := secrets.NewValue(output.bytes)
+	output.zero()
+	return value, nil
+}
+
+type secretOutput struct {
+	bytes    []byte
+	limit    int
+	overflow bool
+}
+
+func (output *secretOutput) Write(value []byte) (int, error) {
+	remaining := output.limit - len(output.bytes)
+	if remaining <= 0 || len(value) > remaining {
+		if remaining > 0 {
+			output.bytes = append(output.bytes, value[:remaining]...)
+		}
+		output.overflow = true
+		return len(value), nil
+	}
+	output.bytes = append(output.bytes, value...)
+	return len(value), nil
+}
+
+func (output *secretOutput) zero() {
+	zero(output.bytes)
+	output.bytes = nil
+}
+
+func currentUsername() string {
+	current, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return current.Username
+}
 
 func compositeConfig(fixtureRoot, storageSource string) (string, func(), error) {
 	secretsSource := filepath.Join(fixtureRoot, "secrets", "secrets.json")
@@ -350,12 +475,12 @@ func leaked(result commandResult, values ...[]byte) bool {
 	return false
 }
 
-func validSet(result commandResult, overwritten bool) bool {
+func validSet(result commandResult, reference string, overwritten bool) bool {
 	if result.ExitCode != 0 || !result.Envelope.OK {
 		return false
 	}
 	var decoded setResult
-	return json.Unmarshal(result.Envelope.Result, &decoded) == nil && decoded.Reference == fixtureReference && decoded.State == "stored" && decoded.Overwritten == overwritten && decoded.RoundtripVerified && decoded.Receipt == "length_only"
+	return json.Unmarshal(result.Envelope.Result, &decoded) == nil && decoded.Reference == reference && decoded.State == "stored" && decoded.Overwritten == overwritten && decoded.RoundtripVerified && decoded.Receipt == "length_only"
 }
 
 func referenceState(result commandResult, reference string) string {
@@ -376,13 +501,13 @@ func fixturePresent(hostctl, config string) bool {
 	return err == nil && referenceState(status, fixtureReference) == "present_unread"
 }
 
-func validDoctor(result commandResult) bool {
+func validDoctor(result commandResult, reference string) bool {
 	var decoded statusResult
 	if json.Unmarshal(result.Envelope.Result, &decoded) != nil {
 		return false
 	}
 	for _, item := range decoded.References {
-		if item.Name == fixtureReference {
+		if item.Name == reference {
 			return item.State == "retrievable_now" && item.Verified && item.Receipt == "length_only"
 		}
 	}
@@ -418,14 +543,14 @@ func deleteFixture() error {
 	return nil
 }
 
-func nativeFixtureReadback(expected []byte) string {
+func nativeReadback(expected []byte, account, service string) string {
 	current, err := user.Current()
-	if err != nil || current.Username == "" {
+	if err != nil || account == "" || service == "" {
 		return "account_unavailable"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-a", current.Username, "-s", fixtureService, "-w")
+	command := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-a", account, "-s", service, "-w")
 	command.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + current.HomeDir}
 	command.Stderr = nil
 	var stdout limitedBuffer
@@ -464,7 +589,7 @@ var (
 // owner-only local socket. The child compares and zeroes the bytes and returns
 // one typed byte. The exact definition is unloaded before its temporary file is
 // removed; it is comparison infrastructure, never installed automation.
-func backgroundConsumerReadback(expected []byte) (domain string, verdict string, runErr error) {
+func backgroundConsumerReadback(expected []byte, account, service string) (domain string, verdict string, runErr error) {
 	current, err := user.Current()
 	if err != nil || current.Uid == "" {
 		return "unavailable", "unavailable", errors.New("current account unavailable for background probe")
@@ -493,7 +618,7 @@ func backgroundConsumerReadback(expected []byte) (domain string, verdict string,
 	}
 	label := fmt.Sprintf("dev.hostctl.m6-background-probe.%d", os.Getpid())
 	plistPath := filepath.Join(root, "probe.plist")
-	if err := os.WriteFile(plistPath, []byte(backgroundProbePlist(label, executable, socketPath)), 0o600); err != nil {
+	if err := os.WriteFile(plistPath, []byte(backgroundProbePlist(label, executable, socketPath, account, service)), 0o600); err != nil {
 		return "unavailable", "unavailable", errors.New("write background probe definition")
 	}
 	load := exec.Command("/bin/launchctl", "load", "-S", "Background", plistPath)
@@ -565,7 +690,7 @@ func backgroundConsumerReadback(expected []byte) (domain string, verdict string,
 	}
 }
 
-func backgroundProbeChild(socketPath string) int {
+func backgroundProbeChild(socketPath, account, service string) int {
 	if socketPath == "" {
 		return 1
 	}
@@ -591,7 +716,7 @@ func backgroundProbeChild(socketPath string) int {
 		zero(expected)
 		return 1
 	}
-	verdict := nativeFixtureReadback(expected)
+	verdict := nativeReadback(expected, account, service)
 	zero(expected)
 	response := byte(3)
 	if verdict == "exact_match" {
@@ -619,7 +744,7 @@ func writeAll(writer io.Writer, value []byte) error {
 	return nil
 }
 
-func backgroundProbePlist(label, executable, socketPath string) string {
+func backgroundProbePlist(label, executable, socketPath, account, service string) string {
 	escape := func(value string) string {
 		var encoded bytes.Buffer
 		_ = xml.EscapeText(&encoded, []byte(value))
@@ -629,14 +754,14 @@ func backgroundProbePlist(label, executable, socketPath string) string {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>%s</string>
-<key>ProgramArguments</key><array><string>%s</string><string>--background-probe</string><string>--probe-socket</string><string>%s</string></array>
+<key>ProgramArguments</key><array><string>%s</string><string>--background-probe</string><string>--probe-socket</string><string>%s</string><string>--probe-account</string><string>%s</string><string>--probe-service</string><string>%s</string></array>
 <key>RunAtLoad</key><true/>
 <key>ProcessType</key><string>Background</string>
 <key>LimitLoadToSessionType</key><string>Background</string>
 <key>StandardOutPath</key><string>/dev/null</string>
 <key>StandardErrorPath</key><string>/dev/null</string>
 </dict></plist>
-`, escape(label), escape(executable), escape(socketPath))
+`, escape(label), escape(executable), escape(socketPath), escape(account), escape(service))
 }
 
 func backgroundDomainAnchor(uid string) (backgroundAnchor, error) {
