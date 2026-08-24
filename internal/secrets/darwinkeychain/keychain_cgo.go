@@ -6,6 +6,8 @@ package darwinkeychain
 #cgo LDFLAGS: -framework CoreFoundation -framework Security -framework LocalAuthentication
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include <stdlib.h>
+#include <string.h>
 
 extern CFTypeRef hc_no_ui_context(void);
 
@@ -13,7 +15,7 @@ static CFStringRef hc_string(const char *value, size_t length) {
     return CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)value, (CFIndex)length, kCFStringEncodingUTF8, false);
 }
 
-static CFMutableDictionaryRef hc_query(const char *account, size_t account_len, const char *service, size_t service_len, int return_data, int allow_ui) {
+static CFMutableDictionaryRef hc_query(SecKeychainRef keychain, const char *account, size_t account_len, const char *service, size_t service_len, int return_data, int allow_ui) {
     CFStringRef account_ref = hc_string(account, account_len);
     CFStringRef service_ref = hc_string(service, service_len);
     if (account_ref == NULL || service_ref == NULL) {
@@ -26,6 +28,18 @@ static CFMutableDictionaryRef hc_query(const char *account, size_t account_len, 
     CFDictionarySetValue(query, kSecAttrAccount, account_ref);
     CFDictionarySetValue(query, kSecAttrService, service_ref);
     CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
+    if (keychain != NULL) {
+        const void *keychains[] = { keychain };
+        CFArrayRef search_list = CFArrayCreate(kCFAllocatorDefault, keychains, 1, &kCFTypeArrayCallBacks);
+        if (search_list == NULL) {
+            CFRelease(query);
+            CFRelease(account_ref);
+            CFRelease(service_ref);
+            return NULL;
+        }
+        CFDictionarySetValue(query, kSecMatchSearchList, search_list);
+        CFRelease(search_list);
+    }
     if (!allow_ui) {
         CFTypeRef auth_context = hc_no_ui_context();
         if (auth_context == NULL) {
@@ -47,8 +61,8 @@ static CFMutableDictionaryRef hc_query(const char *account, size_t account_len, 
     return query;
 }
 
-static OSStatus hc_presence(const char *account, size_t account_len, const char *service, size_t service_len) {
-    CFMutableDictionaryRef query = hc_query(account, account_len, service, service_len, 0, 0);
+static OSStatus hc_presence(SecKeychainRef keychain, const char *account, size_t account_len, const char *service, size_t service_len) {
+    CFMutableDictionaryRef query = hc_query(keychain, account, account_len, service, service_len, 0, 0);
     if (query == NULL) return errSecParam;
     CFTypeRef result = NULL;
     OSStatus status = SecItemCopyMatching(query, &result);
@@ -102,9 +116,35 @@ static OSStatus hc_prepare_same_user_access(SecKeychainItemRef item) {
     return status;
 }
 
-static OSStatus hc_copy_item(const char *account, size_t account_len, const char *service, size_t service_len, SecKeychainItemRef *item) {
+// Build the same allow-any-application decrypt ACL that Apple's `security
+// add-generic-password -A` passes at item creation. Starting with an empty
+// trusted-application list is significant: SecAccessCreate(NULL) defaults to
+// trusting the creating executable, while an empty list followed by a nil
+// decrypt application list represents the explicit -A policy.
+static OSStatus hc_create_same_user_access(const char *service, size_t service_len, SecAccessRef *access) {
+    *access = NULL;
+    CFStringRef description = hc_string(service, service_len);
+    if (description == NULL) return errSecAllocate;
+    CFArrayRef empty_apps = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+    if (empty_apps == NULL) {
+        CFRelease(description);
+        return errSecAllocate;
+    }
+    OSStatus status = SecAccessCreate(description, empty_apps, access);
+    int changed = 0;
+    if (status == errSecSuccess) status = hc_allow_same_user_access(*access, &changed);
+    if (status != errSecSuccess && *access != NULL) {
+        CFRelease(*access);
+        *access = NULL;
+    }
+    CFRelease(empty_apps);
+    CFRelease(description);
+    return status;
+}
+
+static OSStatus hc_copy_item(SecKeychainRef keychain, const char *account, size_t account_len, const char *service, size_t service_len, SecKeychainItemRef *item) {
     *item = NULL;
-    CFMutableDictionaryRef query = hc_query(account, account_len, service, service_len, 0, 1);
+    CFMutableDictionaryRef query = hc_query(keychain, account, account_len, service, service_len, 0, 1);
     if (query == NULL) return errSecParam;
     CFDictionaryRemoveValue(query, kSecReturnAttributes);
     CFDictionarySetValue(query, kSecReturnRef, kCFBooleanTrue);
@@ -119,16 +159,16 @@ static OSStatus hc_copy_item(const char *account, size_t account_len, const char
     return status;
 }
 
-static OSStatus hc_set(const char *account, size_t account_len, const char *service, size_t service_len, const unsigned char *value, size_t value_len, int exists) {
+static OSStatus hc_set(SecKeychainRef keychain, const char *account, size_t account_len, const char *service, size_t service_len, const unsigned char *value, size_t value_len, int exists) {
     CFDataRef data = CFDataCreate(kCFAllocatorDefault, value, (CFIndex)value_len);
     if (data == NULL) return errSecAllocate;
     OSStatus status;
     if (exists) {
         SecKeychainItemRef item = NULL;
-        status = hc_copy_item(account, account_len, service, service_len, &item);
+        status = hc_copy_item(keychain, account, account_len, service, service_len, &item);
         if (status == errSecSuccess) status = hc_prepare_same_user_access(item);
         if (status == errSecSuccess) {
-            CFMutableDictionaryRef query = hc_query(account, account_len, service, service_len, 0, 1);
+            CFMutableDictionaryRef query = hc_query(keychain, account, account_len, service, service_len, 0, 1);
             if (query == NULL) {
                 status = errSecParam;
             } else {
@@ -151,7 +191,11 @@ static OSStatus hc_set(const char *account, size_t account_len, const char *serv
         };
         SecKeychainAttributeList attributes = { 3, attrs };
         SecKeychainItemRef item = NULL;
-        status = SecKeychainItemCreateFromContent(kSecGenericPasswordItemClass, &attributes, (UInt32)value_len, value, NULL, NULL, &item);
+        SecAccessRef access = NULL;
+        status = hc_create_same_user_access(service, service_len, &access);
+        if (status == errSecSuccess) {
+            status = SecKeychainItemCreateFromContent(kSecGenericPasswordItemClass, &attributes, (UInt32)value_len, value, keychain, access, &item);
+        }
         if (status == errSecSuccess && item != NULL) {
             status = hc_prepare_same_user_access(item);
             if (status != errSecSuccess) {
@@ -162,10 +206,39 @@ static OSStatus hc_set(const char *account, size_t account_len, const char *serv
                 SecKeychainItemDelete(item);
             }
         }
+        if (access) CFRelease(access);
         if (item) CFRelease(item);
     }
     CFRelease(data);
     return status;
+}
+
+static OSStatus hc_create_keychain(const char *path, size_t path_len, const unsigned char *password, size_t password_len, SecKeychainRef *keychain) {
+    char *terminated = calloc(path_len + 1, 1);
+    if (terminated == NULL) return errSecAllocate;
+    memcpy(terminated, path, path_len);
+    OSStatus status = SecKeychainCreate(terminated, (UInt32)password_len, password, false, NULL, keychain);
+    free(terminated);
+    return status;
+}
+
+static OSStatus hc_unlock_keychain(SecKeychainRef keychain, const unsigned char *password, size_t password_len) {
+    if (keychain == NULL) return errSecParam;
+    return SecKeychainUnlock(keychain, (UInt32)password_len, password, true);
+}
+
+static OSStatus hc_open_keychain(const char *path, size_t path_len, SecKeychainRef *keychain) {
+    char *terminated = calloc(path_len + 1, 1);
+    if (terminated == NULL) return errSecAllocate;
+    memcpy(terminated, path, path_len);
+    OSStatus status = SecKeychainOpen(terminated, keychain);
+    free(terminated);
+    return status;
+}
+
+static OSStatus hc_delete_keychain(SecKeychainRef keychain) {
+    if (keychain == NULL) return errSecParam;
+    return SecKeychainDelete(keychain);
 }
 
 static OSStatus hc_session(int *graphic, int *remote) {
@@ -186,11 +259,31 @@ import (
 	"unsafe"
 )
 
+type keychainHandle struct {
+	reference C.SecKeychainRef
+}
+
 func keychainPresence(account, service string) int {
-	return int(C.hc_presence(cString(account), C.size_t(len(account)), cString(service), C.size_t(len(service))))
+	return keychainPresenceAt(nil, account, service)
 }
 
 func keychainSet(account, service string, value []byte, exists bool) int {
+	return keychainSetAt(nil, account, service, value, exists)
+}
+
+func keychainPresenceAt(handle *keychainHandle, account, service string) int {
+	var reference C.SecKeychainRef
+	if handle != nil {
+		reference = handle.reference
+	}
+	return int(C.hc_presence(reference, cString(account), C.size_t(len(account)), cString(service), C.size_t(len(service))))
+}
+
+func keychainSetAt(handle *keychainHandle, account, service string, value []byte, exists bool) int {
+	var reference C.SecKeychainRef
+	if handle != nil {
+		reference = handle.reference
+	}
 	var valuePointer *C.uchar
 	if len(value) != 0 {
 		valuePointer = (*C.uchar)(unsafe.Pointer(&value[0]))
@@ -199,7 +292,54 @@ func keychainSet(account, service string, value []byte, exists bool) int {
 	if exists {
 		existing = 1
 	}
-	return int(C.hc_set(cString(account), C.size_t(len(account)), cString(service), C.size_t(len(service)), valuePointer, C.size_t(len(value)), existing))
+	return int(C.hc_set(reference, cString(account), C.size_t(len(account)), cString(service), C.size_t(len(service)), valuePointer, C.size_t(len(value)), existing))
+}
+
+func keychainCreate(path string, password []byte) (*keychainHandle, int) {
+	var passwordPointer *C.uchar
+	if len(password) != 0 {
+		passwordPointer = (*C.uchar)(unsafe.Pointer(&password[0]))
+	}
+	var reference C.SecKeychainRef
+	status := C.hc_create_keychain(cString(path), C.size_t(len(path)), passwordPointer, C.size_t(len(password)), &reference)
+	if status != 0 || reference == 0 {
+		return nil, int(status)
+	}
+	return &keychainHandle{reference: reference}, int(status)
+}
+
+func keychainUnlock(handle *keychainHandle, password []byte) int {
+	if handle == nil {
+		return int(C.errSecParam)
+	}
+	var passwordPointer *C.uchar
+	if len(password) != 0 {
+		passwordPointer = (*C.uchar)(unsafe.Pointer(&password[0]))
+	}
+	return int(C.hc_unlock_keychain(handle.reference, passwordPointer, C.size_t(len(password))))
+}
+
+func keychainOpen(path string) (*keychainHandle, int) {
+	var reference C.SecKeychainRef
+	status := C.hc_open_keychain(cString(path), C.size_t(len(path)), &reference)
+	if status != 0 || reference == 0 {
+		return nil, int(status)
+	}
+	return &keychainHandle{reference: reference}, int(status)
+}
+
+func keychainDelete(handle *keychainHandle) int {
+	if handle == nil {
+		return int(C.errSecParam)
+	}
+	return int(C.hc_delete_keychain(handle.reference))
+}
+
+func keychainRelease(handle *keychainHandle) {
+	if handle != nil && handle.reference != 0 {
+		C.CFRelease(C.CFTypeRef(handle.reference))
+		handle.reference = 0
+	}
 }
 
 func securitySession() (bool, bool, error) {

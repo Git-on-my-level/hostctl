@@ -6,7 +6,7 @@
   "hostctl_binary": "./hostctl",
   "config_path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
   "quiescence": {
-    "basis": "The fixture mutates only one uniquely named disposable Keychain item and its hostctl audit receipt. Storage identity must remain fixed; observation time and live byte counters are volatile on an in-use host.",
+    "basis": "The fixture mutates only a generated disposable Keychain outside the user's search list and a generated Background unit, then verifies both are removed. It does not touch the login Keychain or rotate a live reference. Storage identity must remain fixed; observation time and live byte counters are volatile on an in-use host.",
     "volatile_pointers": [
       "/observed_at",
       "/capacity/free_bytes",
@@ -58,29 +58,15 @@
     },
     {
       "kind": "command_output",
-      "description": "one attended window covering disposable native Keychain create and overwrite checks, then same-value rotation of the existing background-required reference, independent Background-domain exact reads, receipt-assurance verification, leak checks, and exact disposable cleanup",
+      "description": "promptless generated-keychain fixture covering native create, overwrite refusal, approved overwrite, explicit authority unlock in a Background security session, independent exact-byte native read, search-list isolation, leak checks, unit unload, and exact keychain deletion; this does not claim that a Background process can unlock the login Keychain",
       "method": "command",
       "capture": "after",
       "argv": [
         "/opt/homebrew/bin/go",
         "run",
-        "./scripts/secret-fixture",
-        "--hostctl",
-        "./hostctl",
-        "--config",
-        "./docs/comparison/fixtures/m5-mbp-m6-write",
-        "--storage-config",
-        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/storage/ephemeral.json",
-        "--rotation-config",
-        "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-secrets-background/hosts/m5-mbp",
-        "--rotation-ref",
-        "glm",
-        "--rotation-account",
-        "dazheng",
-        "--rotation-service",
-        "omi-glm-api-key"
+        "./scripts/darwin-keychain-fixture"
       ],
-      "timeout_seconds": 180
+      "timeout_seconds": 30
     },
     {
       "kind": "command_output",
