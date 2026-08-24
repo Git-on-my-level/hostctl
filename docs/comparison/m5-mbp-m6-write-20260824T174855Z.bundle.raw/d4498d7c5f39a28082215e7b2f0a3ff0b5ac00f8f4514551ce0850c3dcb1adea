@@ -1,0 +1,1 @@
+CAPTURE FAILED: run /opt/homebrew/bin/go run ./scripts/secret-fixture --hostctl ./hostctl --config ./docs/comparison/fixtures/m5-mbp-m6-write --storage-config /Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/storage/ephemeral.json: timed out after 3m0s
