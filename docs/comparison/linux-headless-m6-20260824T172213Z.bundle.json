@@ -1,0 +1,255 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M6",
+  "host_id": "linux:4762ab8307e140e3abdf569681067deb",
+  "interval": {
+    "started_at": "2026-08-24T17:22:13Z",
+    "ended_at": "2026-08-24T17:22:13Z"
+  },
+  "hostctl": {
+    "version": "0.3.0-dev",
+    "binary_digest": "sha256:02621f931b4be0222e5dd31e6fd6f64d93ce6101e721cbef21a4b6910b4e894c"
+  },
+  "adapter": {
+    "id": "storage/linux-fs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/tmp/hostctl-linux-secrets-967099e-v2/linux-headless-m6",
+    "commit": null,
+    "content_digest": "sha256:4911ce3d722c629a613f0a3a895a86662947f3ad00c0b290d75ad65dc009caed",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/home/admin/.local/bin/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:6648b420152c5764b30eeaa01cf9a51935ad970ef7f28f184d2145da2ef3650f",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T17:22:13Z",
+        "ended_at": "2026-08-24T17:22:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/home/admin/.local/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/tmp/hostctl-linux-secrets-967099e-v2/linux-headless-m6"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:32e02c0acc10b31668cb6b792adfa72e7a0ece11e465864803207995037453e7",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T17:22:13Z",
+        "ended_at": "2026-08-24T17:22:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/home/admin/.local/bin/hostctl",
+        "secrets",
+        "status",
+        "--config",
+        "/tmp/hostctl-linux-secrets-967099e-v2/linux-headless-m6"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:a4ab5e2781dc83dca51cf4d7a5fb444a34b7fff85cd3df67666f0eefa390f3ef",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T17:22:13Z",
+        "ended_at": "2026-08-24T17:22:13Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/tmp/linux-secret-status.sh",
+        "headless-file-fixture",
+        "/home/admin/.local/share/hostctl-secrets-fixture/secrets/file-api",
+        "headless-sealed-fixture",
+        "/home/admin/.local/share/hostctl-secrets-fixture/secrets/sealed-api.cred"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:864a64af421d34cca61f75be3530f9a60c7b158da7a5b2f08929298f2aff4a9b",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T17:22:13Z",
+        "ended_at": "2026-08-24T17:22:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/home/admin/.local/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/tmp/hostctl-linux-secrets-967099e-v2/linux-headless-m6"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:cef51162da967d4bb81bc06f22085674a1559f5729b7c7c945383ea4c0e7f337",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T17:22:13Z",
+        "ended_at": "2026-08-24T17:22:13Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "reference_total",
+      "finding": "equal",
+      "hostctl_value": 2,
+      "incumbent_value": 2,
+      "evidence": "both implementations report 2."
+    },
+    {
+      "field": "reference_present",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "file_reference_name",
+      "finding": "equal",
+      "hostctl_value": "headless-file-fixture",
+      "incumbent_value": "headless-file-fixture",
+      "evidence": "hostctl's /references/0/name and the incumbent's /references/0/name decode to the same JSON value"
+    },
+    {
+      "field": "file_reference_state",
+      "finding": "equal",
+      "hostctl_value": "absent",
+      "incumbent_value": "absent",
+      "evidence": "hostctl's /references/0/state and the incumbent's /references/0/state decode to the same JSON value"
+    },
+    {
+      "field": "sealed_reference_name",
+      "finding": "equal",
+      "hostctl_value": "headless-sealed-fixture",
+      "incumbent_value": "headless-sealed-fixture",
+      "evidence": "hostctl's /references/1/name and the incumbent's /references/1/name decode to the same JSON value"
+    },
+    {
+      "field": "sealed_reference_state",
+      "finding": "equal",
+      "hostctl_value": "absent",
+      "incumbent_value": "absent",
+      "evidence": "hostctl's /references/1/state and the incumbent's /references/1/state decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "disposable owner-only file create, overwrite refusal, attended overwrite, receipt verification, TPM2-only fail-closed behavior, leak checks, and exact cleanup",
+        "path": null,
+        "digest": "sha256:26a2ee488a5ddfde5ef5d1e22e5989b77f56c27ec3d4506ee53b1a138f62156a",
+        "captured_at": "2026-08-24T17:22:13Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "typed headless secrets capabilities and live TPM2 availability basis",
+        "path": null,
+        "digest": "sha256:472e819991f8c4853269d454eadfd2b47e08a1eafb4841c4df4eb6628c5ea407",
+        "captured_at": "2026-08-24T17:22:13Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "platform credential authority TPM2 probe; partial or absent support must not be treated as sealed availability",
+        "path": null,
+        "digest": "sha256:2de70fa0ade41d3b40dc99f7ad4c9ca712b8f7b4d5a36e17f23167042e267b0e",
+        "captured_at": "2026-08-24T17:22:13Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "fixture directory metadata after exact item cleanup; no value content is captured",
+        "path": "/home/admin/.local/share/hostctl-secrets-fixture/secrets",
+        "digest": "sha256:add9b7a4c81913e58c5be5b851fd0032bf6207b341bd50c359b49b422fc6db94",
+        "captured_at": "2026-08-24T17:22:13Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "owner-only hostctl audit and receipt metadata after the fixture",
+        "path": "/home/admin/.local/state/hostctl/runtime",
+        "digest": "sha256:7cb4bde86e014a94325d691cb1a7304445e3b5804e0d3a265616a5ab041a92fa",
+        "captured_at": "2026-08-24T17:22:13Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "disposable owner-only file create, overwrite refusal, attended overwrite, receipt verification, TPM2-only fail-closed behavior, leak checks, and exact cleanup",
+        "path": null,
+        "digest": "sha256:26a2ee488a5ddfde5ef5d1e22e5989b77f56c27ec3d4506ee53b1a138f62156a",
+        "captured_at": "2026-08-24T17:22:13Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "typed headless secrets capabilities and live TPM2 availability basis",
+        "path": null,
+        "digest": "sha256:285e9748f2c9e065602bfbcb7e1eb7023ce3dcbac5f9ba2e06ef777cd60d8cd8",
+        "captured_at": "2026-08-24T17:22:13Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "platform credential authority TPM2 probe; partial or absent support must not be treated as sealed availability",
+        "path": null,
+        "digest": "sha256:2de70fa0ade41d3b40dc99f7ad4c9ca712b8f7b4d5a36e17f23167042e267b0e",
+        "captured_at": "2026-08-24T17:22:13Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "fixture directory metadata after exact item cleanup; no value content is captured",
+        "path": "/home/admin/.local/share/hostctl-secrets-fixture/secrets",
+        "digest": "sha256:add9b7a4c81913e58c5be5b851fd0032bf6207b341bd50c359b49b422fc6db94",
+        "captured_at": "2026-08-24T17:22:13Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "owner-only hostctl audit and receipt metadata after the fixture",
+        "path": "/home/admin/.local/state/hostctl/runtime",
+        "digest": "sha256:7ea8e4322b1393a2adc1195bc3485a799fbf4a1a02ffb1be078c72f70e104194",
+        "captured_at": "2026-08-24T17:22:13Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/home/admin/.local/bin/hostctl\" resolved to /home/admin/.local/bin/hostctl",
+    "structural quiescence basis: The disposable fixture mutates only its two exact secrets paths and hostctl audit receipts. Filesystem identity, total size, allocation unit, and device membership must stay fixed; observation time and live used/free byte counters are volatile.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:05e434eb5b3103cb437d41228493a93fe9dec1ae4ad0387bb40490125242c040 after=sha256:05e434eb5b3103cb437d41228493a93fe9dec1ae4ad0387bb40490125242c040",
+    "recipe /tmp/linux-headless-m6.recipe.json sha256=sha256:a252aaf1eddd08c846aa7c81ed89d8d7072a1381746ecf0c46d8befeff2a27cc",
+    "recipe git state: NOT TRACKED by git, so its tolerances cannot be shown to have been fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in linux-headless-m6-20260824T172213Z.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}
