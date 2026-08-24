@@ -98,6 +98,14 @@ invalidates recorded evidence should fail loudly rather than quietly.
   12 presence states agree. The evidence window also records a healthy audited
   read-and-discard doctor result for all 12 references; no value is embedded in
   the bundle.
+- `m5-mbp-packages-v1-20260824T182300Z` — M7 headed-Darwin packages comparison
+  against the incumbent Brewfile plus direct local Homebrew observations. All
+  42 prescribed names, authority kinds, and presence states agree across 129
+  predeclared fields; findings are in `m5-mbp-packages-v1-findings.md`.
+- `linux-packages-v1-20260824T183000Z` — M7 disposable headless-Linux packages
+  comparison against direct dpkg installed-status records. All three fixture
+  names, `deb` kinds, and presence states agree across 12 predeclared fields;
+  findings are in `linux-packages-v1-findings.md`.
 
 ## Running on a host with no Go toolchain
 
