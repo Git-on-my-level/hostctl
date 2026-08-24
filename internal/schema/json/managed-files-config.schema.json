@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/managed-files-config.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "host_id", "reviewed_at", "valid_until", "authorities", "references", "coverage"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "host_id": {"type": "string", "minLength": 1},
+    "reviewed_at": {"type": "string", "format": "date-time"},
+    "valid_until": {"type": "string", "format": "date-time"},
+    "authorities": {
+      "type": "object", "minProperties": 1,
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false,
+        "required": ["kind", "root"],
+        "properties": {"kind": {"const": "directory"}, "root": {"type": "string", "minLength": 1}}
+      }
+    },
+    "references": {
+      "type": "object", "minProperties": 1,
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false,
+        "required": ["source", "target", "expect", "description"],
+        "properties": {
+          "source": {
+            "type": "object", "additionalProperties": false,
+            "required": ["authority", "path", "kind", "sha256", "max_bytes"],
+            "properties": {
+              "authority": {"type": "string", "minLength": 1},
+              "path": {"type": "string", "minLength": 1},
+              "kind": {"const": "regular_file"},
+              "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+              "max_bytes": {"type": "integer", "minimum": 1, "maximum": 4194304}
+            }
+          },
+          "target": {
+            "type": "object", "additionalProperties": false,
+            "required": ["path", "kind", "link_style"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "kind": {"const": "symlink"},
+              "link_style": {"const": "absolute"}
+            }
+          },
+          "expect": {"const": "current"},
+          "description": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "coverage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["min_current"],
+      "properties": {"min_current": {"type": "integer", "minimum": 1}}
+    }
+  }
+}

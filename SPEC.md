@@ -82,7 +82,8 @@ under the expressiveness contract of §10.
 
 The intended v1+ class set, in the order the plan admits them: `storage`,
 `supervisor` (units this host runs, including `hostctl`'s own — §12),
-`packages`, `services`, `secrets` (§13), `runtimes` (locally served models and
+`packages`, `managed-files` (reviewed documents and exact links), `services`,
+`secrets` (§13), `runtimes` (locally served models and
 their pinned artifacts), `containers`, `machines` (local virtual machines), and
 `network`. Naming a class here is intent, not a promise of an interface: a class
 is specified only once **two independent implementations exist to derive its
