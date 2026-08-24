@@ -1,0 +1,46 @@
+{
+  "schema_version": "1.0",
+  "milestone": "managed-files-v1-read",
+  "host_id": "linux:fedcba9876543210fedcba9876543210",
+  "host_nick": "headless-linux-managed-files-fixture",
+  "hostctl_binary": "/work/hostctl-linux-amd64",
+  "config_path": "/config/host",
+  "quiescence": {
+    "basis": "This disposable headless Linux comparison performs bounded source reads and attribute-only lstat and readlink observations. Storage inventory brackets the window for host and filesystem identity; live byte counters and observation time are volatile in the container while adapter, capacity, allocation unit, and device membership must remain fixed.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": ["managed-files", "status"],
+    "incumbent_argv": ["/bin/sh", "/work/scripts/comparison/fixture-managed-files-status.sh", "/authority", "/targets"],
+    "incumbent_timeout_seconds": 30,
+    "fields": [
+      {"field": "count_total", "kind": "numeric", "hostctl_pointer": "/counts/total", "incumbent_pointer": "/counts/total", "tolerance": 0},
+      {"field": "count_current", "kind": "numeric", "hostctl_pointer": "/counts/current", "incumbent_pointer": "/counts/current", "tolerance": 0},
+      {"field": "count_absent", "kind": "numeric", "hostctl_pointer": "/counts/absent", "incumbent_pointer": "/counts/absent", "tolerance": 0},
+      {"field": "count_wrong_link", "kind": "numeric", "hostctl_pointer": "/counts/wrong_link", "incumbent_pointer": "/counts/wrong_link", "tolerance": 0},
+      {"field": "count_collision", "kind": "numeric", "hostctl_pointer": "/counts/collision", "incumbent_pointer": "/counts/collision", "tolerance": 0},
+      {"field": "count_source_missing", "kind": "numeric", "hostctl_pointer": "/counts/source_missing", "incumbent_pointer": "/counts/source_missing", "tolerance": 0},
+      {"field": "reference_0_name", "kind": "exact", "hostctl_pointer": "/references/0/name", "incumbent_pointer": "/references/0/name"},
+      {"field": "reference_0_state", "kind": "exact", "hostctl_pointer": "/references/0/observation/state", "incumbent_pointer": "/references/0/state"},
+      {"field": "reference_0_digest", "kind": "exact", "hostctl_pointer": "/references/0/observation/observed_digest", "incumbent_pointer": "/references/0/observed_digest"},
+      {"field": "reference_1_name", "kind": "exact", "hostctl_pointer": "/references/1/name", "incumbent_pointer": "/references/1/name"},
+      {"field": "reference_1_state", "kind": "exact", "hostctl_pointer": "/references/1/observation/state", "incumbent_pointer": "/references/1/state"},
+      {"field": "reference_1_digest", "kind": "exact", "hostctl_pointer": "/references/1/observation/observed_digest", "incumbent_pointer": "/references/1/observed_digest"},
+      {"field": "reference_2_name", "kind": "exact", "hostctl_pointer": "/references/2/name", "incumbent_pointer": "/references/2/name"},
+      {"field": "reference_2_state", "kind": "exact", "hostctl_pointer": "/references/2/observation/state", "incumbent_pointer": "/references/2/state"},
+      {"field": "reference_2_digest", "kind": "exact", "hostctl_pointer": "/references/2/observation/observed_digest", "incumbent_pointer": "/references/2/observed_digest"}
+    ]
+  },
+  "evidence": [
+    {"kind": "command_output", "description": "typed managed-files capability assurance from the Linux hostctl candidate", "method": "command", "argv": ["/work/hostctl-linux-amd64", "capabilities", "managed-files"], "timeout_seconds": 30},
+    {"kind": "filesystem_snapshot", "description": "the fixture source authority", "method": "listing_digest", "path": "/authority", "max_depth": 3},
+    {"kind": "filesystem_snapshot", "description": "the observed fixture targets", "method": "listing_digest", "path": "/targets", "max_depth": 2},
+    {"kind": "filesystem_snapshot", "description": "the reviewed fixture prescription in its independent clean config repository", "method": "listing_digest", "path": "/config/host", "max_depth": 3},
+    {"kind": "process_snapshot", "description": "running processes, so an unexpected writer remains visible", "method": "command", "argv": ["/bin/ps", "-eo", "pid,ppid,comm"], "timeout_seconds": 30}
+  ]
+}
