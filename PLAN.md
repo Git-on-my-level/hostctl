@@ -706,8 +706,10 @@ not migrate into the generic vocabulary.
   root can absorb the whole `config-source/` directory as one unit; its checkout
   and state paths plus the context schema are the migration seam. No root is
   chosen here for locks, notes, scratch, journals, or other tool state.
-- `secrets` class. Specified only when headed and headless adapters are designed
-  together (SPEC §13).
+- `secrets` class. Designed in `docs/design-secrets-class.md` (SPEC §13) and
+  **not implemented**. This is the remaining `macctl` Keychain gap: the owner
+  intent is to retire `macctl` completely; hostctl is the macOS/Linux
+  replacement. Do not add features to `macctl`.
 - `network`, and any class for which a second implementation does not yet exist.
 - Removing an incumbent entirely. M5 makes hostctl a class's acting authority
   and deliberately leaves the incumbent installed and re-enablable. Uninstalling
