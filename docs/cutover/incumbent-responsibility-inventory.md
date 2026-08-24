@@ -21,8 +21,8 @@ the class's own schema, comparison, plan, dry run, mutation, and reversal.
 | Credential delivery to shells and agents | incumbent loaders plus platform credential stores | consumer-native platform access; hostctl remains inventory, verification, and rotation authority | Boundary specified; the one-run fixture now requires an independent exact read from the Background supervisor domain. Secrets v1 still has no value delivery, templating, or exec-with-env surface | Record the fixture, rotate each required reference, deploy a loader that reads the platform authority directly, remove the plaintext fallback, and exercise reversal |
 | Secret-aware service probes | incumbent | a typed service-health class using secret references in process | Not ported; must not be implemented by printing or exporting values | Two-platform class design and recorded comparison |
 | Pre-push content scanning | incumbent hook | a typed developer-policy/service class, or an explicitly retained VCS-native hook authority | Not ported | Decide portable authority, then compare detection and refusal semantics |
-| Shell files, tool links, agent instructions, editor settings, and other user-level links | incumbent config apply | future managed-files class | Existing config is not in a hostctl schema and is therefore not compatible yet | Darwin and Linux adapters, non-symlink collision refusal, exact-source digest, plan/dry-run/apply/reversal, recorded comparison |
-| Package declarations and pinned toolchains | package manager plus incumbent orchestration | future `packages` class, with the platform package manager retained as acting mechanism | Not ported | Two-platform package inventory and convergence contract; recorded comparison |
+| Shell files, tool links, agent instructions, editor settings, and other user-level links | hostctl for the 11 recorded mappings; the config repository owns source bytes | `managed-files`, with filesystem symlink semantics retained | Darwin and Linux reads plus headed plan/dry-run/apply/exact reversal are recorded. Hostctl is the acting convergence authority for the 11 mappings; the incumbent aggregate apply is parked | Add any new mapping through the typed prescription and its own reviewed plan; do not invoke the incumbent aggregate apply without an explicit ownership reversal |
+| Package declarations and pinned toolchains | platform package manager; hostctl observes the reviewed declarations | `packages`, with the platform package manager retained as mechanism | Darwin and Linux inventory/presence comparisons are recorded; all 42 headed references are healthy. Hostctl does not yet mutate packages | Admit a typed convergence plan/dry-run/apply/reversal before retiring the incumbent package-orchestration surface |
 | User services not invoking hostctl, including volume unlock and local model launchers | launchd/systemd units from the config repository | platform supervisor remains authority; future `services` class may describe their state | Observed only. The current `supervisor` class must not adopt or mutate these units | A separate services design and exact recorded cutover for any unit that changes owner |
 | Encrypted-volume discovery and unlock | APFS and Keychain | retained platform storage/credential authority, optionally described by a future service prescription | Not a generic hostctl storage-cleanup action | Record observation and service health without giving fleet or storage automation unlock authority |
 | Worktree placement guard and dependency-tree seeding | VCS wrapper and filesystem-native clone operation | retained VCS-native developer mechanism unless a portable developer-workspace class is admitted | New incumbent-repository behavior is not hostctl-config compatible | Demonstrate a second independent implementation before specifying a class; do not hide it in storage cleanup or executable prescription hooks |
@@ -41,13 +41,15 @@ schema:
 
 - worktree dependency seeding and the VCS placement wrapper belong to the
   developer-workspace responsibility above;
-- a pinned VM base image and a build tool package belong to `machines` and
-  `packages`, respectively;
+- a pinned VM base image remains a retained `machines` responsibility; the new
+  build tool is already represented and healthy in the typed packages
+  prescription, although package mutation remains platform/incumbent-owned;
 - non-interactive shell credential loading exposes the unresolved background
   consumer boundary and must not cause a value-delivery feature to be added to
   the secrets class;
-- shell paths, cache locations, and a non-interactive shell entrypoint belong
-  to managed files and environment prescriptions;
+- the exact shell-entrypoint symlink is now hostctl-managed; shell paths, cache
+  locations, and document contents remain shell-native/config-repository data,
+  not executable hostctl prescriptions;
 - volume-unlock retry behavior belongs to a platform service whose existing
   supervisor unit hostctl does not own;
 - durable placement of an application's interpreter and installer cache belongs

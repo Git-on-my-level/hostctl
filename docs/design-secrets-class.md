@@ -553,13 +553,16 @@ recorded conformance fixtures on the reference platform):
   `security` authority through a bounded anonymous pipe with a hard deadline.
   Account and service labels are non-secret argv; values never are.
 - A native generic-password create initially gives the creating executable a
-  caller-scoped decrypt ACL. Passing a freshly constructed access object into
-  creation did not make the independent platform-client readback executable on
-  the reference headed platform. The attended create path therefore copies the
-  new item's live access object, changes its decrypt ACL to the class's declared
-  `any_same_user_process` assurance, and installs it back. That installation is
-  a real platform authorization gate and may display one approval prompt; a
-  denial fails the write and triggers exact-item rollback. The adapter never
+  caller-scoped decrypt ACL, and an incumbent-created item can retain that
+  policy during overwrite. Passing a freshly constructed access object into
+  creation did not make independent platform-client readback executable on the
+  reference headed platform. Both attended create and overwrite therefore
+  inspect the item's live access object, change its decrypt ACL to the class's
+  declared `any_same_user_process` assurance only when needed, and install it
+  back before changing an existing value. An already-correct ACL is a no-op.
+  ACL installation is a real platform authorization gate and may display one
+  approval prompt; denial fails a create with exact-item rollback and refuses
+  an overwrite before its old value is replaced. The adapter never
   suppresses, simulates, or retries the prompt.
 - The caller security session is directly probed. Local graphical non-remote
   sessions are eligible for value access; SSH, remote, and non-graphical
