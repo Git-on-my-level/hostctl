@@ -3,8 +3,8 @@
   "milestone": "packages-v1-read",
   "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
   "host_nick": "m5-mbp",
-  "hostctl_binary": "/Users/dazheng/.local/bin/hostctl",
-  "config_path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+  "hostctl_binary": "/Volumes/Ephemeral/scratch/worktrees/hostctl-packages/hostctl",
+  "config_path": "/Users/dazheng/myspace/hostctl-config/hosts/m5-mbp",
   "quiescence": {
     "basis": "This package comparison invokes local read-only Homebrew list operations and brackets the run with hostctl storage inventory for stable host identity. Adapter and capacity identity, total size, allocation unit, and device membership must remain fixed; live byte counters and observation time are volatile on an in-use host.",
     "volatile_pointers": [
@@ -22,7 +22,7 @@
     ],
     "incumbent_argv": [
       "/bin/zsh",
-      "/Users/dazheng/workspace/hostctl/scripts/comparison/incumbent-package-status.zsh",
+      "/Volumes/Ephemeral/scratch/worktrees/hostctl-packages/scripts/comparison/incumbent-package-status.zsh",
       "/Users/dazheng/machine-config/Brewfile",
       "/opt/homebrew/bin/brew"
     ],
@@ -813,7 +813,7 @@
       "description": "typed Homebrew package capability assurance from the hostctl binary under test",
       "method": "command",
       "argv": [
-        "/Users/dazheng/.local/bin/hostctl",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-packages/hostctl",
         "capabilities",
         "packages"
       ],
@@ -844,7 +844,7 @@
       "kind": "filesystem_snapshot",
       "description": "the shipped hostctl packages prescription and its ready config source",
       "method": "listing_digest",
-      "path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+      "path": "/Users/dazheng/myspace/hostctl-config/hosts/m5-mbp",
       "max_depth": 3
     },
     {
