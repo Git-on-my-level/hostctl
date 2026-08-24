@@ -123,6 +123,14 @@ invalidates recorded evidence should fail loudly rather than quietly.
   forward, exact reversal, second forward, and cleanup reversal; all nine final
   status fields agree and the target ends absent. Findings are in
   `m5-mbp-managed-files-mutation-v2-findings.md`.
+- `linux-headless-m6-20260824T172059Z` — retained incomplete headless secrets
+  run. The direct TPM2 probe truthfully returned its nonzero partial-support
+  status, which the first evidence recipe could not record.
+- `linux-headless-m6-20260824T172213Z` — complete headless secrets comparison.
+  Owner-only file create/overwrite/receipt and exact cleanup pass without a
+  value leak; the platform's partial TPM2 result is recorded as unavailable and
+  the sealed reference fails closed without a plaintext fallback. Findings are
+  in `linux-headless-m6-findings.md`.
 
 ## Running on a host with no Go toolchain
 
