@@ -31,6 +31,13 @@ A tolerance also has to come from somewhere. `m4-air-free-space-calibration.tsv`
 is the measurement the m4 tolerance was derived from, recorded before the recipe
 was written.
 
+Evidence normally runs before and after the comparison window. A committed
+evidence item with `"capture": "after"` is the narrow exception for an
+attended or mutating fixture: it executes exactly once, after the read-only
+comparison, so recording evidence cannot multiply a platform authorization
+prompt or repeat a disposable mutation. At least one ordinary evidence item
+must still bracket the window on both sides.
+
 ## Why quiescence is structural, not byte-for-byte
 
 M1 asks for "a verified quiescent window ... with equal pre/post inventory

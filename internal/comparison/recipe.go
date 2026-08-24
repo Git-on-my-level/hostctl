@@ -266,12 +266,25 @@ const (
 	MethodCommand EvidenceMethod = "command"
 )
 
-// EvidenceStep is one before/after observation to bracket the window with.
+// EvidenceCapture controls which side of the comparison captures an item.
+// Most evidence brackets the window. Attended or mutating fixtures run once,
+// after the read-only comparison, so a recipe cannot multiply a human gate.
+type EvidenceCapture string
+
+const (
+	EvidenceCaptureBoth  EvidenceCapture = "both"
+	EvidenceCaptureAfter EvidenceCapture = "after"
+)
+
+// EvidenceStep is one observation associated with the comparison window.
 type EvidenceStep struct {
 	Kind        EvidenceKind   `json:"kind"`
 	Description string         `json:"description"`
 	Path        string         `json:"path,omitempty"`
 	Method      EvidenceMethod `json:"method"`
+	// Capture defaults to both. "after" is reserved for a fixture that has a
+	// side effect or human gate and therefore must execute exactly once.
+	Capture EvidenceCapture `json:"capture,omitempty"`
 	// MaxDepth bounds a listing_digest walk. 0 means the named directory
 	// itself only; it is not "unlimited", because an unbounded walk of a
 	// scratch volume is not a bounded observation.
@@ -387,6 +400,7 @@ func (r Recipe) Validate(knownParsers []string) error {
 	for _, kind := range EvidenceKinds() {
 		kinds[kind] = true
 	}
+	beforeEvidence := false
 	for index, item := range r.Evidence {
 		label := fmt.Sprintf("evidence[%d]", index)
 		if !kinds[item.Kind] {
@@ -394,6 +408,12 @@ func (r Recipe) Validate(knownParsers []string) error {
 		}
 		if strings.TrimSpace(item.Description) == "" {
 			return fmt.Errorf("%s.description is empty", label)
+		}
+		if item.Capture != "" && item.Capture != EvidenceCaptureBoth && item.Capture != EvidenceCaptureAfter {
+			return fmt.Errorf("%s.capture %q is not both or after", label, item.Capture)
+		}
+		if item.Capture != EvidenceCaptureAfter {
+			beforeEvidence = true
 		}
 		switch item.Method {
 		case MethodListingDigest:
@@ -416,6 +436,9 @@ func (r Recipe) Validate(knownParsers []string) error {
 		default:
 			return fmt.Errorf("%s: unknown method %q", label, item.Method)
 		}
+	}
+	if !beforeEvidence {
+		return fmt.Errorf("evidence has no before observation: at least one item must bracket the comparison window")
 	}
 	return nil
 }
