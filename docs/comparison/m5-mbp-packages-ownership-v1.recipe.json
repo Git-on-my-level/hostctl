@@ -26,6 +26,13 @@
   "evidence": [
     {
       "kind":"command_output",
+      "description":"bracketing direct local Homebrew formula catalog snapshot with auto-update disabled",
+      "method":"command",
+      "argv":["/usr/bin/env","HOMEBREW_NO_AUTO_UPDATE=1","HOMEBREW_NO_ANALYTICS=1","/opt/homebrew/bin/brew","outdated","--formula","--json=v2"],
+      "timeout_seconds":60
+    },
+    {
+      "kind":"command_output",
       "description":"read-only forward, ownership reversal to retained Homebrew bundle authority, and forward-again exercise with unchanged inventory",
       "method":"command",
       "capture":"after",
