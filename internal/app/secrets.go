@@ -84,6 +84,7 @@ func (a *App) runSecrets(request Request, source config.Source, envelope contrac
 				indeterminate = true
 			}
 			receipt := "unknown"
+			assurance := a.Secrets.Assurance(ref)
 			if request.Command == "secrets.inventory" {
 				latest, receiptErr := journal.LatestReceipt(ref.Name)
 				if receiptErr != nil {
@@ -93,9 +94,10 @@ func (a *App) runSecrets(request Request, source config.Source, envelope contrac
 					receipt = "absent"
 				} else {
 					receipt = latest.Mode
+					assurance = effectiveSecretAssurance(assurance, latest)
 				}
 			}
-			results = append(results, secretReferenceResult{Name: ref.Name, Backing: ref.Backing, State: state, Attributes: nonNilMap(presence.Attributes), Assurance: a.Secrets.Assurance(ref), Receipt: receipt, Verified: false})
+			results = append(results, secretReferenceResult{Name: ref.Name, Backing: ref.Backing, State: state, Attributes: nonNilMap(presence.Attributes), Assurance: assurance, Receipt: receipt, Verified: false})
 		}
 		if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "secret attributes were inspected"); changed {
 			return envelope, exit
@@ -158,9 +160,6 @@ func (a *App) doctorSecrets(envelope contract.Envelope, prescription *secretconf
 			continue
 		}
 		present++
-		if unmet := unmetRequirements(a.Secrets.Assurance(ref), ref.Require); len(unmet) != 0 {
-			findings = append(findings, finding{Code: "secret_requirement_unsatisfied", Severity: "critical", Message: "backing assurance does not satisfy the prescription", Evidence: map[string]any{"reference": ref.Name}})
-		}
 		latest, receiptErr := journal.LatestReceipt(ref.Name)
 		if receiptErr != nil {
 			result.State = "indeterminate"
@@ -172,6 +171,10 @@ func (a *App) doctorSecrets(envelope contract.Envelope, prescription *secretconf
 			result.Receipt = "absent"
 		} else {
 			result.Receipt = latest.Mode
+			result.Assurance = effectiveSecretAssurance(result.Assurance, latest)
+		}
+		if unmet := unmetRequirements(result.Assurance, ref.Require); len(unmet) != 0 {
+			findings = append(findings, finding{Code: "secret_requirement_unsatisfied", Severity: "critical", Message: "backing assurance does not satisfy the prescription", Evidence: map[string]any{"reference": ref.Name}})
 		}
 		if ref.Verify != "non_interactive" {
 			results = append(results, result)
@@ -235,7 +238,7 @@ func (a *App) runSecretSet(request Request, source config.Source, envelope contr
 	if !ok {
 		return envelope, envelope.Fail(contract.ExitConfig, "secret_reference_unknown", "secret reference is not prescribed", map[string]any{"reference": request.SecretRef})
 	}
-	if unmet := unmetRequirements(a.Secrets.Assurance(ref), ref.Require); len(unmet) != 0 {
+	if unmet := unmetRequirements(a.Secrets.WriteAssurance(ref), ref.Require); len(unmet) != 0 {
 		return envelope, envelope.Fail(contract.ExitRefusal, "secret_requirement_unsatisfied", "secret backing does not satisfy the prescribed assurance", map[string]any{"reference": ref.Name, "requirements": unmet})
 	}
 	presence, presenceErr := a.Secrets.Presence(ref)
@@ -301,7 +304,7 @@ func (a *App) runSecretSet(request Request, source config.Source, envelope contr
 	if setErr != nil {
 		return secretSetFailure(envelope, ref.Name, setErr)
 	}
-	if err := journal.RecordReceipt(ref.Name, ref.Receipt, value, overwrite); err != nil {
+	if err := journal.RecordReceipt(ref.Name, ref.Receipt, value, overwrite, a.Secrets.WriteAssurance(ref)); err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "secret_access_journal_failed", "write receipt could not be journaled after the verified write", map[string]any{"reference": ref.Name})
 	}
 	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the secret was written and verified"); changed {
@@ -309,6 +312,22 @@ func (a *App) runSecretSet(request Request, source config.Source, envelope contr
 	}
 	envelope.Result = map[string]any{"reference": ref.Name, "state": "stored", "overwritten": overwrite, "value_length": value.Len(), "roundtrip_verified": true, "receipt": ref.Receipt}
 	return envelope, contract.ExitOK
+}
+
+func effectiveSecretAssurance(base map[string]contract.Constraint, receipt *secrets.Receipt) map[string]contract.Constraint {
+	result := make(map[string]contract.Constraint, len(base))
+	for key, constraint := range base {
+		result[key] = constraint
+	}
+	if receipt == nil {
+		return result
+	}
+	for key, constraint := range receipt.Assurance {
+		if constraint.Basis == "probe" || constraint.Basis == "implementation" {
+			result[key] = constraint
+		}
+	}
+	return result
 }
 
 func secretConfigFailure(envelope contract.Envelope, err error) (contract.Envelope, int) {

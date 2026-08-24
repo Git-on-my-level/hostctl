@@ -118,6 +118,10 @@ func (a *Adapter) Assurance(ref secretconfig.Reference) map[string]contract.Cons
 	}
 }
 
+func (a *Adapter) WriteAssurance(ref secretconfig.Reference) map[string]contract.Constraint {
+	return a.Assurance(ref)
+}
+
 func (a *Adapter) Presence(ref secretconfig.Reference) (secrets.Presence, error) {
 	if ref.Backing != "file" && ref.Backing != "hardware_sealed" {
 		return secrets.Presence{State: "indeterminate", Attributes: map[string]any{}}, secrets.ErrBackingUnsupported

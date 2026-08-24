@@ -1436,6 +1436,15 @@ consumer has passed the recorded check, its incumbent loader or rollback bridge
 remains in place. Hostctl still has no external loader, broker, template, or
 exec-with-environment surface.
 
+Per-item assurance distinguishes current observation from post-write
+guarantees. An incumbent-created Keychain item whose decrypt ACL has not been
+verified reports `access_control` with an `unknown` basis even when the adapter
+can install a stronger policy. `secret_set` evaluates requirements against the
+adapter's post-write assurance; after a successful roundtrip it records those
+non-secret constraints in the durable receipt. Later inventory and doctor may
+overlay only that recorded strong assurance. Presence alone never upgrades an
+existing item's ACL claim.
+
 ## 14. Open questions
 
 1. **Publishing recorded evidence.** Comparison bundles are deliberately raw —

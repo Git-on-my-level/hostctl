@@ -60,8 +60,14 @@ func (*Adapter) Assurance(ref secretconfig.Reference) map[string]contract.Constr
 		"backing":           secrets.Implementation("os_keychain", "reference selects a generic-password item"),
 		"hardware_backed":   secrets.Unknown("item_acl_dependent"),
 		"encrypted_at_rest": secrets.Implementation(true, "Darwin Keychain encrypts generic-password value data at rest"),
-		"access_control":    secrets.Implementation("any_same_user_process", "incumbent-compatible generic-password item uses the login Keychain account ACL"),
+		"access_control":    secrets.Unknown("item_acl_unverified"),
 	}
+}
+
+func (a *Adapter) WriteAssurance(ref secretconfig.Reference) map[string]contract.Constraint {
+	assurance := a.Assurance(ref)
+	assurance["access_control"] = secrets.Implementation("any_same_user_process", "attended write installs and verifies the live decrypt ACL before success")
+	return assurance
 }
 
 func (a *Adapter) getConstraints(sessionEvidence string, interactive bool) map[string]contract.Constraint {
