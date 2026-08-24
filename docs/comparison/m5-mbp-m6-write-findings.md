@@ -29,3 +29,28 @@ explicit operator authorization because the one-prompt budget for this attempt
 has been consumed. The recipe must still run its non-interactive Background
 preflight before any attended mutation, and denial or timeout must continue to
 fail closed without a retry.
+
+## 2026-08-24T21:12:21Z — promptless authority boundary accepted
+
+Bundle `m5-mbp-m6-write-20260824T211217Z.bundle.json` is complete. The
+precommitted recipe compared 12 incumbent references with 12 hostctl
+references and found all 12 present on both sides. The storage identity digest
+was identical before and after the window.
+
+The write fixture used a generated disposable Keychain and password, neither
+of which entered the user's Keychain search list. It proved native create,
+overwrite refusal, approved overwrite, and an exact-byte native read from the
+per-user Background audit session after that process explicitly unlocked the
+disposable authority. Its typed output also recorded no value in output, exact
+Keychain deletion, removal of the one-shot launchd unit, and an unchanged user
+search list.
+
+This run does not claim that a Background process can unlock the login
+Keychain. The earlier live-item attempt established the opposite on this host:
+an item-level same-user decrypt ACL does not erase the login Keychain's
+security-session boundary. Inventory, attribute-only presence, Aqua-session
+verification, and the attended write implementation are accepted together
+with the existing headed read bundle. A login-Keychain consumer in the
+Background domain remains on its incumbent or native rollback path until it
+has separate exact-byte evidence. No live reference was rotated and no
+login-Keychain value was changed in this run.

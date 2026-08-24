@@ -1,0 +1,1 @@
+{"schema_version":"1.0","backing":"disposable_keychain","promptless":true,"steps":["keychain_created","item_created","overwrite_refused","item_overwritten","background_exact_read"],"consumer_domain":"Background","authority_readback":"exact_match","search_list_unchanged":true,"supervisor_unit_removed":true,"leak_detected":false,"cleanup":"deleted"}
