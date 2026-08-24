@@ -1,0 +1,53 @@
+# Services class: retained native supervisor health
+
+## Boundary
+
+The `services` class describes exact reviewed units and their required loaded or
+running state. The platform supervisor remains the sole lifecycle authority.
+This class never writes a unit file, loads, unloads, starts, stops, enables, or
+disables a unit, and the existing `supervisor` class continues to own only units
+that invoke hostctl itself.
+
+This boundary is intentionally narrower than an application health checker. It
+does not make network requests, consume credentials, inspect response bodies, or
+infer application readiness from process presence. A later authenticated health
+capability must be designed separately around in-process secret references.
+
+## Two platform shapes
+
+On a headed macOS host, `services/launchd-user` asks `launchctl print` for each
+exact label in the graphical user's domain. Exit status 113 is the authority's
+absent answer; every other error makes the complete observation indeterminate.
+The adapter normalises the outer unit state to `running`, `waiting`, or `other`
+and never mistakes a nested event-trigger state for the unit state.
+
+On a headless Linux host, `services/systemd-user` asks `systemctl --user show`
+for the exact reviewed service and reads `LoadState` plus `ActiveState`.
+`LoadState=not-found` is absent. Command failure, an unknown load state, missing
+fields, timeout, or oversized output makes the complete observation
+indeterminate.
+
+Both adapters first probe that the relevant user supervisor domain is actually
+reachable. Finding an executable or a user id is not enough to claim support.
+
+## Prescription and health
+
+The independent `services/services.json` document names one native supervisor,
+exact unit identities, an expectation of `loaded` or `running`, and a
+`coverage.min_satisfied` floor. Names are data, never executable paths or hooks.
+Every reference is observed once; a missing observation invalidates the whole
+snapshot rather than becoming an empty or absent answer.
+
+`status` and `inventory` are read-only projections. `doctor` fails closed for an
+absent unit, an unmet expectation, or a missed coverage floor. A loaded dormant
+one-shot may satisfy `loaded`; only an actively running unit satisfies
+`running`. Last-exit metadata is informational and does not substitute for the
+reviewed expectation.
+
+## Cutover
+
+Graduation requires recorded comparisons against direct launchd and systemd
+authority. Ownership does not transfer to hostctl: the cutover parks any
+incumbent aggregate health wrapper and routes lifecycle work directly through
+the retained native supervisor or application authority. Reversal restores the
+aggregate wrapper without changing any native unit.
