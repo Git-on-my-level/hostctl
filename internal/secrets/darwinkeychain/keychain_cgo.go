@@ -64,8 +64,9 @@ static OSStatus hc_presence(const char *account, size_t account_len, const char 
 // therefore modifies the item's copied access object and installs it back; do
 // the same here. SecKeychainItemSetAccess is deliberately allowed to display
 // the platform authorization UI because secret_set is attended.
-static OSStatus hc_allow_same_user_access(SecAccessRef access) {
+static OSStatus hc_allow_same_user_access(SecAccessRef access, int *changed) {
     if (access == NULL) return errSecParam;
+    *changed = 0;
     CFArrayRef acls = NULL;
     OSStatus status = SecAccessCopySelectedACLList(access, CSSM_ACL_AUTHORIZATION_DECRYPT, &acls);
     if (status != errSecSuccess || acls == NULL || CFArrayGetCount(acls) < 1) {
@@ -77,13 +78,44 @@ static OSStatus hc_allow_same_user_access(SecAccessRef access) {
     CFStringRef prompt_description = NULL;
     CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR prompt_selector;
     status = SecACLCopySimpleContents(acl, &applications, &prompt_description, &prompt_selector);
-    if (status == errSecSuccess) {
+    if (status == errSecSuccess &&
+        (applications != NULL ||
+         (prompt_selector.flags & CSSM_ACL_KEYCHAIN_PROMPT_REQUIRE_PASSPHRASE) != 0)) {
         prompt_selector.flags &= ~CSSM_ACL_KEYCHAIN_PROMPT_REQUIRE_PASSPHRASE;
         status = SecACLSetSimpleContents(acl, NULL, prompt_description, &prompt_selector);
+        if (status == errSecSuccess) *changed = 1;
     }
     if (applications) CFRelease(applications);
     if (prompt_description) CFRelease(prompt_description);
     CFRelease(acls);
+    return status;
+}
+
+static OSStatus hc_prepare_same_user_access(SecKeychainItemRef item) {
+    if (item == NULL) return errSecParam;
+    SecAccessRef access = NULL;
+    OSStatus status = SecKeychainItemCopyAccess(item, &access);
+    int changed = 0;
+    if (status == errSecSuccess) status = hc_allow_same_user_access(access, &changed);
+    if (status == errSecSuccess && changed) status = SecKeychainItemSetAccess(item, access);
+    if (access) CFRelease(access);
+    return status;
+}
+
+static OSStatus hc_copy_item(const char *account, size_t account_len, const char *service, size_t service_len, SecKeychainItemRef *item) {
+    *item = NULL;
+    CFMutableDictionaryRef query = hc_query(account, account_len, service, service_len, 0, 1);
+    if (query == NULL) return errSecParam;
+    CFDictionaryRemoveValue(query, kSecReturnAttributes);
+    CFDictionarySetValue(query, kSecReturnRef, kCFBooleanTrue);
+    CFTypeRef result = NULL;
+    OSStatus status = SecItemCopyMatching(query, &result);
+    CFRelease(query);
+    if (status == errSecSuccess && result != NULL) {
+        *item = (SecKeychainItemRef)result;
+    } else if (result != NULL) {
+        CFRelease(result);
+    }
     return status;
 }
 
@@ -92,16 +124,25 @@ static OSStatus hc_set(const char *account, size_t account_len, const char *serv
     if (data == NULL) return errSecAllocate;
     OSStatus status;
     if (exists) {
-        CFMutableDictionaryRef query = hc_query(account, account_len, service, service_len, 0, 1);
-        if (query == NULL) { CFRelease(data); return errSecParam; }
-        CFDictionaryRemoveValue(query, kSecReturnAttributes);
-        CFDictionaryRemoveValue(query, kSecMatchLimit);
-        const void *keys[] = { kSecValueData };
-        const void *values[] = { data };
-        CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        status = SecItemUpdate(query, attrs);
-        CFRelease(attrs);
-        CFRelease(query);
+        SecKeychainItemRef item = NULL;
+        status = hc_copy_item(account, account_len, service, service_len, &item);
+        if (status == errSecSuccess) status = hc_prepare_same_user_access(item);
+        if (status == errSecSuccess) {
+            CFMutableDictionaryRef query = hc_query(account, account_len, service, service_len, 0, 1);
+            if (query == NULL) {
+                status = errSecParam;
+            } else {
+                CFDictionaryRemoveValue(query, kSecReturnAttributes);
+                CFDictionaryRemoveValue(query, kSecMatchLimit);
+                const void *keys[] = { kSecValueData };
+                const void *values[] = { data };
+                CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                status = SecItemUpdate(query, attrs);
+                CFRelease(attrs);
+                CFRelease(query);
+            }
+        }
+        if (item) CFRelease(item);
     } else {
         SecKeychainAttribute attrs[] = {
             { kSecLabelItemAttr, (UInt32)service_len, (void *)service },
@@ -112,11 +153,7 @@ static OSStatus hc_set(const char *account, size_t account_len, const char *serv
         SecKeychainItemRef item = NULL;
         status = SecKeychainItemCreateFromContent(kSecGenericPasswordItemClass, &attributes, (UInt32)value_len, value, NULL, NULL, &item);
         if (status == errSecSuccess && item != NULL) {
-            SecAccessRef access = NULL;
-            status = SecKeychainItemCopyAccess(item, &access);
-            if (status == errSecSuccess) status = hc_allow_same_user_access(access);
-            if (status == errSecSuccess) status = SecKeychainItemSetAccess(item, access);
-            if (access) CFRelease(access);
+            status = hc_prepare_same_user_access(item);
             if (status != errSecSuccess) {
                 // Best-effort rollback of the exact item created by this call.
                 // Preserve the authorization failure as the public result; a
