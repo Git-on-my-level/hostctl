@@ -44,6 +44,12 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	capability := func(constraints map[string]contract.Constraint) contract.Capability {
 		return contract.Capability{Status: status, Executable: available, Constraints: constraints, ProbedAt: probed, ValidUntil: until, ProbeState: state}
 	}
+	unavailable := contract.Capability{Status: "unavailable", Executable: false, Constraints: map[string]contract.Constraint{
+		"catalog_source":      packages.Implementation("unavailable", "dpkg-status-has-no-candidate-catalog@1"),
+		"freshness_semantics": packages.Implementation("unavailable", "dpkg-status-has-no-candidate-catalog@1"),
+		"network_access":      packages.Implementation(false, "dpkg-query-read-no-network@1"),
+		"mutation":            packages.Implementation(false, "dpkg-query-read-no-mutation@1"),
+	}, ProbedAt: probed, ValidUntil: until, ProbeState: "failed"}
 	return contract.CapabilitySet{
 		"package_list": capability(map[string]contract.Constraint{
 			"authority":         packages.Probe("dpkg", executablePath),
@@ -59,6 +65,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":    packages.Implementation(false, "dpkg-query-read-no-network@1"),
 			"mutation":          packages.Implementation(false, "dpkg-query-read-no-mutation@1"),
 		}),
+		"package_catalog_state": unavailable,
 	}
 }
 
@@ -105,7 +112,7 @@ func parseStatus(output []byte) (map[packages.Identity]packages.Observed, error)
 		}
 		versions := []string{fields[1]}
 		sort.Strings(versions)
-		observed[identity] = packages.Observed{Identity: identity, Versions: versions}
+		observed[identity] = packages.Observed{Identity: identity, Versions: versions, CatalogState: "unavailable"}
 	}
 	return observed, nil
 }

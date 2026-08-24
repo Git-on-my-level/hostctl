@@ -22,8 +22,9 @@ type Identity struct {
 }
 
 type Observed struct {
-	Identity Identity
-	Versions []string
+	Identity     Identity
+	Versions     []string
+	CatalogState string
 }
 
 type Snapshot struct {

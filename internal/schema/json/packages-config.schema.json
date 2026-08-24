@@ -27,7 +27,7 @@
               "kind": {"enum": ["formula", "cask", "deb"]}
             }
           },
-          "expect": {"const": "present"},
+          "expect": {"enum": ["present", "catalog_current"]},
           "description": {"type": "string", "minLength": 1}
         }
       }

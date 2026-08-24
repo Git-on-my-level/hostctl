@@ -160,8 +160,8 @@ func validate(config *Config) error {
 		if config.Manager == "dpkg" && reference.Authority.Kind != "deb" {
 			return &Error{Code: "packages_config_authority_invalid", Path: path + "/authority/kind", Err: errors.New("dpkg references require deb")}
 		}
-		if reference.Expect != "present" {
-			return &Error{Code: "packages_config_expect_invalid", Path: path + "/expect", Err: errors.New("packages v1 supports only present")}
+		if reference.Expect != "present" && reference.Expect != "catalog_current" {
+			return &Error{Code: "packages_config_expect_invalid", Path: path + "/expect", Err: errors.New("expect must be present or catalog_current")}
 		}
 		if strings.TrimSpace(reference.Description) == "" {
 			return &Error{Code: "packages_config_description_invalid", Path: path + "/description", Err: errors.New("description is required")}

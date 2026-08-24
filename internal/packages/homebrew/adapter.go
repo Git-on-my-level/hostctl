@@ -3,6 +3,7 @@ package homebrew
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,6 +62,12 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":    packages.Implementation(false, "homebrew-read-no-network@1"),
 			"mutation":          packages.Implementation(false, "homebrew-read-no-mutation@1"),
 		}),
+		"package_catalog_state": capability(map[string]contract.Constraint{
+			"catalog_source":      packages.Implementation("homebrew_local_formula_and_cask_catalog", "homebrew-outdated-json-v2@1"),
+			"freshness_semantics": packages.Implementation("current_in_installed_local_catalog", "homebrew-no-auto-update@1"),
+			"network_access":      packages.Implementation(false, "homebrew-read-no-network@1"),
+			"mutation":            packages.Implementation(false, "homebrew-read-no-mutation@1"),
+		}),
 	}
 }
 
@@ -87,7 +94,73 @@ func (a *Adapter) Snapshot() (packages.Snapshot, error) {
 			return packages.Snapshot{}, err
 		}
 	}
+	for identity, item := range observed {
+		item.CatalogState = "current"
+		observed[identity] = item
+	}
+	for _, query := range []struct {
+		kind string
+		args []string
+	}{{kind: "formula", args: []string{"outdated", "--formula", "--json=v2"}}, {kind: "cask", args: []string{"outdated", "--cask", "--json=v2"}}} {
+		ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
+		output, err := a.runner().Run(ctx, path, query.args, brewEnvironment())
+		cancel()
+		if err != nil || len(output) > packages.MaxOutputBytes {
+			return packages.Snapshot{}, fmt.Errorf("homebrew %s catalog snapshot: %w", query.kind, packages.ErrSnapshotIncomplete)
+		}
+		if err := parseOutdated(output, query.kind, observed); err != nil {
+			return packages.Snapshot{}, err
+		}
+	}
 	return packages.Snapshot{ObservedAt: a.now().UTC(), Packages: observed}, nil
+}
+
+type outdatedDocument struct {
+	Formulae []struct {
+		Name string `json:"name"`
+	} `json:"formulae"`
+	Casks []struct {
+		Token string `json:"token"`
+	} `json:"casks"`
+}
+
+func parseOutdated(output []byte, kind string, observed map[packages.Identity]packages.Observed) error {
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	var document outdatedDocument
+	if err := decoder.Decode(&document); err != nil {
+		return fmt.Errorf("homebrew outdated output is malformed: %w", packages.ErrSnapshotIncomplete)
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return fmt.Errorf("homebrew outdated output has trailing data: %w", packages.ErrSnapshotIncomplete)
+	}
+	names := []string{}
+	if kind == "formula" {
+		if len(document.Casks) != 0 {
+			return fmt.Errorf("homebrew formula outdated output contains casks: %w", packages.ErrSnapshotIncomplete)
+		}
+		for _, item := range document.Formulae {
+			names = append(names, item.Name)
+		}
+	} else {
+		if len(document.Formulae) != 0 {
+			return fmt.Errorf("homebrew cask outdated output contains formulae: %w", packages.ErrSnapshotIncomplete)
+		}
+		for _, item := range document.Casks {
+			names = append(names, item.Token)
+		}
+	}
+	seen := map[string]bool{}
+	for _, name := range names {
+		identity := packages.Identity{Kind: kind, Name: name}
+		item, ok := observed[identity]
+		if name == "" || seen[name] || !ok {
+			return fmt.Errorf("homebrew outdated identity %s/%s is invalid: %w", kind, name, packages.ErrSnapshotIncomplete)
+		}
+		seen[name] = true
+		item.CatalogState = "outdated"
+		observed[identity] = item
+	}
+	return nil
 }
 
 func parseList(output []byte, kind string, destination map[packages.Identity]packages.Observed) error {
@@ -108,7 +181,7 @@ func parseList(output []byte, kind string, destination map[packages.Identity]pac
 		}
 		versions := append([]string(nil), fields[1:]...)
 		sort.Strings(versions)
-		destination[identity] = packages.Observed{Identity: identity, Versions: versions}
+		destination[identity] = packages.Observed{Identity: identity, Versions: versions, CatalogState: "unavailable"}
 	}
 	return nil
 }
