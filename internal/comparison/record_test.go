@@ -458,7 +458,11 @@ func TestHostctlBinaryDoesNotLinkTheHarness(t *testing.T) {
 	if err != nil {
 		t.Skip("go is not on PATH")
 	}
-	output, err := exec.Command(goTool, "list", "-deps", "hostctl/cmd/hostctl").CombinedOutput()
+	// Dependency identity does not depend on VCS stamping. Disabling stamping
+	// keeps this gate hermetic when CI copies a primary checkout into a container
+	// whose uid differs from the archive owner; Git otherwise refuses the copied
+	// repository as dubious before go list can report the dependency graph.
+	output, err := exec.Command(goTool, "list", "-buildvcs=false", "-deps", "hostctl/cmd/hostctl").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list -deps hostctl/cmd/hostctl: %v\n%s", err, output)
 	}
