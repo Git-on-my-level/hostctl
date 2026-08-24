@@ -3,7 +3,7 @@
   "milestone": "managed-files-v1-read",
   "host_id": "linux:fedcba9876543210fedcba9876543210",
   "host_nick": "headless-linux-managed-files-fixture",
-  "hostctl_binary": "/work/hostctl-linux-amd64",
+  "hostctl_binary": "/work/hostctl-linux-arm64",
   "config_path": "/config/host",
   "quiescence": {
     "basis": "This disposable headless Linux comparison performs bounded source reads and attribute-only lstat and readlink observations. Storage inventory brackets the window for host and filesystem identity; live byte counters and observation time are volatile in the container while adapter, capacity, allocation unit, and device membership must remain fixed.",
@@ -37,7 +37,7 @@
     ]
   },
   "evidence": [
-    {"kind": "command_output", "description": "typed managed-files capability assurance from the Linux hostctl candidate", "method": "command", "argv": ["/work/hostctl-linux-amd64", "capabilities", "managed-files"], "timeout_seconds": 30},
+    {"kind": "command_output", "description": "typed managed-files capability assurance from the Linux hostctl candidate", "method": "command", "argv": ["/work/hostctl-linux-arm64", "capabilities", "managed-files"], "timeout_seconds": 30},
     {"kind": "filesystem_snapshot", "description": "the fixture source authority", "method": "listing_digest", "path": "/authority", "max_depth": 3},
     {"kind": "filesystem_snapshot", "description": "the observed fixture targets", "method": "listing_digest", "path": "/targets", "max_depth": 2},
     {"kind": "filesystem_snapshot", "description": "the reviewed fixture prescription in its independent clean config repository", "method": "listing_digest", "path": "/config/host", "max_depth": 3},
