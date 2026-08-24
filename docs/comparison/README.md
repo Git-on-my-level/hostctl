@@ -114,6 +114,15 @@ invalidates recorded evidence should fail loudly rather than quietly.
   managed-files comparison against direct filesystem observations. The current,
   absent, and collision fixture states agree across 15 predeclared fields;
   findings are in `linux-managed-files-v1-findings.md`.
+- `m5-mbp-managed-files-mutation-v1-20260824T200000Z` — first complete M9
+  synthetic-link dry-run/forward/reverse/forward/cleanup window. It is retained
+  as the earlier qualifying observation; the v2 run below carries stronger raw
+  per-command detail.
+- `m5-mbp-managed-files-mutation-v2-20260824T201500Z` — acceptance M9 window on
+  the headed reference host. Five selected command results record dry run,
+  forward, exact reversal, second forward, and cleanup reversal; all nine final
+  status fields agree and the target ends absent. Findings are in
+  `m5-mbp-managed-files-mutation-v2-findings.md`.
 
 ## Running on a host with no Go toolchain
 
