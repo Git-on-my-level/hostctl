@@ -251,15 +251,19 @@ func TestWorktreeReclaimPlanEndsWithAdminDir(t *testing.T) {
 	if err := os.Mkdir(main, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run(main, "init", "-q")
+	origin := filepath.Join(root, "origin.git")
+	run(root, "init", "-q", "--bare", "-b", "main", origin)
+	run(main, "init", "-q", "-b", "main")
 	run(main, "commit", "--allow-empty", "-qm", "one")
+	run(main, "remote", "add", "origin", origin)
+	run(main, "push", "-q", "origin", "main")
 	run(main, "worktree", "add", "-q", linked)
 	admin, err := os.ReadFile(filepath.Join(linked, ".git"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	adminDir := strings.TrimSpace(strings.TrimPrefix(string(admin), "gitdir: "))
-	class := config.Class{Eligibility: "auto", Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree"}, HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}}
+	class := config.Class{Eligibility: "auto", Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree"}, VcsSynced: &config.VcsSynced{Remote: "origin"}, HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}}
 	report := eval.Evaluate("trees", class, time.Now().Add(time.Second))
 	if report.EligibleCandidates != 1 {
 		t.Fatalf("eligible=%d retained=%+v evidence=%+v", report.EligibleCandidates, report.Retained, report.EvidenceSample)

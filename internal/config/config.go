@@ -122,6 +122,16 @@ type Class struct {
 	// handler discovers worktrees.
 	ActiveClaim *ActiveClaim `json:"active_claim,omitempty"`
 	Destroy     *Destroy     `json:"destroy,omitempty"`
+	// VcsSynced names the remote whose advertised refs must contain a
+	// destroy-scoped candidate's head before the worktree is destroyable:
+	// clean proves nothing uncommitted would be lost, synced proves
+	// everything committed survives the deletion. Required when destroy
+	// scope is worktree.
+	VcsSynced *VcsSynced `json:"vcs_synced,omitempty"`
+}
+
+type VcsSynced struct {
+	Remote string `json:"remote"`
 }
 
 type Destroy struct {
@@ -607,7 +617,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			continue
 		}
 		requireKeys(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description")
-		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description", "active_claim", "destroy")
+		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description", "active_claim", "destroy", "vcs_synced")
 		checkStrings(c, class, classPath, "eligibility", "handler", "description")
 		checkStringArrays(c, class, classPath, "name_globs", "protect_markers", "disposable_markers", "require_sentinels", "exact_pins", "entry_types")
 		checkIntegers(c, class, classPath, "min_size_bytes")
@@ -678,6 +688,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
 		{"destroy", []string{"scope", "artifact_names"}},
 		{"active_claim", []string{"authority_id", "document"}},
+		{"vcs_synced", []string{"remote"}},
 	}
 	for _, item := range objects {
 		raw, exists := class[item.key]
@@ -1044,6 +1055,12 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			if class.Destroy != nil && class.Destroy.Scope == "worktree" && discovery.WorktreeMaxDepth < 0 {
 				check(true, "config_value_out_of_range", fmt.Sprintf("class %s worktree_max_depth must not be negative", name), discoveryPath+"/worktree_max_depth", discovery.WorktreeMaxDepth)
 			}
+			if class.Destroy != nil && class.Destroy.Scope == "worktree" && (class.VcsSynced == nil || strings.TrimSpace(class.VcsSynced.Remote) == "") {
+				check(true, "config_vcs_synced_required", fmt.Sprintf("class %s destroys whole worktrees and must name the remote whose advertised refs prove the head is recoverable", name), classPath+"/vcs_synced", nil)
+			}
+		}
+		if class.VcsSynced != nil && (class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree") {
+			check(true, "config_value_invalid", fmt.Sprintf("class %s declares vcs_synced but only destroy-scope worktree_reclaim evaluates it", name), classPath+"/vcs_synced", nil)
 		}
 		if discovery.Mode == "staged_worktrees" {
 			check(discovery.WorktreeMarker == "", "config_value_required", fmt.Sprintf("class %s worktree_marker must not be empty", name), discoveryPath+"/worktree_marker", discovery.WorktreeMarker)

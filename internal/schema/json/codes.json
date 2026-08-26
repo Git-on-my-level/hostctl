@@ -529,6 +529,11 @@
       "meaning": "A prescription value that must be non-empty is empty, such as host_id, worktree_marker, artifact_names, or an exception reason.",
       "remediation": "Supply a non-empty value at the reported path in the prescription."
     },
+    "config_vcs_synced_required": {
+      "kind": "config_diagnostic",
+      "meaning": "A worktree_reclaim class with destroy scope worktree does not name a vcs_synced remote, so nothing would prove a candidate's commits survive the deletion.",
+      "remediation": "Add classes.<name>.vcs_synced.remote naming the remote whose advertised refs must contain a candidate's head, or narrow destroy.scope to artifacts."
+    },
     "config_yaml_invalid": {
       "kind": "config_diagnostic",
       "meaning": "The prescription is not valid YAML in the supported subset.",

@@ -183,7 +183,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		items = append(items, evaluatedCandidate{candidate, safe, pinned})
 		if !safe {
 			addEvidence(&report, path, "ineligible", candidate.Reason)
-			if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "active_claim") {
+			if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "vcs_synced:") || strings.HasPrefix(candidate.Reason, "active_claim") {
 				report.Retained = append(report.Retained, candidate)
 				addEvidence(&report, path, "retained", candidate.Reason)
 			}
@@ -458,11 +458,45 @@ func evaluateCandidate(path string, class config.Class, now time.Time, report *R
 	if err != nil {
 		return c, false, false, err
 	}
+	// The protect marker is the operator's explicit pin: it is judged first so
+	// its reason is never masked by derived state, and so a pinned candidate
+	// never costs a subprocess or a remote query.
+	for _, marker := range class.ProtectMarkers {
+		if !pathInfo.IsDir() {
+			break
+		}
+		present, err := markerPresent(path, marker)
+		if err != nil {
+			return c, false, false, err
+		}
+		if present {
+			c.Reason = "protect_marker:" + marker
+			return c, false, false, nil
+		}
+	}
 	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" || class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
 		state := vcs.Inspect(path)
 		if !state.Clean {
 			c.Reason = "vcs_clean:" + state.Reason
 			return c, false, false, nil
+		}
+		if class.Destroy != nil && class.Destroy.Scope == "worktree" {
+			// Destroying the worktree destroys what git never recorded, so
+			// untracked files block here even though artifact reclaim
+			// rightly ignores them.
+			if state.Untracked {
+				c.Reason = "vcs_clean:untracked_present"
+				return c, false, false, nil
+			}
+			remote := ""
+			if class.VcsSynced != nil {
+				remote = class.VcsSynced.Remote
+			}
+			verdict := vcs.Synced(path, remote)
+			if verdict.Status != vcs.SyncPassed {
+				c.Reason = "vcs_synced:" + string(verdict.Status) + ":" + verdict.Reason
+				return c, false, false, nil
+			}
 		}
 	}
 	if class.ActiveClaim != nil && class.ActiveClaim.Document != "" {
@@ -474,19 +508,6 @@ func evaluateCandidate(path string, class config.Class, now time.Time, report *R
 		answer := claims.Evaluate(document, path, now)
 		if answer.Verdict != claims.Passed {
 			c.Reason = "active_claim:" + string(answer.Verdict) + ":" + answer.Reason
-			return c, false, false, nil
-		}
-	}
-	for _, marker := range class.ProtectMarkers {
-		if !pathInfo.IsDir() {
-			break
-		}
-		present, err := markerPresent(path, marker)
-		if err != nil {
-			return c, false, false, err
-		}
-		if present {
-			c.Reason = "protect_marker:" + marker
 			return c, false, false, nil
 		}
 	}

@@ -67,12 +67,20 @@
             "scope": {"enum": ["worktree", "artifacts"]},
             "artifact_names": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[^/]+$"}}
           }
+        },
+        "vcs_synced": {
+          "type": "object", "additionalProperties": false,
+          "required": ["remote"],
+          "properties": {
+            "remote": {"type": "string", "minLength": 1, "pattern": "^\\S+$"}
+          }
         }
       },
       "allOf": [
         {"if": {"properties": {"handler": {"const": "bounded_tree"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "bounded"}}}}}}}},
         {"if": {"properties": {"handler": {"const": "worktree_artifacts"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "staged_worktrees"}}}}}}}},
-        {"if": {"properties": {"handler": {"const": "worktree_reclaim"}}}, "then": {"required": ["destroy"], "properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "linked_worktrees"}}}}}}}}
+        {"if": {"properties": {"handler": {"const": "worktree_reclaim"}}}, "then": {"required": ["destroy"], "properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "linked_worktrees"}}}}}}}},
+        {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["scope"], "properties": {"scope": {"const": "worktree"}}}}}, "then": {"required": ["vcs_synced"]}}
       ]
     },
     "root": {
