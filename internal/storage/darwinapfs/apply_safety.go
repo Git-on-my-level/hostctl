@@ -259,7 +259,7 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 		if !generatedArtifactPath(ignoredRel) {
 			return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", ignoredRel))
 		}
-		if venvTreePath(ignoredRel) {
+		if dependencyTreePath(ignoredRel) {
 			base := strings.ToLower(filepath.Base(ignoredRel))
 			if base == ".env" || base == "credentials.json" || base == "auth.json" || base == "secrets.json" {
 				return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, base))
@@ -461,9 +461,16 @@ func generatedArtifactPath(path string) bool {
 	return false
 }
 
-func venvTreePath(path string) bool {
+// dependencyTreePath names the package-manager-installed trees whose contents
+// are third-party code by construction. Their files are scanned by name for
+// credential markers but not by content for secret patterns: vendored SDKs
+// ship example keys and pattern-shaped test fixtures as a matter of course
+// (dogfooded: an @anthropic-ai package's docs blocked every node_modules
+// reclaim on the host), and a real credential in one of these trees would
+// have been written under a marker name the check above still catches.
+func dependencyTreePath(path string) bool {
 	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
-		if component == ".venv" || component == ".openapi-venv" {
+		if component == ".venv" || component == ".openapi-venv" || component == "node_modules" {
 			return true
 		}
 	}
