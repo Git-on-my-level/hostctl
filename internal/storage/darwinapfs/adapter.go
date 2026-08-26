@@ -39,12 +39,16 @@ type Adapter struct {
 	ApplyToolProbe func(context.Context, string) error
 	Now            func() time.Time
 	Timeout        time.Duration
-	AllocUnit      func(string) (int64, error)
-	RootDevice     func(string) (string, error)
+	// DirectoryProbeTimeout bounds the recursive `lsof +D` open-handle walk,
+	// whose runtime scales with the subtree under reclaim. Zero means the
+	// 60-second default; Timeout keeps governing every point probe.
+	DirectoryProbeTimeout time.Duration
+	AllocUnit             func(string) (int64, error)
+	RootDevice            func(string) (string, error)
 }
 
 func New() *Adapter {
-	return &Adapter{Runner: ExecRunner{}, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: executableToolProbe, Now: time.Now, Timeout: 5 * time.Second, AllocUnit: statfsAllocationUnit, RootDevice: statfsRootDevice}
+	return &Adapter{Runner: ExecRunner{}, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: executableToolProbe, Now: time.Now, Timeout: 5 * time.Second, DirectoryProbeTimeout: 60 * time.Second, AllocUnit: statfsAllocationUnit, RootDevice: statfsRootDevice}
 }
 
 func (*Adapter) AdapterID() string { return AdapterID }

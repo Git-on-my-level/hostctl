@@ -93,6 +93,22 @@ func (a *Adapter) probeContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), timeout)
 }
 
+// openHandleContext gives a directory-scope lsof walk a longer deadline than a
+// point probe. `lsof +D` stats every entry of the subtree, so its runtime
+// scales with the tree being reclaimed — and the biggest trees, the ones
+// reclaim exists for, are exactly the ones a 5-second deadline times out on.
+// The probe still fails closed on the deadline; nothing is removed on timeout.
+func (a *Adapter) openHandleContext(directory bool) (context.Context, context.CancelFunc) {
+	if !directory {
+		return a.probeContext()
+	}
+	timeout := a.DirectoryProbeTimeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	return context.WithTimeout(context.Background(), timeout)
+}
+
 type applyToolState struct {
 	status     string
 	executable bool
@@ -215,8 +231,15 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 		return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open-handle probe completed and git proved the exact target is outside a repository"}
 	}
 	rel, err := filepath.Rel(repo, path)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return unsafeApply("git_target_scope_ambiguous", "git repository root did not contain the exact target")
+	}
+	if rel == "." {
+		// The target being a repository root is not ambiguity; it is a whole
+		// repository, which tree reclaim never destroys. Say that, so a reviewer
+		// reads "this needs a destroy-scoped class" instead of hunting for a
+		// path mismatch that does not exist.
+		return unsafeApply("git_repository_root_target", "the exact target is itself a git repository root; reclaiming a whole repository requires a destroy-scoped worktree class")
 	}
 	tracked, verdict := a.gitPaths(repo, rel, "ls-files", "-z", "--", rel)
 	if !verdict.Safe {
@@ -280,7 +303,7 @@ func (a *Adapter) probeOpenHandles(path string, directory bool) model.ApplySafet
 	} else {
 		args = append(args, "--", path)
 	}
-	ctx, cancel := a.probeContext()
+	ctx, cancel := a.openHandleContext(directory)
 	out, err := a.ApplyRunner.Run(ctx, lsofPath, args...)
 	ctxErr := ctx.Err()
 	cancel()
