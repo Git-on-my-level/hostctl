@@ -15,6 +15,11 @@ type State struct {
 	Clean  bool
 	Reason string
 	GitDir string
+	// Untracked reports files git knows nothing about. They do not make the
+	// worktree unclean for artifact reclaim — deleting a build tree does not
+	// touch them — but destroying the worktree itself would, so destroy-scope
+	// callers must block on this independently of Clean.
+	Untracked bool
 }
 
 var inProgressMarkers = []string{
@@ -39,14 +44,22 @@ func Inspect(path string) State {
 			return State{Clean: false, Reason: "operation_in_progress:" + marker, GitDir: gitDir}
 		}
 	}
-	out, err := exec.Command("git", "-C", path, "status", "--porcelain", "--untracked-files=no").CombinedOutput()
+	out, err := exec.Command("git", "-C", path, "status", "--porcelain", "--untracked-files=normal").CombinedOutput()
 	if err != nil {
 		return State{Clean: false, Reason: fmt.Sprintf("vcs_indeterminate:git status: %v", err), GitDir: gitDir}
 	}
-	if strings.TrimSpace(string(out)) != "" {
-		return State{Clean: false, Reason: "tracked_modifications", GitDir: gitDir}
+	untracked := false
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "??") {
+			untracked = true
+			continue
+		}
+		return State{Clean: false, Reason: "tracked_modifications", GitDir: gitDir, Untracked: untracked}
 	}
-	return State{Clean: true, Reason: "clean", GitDir: gitDir}
+	return State{Clean: true, Reason: "clean", GitDir: gitDir, Untracked: untracked}
 }
 
 func resolveGitDir(path string) (string, error) {

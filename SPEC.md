@@ -937,6 +937,15 @@ Storage schema v3 adds one candidate kind and the gate vocabulary it needs.
 `docs/design-worktree-class.md` carries the full rationale, the rejected
 alternatives, and the accepted risks; this section is the contract.
 
+Schema v2 already accepts the `worktree_reclaim` handler, `destroy`, and
+`active_claim` ahead of the v3 major, and `vcs_synced` lands the same way: an
+additive top-level class member `{"remote": NAME}`, required whenever
+`destroy.scope` is `worktree` — a v2 prescription may not destroy worktrees on
+`vcs_clean` alone, because clean proves only that nothing uncommitted would be
+lost, not that anything committed survives. In v2, untracked files always
+block a destroy-scope candidate (the narrow reading of "untracked handling is
+prescription-declared"); the declared `untracked` knob arrives with v3.
+
 Two independent incumbents motivated it, and they differ in exactly the way §3
 requires before an interface may be derived. One reclaims build artifacts
 *inside* linked worktrees and keeps the worktree. The other reclaims *whole*

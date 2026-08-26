@@ -862,3 +862,67 @@ func assertionStatus(assertions []Assertion, name string) string {
 	}
 	return "missing"
 }
+
+// Destroy-scope worktree reclaim must prove remote recoverability, not just a
+// clean status: an untracked file is state git never recorded, and an
+// unpushed commit is state only this disk records. Either one retains the
+// candidate; a clean, pushed worktree is eligible.
+func TestDestroyScopeRequiresCleanUntrackedFreeAndSyncedWorktrees(t *testing.T) {
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	main := filepath.Join(root, "main")
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(testGitBinary(), args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run(root, "init", "-q", "--bare", "-b", "main", origin)
+	run(root, "clone", "-q", origin, main)
+	run(main, "commit", "--allow-empty", "-qm", "one")
+	run(main, "push", "-q", "origin", "main")
+
+	trees := filepath.Join(root, "trees")
+	if err := os.Mkdir(trees, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	synced := filepath.Join(trees, "synced")
+	unpushed := filepath.Join(trees, "unpushed")
+	untracked := filepath.Join(trees, "untracked")
+	run(main, "worktree", "add", "-q", "-b", "wt-synced", synced)
+	run(synced, "push", "-q", "-u", "origin", "wt-synced")
+	run(main, "worktree", "add", "-q", "-b", "wt-unpushed", unpushed)
+	run(unpushed, "commit", "--allow-empty", "-qm", "local-only")
+	run(main, "worktree", "add", "-q", "-b", "wt-untracked", untracked)
+	run(untracked, "push", "-q", "-u", "origin", "wt-untracked")
+	if err := os.WriteFile(filepath.Join(untracked, "notes.txt"), []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	class := basicClass(trees)
+	class.Handler = "worktree_reclaim"
+	class.Destroy = &config.Destroy{Scope: "worktree"}
+	class.VcsSynced = &config.VcsSynced{Remote: "origin"}
+	class.HandlerParameters.Discovery = config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 3, MinMatchedItems: 3}
+	report := Evaluate("trees", class, time.Now().Add(time.Second))
+	if report.MatchedCandidates != 3 {
+		t.Fatalf("matched=%d want 3: %+v", report.MatchedCandidates, report.EvidenceSample)
+	}
+	if report.EligibleCandidates != 1 || len(report.Candidates) != 1 || report.Candidates[0].Path != synced {
+		t.Fatalf("eligible=%d candidates=%+v want only %s", report.EligibleCandidates, report.Candidates, synced)
+	}
+	reasons := map[string]string{}
+	for _, retained := range report.Retained {
+		reasons[retained.Path] = retained.Reason
+	}
+	if !strings.HasPrefix(reasons[unpushed], "vcs_synced:failed") {
+		t.Fatalf("unpushed worktree retained for the wrong reason: %q", reasons[unpushed])
+	}
+	if reasons[untracked] != "vcs_clean:untracked_present" {
+		t.Fatalf("untracked worktree retained for the wrong reason: %q", reasons[untracked])
+	}
+}
