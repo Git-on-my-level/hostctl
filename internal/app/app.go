@@ -531,11 +531,22 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 		report := reports[name]
 		paths := append([]string{}, report.MatchedPaths...)
 		sort.Strings(paths)
+		// The retained set with its reasons is the half of the matched set an
+		// operator tuning a prescription actually reads: "matched 33, eligible
+		// 0" is a riddle until each retention names its gate. Doctor's
+		// evidence sample is capped and shared with every other finding, so
+		// this is the one surface that answers it completely.
+		retained := make([]map[string]any, 0, len(report.Retained))
+		for _, candidate := range report.Retained {
+			retained = append(retained, map[string]any{"path": candidate.Path, "reason": candidate.Reason})
+		}
+		sort.Slice(retained, func(i, j int) bool { return retained[i]["path"].(string) < retained[j]["path"].(string) })
 		classes = append(classes, map[string]any{
 			"name":                name,
 			"matched_candidates":  report.MatchedCandidates,
 			"eligible_candidates": report.EligibleCandidates,
 			"paths":               paths,
+			"retained":            retained,
 		})
 	}
 	return map[string]any{"classes": classes}

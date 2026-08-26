@@ -35,7 +35,8 @@
               "name": {"type": "string", "minLength": 1},
               "matched_candidates": {"type": "integer", "minimum": 0},
               "eligible_candidates": {"type": "integer", "minimum": 0},
-              "paths": {"type": "array", "items": {"type": "string", "minLength": 1}}
+              "paths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "retained": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["path", "reason"], "properties": {"path": {"type": "string", "minLength": 1}, "reason": {"type": "string", "minLength": 1}}}}
             }
           }
         }
