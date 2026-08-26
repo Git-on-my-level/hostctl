@@ -422,7 +422,17 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 	envelope.Result = result
 	if !healthy {
 		envelope.OK = false
-		envelope.Errors = append(envelope.Errors, contract.Message{Code: "storage_prescription_drift", Message: "host facts do not satisfy the storage prescription", Details: map[string]any{}})
+		// The findings that failed the verdict belong in the error itself: a
+		// caller acting on exit 2 should not have to diff result.findings
+		// against the severity rules to learn which facts drifted.
+		unhealthy := []map[string]any{}
+		for _, f := range result["findings"].([]finding) {
+			if f.Severity == "information" {
+				continue
+			}
+			unhealthy = append(unhealthy, map[string]any{"code": f.Code, "severity": f.Severity})
+		}
+		envelope.Errors = append(envelope.Errors, contract.Message{Code: "storage_prescription_drift", Message: "host facts do not satisfy the storage prescription", Details: map[string]any{"findings": unhealthy}})
 		return envelope, contract.ExitRefusal
 	}
 	nextStoragePlan(&envelope)
