@@ -451,10 +451,16 @@ makes doctor fail closed. This makes the motivating 2-of-76 layout change
 expressible and testable as, for example, `min_discovered_items: 60` and
 `min_matched_items: 60`; merely checking that one root exists would not catch it.
 
-An apply that reclaims nothing while headroom is below the prescribed reserve,
-or whose measured reclaimed bytes materially disagree with successful action
-records, is a named `ineffective_reclaim` finding and a partial failure, not a
-quiet success.
+An apply that reclaims nothing observable while headroom is below the
+prescribed reserve, or that cannot re-probe free space after successful
+removals, is a named `ineffective_reclaim` finding and a partial failure, not a
+quiet success. Journaled reclaimed bytes and the observed free-space change
+measuring differently is not that finding: on a copy-on-write filesystem,
+clones share extents, purgeable space and snapshots defer release, and
+concurrent writers move the baseline for the whole apply window, so byte
+agreement is not a property an honest run can promise. A disagreement beyond
+tolerance MUST be reported, with both numbers, as the
+`reclaim_measurement_divergence` warning on an otherwise successful run.
 
 ## 8. Output and failure contract
 

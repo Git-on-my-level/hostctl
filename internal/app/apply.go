@@ -776,7 +776,23 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 		} else if result.Effectiveness.BelowReserve && result.Summary.ObservedBytes == 0 {
 			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "the run reclaimed no observed free space while below the protected reserve"
 		} else if result.Summary.Applied > 0 && difference > result.Summary.ToleranceBytes {
-			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "journaled reclaimed bytes materially disagree with observed free-space change"
+			// Journaled bytes and the free-space delta measure different things on a
+			// copy-on-write filesystem: clones share extents, purgeable space and
+			// snapshots defer release, and concurrent writers move the baseline for
+			// the whole window. A run that observably freed space is not a failed
+			// reclaim because those numbers disagree — the disagreement is reported,
+			// with its numbers, and the ineffective_reclaim verdict stays reserved
+			// for runs that freed nothing observable where it mattered.
+			envelope.Warnings = append(envelope.Warnings, contract.Message{
+				Code:    "reclaim_measurement_divergence",
+				Message: "journaled reclaimed bytes and the observed free-space change disagree beyond tolerance",
+				Details: map[string]any{
+					"measured_reclaimed_bytes": result.Summary.MeasuredBytes,
+					"observed_reclaimed_bytes": result.Summary.ObservedBytes,
+					"reclaim_tolerance_bytes":  result.Summary.ToleranceBytes,
+					"difference_bytes":         difference,
+				},
+			})
 		}
 	}
 	if err := journal.Close(); err != nil {
@@ -818,7 +834,15 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 		case "apply_lock_unavailable":
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_lock_unavailable", Message: message, Details: map[string]any{}})
 		case "ineffective_reclaim":
-			envelope.Errors = append(envelope.Errors, contract.Message{Code: "ineffective_reclaim", Message: message, Details: map[string]any{}})
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "ineffective_reclaim", Message: message, Details: map[string]any{
+				"applied":                  result.Summary.Applied,
+				"measured_reclaimed_bytes": result.Summary.MeasuredBytes,
+				"observed_reclaimed_bytes": result.Summary.ObservedBytes,
+				"free_bytes_before":        result.Effectiveness.FreeBytesBefore,
+				"free_bytes_after":         result.Effectiveness.FreeBytesAfter,
+				"protected_reserve_bytes":  result.Effectiveness.ProtectedReserveBytes,
+				"below_reserve":            result.Effectiveness.BelowReserve,
+			}})
 		default:
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_partial", Message: message, Details: map[string]any{}})
 		}

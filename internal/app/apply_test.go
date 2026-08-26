@@ -519,7 +519,12 @@ func TestStorageApplyIneffectiveReclaimBelowReserve(t *testing.T) {
 	}
 }
 
-func TestStorageApplyJournalBytesMustAgreeWithObservedReclaim(t *testing.T) {
+// A run that freed observable space is not a failed reclaim because the
+// journaled bytes and the free-space delta disagree: clones, purgeable space,
+// snapshots, and concurrent writers all move those numbers independently on a
+// copy-on-write filesystem. The disagreement is reported with its numbers as a
+// warning; the run itself succeeds.
+func TestStorageApplyReportsMeasurementDivergenceWithoutFailing(t *testing.T) {
 	fixture := newApplyFixture(t)
 	app := fixture.mutatingApp()
 	storage := app.Storage.(*supportedApplyStorage)
@@ -528,8 +533,22 @@ func TestStorageApplyJournalBytesMustAgreeWithObservedReclaim(t *testing.T) {
 	planPath := writePlanFile(t, fixture.planWithApp(t, app))
 	provisionApplyLock(t)
 	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
-	if exit != contract.ExitPartial || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "ineffective_reclaim" {
-		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	if exit != contract.ExitOK || len(envelope.Errors) != 0 {
+		t.Fatalf("divergence failed the run: exit=%d envelope=%+v", exit, envelope)
+	}
+	var divergence *contract.Message
+	for i := range envelope.Warnings {
+		if envelope.Warnings[i].Code == "reclaim_measurement_divergence" {
+			divergence = &envelope.Warnings[i]
+		}
+	}
+	if divergence == nil {
+		t.Fatalf("divergence was not reported: %+v", envelope.Warnings)
+	}
+	for _, key := range []string{"measured_reclaimed_bytes", "observed_reclaimed_bytes", "reclaim_tolerance_bytes", "difference_bytes"} {
+		if _, ok := divergence.Details[key]; !ok {
+			t.Fatalf("divergence warning omits %s: %+v", key, divergence.Details)
+		}
 	}
 }
 
