@@ -541,8 +541,8 @@
     },
     "ineffective_reclaim": {
       "kind": "error",
-      "meaning": "A mutating storage apply reclaimed no observed space while below the protected reserve, could not verify post-run free space, or its journaled byte result materially disagreed with the observed change.",
-      "remediation": "Inspect the per-action outcomes and capacity evidence, preserve the journal, and diagnose why successful removals did not produce the expected reclaim before retrying."
+      "meaning": "A mutating storage apply reclaimed no observed space while below the protected reserve, or could not verify post-run free space after successful removals.",
+      "remediation": "Inspect the per-action outcomes and capacity evidence in the error details, preserve the journal, and diagnose why successful removals did not produce observable reclaim (snapshot or purgeable retention is the usual cause) before retrying."
     },
     "live_host_id_unavailable": {
       "kind": "config_diagnostic",
@@ -674,6 +674,11 @@
       "meaning": "The plan hit an item or byte budget and is an incomplete description of the reviewed change; it can be reviewed but never applied.",
       "remediation": "Re-plan with `--class` to narrow scope, or raise the class budget in the prescription and re-plan."
     },
+    "reclaim_measurement_divergence": {
+      "kind": "warning",
+      "meaning": "A mutating storage apply freed observable space, but its journaled reclaimed bytes and the observed free-space change disagree beyond tolerance; on copy-on-write filesystems clones, purgeable space, snapshots, and concurrent writers all move these numbers independently.",
+      "remediation": "Read the details for both byte counts; verify free space independently if the observed number matters, and treat the journal as the record of what was removed, not of what became free."
+    },
     "requirement_invalid": {
       "kind": "error",
       "meaning": "A --require expression is syntactically malformed: it is missing the capability.constraint=value shape or its value is not exact JSON.",
@@ -752,7 +757,7 @@
     "storage_prescription_drift": {
       "kind": "error",
       "meaning": "storage doctor found that host facts do not satisfy the storage prescription; at least one finding is not healthy.",
-      "remediation": "Read result.findings for the specific codes and act on each; the envelope's exit code 2 means refusal, not a probe failure."
+      "remediation": "The error's details.findings lists the failing finding codes and severities; read the matching entries in result.findings for their evidence and act on each. The envelope's exit code 2 means refusal, not a probe failure."
     },
     "storage_probe_failed": {
       "kind": "error",
