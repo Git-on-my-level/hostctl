@@ -208,12 +208,40 @@ func Build(input BuildInput) (Artifact, error) {
 			// the directory, and would count that target as planned. A budget is a
 			// reason to plan fewer targets, never to plan half of one.
 			if len(actions) > artifact.Limits.MaxActionItems || expansionBytes > artifact.Limits.MaxActionBytes {
-				// This target cannot fit an empty budget either, so stopping here would
-				// block every later target for as long as it exists. Skip it, and say
-				// so with its own reason: the budget is too small for this target
-				// rather than merely used up.
-				limitClass(&artifact, className, "candidate_exceeds_limit")
-				continue
+				// An eligible directory candidate whose only offence is entry count is
+				// still one reviewable unit: collapse it to a single directory-unit
+				// removal, the same representation worktree_artifacts always uses and
+				// apply already executes candidate-atomically. Item overflow otherwise
+				// leaves the candidate unplannable for as long as it exists, which on a
+				// live host means the largest trees — the ones reclaim is for — are
+				// exactly the ones never reclaimed. The byte ceiling is not negotiable
+				// by representation: a tree over max_action_bytes stays skipped.
+				collapsible := len(actions) > artifact.Limits.MaxActionItems &&
+					expansionBytes <= artifact.Limits.MaxActionBytes &&
+					actions[len(actions)-1].Operation == "remove_directory" &&
+					actions[len(actions)-1].Path == path
+				if _, isCandidate := candidatePaths[path]; collapsible && isCandidate {
+					unit, unitErr := expandRoot(className, path, &report)
+					if unitErr != nil {
+						return Artifact{}, fmt.Errorf("class %s target %s directory unit: %w", className, path, unitErr)
+					}
+					if len(unit) == 0 {
+						continue
+					}
+					if unit[0].Metadata.SizeBytes <= artifact.Limits.MaxActionBytes {
+						actions, expansionBytes = unit, unit[0].Metadata.SizeBytes
+					} else {
+						limitClass(&artifact, className, "candidate_exceeds_limit")
+						continue
+					}
+				} else {
+					// This target cannot fit an empty budget either, so stopping here
+					// would block every later target for as long as it exists. Skip it,
+					// and say so with its own reason: the budget is too small for this
+					// target rather than merely used up.
+					limitClass(&artifact, className, "candidate_exceeds_limit")
+					continue
+				}
 			}
 			if classItems+len(actions) > artifact.Limits.MaxActionItems {
 				limitClass(&artifact, className, "max_action_items")

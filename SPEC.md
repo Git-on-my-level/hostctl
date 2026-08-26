@@ -247,12 +247,20 @@ A plan MUST be:
   the removal of the target itself; a plan MUST therefore admit a target's
   expansion whole or omit it entirely, and MUST NOT count a target in
   `planned_candidates` unless its whole expansion is present. Admitting a prefix
-  would describe emptying a directory while retaining it. A target whose own
-  expansion exceeds a ceiling can never be admitted, and MUST be reported with
-  the distinct truncation reason `candidate_exceeds_limit` and skipped rather
-  than stopping the class, so that it does not block every later target for as
-  long as it exists. The permitted truncation reasons are `max_action_items`,
-  `max_action_bytes`, and `candidate_exceeds_limit`.
+  would describe emptying a directory while retaining it. An eligible directory
+  candidate whose per-entry expansion exceeds `max_action_items` alone MUST
+  instead be admitted as a directory unit: a single `remove_directory` action
+  whose path is the candidate root and whose recorded size is the tree's
+  apparent regular-file bytes (§ apply, directory units). The item ceiling
+  bounds what a reviewer must read, and one directory line is more reviewable
+  than a refusal that silently leaves the largest trees unreclaimed forever.
+  The byte ceiling is not negotiable by representation: a target whose bytes
+  exceed `max_action_bytes` — or a non-directory target over any ceiling — can
+  never be admitted, and MUST be reported with the distinct truncation reason
+  `candidate_exceeds_limit` and skipped rather than stopping the class, so that
+  it does not block every later target for as long as it exists. The permitted
+  truncation reasons are `max_action_items`, `max_action_bytes`, and
+  `candidate_exceeds_limit`.
 
 The plan artifact contains `schema_version`, `host_id`, class and adapter id and
 version, hostctl major version, `created_at`, `expires_at`, prescription source
@@ -282,11 +290,24 @@ probes are unexpired at apply time, (3) status remains satisfactory. Apply is
 not implemented in this milestone; this is the contract it will have to keep.
 
 A recursive reclaim is expanded at plan time into literal leaf and directory
-actions in safe post-order. Every filesystem entry that a destructive syscall
-may remove counts toward `limits.max_action_items`; an adapter MUST NOT pass a planned parent
-path to an unbounded recursive-delete primitive. Apply never follows symlinks.
-An unplanned child appearing later is left intact and causes its parent removal
-to fail partial rather than being swept into the approved action.
+actions in safe post-order, and every expanded filesystem entry counts toward
+`limits.max_action_items`; an adapter MUST NOT pass an expanded parent path to
+a recursive-delete primitive. Apply never follows symlinks. For an expanded
+parent, an unplanned child appearing later is left intact and causes the parent
+removal to fail partial rather than being swept into the approved action.
+
+Directory units are the stated exception. A plan MAY represent an eligible
+directory candidate as a single `remove_directory` action whose path equals its
+candidate root (`worktree_artifacts` always plans this way; other handlers only
+when per-entry expansion would exceed `max_action_items`, § plan budgets).
+Apply MUST execute a directory unit with a recursive removal only when that
+action is the candidate's sole action, and only after the candidate-atomic
+safety gates pass at apply time — the open-handle probe over the whole subtree,
+plus either proof the target is outside any repository or the tracked-content,
+ignored-allowlist, and credential probes within one; those gates, not per-entry
+inode pinning, are what authorise the subtree. The action's recorded size MUST
+be the tree's apparent regular-file bytes at plan time so budgets and the
+reclaim journal describe the tree, not the directory inode.
 
 `apply` MUST reject the whole plan before acting when its digest is wrong; its
 host, class, adapter major version, or config digest differs; its timestamps are
