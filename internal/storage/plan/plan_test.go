@@ -75,20 +75,24 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	if err != nil || again.Digest != artifact.Digest {
 		t.Fatalf("digest not deterministic: %v %s != %s", err, again.Digest, artifact.Digest)
 	}
-	// The candidate expands to two actions, so a one-item budget cannot hold it
-	// whole. Admitting the one action that fits would authorise removing the leaf
-	// and keeping the directory, so nothing is planned and the reason says the
-	// budget is too small for this target rather than merely used up.
+	// The candidate expands to two actions, so a one-item budget cannot hold the
+	// expansion whole. Slicing is still forbidden; instead the whole directory
+	// collapses to a single directory-unit removal, the representation apply
+	// already executes candidate-atomically for worktree artifacts. The plan is
+	// not truncated: the candidate is admitted whole, as one action.
 	storage.Automatic.MaxItems = 1
-	truncated, err := Build(input)
+	collapsed, err := Build(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !truncated.Limits.Truncated || len(truncated.Limits.Reasons) != 1 || truncated.Limits.Reasons[0] != "candidate_exceeds_limit" || len(truncated.Actions) != 0 {
-		t.Fatalf("a target too big for the whole budget was sliced instead of skipped: %+v", truncated.Limits)
+	if collapsed.Limits.Truncated || len(collapsed.Actions) != 1 {
+		t.Fatalf("an item-overflow directory was not collapsed to a directory unit: %+v", collapsed.Limits)
 	}
-	if counts := truncated.ClassCounts["cache"]; counts.PlannedActions != truncated.Limits.PlannedActionItems || counts.PlannedCandidates != 0 {
-		t.Fatalf("a target that was not planned was counted as planned: %+v", counts)
+	if action := collapsed.Actions[0]; action.Operation != "remove_directory" || action.Path != target || action.CandidateRoot != target {
+		t.Fatalf("directory unit does not name the candidate root: %+v", action)
+	}
+	if counts := collapsed.ClassCounts["cache"]; counts.PlannedCandidates != 1 || counts.PlannedActions != 1 {
+		t.Fatalf("collapsed candidate counts are wrong: %+v", counts)
 	}
 	storage.Automatic.MaxItems = 100
 	storage.Automatic.MaxBytesGiB = 1 / float64(uint64(1)<<30)
