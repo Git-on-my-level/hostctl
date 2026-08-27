@@ -174,6 +174,14 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "unknown", ignore: ".cache/\n", path: ".cache/cache.bin", content: "opaque", wantCode: "ignored_content_not_allowlisted"},
 		{name: "credential marker", ignore: ".build/\n", path: ".build/.env", content: "MODE=test", wantCode: "ignored_credential_marker"},
 		{name: "secret pattern", ignore: ".build/\n", path: ".build/cache.txt", content: "api_key=1234567890abcdef", wantCode: "ignored_secret_pattern"},
+		{name: "cargo target", ignore: "target/\n", path: "target/.rustc_info.json", content: "{}", safe: true},
+		{name: "bare venv", ignore: "venv/\n", path: "venv/bin/Activate.ps1", content: "$env:VIRTUAL_ENV = $VenvDir", safe: true},
+		// A compiled artifact carries the same byte runs the secret patterns
+		// look for, in its symbol and string tables. Scanning it can only
+		// produce false refusals, so the content check skips binaries — the
+		// name-based markers above are what still guard these trees.
+		{name: "binary build product", ignore: ".build/\n", path: ".build/app.dill", content: "\x00\x01kernel password: hunter2hunter2\x00", safe: true},
+		{name: "binary named as credential", ignore: ".build/\n", path: ".build/id_rsa", content: "\x00binary", wantCode: "ignored_credential_marker"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

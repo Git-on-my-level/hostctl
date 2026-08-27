@@ -66,7 +66,9 @@ var generatedArtifactComponents = map[string]string{
 	"Pods":          "CocoaPods installed dependencies",
 	"build":         "language and application build products",
 	"node_modules":  "package-manager installed dependencies",
+	"target":        "Cargo and Maven build products",
 	".venv":         "Python virtualenv",
+	"venv":          "Python virtualenv",
 	".openapi-venv": "Python OpenAPI virtualenv",
 }
 
@@ -284,6 +286,9 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 		if err != nil {
 			return unsafeApply("credential_probe_read_failed", fmt.Sprintf("ignored path %q could not be read: %v", ignoredRel, err))
 		}
+		if binaryContent(content) {
+			continue
+		}
 		for _, pattern := range secretPatterns {
 			if pattern.Match(content) {
 				return unsafeApply("ignored_secret_pattern", fmt.Sprintf("ignored path %q matched a credential secret pattern", ignoredRel))
@@ -470,11 +475,30 @@ func generatedArtifactPath(path string) bool {
 // have been written under a marker name the check above still catches.
 func dependencyTreePath(path string) bool {
 	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
-		if component == ".venv" || component == ".openapi-venv" || component == "node_modules" {
+		if component == ".venv" || component == "venv" || component == ".openapi-venv" || component == "node_modules" {
 			return true
 		}
 	}
 	return false
+}
+
+// binaryContent reports whether a file is machine output rather than something
+// a person could have typed a credential into. The secret patterns below are
+// text heuristics: run them over a compiled artifact and they match on the
+// symbol and string tables every large binary carries. Dogfooded on m4-air,
+// where a Dart kernel snapshot (`app.dill`) and Sparkle's `Autoupdate` Mach-O
+// each blocked a whole build-output reclaim on a `password:`-shaped byte run
+// inside compiled code. The name and suffix credential markers above still
+// apply to these files; only the content regex is skipped, because a leaked
+// credential is a text file and this check cannot see into a binary anyway.
+//
+// The NUL-byte-in-the-first-8-KiB rule is git's own text/binary heuristic.
+func binaryContent(content []byte) bool {
+	const sniff = 8000
+	if len(content) > sniff {
+		content = content[:sniff]
+	}
+	return bytes.IndexByte(content, 0) >= 0
 }
 
 func credentialMarker(path string) string {
