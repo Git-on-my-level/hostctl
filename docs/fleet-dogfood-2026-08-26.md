@@ -181,3 +181,83 @@ planned nothing and was not an error. No mutating apply was run.
 - Standalone disposable clones, the m5-mbp rollout ordering, and the
   `config_source_checkout_untrusted` empty-details defect are unchanged from
   the list above.
+
+## Second pass: the workspace checkouts
+
+The scratch classes never covered `~/workspace/omi`, where two long-lived
+checkouts — `upstream-keep-clean` (the registered main repo for every linked
+worktree) and `core-foundation` (its frozen `core/` worktree, still a
+provisioned lane in the workspace manifest) — held ~24 GB of gitignored,
+regenerable build output. A `workspace-artifacts` class covers them with the
+same sentinel set as the scratch class and a seven-day recursive idle gate.
+Prescription `767650c..bd6fce0`; binary `80c3068..a7f57b4`.
+
+The class earned its keep on the first run by *not* reclaiming
+`backend/.venv`: its own mtime dated it to May, and the recursive age found
+bytecode written two days earlier. Everything below came out of the runs that
+followed.
+
+7. **The allowlist did not know two build systems.** Cargo's `target/` and a
+   bare `venv/` were refused `ignored_content_not_allowlisted` while `.venv`
+   and `node_modules` were fine. Same kind of thing, different name (`80c3068`).
+
+8. **A partial apply named nothing.** Twelve actions, five skipped, and the
+   error said "one or more". The five were two allowlist gaps and three false
+   secret matches — none of it in the error. `apply_partial` now carries the
+   counts, a histogram by gate code, and a bounded, truncation-disclosing
+   sample (`5099d67`). The histogram is the part that matters: five skips
+   sharing a code is one fault, not five. It paid for itself on the next run.
+
+9. **The matched set could not account for its own retentions.** 29 matched,
+   12 eligible, 4 retentions listed. `Retained` is a planning input — plan
+   prunes sub-actions inside it — so it deliberately omits hard-gate refusals,
+   and the report was reading it. Widening it would have let a sub-action run
+   inside a target a gate had just refused. Two questions, two fields:
+   `Withheld` is the report, `Retained` stays the planning input (`a921b13`).
+   Live: 19 matched, 5 eligible, all 14 retentions named.
+
+10. **Vendored Git metadata made build trees immortal.** Under `recursive`
+    age, two 8 GB SwiftPM trees were permanently younger than a seven-day gate:
+    the only recent timestamps in them were `.git/modules/...` inside
+    dependency checkouts, which Git touches on its own schedule. An age
+    exclusion naming a directory now excludes its subtree — matching per-entry
+    read as working while doing nothing, because the timestamps sit on files
+    named `index` and `HEAD` that no exclusion pattern would match. Size is
+    unaffected; those bytes are still freed (`a921b13`).
+
+11. **Git reports a directory where it will not descend.** A vendored checkout
+    carrying its own `.git` came back as `.build/checkouts/AudioKit/`, the
+    probe read "not a regular file", and refused the whole tree — permanently,
+    for every build tree containing one. A directory is not a reason to stop
+    looking (`b3b0a9c`). SwiftPM's `checkouts` and `repositories` join the
+    dependency-tree exemption, recognised only directly under `.build`.
+
+12. **The secret content scan was all false positives.** Six refusals on this
+    fleet, no true finds: a Dart kernel, a Sparkle Mach-O, a compiler-generated
+    `FirebaseAuth-Swift.h`, a minified JS bundle, a vendored SDK example key,
+    and one of Git's own sample hooks. The single real credential met all
+    session — a `.env` inside a built `.app` — was caught by its *name*. Inside
+    an allowlisted tree the other gates have already established the thing is
+    machine output, so a content match no longer refuses it; marker names and
+    suffixes still apply to every ignored path and to everything beneath a
+    reported directory (`a7f57b4`). Operator-approved, and declared rather than
+    silent: `darwin-git-ignored-content@2` over `darwin-generated-artifacts@2`.
+
+Reclaimed across the three runs: 5.9 GB journaled, container free 132 → 144
+GiB with purgeable still releasing.
+
+### Where this stopped, and why it is not a defect
+
+The two 8 GB `.build` trees and `desktop/build` are still refused, now by the
+credential marker gate: the builds copied `GoogleService-Info.plist` and a
+`.env` into their output. That is the gate doing its job on the one file shape
+that has ever been a true positive here, so it stands. Reclaiming those trees
+is an operator decision about those two files, not a gate to loosen.
+
+Also observed, not fixed: in a pnpm workspace only the root carries a lockfile,
+so the `node_modules` manifest sentinel's `any_of` fails for every package
+under `packages/*` — eleven candidates retained `sentinel_failed:manifest`.
+Widening it would weaken a real sentinel; the honest fix is workspace-aware
+lockfile lookup. `TestStorageApplyRejectsContentTrackedBetweenPlanAndAction` is
+flaky: `lsof` intermittently reports an open handle on the fixture path and the
+tracked-content assertion never runs.
