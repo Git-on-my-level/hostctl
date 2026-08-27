@@ -867,6 +867,20 @@ marker or secret-pattern probe matches. The allowlist is executable behavior,
 not per-host desired state. An unavailable, partial, timed-out, or
 permission-denied Git, credential, or open-handle probe rejects the target.
 
+The secret-pattern probe reads text. Its patterns describe how a person writes
+a credential down, so running them over machine output matches the symbol and
+string tables every compiled artifact carries, and an adapter that does so
+refuses exactly the trees reclaim exists for while catching nothing. An adapter
+MUST therefore confine the content probe to files it judges textual, and MUST
+still apply the credential marker names and suffixes to every ignored path,
+binary included — a leaked credential is a text file, and the name check is
+what covers the case the content probe cannot see into. Adapters MUST document
+their text/binary rule; `storage/darwin-apfs` uses Git's, a NUL byte in the
+first 8000 bytes. Package-manager-installed dependency trees are exempt from
+the content probe outright, binary or not: they are third-party code by
+construction, and vendored SDKs ship example keys and pattern-shaped fixtures
+as a matter of course. The marker names still apply there too.
+
 Protection remains an existing on-disk authority. Adapters recognize configured
 protect and disposable marker polarities, report their evidence, and refuse
 protect-marked targets. `hostctl` MUST NOT relocate protection into config: a
@@ -1146,13 +1160,28 @@ prescription names the authority as data: an id and a literal path to a claims
 document the authority maintains. `hostctl` ships the schema and the reader,
 and that is the entire surface. It MUST NOT name, discover, or invoke a tool.
 
-`claims-v1` is a JSON document carrying `authority_id`, `generated_at` (UTC RFC
-3339), `ttl_seconds`, `coverage_roots` — the absolute paths the authority
-claims to speak for — and `claims`, a list of `{path, holder, state}` for every
-location it currently considers held by non-terminal work. The authority MUST
-write it atomically and MUST rewrite it synchronously when work starts or
-stops; a TTL refresh tick is a backstop, not the primary mechanism, so that the
-race window is one document write rather than one polling interval.
+`claims-v1` is a JSON document carrying `protocol` (the literal `claims-v1`),
+`authority_id`, `generated_at` (UTC RFC 3339), `ttl_seconds`, `coverage_roots`
+— the absolute paths the authority claims to speak for — and `claims`, a list
+of `{path, holder, state}` for every location it currently considers held by
+non-terminal work. Every path is absolute, every claim names a holder, and both
+lists are present even when empty: an omitted list cannot be told from an empty
+one, and "the authority speaks for nothing" must be said rather than inferred.
+The authority MUST write it atomically and MUST rewrite it synchronously when
+work starts or stops; a TTL refresh tick is a backstop, not the primary
+mechanism, so that the race window is one document write rather than one
+polling interval.
+
+`ttl_seconds` MUST be positive and MUST NOT exceed 3600. The upper bound exists
+because the TTL is a backstop: a document declaring a day of validity has made
+the backstop the mechanism, and an authority that died an hour ago is then
+indistinguishable from one answering now. A document declaring more is
+malformed.
+
+The reader MUST read the document **once per class evaluation**, not once per
+candidate. Gating is candidate-atomic (§6), and a run that re-read the document
+between candidates could act on two different answers within one frozen
+verdict set.
 
 Verdicts, fail-closed:
 
@@ -1160,12 +1189,30 @@ Verdicts, fail-closed:
   ttl_seconds`: **indeterminate**. The authority is not answering, and that is
   the moment a cleanup tool is most likely to delete live work. This case is
   precisely what a claim-*marker-file* design cannot distinguish from "no
-  claim", which is why the document carries freshness at all.
+  claim", which is why the document carries freshness at all. Each of the four
+  is a distinct registered code with its own remediation, because "start the
+  authority", "fix the permissions", "fix the writer" and "fix the refresh
+  loop" are four different instructions.
+- Document `authority_id` other than the one the prescription names:
+  **indeterminate**, under its own code. Accepting an answer from an unnamed
+  authority would let any writer at that path authorise destruction.
+- `generated_at` further in the future than 300 seconds — the same skew
+  tolerance the plan artifact permits: **indeterminate**. Freshness measured
+  against a clock that disagrees is not evidence.
 - Candidate outside every `coverage_roots` entry: **indeterminate**. The
   authority does not speak for it.
 - Candidate at or below a claimed path, or a claimed path at or below the
-  candidate: **claimed**, with the holder in evidence.
+  candidate: **claimed**, with the holder in evidence. This is a *definite*
+  answer and does not contribute to §11.1's saturation finding.
 - Fresh, covered, no overlap: **passed**.
+
+Doctor MUST make the unanswerable cases loud. A class whose authority is not
+answering fails doctor under that failure's own code; a class whose authority
+answered but whose every gate outcome was indeterminate fails doctor under
+`gate_indeterminate_saturation`, naming the class, the gate, the authority's
+coverage roots, and the per-outcome counts. Without both, a class with an
+unreachable or mis-scoped authority satisfies every floor, reports zero
+eligible, exits green, and does nothing.
 
 The dependency runs one way and its whole width is one JSON schema. A host with
 no such authority reports `active_claim_probe` unavailable with evidence and

@@ -926,3 +926,82 @@ func appSnapshot(t *testing.T, root string) string {
 	sort.Strings(records)
 	return strings.Join(records, "\n")
 }
+
+// A liveness gate nobody can answer must fail doctor rather than producing a
+// green class that quietly reclaims nothing forever.
+func TestDoctorFailsOnAnUnanswerableActiveClaimGate(t *testing.T) {
+	storage := &config.Storage{}
+	storage.Headroom.WarnFreeGiB = 20
+	storage.Headroom.CriticalFreeGiB = 8
+	storage.Headroom.GrowthWarnGiBHour = 5
+	growth := model.Growth{BytesPerHour: 0, WindowSeconds: 600, Quality: "measured"}
+	observation := model.Observation{FreeBytes: 500 << 30, CapacityKind: "filesystem", CapacityReference: "disk3"}
+
+	tests := []struct {
+		name        string
+		probe       *storageeval.ClaimProbeReport
+		wantCode    string
+		wantHealthy bool
+	}{
+		{
+			name: "no authority publishes anything",
+			probe: &storageeval.ClaimProbeReport{
+				AuthorityID: "supervisor", Document: "/var/run/claims.json", Answering: false,
+				Code: "active_claim_document_absent", Reason: "no claims document exists at the prescribed path, so no authority is answering",
+				Details:  map[string]any{"document": "/var/run/claims.json", "authority_id": "supervisor", "error": "no such file"},
+				Outcomes: map[string]int{"passed": 0, "claimed": 0, "indeterminate": 4},
+			},
+			wantCode: "active_claim_document_absent",
+		},
+		{
+			name: "the authority answers about somewhere else",
+			probe: &storageeval.ClaimProbeReport{
+				AuthorityID: "supervisor", Document: "/var/run/claims.json", Answering: true,
+				CoverageRoots: []string{"/elsewhere"},
+				Outcomes:      map[string]int{"passed": 0, "claimed": 0, "indeterminate": 4},
+			},
+			wantCode: "gate_indeterminate_saturation",
+		},
+		{
+			name: "one definite answer is the class working",
+			probe: &storageeval.ClaimProbeReport{
+				AuthorityID: "supervisor", Document: "/var/run/claims.json", Answering: true,
+				CoverageRoots: []string{"/work"},
+				Outcomes:      map[string]int{"passed": 0, "claimed": 1, "indeterminate": 3},
+			},
+			wantHealthy: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reports := map[string]storageeval.Report{"worktrees": {
+				Name: "worktrees", State: "healthy", MatchedCandidates: 4, ActiveClaim: test.probe,
+			}}
+			result, healthy := doctorResult(observation, growth, storage, reports, nil)
+			if healthy != test.wantHealthy {
+				t.Fatalf("healthy = %v, want %v (findings %+v)", healthy, test.wantHealthy, result["findings"])
+			}
+			findings := result["findings"].([]finding)
+			if test.wantHealthy {
+				if len(findings) != 0 {
+					t.Fatalf("a working gate produced findings: %+v", findings)
+				}
+				return
+			}
+			if len(findings) != 1 || findings[0].Code != test.wantCode || findings[0].Severity != "critical" {
+				t.Fatalf("findings = %+v, want one critical %s", findings, test.wantCode)
+			}
+			// The evidence has to say which class and which gate, or the
+			// caller re-derives it exactly as it had to for doctor's drift
+			// error before it carried details.findings.
+			for _, key := range []string{"class", "gate"} {
+				if _, ok := findings[0].Evidence[key]; !ok {
+					t.Fatalf("finding evidence omits %q: %+v", key, findings[0].Evidence)
+				}
+			}
+			if len(findings[0].Evidence) < 4 {
+				t.Fatalf("finding evidence carries nothing specific: %+v", findings[0].Evidence)
+			}
+		})
+	}
+}

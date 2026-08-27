@@ -50,23 +50,58 @@ type RootReport struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// ClaimProbeReport is what one class learned by asking its prescribed claims
+// authority, projected for doctor and inventory. It is per class rather than
+// per candidate because the document is read once per class evaluation.
+//
+// Outcomes counts only candidates that actually reached the gate. A candidate
+// blocked earlier — by a protect marker, by vcs_clean, by vcs_synced — never
+// asked the authority anything, and counting it here would make an unreachable
+// authority look like a working one.
+type ClaimProbeReport struct {
+	AuthorityID   string         `json:"authority_id"`
+	Document      string         `json:"document"`
+	Answering     bool           `json:"answering"`
+	Protocol      string         `json:"protocol"`
+	Reason        string         `json:"reason"`
+	Code          string         `json:"code,omitempty"`
+	Details       map[string]any `json:"details,omitempty"`
+	GeneratedAt   string         `json:"generated_at,omitempty"`
+	ExpiresAt     string         `json:"expires_at,omitempty"`
+	FreshForSecs  int64          `json:"fresh_for_seconds,omitempty"`
+	Outcomes      map[string]int `json:"outcomes"`
+	CoverageRoots []string       `json:"coverage_roots,omitempty"`
+}
+
+// Saturated reports the SPEC §11.1 indeterminate-saturation shape for this one
+// gate: candidates reached it and every single answer was indeterminate. A
+// definite answer — passed, or claimed — is the class working and clears it.
+func (c *ClaimProbeReport) Saturated() bool {
+	if c == nil {
+		return false
+	}
+	asked := c.Outcomes["passed"] + c.Outcomes["claimed"] + c.Outcomes["indeterminate"]
+	return asked > 0 && c.Outcomes["indeterminate"] == asked
+}
+
 type Report struct {
-	Name                 string       `json:"name"`
-	State                string       `json:"state"`
-	DiscoveredCandidates int          `json:"discovered_candidates"`
-	MatchedCandidates    int          `json:"matched_candidates"`
-	EligibleCandidates   int          `json:"eligible_candidates"`
-	PlannedCandidates    int          `json:"planned_candidates"`
-	PlannedActions       int          `json:"planned_actions"`
-	VanishedCandidates   int          `json:"vanished_candidates"`
-	Truncated            bool         `json:"truncated"`
-	Roots                []RootReport `json:"roots"`
-	SelectorDigest       string       `json:"selector_digest"`
-	Assertions           []Assertion  `json:"assertions"`
-	EvidenceSample       []Evidence   `json:"evidence_sample"`
-	Candidates           []Candidate  `json:"-"`
-	Retained             []Candidate  `json:"-"`
-	MatchedPaths         []string     `json:"-"` // compared by doctor; serialising would be unbounded
+	Name                 string            `json:"name"`
+	State                string            `json:"state"`
+	DiscoveredCandidates int               `json:"discovered_candidates"`
+	MatchedCandidates    int               `json:"matched_candidates"`
+	EligibleCandidates   int               `json:"eligible_candidates"`
+	PlannedCandidates    int               `json:"planned_candidates"`
+	PlannedActions       int               `json:"planned_actions"`
+	VanishedCandidates   int               `json:"vanished_candidates"`
+	Truncated            bool              `json:"truncated"`
+	Roots                []RootReport      `json:"roots"`
+	SelectorDigest       string            `json:"selector_digest"`
+	Assertions           []Assertion       `json:"assertions"`
+	EvidenceSample       []Evidence        `json:"evidence_sample"`
+	ActiveClaim          *ClaimProbeReport `json:"active_claim,omitempty"`
+	Candidates           []Candidate       `json:"-"`
+	Retained             []Candidate       `json:"-"`
+	MatchedPaths         []string          `json:"-"` // compared by doctor; serialising would be unbounded
 	vanishedPaths        map[string]struct{}
 	encounteredGitDirs   map[string]struct{}
 }
@@ -169,9 +204,14 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 	report.MatchedCandidates = len(selectable)
 	report.MatchedPaths = selectable
 
+	// One document per class evaluation, not one per candidate: gating is
+	// candidate-atomic, so the run must not be able to see the authority change
+	// its mind between the first candidate and the last.
+	probe := askClaimAuthority(class, now, &report)
+
 	items := make([]evaluatedCandidate, 0, len(selectable))
 	for _, path := range selectable {
-		candidate, safe, pinned, err := evaluateCandidate(path, class, now, &report)
+		candidate, safe, pinned, err := evaluateCandidate(path, class, probe, &report)
 		if err != nil {
 			if recordVanished(&report, path, err) {
 				continue
@@ -183,7 +223,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		items = append(items, evaluatedCandidate{candidate, safe, pinned})
 		if !safe {
 			addEvidence(&report, path, "ineligible", candidate.Reason)
-			if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "vcs_synced:") || strings.HasPrefix(candidate.Reason, "active_claim") {
+			if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "vcs_synced:") || strings.HasPrefix(candidate.Reason, "active_claim:") {
 				report.Retained = append(report.Retained, candidate)
 				addEvidence(&report, path, "retained", candidate.Reason)
 			}
@@ -452,7 +492,37 @@ func selectorMatches(path, name string, isDir, allChildren bool, class config.Cl
 	return matched, nil
 }
 
-func evaluateCandidate(path string, class config.Class, now time.Time, report *Report) (Candidate, bool, bool, error) {
+// askClaimAuthority reads the class's prescribed claims document once. A class
+// that declares no authority gets a nil probe and asks nothing; a class that
+// declares one always gets a probe, because "the authority is not answering" is
+// a fact this class must carry into doctor whether or not any candidate got
+// far enough to ask it.
+func askClaimAuthority(class config.Class, now time.Time, report *Report) *claims.Probe {
+	if class.ActiveClaim == nil || class.ActiveClaim.Document == "" {
+		return nil
+	}
+	probe := claims.Ask(class.ActiveClaim.Document, class.ActiveClaim.AuthorityID, now)
+	projection := &ClaimProbeReport{
+		AuthorityID: class.ActiveClaim.AuthorityID,
+		Document:    class.ActiveClaim.Document,
+		Protocol:    claims.Protocol,
+		Answering:   probe.Answering,
+		Reason:      probe.Reason,
+		Code:        probe.Code,
+		Details:     probe.Details,
+		Outcomes:    map[string]int{"passed": 0, "claimed": 0, "indeterminate": 0},
+	}
+	if probe.Answering {
+		projection.GeneratedAt = probe.GeneratedAt.Format(time.RFC3339)
+		projection.ExpiresAt = probe.ExpiresAt.Format(time.RFC3339)
+		projection.FreshForSecs = int64(probe.FreshFor.Seconds())
+		projection.CoverageRoots = probe.Document.CoverageRoots
+	}
+	report.ActiveClaim = projection
+	return &probe
+}
+
+func evaluateCandidate(path string, class config.Class, probe *claims.Probe, report *Report) (Candidate, bool, bool, error) {
 	c := Candidate{Path: path, Identifier: filepath.Base(path)}
 	pathInfo, err := os.Lstat(path)
 	if err != nil {
@@ -471,6 +541,20 @@ func evaluateCandidate(path string, class config.Class, now time.Time, report *R
 		}
 		if present {
 			c.Reason = "protect_marker:" + marker
+			return c, false, false, nil
+		}
+	}
+	// Liveness is asked before the version-control gates and after the operator's
+	// pin. Two reasons: "an agent is working in it right now" is the answer an
+	// operator most needs to read, and it would otherwise be masked by whatever
+	// a live worktree happens to look like to git; and running status and
+	// remote-containment probes inside a worktree an agent is actively writing
+	// to is contention this class has no reason to cause.
+	if probe != nil {
+		answer := probe.Evaluate(path)
+		report.ActiveClaim.Outcomes[string(answer.Verdict)]++
+		if answer.Verdict != claims.Passed {
+			c.Reason = "active_claim:" + string(answer.Verdict) + ":" + answer.Reason
 			return c, false, false, nil
 		}
 	}
@@ -497,18 +581,6 @@ func evaluateCandidate(path string, class config.Class, now time.Time, report *R
 				c.Reason = "vcs_synced:" + string(verdict.Status) + ":" + verdict.Reason
 				return c, false, false, nil
 			}
-		}
-	}
-	if class.ActiveClaim != nil && class.ActiveClaim.Document != "" {
-		document, err := claims.Read(class.ActiveClaim.Document)
-		if err != nil {
-			c.Reason = "active_claim_indeterminate:" + err.Error()
-			return c, false, false, nil
-		}
-		answer := claims.Evaluate(document, path, now)
-		if answer.Verdict != claims.Passed {
-			c.Reason = "active_claim:" + string(answer.Verdict) + ":" + answer.Reason
-			return c, false, false, nil
 		}
 	}
 	for _, name := range class.RequireSentinels {
