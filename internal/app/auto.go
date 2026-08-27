@@ -89,7 +89,11 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	planning := projectStoragePlan(storageplan.BuildInput{
 		HostID: pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
 		HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities,
-	})
+		// auto never carries an acknowledgement. SPEC §5: auto considers only
+		// eligibility:auto classes, and absence of a human is not approval —
+		// which a stored signature from some earlier sitting would quietly
+		// become if it could be presented here.
+	}, nil)
 	if planning.Err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be projected", map[string]any{"error": planning.Err.Error()})
 	}

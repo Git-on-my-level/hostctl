@@ -842,7 +842,53 @@ recorded plan digest; the next storage schema major MUST move what-may-be-
 destroyed fields out of handler parameters. A `review` class is evaluated for coverage and appears in doctor and
 plan counts, but it is never auto-eligible: candidates that pass every other
 gate are retained with reason `eligibility_review`, and the class contributes
-no plan actions.
+no plan actions **unless a person has acknowledged specific candidates**.
+
+**The acknowledgement path.** `review` means "safe by every rule the
+prescription can state, and a person still decides". Without a second half that
+sentence has no way to end except editing the class to `auto`, which approves
+every candidate the class will ever match rather than the ones on the table
+today. The second half is a document, not a prompt: `hostctl` has no TTY path,
+and a frozen plan must record what authorised it.
+
+`storage review --class NAME` issues a `review-acknowledgement-v1` document
+listing exactly the candidates held by `eligibility_review`, each with the gates
+it passed, its size and age, and its filesystem identity. It is read-only and
+writes no file, exactly as `plan` is. Every candidate arrives `acknowledged:
+false` and `acknowledged_by` empty: issuing a sheet is not approving it, and
+`hostctl` MUST NOT fill in `acknowledged_by` from the invoking account, because
+the account that issued the sheet is not necessarily the person who decides.
+
+`storage plan --acknowledgement PATH` reads a signed document back and plans the
+candidates it approves. The flag MAY repeat, one document per class. Three
+bindings are checked, and each failure is its own registered code:
+
+- **host, prescription digest, and class selector digest.** Approval was given
+  under a set of rules; if the rules moved, the operator approved a different
+  question and the document is void rather than partially honoured.
+- **per-candidate device and inode.** A path can be reused by an entirely
+  different worktree between review and plan. Approval binds to the thing, not
+  the name; a changed identity drops that candidate with a warning naming it.
+- **expiry**, 24 hours from issue. A signature nobody has revisited must not
+  keep authorising removals on a host whose state has moved on.
+
+An acknowledgement is **not** a gate override. The class's gates are evaluated
+at plan time and re-checked per target at apply time exactly as for an `auto`
+class; an approved candidate that has since gone dirty, unsynced, or claimed is
+not planned, and the operator is warned which and why. The document supplies
+only the fact the host cannot derive: a person said yes to these.
+
+The approval is recorded in the frozen plan artifact — class, who acknowledged,
+the document's digest, and the admitted candidate roots — and is therefore
+inside the plan digest. It cannot be attached to a plan afterwards, and cannot
+be stripped from one without invalidating it. The member is omitted entirely
+when no review class contributed, so plans built before the mechanism digest
+identically.
+
+`auto` has no acknowledgement flag, in any form. §5 already requires that it
+consider only `eligibility: auto` classes and never treat absence of a human as
+approval — which a stored signature from an earlier sitting would quietly
+become.
 
 Capabilities: `free_space`, `growth_rate`, `class_plan`, `class_apply`,
 `worktree_reclaim`, `clone_backed_copy`.
@@ -1054,7 +1100,35 @@ ambiguously registered worktree is `skipped_gate`.
 
 A candidate's expansion is the tree in post-order, deepest first, ending with
 the worktree directory, and **then** deregistration of the administrative
-directory, also as literal post-order actions. The ordering is normative. A run
+directory, also as literal post-order actions. The ordering is normative.
+
+Those deregistration actions are the **one designed exception** to §6's rule
+that every action lies inside its candidate root: the administrative directory
+lives inside the repository, not under the worktree. The plan MUST mark them —
+`scope: "administrative"` on the action — rather than leaving apply to infer
+which of two containment rules applies from the paths. A plan containing no
+such action omits the member entirely.
+
+Nothing in the apply substrate can authorise them today, and apply MUST refuse
+them under `plan_worktree_destroy_unsupported` rather than reporting a
+correctly built plan as malformed. Two gaps remain, and both are gate design
+rather than wiring: the candidate-atomic safety probe runs against the
+candidate root and does not cover the administrative directory, and the
+tree-reclaim gate set refuses a worktree's tracked content by design and MUST
+NOT simply be relaxed — that refusal is what stops a repository being reclaimed
+as if it were a cache. The worktree gate set is a different conjunction:
+open handles over the tree *and* the administrative directory, the
+{registered, clean, synced} set re-checked at the candidate root immediately
+before acting, and the ignored-allowlist and credential probes retained
+unchanged, because an ignored `.env` inside a fully synced worktree is exactly
+the content that exists nowhere else.
+
+A whole-worktree candidate whose per-entry expansion exceeds `max_items` MUST
+collapse to a directory unit for the tree, followed by the same, still fully
+expanded, deregistration actions. The item ceiling was never a reason to leave
+the largest worktrees permanently unplannable, and a worktree large enough to
+overflow it is one with a dependency tree in it — which is every worktree worth
+reclaiming. A run
 that stops between the two leaves a stale registration for an absent directory:
 benign, visible, prunable by the version control system, and reported by the
 next doctor. The reverse order would manufacture an *unregistered*

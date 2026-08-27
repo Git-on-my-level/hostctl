@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-review-result/1.0",
+  "description": "Result of `hostctl storage review --class NAME`. The acknowledgement member is the review-acknowledgement-v1 document a person edits and signs; everything beside it is the context that document was issued in, so a reviewer can see what was NOT offered and why.",
+  "type": "object", "additionalProperties": false,
+  "required": ["acknowledgement", "matched_candidates", "awaiting_review", "retained_by_gate", "lifetime_hours", "reclaimable_bytes", "selector_digest", "prescription_digest"],
+  "properties": {
+    "acknowledgement": {"$ref": "#/$defs/acknowledgement"},
+    "matched_candidates": {"type": "integer", "minimum": 0, "description": "every candidate the class selected, before any gate"},
+    "awaiting_review": {"type": "integer", "minimum": 0, "description": "candidates that passed every gate and are held only by eligibility:review; the length of acknowledgement.candidates"},
+    "retained_by_gate": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "candidates NOT offered for review, counted by the gate that held each one. Without it, 'matched 33, review 8' is a riddle."},
+    "lifetime_hours": {"type": "integer", "minimum": 1, "description": "how long the issued acknowledgement may be presented to plan"},
+    "reclaimable_bytes": {"type": "integer", "minimum": 0, "description": "apparent bytes across the candidates awaiting review"},
+    "selector_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "prescription_digest": {"type": "string", "minLength": 1}
+  },
+  "$defs": {
+    "acknowledgement": {
+      "description": "review-acknowledgement-v1. Issued with every candidate acknowledged:false and acknowledged_by empty: issuing a sheet is not approving it. A person sets acknowledged:true on the candidates they approve and acknowledged_by to their own name, and plan refuses a document that approves candidates but names nobody.",
+      "type": "object", "additionalProperties": false,
+      "required": ["protocol", "class", "host_id", "prescription_digest", "selector_digest", "issued_at", "expires_at", "issued_by", "acknowledged_by", "candidates"],
+      "properties": {
+        "protocol": {"const": "review-acknowledgement-v1"},
+        "class": {"type": "string", "minLength": 1},
+        "host_id": {"type": "string", "minLength": 1},
+        "prescription_digest": {"type": "string", "minLength": 1, "description": "approval is void if the prescription moved: it was given under a set of rules"},
+        "selector_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "approval is void if the class's selection and safety rules moved"},
+        "issued_at": {"type": "string", "format": "date-time"},
+        "expires_at": {"type": "string", "format": "date-time"},
+        "issued_by": {"type": "string", "description": "the account that ran storage review; provenance, not approval"},
+        "acknowledged_by": {"type": "string", "description": "the person who approved. hostctl never fills this in."},
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["path", "identifier", "size_bytes", "age_at", "identity", "gates_passed", "acknowledged"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "identifier": {"type": "string"},
+              "size_bytes": {"type": "integer", "minimum": 0},
+              "age_at": {"type": "string"},
+              "identity": {
+                "description": "the candidate's device and inode when it was reviewed. A path can be reused by an entirely different worktree between review and plan; approval is bound to the thing, not the name.",
+                "type": "object", "additionalProperties": false,
+                "required": ["device", "inode"],
+                "properties": {"device": {"type": "string", "minLength": 1}, "inode": {"type": "string", "minLength": 1}}
+              },
+              "gates_passed": {"type": "array", "items": {"type": "string"}, "description": "the proofs the reviewer is being asked to accept"},
+              "acknowledged": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

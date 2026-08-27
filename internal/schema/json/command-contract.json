@@ -95,12 +95,23 @@
       "flags": ["--config", "--class"],
       "result_schema": "storage-doctor.schema.json"
     },
-    "storage.plan": {
-      "argv": ["storage", "plan"],
+    "storage.review": {
+      "argv": ["storage", "review"],
+      "description": "Issue the review-acknowledgement-v1 sheet for one eligibility:review policy class: the candidates that passed every gate the class declares and wait only on a person. Read-only, and writes no file. The caller saves the result, a person sets acknowledged:true on what they approve and acknowledged_by to who they are, and `storage plan --acknowledgement PATH` plans exactly those candidates. Issuing a sheet approves nothing.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [0, 2, 4, 5],
       "flags": ["--config", "--class"],
+      "required_flags": ["--class"],
+      "result_schema": "storage-review.schema.json"
+    },
+    "storage.plan": {
+      "argv": ["storage", "plan"],
+      "description": "Freeze a bounded plan artifact from the current prescription. --acknowledgement takes the path of one review-acknowledgement-v1 document issued by `storage review` and signed by a person; it may repeat, one document per eligibility:review class. An acknowledgement is not a gate override: a review class's gates are evaluated exactly as an auto class's are, and the document supplies only the fact the host cannot derive, which is that a person approved these specific candidates. The approval is recorded in the frozen artifact and is therefore inside its digest.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--class", "--acknowledgement"],
       "result_schema": "storage-plan.schema.json"
     },
     "storage.apply": {

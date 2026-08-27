@@ -145,6 +145,29 @@ func TestValidateRejectionTable(t *testing.T) {
 		mutate func(*testing.T, *storageplan.Artifact, *ValidateInput)
 		want   []string
 	}{
+		// A worktree's deregistration actions are outside the candidate root by
+		// design, so the containment rule must not report them as malformed —
+		// that verdict is true of the shape and wrong about the cause, and
+		// sends the reader hunting for a path mismatch that is not a defect.
+		// They are refused, under a code that says why.
+		"whole-worktree deregistration is refused, not called malformed": {
+			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
+				admin := a.Actions[0]
+				admin.Scope = storageplan.ScopeAdministrative
+				admin.Path = "/var/tmp/hostctl-repo/.git/worktrees/cache-a/HEAD"
+				a.Actions = append(a.Actions, admin)
+				a.Limits.PlannedActionItems = len(a.Actions)
+				*a = reseal(t, *a)
+			},
+			want: []string{ReasonWorktreeDestroyUnsupported},
+		},
+		"an unknown action scope is malformed": {
+			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
+				a.Actions[0].Scope = "somewhere-else"
+				*a = reseal(t, *a)
+			},
+			want: []string{ReasonMalformedAction},
+		},
 		"forged plan: content changed without resealing": {
 			mutate: func(_ *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
 				a.Actions[0].Path = "/var/tmp/hostctl-cache/cache-a/other"

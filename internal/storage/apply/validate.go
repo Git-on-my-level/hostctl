@@ -65,6 +65,9 @@ const (
 	ReasonCapabilityUnsatisfactory = "plan_capability_unsatisfactory"
 	// An action's target identity or path is not a usable literal target.
 	ReasonMalformedAction = "plan_malformed_action"
+	// The plan carries a whole-worktree candidate's deregistration actions,
+	// which no gate in this apply substrate can yet authorise.
+	ReasonWorktreeDestroyUnsupported = "plan_worktree_destroy_unsupported"
 	// limits.planned_action_items disagrees with the actual action count, or the
 	// count exceeds the declared ceiling.
 	ReasonActionCountMismatch = "plan_action_count_mismatch"
@@ -225,6 +228,19 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 		for _, message := range malformedAction(action) {
 			addAction(index, ReasonMalformedAction, message)
 		}
+		// A whole-worktree candidate's deregistration actions are the one
+		// designed exception to containment (SPEC §11.1): the administrative
+		// directory lives inside the repository, not under the worktree.
+		// Nothing in this apply substrate can authorise them yet. The
+		// candidate-atomic safety probe runs against the candidate root, which
+		// does not cover the administrative directory, and the tree-reclaim
+		// gate set refuses a worktree's tracked content by design and must not
+		// simply be relaxed. Refusing under a code that says so beats reporting
+		// a correctly built plan as malformed and sending the reader hunting
+		// for a path mismatch that is not a defect.
+		if action.Scope == storageplan.ScopeAdministrative {
+			addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("action path %q deregisters worktree %q, and this apply substrate cannot yet authorise whole-worktree destruction", action.Path, action.CandidateRoot))
+		}
 		if first, duplicate := seen[action.Path]; duplicate {
 			addAction(index, ReasonMalformedAction, fmt.Sprintf("path %q is already planned as action %d", action.Path, first))
 		} else {
@@ -316,8 +332,11 @@ func malformedAction(action storageplan.Action) []string {
 		messages = append(messages, fmt.Sprintf("action candidate root %q is not absolute", action.CandidateRoot))
 	// Containment is only askable of a path that is itself well formed; a
 	// malformed path is one defect and should report one message.
-	case !pathMalformed && action.Path != action.CandidateRoot && !strings.HasPrefix(action.Path, strings.TrimSuffix(action.CandidateRoot, "/")+"/"):
+	case !pathMalformed && action.Scope != storageplan.ScopeAdministrative && action.Path != action.CandidateRoot && !strings.HasPrefix(action.Path, strings.TrimSuffix(action.CandidateRoot, "/")+"/"):
 		messages = append(messages, fmt.Sprintf("action path %q is not inside its candidate root %q", action.Path, action.CandidateRoot))
+	}
+	if action.Scope != "" && action.Scope != storageplan.ScopeAdministrative {
+		messages = append(messages, fmt.Sprintf("action scope %q is not a known scope", action.Scope))
 	}
 	switch action.Operation {
 	case "remove_file", "remove_directory":
@@ -407,6 +426,7 @@ func Codes() []string {
 		ReasonConfigNotReady, ReasonDigestMismatch, ReasonExpired, ReasonFutureDated,
 		ReasonHostMismatch, ReasonHostctlVersionMismatch, ReasonMalformedAction,
 		ReasonSchemaUnsupported, ReasonTimestampMalformed, ReasonTruncated,
+		ReasonWorktreeDestroyUnsupported,
 	}
 	sort.Strings(codes)
 	return codes

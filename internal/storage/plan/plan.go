@@ -16,10 +16,15 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/eval"
+	"hostctl/internal/storage/review"
 	"hostctl/internal/vcs"
 )
 
 const SchemaVersion = "2.0"
+
+// ScopeAdministrative marks the deregistration half of a whole-worktree
+// candidate's expansion.
+const ScopeAdministrative = "administrative"
 
 type Identity struct {
 	Device string `json:"device"`
@@ -42,7 +47,20 @@ type Action struct {
 	// none of it, and it cannot do that unless the plan says which actions
 	// belong together. Reconstructing the grouping from path prefixes at apply
 	// time would be a guess: candidates within one class can nest.
-	CandidateRoot      string   `json:"candidate_root"`
+	CandidateRoot string `json:"candidate_root"`
+	// Scope distinguishes the two kinds of action a candidate can expand into.
+	// The default, omitted, is the candidate's own tree, and every such action
+	// lies inside the candidate root. "administrative" is the SPEC §11.1
+	// deregistration half of a whole-worktree candidate: the worktree's
+	// administrative directory lives inside its repository, not under the
+	// worktree, so these actions are deliberately outside the candidate root
+	// and are the one exception to containment.
+	//
+	// It is a field rather than an inference because apply must never guess
+	// which of two safety rules an action falls under, and because a plan that
+	// contains no such action omits the member entirely and digests exactly as
+	// it did before the field existed.
+	Scope              string   `json:"scope,omitempty"`
 	Path               string   `json:"path"`
 	Operation          string   `json:"operation"`
 	FilesystemIdentity string   `json:"expected_filesystem_device"`
@@ -76,6 +94,21 @@ type ClassCounts struct {
 	TruncationReasons  []string `json:"truncation_reasons"`
 }
 
+// ReviewAcknowledgement records, inside the frozen plan, that a person
+// approved specific candidates of a review class. It is part of the artifact
+// and therefore part of its digest: the approval travels with the plan into
+// apply and into the journal, and cannot be attached to a plan afterwards.
+type ReviewAcknowledgement struct {
+	Class          string `json:"class"`
+	AcknowledgedBy string `json:"acknowledged_by"`
+	IssuedAt       string `json:"issued_at"`
+	DocumentDigest string `json:"document_digest"`
+	// Candidates are the approved candidate roots this plan actually admitted,
+	// which is not necessarily every path the document approved: one that has
+	// since failed a gate, changed identity, or vanished is not here.
+	Candidates []string `json:"candidates"`
+}
+
 type Artifact struct {
 	SchemaVersion        string                 `json:"schema_version"`
 	HostID               string                 `json:"host_id"`
@@ -92,7 +125,10 @@ type Artifact struct {
 	ClassCounts          map[string]ClassCounts `json:"class_counts"`
 	Actions              []Action               `json:"actions"`
 	Limits               Limits                 `json:"limits"`
-	Digest               string                 `json:"digest,omitempty"`
+	// ReviewAcknowledgements is omitted entirely when no review class
+	// contributed, so a plan that predates the mechanism digests identically.
+	ReviewAcknowledgements []ReviewAcknowledgement `json:"review_acknowledgements,omitempty"`
+	Digest                 string                  `json:"digest,omitempty"`
 }
 
 type BuildInput struct {
@@ -105,6 +141,12 @@ type BuildInput struct {
 	Storage        *config.Storage
 	Capabilities   contract.CapabilitySet
 	Reports        map[string]eval.Report
+	// Acknowledgements are the operator confirmations presented for review
+	// classes, keyed by class name, already restricted to candidates that
+	// still pass the class's gates and still have the identity that was
+	// approved. A review class with no binding contributes no actions, exactly
+	// as before.
+	Acknowledgements map[string]review.Binding
 }
 
 func Build(input BuildInput) (Artifact, error) {
@@ -151,18 +193,54 @@ func Build(input BuildInput) (Artifact, error) {
 		}
 		class := input.Storage.Classes[className]
 		if class.Eligibility == "review" {
-			counts := artifact.ClassCounts[className]
-			counts.VanishedCandidates = report.VanishedCandidates
-			artifact.ClassCounts[className] = counts
-			input.Reports[className] = report
-			continue
-		}
-		for _, retained := range report.Retained {
-			subPaths, err := retainedSubActions(retained.Path, class.HandlerParameters.SubActions, &report)
-			if err != nil {
-				return Artifact{}, fmt.Errorf("class %s retained sub-actions: %w", className, err)
+			// A review class contributes nothing unless a person said so, in
+			// writing, for these exact candidates. That is the whole difference
+			// between review and auto, and it is enforced here rather than in
+			// the gates: every gate already passed, which is why these
+			// candidates are on the sheet at all.
+			binding, acknowledged := input.Acknowledgements[className]
+			if !acknowledged || len(binding.Approved) == 0 {
+				counts := artifact.ClassCounts[className]
+				counts.VanishedCandidates = report.VanishedCandidates
+				artifact.ClassCounts[className] = counts
+				input.Reports[className] = report
+				continue
 			}
-			paths = append(paths, subPaths...)
+			admitted := []string{}
+			for _, retained := range report.Retained {
+				if retained.Reason != "eligibility_review" {
+					continue
+				}
+				if _, ok := binding.Approved[filepath.Clean(retained.Path)]; !ok {
+					continue
+				}
+				admitted = append(admitted, retained.Path)
+			}
+			sort.Strings(admitted)
+			paths = append(paths, admitted...)
+			candidatePaths = make(map[string]struct{}, len(admitted))
+			for _, path := range admitted {
+				candidatePaths[path] = struct{}{}
+			}
+			counts := artifact.ClassCounts[className]
+			counts.EligibleCandidates = len(admitted)
+			artifact.ClassCounts[className] = counts
+			artifact.ReviewAcknowledgements = append(artifact.ReviewAcknowledgements, ReviewAcknowledgement{
+				Class: className, AcknowledgedBy: binding.AcknowledgedBy, IssuedAt: binding.IssuedAt,
+				DocumentDigest: binding.DocumentDigest, Candidates: admitted,
+			})
+		}
+		// Sub-actions prune destroyable descendants of *retained* candidates,
+		// which for a review class would touch candidates nobody acknowledged.
+		// A review class contributes only what was signed for.
+		if class.Eligibility != "review" {
+			for _, retained := range report.Retained {
+				subPaths, err := retainedSubActions(retained.Path, class.HandlerParameters.SubActions, &report)
+				if err != nil {
+					return Artifact{}, fmt.Errorf("class %s retained sub-actions: %w", className, err)
+				}
+				paths = append(paths, subPaths...)
+			}
 		}
 		sort.Strings(paths)
 		classItems := 0
@@ -181,17 +259,26 @@ func Build(input BuildInput) (Artifact, error) {
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
 			}
-			if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+			destroysWorktree := class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree"
+			// The administrative directory is deregistered after the tree, never
+			// before: the reverse order would manufacture an unregistered
+			// worktree-shaped directory that this class can then never touch
+			// again, so a crash would strand precisely what it exists to remove
+			// (SPEC §11.1). It is a small, separate tree and stays fully
+			// expanded per entry even when the worktree itself collapses to a
+			// directory unit.
+			var adminActions []Action
+			if destroysWorktree {
 				admin, adminErr := vcs.AdminDir(path)
 				if adminErr != nil {
 					return Artifact{}, fmt.Errorf("class %s target %s admin dir: %w", className, path, adminErr)
 				}
-				adminActions, adminErr := expand(className, admin, &report)
+				adminActions, adminErr = expand(className, admin, &report)
 				if adminErr != nil {
 					return Artifact{}, fmt.Errorf("class %s target %s admin expand: %w", className, path, adminErr)
 				}
 				for i := range adminActions {
-					adminActions[i].CandidateRoot = path
+					adminActions[i].CandidateRoot, adminActions[i].Scope = path, ScopeAdministrative
 				}
 				actions = append(actions, adminActions...)
 			}
@@ -216,10 +303,23 @@ func Build(input BuildInput) (Artifact, error) {
 				// live host means the largest trees — the ones reclaim is for — are
 				// exactly the ones never reclaimed. The byte ceiling is not negotiable
 				// by representation: a tree over max_action_bytes stays skipped.
+				//
+				// A whole-worktree candidate ends its own tree with the
+				// worktree directory and then continues into the administrative
+				// directory, so the last action of the expansion is not the
+				// candidate root. Test the tree's own last action instead: a
+				// worktree collapses to a directory unit followed by the same
+				// deregistration actions, in the same normative order. Without
+				// this, every worktree with more entries than max_items is
+				// permanently unplannable — which on a live host is every
+				// worktree with a node_modules in it, and those are the ones
+				// worth reclaiming.
+				treeEnd := len(actions) - len(adminActions) - 1
 				collapsible := len(actions) > artifact.Limits.MaxActionItems &&
 					expansionBytes <= artifact.Limits.MaxActionBytes &&
-					actions[len(actions)-1].Operation == "remove_directory" &&
-					actions[len(actions)-1].Path == path
+					treeEnd >= 0 &&
+					actions[treeEnd].Operation == "remove_directory" &&
+					actions[treeEnd].Path == path
 				if _, isCandidate := candidatePaths[path]; collapsible && isCandidate {
 					unit, unitErr := expandRoot(className, path, &report)
 					if unitErr != nil {
@@ -228,8 +328,12 @@ func Build(input BuildInput) (Artifact, error) {
 					if len(unit) == 0 {
 						continue
 					}
-					if unit[0].Metadata.SizeBytes <= artifact.Limits.MaxActionBytes {
-						actions, expansionBytes = unit, unit[0].Metadata.SizeBytes
+					unitBytes := unit[0].Metadata.SizeBytes
+					for _, action := range adminActions {
+						unitBytes += action.Metadata.SizeBytes
+					}
+					if unitBytes <= artifact.Limits.MaxActionBytes && len(unit)+len(adminActions) <= artifact.Limits.MaxActionItems {
+						actions, expansionBytes = append(unit, adminActions...), unitBytes
 					} else {
 						limitClass(&artifact, className, "candidate_exceeds_limit")
 						continue

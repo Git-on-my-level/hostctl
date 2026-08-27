@@ -467,9 +467,28 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	if remove == nil {
 		remove = os.Remove
 	}
-	candidateActionCount := map[string]int{}
+	// A directory unit is one remove_directory action whose path is the
+	// candidate root and which stands for the whole tree beneath it. Apply may
+	// execute it recursively only when no other action of the same candidate
+	// lies inside that tree: a per-entry sibling would race the recursive
+	// removal, and its own recorded inode identity could never be re-checked.
+	//
+	// A whole-worktree candidate is the case that made the earlier
+	// sole-action test too narrow. Its expansion is the tree followed by the
+	// administrative directory's own per-entry actions, which live outside the
+	// tree and are still individually pinned, so the tree is still nobody
+	// else's business. Refusing to collapse it left every worktree with more
+	// entries than max_items permanently unplannable.
+	candidateDirectoryUnit := map[string]bool{}
+	candidateOtherInTree := map[string]bool{}
 	for _, action := range artifact.Actions {
-		candidateActionCount[action.CandidateRoot]++
+		if action.Path == action.CandidateRoot && action.Operation == "remove_directory" {
+			candidateDirectoryUnit[action.CandidateRoot] = true
+			continue
+		}
+		if withinTree(action.CandidateRoot, action.Path) {
+			candidateOtherInTree[action.CandidateRoot] = true
+		}
 	}
 	processed, authorizedBytes, probes := 0, int64(0), 0
 	limitedReason := ""
@@ -553,7 +572,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
 							return finishMutatingApply(envelope, result, held, journal, before, source, a, contract.ExitOperational, "apply_journal_failed", report.Reason, "")
 						}
-						directoryUnit := a.ApplyRemove == nil && action.Operation == "remove_directory" && action.Path == action.CandidateRoot && candidateActionCount[action.CandidateRoot] == 1
+						directoryUnit := a.ApplyRemove == nil && action.Operation == "remove_directory" && action.Path == action.CandidateRoot &&
+							candidateDirectoryUnit[action.CandidateRoot] && !candidateOtherInTree[action.CandidateRoot]
 						measuredBytes := reclaimableBytes(action.Path, info, directoryUnit)
 						doRemove := remove
 						if directoryUnit {
@@ -1079,6 +1099,15 @@ type applySafetyVerdict struct {
 // reclaimableBytes is what the journal should compare to df. A directory inode
 // size is metadata, not the tree. Directory-unit apply must count regular files
 // before RemoveAll or ineffective_reclaim fires on every real reclaim.
+// withinTree reports whether path lies strictly beneath root. String prefixes
+// alone would make /a/bc look like a child of /a/b.
+func withinTree(root, path string) bool {
+	if root == "" || root == path {
+		return false
+	}
+	return strings.HasPrefix(path, strings.TrimSuffix(root, string(os.PathSeparator))+string(os.PathSeparator))
+}
+
 func reclaimableBytes(path string, info os.FileInfo, directoryUnit bool) int64 {
 	if info == nil {
 		return 0
