@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -21,6 +22,7 @@ import (
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/storage/review"
 )
 
 type fakeStorage struct {
@@ -1003,5 +1005,133 @@ func TestDoctorFailsOnAnUnanswerableActiveClaimGate(t *testing.T) {
 				t.Fatalf("finding evidence carries nothing specific: %+v", findings[0].Evidence)
 			}
 		})
+	}
+}
+
+// The whole operator path, end to end: a review class holds candidates, a
+// person is handed a sheet, signs part of it, and plan acts on exactly that
+// part and records who said so.
+func TestReviewSheetIsIssuedSignedAndPlanned(t *testing.T) {
+	now := fixtureNow()
+	target := t.TempDir()
+	for _, name := range []string{"approved", "declined"} {
+		if err := os.MkdirAll(filepath.Join(target, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(target, name, "leaf"), []byte("payload"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reviewClass := fmt.Sprintf(`,"worktrees":{"eligibility":"review","handler":"bounded_tree","handler_parameters":{"discovery":{"mode":"bounded"},"sub_actions":[]},"roots":[{"path":%q,"max_depth":1,"all_children":true,"exclude_names":[]}],"name_globs":[],"protect_markers":["DISK_SPACE_KEEP"],"disposable_markers":[],"sentinels":{},"require_sentinels":[],"age":{"source":"self","min_age_hours":0,"exclude_globs":[]},"exact_pins":[],"coverage":{"min_discovered_items":1,"min_matched_items":1},"description":"review fixture"}`, target)
+	contents := appConfig("darwin:LIVE", now.Add(-time.Hour), now.Add(time.Hour), "")
+	contents = strings.Replace(contents, `"description":"cache"}}`, `"description":"cache"}`+reviewClass+`}`, 1)
+	configRoot := t.TempDir()
+	appWriteConfig(t, configRoot, contents)
+	appInitGit(t, configRoot)
+
+	newApp := func() *App {
+		return &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: &fakeStorage{}, Host: func() contract.Host {
+			id, evidence := "darwin:LIVE", "fixture"
+			return contract.Host{ID: &id, Basis: "probe", Evidence: &evidence}
+		}}
+	}
+
+	// 1. Issue the sheet.
+	a := newApp()
+	request, err := a.Parse([]string{"storage", "review", "--class", "worktrees", "--config", configRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, exit := a.Run(request)
+	if exit != contract.ExitOK {
+		t.Fatalf("review exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	result := envelope.Result.(map[string]any)
+	if got := result["awaiting_review"].(int); got != 2 {
+		t.Fatalf("awaiting_review=%d want 2", got)
+	}
+	document := result["acknowledgement"].(review.Document)
+	if document.AcknowledgedBy != "" {
+		t.Fatal("issuing the sheet signed it")
+	}
+
+	// 2. A person approves one of the two and signs it.
+	approved := filepath.Join(target, "approved")
+	document.AcknowledgedBy = "david"
+	for i := range document.Candidates {
+		document.Candidates[i].Acknowledged = document.Candidates[i].Path == approved
+	}
+	sheetPath := filepath.Join(t.TempDir(), "worktrees.ack.json")
+	data, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sheetPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Plan without the sheet acts on nothing.
+	a = newApp()
+	request, err = a.Parse([]string{"storage", "plan", "--class", "worktrees", "--config", configRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, exit = a.Run(request)
+	if exit != contract.ExitOK {
+		t.Fatalf("plan exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	if bare := envelope.Result.(storageplan.Artifact); len(bare.Actions) != 0 {
+		t.Fatalf("a review class planned %d actions with no acknowledgement", len(bare.Actions))
+	}
+
+	// 4. Plan with the sheet acts on exactly what was approved.
+	a = newApp()
+	request, err = a.Parse([]string{"storage", "plan", "--class", "worktrees", "--config", configRoot, "--acknowledgement", sheetPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, exit = a.Run(request)
+	if exit != contract.ExitOK {
+		t.Fatalf("acknowledged plan exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	artifact := envelope.Result.(storageplan.Artifact)
+	if len(artifact.Actions) == 0 {
+		t.Fatal("an acknowledged review candidate planned nothing")
+	}
+	for _, action := range artifact.Actions {
+		if !strings.HasPrefix(action.Path, approved) {
+			t.Fatalf("plan touched %s, which nobody approved", action.Path)
+		}
+	}
+	if len(artifact.ReviewAcknowledgements) != 1 || artifact.ReviewAcknowledgements[0].AcknowledgedBy != "david" {
+		t.Fatalf("the plan did not record who approved: %+v", artifact.ReviewAcknowledgements)
+	}
+
+	// 5. A sheet issued against a prescription that has since moved is void,
+	//    because the operator approved a different question.
+	moved := strings.Replace(contents, `"min_age_hours":0`, `"min_age_hours":1`, 1)
+	movedRoot := t.TempDir()
+	appWriteConfig(t, movedRoot, moved)
+	appInitGit(t, movedRoot)
+	a = newApp()
+	request, err = a.Parse([]string{"storage", "plan", "--class", "worktrees", "--config", movedRoot, "--acknowledgement", sheetPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, exit = a.Run(request)
+	if exit != contract.ExitRefusal {
+		t.Fatalf("a sheet issued against another prescription was honoured: exit=%d", exit)
+	}
+	if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "review_acknowledgement_unbound" {
+		t.Fatalf("errors=%+v", envelope.Errors)
+	}
+	if _, ok := envelope.Errors[0].Details["binding"]; !ok {
+		t.Fatalf("the refusal did not name which binding failed: %+v", envelope.Errors[0].Details)
+	}
+
+	// 6. auto never accepts an acknowledgement at all: absence of a human is
+	//    not approval, and neither is a signature from an earlier sitting.
+	if _, err := a.Parse([]string{"storage", "auto", "--class", "worktrees", "--acknowledgement", sheetPath}); err == nil {
+		t.Fatal("storage auto accepted an acknowledgement")
 	}
 }

@@ -123,6 +123,11 @@ func harnessRequiredFlagArgs(command harnessCommand) []string {
 			args = append(args, "--plan", "/nonexistent/conformance-plan.json")
 		case "--operation":
 			args = append(args, "--operation", "install")
+		case "--class":
+			// A class name no fixture prescribes. `storage review` must produce
+			// a well-formed envelope for a class that is not there, exactly as
+			// apply must for a plan file that is not there.
+			args = append(args, "--class", "conformance-fabricated-class")
 		default:
 			args = append(args, flag)
 		}

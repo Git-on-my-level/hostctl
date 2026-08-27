@@ -19,6 +19,7 @@ import (
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/storage/review"
 	"hostctl/internal/supervisor"
 )
 
@@ -83,6 +84,10 @@ type Request struct {
 	// MatchedSet is the inventory-only opt-in that includes the pre-budget
 	// matched candidate paths in the result. Default inventory stays bounded.
 	MatchedSet bool
+	// Acknowledgements are the `--acknowledgement <path>` documents presented
+	// to `storage plan`, one per review class. Each names the class it
+	// approves, so the flag may repeat and order does not matter.
+	Acknowledgements []string
 }
 
 func (a *App) Run(request Request) (contract.Envelope, int) {
@@ -127,7 +132,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 			envelope.Warnings = append(envelope.Warnings, contract.ConfigWarning(source.Identity))
 		}
 		return envelope, contract.ExitOK
-	case "capabilities.storage", "storage.status", "storage.inventory", "storage.doctor", "storage.plan":
+	case "capabilities.storage", "storage.status", "storage.inventory", "storage.doctor", "storage.plan", "storage.review":
 		return a.runStorage(request, source, envelope)
 	case "storage.apply":
 		return a.runStorageApply(request, source, envelope)
@@ -254,7 +259,7 @@ func configSourceFailure(envelope contract.Envelope, err error) (contract.Envelo
 }
 
 func (a *App) runStorage(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
-	if (request.Command == "storage.doctor" || request.Command == "storage.plan") && source.Identity.State != "ready" {
+	if (request.Command == "storage.doctor" || request.Command == "storage.plan" || request.Command == "storage.review") && source.Identity.State != "ready" {
 		notReadyNextActions(&envelope, request, source, true)
 		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "prescription agreement requires a ready config source", contract.ConfigStateDetails(source.Identity))
 	}
@@ -263,7 +268,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "matched-set inventory requires a ready config source", contract.ConfigStateDetails(source.Identity))
 	}
 	storage := source.Storage
-	if (request.Command == "storage.doctor" || request.Command == "storage.plan" || (request.Command == "storage.inventory" && request.MatchedSet)) && request.Class != "" {
+	if (request.Command == "storage.doctor" || request.Command == "storage.plan" || request.Command == "storage.review" || (request.Command == "storage.inventory" && request.MatchedSet)) && request.Class != "" {
 		scoped, err := scopedStorage(source.Storage, request.Class)
 		if err != nil {
 			return envelope, envelope.Fail(contract.ExitConfig, "storage_class_unknown", err.Error(), map[string]any{"class": request.Class})
@@ -322,13 +327,27 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 	if probeErr != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "storage capacity facts could not be verified", map[string]any{"adapter": a.Storage.AdapterID(), "error": probeErr.Error()})
 	}
+	if request.Command == "storage.review" {
+		return a.runStorageReview(request, source, envelope, storage)
+	}
+	var acknowledgements map[string]review.Document
+	if len(request.Acknowledgements) > 0 {
+		loaded, ackErr := loadAcknowledgements(request.Acknowledgements)
+		if ackErr != nil {
+			return envelope, acknowledgementRefusal(&envelope, ackErr)
+		}
+		acknowledgements = loaded
+	}
 	var planning storagePlanningProjection
 	if request.Command == "storage.plan" || request.Command == "storage.doctor" {
 		capabilities := a.Storage.Capabilities(&first, nil, a.Now())
 		if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 		}
-		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities})
+		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities}, acknowledgements)
+		if planning.AckErr != nil {
+			return envelope, acknowledgementRefusal(&envelope, planning.AckErr)
+		}
 		if planning.Err != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be projected", map[string]any{"error": planning.Err.Error()})
 		}
@@ -343,6 +362,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			return envelope, exit
 		}
 		envelope.Result = planning.Artifact
+		warnRejectedAcknowledgements(&envelope, planning.Rejections)
 		if vanished := vanishedCount(planning.Artifact); vanished > 0 {
 			envelope.Warnings = append(envelope.Warnings, contract.Message{Code: "storage_plan_vanished_candidates", Message: "one or more candidates disappeared while the plan was frozen", Details: map[string]any{"vanished_candidates": vanished}})
 		}
@@ -444,19 +464,33 @@ type storagePlanningProjection struct {
 	Reports   map[string]storageeval.Report
 	Err       error
 	Available bool
+	// AckErr is the presented acknowledgement's own refusal, kept apart from
+	// Err because a bad sheet is the operator's paperwork, not a projection
+	// failure, and carries its own code and details.
+	AckErr *review.Error
+	// Rejections are approved candidates this run declined to plan, per class.
+	Rejections map[string][]review.Rejection
 }
 
 // projectStoragePlan is the sole answer to "what action set would be produced" for both
 // storage plan and storage doctor. It evaluates the selected classes once, applies each
 // class's own plan budget, then projects the artifact's candidate-root and
 // literal-action plan counts back into the doctor reports.
-func projectStoragePlan(input storageplan.BuildInput) storagePlanningProjection {
+func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[string]review.Document) storagePlanningProjection {
 	reports := evaluateClasses(input.Storage, input.Now)
 	projection := storagePlanningProjection{Reports: reports}
 	for _, report := range reports {
 		if report.State != "healthy" {
 			return projection
 		}
+	}
+	if len(acknowledgements) > 0 {
+		bindings, rejections, ackErr := bindAcknowledgements(acknowledgements, reports, input.Storage, input.HostID, pointerValue(input.Source.Digest), input.Now)
+		if ackErr != nil {
+			projection.AckErr = ackErr
+			return projection
+		}
+		input.Acknowledgements, projection.Rejections = bindings, rejections
 	}
 	input.Reports = reports
 	artifact, err := storageplan.Build(input)
@@ -1041,6 +1075,14 @@ func nextStoragePlanClass(envelope *contract.Envelope, class string) {
 	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan_class", Message: "the plan stopped early at a class budget; re-plan that class alone to see its full action set", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan", "--class", class}, "class": class}})
 }
 
+func nextStorageReview(envelope *contract.Envelope, class string) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_review", Message: "this class holds candidates that passed every gate and wait only on a person; issue its acknowledgement sheet", Details: map[string]any{"argv": []string{"hostctl", "storage", "review", "--class", class}, "class": class}})
+}
+
+func nextStoragePlanAcknowledged(envelope *contract.Envelope, class string) {
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan_acknowledged", Message: "save this sheet, set acknowledged:true on the candidates you approve and acknowledged_by to your name, then plan it", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan", "--class", class, "--acknowledgement", "PATH"}, "class": class}})
+}
+
 func nextStoragePlan(envelope *contract.Envelope) {
 	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan", Message: "freeze and review the current host's storage plan", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}})
 }
@@ -1185,6 +1227,12 @@ func (a *App) Parse(args []string) (Request, error) {
 				return Request{}, fmt.Errorf("--matched-set may be specified once")
 			}
 			request.MatchedSet = true
+		case "--acknowledgement":
+			if i+1 >= len(args) {
+				return Request{}, fmt.Errorf("--acknowledgement requires one acknowledgement document path")
+			}
+			i++
+			request.Acknowledgements = append(request.Acknowledgements, args[i])
 		default:
 			positionals = append(positionals, args[i])
 		}
@@ -1200,7 +1248,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "capabilities.supervisor"
 	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
 		request.Command = "supervisor." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto"):
+	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "review"):
 		request.Command = "storage." + positionals[1]
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
 		request.Command = "config.source." + positionals[2]
@@ -1209,13 +1257,25 @@ func (a *App) Parse(args []string) (Request, error) {
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
 		// documented no-envelope exception, and `hostctl help` is its structured
 		// counterpart.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {help [--topic NAME]|explain --code CODE|context|schema|version|capabilities storage|supervisor|storage status|inventory|doctor|plan|apply|auto|supervisor plan|apply|config lint --config DIR|config source init|status|update}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--class NAME] {help [--topic NAME]|explain --code CODE|context|schema|version|capabilities storage|supervisor|storage status|inventory|doctor|review --class NAME|plan [--acknowledgement PATH]|apply|auto|supervisor plan|apply|config lint --config DIR|config source init|status|update}")
 	}
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage")
 	}
-	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.inventory" {
-		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, and storage inventory")
+	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.inventory" && request.Command != "storage.review" {
+		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, storage inventory, and storage review")
+	}
+	// A review sheet is issued for one named class. Issuing one document
+	// covering several classes would make a single signature approve work in
+	// more than one place, which is the opposite of what per-candidate
+	// acknowledgement is for.
+	if request.Command == "storage.review" && request.Class == "" {
+		return Request{}, fmt.Errorf("storage review requires --class NAME")
+	}
+	// SPEC §5: auto considers only eligibility:auto classes and never treats
+	// absence of a human as approval, so it has no acknowledgement flag at all.
+	if len(request.Acknowledgements) > 0 && request.Command != "storage.plan" {
+		return Request{}, fmt.Errorf("--acknowledgement is valid only for storage plan")
 	}
 	if request.MatchedSet && request.Command != "storage.inventory" {
 		return Request{}, fmt.Errorf("--matched-set is valid only for storage inventory")

@@ -15,6 +15,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/eval"
+	"hostctl/internal/storage/review"
 )
 
 // TestPlanCanonicalizationIsTheSharedRule proves this package's digest is the
@@ -341,5 +342,233 @@ func TestWorktreeArtifactsPlanOneActionForAFatTree(t *testing.T) {
 	}
 	if artifact.Actions[0].Metadata.SizeBytes < 20 {
 		t.Fatalf("directory-unit plan must journal file bytes, got %d", artifact.Actions[0].Metadata.SizeBytes)
+	}
+}
+
+// A review class is the prescription saying "safe by every rule I can state,
+// and a person still decides". These are the two halves of that sentence.
+func TestReviewClassPlansOnlyWhatAPersonApproved(t *testing.T) {
+	root := t.TempDir()
+	names := []string{"approved", "declined"}
+	for _, name := range names {
+		target := filepath.Join(root, name)
+		if err := os.Mkdir(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(target, "leaf"), []byte("payload"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approved := filepath.Join(root, "approved")
+
+	class := config.Class{Eligibility: "review", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}}
+	now := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
+	report := eval.Evaluate("worktrees", class, time.Now().Add(time.Second))
+	if report.EligibleCandidates != 0 || len(report.Retained) != 2 {
+		t.Fatalf("fixture is not a review class holding two candidates: %+v", report)
+	}
+	for _, retained := range report.Retained {
+		if retained.Reason != "eligibility_review" {
+			t.Fatalf("fixture candidate %s was held by %s, not by the review rule", retained.Path, retained.Reason)
+		}
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"worktrees": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 100
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	input := func() BuildInput {
+		return BuildInput{HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "2.1.0", HostctlVersion: "0.3.0", Now: now, Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Reports: map[string]eval.Report{"worktrees": report}}
+	}
+
+	// Without an acknowledgement the class contributes nothing, and the plan
+	// digests exactly as it did before the mechanism existed: the new member
+	// is omitted rather than emitted empty.
+	unacknowledged, err := Build(input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unacknowledged.Actions) != 0 || unacknowledged.ReviewAcknowledgements != nil {
+		t.Fatalf("a review class acted without a person: %d actions, acks %+v", len(unacknowledged.Actions), unacknowledged.ReviewAcknowledgements)
+	}
+	encoded, err := json.Marshal(unacknowledged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "review_acknowledgements") {
+		t.Fatalf("an unacknowledged plan carries the member and so cannot digest identically to an older one: %s", encoded)
+	}
+
+	// With one, exactly the approved candidate is planned, and the plan says
+	// who approved it.
+	identity, identityErr := review.IdentityOf(approved)
+	if identityErr != nil {
+		t.Fatal(identityErr)
+	}
+	withAck := input()
+	withAck.Acknowledgements = map[string]review.Binding{"worktrees": {
+		Class: "worktrees", AcknowledgedBy: "david", IssuedAt: "2026-08-26T11:00:00Z",
+		DocumentDigest: "sha256:bb00000000000000000000000000000000000000000000000000000000000000",
+		Approved:       map[string]review.Identity{approved: identity},
+	}}
+	artifact, err := Build(withAck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) == 0 {
+		t.Fatal("an acknowledged review candidate planned nothing")
+	}
+	for _, action := range artifact.Actions {
+		if !strings.HasPrefix(action.Path, approved) {
+			t.Fatalf("the plan touched %s, which nobody approved", action.Path)
+		}
+	}
+	if counts := artifact.ClassCounts["worktrees"]; counts.PlannedCandidates != 1 || counts.EligibleCandidates != 1 {
+		t.Fatalf("class counts do not describe one acknowledged candidate: %+v", counts)
+	}
+	if len(artifact.ReviewAcknowledgements) != 1 {
+		t.Fatalf("the plan did not record the approval: %+v", artifact.ReviewAcknowledgements)
+	}
+	recorded := artifact.ReviewAcknowledgements[0]
+	if recorded.AcknowledgedBy != "david" || recorded.DocumentDigest == "" || len(recorded.Candidates) != 1 || recorded.Candidates[0] != approved {
+		t.Fatalf("the recorded approval is not the one that was given: %+v", recorded)
+	}
+
+	// The approval is inside the digest: it cannot be attached to a plan
+	// afterwards, and cannot be stripped from one without invalidating it.
+	stripped := artifact
+	stripped.ReviewAcknowledgements = nil
+	strippedDigest, err := Digest(stripped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strippedDigest == artifact.Digest {
+		t.Fatal("removing the recorded approval left the plan digest unchanged")
+	}
+}
+
+// A worktree with more entries than max_items must not be permanently
+// unplannable. It collapses to a directory unit exactly as an overflowing
+// bounded-tree candidate does, and the deregistration half stays fully expanded
+// after it, in the order SPEC §11.1 makes normative.
+//
+// This is the same defect d924138 fixed for bounded trees, reappearing in the
+// worktree scope because a worktree's expansion does not end at the candidate
+// root. On m4-air it made 7 of 8 gate-passing worktrees unplannable.
+func TestFatWorktreeCollapsesToADirectoryUnitAndStillDeregisters(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	linked := filepath.Join(root, "linked")
+	run := func(dir string, args ...string) {
+		t.Helper()
+		gitBinary := "git"
+		if _, err := os.Stat("/usr/bin/git"); err == nil {
+			gitBinary = "/usr/bin/git"
+		}
+		cmd := exec.Command(gitBinary, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origin := filepath.Join(root, "origin.git")
+	run(root, "init", "-q", "--bare", "-b", "main", origin)
+	run(main, "init", "-q", "-b", "main")
+	run(main, "commit", "--allow-empty", "-qm", "one")
+	run(main, "remote", "add", "origin", origin)
+	run(main, "push", "-q", "origin", "main")
+	run(main, "worktree", "add", "-q", linked)
+	admin, err := os.ReadFile(filepath.Join(linked, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminDir := strings.TrimSpace(strings.TrimPrefix(string(admin), "gitdir: "))
+	// Untracked files would block destroy scope, so the fat tree is ignored
+	// build output, which is what actually makes real worktrees fat.
+	if err := os.WriteFile(filepath.Join(linked, ".gitignore"), []byte("node_modules/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(linked, "add", ".gitignore")
+	run(linked, "commit", "-qm", "ignore")
+	run(linked, "push", "-q", "origin", "HEAD:refs/heads/fat")
+	fat := filepath.Join(linked, "node_modules")
+	if err := os.Mkdir(fat, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		if err := os.WriteFile(filepath.Join(fat, fmt.Sprintf("dep-%02d", i)), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	class := config.Class{Eligibility: "auto", Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree"}, VcsSynced: &config.VcsSynced{Remote: "origin"}, HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}}
+	report := eval.Evaluate("trees", class, time.Now().Add(time.Second))
+	if report.EligibleCandidates != 1 {
+		t.Fatalf("eligible=%d retained=%+v evidence=%+v", report.EligibleCandidates, report.Retained, report.EvidenceSample)
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	// Below the worktree's per-entry expansion, above the collapsed form.
+	storage.Automatic.MaxItems = 30
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{HostID: "linux:LIVE", AdapterID: "storage/linux-fs", AdapterVersion: "2.1.0", HostctlVersion: "0.3.0", Now: time.Date(2026, 8, 22, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Reports: map[string]eval.Report{"trees": report}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artifact.Limits.Truncated {
+		t.Fatalf("a fat worktree was skipped rather than collapsed: %+v", artifact.Limits)
+	}
+	if counts := artifact.ClassCounts["trees"]; counts.PlannedCandidates != 1 {
+		t.Fatalf("planned_candidates=%d: %+v", counts.PlannedCandidates, counts)
+	}
+	// The tree is one action; nothing else inside it is planned separately,
+	// because apply executes a directory unit recursively and a per-entry
+	// sibling would race it.
+	treeActions := 0
+	for _, action := range artifact.Actions {
+		if action.Scope != "" {
+			continue
+		}
+		treeActions++
+		if action.Path != linked {
+			t.Fatalf("a collapsed worktree still planned %s separately", action.Path)
+		}
+		if action.Operation != "remove_directory" {
+			t.Fatalf("the directory unit is a %s", action.Operation)
+		}
+		if action.Metadata.SizeBytes == 0 {
+			t.Fatal("the directory unit recorded the inode size, not the tree's bytes")
+		}
+	}
+	if treeActions != 1 {
+		t.Fatalf("collapsed tree produced %d actions, want 1", treeActions)
+	}
+	// Deregistration is still fully expanded, still last, and still marked so
+	// that apply can tell it from a containment violation.
+	administrative := 0
+	for _, action := range artifact.Actions {
+		if action.Scope == ScopeAdministrative {
+			administrative++
+			if action.CandidateRoot != linked {
+				t.Fatalf("administrative action %s is attributed to %s", action.Path, action.CandidateRoot)
+			}
+			if !strings.HasPrefix(action.Path, adminDir) {
+				t.Fatalf("administrative action %s is outside the admin dir %s", action.Path, adminDir)
+			}
+		}
+	}
+	if administrative == 0 {
+		t.Fatal("the collapsed worktree was never deregistered")
+	}
+	if last := artifact.Actions[len(artifact.Actions)-1]; last.Path != adminDir || last.Scope != ScopeAdministrative {
+		t.Fatalf("last action %+v is not the administrative directory", last)
+	}
+	if first := artifact.Actions[0]; first.Path != linked {
+		t.Fatalf("deregistration preceded the tree: first action %+v", first)
 	}
 }

@@ -67,6 +67,18 @@
         "active_claim_authority_mismatch",
         "active_claim_document_stale"
       ]
+    },
+    "review_acknowledgement_refusal": {
+      "site": "internal/app/review.go acknowledgementRefusal",
+      "match": "internal/app/review.go#acknowledgementRefusal#Fail",
+      "pattern": "envelope.Fail(ExitRefusal, err.Code, ...) relaying a review.Error from internal/storage/review",
+      "expansions": [
+        "review_acknowledgement_unreadable",
+        "review_acknowledgement_malformed",
+        "review_acknowledgement_expired",
+        "review_acknowledgement_unbound",
+        "review_acknowledgement_unattributed"
+      ]
     }
   },
   "codes": {
@@ -641,6 +653,16 @@
       "meaning": "Suggested next command: re-plan a single class, because the plan stopped early at that class's budget and its full action set was never projected. details.class names the truncated class.",
       "remediation": "Run the argv in details.argv: `hostctl storage plan --class <name>`, or raise that class's plan budget in the prescription."
     },
+    "next_storage_plan_acknowledged": {
+      "kind": "next_action",
+      "meaning": "A review sheet was issued and carries candidates. details.argv is the plan invocation that acts on it once it is saved and signed.",
+      "remediation": "Save the acknowledgement, set acknowledged:true on the candidates you approve and acknowledged_by to your name, then run the argv with the saved path."
+    },
+    "next_storage_review": {
+      "kind": "next_action",
+      "meaning": "A review class holds candidates that passed every gate and wait only on a person. details.argv issues that class's acknowledgement sheet.",
+      "remediation": "Run the argv, read the candidates and the gates each passed, and approve the ones you want reclaimed."
+    },
     "plan_action_count_mismatch": {
       "kind": "refusal",
       "meaning": "The plan's action count disagrees with limits.planned_action_items or exceeds its own declared ceiling.",
@@ -721,6 +743,11 @@
       "meaning": "The plan hit an item or byte budget and is an incomplete description of the reviewed change; it can be reviewed but never applied.",
       "remediation": "Re-plan with `--class` to narrow scope, or raise the class budget in the prescription and re-plan."
     },
+    "plan_worktree_destroy_unsupported": {
+      "kind": "refusal",
+      "meaning": "The plan expands a whole-worktree candidate, whose administrative deregistration actions lie outside the candidate root by design (SPEC section 11.1). No gate in this apply substrate can authorise them: the candidate-atomic safety probe runs against the candidate root and does not cover the administrative directory, and the tree-reclaim gate set refuses a worktree's tracked content. The refusal names the action path and the worktree it would deregister.",
+      "remediation": "Whole-worktree destruction is plannable and reviewable but not yet appliable. Use `storage plan` and `storage review` to see and approve the candidates; do not relax the tree-reclaim gate set to make apply proceed, because those gates are what stop a repository being reclaimed as if it were a cache."
+    },
     "reclaim_measurement_divergence": {
       "kind": "warning",
       "meaning": "A mutating storage apply freed observable space, but its journaled reclaimed bytes and the observed free-space change disagree beyond tolerance; on copy-on-write filesystems clones, purgeable space, snapshots, and concurrent writers all move these numbers independently.",
@@ -730,6 +757,36 @@
       "kind": "error",
       "meaning": "A --require expression is syntactically malformed: it is missing the capability.constraint=value shape or its value is not exact JSON.",
       "remediation": "Fix the expression syntax (for example free_space.shared_free_pool=true); a well-formed expression naming an unknown capability is not this error \u2014 per SPEC \u00a74 a missing capability or constraint never satisfies a requirement and is reported as capability_requirement_unsatisfied."
+    },
+    "review_acknowledgement_unreadable": {
+      "kind": "error",
+      "meaning": "An acknowledgement presented to `storage plan --acknowledgement` does not exist or could not be read. The details carry the path and the underlying I/O error.",
+      "remediation": "Check the path, or re-issue the sheet with `hostctl storage review --class NAME` and save it somewhere the invoking account can read."
+    },
+    "review_acknowledgement_malformed": {
+      "kind": "error",
+      "meaning": "The presented document is not a conforming review-acknowledgement-v1. The details name the exact defect: bad JSON, a different protocol, an omitted binding field, a relative or repeated candidate path, or a candidate with no filesystem identity.",
+      "remediation": "Do not hand-write an acknowledgement. Re-issue it with `hostctl storage review --class NAME` and edit only the acknowledged and acknowledged_by fields."
+    },
+    "review_acknowledgement_expired": {
+      "kind": "error",
+      "meaning": "The acknowledgement is past its own expires_at. The details carry issued_at, expires_at, the observation time, and the lifetime.",
+      "remediation": "Re-issue the sheet and review it again. A signature nobody has revisited must not keep authorising removals on a host whose state has moved on."
+    },
+    "review_acknowledgement_unbound": {
+      "kind": "error",
+      "meaning": "The acknowledgement does not bind to what is being planned: a different host, a different prescription digest, a different class selector digest, a class this prescription does not define, a class that is not eligibility:review, a class this run did not evaluate, or two documents presented for one class. The details name which binding failed and both values.",
+      "remediation": "Approval was given for a specific question. If the prescription or the class selector has changed since the sheet was issued, re-issue and re-review it rather than re-presenting the old one; the candidate set the operator saw is no longer the candidate set that would be planned."
+    },
+    "review_acknowledgement_unattributed": {
+      "kind": "error",
+      "meaning": "The acknowledgement marks candidates approved but its acknowledged_by is empty, so the plan would record that somebody authorised destruction without recording who.",
+      "remediation": "Set acknowledged_by to the person who reviewed the candidates. hostctl deliberately does not fill it in from the invoking account: the account that issued the sheet is not necessarily the person who approved it."
+    },
+    "review_acknowledgement_candidate_changed": {
+      "kind": "warning",
+      "meaning": "One or more approved candidates were not planned: the candidate no longer passes every gate its class declares, could not be identified, or now has a different device and inode than the one that was approved. The details list each path with its reason. The rest of the acknowledgement is honoured.",
+      "remediation": "Read the reasons. A changed device and inode means the path now names a different directory than the one reviewed, and approval never transferred to it; re-issue the sheet if you still want that candidate reclaimed."
     },
     "schema_bundle_unavailable": {
       "kind": "error",
@@ -760,6 +817,11 @@
       "kind": "error",
       "meaning": "storage plan refused because a selected class evaluation did not satisfy its coverage and safety contract.",
       "remediation": "Run `hostctl storage doctor` to see the class findings, fix the cause, then re-run `hostctl storage plan`; use --class to scope to a healthy class."
+    },
+    "storage_class_not_reviewable": {
+      "kind": "error",
+      "meaning": "`storage review` was asked for a class that is not eligibility:review. Only a review class holds candidates waiting on a person.",
+      "remediation": "Name a review class, or plan the auto class directly with `hostctl storage plan --class NAME`."
     },
     "storage_class_unknown": {
       "kind": "error",
@@ -810,6 +872,11 @@
       "kind": "error",
       "meaning": "Storage capacity facts could not be verified by the adapter, so no capacity claim is made.",
       "remediation": "Read the error detail for the failing adapter command, resolve it on the host, then re-run; never infer capacity from a previous run."
+    },
+    "storage_review_failed": {
+      "kind": "error",
+      "meaning": "The acknowledgement sheet could not be issued, because a candidate could not be given a filesystem identity to bind approval to.",
+      "remediation": "Inspect the named error. Approval that is not bound to a device and inode would transfer to whatever later occupies the path, so hostctl issues no sheet rather than an unbindable one."
     },
     "storage_warn_free_space": {
       "kind": "finding",
