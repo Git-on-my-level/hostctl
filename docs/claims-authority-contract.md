@@ -1,0 +1,130 @@
+# What a claims authority must publish
+
+Status: the consumer side is normative in `SPEC.md` §11.3 and implemented in
+`internal/claims`. This document is the other half — everything an authority
+needs to know to answer `active_claim_absent`, written so it can be handed to
+whoever maintains that authority without their reading any hostctl source.
+
+`hostctl` ships the schema and the reader, and that is the entire integration
+surface. It MUST NOT name, discover, or invoke a tool. The dependency runs one
+way: an authority opts in to a file schema hostctl publishes, and a host with
+no such authority carries on with the gate permanently indeterminate — which
+correctly blocks `auto` for any class declaring it.
+
+## The document
+
+`claims-v1`, a single JSON file at a path the prescription names.
+
+```json
+{
+  "protocol": "claims-v1",
+  "authority_id": "agentctl",
+  "generated_at": "2026-08-27T02:14:31Z",
+  "ttl_seconds": 120,
+  "coverage_roots": ["/Volumes/scratch/tmp/worktrees"],
+  "claims": [
+    {
+      "path": "/Volumes/scratch/tmp/worktrees/omi/track0-ssrf",
+      "holder": "exec-area-cargo-tornado-symptom-comfort-parrot",
+      "state": "running"
+    }
+  ]
+}
+```
+
+Every field is required, including the two lists when they are empty. An
+omitted list cannot be told from an empty one, and "I speak for nothing" is a
+statement an authority has to make rather than one hostctl may infer.
+
+| Field | Rule |
+| --- | --- |
+| `protocol` | exactly `claims-v1` |
+| `authority_id` | must equal the `active_claim.authority_id` the prescription names. A document from any other authority is refused, so that a stray writer at that path cannot authorise destruction |
+| `generated_at` | UTC RFC 3339. More than 300 s ahead of the reading host's clock is refused: freshness measured against a clock that disagrees is not evidence |
+| `ttl_seconds` | integer in `[1, 3600]`. See below |
+| `coverage_roots` | absolute paths, the locations this authority speaks for |
+| `claims` | `{path, holder, state}`; `path` absolute, `holder` non-empty |
+
+## The two rules that are easy to get wrong
+
+**Write it synchronously when work starts and stops.** The TTL tick is a
+backstop, not the mechanism. If the document is only refreshed on a timer, the
+race window between an agent starting work in a directory and hostctl reading
+the document is one polling interval. If it is rewritten as part of starting
+and stopping work, the window is one file write. Write to a temporary file in
+the same directory and `rename(2)` over the target, so a reader never sees a
+partial document.
+
+**Keep `ttl_seconds` short — a few minutes at most.** It is capped at 3600 and
+a document declaring more is refused as malformed. The TTL is what lets a
+reader tell a live authority from a dead one; a document declaring a day of
+validity has converted the backstop into the mechanism, and an authority that
+died an hour ago becomes indistinguishable from one answering right now.
+Pair the short TTL with a refresh tick comfortably shorter than it.
+
+## What the verdicts do
+
+Per candidate path, fail-closed:
+
+- **passed** — document fresh, candidate inside a `coverage_roots` entry, no
+  claim overlapping it. The gate does not block. This never *makes* a candidate
+  eligible; it only fails to block one.
+- **claimed** — a claimed path is at, above, or below the candidate. Blocked,
+  with the holder reported. This is a *definite* answer.
+- **indeterminate** — the document is missing, unreadable, malformed,
+  mis-attributed, stale, or does not cover the candidate's location. Blocked.
+
+Indeterminate is loud, not quiet. If the authority is not answering at all, the
+class fails `hostctl storage doctor` under `active_claim_document_absent`,
+`_unreadable`, `_malformed`, `_stale`, or `active_claim_authority_mismatch`. If
+it answers but every candidate that reached the gate came back indeterminate —
+the coverage-gap shape, where the authority is describing a different part of
+the filesystem — the class fails under `gate_indeterminate_saturation`. Both
+exist so that "the class reclaims nothing, forever, and nobody is told" is not
+a reachable state.
+
+`hostctl explain --code <code>` prints the remediation for any of them.
+
+## What agentctl specifically would have to add
+
+As of `v0.3.9` agentctl already has the fact this needs and does not expose it.
+
+- `model.Execution` carries `CWD *string` and the journal persists it
+  (`schemas/execution.schema.json` has `"cwd": {"type": ["string", "null"]}`),
+  so agentctl already knows where each execution works.
+- `agentctl status` and `agentctl recent` deliberately redact it
+  (`cmd/agentctl/main.go` nils `redacted.CWD` before rendering), so no existing
+  read surface can be scraped for it. That redaction should stay; a claims
+  document is a different, narrower disclosure with its own consent.
+
+What is missing is a publisher. Concretely:
+
+1. A config member naming the document path and the coverage roots it speaks
+   for. The roots must be declared, not derived from whatever executions
+   happen to exist, or an authority with no live work would silently claim to
+   speak for nothing and every candidate would go indeterminate.
+2. A writer that emits the document atomically, containing one claim per
+   non-terminal execution whose `cwd` lies under a coverage root: `path` the
+   `cwd`, `holder` the execution id, `state` the execution state. Non-terminal
+   is the existing state vocabulary — `starting`, `running`, anything not
+   `completed`/`failed`/`cancelled`.
+3. Calls to that writer on every execution state transition into and out of
+   non-terminal, plus a refresh tick shorter than `ttl_seconds`.
+
+An execution with no `cwd`, or a `cwd` outside every coverage root, contributes
+no claim; it is not an error. An execution whose `cwd` is a *parent* of a
+worktree still blocks that worktree, because a claim at or above a candidate
+blocks it.
+
+## Trying it before the publisher exists
+
+The reader does not care who wrote the document. To exercise the gate on a
+host, hand-write one and point a class's `active_claim` at it:
+
+```
+hostctl storage inventory --matched-set --class worktrees
+```
+
+The class's `active_claim` block in the result reports whether the authority
+answered, its freshness, its coverage roots, and the per-outcome counts, which
+is enough to tell a coverage mistake from a staleness mistake without guessing.

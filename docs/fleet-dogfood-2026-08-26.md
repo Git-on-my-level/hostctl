@@ -71,10 +71,8 @@ scratch worktree roots, with coverage floors raised to match.
   recoverability gate set (`vcs_clean` + `vcs_synced`) applied to a
   destroy-capable class for standalone repositories — design work, not a
   carve-out.
-- **Review-eligibility worktree destruction has no apply path** (plan skips
-  review classes entirely), and auto requires a claims-v1 document no
-  authority publishes yet. Wiring agentctl to publish claims is the unlock
-  for the ~55 GB of concluded scratch worktrees.
+- ~~**Review-eligibility worktree destruction has no apply path**~~ — closed
+  below.
 - **Rollout order matters.** m5-mbp's `worktrees` class must gain
   `vcs_synced.remote` in the same motion its binary updates past `7b94b88`;
   the new binary refuses its current prescription (by design), and the old
@@ -88,3 +86,98 @@ scratch worktree roots, with coverage floors raised to match.
 - `config_source_checkout_untrusted` reproduces the empty-details defect
   class (its details repeat its message); the config-source surfaces deserve
   the same treatment doctor got in `e201434`.
+
+## Second session: closing the review and claims gap
+
+Same host, later the same day, against the open finding above. Binary
+`4d7bde7..783cfe1`. Prescription unchanged on the host; the claims variants
+below were exercised from a throwaway clone under a scratch directory and were
+never pushed.
+
+### What was built
+
+**A claims consumer that cannot degrade into "nothing is claimed".** The reader
+existed but re-read the document per candidate (so one run could act on two
+documents inside one candidate-atomic verdict set), never checked that the
+document's `authority_id` was the authority the prescription named, accepted any
+positive `ttl_seconds`, and collapsed every failure into one untyped string. It
+is now a probe taken once per class, with five registered codes and populated
+details, a 3600 s TTL ceiling, and 300 s of tolerated clock skew. Liveness is
+asked after the operator's protect marker and before the version-control gates:
+it is the answer an operator most needs, and it avoids running `git status`
+inside a worktree an agent is writing to.
+
+Doctor fails on both silent-inaction shapes — an authority that is not
+answering, under its own code, and one that answers but whose every outcome was
+indeterminate, under `gate_indeterminate_saturation`, which SPEC named and
+nothing implemented.
+
+**An acknowledgement path for review classes.** `storage review --class NAME`
+issues a `review-acknowledgement-v1` sheet; a person signs it; `storage plan
+--acknowledgement PATH` plans what it approves and records who approved what
+inside the plan digest. Approval binds to the host, the prescription digest, the
+class selector digest, each candidate's device and inode, and a 24-hour expiry.
+`auto` has no such flag in any form.
+
+### What the host did to the tool, again
+
+7. **Whole worktrees were unplannable for the same reason the fat scratch trees
+   used to be.** A worktree candidate's expansion does not end at the candidate
+   root — it continues into the administrative directory — so the item-overflow
+   collapse from `d924138` never fired. **7 of the 8** gate-passing worktrees
+   were `candidate_exceeds_limit`, permanently. Fixed by collapsing the tree to
+   a directory unit with deregistration still fully expanded after it, in the
+   normative order. All 8 now plan: 168 actions, 7.09 GB, untruncated.
+
+8. **A correct plan was reported as malformed.** Apply refused every
+   deregistration action as "not inside its candidate root". They are outside it
+   by design (§11.1), so that verdict was true about the shape and wrong about
+   the cause — the same defect class as `e201434`. Actions now carry
+   `scope: administrative` and apply refuses under
+   `plan_worktree_destroy_unsupported`, which names the real gap.
+
+### Numbers against live host state
+
+| | matched | eligible / awaiting review | planned |
+| --- | --- | --- | --- |
+| no claims authority declared | 33 | 8, 7.09 GB | 8, 7.09 GB, untruncated |
+| claims authority absent | 33 | 0 — all 33 indeterminate | doctor fails |
+| authority covers the wrong roots | 33 | 0 — `gate_indeterminate_saturation` | doctor fails |
+| authority fresh, 1 worktree held | 33 | 7, 4.60 GB | 7, 4.59 GB |
+
+Every claims verdict was exercised on real host state: absent, stale,
+over-TTL, wrong authority, coverage gap, claimed, passed. So was the
+acknowledgement path: an agent starting work in an already-approved worktree
+dropped it with `review_acknowledgement_candidate_changed` naming the path; an
+expired sheet was refused with both timestamps in details; an unsigned sheet
+planned nothing and was not an error. No mutating apply was run.
+
+### Still open
+
+- **Apply cannot execute whole-worktree destruction**, so the 7.09 GB is
+  plannable and reviewable but not yet reclaimable. Two gaps, both gate design
+  rather than wiring: the candidate-atomic safety probe runs against the
+  candidate root and does not cover the administrative directory, and the
+  tree-reclaim gate set refuses a worktree's tracked content by design — that
+  refusal is what stops a repository being reclaimed as if it were a cache and
+  must not be relaxed to make apply proceed. The worktree gate set is a
+  different conjunction; SPEC §11.1 now records what it has to be.
+- **No authority publishes claims.** `docs/claims-authority-contract.md` is the
+  document an authority has to emit, written so it can be handed over without
+  reading hostctl source. agentctl already persists each execution's `cwd` and
+  deliberately redacts it from `status` and `recent`; what is missing is a
+  declared coverage-roots config member and an atomic writer called on every
+  transition into and out of a non-terminal state.
+- **The `active_claim_probe` capability is not projected.** SPEC §11.3 asks for
+  it with per-candidate assurance, but capabilities are adapter-level and
+  prescription-independent, and threading the prescription into the capability
+  call would move `capability_digest` and invalidate every recorded plan digest
+  and comparison bundle. The probe is reported per class in
+  `storage inventory --matched-set` and in doctor instead. Deliberate; recorded
+  here rather than fixed.
+- **`gate_indeterminate_saturation` is implemented for the active-claim gate
+  only**, not generalised across every declared external gate. SPEC §14 already
+  lists whether it generalises as an open question.
+- Standalone disposable clones, the m5-mbp rollout ordering, and the
+  `config_source_checkout_untrusted` empty-details defect are unchanged from
+  the list above.
