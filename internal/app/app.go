@@ -541,13 +541,21 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 			retained = append(retained, map[string]any{"path": candidate.Path, "reason": candidate.Reason})
 		}
 		sort.Slice(retained, func(i, j int) bool { return retained[i]["path"].(string) < retained[j]["path"].(string) })
-		classes = append(classes, map[string]any{
+		entry := map[string]any{
 			"name":                name,
 			"matched_candidates":  report.MatchedCandidates,
 			"eligible_candidates": report.EligibleCandidates,
 			"paths":               paths,
 			"retained":            retained,
-		})
+		}
+		// A class gated on liveness cannot be tuned without seeing what the
+		// authority said, and "retained: active_claim:indeterminate" repeated
+		// N times does not say whether the authority is absent, stale, or
+		// simply silent about these paths.
+		if report.ActiveClaim != nil {
+			entry["active_claim"] = report.ActiveClaim
+		}
+		classes = append(classes, entry)
 	}
 	return map[string]any{"classes": classes}
 }
@@ -641,6 +649,10 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 		classList = append(classList, report)
 	}
 	sort.Slice(classList, func(i, j int) bool { return classList[i].Name < classList[j].Name })
+	if claimFindings := activeClaimFindings(classList); len(claimFindings) > 0 {
+		findings = append(findings, claimFindings...)
+		healthy = false
+	}
 	// Two classes matching the same concrete path is a prescription defect, not
 	// a host-health measurement. Validation already rejects overlap the declared
 	// roots prove; this reports the remainder, which only exists once globs or
@@ -661,6 +673,43 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 		result["plan_limits"] = *planLimits
 	}
 	return result, healthy
+}
+
+// activeClaimFindings makes an unanswerable liveness gate loud.
+//
+// A class whose claims authority is missing, broken, or stale retains every
+// candidate, satisfies every floor it has, and exits green. That shape — the
+// class does nothing, forever, and nobody is told — is the motivating incident
+// wearing this gate's clothes, and it is exactly the shape a reclaim tool must
+// never be allowed to have. Two findings cover it: the authority did not
+// answer at all, and the authority answered but nothing it said was definite.
+func activeClaimFindings(reports []storageeval.Report) []finding {
+	out := []finding{}
+	for _, report := range reports {
+		probe := report.ActiveClaim
+		if probe == nil {
+			continue
+		}
+		if !probe.Answering {
+			evidence := map[string]any{"class": report.Name, "gate": "active_claim_absent", "matched_candidates": report.MatchedCandidates, "candidates_asked": probe.Outcomes["indeterminate"]}
+			for key, value := range probe.Details {
+				evidence[key] = value
+			}
+			out = append(out, finding{probe.Code, "critical", probe.Reason, evidence})
+			continue
+		}
+		if probe.Saturated() {
+			out = append(out, finding{"gate_indeterminate_saturation", "critical",
+				"every candidate that reached the active-claim gate was retained on an indeterminate answer, so the class cannot reclaim anything while this remains true",
+				map[string]any{
+					"class": report.Name, "gate": "active_claim_absent",
+					"authority_id": probe.AuthorityID, "document": probe.Document,
+					"coverage_roots": probe.CoverageRoots, "outcomes": probe.Outcomes,
+					"matched_candidates": report.MatchedCandidates,
+				}})
+		}
+	}
+	return out
 }
 
 func crossClassPathOverlapFindings(reports []storageeval.Report) []finding {

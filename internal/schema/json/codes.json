@@ -55,9 +55,46 @@
       "match": "internal/config/config.go#validateStorage#add",
       "pattern": "c.add(code, ...) from the check closure parameter",
       "forwarded": true
+    },
+    "active_claim_probe_failure": {
+      "site": "internal/app/app.go activeClaimFindings",
+      "match": "internal/app/app.go#activeClaimFindings#finding",
+      "pattern": "finding{probe.Code, ...} relaying the claims.Probe failure code from internal/claims",
+      "expansions": [
+        "active_claim_document_absent",
+        "active_claim_document_unreadable",
+        "active_claim_document_malformed",
+        "active_claim_authority_mismatch",
+        "active_claim_document_stale"
+      ]
     }
   },
   "codes": {
+    "active_claim_document_absent": {
+      "kind": "finding",
+      "meaning": "A storage class declares the active-claim gate but no claims-v1 document exists at the path its prescription names, so no authority is answering and every candidate that reaches the gate is retained indeterminate. The finding evidence carries the document path, the prescribed authority id, and how many candidates asked.",
+      "remediation": "Start or repair the authority that publishes the named claims-v1 document, or correct active_claim.document in the prescription. Do not remove the gate to make the class move: without a liveness authority the class must not reclaim unattended."
+    },
+    "active_claim_document_unreadable": {
+      "kind": "finding",
+      "meaning": "The claims-v1 document exists but could not be read. The evidence carries the document path, the prescribed authority id, and the underlying I/O error.",
+      "remediation": "Fix the document's ownership or permissions so the account running hostctl can read it, or point active_claim.document at a path that account can reach."
+    },
+    "active_claim_document_malformed": {
+      "kind": "finding",
+      "meaning": "The document at the prescribed path is not a conforming claims-v1 document. The evidence names the exact defect: bad JSON, a protocol other than claims-v1, an omitted list, a relative path, a holderless claim, or a ttl_seconds outside the protocol bounds.",
+      "remediation": "Fix the publishing authority's writer against the claims-v1 contract in SPEC section 11.3. hostctl never repairs or partially trusts a malformed document, because a half-read claims list is indistinguishable from a short one."
+    },
+    "active_claim_authority_mismatch": {
+      "kind": "finding",
+      "meaning": "A conforming claims-v1 document was read, but its authority_id is not the authority the prescription names. Some other authority is publishing at that path. The evidence carries both ids.",
+      "remediation": "Decide which name is wrong and correct exactly one of them: the prescription's active_claim.authority_id, or the publishing authority's own id. Accepting an answer from an unnamed authority would let any writer at that path authorise destruction."
+    },
+    "active_claim_document_stale": {
+      "kind": "finding",
+      "meaning": "The claims-v1 document was read and attributed but is outside its own declared freshness: past generated_at plus ttl_seconds, or dated further into the future than the permitted clock skew. The evidence carries generated_at, ttl_seconds, the derived expiry, and how far out it is.",
+      "remediation": "Restart the authority's refresh loop, or reconcile the two hosts' clocks when the document is future-dated. A stale document is the authority having stopped answering; it is never read as 'nothing is claimed'."
+    },
     "apply_budget_limited": {
       "kind": "error",
       "meaning": "A declared item, byte, time, or probe budget stopped a mutating storage apply. The envelope limits.reason names the binding budget and every remaining action is accounted for as not attempted.",
@@ -539,6 +576,11 @@
       "meaning": "The prescription is not valid YAML in the supported subset.",
       "remediation": "Fix the YAML syntax reported in the message, or convert the prescription to JSON."
     },
+    "gate_indeterminate_saturation": {
+      "kind": "finding",
+      "meaning": "Every candidate that reached a declared external gate was retained on an indeterminate answer, so the class reclaims nothing while this holds. The evidence names the class, the gate, and the per-outcome counts. A definite answer - passed, or claimed - is the class working and clears the finding.",
+      "remediation": "Find out why the authority cannot answer for these candidates. The usual cause is a coverage gap: the authority's coverage_roots do not include the class's roots, so it is answering about somewhere else. Widen the authority's coverage or narrow the class's roots until they describe the same locations."
+    },
     "growth_probe_failed": {
       "kind": "error",
       "meaning": "A storage growth rate could not be derived from a stable observation window.",
@@ -775,28 +817,47 @@
       "remediation": "Plan reclaim before the critical threshold is reached; `hostctl storage plan` shows the actions the prescription permits."
     },
     "config_previous_authority_path_not_absolute": {
-      "kind": "config_diagnostic", "meaning": "The prescribed previous-authority unit path is not absolute.", "remediation": "Record the exact absolute unit path observed on the host."
+      "kind": "config_diagnostic",
+      "meaning": "The prescribed previous-authority unit path is not absolute.",
+      "remediation": "Record the exact absolute unit path observed on the host."
     },
     "supervisor_apply_refused": {
-      "kind": "error", "meaning": "A supervisor mutation failed an ownership, state, or platform operation gate.", "remediation": "Inspect the operation detail; never edit or adopt a unit that lacks hostctl's derivation marker."
+      "kind": "error",
+      "meaning": "A supervisor mutation failed an ownership, state, or platform operation gate.",
+      "remediation": "Inspect the operation detail; never edit or adopt a unit that lacks hostctl's derivation marker."
     },
     "supervisor_operation_invalid": {
-      "kind": "error", "meaning": "The requested supervisor plan operation is not in the closed operation vocabulary.", "remediation": "Use install, enable, disable, remove, cutover, or reverse."
+      "kind": "error",
+      "meaning": "The requested supervisor plan operation is not in the closed operation vocabulary.",
+      "remediation": "Use install, enable, disable, remove, cutover, or reverse."
     },
     "supervisor_plan_invalid": {
-      "kind": "error", "meaning": "The supervisor plan is malformed or its content digest does not match.", "remediation": "Freeze a new plan with `hostctl supervisor plan --operation <operation>`."
+      "kind": "error",
+      "meaning": "The supervisor plan is malformed or its content digest does not match.",
+      "remediation": "Freeze a new plan with `hostctl supervisor plan --operation <operation>`."
     },
     "supervisor_plan_stale": {
-      "kind": "error", "meaning": "The supervisor plan no longer matches the prescription, binary contract, adapter, or host paths.", "remediation": "Freeze and review a new supervisor plan."
+      "kind": "error",
+      "meaning": "The supervisor plan no longer matches the prescription, binary contract, adapter, or host paths.",
+      "remediation": "Freeze and review a new supervisor plan."
     },
     "supervisor_plan_unreadable": {
-      "kind": "error", "meaning": "The explicit supervisor plan file could not be read.", "remediation": "Check the path or freeze and save a new supervisor plan."
+      "kind": "error",
+      "meaning": "The explicit supervisor plan file could not be read.",
+      "remediation": "Check the path or freeze and save a new supervisor plan."
     },
     "supervisor_unavailable": {
-      "kind": ["error", "finding"], "meaning": "The user supervisor cannot be derived or managed on this host, with evidence.", "remediation": "Invoke hostctl manually until a supported writable user supervisor is available."
+      "kind": [
+        "error",
+        "finding"
+      ],
+      "meaning": "The user supervisor cannot be derived or managed on this host, with evidence.",
+      "remediation": "Invoke hostctl manually until a supported writable user supervisor is available."
     },
     "supervisor_unit_drift": {
-      "kind": "finding", "meaning": "An installed hostctl-owned supervisor artifact differs from the pure derived result.", "remediation": "Review a supervisor install plan and apply it explicitly."
+      "kind": "finding",
+      "meaning": "An installed hostctl-owned supervisor artifact differs from the pure derived result.",
+      "remediation": "Review a supervisor install plan and apply it explicitly."
     },
     "usage_error": {
       "kind": "error",

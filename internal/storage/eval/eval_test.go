@@ -926,3 +926,166 @@ func TestDestroyScopeRequiresCleanUntrackedFreeAndSyncedWorktrees(t *testing.T) 
 		t.Fatalf("untracked worktree retained for the wrong reason: %q", reasons[untracked])
 	}
 }
+
+// The claims gate is the difference between "nothing depends on this" and
+// "nobody told us either way". Every row here is a way the second can be
+// mistaken for the first, and none of them may produce an eligible candidate.
+func TestActiveClaimGateFailsClosed(t *testing.T) {
+	tests := []struct {
+		name string
+		// document is the claims-v1 body; empty means publish no document.
+		document      string
+		authorityID   string
+		wantEligible  int
+		wantAnswering bool
+		wantCode      string
+		wantOutcome   string
+		wantSaturated bool
+	}{
+		{
+			name:          "no authority publishes anything",
+			authorityID:   "supervisor",
+			wantOutcome:   "indeterminate",
+			wantCode:      "active_claim_document_absent",
+			wantSaturated: true,
+		},
+		{
+			name:          "a stale document is not an answer",
+			document:      `{"protocol":"claims-v1","authority_id":"supervisor","generated_at":"2020-01-01T00:00:00Z","ttl_seconds":60,"coverage_roots":["%ROOT%"],"claims":[]}`,
+			authorityID:   "supervisor",
+			wantOutcome:   "indeterminate",
+			wantCode:      "active_claim_document_stale",
+			wantSaturated: true,
+		},
+		{
+			name:          "a document from another authority is not an answer",
+			document:      `{"protocol":"claims-v1","authority_id":"impostor","generated_at":"%NOW%","ttl_seconds":600,"coverage_roots":["%ROOT%"],"claims":[]}`,
+			authorityID:   "supervisor",
+			wantOutcome:   "indeterminate",
+			wantCode:      "active_claim_authority_mismatch",
+			wantSaturated: true,
+		},
+		{
+			name:          "an authority that covers somewhere else is not an answer",
+			document:      `{"protocol":"claims-v1","authority_id":"supervisor","generated_at":"%NOW%","ttl_seconds":600,"coverage_roots":["/nowhere/at/all"],"claims":[]}`,
+			authorityID:   "supervisor",
+			wantAnswering: true,
+			wantOutcome:   "indeterminate",
+			wantSaturated: true,
+		},
+		{
+			name:          "a claim on the candidate blocks it definitely",
+			document:      `{"protocol":"claims-v1","authority_id":"supervisor","generated_at":"%NOW%","ttl_seconds":600,"coverage_roots":["%ROOT%"],"claims":[{"path":"%ROOT%/held","holder":"exec-1","state":"running"}]}`,
+			authorityID:   "supervisor",
+			wantAnswering: true,
+			wantOutcome:   "claimed",
+		},
+		{
+			name:          "a fresh, covering, empty document releases the candidate",
+			document:      `{"protocol":"claims-v1","authority_id":"supervisor","generated_at":"%NOW%","ttl_seconds":600,"coverage_roots":["%ROOT%"],"claims":[]}`,
+			authorityID:   "supervisor",
+			wantAnswering: true,
+			wantEligible:  1,
+			wantOutcome:   "passed",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, "held"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().Add(time.Second)
+			documentPath := filepath.Join(t.TempDir(), "claims.json")
+			if test.document != "" {
+				body := strings.NewReplacer("%ROOT%", root, "%NOW%", now.UTC().Format(time.RFC3339)).Replace(test.document)
+				if err := os.WriteFile(documentPath, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			class := basicClass(root)
+			class.Roots[0].AllChildren = true
+			class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+			class.ActiveClaim = &config.ActiveClaim{AuthorityID: test.authorityID, Document: documentPath}
+
+			report := Evaluate("claimed", class, now)
+			if report.MatchedCandidates != 1 {
+				t.Fatalf("matched = %d, want 1", report.MatchedCandidates)
+			}
+			if report.EligibleCandidates != test.wantEligible {
+				t.Fatalf("eligible = %d, want %d (retained %+v)", report.EligibleCandidates, test.wantEligible, report.Retained)
+			}
+			probe := report.ActiveClaim
+			if probe == nil {
+				t.Fatal("a class declaring active_claim reported no probe")
+			}
+			if probe.Answering != test.wantAnswering {
+				t.Fatalf("answering = %v, want %v (%s)", probe.Answering, test.wantAnswering, probe.Reason)
+			}
+			if probe.Code != test.wantCode {
+				t.Fatalf("probe code = %q, want %q", probe.Code, test.wantCode)
+			}
+			if probe.Outcomes[test.wantOutcome] != 1 {
+				t.Fatalf("outcome %q = %d, want 1 (outcomes %v)", test.wantOutcome, probe.Outcomes[test.wantOutcome], probe.Outcomes)
+			}
+			if probe.Saturated() != test.wantSaturated {
+				t.Fatalf("saturated = %v, want %v (outcomes %v)", probe.Saturated(), test.wantSaturated, probe.Outcomes)
+			}
+			if test.wantEligible == 0 && (len(report.Retained) != 1 || !strings.HasPrefix(report.Retained[0].Reason, "active_claim:")) {
+				t.Fatalf("retention did not name the claim gate: %+v", report.Retained)
+			}
+		})
+	}
+}
+
+// A candidate blocked before the gate never asked the authority anything.
+// Counting it as an indeterminate answer would make a perfectly healthy
+// authority look saturated, and vice versa.
+func TestActiveClaimCountsOnlyCandidatesThatReachedTheGate(t *testing.T) {
+	root := t.TempDir()
+	held := filepath.Join(root, "pinned")
+	if err := os.Mkdir(held, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(held, "KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Add(time.Second)
+	document := filepath.Join(t.TempDir(), "claims.json")
+	body := `{"protocol":"claims-v1","authority_id":"supervisor","generated_at":"` + now.UTC().Format(time.RFC3339) + `","ttl_seconds":600,"coverage_roots":["` + root + `"],"claims":[]}`
+	if err := os.WriteFile(document, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Roots[0].AllChildren = true
+	class.ProtectMarkers = []string{"KEEP"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	class.ActiveClaim = &config.ActiveClaim{AuthorityID: "supervisor", Document: document}
+
+	report := Evaluate("pinned", class, now)
+	if report.ActiveClaim == nil {
+		t.Fatal("no probe was reported")
+	}
+	total := 0
+	for _, count := range report.ActiveClaim.Outcomes {
+		total += count
+	}
+	if total != 0 {
+		t.Fatalf("a protect-marker retention asked the authority: %v", report.ActiveClaim.Outcomes)
+	}
+	if report.ActiveClaim.Saturated() {
+		t.Fatal("a class that asked nothing was reported as saturated")
+	}
+	if report.EligibleCandidates != 0 {
+		t.Fatalf("a protect-marked candidate was eligible: %+v", report.Candidates)
+	}
+	blocked := false
+	for _, evidence := range report.EvidenceSample {
+		if evidence.Path == held && len(evidence.Details) == 1 && evidence.Details[0] == "protect_marker:KEEP" {
+			blocked = true
+		}
+	}
+	if !blocked {
+		t.Fatalf("the protect marker did not name itself: %+v", report.EvidenceSample)
+	}
+}
