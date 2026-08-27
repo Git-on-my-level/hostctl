@@ -519,6 +519,76 @@ func TestStorageApplyIneffectiveReclaimBelowReserve(t *testing.T) {
 	}
 }
 
+// An apply_partial error has to say what did not apply. Dogfooded on m4-air,
+// where a twelve-action reclaim skipped five and the error said only that "one
+// or more" actions had been skipped — the caller had to walk the action array
+// to learn that the five skips were two allowlist gaps and three false secret
+// matches. The histogram collapses that to the two questions worth asking.
+func TestApplyPartialErrorNamesTheUnappliedActionsByGateCode(t *testing.T) {
+	result := mutatingApplyResult{
+		Summary: mutatingApplySummary{Applied: 2, SkippedGate: 3, Failed: 1},
+		Actions: []mutatingActionReport{
+			{Path: "/a", Result: string(apply.ResultApplied), Reason: "/a is the planned directory"},
+			{Path: "/b", Result: string(apply.ResultAlreadyAbsent), Reason: "already absent"},
+			{Path: "/c", Result: string(apply.ResultSkippedGate), Reason: `ignored_secret_pattern: ignored path "c/app.dill" matched a credential secret pattern`},
+			{Path: "/d", Result: string(apply.ResultSkippedGate), Reason: `ignored_secret_pattern: ignored path "d/app.dill" matched a credential secret pattern`},
+			{Path: "/e", Result: string(apply.ResultSkippedGate), Reason: `ignored_content_not_allowlisted: ignored path "e/target/.rustc_info.json" is not a known generated artifact`},
+			{Path: "/f", Result: string(apply.ResultFailed), Reason: "remove /f: permission denied"},
+		},
+	}
+	details := unappliedDetails(result)
+	reasons, ok := details["reasons"].(map[string]int)
+	if !ok {
+		t.Fatalf("details carry no reason histogram: %#v", details)
+	}
+	// Two skips share a code: one prescription fault, not two.
+	if reasons["ignored_secret_pattern"] != 2 || reasons["ignored_content_not_allowlisted"] != 1 {
+		t.Fatalf("reason histogram = %#v", reasons)
+	}
+	// A failure path writes prose, not a gate verdict, and is reported whole
+	// under a code that admits it has none.
+	if reasons["unspecified"] != 1 {
+		t.Fatalf("uncoded failure reason was not reported as unspecified: %#v", reasons)
+	}
+	unapplied, ok := details["unapplied"].([]map[string]any)
+	if !ok || len(unapplied) != 4 {
+		t.Fatalf("unapplied sample = %#v, want the four actions that did not apply", details["unapplied"])
+	}
+	// Applied and already-absent actions are outcomes, not problems.
+	for _, action := range unapplied {
+		if path := action["path"].(string); path == "/a" || path == "/b" {
+			t.Fatalf("sample names %s, which did apply", path)
+		}
+	}
+	if _, capped := details["unapplied_omitted"]; capped {
+		t.Fatal("a four-action sample was reported as truncated")
+	}
+}
+
+// The sample is capped, and a capped sample says so: a truncated list that
+// looks complete is how a partial apply gets read as a smaller problem than it
+// is.
+func TestApplyPartialErrorDisclosesASampleItTruncated(t *testing.T) {
+	result := mutatingApplyResult{Summary: mutatingApplySummary{SkippedGate: unappliedSampleLimit + 5}}
+	for index := 0; index < unappliedSampleLimit+5; index++ {
+		result.Actions = append(result.Actions, mutatingActionReport{
+			Path:   fmt.Sprintf("/target-%d", index),
+			Result: string(apply.ResultSkippedGate),
+			Reason: "open_handles_present: the target has open file handles",
+		})
+	}
+	details := unappliedDetails(result)
+	if got := len(details["unapplied"].([]map[string]any)); got != unappliedSampleLimit {
+		t.Fatalf("sample holds %d actions, want the cap of %d", got, unappliedSampleLimit)
+	}
+	if details["unapplied_omitted"] != 5 {
+		t.Fatalf("omitted count = %v, want 5", details["unapplied_omitted"])
+	}
+	if details["reasons"].(map[string]int)["open_handles_present"] != unappliedSampleLimit+5 {
+		t.Fatal("the histogram counted only the sample; it must count every unapplied action")
+	}
+}
+
 // A run that freed observable space is not a failed reclaim because the
 // journaled bytes and the free-space delta disagree: clones, purgeable space,
 // snapshots, and concurrent writers all move those numbers independently on a
