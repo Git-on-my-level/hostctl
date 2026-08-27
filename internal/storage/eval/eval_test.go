@@ -78,6 +78,114 @@ func TestReviewEligibilityNeverAutoAdmits(t *testing.T) {
 	}
 }
 
+// Every matched candidate a class does not plan is accounted for by name and
+// reason, whichever gate withheld it. Dogfooded on m4-air, where a class
+// reporting 29 matched and 12 eligible could name only 4 of the 17 it kept:
+// the rest were hard-gate refusals, which plan has no use for and which the
+// planning-input list therefore never carried. Retained stays the narrower
+// list on purpose — plan prunes sub-actions inside those, and doing that
+// inside a target a gate just refused is the bug this separation prevents.
+func TestWithheldAccountsForEveryMatchedCandidateAGateRefused(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"held", "pinned", "free"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "held", "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Roots[0].AllChildren = true
+	class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	class.ExactPins = []string{"pinned"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	report := Evaluate("mixed", class, time.Now().Add(time.Second))
+
+	// Three matched, one planned: the other two are withheld by two gates that
+	// differ in whether plan may still act inside them.
+	if report.MatchedCandidates != 3 || report.EligibleCandidates != 1 {
+		t.Fatalf("fixture did not produce one eligible of three matched: %+v", report)
+	}
+	if got := len(report.Withheld); got != report.MatchedCandidates-report.EligibleCandidates {
+		t.Fatalf("withheld holds %d candidates, want %d — every matched candidate that is not planned is accounted for",
+			got, report.MatchedCandidates-report.EligibleCandidates)
+	}
+	reasons := map[string]string{}
+	for _, candidate := range report.Withheld {
+		if candidate.Reason == "" {
+			t.Fatalf("withheld candidate %s carries no reason", candidate.Path)
+		}
+		reasons[filepath.Base(candidate.Path)] = candidate.Reason
+	}
+	if reasons["held"] != "protect_marker:DISK_SPACE_KEEP" || reasons["pinned"] != "exact_pin" {
+		t.Fatalf("withheld reasons = %v", reasons)
+	}
+	// The pinned candidate passed the gates and is somewhere plan may still
+	// prune sub-actions; the protect-marked one was refused by a gate and must
+	// never be offered to plan as a place it may act.
+	planning := map[string]bool{}
+	for _, candidate := range report.Retained {
+		planning[filepath.Base(candidate.Path)] = true
+	}
+	if planning["held"] {
+		t.Fatal("a protect-marked candidate reached the planning-input list")
+	}
+	if !planning["pinned"] {
+		t.Fatal("a pinned candidate must stay a planning input; sub-action pruning depends on it")
+	}
+}
+
+// An age exclusion naming a directory has to exclude what is inside it. The
+// motivating case is a build tree whose vendored dependency checkouts carry
+// `.git` metadata: Git touches those on its own schedule, the timestamps land
+// on files named `index` and `HEAD` that no sane exclusion pattern matches,
+// and two 8 GB SwiftPM trees on m4-air were therefore permanently too young to
+// reclaim. Size is measured over everything regardless — the bytes are real.
+func TestAgeExclusionCoversTheExcludedDirectorysSubtree(t *testing.T) {
+	root := t.TempDir()
+	tree := filepath.Join(root, "build-output")
+	metadata := filepath.Join(tree, "checkouts", "dependency", ".git", "modules", "nested")
+	if err := os.MkdirAll(metadata, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(tree, "product.o")
+	if err := os.WriteFile(stale, []byte("object code"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The only recent timestamp in the tree is Git's, and it is buried under a
+	// name the pattern does not match.
+	fresh := filepath.Join(metadata, "index")
+	if err := os.WriteFile(fresh, []byte("git index"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := Report{State: "healthy", EvidenceSample: []Evidence{}, vanishedPaths: map[string]struct{}{}}
+
+	plain, plainSize, err := ageAndSize(tree, config.AgePolicy{Source: "recursive", ExcludeGlobs: []string{}}, &report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	excluded, excludedSize, err := ageAndSize(tree, config.AgePolicy{Source: "recursive_excluding", ExcludeGlobs: []string{".git"}}, &report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plain.After(excluded) {
+		t.Fatalf("excluding .git did not discount the metadata timestamps: plain=%v excluded=%v", plain, excluded)
+	}
+	staleInfo, err := os.Lstat(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if excluded.Before(staleInfo.ModTime()) {
+		t.Fatalf("age %v is older than the build product itself at %v", excluded, staleInfo.ModTime())
+	}
+	// Excluding a subtree from the age measurement never excludes it from the
+	// size: reclaiming this candidate still frees those bytes.
+	if plainSize != excludedSize {
+		t.Fatalf("size changed with the age exclusion: %d vs %d", plainSize, excludedSize)
+	}
+}
+
 func TestUnmappedArtifactNamesAreVisibleAndNonCounting(t *testing.T) {
 	root := t.TempDir()
 	worktree := filepath.Join(root, "worktree")

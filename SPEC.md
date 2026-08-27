@@ -970,6 +970,17 @@ schema could not say. The evidence is in
 All five are implemented. Storage schema is 2.3, and 2.0 through 2.2 are still
 accepted.
 
+`age.exclude_globs` under `recursive_excluding` is a separate member with its
+own rule: a pattern that matches a **directory** excludes that directory's
+entire subtree from the age measurement, not merely its own entry. Per-entry
+matching alone would read as working while doing nothing, because the
+timestamps that keep a tree young are on files *inside* the excluded directory,
+under names the pattern was never written to match — a vendored dependency
+checkout's `.git/modules/.../index` is the case that forced this, since Git
+touches it on its own schedule and it is not evidence the surrounding build
+tree is in use. Exclusions apply to age only. The measured size always covers
+every entry, because every one of those bytes is still reclaimed.
+
 The first two exist so that disjointness can be *stated*. Two classes claiming
 one root are a prescription defect that config validation must reject (§6), and
 the incumbent resolved the ambiguity implicitly — a name matching the labelled

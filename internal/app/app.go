@@ -569,9 +569,13 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 		// operator tuning a prescription actually reads: "matched 33, eligible
 		// 0" is a riddle until each retention names its gate. Doctor's
 		// evidence sample is capped and shared with every other finding, so
-		// this is the one surface that answers it completely.
-		retained := make([]map[string]any, 0, len(report.Retained))
-		for _, candidate := range report.Retained {
+		// this is the one surface that answers it completely — which means
+		// reading the withheld set, not the planning one. Dogfooded on m4-air:
+		// a class reporting 29 matched and 12 eligible listed 4 retentions,
+		// because the other 13 were gate refusals plan has no use for and
+		// therefore never recorded as retained.
+		retained := make([]map[string]any, 0, len(report.Withheld))
+		for _, candidate := range report.Withheld {
 			retained = append(retained, map[string]any{"path": candidate.Path, "reason": candidate.Reason})
 		}
 		sort.Slice(retained, func(i, j int) bool { return retained[i]["path"].(string) < retained[j]["path"].(string) })

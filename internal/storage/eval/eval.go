@@ -100,10 +100,23 @@ type Report struct {
 	EvidenceSample       []Evidence        `json:"evidence_sample"`
 	ActiveClaim          *ClaimProbeReport `json:"active_claim,omitempty"`
 	Candidates           []Candidate       `json:"-"`
-	Retained             []Candidate       `json:"-"`
-	MatchedPaths         []string          `json:"-"` // compared by doctor; serialising would be unbounded
-	vanishedPaths        map[string]struct{}
-	encounteredGitDirs   map[string]struct{}
+	// Retained is a planning input, not a report: plan walks it to prune
+	// destroyable descendants of candidates it is keeping, and review issues
+	// acknowledgement sheets from it. Everything in it has therefore either
+	// passed the safety gates or been withheld by a gate whose verdict plan
+	// knows how to reason about. A candidate a hard gate refused does not
+	// belong here — running a sub-action inside it would be acting within a
+	// target the gate just said not to touch.
+	Retained []Candidate `json:"-"`
+	// Withheld is the report: every matched candidate that will not be
+	// planned, whatever the reason, each with the reason. It is the superset
+	// Retained is not, and it exists because the two questions genuinely
+	// differ — "what may plan still act inside" versus "why is this class
+	// matching thirty-three candidates and planning none".
+	Withheld           []Candidate `json:"-"`
+	MatchedPaths       []string    `json:"-"` // compared by doctor; serialising would be unbounded
+	vanishedPaths      map[string]struct{}
+	encounteredGitDirs map[string]struct{}
 }
 
 type evaluatedCandidate struct {
@@ -223,6 +236,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		items = append(items, evaluatedCandidate{candidate, safe, pinned})
 		if !safe {
 			addEvidence(&report, path, "ineligible", candidate.Reason)
+			report.Withheld = append(report.Withheld, candidate)
 			if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "vcs_synced:") || strings.HasPrefix(candidate.Reason, "active_claim:") {
 				report.Retained = append(report.Retained, candidate)
 				addEvidence(&report, path, "retained", candidate.Reason)
@@ -237,8 +251,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 				admitCandidate(class, item, &report)
 			} else if item.safe {
 				item.candidate.Reason = firstReason(item.pinned, "exact_pin", "age_below_minimum")
-				report.Retained = append(report.Retained, item.candidate)
-				addEvidence(&report, item.candidate.Path, "retained", item.candidate.Reason)
+				retain(&report, item.candidate)
 			}
 		}
 	} else {
@@ -702,6 +715,16 @@ func ageAndSize(path string, policy config.AgePolicy, report *Report) (time.Time
 		selfAge = changed
 	}
 	var size int64
+	// An age exclusion that names a directory excludes the directory's whole
+	// subtree, not just its own entry. Matching per-entry alone reads as
+	// working while doing nothing: the files that actually carry the recent
+	// timestamps sit inside the excluded directory under names the pattern was
+	// never written to match. Dogfooded on m4-air, where two 8 GB SwiftPM
+	// trees were held permanently young by `.git/modules/...` timestamps in their
+	// vendored dependency checkouts — Git's own housekeeping, not a sign the
+	// build tree is in use. Exclusions never affect the measured size; the
+	// bytes are still there to reclaim.
+	var excludedTrees []string
 	err = filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if current != path && recordVanished(report, current, walkErr) {
@@ -718,7 +741,13 @@ func ageAndSize(path string, policy config.AgePolicy, report *Report) (time.Time
 			return err
 		}
 		size += entryInfo.Size()
-		excludedFromAge := current != path && policy.Source == "recursive_excluding" && matchesAny(policy.ExcludeGlobs, rel, entry.Name())
+		excludedFromAge := current != path && policy.Source == "recursive_excluding" &&
+			(matchesAny(policy.ExcludeGlobs, rel, entry.Name()) || withinExcludedTree(rel, excludedTrees))
+		if excludedFromAge && entry.IsDir() {
+			// WalkDir visits a directory before its children, so recording the
+			// prefix here covers everything below it.
+			excludedTrees = append(excludedTrees, rel)
+		}
 		if !excludedFromAge && entryInfo.ModTime().After(newest) {
 			newest = entryInfo.ModTime()
 		}
@@ -728,6 +757,17 @@ func ageAndSize(path string, policy config.AgePolicy, report *Report) (time.Time
 		newest = selfAge
 	}
 	return newest, size, err
+}
+
+// withinExcludedTree reports whether a walked path sits under a directory an
+// age exclusion already matched.
+func withinExcludedTree(rel string, excluded []string) bool {
+	for _, tree := range excluded {
+		if strings.HasPrefix(rel, tree+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func applyRetention(class config.Class, now time.Time, items []evaluatedCandidate, report *Report) {
@@ -772,17 +812,24 @@ func applyRetention(class config.Class, now time.Time, items []evaluatedCandidat
 			admitCandidate(class, item, report)
 		} else {
 			item.candidate.Reason = reason
-			report.Retained = append(report.Retained, item.candidate)
-			addEvidence(report, item.candidate.Path, "retained", reason)
+			retain(report, item.candidate)
 		}
 	}
+}
+
+// retain records a candidate this class is keeping for a reason plan can act
+// on, and reports it as withheld. Every caller of this is a candidate that
+// passed the safety gates; the gate-refused ones join Withheld alone.
+func retain(report *Report, candidate Candidate) {
+	report.Retained = append(report.Retained, candidate)
+	report.Withheld = append(report.Withheld, candidate)
+	addEvidence(report, candidate.Path, "retained", candidate.Reason)
 }
 
 func admitCandidate(class config.Class, item evaluatedCandidate, report *Report) {
 	if class.Eligibility == "review" {
 		item.candidate.Reason = "eligibility_review"
-		report.Retained = append(report.Retained, item.candidate)
-		addEvidence(report, item.candidate.Path, "retained", "eligibility_review")
+		retain(report, item.candidate)
 		return
 	}
 	item.candidate.Reason = "eligible"
