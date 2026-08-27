@@ -913,19 +913,26 @@ marker or secret-pattern probe matches. The allowlist is executable behavior,
 not per-host desired state. An unavailable, partial, timed-out, or
 permission-denied Git, credential, or open-handle probe rejects the target.
 
-The secret-pattern probe reads text. Its patterns describe how a person writes
-a credential down, so running them over machine output matches the symbol and
-string tables every compiled artifact carries, and an adapter that does so
-refuses exactly the trees reclaim exists for while catching nothing. An adapter
-MUST therefore confine the content probe to files it judges textual, and MUST
-still apply the credential marker names and suffixes to every ignored path,
-binary included — a leaked credential is a text file, and the name check is
-what covers the case the content probe cannot see into. Adapters MUST document
-their text/binary rule; `storage/darwin-apfs` uses Git's, a NUL byte in the
-first 8000 bytes. Package-manager-installed dependency trees are exempt from
-the content probe outright, binary or not: they are third-party code by
-construction, and vendored SDKs ship example keys and pattern-shaped fixtures
-as a matter of course. The marker names still apply there too.
+Credential detection inside an allowlisted tree is **by name, not by content**.
+Secret-shaped *content* is not a refusal there. The allowlist has already
+established what the tree is — gitignored, no tracked content, an allowlisted
+artifact name, the manifest its handler requires in the parent — and a content
+pattern run over machine output matches the symbol tables of compiled binaries,
+compiler-generated headers, minified bundles, vendored SDK fixtures, and Git's
+own sample hooks. On this fleet that is everything it ever matched: six false
+refusals and no true finds, each one blocking a whole reclaim, while the single
+real credential encountered — a `.env` inside a built application bundle — was
+caught by its name. An adapter MUST apply the credential marker names and
+suffixes to every ignored path it is shown, and MUST descend into a reported
+directory to do so, because Git reports a directory rather than its files
+wherever it will not descend — a vendored checkout carrying its own `.git` is
+the common case, and reading that as "not a regular file" refuses every build
+tree containing one, permanently. A subtree an adapter cannot finish walking is
+one it cannot vouch for, and it MUST refuse.
+
+An adapter MAY still scan content, but MUST NOT let a content match alone
+refuse an allowlisted tree, and MUST version the change: the darwin adapter
+declares `darwin-git-ignored-content@2` with `darwin-generated-artifacts@2`.
 
 Protection remains an existing on-disk authority. Adapters recognize configured
 protect and disposable marker polarities, report their evidence, and refuse

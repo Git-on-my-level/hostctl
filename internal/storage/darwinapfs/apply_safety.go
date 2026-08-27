@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"syscall"
@@ -78,14 +77,6 @@ var credentialMarkerNames = map[string]struct{}{
 }
 
 var credentialMarkerSuffixes = []string{".jks", ".key", ".keystore", ".p12", ".pem", ".pfx"}
-
-var secretPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
-	regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
-	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36,}`),
-	regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{10,}`),
-	regexp.MustCompile(`(?i)(api[_-]?key|access[_-]?key|client[_-]?secret|passwd|password|secret|token)[[:space:]]*[:=][[:space:]]*["']?[^[:space:]"']{8,}`),
-}
 
 func (a *Adapter) probeContext() (context.Context, context.CancelFunc) {
 	timeout := a.Timeout
@@ -203,11 +194,11 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 			"failure_mode": "closed",
 		}, "darwin-git-tracked-content@1"),
 		"ignored_content_probe": impl(map[string]any{
-			"mechanism":    "git_ls-files_ignored_plus_credential_marker_and_secret_pattern_scan",
+			"mechanism":    "git_ls-files_ignored_plus_credential_marker_scan_over_reported_paths_and_their_subtrees",
 			"scope":        "exact_path_or_whole_subtree",
-			"allowlist":    "darwin-generated-artifacts@1",
+			"allowlist":    "darwin-generated-artifacts@2",
 			"failure_mode": "closed",
-		}, "darwin-git-ignored-content@1"),
+		}, "darwin-git-ignored-content@2"),
 		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
@@ -455,12 +446,12 @@ func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 	case !entry.Mode().IsRegular():
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file, directory, or symlink", ignoredRel))
 	}
-	return probeIgnoredFile(full, ignoredRel)
+	return safeApply()
 }
 
-// probeIgnoredDirectory applies the same gates to every entry beneath an
-// ignored directory. It fails closed: a subtree it cannot finish walking is a
-// subtree it cannot vouch for.
+// probeIgnoredDirectory applies the credential marker gate to every entry
+// beneath an ignored directory. It fails closed: a subtree it cannot finish
+// walking is a subtree it cannot vouch for.
 func probeIgnoredDirectory(repo, root string) model.ApplySafety {
 	verdict := safeApply()
 	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
@@ -476,18 +467,10 @@ func probeIgnoredDirectory(repo, root string) model.ApplySafety {
 			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", relToRepo, marker))
 			return fs.SkipAll
 		}
-		info, err := entry.Info()
-		if err != nil {
+		// An entry whose metadata cannot be read is an entry this probe cannot
+		// account for, which is a walk that did not finish.
+		if _, err := entry.Info(); err != nil {
 			return err
-		}
-		if !info.Mode().IsRegular() {
-			// Directories are descended into; symlinks are not followed. Any
-			// other kind carries no content this probe can read.
-			return nil
-		}
-		if fileVerdict := probeIgnoredFile(current, relToRepo); !fileVerdict.Safe {
-			verdict = fileVerdict
-			return fs.SkipAll
 		}
 		return nil
 	})
@@ -495,22 +478,6 @@ func probeIgnoredDirectory(repo, root string) model.ApplySafety {
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored directory %q could not be examined in full: %v", root, err))
 	}
 	return verdict
-}
-
-func probeIgnoredFile(full, reportedPath string) model.ApplySafety {
-	content, err := os.ReadFile(full)
-	if err != nil {
-		return unsafeApply("credential_probe_read_failed", fmt.Sprintf("ignored path %q could not be read: %v", reportedPath, err))
-	}
-	if binaryContent(content) {
-		return safeApply()
-	}
-	for _, pattern := range secretPatterns {
-		if pattern.Match(content) {
-			return unsafeApply("ignored_secret_pattern", fmt.Sprintf("ignored path %q matched a credential secret pattern", reportedPath))
-		}
-	}
-	return safeApply()
 }
 
 func safeApply() model.ApplySafety {
@@ -553,25 +520,6 @@ func dependencyTreePath(path string) bool {
 		}
 	}
 	return false
-}
-
-// binaryContent reports whether a file is machine output rather than something
-// a person could have typed a credential into. The secret patterns below are
-// text heuristics: run them over a compiled artifact and they match on the
-// symbol and string tables every large binary carries. Dogfooded on m4-air,
-// where a Dart kernel snapshot (`app.dill`) and Sparkle's `Autoupdate` Mach-O
-// each blocked a whole build-output reclaim on a `password:`-shaped byte run
-// inside compiled code. The name and suffix credential markers above still
-// apply to these files; only the content regex is skipped, because a leaked
-// credential is a text file and this check cannot see into a binary anyway.
-//
-// The NUL-byte-in-the-first-8-KiB rule is git's own text/binary heuristic.
-func binaryContent(content []byte) bool {
-	const sniff = 8000
-	if len(content) > sniff {
-		content = content[:sniff]
-	}
-	return bytes.IndexByte(content, 0) >= 0
 }
 
 func credentialMarker(path string) string {

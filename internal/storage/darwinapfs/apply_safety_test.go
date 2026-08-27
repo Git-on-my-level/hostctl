@@ -173,15 +173,19 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "venv", ignore: ".venv/\n", path: ".venv/.gitignore", content: "*", safe: true},
 		{name: "unknown", ignore: ".cache/\n", path: ".cache/cache.bin", content: "opaque", wantCode: "ignored_content_not_allowlisted"},
 		{name: "credential marker", ignore: ".build/\n", path: ".build/.env", content: "MODE=test", wantCode: "ignored_credential_marker"},
-		{name: "secret pattern", ignore: ".build/\n", path: ".build/cache.txt", content: "api_key=1234567890abcdef", wantCode: "ignored_secret_pattern"},
 		{name: "cargo target", ignore: "target/\n", path: "target/.rustc_info.json", content: "{}", safe: true},
 		{name: "bare venv", ignore: "venv/\n", path: "venv/bin/Activate.ps1", content: "$env:VIRTUAL_ENV = $VenvDir", safe: true},
-		// A compiled artifact carries the same byte runs the secret patterns
-		// look for, in its symbol and string tables. Scanning it can only
-		// produce false refusals, so the content check skips binaries — the
-		// name-based markers above are what still guard these trees.
-		{name: "binary build product", ignore: ".build/\n", path: ".build/app.dill", content: "\x00\x01kernel password: hunter2hunter2\x00", safe: true},
-		{name: "binary named as credential", ignore: ".build/\n", path: ".build/id_rsa", content: "\x00binary", wantCode: "ignored_credential_marker"},
+		// Content that merely looks like a credential no longer refuses a
+		// generated tree. Every gate above has already established that this
+		// is machine output -- gitignored, no tracked content, an allowlisted
+		// artifact name, the matching manifest in its parent -- and a pattern
+		// scan over machine output matches compiler-generated headers, minified
+		// bundles, and Git's own sample hooks, which is all it ever matched on
+		// this fleet. What a person actually leaves behind is caught by name.
+		{name: "secret-shaped generated content", ignore: ".build/\n", path: ".build/cache.txt", content: "api_key=1234567890abcdef", safe: true},
+		{name: "compiled artifact", ignore: ".build/\n", path: ".build/app.dill", content: "\x00\x01kernel password: hunter2hunter2\x00", safe: true},
+		{name: "credential by name", ignore: ".build/\n", path: ".build/id_rsa", content: "anything", wantCode: "ignored_credential_marker"},
+		{name: "credential by suffix", ignore: ".build/\n", path: ".build/signing.pem", content: "anything", wantCode: "ignored_credential_marker"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -208,7 +212,7 @@ func TestApplySafetyProbesInsideAnIgnoredDirectoryGitWouldNotDescend(t *testing.
 		wantCode string
 	}{
 		{name: "clean subtree", nested: "notes.txt", content: "no credentials here", safe: true},
-		{name: "secret in subtree", nested: "config.txt", content: "client_secret=abcdefgh12345678", wantCode: "ignored_secret_pattern"},
+		{name: "secret-shaped generated content in subtree", nested: "config.txt", content: "client_secret=abcdefgh12345678", safe: true},
 		{name: "marker in subtree", nested: ".env", content: "MODE=test", wantCode: "ignored_credential_marker"},
 	}
 	for _, test := range tests {
@@ -250,7 +254,10 @@ func TestSwiftPackageCheckoutsAreADependencyTreeOnlyUnderBuild(t *testing.T) {
 	}
 }
 
-func TestApplySafetyRejectsUnreadableIgnoredCredentialProbe(t *testing.T) {
+// The probe no longer opens ignored files, so one it could not have read is
+// no longer a reason to refuse a tree. A directory it cannot walk still is:
+// that is a subtree whose contents it cannot account for at all.
+func TestUnreadableIgnoredFilePassesButAnUnwalkableSubtreeDoesNot(t *testing.T) {
 	requireDarwinProbeTools(t)
 	repo := newGitProbeFixture(t, ".build/cache.bin", "opaque", ".build/\n")
 	file := filepath.Join(repo, ".build", "cache.bin")
@@ -258,9 +265,30 @@ func TestApplySafetyRejectsUnreadableIgnoredCredentialProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(file, 0o600)
-	verdict := New().ProbeApplySafety(filepath.Join(repo, ".build"))
-	if verdict.Safe || verdict.Code != "credential_probe_read_failed" {
-		t.Fatalf("unreadable ignored file verdict = %+v", verdict)
+	if verdict := New().ProbeApplySafety(filepath.Join(repo, ".build")); !verdict.Safe {
+		t.Fatalf("unreadable ignored file still blocks reclaim: %+v", verdict)
+	}
+
+	// A subtree the walk cannot finish is a subtree the probe cannot account
+	// for. Exercised directly: the open-handle probe ahead of it refuses an
+	// unreadable directory first, on its own code.
+	sealed := filepath.Join(repo, ".build", "sealed")
+	if err := os.Mkdir(sealed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sealed, "inside.txt"), []byte("fine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := probeIgnoredDirectory(repo, sealed); !verdict.Safe {
+		t.Fatalf("a walkable subtree of ordinary files was refused: %+v", verdict)
+	}
+	if err := os.Chmod(sealed, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(sealed, 0o755)
+	verdict := probeIgnoredDirectory(repo, sealed)
+	if verdict.Safe || verdict.Code != "credential_probe_partial" {
+		t.Fatalf("unwalkable subtree verdict = %+v", verdict)
 	}
 }
 
