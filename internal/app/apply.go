@@ -864,10 +864,68 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 				"below_reserve":            result.Effectiveness.BelowReserve,
 			}})
 		default:
-			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_partial", Message: message, Details: map[string]any{}})
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_partial", Message: message, Details: unappliedDetails(result)})
 		}
 	}
 	return envelope, exit
+}
+
+// unappliedSampleLimit bounds the per-action sample carried in an apply_partial
+// error. A 2000-action plan can skip 2000 actions, and an error message is not
+// the place to repeat the action array — the full record is always in
+// `result.actions` and in the journal.
+const unappliedSampleLimit = 20
+
+// unappliedDetails names what did not apply, and why. A partial apply whose
+// error reads only "one or more planned actions failed, were skipped, or
+// remain uncertain" makes every caller re-derive the answer by walking the
+// action array — the same empty-details defect doctor carried until it started
+// reporting its findings. The reason histogram is what automation branches on
+// (five skips all reading `ignored_secret_pattern` is one prescription bug, not
+// five); the sample is what a person reads first.
+func unappliedDetails(result mutatingApplyResult) map[string]any {
+	reasons, omitted := map[string]int{}, 0
+	sample := make([]map[string]any, 0, unappliedSampleLimit)
+	for _, action := range result.Actions {
+		switch apply.Result(action.Result) {
+		case apply.ResultApplied, apply.ResultAlreadyAbsent:
+			continue
+		}
+		code, detail := splitActionReason(action.Reason)
+		reasons[code]++
+		if len(sample) == unappliedSampleLimit {
+			omitted++
+			continue
+		}
+		sample = append(sample, map[string]any{
+			"path": action.Path, "result": action.Result, "code": code, "detail": detail,
+		})
+	}
+	details := map[string]any{
+		"applied":      result.Summary.Applied,
+		"skipped_gate": result.Summary.SkippedGate,
+		"uncertain":    result.Summary.Uncertain,
+		"failed":       result.Summary.Failed,
+		"reasons":      reasons,
+		"unapplied":    sample,
+	}
+	if omitted > 0 {
+		// Disclose the cap rather than let a truncated sample read as the
+		// whole story.
+		details["unapplied_omitted"] = omitted
+	}
+	return details
+}
+
+// splitActionReason recovers the gate code from an action reason. Gate verdicts
+// are written "code: detail"; anything else is prose from a failure path and is
+// reported whole under a code that says so.
+func splitActionReason(reason string) (string, string) {
+	code, detail, found := strings.Cut(reason, ": ")
+	if !found || code == "" || strings.ContainsAny(code, " \t") {
+		return "unspecified", reason
+	}
+	return code, detail
 }
 
 // applyReadiness collects every reason a mutating apply would not get as far as

@@ -145,7 +145,7 @@
     "apply_partial": {
       "kind": "error",
       "meaning": "A mutating storage apply completed only partially because at least one planned action failed, was gate-rejected, or remained uncertain. Earlier successes were not rolled back.",
-      "remediation": "Inspect every action result, preserve unexpected objects, and freeze a fresh plan before retrying unresolved work."
+      "remediation": "Read details.reasons first: it counts the unapplied actions by gate code, and a single code covering every skip is one prescription or allowlist fault rather than many. details.unapplied samples those actions with their path and verdict, and details.unapplied_omitted counts any beyond the sample; result.actions and the journal carry the complete record. Preserve unexpected objects, and freeze a fresh plan before retrying unresolved work."
     },
     "apply_plan_malformed": {
       "kind": "error",
