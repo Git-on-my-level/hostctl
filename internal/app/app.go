@@ -32,7 +32,11 @@ import (
 	"hostctl/internal/supervisor"
 )
 
-var Version = "0.3.0-dev"
+// Version is what an unreleased build reports. `make release` overrides it
+// with the tag via -ldflags, so this literal is only ever seen by a binary
+// built straight from a working tree — which is exactly when it must not
+// claim to be the last release.
+var Version = "0.4.0-dev"
 
 type StorageAdapter interface {
 	AdapterID() string
