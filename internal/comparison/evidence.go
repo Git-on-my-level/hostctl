@@ -155,6 +155,9 @@ func (r *Recorder) captureWindow(steps []EvidenceStep, side string) ([]EvidenceI
 	payloads := map[string][]byte{}
 	var failures []string
 	for index, step := range steps {
+		if step.Capture == EvidenceCaptureAfter && side != "after" {
+			continue
+		}
 		item, payload, err := r.captureEvidence(step, r.now())
 		items = append(items, item)
 		payloads[item.Digest] = payload

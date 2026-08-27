@@ -1,0 +1,199 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M6",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "interval": {
+    "started_at": "2026-08-24T16:43:21Z",
+    "ended_at": "2026-08-24T16:43:35Z"
+  },
+  "hostctl": {
+    "version": "0.3.0-dev",
+    "binary_digest": "sha256:73f87952928c0560ef4172c38d4ced85f63b5af1ba7bb6b864ea5b74b9dcd07c"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+    "commit": "19c65661c8015301692d5a8fcf5809d24235f250",
+    "content_digest": "sha256:3d5f687dfa0f0aef252cea73439f6df886d56311ece89b908f8911e03a3efd65",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/bin/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:8bc1d7d0788378ae828126feb5932d96c4b4a0c7d1e4072a43c2cdf6b6b541fd",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T16:43:27Z",
+        "ended_at": "2026-08-24T16:43:28Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:ee170c78fb48266fbd2a9503cf7f9c13151a6f43f8d710ad0940bf6bb28ec7a0",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T16:43:28Z",
+        "ended_at": "2026-08-24T16:43:28Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/bin/hostctl",
+        "secrets",
+        "status",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:1b6059149a5dce5ec446d18fb8aa2fe60981a713986902b0a39174d337b9bea9",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T16:43:28Z",
+        "ended_at": "2026-08-24T16:43:28Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/bin/zsh",
+        "/Users/dazheng/workspace/hostctl/scripts/comparison/incumbent-secret-status.zsh",
+        "/Users/dazheng/machine-config/macctl"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:86c4cfd29ee60cc5de55ba33469391456be9f2dbd8cd8ebb345c85964f84a71a",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T16:43:28Z",
+        "ended_at": "2026-08-24T16:43:29Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:bc0800dc4de7c0c9f5a9942e86131a5316e587a3ce6295c62636e6908a6612ef",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T16:43:29Z",
+        "ended_at": "2026-08-24T16:43:29Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "reference_total",
+      "finding": "equal",
+      "hostctl_value": 12,
+      "incumbent_value": 12,
+      "evidence": "both implementations report 12."
+    },
+    {
+      "field": "reference_present",
+      "finding": "equal",
+      "hostctl_value": 12,
+      "incumbent_value": 12,
+      "evidence": "both implementations report 12."
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "CAPTURE FAILED (/opt/homebrew/bin/go run ./scripts/secret-fixture --hostctl /Users/dazheng/.local/bin/hostctl --config ./docs/comparison/fixtures/m5-mbp-m6-write --storage-config /Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/storage/ephemeral.json exited 1: exit status 1): disposable native Keychain create, overwrite refusal, attended overwrite, receipt verification, output and journal leak checks, and exact fixture cleanup",
+        "path": null,
+        "digest": "sha256:5b750c8ff4bdc5ba167a2388ac42f23b63829916c83ef5e350cb225acbe5c110",
+        "captured_at": "2026-08-24T16:43:21Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "the local graphical session required for attended Darwin Keychain mutation",
+        "path": null,
+        "digest": "sha256:f331546b2cd54016f45e418995000ecd8a6dbece30b5085337f3cfc897124768",
+        "captured_at": "2026-08-24T16:43:27Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "hostctl runtime metadata after the fixture; audit and receipt records remain while the disposable Keychain item is deleted",
+        "path": "/Users/dazheng/Library/Application Support/hostctl/runtime",
+        "digest": "sha256:d7882026e175072d5b44ee7b0456d7ae60bd03ef2a7b9d36aeadec0a79b30fe7",
+        "captured_at": "2026-08-24T16:43:27Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "CAPTURE FAILED (/opt/homebrew/bin/go run ./scripts/secret-fixture --hostctl /Users/dazheng/.local/bin/hostctl --config ./docs/comparison/fixtures/m5-mbp-m6-write --storage-config /Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/storage/ephemeral.json exited 1: exit status 1): disposable native Keychain create, overwrite refusal, attended overwrite, receipt verification, output and journal leak checks, and exact fixture cleanup",
+        "path": null,
+        "digest": "sha256:5b750c8ff4bdc5ba167a2388ac42f23b63829916c83ef5e350cb225acbe5c110",
+        "captured_at": "2026-08-24T16:43:29Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "the local graphical session required for attended Darwin Keychain mutation",
+        "path": null,
+        "digest": "sha256:f331546b2cd54016f45e418995000ecd8a6dbece30b5085337f3cfc897124768",
+        "captured_at": "2026-08-24T16:43:35Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "hostctl runtime metadata after the fixture; audit and receipt records remain while the disposable Keychain item is deleted",
+        "path": "/Users/dazheng/Library/Application Support/hostctl/runtime",
+        "digest": "sha256:318fc84057ff808beaeb2aba36c5597c953b128053c253b15afa1ff7194d810f",
+        "captured_at": "2026-08-24T16:43:35Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": false,
+  "notes": [
+    "hostctl_binary \"/Users/dazheng/.local/bin/hostctl\" resolved to /Users/dazheng/.local/bin/hostctl",
+    "structural quiescence basis: The fixture mutates only one uniquely named disposable Keychain item and its hostctl audit receipt. Storage identity must remain fixed; observation time and live byte counters are volatile on an in-use host.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:98c25c188cc0574e72444d3518f419c96a0e377729fbc677a86cf903cc8e3ccc after=sha256:98c25c188cc0574e72444d3518f419c96a0e377729fbc677a86cf903cc8e3ccc",
+    "recipe /Volumes/Ephemeral/scratch/worktrees/hostctl-secrets-graduation/docs/comparison/m5-mbp-m6-write.recipe.json sha256=sha256:f067aaece44cf6d3840af79f280d0fbb96c5907f653f2669cc95b2d5e2c1fc5f",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m5-mbp-m6-write-20260824T164314Z.bundle.raw/, one file per digest",
+    "complete = false for 2 reason(s):",
+    "  - before evidence[0] (command_output) could not be captured: /opt/homebrew/bin/go run ./scripts/secret-fixture --hostctl /Users/dazheng/.local/bin/hostctl --config ./docs/comparison/fixtures/m5-mbp-m6-write --storage-config /Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/storage/ephemeral.json exited 1: exit status 1",
+    "  - after evidence[0] (command_output) could not be captured: /opt/homebrew/bin/go run ./scripts/secret-fixture --hostctl /Users/dazheng/.local/bin/hostctl --config ./docs/comparison/fixtures/m5-mbp-m6-write --storage-config /Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp/storage/ephemeral.json exited 1: exit status 1"
+  ]
+}

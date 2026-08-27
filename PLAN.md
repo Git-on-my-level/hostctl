@@ -67,9 +67,12 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M2 — bounded Darwin mutation | mutating apply, safety gates, candidate-atomic gating and journal rotation implemented; both dogfood defects fixed and re-dogfooded |
 | M2L — bounded headless Linux mutation | not started |
 | M3 — typed fleet collection | not started |
-| M4 — supervisor class and self-scheduling | criteria 1–7 implemented and test-gated; real-host unit comparison recorded; cutover intentionally not performed while the incumbent is loaded |
-| M5 — first cutover | not started; scope changed to full cutover, all five Host B classes |
-| M6 — the next class | not started |
+| M4 — supervisor class and self-scheduling | accepted on Host B; the hostctl unit is live, a real tick and live reverse/forward exercise are recorded, and the exact incumbent remains parked and re-enableable |
+| M5 — first cutover | accepted on Host B for the five prescribed classes; storage, secrets, packages, managed-files, and services each have recorded evidence and an explicit retained-authority split |
+| M6 — secrets class | accepted on headed Darwin and headless Linux; promptless disposable-authority write evidence qualifies the implementation, while login-Keychain Background delivery truthfully remains outside v1 |
+| M7 — packages read contract | accepted on headed Darwin and headless Linux; Host B ownership reversal through the retained Homebrew declaration is recorded |
+| M8/M9 — managed-files read, mutation, and reversal | accepted on headed Darwin and headless Linux; Host B forward/reverse/forward evidence is recorded |
+| M10 — retained native services read contract | accepted on launchd and systemd-user; Host B aggregate-incumbent reversal is recorded and the five native units remain launchd-owned |
 
 ## M0 — contract kernel and read-only Darwin parity
 
@@ -673,30 +676,139 @@ Accepted when:
    Removing it is a separate decision after the window, not part of this
    milestone.
 
-## M6 — the next class
+## M6 — secrets class
 
-Scope: whichever class next has **two independent implementations to derive its
-interface from** (SPEC §3). Candidate order follows what the reference hosts
-already run, not what is easiest to build.
+Scope: the independent secrets v1 prescription, headed Darwin Keychain and
+headless Linux file/TPM2-sealed adapters, attribute-only inventory, audited
+verification, attended overwrite-gated write, and a reversible class cutover
+from the headed incumbent. There is no external value broker, delete, plan,
+apply, auto, or supervisor surface in v1.
 
-There are no class-specific criteria here yet, deliberately. The point of this
-milestone is that the sequence is the same every time: typed read, recorded
-real-host comparison, bounded plan, dry run, mutation, and only then a
-supervisor unit. A class that tries to skip a step because it "obviously" cannot
-hurt anything is exactly the class that will.
+Accepted when:
 
-Strictly, `supervisor` (M4) is the second class, and the kernel-genericity
-proof starts there: M4 already runs the envelope, exit table, config-state,
-locking, and journal machinery for a non-storage class. But `supervisor` is a
-special tenant — its subject includes hostctl's own units — so M6 is where the
-claim is made in full, on a class with an outside incumbent: the envelope,
-exit table, config-state handling, locking, journal, and SPEC §10's
-prescription skeleton must carry it without special-casing. Anything that has
-to be special-cased for this class was never generic, and the fix belongs in
-the kernel rather than in the new class. That includes the gate vocabulary:
-M6's class defines its candidate kind and gate predicates under SPEC §10's
-admission rules, and a predicate that only makes sense for file deletion does
-not migrate into the generic vocabulary.
+1. Darwin and Linux tests share the command/envelope/capability contract. Every
+   write path makes the measured silent-truncation failure loud through a
+   same-invocation byte comparison, and snapshot tests prove planted values do
+   not appear in envelopes, errors, journals, argv, environments, or temp files.
+2. On the headed reference host, a recipe committed before the run compares the
+   incumbent name/presence set with hostctl's attribute-only set, verifies every
+   prescribed retrievable item through read-and-discard, records prompt/timeout
+   behavior, and captures no value. Any omitted name or indeterminate state is a
+   disagreement, not an empty result.
+3. On Linux, owner-only file roundtrips are recorded against filesystem
+   authority. TPM2 sealing is supported only where `systemd-creds has-tpm2`
+   succeeds live; otherwise the capability is unavailable and no file fallback
+   is substituted.
+4. `set` refuses terminal input, missing attendance, unknown references,
+   assurance misses, an existing item without `--overwrite`, a non-Aqua or SSH
+   Keychain session, an absent/insecure/held class lock, audit failure, channel
+   overflow or unsupported encoding, and any readback mismatch.
+5. The cutover document maps each incumbent secrets sub-surface separately.
+   Names/presence/verify may move after the recorded comparison. External
+   loaders and probes remain incumbent-owned because v1 deliberately cannot
+   deliver values to them. The incumbent stays installed and re-enableable;
+   deleting it is not part of M6.
+
+## M7 — packages read contract
+
+Scope: independent packages v1 prescriptions and read-only adapters for a
+headed Darwin Homebrew authority and a headless Linux dpkg authority. Package
+managers remain authoritative for dependency resolution, repositories,
+transactions, installation, upgrades, and removal. There is no package plan,
+apply, auto, or supervisor surface in this milestone.
+
+Accepted when:
+
+1. Both adapters produce one bounded local authority snapshot and project only
+   reviewed references from it. Timeout, output overflow, malformed records,
+   or a non-zero authority exit refuse the whole observation rather than
+   inventing absence.
+2. The command and capability contract is shared across Darwin and Linux,
+   versions are observations with adapter-specific semantics, and the real
+   binary read-only gate proves no config, runtime, manager, network, or host
+   mutation.
+3. A recipe committed before the headed run compares every prescribed name,
+   authority kind, and presence state against the incumbent declaration and
+   direct package-authority output. A corresponding headless run compares a
+   reviewed fixture prescription with direct dpkg installed-status records.
+4. Every disagreement is explained. An absent class, partial snapshot, or
+   omitted reference is not an empty or successful result.
+5. Any later mutation milestone separately specifies repository/network
+   effects, privilege and manager-lock boundaries, prompt refusal, transaction
+   evidence, and honest reversal before adding verbs to this class.
+
+The post-comparison ownership decision is to retain the platform package
+manager, not the incumbent aggregate command and not a new hostctl transaction
+engine, as the mutating authority. `catalog_current` closes the observed gap
+between mere presence and an incumbent bundle check using the installed local
+catalog without network access. A recorded reverse/forward authority window is
+required before parking the incumbent package workflow.
+
+## M8 — managed-files read contract
+
+Scope: independent managed-files v1 prescriptions and read-only Darwin/Linux
+filesystem adapters for reviewed regular source documents and exact symbolic
+links. There is no copy, templating, directory synchronization, plan, apply,
+auto, or supervisor surface in this milestone.
+
+Accepted when:
+
+1. Both adapters verify prescribed source components without following
+   symlinks, enforce a per-reference byte bound, detect source identity races,
+   compare exact SHA-256 and exact link text, and never emit file content.
+2. Every reference produces one typed state; permission errors and ambiguous
+   observations are indeterminate, and the explicit current coverage floor is
+   independently enforced.
+3. A headed-Darwin recipe committed before the run compares every migrated
+   incumbent file link with direct filesystem authority. Credential loaders,
+   repository hooks, workspace routing, and supervisor units are recorded as
+   retained responsibilities rather than silently absorbed.
+4. A headless-Linux recipe committed before the run exercises the same contract
+   against a fixture document authority and direct filesystem observations.
+5. `make ci` proves every command is read only. Mutation requires a later
+   milestone with collision refusal, fixed locking, frozen plans, atomic link
+   replacement, receipts, and exercised exact reversal.
+
+## M9 — managed-files mutation and reversal
+
+Scope: graduate the reviewed-document and exact-link class from observation to
+bounded convergence without expanding it into generic configuration management.
+
+Accepted when:
+
+1. Planning freezes host, prescription, adapter, capability, source, target, and
+   parent identities under the pre-provisioned shared class lock and refuses
+   collisions, unsafe parents, source failures, or ambiguity.
+2. Apply requires one fresh complete artifact, takes the exclusive class lock,
+   revalidates the exact source and every target precondition, and installs only
+   an exact symbolic link through a same-parent atomic rename.
+3. A durable owner-only receipt records intent before each syscall and outcome
+   afterward. An interrupted intent is uncertain and blocks automatic retry.
+4. Reverse requires an applied receipt, restores exact prior absence or link
+   text in reverse action order, and the same plan can move forward again only
+   from a recorded reversed state.
+5. Darwin and Linux mutation fixtures cover absence, wrong-link restoration,
+   collision refusal, unsafe parents, changed preconditions, interruption, and
+   no-content output. A headed real-host bundle records a complete
+   reverse/forward window before ownership changes.
+
+## M10 — retained native services read contract
+
+Scope: exact reviewed launchd-user and systemd-user units, with the native
+supervisor retained as lifecycle authority and no mutation surface.
+
+Accepted when:
+
+1. Both adapters prove their user-manager domain is reachable and observe every
+   exact prescribed unit once with bounded output and timeout.
+2. Absence is an authoritative native state; command errors, unknown states,
+   omitted fields, and partial snapshots are indeterminate and fail closed.
+3. `loaded` and `running` remain distinct reviewed expectations, and the
+   complete current observation enforces `coverage.min_satisfied`.
+4. Recorded Darwin and headless-Linux comparisons agree with direct native
+   authority on every reference and count.
+5. Cutover parks only the incumbent aggregate health wrapper. Native unit
+   ownership does not move, and reversal changes no native service state.
 
 ## Deferred
 
@@ -706,10 +818,10 @@ not migrate into the generic vocabulary.
   root can absorb the whole `config-source/` directory as one unit; its checkout
   and state paths plus the context schema are the migration seam. No root is
   chosen here for locks, notes, scratch, journals, or other tool state.
-- `secrets` class. Designed in `docs/design-secrets-class.md` (SPEC §13) and
-  **not implemented**. This is the remaining `macctl` Keychain gap: the owner
-  intent is to retire `macctl` completely; hostctl is the macOS/Linux
-  replacement. Do not add features to `macctl`.
+- External secret brokering and loader migration. Secrets v1 intentionally has
+  no value-delivery surface for outside tools, so those incumbent sub-surfaces
+  remain until a separate adversarial design lands in hostctl. Do not extend
+  the incumbent while completing that replacement.
 - `network`, and any class for which a second implementation does not yet exist.
 - Removing an incumbent entirely. M5 makes hostctl a class's acting authority
   and deliberately leaves the incumbent installed and re-enablable. Uninstalling

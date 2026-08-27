@@ -83,7 +83,7 @@ func TestParsedGrammarMatchesContractTable(t *testing.T) {
 
 	// Near-miss argvs outside the table vocabulary must also be refused.
 	for _, argv := range [][]string{
-		{}, {"storage", "apply"}, {"secrets", "status"}, {"storage", "status", "--config"},
+		{}, {"storage", "apply"}, {"secrets", "get"}, {"storage", "status", "--config"},
 		{"--output", "xml", "version"}, {"config", "source", "fetch"}, {"Version"},
 		{"storage", "doctor", "extra"}, {"--class", "cache", "storage", "status"},
 		{"--require", "class_plan.status=supported", "version"},

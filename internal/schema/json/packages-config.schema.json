@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/packages-config.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "host_id", "reviewed_at", "valid_until", "manager", "references", "coverage"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "host_id": {"type": "string", "minLength": 1},
+    "reviewed_at": {"type": "string", "format": "date-time"},
+    "valid_until": {"type": "string", "format": "date-time"},
+    "manager": {"enum": ["homebrew", "dpkg"]},
+    "references": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["authority", "expect", "description"],
+        "properties": {
+          "authority": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "kind"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "kind": {"enum": ["formula", "cask", "deb"]}
+            }
+          },
+          "expect": {"enum": ["present", "catalog_current"]},
+          "description": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_present"],
+      "properties": {"min_present": {"type": "integer", "minimum": 1}}
+    }
+  }
+}

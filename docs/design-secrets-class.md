@@ -1,9 +1,10 @@
 # Design: the secrets class — headed and headless together
 
-Status: design proposal for a normative addition to `SPEC.md` (a new class
-section alongside §11, superseding the §13 sketch). Not yet normative.
-Normative words below (MUST, MUST NOT, SHOULD, MAY) state what the addition
-would require if adopted. Design only; no code accompanies it.
+Status: implemented and adopted normatively in SPEC §13. The committed m5
+comparison records equal names and presence for all prescribed references plus
+successful audited verification. Inventory, presence, and verify may therefore
+move class-by-class under the reversible cutover plan; attended writes and
+external value delivery remain separately gated.
 
 The owner's instruction is that secrets management work in `hostctl` and be
 *better* than the incumbent's — the bar is demonstrable improvement, not
@@ -31,7 +32,9 @@ It is deliberately **not** a general credential broker in v1. `hostctl` does
 not export secrets to other tools, does not template them into files, and does
 not exec consumers with injected environments. The v1 consumers of a secret
 value are `hostctl`'s own compiled probes, in process. §10 states why, and the
-brokering question is handed back rather than half-answered.
+external boundary does not weaken it: an outside consumer may read the platform
+credential authority directly under that authority's own access policy. That
+is consumer-native access, not a hostctl value-delivery surface.
 
 It is also **not** a destructive class in v1: there is no delete verb, and
 overwrite — the one destructive thing a write can do — is gated (§9). This is
@@ -74,6 +77,10 @@ way no comparison bundle can check afterward.
    rotation changes the store, never the prescription digest. (§13.)
 9. **Independent schema, `secrets-config` v1** — this class does not ride the
    storage v3 major and shares nothing with it but the §10 skeleton. (§13.)
+10. **Outside consumers stay native** — hostctl inventories, verifies, and
+    rotates a reference, while an outside process reads the platform authority
+    directly. A claimed non-interactive boundary graduates only after an
+    independent process proves exact readback without output or a prompt. (§16.)
 
 ## 3. The graduation problem, answered honestly
 
@@ -536,24 +543,54 @@ recorded conformance fixtures on the reference platform):
 2. That attribute-level presence reads never trigger an authorization
    prompt, including on ACL-restricted items.
 
-**Inferred, and must be probed before the interface freezes:**
+**Resolved by the first implementation and recorded comparison:**
+
+- Direct `SecItemCopyMatching` value reads against incumbent-created login
+  Keychain items blocked in the security server despite a no-interaction
+  `LAContext`. A sampled stack recorded the block in Keychain decryption. The
+  Darwin adapter therefore keeps native, promptless attribute queries and
+  native writes, but transports existing value bytes from the platform's own
+  `security` authority through a bounded anonymous pipe with a hard deadline.
+  Account and service labels are non-secret argv; values never are.
+- A native generic-password create initially gives the creating executable a
+  caller-scoped decrypt ACL, and an incumbent-created item can retain that
+  policy during overwrite. Passing a freshly constructed access object into
+  creation did not make independent platform-client readback executable on the
+  reference headed platform. Both attended create and overwrite therefore
+  inspect the item's live access object, change its decrypt ACL to the class's
+  declared `any_same_user_process` assurance only when needed, and install it
+  back before changing an existing value. An already-correct ACL is a no-op.
+  ACL installation is a real platform authorization gate and may display one
+  approval prompt; denial fails a create with exact-item rollback and refuses
+  an overwrite before its old value is replaced. The adapter never
+  suppresses, simulates, or retries the prompt.
+- The caller security session is directly probed. Local graphical non-remote
+  sessions are eligible for value access; SSH, remote, and non-graphical
+  sessions fail before a write or value read.
+- The headed write recipe requires its fixture to invoke an independent platform
+  credential client from the caller's Background supervisor domain after the
+  attended ACL change. The fixture sends expected bytes through an owner-only
+  local socket, captures the authority read on a bounded anonymous pipe inside
+  the consumer, compares exact bytes in memory, zeroes both captures, and emits
+  only a typed verdict. This is the still-pending real-host graduation gate for
+  consumer-native background access; it does not add a get verb or make hostctl
+    a broker.
+11. **Current and post-write assurance are separate** — an existing item does
+    not inherit the adapter's write guarantee. A successful write records its
+    non-secret post-write constraints in the receipt; only that receipt may
+    upgrade later per-item assurance.
+- The reference Linux implementation supports owner-only files and TPM2-only
+  `systemd-creds` sealing. Hardware backing is true only after the live
+  `has-tpm2` probe; absence never falls back to a plain file.
+
+**Still inferred or host-dependent:**
 
 3. Whether the headed platform's store-lock state can be queried promptlessly
    (the `present_locked` state depends on it; if it cannot, `present_locked`
    collapses into `indeterminate` on that platform and the design should say
    so then, not discover it later).
-4. Whether a compliant write channel (no argv, no environment, no lossy
-   prompt) exists via the platform CLI at all, or whether the headed adapter
-   must call the platform API directly — and whether direct API use fits the
-   zero-third-party-dependency rule (system frameworks likely yes; to be
-   confirmed as a build decision).
-5. Whether the headless reference host has a usable sealing facility (shape
-   1) or lands on shape 2; nothing in the design assumes either answer.
-6. Behaviour of a would-be prompt over SSH on the headed platform: clean
-   refusal versus hang. The design mandates refusal; the platform's actual
-   failure mode determines how hard the adapter must work to guarantee it
-   (pre-checking `prompt_risk` before every retrieval rather than trusting
-   the store to fail fast).
+4. Whether every supported Linux reference host has a usable TPM2 sealing
+   facility or lands on the owner-only file shape; nothing assumes either.
 7. What access-control and hardware-backing the headed platform can grant
    `hostctl`'s own items, versus what the incumbent's items have — the §7
    claim that this is "a probe result, not a design assertion" cuts both
@@ -565,11 +602,12 @@ recorded conformance fixtures on the reference platform):
 
 ## 17. Open questions handed back
 
-1. **Brokering to external consumers.** Descriptor handoff or
-   exec-with-environment for tools outside `hostctl` is deferred, and full
-   replacement of the incumbent's loader ecosystem depends on it. It needs
-   its own adversarial design pass — it is the point where this class could
-   quietly become a plugin runtime or an escape hatch.
+1. **Remote brokering to external consumers.** Local consumers use
+   consumer-native platform access and do not require a hostctl broker.
+   Descriptor handoff, remote delivery, or exec-with-environment remains
+   forbidden in v1; adding any of them would need a separate adversarial design
+   because that is where this class could become a plugin runtime or escape
+   hatch.
 2. **The remote secrets service shape.** A third backing (a network secrets
    service) would test the interface the way M0L tested storage; whether and
    when to add it is a scope decision, and §10.4's external-fact rules would

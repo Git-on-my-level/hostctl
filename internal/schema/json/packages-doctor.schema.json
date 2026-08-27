@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/packages-doctor.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["adapter", "manager", "observed_at", "references", "counts", "state", "findings", "coverage", "authority_snapshot_count"],
+  "properties": {
+    "adapter": {"type": "string"},
+    "manager": {"enum": ["homebrew", "dpkg"]},
+    "observed_at": {"type": "string", "format": "date-time"},
+    "references": {"type": "array", "items": {"$ref": "#/$defs/reference"}},
+    "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
+    "state": {"enum": ["healthy", "unhealthy"]},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "severity", "message", "evidence"],
+        "properties": {
+          "code": {"enum": ["package_absent", "package_outdated", "package_coverage_unmet"]},
+          "severity": {"const": "critical"},
+          "message": {"type": "string"},
+          "evidence": {"type": "object"}
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_present", "present"],
+      "properties": {"min_present": {"type": "integer"}, "present": {"type": "integer"}}
+    },
+    "authority_snapshot_count": {"type": "integer"}
+  },
+  "$defs": {
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "authority_name", "authority_kind", "expect", "state", "catalog_state", "observed_versions"],
+      "properties": {
+        "name": {"type": "string"},
+        "authority_name": {"type": "string"},
+        "authority_kind": {"enum": ["formula", "cask", "deb"]},
+        "expect": {"enum": ["present", "catalog_current"]},
+        "state": {"enum": ["present", "absent"]},
+        "catalog_state": {"enum": ["not_requested", "current", "outdated"]},
+        "observed_versions": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

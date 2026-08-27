@@ -1,0 +1,89 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M6",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "host_nick": "m5-mbp",
+  "hostctl_binary": "./hostctl",
+  "config_path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp",
+  "quiescence": {
+    "basis": "The fixture mutates only a generated disposable Keychain outside the user's search list and a generated Background unit, then verifies both are removed. It does not touch the login Keychain or rotate a live reference. Storage identity must remain fixed; observation time and live byte counters are volatile on an in-use host.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/capacity/backing_pool/free_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": [
+      "secrets",
+      "status"
+    ],
+    "incumbent_argv": [
+      "/bin/zsh",
+      "/Users/dazheng/workspace/hostctl/scripts/comparison/incumbent-secret-status.zsh",
+      "/Users/dazheng/machine-config/macctl"
+    ],
+    "incumbent_timeout_seconds": 30,
+    "fields": [
+      {
+        "field": "reference_total",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/total",
+        "incumbent_pointer": "/counts/total",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_present",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/present",
+        "incumbent_pointer": "/counts/present",
+        "tolerance": 0
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "non-interactive preflight proving the disposable consumer starts in the per-user Background domain and leaves no loaded unit",
+      "method": "command",
+      "argv": [
+        "/opt/homebrew/bin/go",
+        "run",
+        "./scripts/secret-fixture",
+        "--check-background-domain"
+      ],
+      "timeout_seconds": 30
+    },
+    {
+      "kind": "command_output",
+      "description": "promptless generated-keychain fixture covering native create, overwrite refusal, approved overwrite, explicit authority unlock in a Background security session, independent exact-byte native read, search-list isolation, leak checks, unit unload, and exact keychain deletion; this does not claim that a Background process can unlock the login Keychain",
+      "method": "command",
+      "capture": "after",
+      "argv": [
+        "/opt/homebrew/bin/go",
+        "run",
+        "./scripts/darwin-keychain-fixture"
+      ],
+      "timeout_seconds": 30
+    },
+    {
+      "kind": "command_output",
+      "description": "the local graphical session required for attended Darwin Keychain mutation",
+      "method": "command",
+      "argv": [
+        "/bin/launchctl",
+        "managername"
+      ],
+      "timeout_seconds": 30
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "hostctl runtime metadata after the fixture; audit and receipt records remain while the disposable Keychain item is deleted",
+      "method": "listing_digest",
+      "path": "/Users/dazheng/Library/Application Support/hostctl/runtime",
+      "max_depth": 3
+    }
+  ]
+}

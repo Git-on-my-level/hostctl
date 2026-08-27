@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/packages-status.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["adapter", "manager", "observed_at", "references", "counts"],
+  "properties": {
+    "adapter": {"type": "string"},
+    "manager": {"enum": ["homebrew", "dpkg"]},
+    "observed_at": {"type": "string", "format": "date-time"},
+    "references": {"type": "array", "items": {"$ref": "#/$defs/reference"}},
+    "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
+    "authority_snapshot_count": {"type": "integer"},
+    "capabilities": {"type": "object"}
+  },
+  "$defs": {
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "authority_name", "authority_kind", "expect", "state", "catalog_state", "observed_versions"],
+      "properties": {
+        "name": {"type": "string"},
+        "authority_name": {"type": "string"},
+        "authority_kind": {"enum": ["formula", "cask", "deb"]},
+        "expect": {"enum": ["present", "catalog_current"]},
+        "state": {"enum": ["present", "absent"]},
+        "catalog_state": {"enum": ["not_requested", "current", "outdated"]},
+        "observed_versions": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

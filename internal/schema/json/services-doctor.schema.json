@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/services-doctor.schema.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["adapter", "manager", "observed_at", "references", "counts", "state", "findings", "coverage"],
+  "properties": {
+    "adapter": {"type": "string"}, "manager": {"enum": ["launchd_user", "systemd_user"]}, "observed_at": {"type": "string", "format": "date-time"},
+    "references": {"type": "array", "items": {"$ref": "#/$defs/reference"}}, "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
+    "state": {"enum": ["healthy", "unhealthy"]},
+    "findings": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["code", "severity", "message", "evidence"], "properties": {"code": {"enum": ["service_absent", "service_expectation_unmet", "service_coverage_unmet"]}, "severity": {"const": "critical"}, "message": {"type": "string"}, "evidence": {"type": "object"}}}},
+    "coverage": {"type": "object", "additionalProperties": false, "required": ["min_satisfied", "satisfied"], "properties": {"min_satisfied": {"type": "integer"}, "satisfied": {"type": "integer"}}}
+  },
+  "$defs": {"reference": {"type": "object", "additionalProperties": false, "required": ["name", "authority_name", "authority_kind", "expect", "state", "activity", "last_exit_code", "satisfied"], "properties": {
+    "name": {"type": "string"}, "authority_name": {"type": "string"}, "authority_kind": {"enum": ["agent", "service"]}, "expect": {"enum": ["loaded", "running"]}, "state": {"enum": ["loaded", "absent"]}, "activity": {"enum": ["running", "waiting", "failed", "other", "not_loaded"]}, "last_exit_code": {"type": ["integer", "null"]}, "satisfied": {"type": "boolean"}
+  }}}
+}

@@ -82,7 +82,8 @@ under the expressiveness contract of §10.
 
 The intended v1+ class set, in the order the plan admits them: `storage`,
 `supervisor` (units this host runs, including `hostctl`'s own — §12),
-`packages`, `services`, `secrets` (§13), `runtimes` (locally served models and
+`packages`, `managed-files` (reviewed documents and exact links), `services`,
+`secrets` (§13), `runtimes` (locally served models and
 their pinned artifacts), `containers`, `machines` (local virtual machines), and
 `network`. Naming a class here is intent, not a promise of an interface: a class
 is specified only once **two independent implementations exist to derive its
@@ -1430,17 +1431,222 @@ derived artifacts and previous-authority identity, and `supervisor apply --plan
 are therefore individually reviewable operations rather than modes hidden in
 installation or doctor.
 
-## 13. Class: secrets (v2, sketch)
+## 12A. Class: managed-files (v1 mutation graduation)
 
-Not in v1, deliberately: its incumbent implementation depends on an interactive
-Keychain session that cannot run over SSH, so a first cut derived from it would
-encode "a human is logged in" as an assumption. It is specified only when both a
-headed and a headless adapter are written together.
+The class owns only reviewed regular source documents and exact symbolic-link
+targets. It MUST NOT template, copy content, synchronize directories, install
+packages, deliver credentials, manage hooks, route workspaces, or touch
+supervisor units.
 
-Capabilities: `secret_list`, `secret_get`, `secret_set`, `secret_probe`.
-`secret_set` on a headed macOS host is `degraded` with
-`requires_interactive_session: true`; it MUST NOT be reported as `supported`
-merely because the CLI accepts the verb.
+The read commands prove source confinement, bounded exact SHA-256, and target
+`lstat` plus link text. Planning additionally binds the host, config digest and
+commit, adapter, capability digest, source digest, exact prior target state, and
+owner-controlled non-group/world-writable parent identity. A collision with any
+non-symlink refuses the whole plan.
+
+Apply and reverse require one explicit unmodified plan artifact and the
+pre-provisioned `managed-files` class lock. Apply MUST revalidate source bytes,
+parent identity, and exact prior target state immediately before each action,
+then replace a link only by same-parent atomic rename. Reverse MUST require a
+durable applied receipt and restore exact prior absence or link text in reverse
+order. Intent is durable before the target syscall; an intent without outcome is
+uncertain and MUST block retry. Neither a current-looking link nor a digest
+alone substitutes for the receipt. Dry runs create nothing.
+
+## 12B. Class: packages (v1 retained authority)
+
+The class owns the reviewed package reference set and its health projection;
+the selected platform package manager remains the installation, dependency,
+repository, transaction, prompt, and removal authority. Hostctl MUST NOT add a
+second package transaction engine or invoke package mutation from read commands.
+
+A reference expects either `present` or `catalog_current`. The latter means
+current according to the authority's already-installed local catalog with
+network refresh disabled. It is not a version pin and MUST NOT be reported as
+global freshness. An adapter that cannot prove candidate state reports
+`package_catalog_state` unavailable, and a prescription requiring it refuses
+with `package_catalog_indeterminate`; presence never implies currency.
+
+The Homebrew adapter obtains complete bounded formula, cask, and outdated JSON
+snapshots with auto-update and analytics disabled. The dpkg status adapter can
+prove installed presence but has no candidate catalog, so catalog currency is
+unavailable there. Any future Linux catalog adapter must define its catalog
+freshness and privilege boundary rather than inferring either from dpkg status.
+
+After recorded declaration, presence, and catalog-state comparisons, cutover
+parks the incumbent aggregate package workflow. Native package-manager commands
+remain the explicit convergence path. Ownership reversal restores the prior
+reviewed declaration as acting input; it MUST NOT uninstall packages installed
+during the forward window, because package removal cannot reconstruct the prior
+dependency graph.
+
+## 12C. Class: services (v1 retained authority)
+
+The class owns a reviewed projection of exact native user-service identities and
+their required `loaded` or `running` state. Launchd or systemd remains the sole
+lifecycle authority. Hostctl MUST NOT write a unit declaration or load, unload,
+start, stop, enable, or disable a unit through this class. The separate
+`supervisor` class continues to mutate only units that invoke hostctl itself.
+
+The independent services prescription names one manager (`launchd_user` or
+`systemd_user`), exact unit references, conjunctive expectations, and a current
+coverage floor. Unit names are data; prescriptions cannot name executable hooks.
+Every reference MUST receive one direct authority observation. A timeout,
+permission failure, unknown native state, malformed or oversized response, or
+omitted reference makes the complete observation indeterminate; none becomes
+absent or healthy.
+
+The Darwin adapter uses exact `launchctl print` queries after proving the user
+domain is reachable. The Linux adapter uses exact `systemctl --user show`
+queries after proving the user manager is reachable. Both report no network
+access, no prompt risk, and no mutation. `status` and `inventory` are read-only;
+`doctor` refuses on absence, an unmet loaded/running expectation, or an unmet
+`min_satisfied` floor.
+
+Application protocol health and authenticated probes are outside services v1.
+Process or unit state MUST NOT be presented as application readiness, and this
+class MUST NOT acquire a CLI secret-delivery, templating, environment, or
+exec-with-secret surface. See `docs/design-services-class.md`.
+
+## 13. Class: secrets (v1)
+
+The secrets class is a reference-and-assurance contract, not a general
+credential broker. Desired state names references and their required backing;
+values remain in the platform authority. `hostctl` never templates a value into
+a file, emits it in an envelope, places it in argv or an environment, or execs a
+consumer with it. `secret_get` exists only for compiled in-process consumers and
+has no CLI verb.
+
+The independent `secrets-config` schema is version 1.0. It is not coupled to a
+storage schema version. A prescription names `host_id`, validity, mandatory
+access auditing, references, and `coverage.min_present`. A reference names one
+of `os_keychain`, `hardware_sealed`, or `file`; its authority item; minimum
+length; receipt policy (`none`, `length_only`, or `salted_digest`); verification
+policy (`never` or `non_interactive`); and conjunctive assurance requirements.
+No value or value-derived byte is desired state. Rotation changes the authority
+and receipt, never the prescription digest.
+
+### 13.1 Capabilities and states
+
+Every adapter reports five capabilities with the assurance baselines in the
+bundled capability contract:
+
+- `secret_list` enumerates prescribed references and attributes only.
+- `secret_presence` performs an attribute-only query that cannot prompt, never
+  reads a value, and is not an access-journal event.
+- `secret_verify` performs an explicit audited read-and-discard, checks the
+  configured minimum and the latest receipt, and reports only typed facts.
+- `secret_get` supplies a value only to a compiled in-process consumer.
+- `secret_set` is attended, overwrite-gated, audited, capacity-bounded, and
+  same-invocation roundtrip verified.
+
+Presence and retrievability are distinct. The states are `present_unread`,
+`retrievable_now`, `present_locked`, `absent`, and `indeterminate`. An error,
+timeout, denied authority, or ambiguous probe is `indeterminate`, never
+`absent`. Verification that would prompt refuses as `present_locked` /
+`secret_would_prompt`; it never manufactures a human gate or hangs waiting for
+one.
+
+### 13.2 Headed and headless adapters
+
+`secrets/darwin-keychain` uses promptless attribute queries against the login
+Keychain. Value retrieval is permitted only from a local graphical, non-remote
+security session and is transported from the platform authority through a
+bounded anonymous pipe; the value is never a command argument. Writes use the
+native Security framework so the value never enters a child process. A write
+from SSH or another non-graphical session fails before Keychain mutation with
+`secret_interaction_not_allowed`; "User interaction is not allowed" is a
+constraint, not an error to bypass. Headed Keychain get, verify, and set remain
+`degraded` because session and per-item ACLs are material constraints.
+
+A newly created login-Keychain item begins with caller-scoped access, and an
+incumbent-created item may retain that narrower policy during rotation. To meet
+the adapter's declared `any_same_user_process` assurance, attended create and
+overwrite inspect the live decrypt ACL, broaden it only when required, and
+install it through the native framework before reporting success. An
+already-correct ACL is a no-op. Installation may present one platform
+authorization prompt. Denial is not retried or translated into success; an
+unsuccessful create rolls back its exact new item where the authority permits,
+and a refused overwrite does not replace the old value.
+
+`secrets/linux-file-sealed` supports two honest headless shapes. `file` requires
+an owner-only regular file under an owner-only directory and is permanently
+`degraded`: same-user processes can read it and hardware backing is false.
+`hardware_sealed` uses the platform credential authority with TPM2-only sealing
+when its live probe succeeds; otherwise that backing is unavailable, never
+quietly replaced by a plain file. Secret bytes enter the sealing authority on
+stdin and return on a bounded anonymous pipe, never through argv or the child
+environment. Both shapes are non-interactive and enforce identical write
+roundtrip obligations.
+
+### 13.3 Commands and mutation
+
+The CLI surface is `capabilities secrets`, `secrets status`, `secrets
+inventory`, `secrets doctor`, and `secrets set --ref NAME --attended
+[--overwrite]`. There is no CLI get, delete, plan, apply, auto, template, or
+exec-with-environment surface.
+
+`status` and `inventory` are read-only and attributes-only. `doctor` is
+`local_operational_write` because references configured for non-interactive
+verification append access records. `set` reads one exact non-empty value from
+an inherited pipe or descriptor; a terminal input is refused. Existing items
+are refused unless `--overwrite` is explicit. There is no delete verb in v1.
+
+Every mutation and audited verification takes the pre-provisioned secrets class
+lock without waiting. The installer owns that lock inode; an absent, insecure,
+or held inode is a refusal. No command repairs it in passing.
+
+### 13.4 Integrity and audit
+
+Every adapter write path MUST read the stored value back and byte-compare it in
+the same invocation. A channel whose capacity or encoding has not been verified
+MUST refuse its input. `secret_write_mismatch` means the authority now holds a
+value that is not trusted; success is impossible after truncation or any other
+byte change.
+
+Before get, verify, or set touches the value, hostctl durably appends an
+owner-only access-intent record containing timestamp, reference, capability,
+command, request id, and no content. Failure of that append prevents the
+access. It appends the outcome afterward; outcome failure is loud. Presence is
+not journaled. Receipts record only length or an optional salted digest. The
+salted-digest brute-force risk for low-entropy values is why `length_only`
+exists and why an incumbent-written item may begin with `none` until rotated.
+
+The value type has no exported serializable fields and redacts every formatter.
+Buffers are best-effort zeroed after use; a garbage-collected runtime cannot
+prove every transient copy was erased, so the never-serialized and
+never-persisted boundary is the load-bearing guarantee.
+
+### 13.5 Graduation and cutover
+
+The interface was derived from one headed incumbent plus independent headless
+platform authorities, rather than pretending a second incumbent exists. Both
+adapters and their conformance fixtures land together. No class cutover occurs
+until a recipe committed before the run produces a real-host comparison bundle
+covering names, attribute-only presence, prompt behavior, verified reads,
+output hygiene, the measured truncation boundary, and an independent native
+consumer read where a hostctl-written access policy claims one is possible.
+Cutover is reversible and class-by-class. The incumbent remains installed and
+re-enableable during the ownership window.
+
+An outside consumer reads its platform credential authority directly; it does
+not obtain a value from hostctl. On Darwin, an attended rotation MAY install an
+item policy that permits a same-user background process to read the login
+Keychain without interaction, but that boundary is graduated only by a recorded
+exact-byte comparison in the Background supervisor domain. Existing items do
+not inherit that assurance. Until each required item has been rotated and its
+consumer has passed the recorded check, its incumbent loader or rollback bridge
+remains in place. Hostctl still has no external loader, broker, template, or
+exec-with-environment surface.
+
+Per-item assurance distinguishes current observation from post-write
+guarantees. An incumbent-created Keychain item whose decrypt ACL has not been
+verified reports `access_control` with an `unknown` basis even when the adapter
+can install a stronger policy. `secret_set` evaluates requirements against the
+adapter's post-write assurance; after a successful roundtrip it records those
+non-secret constraints in the durable receipt. Later inventory and doctor may
+overlay only that recorded strong assurance. Presence alone never upgrades an
+existing item's ACL claim.
 
 ## 14. Open questions
 

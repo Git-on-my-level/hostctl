@@ -76,6 +76,33 @@ var StorageBaselines = map[string][]string{
 	"clone_backed_copy": {"mechanism", "copy_on_write", "same_filesystem_required", "device_identity", "lock_coverage"},
 }
 
+var SecretBaselines = map[string][]string{
+	"secret_list":     {"backing", "enumeration_scope"},
+	"secret_presence": {"prompt_risk", "attribute_source"},
+	"secret_verify":   {"prompt_risk", "receipt_check", "requires_interactive_session"},
+	"secret_get":      {"backing", "hardware_backed", "encrypted_at_rest", "access_control", "requires_interactive_session", "unlock_state", "prompt_risk"},
+	"secret_set":      {"backing", "hardware_backed", "encrypted_at_rest", "access_control", "requires_interactive_session", "unlock_state", "prompt_risk", "write_verification", "max_value_bytes", "value_encoding"},
+}
+
+var PackageBaselines = map[string][]string{
+	"package_list":          {"authority", "enumeration_scope", "version_source", "network_access", "mutation"},
+	"package_presence":      {"attribute_source", "prompt_risk", "version_semantics", "network_access", "mutation"},
+	"package_catalog_state": {"catalog_source", "freshness_semantics", "network_access", "mutation"},
+}
+
+var ManagedFileBaselines = map[string][]string{
+	"managed_file_list":    {"enumeration_scope", "source_authority", "network_access", "mutation"},
+	"managed_file_status":  {"source_identity", "target_identity", "source_confinement", "observed_symlinks", "race_detection", "network_access", "mutation"},
+	"managed_file_plan":    {"frozen_preconditions", "parent_gate", "collision_policy", "network_access", "mutation"},
+	"managed_file_apply":   {"class_lock", "source_revalidation", "atomic_replacement", "receipt", "network_access", "mutation"},
+	"managed_file_reverse": {"class_lock", "exact_prior_state", "receipt", "reverse_order", "network_access", "mutation"},
+}
+
+var ServiceBaselines = map[string][]string{
+	"service_list":  {"authority", "enumeration_scope", "network_access", "mutation"},
+	"service_state": {"attribute_source", "activity_semantics", "absence_semantics", "prompt_risk", "network_access", "mutation"},
+}
+
 func ValidateCapabilities(set CapabilitySet, baselines map[string][]string, now time.Time) error {
 	for name, required := range baselines {
 		capability, ok := set[name]
