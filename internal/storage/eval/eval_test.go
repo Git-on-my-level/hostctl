@@ -159,6 +159,24 @@ func TestAgeExclusionCoversTheExcludedDirectorysSubtree(t *testing.T) {
 	if err := os.WriteFile(fresh, []byte("git index"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Age the build half of the fixture deliberately rather than relying on
+	// writing it before the .git half. Creation order only separates the two
+	// timestamps on a filesystem whose stamps are finer-grained than the gap
+	// between two adjacent writes, which APFS is and the container filesystem
+	// the Linux half of CI runs on is not: there both writes landed in one
+	// tick and the assertion compared a value against itself.
+	aged := time.Now().Add(-72 * time.Hour)
+	if err := filepath.WalkDir(tree, func(current string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		return os.Chtimes(current, aged, aged)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	report := Report{State: "healthy", EvidenceSample: []Evidence{}, vanishedPaths: map[string]struct{}{}}
 
 	plain, plainSize, err := ageAndSize(tree, config.AgePolicy{Source: "recursive", ExcludeGlobs: []string{}}, &report)
