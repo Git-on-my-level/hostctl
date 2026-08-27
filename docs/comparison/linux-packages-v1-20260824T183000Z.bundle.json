@@ -1,0 +1,280 @@
+{
+  "schema_version": "1.0",
+  "milestone": "packages-v1-read",
+  "host_id": "linux:0123456789abcdef0123456789abcdef",
+  "interval": {
+    "started_at": "2026-08-24T18:28:26Z",
+    "ended_at": "2026-08-24T18:28:26Z"
+  },
+  "hostctl": {
+    "version": "0.3.0-dev",
+    "binary_digest": "sha256:35f53a1fed1230358394b6f93710100c9a4f02779205d69ab0ed2a8f88969a60"
+  },
+  "adapter": {
+    "id": "storage/linux-fs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/config/host",
+    "commit": "6d7c9f8ab97536e8d9f6b5ebcf9d645799f87eb5",
+    "content_digest": "sha256:00489dffe915c78ed406be95d44590be17cb3d6a401268930542539c4bb1af96",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/work/hostctl-linux-amd64",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:f4e5ffd50e1b472005f1aeec5fb9bc76ef09b6075787212d06496afc72ef56ac",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T18:28:26Z",
+        "ended_at": "2026-08-24T18:28:26Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/work/hostctl-linux-amd64",
+        "storage",
+        "inventory",
+        "--config",
+        "/config/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:0428bb162e8cd8ecdd8c88be19fd9c1ec242d80ffa93c3d2fcf87f2f54a100c0",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T18:28:26Z",
+        "ended_at": "2026-08-24T18:28:26Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/work/hostctl-linux-amd64",
+        "packages",
+        "status",
+        "--config",
+        "/config/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:65fa789756bddf2af0820276c64e022902702f5c817b567724b2feb527b3238c",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T18:28:26Z",
+        "ended_at": "2026-08-24T18:28:26Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/work/incumbent-dpkg-status",
+        "/config/host/packages/packages.json"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:52d4ebe1ac36362b34bf7ed5403ae07f8f94187297c4589ba8fc27bc8f5822dc",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T18:28:26Z",
+        "ended_at": "2026-08-24T18:28:26Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/work/hostctl-linux-amd64",
+        "storage",
+        "inventory",
+        "--config",
+        "/config/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:e294fb95b4f9828148262729643ee7e0ae2a131f882f1b4eb8c9db82f2dbf541",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T18:28:26Z",
+        "ended_at": "2026-08-24T18:28:26Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "reference_total",
+      "finding": "equal",
+      "hostctl_value": 3,
+      "incumbent_value": 3,
+      "evidence": "both implementations report 3."
+    },
+    {
+      "field": "reference_present",
+      "finding": "equal",
+      "hostctl_value": 3,
+      "incumbent_value": 3,
+      "evidence": "both implementations report 3."
+    },
+    {
+      "field": "reference_absent",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "reference_0_name",
+      "finding": "equal",
+      "hostctl_value": "certificate-roots",
+      "incumbent_value": "certificate-roots",
+      "evidence": "hostctl's /references/0/name and the incumbent's /references/0/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_0_kind",
+      "finding": "equal",
+      "hostctl_value": "deb",
+      "incumbent_value": "deb",
+      "evidence": "hostctl's /references/0/authority_kind and the incumbent's /references/0/authority_kind decode to the same JSON value"
+    },
+    {
+      "field": "reference_0_state",
+      "finding": "equal",
+      "hostctl_value": "present",
+      "incumbent_value": "present",
+      "evidence": "hostctl's /references/0/state and the incumbent's /references/0/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_name",
+      "finding": "equal",
+      "hostctl_value": "secure-shell-client",
+      "incumbent_value": "secure-shell-client",
+      "evidence": "hostctl's /references/1/name and the incumbent's /references/1/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_kind",
+      "finding": "equal",
+      "hostctl_value": "deb",
+      "incumbent_value": "deb",
+      "evidence": "hostctl's /references/1/authority_kind and the incumbent's /references/1/authority_kind decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_state",
+      "finding": "equal",
+      "hostctl_value": "present",
+      "incumbent_value": "present",
+      "evidence": "hostctl's /references/1/state and the incumbent's /references/1/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_name",
+      "finding": "equal",
+      "hostctl_value": "version-control",
+      "incumbent_value": "version-control",
+      "evidence": "hostctl's /references/2/name and the incumbent's /references/2/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_kind",
+      "finding": "equal",
+      "hostctl_value": "deb",
+      "incumbent_value": "deb",
+      "evidence": "hostctl's /references/2/authority_kind and the incumbent's /references/2/authority_kind decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_state",
+      "finding": "equal",
+      "hostctl_value": "present",
+      "incumbent_value": "present",
+      "evidence": "hostctl's /references/2/state and the incumbent's /references/2/state decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "typed dpkg package capability assurance from the Linux hostctl candidate",
+        "path": null,
+        "digest": "sha256:5ac212822bbd6b548af8d55a7183c81176bc29801bc3cfa2ab84f3ee37c896e8",
+        "captured_at": "2026-08-24T18:28:26Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the headless host's dpkg authority database",
+        "path": "/var/lib/dpkg",
+        "digest": "sha256:b1936de6db55eae50e2ca5ec6170d56b14901e9364b0ba17f16f67e2580536a4",
+        "captured_at": "2026-08-24T18:28:26Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the reviewed fixture prescription in its independent clean config repository",
+        "path": "/config/host",
+        "digest": "sha256:a17afb3d739044e4e90e5f6ee15fa99710a927270ec6e90b2ff55127d0581a0c",
+        "captured_at": "2026-08-24T18:28:26Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "running processes, so an unexpected package-manager helper remains visible",
+        "path": null,
+        "digest": "sha256:75b6a6ce81a1fec81ecb2a05dd468d0fb5a79b58dc6aa0f98587189b6dfcb00d",
+        "captured_at": "2026-08-24T18:28:26Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "typed dpkg package capability assurance from the Linux hostctl candidate",
+        "path": null,
+        "digest": "sha256:ee5786a7f49fb0a01bb1948d812c4c6e5946ba64592ffcdd9393709d3748cb1a",
+        "captured_at": "2026-08-24T18:28:26Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the headless host's dpkg authority database",
+        "path": "/var/lib/dpkg",
+        "digest": "sha256:b1936de6db55eae50e2ca5ec6170d56b14901e9364b0ba17f16f67e2580536a4",
+        "captured_at": "2026-08-24T18:28:26Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the reviewed fixture prescription in its independent clean config repository",
+        "path": "/config/host",
+        "digest": "sha256:a17afb3d739044e4e90e5f6ee15fa99710a927270ec6e90b2ff55127d0581a0c",
+        "captured_at": "2026-08-24T18:28:26Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "running processes, so an unexpected package-manager helper remains visible",
+        "path": null,
+        "digest": "sha256:0a940b7f02de822e785d45bf2e7676ec1b88f9c38b539a6d0e30773b612b8a8b",
+        "captured_at": "2026-08-24T18:28:26Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/work/hostctl-linux-amd64\" resolved to /work/hostctl-linux-amd64",
+    "structural quiescence basis: This disposable headless Linux comparison invokes only local dpkg-query reads. Storage inventory brackets the window for host and filesystem identity; live byte counters and observation time are volatile in the container while adapter, capacity, allocation unit, and device membership must remain fixed.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:45483ed9489a7b82f8c5de3bec6e9e17318fb391472cf1c146bb29b47e7a3439 after=sha256:45483ed9489a7b82f8c5de3bec6e9e17318fb391472cf1c146bb29b47e7a3439",
+    "recipe /work/docs/comparison/linux-packages-v1.recipe.json sha256=sha256:775b2cda57cb8cbccbe2c446322ada4199124c378a039ebc1228571ae75e035a",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in linux-packages-v1-20260824T183000Z.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

@@ -1,0 +1,44 @@
+package services
+
+import (
+	"errors"
+	"time"
+
+	"hostctl/internal/contract"
+)
+
+const MaxOutputBytes = 2 * 1024 * 1024
+
+var (
+	ErrAuthorityUnavailable  = errors.New("service authority is unavailable")
+	ErrObservationIncomplete = errors.New("service observation is incomplete")
+)
+
+type Observation struct {
+	Name         string
+	State        string
+	Activity     string
+	LastExitCode *int
+}
+
+type Snapshot struct {
+	ObservedAt time.Time
+	Services   map[string]Observation
+}
+
+type Adapter interface {
+	ID() string
+	Manager() string
+	Capabilities(time.Time) contract.CapabilitySet
+	Observe([]string) (Snapshot, error)
+}
+
+func evidence(value string) *string { return &value }
+
+func Implementation(value any, proof string) contract.Constraint {
+	return contract.Constraint{Value: value, Basis: "implementation", Evidence: evidence(proof), EvidenceKind: "guarantee"}
+}
+
+func Probe(value any, proof string) contract.Constraint {
+	return contract.Constraint{Value: value, Basis: "probe", Evidence: evidence(proof), EvidenceKind: "direct"}
+}

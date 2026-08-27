@@ -1,0 +1,862 @@
+{
+  "schema_version": "1.0",
+  "milestone": "packages-v1-read",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "host_nick": "m5-mbp",
+  "hostctl_binary": "/Volumes/Ephemeral/scratch/worktrees/hostctl-packages/hostctl",
+  "config_path": "/Users/dazheng/myspace/hostctl-config/hosts/m5-mbp",
+  "quiescence": {
+    "basis": "This package comparison invokes local read-only Homebrew list operations and brackets the run with hostctl storage inventory for stable host identity. Adapter and capacity identity, total size, allocation unit, and device membership must remain fixed; live byte counters and observation time are volatile on an in-use host.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/capacity/backing_pool/free_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": [
+      "packages",
+      "status"
+    ],
+    "incumbent_argv": [
+      "/bin/zsh",
+      "/Volumes/Ephemeral/scratch/worktrees/hostctl-packages/scripts/comparison/incumbent-package-status.zsh",
+      "/Users/dazheng/machine-config/Brewfile",
+      "/opt/homebrew/bin/brew"
+    ],
+    "incumbent_timeout_seconds": 60,
+    "fields": [
+      {
+        "field": "reference_total",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/total",
+        "incumbent_pointer": "/counts/total",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_present",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/present",
+        "incumbent_pointer": "/counts/present",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_absent",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/absent",
+        "incumbent_pointer": "/counts/absent",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_0_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/0/name",
+        "incumbent_pointer": "/references/0/name"
+      },
+      {
+        "field": "reference_0_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/0/authority_kind",
+        "incumbent_pointer": "/references/0/authority_kind"
+      },
+      {
+        "field": "reference_0_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/0/state",
+        "incumbent_pointer": "/references/0/state"
+      },
+      {
+        "field": "reference_1_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/1/name",
+        "incumbent_pointer": "/references/1/name"
+      },
+      {
+        "field": "reference_1_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/1/authority_kind",
+        "incumbent_pointer": "/references/1/authority_kind"
+      },
+      {
+        "field": "reference_1_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/1/state",
+        "incumbent_pointer": "/references/1/state"
+      },
+      {
+        "field": "reference_2_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/2/name",
+        "incumbent_pointer": "/references/2/name"
+      },
+      {
+        "field": "reference_2_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/2/authority_kind",
+        "incumbent_pointer": "/references/2/authority_kind"
+      },
+      {
+        "field": "reference_2_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/2/state",
+        "incumbent_pointer": "/references/2/state"
+      },
+      {
+        "field": "reference_3_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/3/name",
+        "incumbent_pointer": "/references/3/name"
+      },
+      {
+        "field": "reference_3_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/3/authority_kind",
+        "incumbent_pointer": "/references/3/authority_kind"
+      },
+      {
+        "field": "reference_3_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/3/state",
+        "incumbent_pointer": "/references/3/state"
+      },
+      {
+        "field": "reference_4_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/4/name",
+        "incumbent_pointer": "/references/4/name"
+      },
+      {
+        "field": "reference_4_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/4/authority_kind",
+        "incumbent_pointer": "/references/4/authority_kind"
+      },
+      {
+        "field": "reference_4_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/4/state",
+        "incumbent_pointer": "/references/4/state"
+      },
+      {
+        "field": "reference_5_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/5/name",
+        "incumbent_pointer": "/references/5/name"
+      },
+      {
+        "field": "reference_5_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/5/authority_kind",
+        "incumbent_pointer": "/references/5/authority_kind"
+      },
+      {
+        "field": "reference_5_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/5/state",
+        "incumbent_pointer": "/references/5/state"
+      },
+      {
+        "field": "reference_6_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/6/name",
+        "incumbent_pointer": "/references/6/name"
+      },
+      {
+        "field": "reference_6_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/6/authority_kind",
+        "incumbent_pointer": "/references/6/authority_kind"
+      },
+      {
+        "field": "reference_6_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/6/state",
+        "incumbent_pointer": "/references/6/state"
+      },
+      {
+        "field": "reference_7_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/7/name",
+        "incumbent_pointer": "/references/7/name"
+      },
+      {
+        "field": "reference_7_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/7/authority_kind",
+        "incumbent_pointer": "/references/7/authority_kind"
+      },
+      {
+        "field": "reference_7_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/7/state",
+        "incumbent_pointer": "/references/7/state"
+      },
+      {
+        "field": "reference_8_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/8/name",
+        "incumbent_pointer": "/references/8/name"
+      },
+      {
+        "field": "reference_8_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/8/authority_kind",
+        "incumbent_pointer": "/references/8/authority_kind"
+      },
+      {
+        "field": "reference_8_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/8/state",
+        "incumbent_pointer": "/references/8/state"
+      },
+      {
+        "field": "reference_9_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/9/name",
+        "incumbent_pointer": "/references/9/name"
+      },
+      {
+        "field": "reference_9_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/9/authority_kind",
+        "incumbent_pointer": "/references/9/authority_kind"
+      },
+      {
+        "field": "reference_9_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/9/state",
+        "incumbent_pointer": "/references/9/state"
+      },
+      {
+        "field": "reference_10_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/10/name",
+        "incumbent_pointer": "/references/10/name"
+      },
+      {
+        "field": "reference_10_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/10/authority_kind",
+        "incumbent_pointer": "/references/10/authority_kind"
+      },
+      {
+        "field": "reference_10_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/10/state",
+        "incumbent_pointer": "/references/10/state"
+      },
+      {
+        "field": "reference_11_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/11/name",
+        "incumbent_pointer": "/references/11/name"
+      },
+      {
+        "field": "reference_11_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/11/authority_kind",
+        "incumbent_pointer": "/references/11/authority_kind"
+      },
+      {
+        "field": "reference_11_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/11/state",
+        "incumbent_pointer": "/references/11/state"
+      },
+      {
+        "field": "reference_12_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/12/name",
+        "incumbent_pointer": "/references/12/name"
+      },
+      {
+        "field": "reference_12_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/12/authority_kind",
+        "incumbent_pointer": "/references/12/authority_kind"
+      },
+      {
+        "field": "reference_12_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/12/state",
+        "incumbent_pointer": "/references/12/state"
+      },
+      {
+        "field": "reference_13_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/13/name",
+        "incumbent_pointer": "/references/13/name"
+      },
+      {
+        "field": "reference_13_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/13/authority_kind",
+        "incumbent_pointer": "/references/13/authority_kind"
+      },
+      {
+        "field": "reference_13_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/13/state",
+        "incumbent_pointer": "/references/13/state"
+      },
+      {
+        "field": "reference_14_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/14/name",
+        "incumbent_pointer": "/references/14/name"
+      },
+      {
+        "field": "reference_14_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/14/authority_kind",
+        "incumbent_pointer": "/references/14/authority_kind"
+      },
+      {
+        "field": "reference_14_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/14/state",
+        "incumbent_pointer": "/references/14/state"
+      },
+      {
+        "field": "reference_15_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/15/name",
+        "incumbent_pointer": "/references/15/name"
+      },
+      {
+        "field": "reference_15_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/15/authority_kind",
+        "incumbent_pointer": "/references/15/authority_kind"
+      },
+      {
+        "field": "reference_15_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/15/state",
+        "incumbent_pointer": "/references/15/state"
+      },
+      {
+        "field": "reference_16_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/16/name",
+        "incumbent_pointer": "/references/16/name"
+      },
+      {
+        "field": "reference_16_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/16/authority_kind",
+        "incumbent_pointer": "/references/16/authority_kind"
+      },
+      {
+        "field": "reference_16_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/16/state",
+        "incumbent_pointer": "/references/16/state"
+      },
+      {
+        "field": "reference_17_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/17/name",
+        "incumbent_pointer": "/references/17/name"
+      },
+      {
+        "field": "reference_17_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/17/authority_kind",
+        "incumbent_pointer": "/references/17/authority_kind"
+      },
+      {
+        "field": "reference_17_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/17/state",
+        "incumbent_pointer": "/references/17/state"
+      },
+      {
+        "field": "reference_18_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/18/name",
+        "incumbent_pointer": "/references/18/name"
+      },
+      {
+        "field": "reference_18_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/18/authority_kind",
+        "incumbent_pointer": "/references/18/authority_kind"
+      },
+      {
+        "field": "reference_18_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/18/state",
+        "incumbent_pointer": "/references/18/state"
+      },
+      {
+        "field": "reference_19_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/19/name",
+        "incumbent_pointer": "/references/19/name"
+      },
+      {
+        "field": "reference_19_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/19/authority_kind",
+        "incumbent_pointer": "/references/19/authority_kind"
+      },
+      {
+        "field": "reference_19_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/19/state",
+        "incumbent_pointer": "/references/19/state"
+      },
+      {
+        "field": "reference_20_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/20/name",
+        "incumbent_pointer": "/references/20/name"
+      },
+      {
+        "field": "reference_20_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/20/authority_kind",
+        "incumbent_pointer": "/references/20/authority_kind"
+      },
+      {
+        "field": "reference_20_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/20/state",
+        "incumbent_pointer": "/references/20/state"
+      },
+      {
+        "field": "reference_21_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/21/name",
+        "incumbent_pointer": "/references/21/name"
+      },
+      {
+        "field": "reference_21_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/21/authority_kind",
+        "incumbent_pointer": "/references/21/authority_kind"
+      },
+      {
+        "field": "reference_21_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/21/state",
+        "incumbent_pointer": "/references/21/state"
+      },
+      {
+        "field": "reference_22_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/22/name",
+        "incumbent_pointer": "/references/22/name"
+      },
+      {
+        "field": "reference_22_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/22/authority_kind",
+        "incumbent_pointer": "/references/22/authority_kind"
+      },
+      {
+        "field": "reference_22_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/22/state",
+        "incumbent_pointer": "/references/22/state"
+      },
+      {
+        "field": "reference_23_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/23/name",
+        "incumbent_pointer": "/references/23/name"
+      },
+      {
+        "field": "reference_23_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/23/authority_kind",
+        "incumbent_pointer": "/references/23/authority_kind"
+      },
+      {
+        "field": "reference_23_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/23/state",
+        "incumbent_pointer": "/references/23/state"
+      },
+      {
+        "field": "reference_24_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/24/name",
+        "incumbent_pointer": "/references/24/name"
+      },
+      {
+        "field": "reference_24_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/24/authority_kind",
+        "incumbent_pointer": "/references/24/authority_kind"
+      },
+      {
+        "field": "reference_24_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/24/state",
+        "incumbent_pointer": "/references/24/state"
+      },
+      {
+        "field": "reference_25_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/25/name",
+        "incumbent_pointer": "/references/25/name"
+      },
+      {
+        "field": "reference_25_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/25/authority_kind",
+        "incumbent_pointer": "/references/25/authority_kind"
+      },
+      {
+        "field": "reference_25_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/25/state",
+        "incumbent_pointer": "/references/25/state"
+      },
+      {
+        "field": "reference_26_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/26/name",
+        "incumbent_pointer": "/references/26/name"
+      },
+      {
+        "field": "reference_26_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/26/authority_kind",
+        "incumbent_pointer": "/references/26/authority_kind"
+      },
+      {
+        "field": "reference_26_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/26/state",
+        "incumbent_pointer": "/references/26/state"
+      },
+      {
+        "field": "reference_27_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/27/name",
+        "incumbent_pointer": "/references/27/name"
+      },
+      {
+        "field": "reference_27_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/27/authority_kind",
+        "incumbent_pointer": "/references/27/authority_kind"
+      },
+      {
+        "field": "reference_27_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/27/state",
+        "incumbent_pointer": "/references/27/state"
+      },
+      {
+        "field": "reference_28_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/28/name",
+        "incumbent_pointer": "/references/28/name"
+      },
+      {
+        "field": "reference_28_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/28/authority_kind",
+        "incumbent_pointer": "/references/28/authority_kind"
+      },
+      {
+        "field": "reference_28_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/28/state",
+        "incumbent_pointer": "/references/28/state"
+      },
+      {
+        "field": "reference_29_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/29/name",
+        "incumbent_pointer": "/references/29/name"
+      },
+      {
+        "field": "reference_29_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/29/authority_kind",
+        "incumbent_pointer": "/references/29/authority_kind"
+      },
+      {
+        "field": "reference_29_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/29/state",
+        "incumbent_pointer": "/references/29/state"
+      },
+      {
+        "field": "reference_30_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/30/name",
+        "incumbent_pointer": "/references/30/name"
+      },
+      {
+        "field": "reference_30_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/30/authority_kind",
+        "incumbent_pointer": "/references/30/authority_kind"
+      },
+      {
+        "field": "reference_30_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/30/state",
+        "incumbent_pointer": "/references/30/state"
+      },
+      {
+        "field": "reference_31_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/31/name",
+        "incumbent_pointer": "/references/31/name"
+      },
+      {
+        "field": "reference_31_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/31/authority_kind",
+        "incumbent_pointer": "/references/31/authority_kind"
+      },
+      {
+        "field": "reference_31_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/31/state",
+        "incumbent_pointer": "/references/31/state"
+      },
+      {
+        "field": "reference_32_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/32/name",
+        "incumbent_pointer": "/references/32/name"
+      },
+      {
+        "field": "reference_32_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/32/authority_kind",
+        "incumbent_pointer": "/references/32/authority_kind"
+      },
+      {
+        "field": "reference_32_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/32/state",
+        "incumbent_pointer": "/references/32/state"
+      },
+      {
+        "field": "reference_33_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/33/name",
+        "incumbent_pointer": "/references/33/name"
+      },
+      {
+        "field": "reference_33_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/33/authority_kind",
+        "incumbent_pointer": "/references/33/authority_kind"
+      },
+      {
+        "field": "reference_33_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/33/state",
+        "incumbent_pointer": "/references/33/state"
+      },
+      {
+        "field": "reference_34_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/34/name",
+        "incumbent_pointer": "/references/34/name"
+      },
+      {
+        "field": "reference_34_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/34/authority_kind",
+        "incumbent_pointer": "/references/34/authority_kind"
+      },
+      {
+        "field": "reference_34_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/34/state",
+        "incumbent_pointer": "/references/34/state"
+      },
+      {
+        "field": "reference_35_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/35/name",
+        "incumbent_pointer": "/references/35/name"
+      },
+      {
+        "field": "reference_35_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/35/authority_kind",
+        "incumbent_pointer": "/references/35/authority_kind"
+      },
+      {
+        "field": "reference_35_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/35/state",
+        "incumbent_pointer": "/references/35/state"
+      },
+      {
+        "field": "reference_36_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/36/name",
+        "incumbent_pointer": "/references/36/name"
+      },
+      {
+        "field": "reference_36_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/36/authority_kind",
+        "incumbent_pointer": "/references/36/authority_kind"
+      },
+      {
+        "field": "reference_36_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/36/state",
+        "incumbent_pointer": "/references/36/state"
+      },
+      {
+        "field": "reference_37_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/37/name",
+        "incumbent_pointer": "/references/37/name"
+      },
+      {
+        "field": "reference_37_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/37/authority_kind",
+        "incumbent_pointer": "/references/37/authority_kind"
+      },
+      {
+        "field": "reference_37_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/37/state",
+        "incumbent_pointer": "/references/37/state"
+      },
+      {
+        "field": "reference_38_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/38/name",
+        "incumbent_pointer": "/references/38/name"
+      },
+      {
+        "field": "reference_38_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/38/authority_kind",
+        "incumbent_pointer": "/references/38/authority_kind"
+      },
+      {
+        "field": "reference_38_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/38/state",
+        "incumbent_pointer": "/references/38/state"
+      },
+      {
+        "field": "reference_39_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/39/name",
+        "incumbent_pointer": "/references/39/name"
+      },
+      {
+        "field": "reference_39_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/39/authority_kind",
+        "incumbent_pointer": "/references/39/authority_kind"
+      },
+      {
+        "field": "reference_39_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/39/state",
+        "incumbent_pointer": "/references/39/state"
+      },
+      {
+        "field": "reference_40_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/40/name",
+        "incumbent_pointer": "/references/40/name"
+      },
+      {
+        "field": "reference_40_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/40/authority_kind",
+        "incumbent_pointer": "/references/40/authority_kind"
+      },
+      {
+        "field": "reference_40_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/40/state",
+        "incumbent_pointer": "/references/40/state"
+      },
+      {
+        "field": "reference_41_name",
+        "kind": "exact",
+        "hostctl_pointer": "/references/41/name",
+        "incumbent_pointer": "/references/41/name"
+      },
+      {
+        "field": "reference_41_kind",
+        "kind": "exact",
+        "hostctl_pointer": "/references/41/authority_kind",
+        "incumbent_pointer": "/references/41/authority_kind"
+      },
+      {
+        "field": "reference_41_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/41/state",
+        "incumbent_pointer": "/references/41/state"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "typed Homebrew package capability assurance from the hostctl binary under test",
+      "method": "command",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-packages/hostctl",
+        "capabilities",
+        "packages"
+      ],
+      "timeout_seconds": 30
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the incumbent machine configuration declaration and surrounding repository metadata",
+      "method": "listing_digest",
+      "path": "/Users/dazheng/machine-config",
+      "max_depth": 2
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the local Homebrew formula authority database",
+      "method": "listing_digest",
+      "path": "/opt/homebrew/Cellar",
+      "max_depth": 2
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the local Homebrew cask authority database",
+      "method": "listing_digest",
+      "path": "/opt/homebrew/Caskroom",
+      "max_depth": 2
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the shipped hostctl packages prescription and its ready config source",
+      "method": "listing_digest",
+      "path": "/Users/dazheng/myspace/hostctl-config/hosts/m5-mbp",
+      "max_depth": 3
+    },
+    {
+      "kind": "process_snapshot",
+      "description": "running processes, so an unexpected package-manager helper remains visible in the comparison window",
+      "method": "command",
+      "argv": [
+        "/bin/ps",
+        "-Ao",
+        "pid,ppid,comm"
+      ],
+      "timeout_seconds": 30
+    }
+  ]
+}

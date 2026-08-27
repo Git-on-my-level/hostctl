@@ -1,0 +1,6 @@
+[Unit]
+Description=hostctl services dormant fixture
+
+[Service]
+Type=oneshot
+ExecStart=/bin/true

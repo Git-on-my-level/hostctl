@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/managed-files-plan/1.0",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "host_id", "class", "adapter_id", "created_at", "expires_at", "prescription", "capability_digest", "reference_count", "already_current_count", "actions", "digest"],
+  "properties": {
+    "schema_version": {"const": "1.0"}, "host_id": {"type": "string"}, "class": {"const": "managed-files"}, "adapter_id": {"type": "string"},
+    "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"},
+    "prescription": {"type": "object", "additionalProperties": false, "required": ["source", "digest", "commit", "clean"], "properties": {"source": {"type": "string", "pattern": "^/"}, "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "commit": {"type": ["string", "null"]}, "clean": {"type": ["boolean", "null"]}}},
+    "capability_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "reference_count": {"type": "integer", "minimum": 1}, "already_current_count": {"type": "integer", "minimum": 0},
+    "actions": {"type": "array", "items": {"$ref": "#/$defs/action"}},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  },
+  "$defs": {
+    "identity": {"type": "object", "additionalProperties": false, "required": ["device", "inode", "mode", "uid"], "properties": {"device": {"type": "string", "pattern": "^[0-9]+$"}, "inode": {"type": "string", "pattern": "^[0-9]+$"}, "mode": {"type": "integer"}, "uid": {"type": "integer", "minimum": 0}}},
+    "action": {"type": "object", "additionalProperties": false, "required": ["name", "source_path", "source_sha256", "target_path", "desired_link_text", "parent_identity", "prior_target"], "properties": {
+      "name": {"type": "string"}, "source_path": {"type": "string", "pattern": "^/"}, "source_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "target_path": {"type": "string", "pattern": "^/"}, "desired_link_text": {"type": "string", "pattern": "^/"}, "parent_identity": {"$ref": "#/$defs/identity"},
+      "prior_target": {"type": "object", "additionalProperties": false, "required": ["state", "link_text", "identity"], "properties": {"state": {"enum": ["absent", "wrong_link"]}, "link_text": {"type": ["string", "null"]}, "identity": {"oneOf": [{"$ref": "#/$defs/identity"}, {"type": "null"}]}}}
+    }}
+  }
+}

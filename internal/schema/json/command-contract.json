@@ -71,6 +71,193 @@
       "allowed_exits": [0, 4, 5],
       "flags": ["--config"]
     },
+    "capabilities.secrets": {
+      "argv": ["capabilities", "secrets"],
+      "description": "Report headed or headless secrets capabilities and typed assurance without reading a secret value.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 2, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "capabilities.schema.json"
+    },
+    "capabilities.packages": {
+      "argv": ["capabilities", "packages"],
+      "description": "Report package authority enumeration and presence capabilities with typed assurance. This command performs no network access or mutation.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 2, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "capabilities.schema.json"
+    },
+    "capabilities.managed-files": {
+      "argv": ["capabilities", "managed-files"],
+      "description": "Report managed source-document and exact-link inspection capabilities with typed assurance.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 2, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "capabilities.schema.json"
+    },
+    "capabilities.services": {
+      "argv": ["capabilities", "services"],
+      "description": "Report exact-unit native service observation capabilities without loading, unloading, starting, or stopping any unit.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 2, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "capabilities.schema.json"
+    },
+    "secrets.status": {
+      "argv": ["secrets", "status"],
+      "description": "Report promptless attribute-only presence for prescribed references. It never reads or journals a value.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "secrets-status.schema.json"
+    },
+    "secrets.inventory": {
+      "argv": ["secrets", "inventory"],
+      "description": "List prescribed references, attributes, assurance, and receipt existence without reading values.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "secrets-status.schema.json"
+    },
+    "secrets.doctor": {
+      "argv": ["secrets", "doctor"],
+      "description": "Check presence and configured non-interactive retrievability. Verified reads are audited before access, so the command is an operational write.",
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "secrets-doctor.schema.json"
+    },
+    "secrets.set": {
+      "argv": ["secrets", "set"],
+      "description": "Read one value from an inherited pipe or descriptor, write it through the platform authority, and byte-verify it in the same invocation. Existing values require --overwrite and every write requires --attended.",
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--ref", "--overwrite", "--attended"],
+      "required_flags": ["--ref"],
+      "result_schema": "secrets-set.schema.json"
+    },
+    "packages.status": {
+      "argv": ["packages", "status"],
+      "description": "Project prescribed package references against one complete local package-authority snapshot without network access or mutation.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "packages-status.schema.json"
+    },
+    "packages.inventory": {
+      "argv": ["packages", "inventory"],
+      "description": "Report the prescribed package projection plus local authority snapshot count and capability assurance.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "packages-status.schema.json"
+    },
+    "packages.doctor": {
+      "argv": ["packages", "doctor"],
+      "description": "Fail closed on absent prescribed packages or an unmet explicit coverage floor using one complete local authority snapshot.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "packages-doctor.schema.json"
+    },
+    "managed-files.status": {
+      "argv": ["managed-files", "status"],
+      "description": "Inspect prescribed regular source documents and exact symlink text without following target links or emitting content.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "managed-files-status.schema.json"
+    },
+    "managed-files.inventory": {
+      "argv": ["managed-files", "inventory"],
+      "description": "Report managed-file states, bounded source metadata, and capability assurance without file content.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "managed-files-status.schema.json"
+    },
+    "managed-files.doctor": {
+      "argv": ["managed-files", "doctor"],
+      "description": "Fail closed on source drift, missing or wrong links, collisions, indeterminacy, or an unmet current-reference floor.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "managed-files-doctor.schema.json"
+    },
+    "managed-files.plan": {
+      "argv": ["managed-files", "plan"],
+      "description": "Freeze source, target, parent, prescription, host, adapter, and capability preconditions for exact symlink convergence. The command writes nothing.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "managed-files-plan.schema.json"
+    },
+    "managed-files.apply": {
+      "argv": ["managed-files", "apply"],
+      "description": "Apply one explicit frozen managed-files plan under the pre-provisioned class lock with source revalidation, atomic same-parent symlink replacement, and durable receipts.",
+      "side_effect_class": "local_operational_write",
+      "dry_run_flag_side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--plan", "--dry-run"],
+      "required_flags": ["--plan"],
+      "result_schema": "managed-files-mutation.schema.json",
+      "dry_run_flag_result_schema": "managed-files-mutation.schema.json"
+    },
+    "managed-files.reverse": {
+      "argv": ["managed-files", "reverse"],
+      "description": "Reverse an applied managed-files plan in reverse order to exact prior absence or link text, gated by the durable receipt and current desired link state.",
+      "side_effect_class": "local_operational_write",
+      "dry_run_flag_side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--plan", "--dry-run"],
+      "required_flags": ["--plan"],
+      "result_schema": "managed-files-mutation.schema.json",
+      "dry_run_flag_result_schema": "managed-files-mutation.schema.json"
+    },
+    "services.status": {
+      "argv": ["services", "status"],
+      "description": "Project exact reviewed service references against direct native supervisor observations without mutation.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "services-status.schema.json"
+    },
+    "services.inventory": {
+      "argv": ["services", "inventory"],
+      "description": "Report exact reviewed unit state and service capability assurance from the retained native supervisor.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "services-status.schema.json"
+    },
+    "services.doctor": {
+      "argv": ["services", "doctor"],
+      "description": "Fail closed when an exact reviewed native unit is absent, does not satisfy its expected activity, or misses the coverage floor.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "services-doctor.schema.json"
+    },
     "storage.status": {
       "argv": ["storage", "status"],
       "side_effect_class": "read_only",

@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "milestone": "packages-v1-read",
+  "host_id": "linux:0123456789abcdef0123456789abcdef",
+  "host_nick": "headless-linux-package-fixture",
+  "hostctl_binary": "/work/hostctl-linux-amd64",
+  "config_path": "/config/host",
+  "quiescence": {
+    "basis": "This disposable headless Linux comparison invokes only local dpkg-query reads. Storage inventory brackets the window for host and filesystem identity; live byte counters and observation time are volatile in the container while adapter, capacity, allocation unit, and device membership must remain fixed.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": ["packages", "status"],
+    "incumbent_argv": ["/work/incumbent-dpkg-status", "/config/host/packages/packages.json"],
+    "incumbent_timeout_seconds": 30,
+    "fields": [
+      {"field": "reference_total", "kind": "numeric", "hostctl_pointer": "/counts/total", "incumbent_pointer": "/counts/total", "tolerance": 0},
+      {"field": "reference_present", "kind": "numeric", "hostctl_pointer": "/counts/present", "incumbent_pointer": "/counts/present", "tolerance": 0},
+      {"field": "reference_absent", "kind": "numeric", "hostctl_pointer": "/counts/absent", "incumbent_pointer": "/counts/absent", "tolerance": 0},
+      {"field": "reference_0_name", "kind": "exact", "hostctl_pointer": "/references/0/name", "incumbent_pointer": "/references/0/name"},
+      {"field": "reference_0_kind", "kind": "exact", "hostctl_pointer": "/references/0/authority_kind", "incumbent_pointer": "/references/0/authority_kind"},
+      {"field": "reference_0_state", "kind": "exact", "hostctl_pointer": "/references/0/state", "incumbent_pointer": "/references/0/state"},
+      {"field": "reference_1_name", "kind": "exact", "hostctl_pointer": "/references/1/name", "incumbent_pointer": "/references/1/name"},
+      {"field": "reference_1_kind", "kind": "exact", "hostctl_pointer": "/references/1/authority_kind", "incumbent_pointer": "/references/1/authority_kind"},
+      {"field": "reference_1_state", "kind": "exact", "hostctl_pointer": "/references/1/state", "incumbent_pointer": "/references/1/state"},
+      {"field": "reference_2_name", "kind": "exact", "hostctl_pointer": "/references/2/name", "incumbent_pointer": "/references/2/name"},
+      {"field": "reference_2_kind", "kind": "exact", "hostctl_pointer": "/references/2/authority_kind", "incumbent_pointer": "/references/2/authority_kind"},
+      {"field": "reference_2_state", "kind": "exact", "hostctl_pointer": "/references/2/state", "incumbent_pointer": "/references/2/state"}
+    ]
+  },
+  "evidence": [
+    {"kind": "command_output", "description": "typed dpkg package capability assurance from the Linux hostctl candidate", "method": "command", "argv": ["/work/hostctl-linux-amd64", "capabilities", "packages"], "timeout_seconds": 30},
+    {"kind": "filesystem_snapshot", "description": "the headless host's dpkg authority database", "method": "listing_digest", "path": "/var/lib/dpkg", "max_depth": 2},
+    {"kind": "filesystem_snapshot", "description": "the reviewed fixture prescription in its independent clean config repository", "method": "listing_digest", "path": "/config/host", "max_depth": 3},
+    {"kind": "process_snapshot", "description": "running processes, so an unexpected package-manager helper remains visible", "method": "command", "argv": ["/bin/ps", "-eo", "pid,ppid,comm"], "timeout_seconds": 30}
+  ]
+}

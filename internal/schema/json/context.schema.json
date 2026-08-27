@@ -10,7 +10,7 @@
     "runtime_lock": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "path", "artifact_created", "exclusive"],
+      "required": ["mode", "path", "artifact_created", "exclusive", "secrets_exclusive", "managed_files_exclusive"],
       "properties": {
         "mode": {"const": "shared_executable_inode"},
         "path": {"type": ["string", "null"]},
@@ -24,6 +24,21 @@
             "path": {"type": ["string", "null"]},
             "provisioned": {"type": "boolean"}
           }
+        },
+        "secrets_exclusive": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["class", "path", "provisioned"],
+          "properties": {
+            "class": {"const": "secrets"},
+            "path": {"type": ["string", "null"]},
+            "provisioned": {"type": "boolean"}
+          }
+        },
+        "managed_files_exclusive": {
+          "type": "object", "additionalProperties": false,
+          "required": ["class", "path", "provisioned"],
+          "properties": {"class": {"const": "managed-files"}, "path": {"type": ["string", "null"]}, "provisioned": {"type": "boolean"}}
         }
       }
     },

@@ -31,6 +31,13 @@ A tolerance also has to come from somewhere. `m4-air-free-space-calibration.tsv`
 is the measurement the m4 tolerance was derived from, recorded before the recipe
 was written.
 
+Evidence normally runs before and after the comparison window. A committed
+evidence item with `"capture": "after"` is the narrow exception for an
+attended or mutating fixture: it executes exactly once, after the read-only
+comparison, so recording evidence cannot multiply a platform authorization
+prompt or repeat a disposable mutation. At least one ordinary evidence item
+must still bracket the window on both sides.
+
 ## Why quiescence is structural, not byte-for-byte
 
 M1 asks for "a verified quiescent window ... with equal pre/post inventory
@@ -93,6 +100,77 @@ invalidates recorded evidence should fail loudly rather than quietly.
   capacity, and volume count agree; free and used differ by 16 384 bytes against
   a pre-fixed tolerance; growth disagrees deliberately; macctl publishes no
   thresholds in `--json`, which is recorded as an omission rather than skipped.
+- `m5-mbp-m6-20260824T045700Z` — M6 secrets inventory and promptless presence
+  comparison against the incumbent. All 12 prescribed reference names and all
+  12 presence states agree. The evidence window also records a healthy audited
+  read-and-discard doctor result for all 12 references; no value is embedded in
+  the bundle.
+- `m5-mbp-m6-write-20260824T211217Z` — complete promptless Darwin write
+  boundary. A generated disposable Keychain records create, overwrite refusal,
+  approved overwrite, Background-domain exact read after explicit unlock,
+  unchanged user search list, exact cleanup, and no emitted value. It does not
+  claim that Background can unlock the login Keychain; findings are in
+  `m5-mbp-m6-write-findings.md`.
+- `m5-mbp-packages-v1-20260824T182300Z` — M7 headed-Darwin packages comparison
+  against the incumbent Brewfile plus direct local Homebrew observations. All
+  42 prescribed names, authority kinds, and presence states agree across 129
+  predeclared fields; findings are in `m5-mbp-packages-v1-findings.md`.
+- `m5-mbp-packages-catalog-v1-pre-20260824T194600Z` — complete pre-convergence
+  local-catalog comparison. Hostctl and direct Homebrew observations agree on
+  the exact 42-reference projection: 39 current and three outdated. Findings
+  and the required post-convergence condition are in
+  `m5-mbp-packages-catalog-v1-findings.md`.
+- `m5-mbp-packages-catalog-v1-post-20260824T195000Z` — complete
+  post-convergence run from the same precommitted recipe. The exact projection
+  agrees at 42 present/current and zero absent/outdated.
+- `m5-mbp-packages-ownership-v1-20260824T195500Z` — complete ownership-window
+  run. It records hostctl -> retained Homebrew declaration -> hostctl with both
+  projections healthy and an unchanged complete package inventory.
+- `m5-mbp-services-v1-20260824T202000Z` — retained pre-hardening services
+  observation.
+- `m5-mbp-services-v1-20260824T203000Z` — acceptance comparison of five exact
+  reviewed launchd units against direct `launchctl print` authority. All 19
+  fields agree: five loaded, zero absent, five satisfied, with equal per-unit
+  state and activity. Lifecycle ownership remains with launchd.
+- `m5-mbp-services-ownership-v1-20260824T212007Z` — complete ownership window:
+  exact aggregate incumbent park, exercised plist reversal, second park, and an
+  unchanged healthy five-unit native projection throughout. The incumbent
+  remains installed and re-loadable.
+- `linux-services-v1-20260824T202300Z` — retained pre-hardening systemd-user
+  observation.
+- `linux-services-v1-20260824T203100Z` — acceptance comparison against a real
+  systemd user manager in a disposable headless-Linux container. All 13 fields
+  agree for running, dormant, and authoritatively absent units. Findings are in
+  `linux-services-v1-findings.md`.
+- `linux-packages-v1-20260824T183000Z` — M7 disposable headless-Linux packages
+  comparison against direct dpkg installed-status records. All three fixture
+  names, `deb` kinds, and presence states agree across 12 predeclared fields;
+  findings are in `linux-packages-v1-findings.md`.
+- `m5-mbp-managed-files-v1-20260824T185600Z` — M8 headed-Darwin managed-files
+  comparison against direct incumbent filesystem observations. All 11 names,
+  source digests, and exact link states agree across 39 predeclared fields;
+  findings are in `m5-mbp-managed-files-v1-findings.md`.
+- `linux-managed-files-v1-20260824T190100Z` — M8 disposable headless-Linux
+  managed-files comparison against direct filesystem observations. The current,
+  absent, and collision fixture states agree across 15 predeclared fields;
+  findings are in `linux-managed-files-v1-findings.md`.
+- `m5-mbp-managed-files-mutation-v1-20260824T200000Z` — first complete M9
+  synthetic-link dry-run/forward/reverse/forward/cleanup window. It is retained
+  as the earlier qualifying observation; the v2 run below carries stronger raw
+  per-command detail.
+- `m5-mbp-managed-files-mutation-v2-20260824T201500Z` — acceptance M9 window on
+  the headed reference host. Five selected command results record dry run,
+  forward, exact reversal, second forward, and cleanup reversal; all nine final
+  status fields agree and the target ends absent. Findings are in
+  `m5-mbp-managed-files-mutation-v2-findings.md`.
+- `linux-headless-m6-20260824T172059Z` — retained incomplete headless secrets
+  run. The direct TPM2 probe truthfully returned its nonzero partial-support
+  status, which the first evidence recipe could not record.
+- `linux-headless-m6-20260824T172213Z` — complete headless secrets comparison.
+  Owner-only file create/overwrite/receipt and exact cleanup pass without a
+  value leak; the platform's partial TPM2 result is recorded as unavailable and
+  the sealed reference fails closed without a plaintext fallback. Findings are
+  in `linux-headless-m6-findings.md`.
 
 ## Running on a host with no Go toolchain
 

@@ -1,0 +1,301 @@
+{
+  "schema_version": "1.0",
+  "milestone": "services-v1-read",
+  "host_id": "linux:0123456789abcdef0123456789abcdef",
+  "interval": {
+    "started_at": "2026-08-24T20:23:02Z",
+    "ended_at": "2026-08-24T20:23:02Z"
+  },
+  "hostctl": {
+    "version": "0.3.0-dev",
+    "binary_digest": "sha256:b84f2ea431ed14e88ec991edf4c43938c75a7bb7081bb2ed77433a9ad11fbff9"
+  },
+  "adapter": {
+    "id": "storage/linux-fs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/config/host",
+    "commit": "5065c81b5079948419f4149612e596783b8173fa",
+    "content_digest": "sha256:2f8227ec7e11fd818ad28adf1d6d33fc74be93707135e00f92ad901957930e4a",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/work/hostctl-linux-arm64",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:50fde1f2d6fccf7333f2b2478da7381ccd92f50572c244cbba33b171e628e0f4",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T20:23:02Z",
+        "ended_at": "2026-08-24T20:23:02Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/work/hostctl-linux-arm64",
+        "storage",
+        "inventory",
+        "--config",
+        "/config/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:b6256f7acec3473286c2abba021a52b8e5e6d38cd7d0a3b84981b8a06d82f08c",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T20:23:02Z",
+        "ended_at": "2026-08-24T20:23:02Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/work/hostctl-linux-arm64",
+        "services",
+        "status",
+        "--config",
+        "/config/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:ab486934bea061880d665c7adbc9378078a1171bea893670f20e672c047826e1",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T20:23:02Z",
+        "ended_at": "2026-08-24T20:23:02Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/work/incumbent-systemd-user-status",
+        "/config/host/services/services.json"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:1acab08fcd5f5c7f4043d5f578bd700c88b511650ab6f71d1da7a32ec77459e6",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T20:23:02Z",
+        "ended_at": "2026-08-24T20:23:02Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/work/hostctl-linux-arm64",
+        "storage",
+        "inventory",
+        "--config",
+        "/config/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:ca8f173183a1d5006d56c562d36d56d69796a54fba2bcb33224b4d046e0d9ce5",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T20:23:02Z",
+        "ended_at": "2026-08-24T20:23:02Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "count_total",
+      "finding": "equal",
+      "hostctl_value": 3,
+      "incumbent_value": 3,
+      "evidence": "both implementations report 3."
+    },
+    {
+      "field": "count_loaded",
+      "finding": "equal",
+      "hostctl_value": 2,
+      "incumbent_value": 2,
+      "evidence": "both implementations report 2."
+    },
+    {
+      "field": "count_absent",
+      "finding": "equal",
+      "hostctl_value": 1,
+      "incumbent_value": 1,
+      "evidence": "both implementations report 1."
+    },
+    {
+      "field": "count_satisfied",
+      "finding": "equal",
+      "hostctl_value": 2,
+      "incumbent_value": 2,
+      "evidence": "both implementations report 2."
+    },
+    {
+      "field": "reference_0_name",
+      "finding": "equal",
+      "hostctl_value": "dormant",
+      "incumbent_value": "dormant",
+      "evidence": "hostctl's /references/0/name and the incumbent's /references/0/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_0_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/0/state and the incumbent's /references/0/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_0_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/0/activity and the incumbent's /references/0/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_name",
+      "finding": "equal",
+      "hostctl_value": "missing",
+      "incumbent_value": "missing",
+      "evidence": "hostctl's /references/1/name and the incumbent's /references/1/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_state",
+      "finding": "equal",
+      "hostctl_value": "absent",
+      "incumbent_value": "absent",
+      "evidence": "hostctl's /references/1/state and the incumbent's /references/1/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_activity",
+      "finding": "equal",
+      "hostctl_value": "not_loaded",
+      "incumbent_value": "not_loaded",
+      "evidence": "hostctl's /references/1/activity and the incumbent's /references/1/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_name",
+      "finding": "equal",
+      "hostctl_value": "running",
+      "incumbent_value": "running",
+      "evidence": "hostctl's /references/2/name and the incumbent's /references/2/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/2/state and the incumbent's /references/2/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_activity",
+      "finding": "equal",
+      "hostctl_value": "running",
+      "incumbent_value": "running",
+      "evidence": "hostctl's /references/2/activity and the incumbent's /references/2/activity decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "typed services capability assurance from the Linux candidate",
+        "path": null,
+        "digest": "sha256:22c945104399efd78deda6c94925d8eeadf84422320130f4bfe7c18c1312b27d",
+        "captured_at": "2026-08-24T20:23:02Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "native systemd user-manager version",
+        "path": null,
+        "digest": "sha256:8a25c9a782ed24936452bc49aa444ed6b08c780e4fe495052071700ddc6c5449",
+        "captured_at": "2026-08-24T20:23:02Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "installed user-unit authority",
+        "path": "/home/fixture/.config/systemd/user",
+        "digest": "sha256:58fa2a3d92c208e32eb5fc4bc044a55bf4c9d2fe22e1270906a89952a1c5d9b8",
+        "captured_at": "2026-08-24T20:23:02Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "clean reviewed fixture prescription",
+        "path": "/config/host",
+        "digest": "sha256:893123f4cca28ddd99ff9dd27cf0a2d88746293c2cbaad8236367e9e21e1b361",
+        "captured_at": "2026-08-24T20:23:02Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "container process table including systemd user manager",
+        "path": null,
+        "digest": "sha256:781ccb284088ddb64e2fbeb169cc009321a56794965b3e34ba041f5097c1e873",
+        "captured_at": "2026-08-24T20:23:02Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "typed services capability assurance from the Linux candidate",
+        "path": null,
+        "digest": "sha256:681f01b50c8cc3dcb9b006a77f916c383207a3c822d9f8f9ed4458d905e55a30",
+        "captured_at": "2026-08-24T20:23:02Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "native systemd user-manager version",
+        "path": null,
+        "digest": "sha256:8a25c9a782ed24936452bc49aa444ed6b08c780e4fe495052071700ddc6c5449",
+        "captured_at": "2026-08-24T20:23:02Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "installed user-unit authority",
+        "path": "/home/fixture/.config/systemd/user",
+        "digest": "sha256:58fa2a3d92c208e32eb5fc4bc044a55bf4c9d2fe22e1270906a89952a1c5d9b8",
+        "captured_at": "2026-08-24T20:23:02Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "clean reviewed fixture prescription",
+        "path": "/config/host",
+        "digest": "sha256:893123f4cca28ddd99ff9dd27cf0a2d88746293c2cbaad8236367e9e21e1b361",
+        "captured_at": "2026-08-24T20:23:02Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "container process table including systemd user manager",
+        "path": null,
+        "digest": "sha256:d63cffa04db82552356f5342c11e6bf7a81593a402c99e92fd9dfcd3585948fb",
+        "captured_at": "2026-08-24T20:23:02Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/work/hostctl-linux-arm64\" resolved to /work/hostctl-linux-arm64",
+    "structural quiescence basis: This disposable headless Linux comparison performs exact read-only systemd user-unit observations. Storage inventory brackets stable container and filesystem identity; live counters and observation time are volatile.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:45483ed9489a7b82f8c5de3bec6e9e17318fb391472cf1c146bb29b47e7a3439 after=sha256:45483ed9489a7b82f8c5de3bec6e9e17318fb391472cf1c146bb29b47e7a3439",
+    "recipe /recipe/linux-services-v1.recipe.json sha256=sha256:c42a53ad953b44877d77be522482ae1d1679002be9cddef1154e81d530a591ab",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in linux-services-v1-20260824T202300Z.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

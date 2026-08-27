@@ -1,0 +1,9 @@
+[Unit]
+Description=hostctl services running fixture
+
+[Service]
+Type=simple
+ExecStart=/bin/sleep infinity
+
+[Install]
+WantedBy=default.target

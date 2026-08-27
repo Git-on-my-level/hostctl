@@ -1,0 +1,276 @@
+{
+  "schema_version": "1.0",
+  "milestone": "managed-files-v1-mutation-reversal",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "interval": {
+    "started_at": "2026-08-24T19:25:27Z",
+    "ended_at": "2026-08-24T19:25:29Z"
+  },
+  "hostctl": {
+    "version": "0.3.0-dev",
+    "binary_digest": "sha256:af778d13e4152a35d680ba027d94bbe1fc7957ea4eaef305a905f2940fbb2082"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-managed-files-mutation/hosts/m5-mbp",
+    "commit": "e21cebc26c4615c591ea980e1643be264f8420ab",
+    "content_digest": "sha256:1a236ff5dc2750f6fc8b055acdaa832609b7fa6cc929b6883e830aff8e8fc57b",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-managed-files/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:9713f65a5105221767f9bb7b59c81fa55aca538319cb95396c6f64cb98011659",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T19:25:28Z",
+        "ended_at": "2026-08-24T19:25:28Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-managed-files/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-managed-files-mutation/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:4dae8c53e8b233b400d469b809082f139cbf2110f9b0cdac8fb1287363e73bc0",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T19:25:28Z",
+        "ended_at": "2026-08-24T19:25:29Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-managed-files/hostctl",
+        "managed-files",
+        "status",
+        "--config",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-managed-files-mutation/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:4aa08826d7a18885a11437a0fe861812d02fa7b2ef077f1d3fc2a0a66dafebf8",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T19:25:29Z",
+        "ended_at": "2026-08-24T19:25:29Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/bin/zsh",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-managed-files/scripts/comparison/incumbent-managed-files-mutation-status.zsh",
+        "/Users/dazheng/machine-config",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-managed-files/scripts/comparison/incumbent-managed-files-status.zsh",
+        "/tmp/hostctl-m5-managed-files-mutation/target"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:ca0fcfad6b8dd685c0dd19c68d812baf2aa1b4c1084e5b8085ccc1767b242bf7",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T19:25:29Z",
+        "ended_at": "2026-08-24T19:25:29Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-managed-files/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-managed-files-mutation/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:a077ecb31381ed43f7a6e0d3030fd2f4aa6d67035318a820af08d8d79a6b3d3c",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-08-24T19:25:29Z",
+        "ended_at": "2026-08-24T19:25:29Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "count_total",
+      "finding": "equal",
+      "hostctl_value": 12,
+      "incumbent_value": 12,
+      "evidence": "both implementations report 12."
+    },
+    {
+      "field": "count_current",
+      "finding": "equal",
+      "hostctl_value": 11,
+      "incumbent_value": 11,
+      "evidence": "both implementations report 11."
+    },
+    {
+      "field": "count_absent",
+      "finding": "equal",
+      "hostctl_value": 1,
+      "incumbent_value": 1,
+      "evidence": "both implementations report 1."
+    },
+    {
+      "field": "count_wrong_link",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "count_collision",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "count_source_missing",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "rehearsal_name",
+      "finding": "equal",
+      "hostctl_value": "zz-mutation-rehearsal",
+      "incumbent_value": "zz-mutation-rehearsal",
+      "evidence": "hostctl's /references/11/name and the incumbent's /references/11/name decode to the same JSON value"
+    },
+    {
+      "field": "rehearsal_state",
+      "finding": "equal",
+      "hostctl_value": "absent",
+      "incumbent_value": "absent",
+      "evidence": "hostctl's /references/11/observation/state and the incumbent's /references/11/state decode to the same JSON value"
+    },
+    {
+      "field": "rehearsal_digest",
+      "finding": "equal",
+      "hostctl_value": "sha256:299224ea42678e352f0edea9ab7279c4e6c7898afedd97e6429d3a180cf0516b",
+      "incumbent_value": "sha256:299224ea42678e352f0edea9ab7279c4e6c7898afedd97e6429d3a180cf0516b",
+      "evidence": "hostctl's /references/11/observation/observed_digest and the incumbent's /references/11/observed_digest decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "one committed managed-files dry-run, forward, exact reverse, second forward, and cleanup reverse sequence; the after capture replays only the saved summary",
+        "path": null,
+        "digest": "sha256:ce756e7ea353a667453f54b828f3a6724f8307ca19e08a43b4aae3cc341c1206",
+        "captured_at": "2026-08-24T19:25:27Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "synthetic target root after exact cleanup reversal",
+        "path": "/tmp/hostctl-m5-managed-files-mutation",
+        "digest": "sha256:f41d4994b30998c97b878bbeda47938fd6204b1242eb24758a06a0b11c3e10a1",
+        "captured_at": "2026-08-24T19:25:28Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "incumbent source-document authority",
+        "path": "/Users/dazheng/machine-config",
+        "digest": "sha256:02ed8c6a0794d24b8b9dce67e9e3f64728166e7b53881fd0b891a3785c3c7c14",
+        "captured_at": "2026-08-24T19:25:28Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "clean committed rehearsal prescription",
+        "path": "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-managed-files-mutation/hosts/m5-mbp",
+        "digest": "sha256:2785bbf6d6434d217a338ba2de3e81ebd7596ce65946c34aae4eb82a6f72b7a4",
+        "captured_at": "2026-08-24T19:25:28Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "running processes around the bounded mutation window",
+        "path": null,
+        "digest": "sha256:47957b233b44bf31da8449b33e5fce6849cb9d620d5184510cc79c660aa1e951",
+        "captured_at": "2026-08-24T19:25:28Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "one committed managed-files dry-run, forward, exact reverse, second forward, and cleanup reverse sequence; the after capture replays only the saved summary",
+        "path": null,
+        "digest": "sha256:ce756e7ea353a667453f54b828f3a6724f8307ca19e08a43b4aae3cc341c1206",
+        "captured_at": "2026-08-24T19:25:29Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "synthetic target root after exact cleanup reversal",
+        "path": "/tmp/hostctl-m5-managed-files-mutation",
+        "digest": "sha256:f41d4994b30998c97b878bbeda47938fd6204b1242eb24758a06a0b11c3e10a1",
+        "captured_at": "2026-08-24T19:25:29Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "incumbent source-document authority",
+        "path": "/Users/dazheng/machine-config",
+        "digest": "sha256:02ed8c6a0794d24b8b9dce67e9e3f64728166e7b53881fd0b891a3785c3c7c14",
+        "captured_at": "2026-08-24T19:25:29Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "clean committed rehearsal prescription",
+        "path": "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-managed-files-mutation/hosts/m5-mbp",
+        "digest": "sha256:2785bbf6d6434d217a338ba2de3e81ebd7596ce65946c34aae4eb82a6f72b7a4",
+        "captured_at": "2026-08-24T19:25:29Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "running processes around the bounded mutation window",
+        "path": null,
+        "digest": "sha256:b8cef0fd768c3727b6bf50f388d40c51706ab2624da515598b3cf708f9041af2",
+        "captured_at": "2026-08-24T19:25:29Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/Volumes/Ephemeral/scratch/worktrees/hostctl-managed-files/hostctl\" resolved to /Volumes/Ephemeral/scratch/worktrees/hostctl-managed-files/hostctl",
+    "structural quiescence basis: The committed external exercise performs one bounded synthetic-link forward, reverse, forward, and cleanup-reverse sequence before the comparison and emits the same saved summary during the after window. Storage inventory brackets stable host identity while observation time and live byte counters remain volatile.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:98c25c188cc0574e72444d3518f419c96a0e377729fbc677a86cf903cc8e3ccc after=sha256:98c25c188cc0574e72444d3518f419c96a0e377729fbc677a86cf903cc8e3ccc",
+    "recipe /Volumes/Ephemeral/scratch/worktrees/hostctl-managed-files/docs/comparison/m5-mbp-managed-files-mutation-v1.recipe.json sha256=sha256:4602e579e7f66904a646fabe9091530d51172ec3954fa1645205420b5027b3f1",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m5-mbp-managed-files-mutation-v1-20260824T200000Z.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

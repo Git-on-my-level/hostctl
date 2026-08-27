@@ -1,0 +1,173 @@
+package systemd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"hostctl/internal/contract"
+	"hostctl/internal/services"
+)
+
+type Runner interface {
+	Run(context.Context, string, []string) ([]byte, error)
+}
+type Adapter struct {
+	Runner  Runner
+	Now     func() time.Time
+	Timeout time.Duration
+}
+
+func New() *Adapter              { return &Adapter{} }
+func (*Adapter) ID() string      { return "services/systemd-user" }
+func (*Adapter) Manager() string { return "systemd_user" }
+
+func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
+	path, available := systemctlExecutable()
+	available = available && probeManager(path, a.timeout())
+	status, state, proof := "supported", "complete", "systemctl-user-manager"
+	if !available {
+		status, state, proof = "unavailable", "failed", "systemctl-not-found"
+	}
+	capability := func(constraints map[string]contract.Constraint) contract.Capability {
+		return contract.Capability{Status: status, Executable: available, Constraints: constraints, ProbedAt: now.UTC().Format(time.RFC3339), ValidUntil: now.Add(30 * time.Second).UTC().Format(time.RFC3339), ProbeState: state}
+	}
+	return contract.CapabilitySet{
+		"service_list":  capability(map[string]contract.Constraint{"authority": services.Probe("systemd_user", proof), "enumeration_scope": services.Implementation("prescription_exact_units", "systemctl-show-exact-unit@1"), "network_access": services.Implementation(false, "systemctl-local-read@1"), "mutation": services.Implementation(false, "systemctl-show-read-only@1")}),
+		"service_state": capability(map[string]contract.Constraint{"attribute_source": services.Implementation("systemctl_show", "systemctl-show-exact-unit@1"), "activity_semantics": services.Implementation("systemd_active_state", "systemctl-active-state@1"), "absence_semantics": services.Implementation("load_state_not_found", "systemctl-load-state@1"), "prompt_risk": services.Implementation(false, "systemctl-user-noninteractive@1"), "network_access": services.Implementation(false, "systemctl-local-read@1"), "mutation": services.Implementation(false, "systemctl-show-read-only@1")}),
+	}
+}
+
+func probeManager(path string, timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	command := exec.CommandContext(ctx, path, "--user", "show-environment")
+	command.Stdin = nil
+	command.Stdout = io.Discard
+	command.Stderr = io.Discard
+	return command.Run() == nil
+}
+
+func (a *Adapter) Observe(names []string) (services.Snapshot, error) {
+	path, available := systemctlExecutable()
+	if !available {
+		return services.Snapshot{}, services.ErrAuthorityUnavailable
+	}
+	out := make(map[string]services.Observation, len(names))
+	for _, name := range names {
+		ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
+		data, runErr := a.runner().Run(ctx, path, []string{"--user", "show", name, "--property=LoadState,ActiveState,SubState,Result", "--no-pager"})
+		cancel()
+		if runErr != nil || len(data) > services.MaxOutputBytes {
+			return services.Snapshot{}, fmt.Errorf("systemd unit %s: %w", name, services.ErrObservationIncomplete)
+		}
+		observation, parseErr := parse(name, data)
+		if parseErr != nil {
+			return services.Snapshot{}, parseErr
+		}
+		out[name] = observation
+	}
+	return services.Snapshot{ObservedAt: a.now().UTC(), Services: out}, nil
+}
+
+func systemctlExecutable() (string, bool) {
+	for _, path := range []string{"/usr/bin/systemctl", "/bin/systemctl"} {
+		info, err := os.Stat(path)
+		if err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+func parse(name string, data []byte) (services.Observation, error) {
+	if len(data) == 0 || bytes.IndexByte(data, 0) >= 0 {
+		return services.Observation{}, services.ErrObservationIncomplete
+	}
+	fields := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) != 2 {
+			return services.Observation{}, services.ErrObservationIncomplete
+		}
+		fields[parts[0]] = parts[1]
+	}
+	load, ok := fields["LoadState"]
+	if !ok {
+		return services.Observation{}, services.ErrObservationIncomplete
+	}
+	if load == "not-found" {
+		return services.Observation{Name: name, State: "absent", Activity: "not_loaded"}, nil
+	}
+	if load != "loaded" {
+		return services.Observation{}, fmt.Errorf("systemd unit %s load state %s: %w", name, load, services.ErrObservationIncomplete)
+	}
+	active, ok := fields["ActiveState"]
+	if !ok {
+		return services.Observation{}, services.ErrObservationIncomplete
+	}
+	activity := "other"
+	if active == "active" {
+		activity = "running"
+	} else if active == "inactive" {
+		activity = "waiting"
+	} else if active == "failed" {
+		activity = "failed"
+	}
+	return services.Observation{Name: name, State: "loaded", Activity: activity}, nil
+}
+func (a *Adapter) timeout() time.Duration {
+	if a.Timeout > 0 {
+		return a.Timeout
+	}
+	return 5 * time.Second
+}
+func (a *Adapter) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+func (a *Adapter) runner() Runner {
+	if a.Runner != nil {
+		return a.Runner
+	}
+	return systemRunner{}
+}
+
+type systemRunner struct{}
+
+func (systemRunner) Run(ctx context.Context, path string, args []string) ([]byte, error) {
+	command := exec.CommandContext(ctx, path, args...)
+	command.Stdin = nil
+	var stdout, stderr boundedBuffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	err := command.Run()
+	if stdout.overflow || stderr.overflow {
+		return nil, errors.New("output exceeded bound")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return stdout.Bytes(), nil
+}
+
+type boundedBuffer struct {
+	bytes.Buffer
+	overflow bool
+}
+
+func (b *boundedBuffer) Write(value []byte) (int, error) {
+	if b.Len()+len(value) > services.MaxOutputBytes {
+		b.overflow = true
+		return len(value), nil
+	}
+	return b.Buffer.Write(value)
+}

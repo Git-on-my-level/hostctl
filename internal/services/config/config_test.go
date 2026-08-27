@@ -1,0 +1,25 @@
+package config
+
+import "testing"
+
+func TestDecodeServicesPrescription(t *testing.T) {
+	document := []byte(`{"schema_version":"1.0","host_id":"host","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"unlock":{"authority":{"name":"com.example.unlock","kind":"agent"},"expect":"loaded","description":"unlock helper"}},"coverage":{"min_satisfied":1}}`)
+	config, err := Decode(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.References["unlock"].Name != "unlock" {
+		t.Fatalf("name not projected: %#v", config.References["unlock"])
+	}
+}
+
+func TestDecodeRejectsManagerKindMismatchAndUnknownFields(t *testing.T) {
+	for _, document := range []string{
+		`{"schema_version":"1.0","host_id":"host","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"unlock":{"authority":{"name":"com.example.unlock","kind":"service"},"expect":"loaded","description":"unlock helper"}},"coverage":{"min_satisfied":1}}`,
+		`{"schema_version":"1.0","host_id":"host","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"unlock":{"authority":{"name":"com.example.unlock","kind":"agent"},"expect":"loaded","description":"unlock helper","extra":true}},"coverage":{"min_satisfied":1}}`,
+	} {
+		if _, err := Decode([]byte(document)); err == nil {
+			t.Fatalf("accepted invalid document: %s", document)
+		}
+	}
+}

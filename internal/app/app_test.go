@@ -753,7 +753,7 @@ func assertMessageDiagnostics(t *testing.T, message contract.Message, config con
 
 func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	a := New()
-	for _, args := range [][]string{{"storage", "apply"}, {"secrets", "status"}} {
+	for _, args := range [][]string{{"storage", "apply"}, {"secrets", "get"}} {
 		if _, err := a.Parse(args); err == nil {
 			t.Fatalf("Parse(%v) succeeded", args)
 		}

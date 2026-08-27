@@ -1,0 +1,249 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+const (
+	SchemaVersion  = "1.0"
+	MaxReferences  = 256
+	MaxSourceBytes = 4 * 1024 * 1024
+)
+
+type Authority struct {
+	Kind string `json:"kind"`
+	Root string `json:"root"`
+}
+
+type Source struct {
+	Authority string `json:"authority"`
+	Path      string `json:"path"`
+	Kind      string `json:"kind"`
+	SHA256    string `json:"sha256"`
+	MaxBytes  int64  `json:"max_bytes"`
+}
+
+type Target struct {
+	Path      string `json:"path"`
+	Kind      string `json:"kind"`
+	LinkStyle string `json:"link_style"`
+}
+
+type Reference struct {
+	Name        string `json:"-"`
+	Source      Source `json:"source"`
+	Target      Target `json:"target"`
+	Expect      string `json:"expect"`
+	Description string `json:"description"`
+}
+
+type Coverage struct {
+	MinCurrent int `json:"min_current"`
+}
+
+type Config struct {
+	SchemaVersion string               `json:"schema_version"`
+	HostID        string               `json:"host_id"`
+	ReviewedAt    string               `json:"reviewed_at"`
+	ValidUntil    string               `json:"valid_until"`
+	Authorities   map[string]Authority `json:"authorities"`
+	References    map[string]Reference `json:"references"`
+	Coverage      Coverage             `json:"coverage"`
+}
+
+type Error struct {
+	Code string
+	Path string
+	Err  error
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("%s at %s: %v", e.Code, e.Path, e.Err) }
+func (e *Error) Unwrap() error { return e.Err }
+
+func Load(root string, liveHostID *string, now time.Time) (*Config, string, error) {
+	path, err := prescriptionFile(root)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, path, &Error{Code: "managed_files_config_unreadable", Path: "/managed-files", Err: err}
+	}
+	config, err := Decode(data)
+	if err != nil {
+		return nil, path, err
+	}
+	if liveHostID == nil || config.HostID != *liveHostID {
+		return nil, path, &Error{Code: "managed_files_config_host_mismatch", Path: "/host_id", Err: errors.New("prescription does not match the live host")}
+	}
+	reviewed, reviewedErr := time.Parse(time.RFC3339, config.ReviewedAt)
+	validUntil, validErr := time.Parse(time.RFC3339, config.ValidUntil)
+	if reviewedErr != nil || validErr != nil || !strings.HasSuffix(config.ReviewedAt, "Z") || !strings.HasSuffix(config.ValidUntil, "Z") || !validUntil.After(reviewed) {
+		return nil, path, &Error{Code: "managed_files_config_time_invalid", Path: "/valid_until", Err: errors.New("reviewed_at and valid_until must be ordered UTC RFC 3339 timestamps")}
+	}
+	if !now.Before(validUntil) {
+		return nil, path, &Error{Code: "managed_files_config_expired", Path: "/valid_until", Err: errors.New("prescription validity has expired")}
+	}
+	return config, path, nil
+}
+
+func Decode(data []byte) (*Config, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var out Config
+	if err := decoder.Decode(&out); err != nil {
+		return nil, &Error{Code: "managed_files_config_invalid", Path: "$", Err: err}
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, &Error{Code: "managed_files_config_invalid", Path: "$", Err: errors.New("multiple JSON documents")}
+	}
+	if err := validate(&out); err != nil {
+		return nil, err
+	}
+	for name, reference := range out.References {
+		reference.Name = name
+		out.References[name] = reference
+	}
+	return &out, nil
+}
+
+func SortedReferences(config *Config) []Reference {
+	names := make([]string, 0, len(config.References))
+	for name := range config.References {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	references := make([]Reference, 0, len(names))
+	for _, name := range names {
+		references = append(references, config.References[name])
+	}
+	return references
+}
+
+func ExpectedSourcePath(config *Config, reference Reference) string {
+	return filepath.Join(config.Authorities[reference.Source.Authority].Root, filepath.FromSlash(reference.Source.Path))
+}
+
+func prescriptionFile(root string) (string, error) {
+	if root == "" || !filepath.IsAbs(root) {
+		return "", &Error{Code: "managed_files_config_source_invalid", Path: "/source", Err: errors.New("config source must be an absolute directory")}
+	}
+	path := filepath.Join(root, "managed-files", "managed-files.json")
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", &Error{Code: "managed_files_config_missing", Path: "/managed-files", Err: errors.New("config source has no managed-files/managed-files.json prescription")}
+		}
+		return "", &Error{Code: "managed_files_config_unreadable", Path: "/managed-files", Err: err}
+	}
+	if !info.Mode().IsRegular() {
+		return "", &Error{Code: "managed_files_config_invalid", Path: "/managed-files", Err: errors.New("managed-files prescription is not a regular file")}
+	}
+	return path, nil
+}
+
+func validate(config *Config) error {
+	if config.SchemaVersion != SchemaVersion {
+		return configError("managed_files_config_schema_version", "/schema_version", fmt.Errorf("expected %s", SchemaVersion))
+	}
+	if config.HostID == "" || config.ReviewedAt == "" || config.ValidUntil == "" {
+		return configError("managed_files_config_required", "$", errors.New("host_id, reviewed_at, and valid_until are required"))
+	}
+	if len(config.Authorities) == 0 || len(config.Authorities) > 32 {
+		return configError("managed_files_config_authorities_invalid", "/authorities", errors.New("one to 32 authorities are required"))
+	}
+	roots := map[string]string{}
+	for name, authority := range config.Authorities {
+		path := "/authorities/" + name
+		if !safeName(name) || authority.Kind != "directory" || !cleanAbsolute(authority.Root) {
+			return configError("managed_files_config_authority_invalid", path, errors.New("authority requires a plain name, directory kind, and clean absolute root"))
+		}
+		if previous, exists := roots[authority.Root]; exists {
+			return configError("managed_files_config_authority_duplicate", path+"/root", fmt.Errorf("root duplicates authority %s", previous))
+		}
+		roots[authority.Root] = name
+	}
+	if len(config.References) == 0 || len(config.References) > MaxReferences {
+		return configError("managed_files_config_references_invalid", "/references", fmt.Errorf("one to %d references are required", MaxReferences))
+	}
+	if config.Coverage.MinCurrent < 1 || config.Coverage.MinCurrent > len(config.References) {
+		return configError("managed_files_config_coverage_invalid", "/coverage/min_current", errors.New("min_current must be between one and the reference count"))
+	}
+	targets := map[string]string{}
+	for name, reference := range config.References {
+		path := "/references/" + name
+		if !safeName(name) {
+			return configError("managed_files_config_reference_invalid", path, errors.New("reference name must be a plain identifier"))
+		}
+		if _, exists := config.Authorities[reference.Source.Authority]; !exists || !safeRelative(reference.Source.Path) || reference.Source.Kind != "regular_file" || !validDigest(reference.Source.SHA256) || reference.Source.MaxBytes < 1 || reference.Source.MaxBytes > MaxSourceBytes {
+			return configError("managed_files_config_source_invalid", path+"/source", fmt.Errorf("source authority, safe relative path, regular_file kind, SHA-256, and max_bytes up to %d are required", MaxSourceBytes))
+		}
+		if !cleanAbsolute(reference.Target.Path) || reference.Target.Kind != "symlink" || reference.Target.LinkStyle != "absolute" {
+			return configError("managed_files_config_target_invalid", path+"/target", errors.New("target requires a clean absolute path, symlink kind, and absolute link style"))
+		}
+		if previous, exists := targets[reference.Target.Path]; exists {
+			return configError("managed_files_config_target_duplicate", path+"/target/path", fmt.Errorf("target duplicates reference %s", previous))
+		}
+		targets[reference.Target.Path] = name
+		if reference.Expect != "current" || strings.TrimSpace(reference.Description) == "" {
+			return configError("managed_files_config_reference_invalid", path, errors.New("expect must be current and description is required"))
+		}
+	}
+	return nil
+}
+
+func configError(code, path string, err error) error { return &Error{Code: code, Path: path, Err: err} }
+
+func safeName(value string) bool {
+	if value == "" || value == "." || value == ".." {
+		return false
+	}
+	for _, character := range value {
+		if (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') && character != '-' && character != '_' && character != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func cleanAbsolute(value string) bool {
+	return value != "" && filepath.IsAbs(value) && filepath.Clean(value) == value && !strings.ContainsAny(value, "\x00\r\n\t")
+}
+
+func safeRelative(value string) bool {
+	if value == "" || filepath.IsAbs(value) || strings.ContainsAny(value, "\x00\r\n\t\\") {
+		return false
+	}
+	clean := filepath.Clean(filepath.FromSlash(value))
+	if clean == "." || clean != filepath.FromSlash(value) {
+		return false
+	}
+	for _, component := range strings.Split(value, "/") {
+		if component == "" || component == "." || component == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func validDigest(value string) bool {
+	if len(value) != len("sha256:")+64 || !strings.HasPrefix(value, "sha256:") {
+		return false
+	}
+	for _, character := range value[len("sha256:"):] {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
+}
