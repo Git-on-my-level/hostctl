@@ -194,6 +194,62 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 	}
 }
 
+// Git reports a directory when it will not descend into it, which is what a
+// vendored checkout carrying its own .git looks like. Refusing on "not a
+// regular file" made every build tree holding one permanently unreclaimable;
+// the gates now run over the subtree instead, and still refuse what is in it.
+func TestApplySafetyProbesInsideAnIgnoredDirectoryGitWouldNotDescend(t *testing.T) {
+	requireDarwinProbeTools(t)
+	tests := []struct {
+		name     string
+		nested   string
+		content  string
+		safe     bool
+		wantCode string
+	}{
+		{name: "clean subtree", nested: "notes.txt", content: "no credentials here", safe: true},
+		{name: "secret in subtree", nested: "config.txt", content: "client_secret=abcdefgh12345678", wantCode: "ignored_secret_pattern"},
+		{name: "marker in subtree", nested: ".env", content: "MODE=test", wantCode: "ignored_credential_marker"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repo := newGitProbeFixture(t, ".build/keep.txt", "kept", ".build/\n")
+			// A nested repository is what stops git descending, so the ignored
+			// listing names the directory rather than the files inside it.
+			vendored := filepath.Join(repo, ".build", "vendored")
+			if err := os.MkdirAll(filepath.Join(vendored, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(vendored, test.nested), []byte(test.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			verdict := New().ProbeApplySafety(filepath.Join(repo, ".build"))
+			if verdict.Safe != test.safe || (!test.safe && verdict.Code != test.wantCode) {
+				t.Fatalf("verdict = %+v, want safe=%v code=%s", verdict, test.safe, test.wantCode)
+			}
+		})
+	}
+}
+
+// SwiftPM resolves dependencies into .build/checkouts. Third-party source is
+// exempt from the content probe for the same reason node_modules is, but only
+// in that position: a directory merely named "checkouts" is not a package
+// store.
+func TestSwiftPackageCheckoutsAreADependencyTreeOnlyUnderBuild(t *testing.T) {
+	cases := map[string]bool{
+		".build/checkouts/AudioKit/Sources/x.swift":            true,
+		".build/repositories/AudioKit-27429b09/hooks/x.sample": true,
+		"node_modules/pkg/index.js":                            true,
+		"checkouts/notes/secret.txt":                           false,
+		"build/checkouts/thing.txt":                            false,
+	}
+	for path, want := range cases {
+		if got := dependencyTreePath(path); got != want {
+			t.Fatalf("dependencyTreePath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
 func TestApplySafetyRejectsUnreadableIgnoredCredentialProbe(t *testing.T) {
 	requireDarwinProbeTools(t)
 	repo := newGitProbeFixture(t, ".build/cache.bin", "opaque", ".build/\n")
