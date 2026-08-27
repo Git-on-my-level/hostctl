@@ -258,41 +258,8 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 		if !withinLiteralPath(rel, ignoredRel) {
 			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the exact target")
 		}
-		if !generatedArtifactPath(ignoredRel) {
-			return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", ignoredRel))
-		}
-		if dependencyTreePath(ignoredRel) {
-			base := strings.ToLower(filepath.Base(ignoredRel))
-			if base == ".env" || base == "credentials.json" || base == "auth.json" || base == "secrets.json" {
-				return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, base))
-			}
-			continue
-		}
-		if marker := credentialMarker(ignoredRel); marker != "" {
-			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
-		}
-		full := filepath.Join(repo, filepath.FromSlash(ignoredRel))
-		entry, err := os.Lstat(full)
-		if err != nil {
-			return unsafeApply("credential_probe_lstat_failed", fmt.Sprintf("ignored path %q could not be examined: %v", ignoredRel, err))
-		}
-		if !entry.Mode().IsRegular() {
-			if entry.Mode()&fs.ModeSymlink != 0 {
-				continue
-			}
-			return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file or symlink", ignoredRel))
-		}
-		content, err := os.ReadFile(full)
-		if err != nil {
-			return unsafeApply("credential_probe_read_failed", fmt.Sprintf("ignored path %q could not be read: %v", ignoredRel, err))
-		}
-		if binaryContent(content) {
-			continue
-		}
-		for _, pattern := range secretPatterns {
-			if pattern.Match(content) {
-				return unsafeApply("ignored_secret_pattern", fmt.Sprintf("ignored path %q matched a credential secret pattern", ignoredRel))
-			}
+		if verdict := probeIgnoredEntry(repo, ignoredRel); !verdict.Safe {
+			return verdict
 		}
 	}
 	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open handles, tracked content, ignored allowlist, and credential probes completed for the exact target"}
@@ -452,6 +419,104 @@ func nulPaths(data []byte) ([]string, bool) {
 	return paths, true
 }
 
+// probeIgnoredEntry runs the ignored-content gates over one path Git reported.
+//
+// Git reports a *directory* when it will not descend further — most commonly a
+// vendored checkout that carries its own `.git`, which is exactly what a
+// SwiftPM `.build/checkouts` is full of. Treating that as "not a regular file"
+// and refusing made every build tree containing one permanently unreclaimable
+// (dogfooded on m4-air, where `.build/checkouts/AudioKit/` refused a whole
+// tree). The honest reading of a directory is not "stop looking" — it is
+// "there is more to look at", so the gates run over everything inside it.
+func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
+	if !generatedArtifactPath(ignoredRel) {
+		return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", ignoredRel))
+	}
+	if dependencyTreePath(ignoredRel) {
+		base := strings.ToLower(filepath.Base(ignoredRel))
+		if base == ".env" || base == "credentials.json" || base == "auth.json" || base == "secrets.json" {
+			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, base))
+		}
+		return safeApply()
+	}
+	if marker := credentialMarker(ignoredRel); marker != "" {
+		return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
+	}
+	full := filepath.Join(repo, filepath.FromSlash(ignoredRel))
+	entry, err := os.Lstat(full)
+	if err != nil {
+		return unsafeApply("credential_probe_lstat_failed", fmt.Sprintf("ignored path %q could not be examined: %v", ignoredRel, err))
+	}
+	switch {
+	case entry.Mode()&fs.ModeSymlink != 0:
+		return safeApply()
+	case entry.IsDir():
+		return probeIgnoredDirectory(repo, full)
+	case !entry.Mode().IsRegular():
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file, directory, or symlink", ignoredRel))
+	}
+	return probeIgnoredFile(full, ignoredRel)
+}
+
+// probeIgnoredDirectory applies the same gates to every entry beneath an
+// ignored directory. It fails closed: a subtree it cannot finish walking is a
+// subtree it cannot vouch for.
+func probeIgnoredDirectory(repo, root string) model.ApplySafety {
+	verdict := safeApply()
+	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relToRepo, err := filepath.Rel(repo, current)
+		if err != nil {
+			return err
+		}
+		relToRepo = filepath.ToSlash(relToRepo)
+		if marker := credentialMarker(relToRepo); marker != "" {
+			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", relToRepo, marker))
+			return fs.SkipAll
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			// Directories are descended into; symlinks are not followed. Any
+			// other kind carries no content this probe can read.
+			return nil
+		}
+		if fileVerdict := probeIgnoredFile(current, relToRepo); !fileVerdict.Safe {
+			verdict = fileVerdict
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored directory %q could not be examined in full: %v", root, err))
+	}
+	return verdict
+}
+
+func probeIgnoredFile(full, reportedPath string) model.ApplySafety {
+	content, err := os.ReadFile(full)
+	if err != nil {
+		return unsafeApply("credential_probe_read_failed", fmt.Sprintf("ignored path %q could not be read: %v", reportedPath, err))
+	}
+	if binaryContent(content) {
+		return safeApply()
+	}
+	for _, pattern := range secretPatterns {
+		if pattern.Match(content) {
+			return unsafeApply("ignored_secret_pattern", fmt.Sprintf("ignored path %q matched a credential secret pattern", reportedPath))
+		}
+	}
+	return safeApply()
+}
+
+func safeApply() model.ApplySafety {
+	return model.ApplySafety{Safe: true}
+}
+
 func withinLiteralPath(candidate, path string) bool {
 	candidate, path = filepath.ToSlash(filepath.Clean(candidate)), filepath.ToSlash(filepath.Clean(path))
 	return path == candidate || strings.HasPrefix(path, candidate+"/")
@@ -474,8 +539,16 @@ func generatedArtifactPath(path string) bool {
 // reclaim on the host), and a real credential in one of these trees would
 // have been written under a marker name the check above still catches.
 func dependencyTreePath(path string) bool {
-	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+	components := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	for index, component := range components {
 		if component == ".venv" || component == "venv" || component == ".openapi-venv" || component == "node_modules" {
+			return true
+		}
+		// SwiftPM keeps its dependency store in `.build/checkouts` (working
+		// trees) and `.build/repositories` (the bare mirrors it clones them
+		// from). Both are the same thing as node_modules, under names generic
+		// enough that they are only recognised in that position.
+		if index > 0 && components[index-1] == ".build" && (component == "checkouts" || component == "repositories") {
 			return true
 		}
 	}
