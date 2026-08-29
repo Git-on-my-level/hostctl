@@ -229,18 +229,10 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 			addAction(index, ReasonMalformedAction, message)
 		}
 		// A whole-worktree candidate's deregistration actions are the one
-		// designed exception to containment (SPEC §11.1): the administrative
-		// directory lives inside the repository, not under the worktree.
-		// Nothing in this apply substrate can authorise them yet. The
-		// candidate-atomic safety probe runs against the candidate root, which
-		// does not cover the administrative directory, and the tree-reclaim
-		// gate set refuses a worktree's tracked content by design and must not
-		// simply be relaxed. Refusing under a code that says so beats reporting
-		// a correctly built plan as malformed and sending the reader hunting
-		// for a path mismatch that is not a defect.
-		if action.Scope == storageplan.ScopeAdministrative {
-			addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("action path %q deregisters worktree %q, and this apply substrate cannot yet authorise whole-worktree destruction", action.Path, action.CandidateRoot))
-		}
+		// designed exception to containment (SPEC §11.1). Apply authorises
+		// them: ProbeApplySafety covers the tree and admin dir, then
+		// git worktree remove -- with no --force. Containment already
+		// exempts scope=administrative from the inside-root rule.
 		if first, duplicate := seen[action.Path]; duplicate {
 			addAction(index, ReasonMalformedAction, fmt.Sprintf("path %q is already planned as action %d", action.Path, first))
 		} else {

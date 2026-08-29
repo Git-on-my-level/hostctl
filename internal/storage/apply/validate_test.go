@@ -150,7 +150,10 @@ func TestValidateRejectionTable(t *testing.T) {
 		// that verdict is true of the shape and wrong about the cause, and
 		// sends the reader hunting for a path mismatch that is not a defect.
 		// They are refused, under a code that says why.
-		"whole-worktree deregistration is refused, not called malformed": {
+		// A worktree's deregistration actions are outside the candidate root by
+		// design. Apply now authorises them; they must not be refused as
+		// malformed or as an unsupported destroy.
+		"whole-worktree deregistration is accepted when scoped": {
 			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
 				admin := a.Actions[0]
 				admin.Scope = storageplan.ScopeAdministrative
@@ -159,7 +162,7 @@ func TestValidateRejectionTable(t *testing.T) {
 				a.Limits.PlannedActionItems = len(a.Actions)
 				*a = reseal(t, *a)
 			},
-			want: []string{ReasonWorktreeDestroyUnsupported},
+			want: []string{},
 		},
 		"an unknown action scope is malformed": {
 			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
