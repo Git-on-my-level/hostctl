@@ -18,6 +18,7 @@ import (
 	"hostctl/internal/storage/apply"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/vcs"
 )
 
 // `storage apply --plan <path> --dry-run`.
@@ -578,6 +579,26 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						doRemove := remove
 						if directoryUnit {
 							doRemove = os.RemoveAll
+							linked, linkErr := vcs.IsLinkedWorktree(action.Path)
+							if linkErr != nil {
+								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+								report.Reason = fmt.Sprintf("linked-worktree marker could not be examined: %v", linkErr)
+								break
+							}
+							if linked {
+								registered, regErr := vcs.IsRegisteredLinked(action.Path)
+								if regErr != nil {
+									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+									report.Reason = fmt.Sprintf("git worktree registry could not be examined: %v", regErr)
+									break
+								}
+								if !registered {
+									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+									report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
+									break
+								}
+								doRemove = vcs.RemoveLinked
+							}
 						}
 						if removeErr := doRemove(action.Path); removeErr != nil {
 							report.Result, report.Reason = string(apply.ResultFailed), removeErr.Error()

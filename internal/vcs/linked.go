@@ -84,6 +84,26 @@ func CommonGitDir(gitDir string) (string, error) {
 	return filepath.Clean(common), nil
 }
 
+// RemoveLinked deregisters and deletes a registered linked worktree through
+// Git. It never uses --force: dirty, locked, or in-use trees must fail closed.
+func RemoveLinked(path string) error {
+	gitDir, err := resolveGitDir(path)
+	if err != nil {
+		return fmt.Errorf("worktree gitdir: %w", err)
+	}
+	common, err := CommonGitDir(gitDir)
+	if err != nil {
+		return fmt.Errorf("worktree common gitdir: %w", err)
+	}
+	cmd := exec.Command("git", "--git-dir", common, "worktree", "remove", "--", path)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git worktree remove -- %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // ListRegistered returns every worktree path the repository currently claims.
 func ListRegistered(gitDir string) ([]string, error) {
 	common, err := CommonGitDir(gitDir)

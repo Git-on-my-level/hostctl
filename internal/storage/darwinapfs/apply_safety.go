@@ -16,6 +16,7 @@ import (
 
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
+	"hostctl/internal/vcs"
 )
 
 const (
@@ -163,6 +164,15 @@ func (a *Adapter) probeApplyTools() applyToolState {
 	return applyToolState{status: "supported", executable: true, probeState: "complete", evidence: "darwin-apply-tool-path-probe@1:lsof+git"}
 }
 
+func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
+	capability := a.applyCapability(now)
+	capability.Constraints["registered_worktree_probe"] = constraint(map[string]any{
+		"mechanism":    "git_worktree_list_porcelain_exact_path",
+		"failure_mode": "closed",
+	}, "implementation", "darwin-git-worktree-registry@1", "guarantee")
+	return capability
+}
+
 func (a *Adapter) applyCapability(now time.Time) contract.Capability {
 	probed := now.UTC().Format(time.RFC3339)
 	valid := now.Add(30 * time.Second).UTC().Format(time.RFC3339)
@@ -215,6 +225,22 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 	}
 	if verdict := a.probeOpenHandles(path, info.IsDir()); !verdict.Safe {
 		return verdict
+	}
+	if info.IsDir() {
+		linked, err := vcs.IsLinkedWorktree(path)
+		if err != nil {
+			return unsafeApply("apply_probe_lstat_failed", fmt.Sprintf("linked-worktree marker could not be examined: %v", err))
+		}
+		if linked {
+			registered, err := vcs.IsRegisteredLinked(path)
+			if err != nil {
+				return unsafeApply("worktree_registry_indeterminate", fmt.Sprintf("git worktree registry could not be examined: %v", err))
+			}
+			if !registered {
+				return unsafeApply("worktree_unregistered", "a worktree-shaped directory the registry does not claim cannot be destroyed")
+			}
+			return model.ApplySafety{Safe: true, Code: "apply_safety_worktree_destroy", Detail: "open-handle probe completed and git proved the exact target is a registered linked worktree"}
+		}
 	}
 	repo, verdict := a.gitRepository(path, info.IsDir())
 	if !verdict.Safe {
