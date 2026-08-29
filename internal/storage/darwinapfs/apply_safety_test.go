@@ -350,6 +350,35 @@ func TestDarwinHostApplyToolsProduceSupportedCapability(t *testing.T) {
 	}
 }
 
+func TestProbeApplySafetyAllowsRegisteredLinkedWorktree(t *testing.T) {
+	requireDarwinProbeTools(t)
+	root := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	main := filepath.Join(root, "main")
+	linked := filepath.Join(root, "linked")
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "init", "-q", "--bare", "-b", "main", filepath.Join(root, "origin.git"))
+	gitRun(t, main, "init", "-q", "-b", "main")
+	cmd := exec.Command(gitPath, "-C", main, "commit", "--allow-empty", "-qm", "one")
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("commit: %v: %s", err, out)
+	}
+	gitRun(t, main, "worktree", "add", "-q", linked)
+	verdict := New().ProbeApplySafety(linked)
+	if !verdict.Safe || verdict.Code != "apply_safety_worktree_destroy" {
+		t.Fatalf("linked worktree verdict = %+v", verdict)
+	}
+	verdict = New().ProbeApplySafety(main)
+	if verdict.Safe || verdict.Code != "git_repository_root_target" {
+		t.Fatalf("primary checkout verdict = %+v", verdict)
+	}
+}
+
 func newGitProbeFixture(t *testing.T, relative, content, ignore string) string {
 	t.Helper()
 	repo := t.TempDir()

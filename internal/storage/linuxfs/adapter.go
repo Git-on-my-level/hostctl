@@ -166,6 +166,17 @@ func (a *Adapter) Capabilities(observation *model.Observation, probeErr error, n
 	if probeErr != nil || observation == nil {
 		return set
 	}
+	if cap := set["class_apply"]; cap.Status == "supported" {
+		constraints := map[string]contract.Constraint{}
+		for key, value := range cap.Constraints {
+			constraints[key] = value
+		}
+		constraints["registered_worktree_probe"] = impl(map[string]any{
+			"mechanism":    "git_worktree_list_porcelain_exact_path",
+			"failure_mode": "closed",
+		}, "linux-git-worktree-registry@1")
+		set["worktree_reclaim"] = contract.Capability{Status: "supported", Executable: true, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: "complete"}
+	}
 
 	shared := observation.Facts["shared_free_pool"]
 	freeConstraints := map[string]contract.Constraint{

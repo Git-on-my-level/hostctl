@@ -248,6 +248,7 @@ func (a *Adapter) Capabilities(observation *Observation, probeErr error, now tim
 		return set
 	}
 	set["class_apply"] = a.applyCapability(now)
+	set["worktree_reclaim"] = a.worktreeReclaimCapability(now)
 	probe := func(value any, evidence string) contract.Constraint {
 		return constraint(value, "probe", evidence, "direct")
 	}
