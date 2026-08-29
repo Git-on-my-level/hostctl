@@ -239,7 +239,14 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 			if !registered {
 				return unsafeApply("worktree_unregistered", "a worktree-shaped directory the registry does not claim cannot be destroyed")
 			}
-			return model.ApplySafety{Safe: true, Code: "apply_safety_worktree_destroy", Detail: "open-handle probe completed and git proved the exact target is a registered linked worktree"}
+			admin, err := vcs.AdminDir(path)
+			if err != nil {
+				return unsafeApply("worktree_registry_indeterminate", fmt.Sprintf("worktree admin dir could not be examined: %v", err))
+			}
+			if verdict := a.probeOpenHandles(admin, true); !verdict.Safe {
+				return verdict
+			}
+			return model.ApplySafety{Safe: true, Code: "apply_safety_worktree_destroy", Detail: "open-handle probes over the worktree and its administrative directory completed; git proved a registered linked worktree"}
 		}
 	}
 	repo, verdict := a.gitRepository(path, info.IsDir())
