@@ -57,3 +57,17 @@ func Implementation(value any, proof string) contract.Constraint {
 func Probe(value any, proof string) contract.Constraint {
 	return contract.Constraint{Value: value, Basis: "probe", Evidence: evidence(proof), EvidenceKind: "direct"}
 }
+
+// WithSupervisorStateBoundary makes the retained-authority boundary visible
+// to capability consumers. A native supervisor can prove unit state; it cannot,
+// by itself, prove that the workload is ready or producing its intended effect.
+func WithSupervisorStateBoundary(constraints map[string]contract.Constraint) map[string]contract.Constraint {
+	for name, constraint := range map[string]contract.Constraint{
+		"observation_scope":           Implementation("native_supervisor_state_only", "service-state-boundary@1"),
+		"workload_readiness_verified": Implementation(false, "service-state-boundary@1"),
+		"external_effect_verified":    Implementation(false, "service-state-boundary@1"),
+	} {
+		constraints[name] = constraint
+	}
+	return constraints
+}

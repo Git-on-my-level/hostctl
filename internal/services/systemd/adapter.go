@@ -39,8 +39,15 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 		return contract.Capability{Status: status, Executable: available, Constraints: constraints, ProbedAt: now.UTC().Format(time.RFC3339), ValidUntil: now.Add(30 * time.Second).UTC().Format(time.RFC3339), ProbeState: state}
 	}
 	return contract.CapabilitySet{
-		"service_list":  capability(map[string]contract.Constraint{"authority": services.Probe("systemd_user", proof), "enumeration_scope": services.Implementation("prescription_exact_units", "systemctl-show-exact-unit@1"), "network_access": services.Implementation(false, "systemctl-local-read@1"), "mutation": services.Implementation(false, "systemctl-show-read-only@1")}),
-		"service_state": capability(map[string]contract.Constraint{"attribute_source": services.Implementation("systemctl_show", "systemctl-show-exact-unit@1"), "activity_semantics": services.Implementation("systemd_active_state", "systemctl-active-state@1"), "absence_semantics": services.Implementation("load_state_not_found", "systemctl-load-state@1"), "prompt_risk": services.Implementation(false, "systemctl-user-noninteractive@1"), "network_access": services.Implementation(false, "systemctl-local-read@1"), "mutation": services.Implementation(false, "systemctl-show-read-only@1")}),
+		"service_list": capability(map[string]contract.Constraint{"authority": services.Probe("systemd_user", proof), "enumeration_scope": services.Implementation("prescription_exact_units", "systemctl-show-exact-unit@1"), "network_access": services.Implementation(false, "systemctl-local-read@1"), "mutation": services.Implementation(false, "systemctl-show-read-only@1")}),
+		"service_state": capability(services.WithSupervisorStateBoundary(map[string]contract.Constraint{
+			"attribute_source":   services.Implementation("systemctl_show", "systemctl-show-exact-unit@1"),
+			"activity_semantics": services.Implementation("systemd_active_state", "systemctl-active-state@1"),
+			"absence_semantics":  services.Implementation("load_state_not_found", "systemctl-load-state@1"),
+			"prompt_risk":        services.Implementation(false, "systemctl-user-noninteractive@1"),
+			"network_access":     services.Implementation(false, "systemctl-local-read@1"),
+			"mutation":           services.Implementation(false, "systemctl-show-read-only@1"),
+		})),
 	}
 }
 
