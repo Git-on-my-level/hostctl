@@ -12,7 +12,7 @@ import (
 // LoadRecipe rather than imported, so these tests do not depend on the incumbent
 // package's contents.
 func testParsers() []string {
-	return []string{"macctl_cleanup_plan", "tier1_worktree_artifacts", "tier3_scratch_tmp", "tier4_dev_bundles"}
+	return []string{"macctl_cleanup_plan", "tier1_worktree_artifacts", "tier2_worktrees", "tier3_scratch_tmp", "tier4_dev_bundles"}
 }
 
 // baseRecipe is a valid recipe as a decoded document, so a test can invalidate

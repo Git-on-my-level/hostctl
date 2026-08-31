@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"hostctl/internal/vcs/gittool"
 )
 
 // Verdict is a probe outcome. Only Clean and Registered are affirmative; every
@@ -60,7 +62,7 @@ type Registration struct {
 const probeTimeout = 20 * time.Second
 
 func run(dir string, args ...string) (string, error) {
-	command := exec.Command("git", args...)
+	command := exec.Command(gittool.Path, args...)
 	command.Dir = dir
 	// A repository hook or config that prompts would hang an unattended run.
 	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")

@@ -17,11 +17,13 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
 	"hostctl/internal/vcs"
+	vcsgit "hostctl/internal/vcs/git"
+	"hostctl/internal/vcs/gittool"
 )
 
 const (
 	lsofPath = "/usr/sbin/lsof"
-	gitPath  = "/usr/bin/git"
+	gitPath  = gittool.Path
 )
 
 // ApplyProbeOutput preserves stdout, stderr, and process status separately.
@@ -171,12 +173,12 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"failure_mode": "closed",
 	}, "implementation", "darwin-git-worktree-registry@1", "guarantee")
 	capability.Constraints["worktree_state_apply_recheck"] = constraint(map[string]any{
-		"facts":        []string{"tracked_changes", "untracked_content", "paused_operation"},
+		"facts":        []string{"tracked_changes", "untracked_content", "paused_operation", "worktree_private_refs"},
 		"failure_mode": "closed",
 	}, "implementation", "darwin-git-worktree-apply-recheck@1", "guarantee")
 	capability.Constraints["active_claim_apply_recheck"] = constraint(map[string]any{
 		"protocol":     "claims-v1",
-		"read_scope":   "once_per_class_per_apply",
+		"read_scope":   "once_per_candidate_immediately_before_apply",
 		"failure_mode": "closed",
 	}, "implementation", "hostctl-claims-apply-recheck@1", "guarantee")
 	return capability
@@ -255,16 +257,19 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 			if verdict := a.probeOpenHandles(admin, true); !verdict.Safe {
 				return verdict
 			}
-			state := vcs.Inspect(path)
-			if !state.Clean {
-				code := "vcs_clean_recheck_failed"
-				if strings.HasPrefix(state.Reason, "vcs_indeterminate:") {
-					code = "vcs_clean_recheck_indeterminate"
-				}
-				return unsafeApply(code, "apply-time worktree state did not pass vcs_clean: "+state.Reason)
+			registration, registrationAnswer := vcsgit.Registered(path)
+			if registrationAnswer.Verdict == vcsgit.Indeterminate {
+				return unsafeApply("vcs_clean_recheck_indeterminate", "apply-time worktree registration could not be proved: "+registrationAnswer.Reason)
 			}
-			if state.Untracked {
-				return unsafeApply("vcs_clean_recheck_failed", "apply-time worktree state contains untracked content")
+			if registrationAnswer.Verdict != vcsgit.Yes {
+				return unsafeApply("vcs_clean_recheck_failed", "apply-time worktree registration did not pass: "+registrationAnswer.Reason)
+			}
+			clean := vcsgit.Clean(path, registration, true)
+			if clean.Verdict == vcsgit.Indeterminate {
+				return unsafeApply("vcs_clean_recheck_indeterminate", "apply-time worktree state could not be proved clean: "+clean.Reason)
+			}
+			if clean.Verdict != vcsgit.Yes {
+				return unsafeApply("vcs_clean_recheck_failed", "apply-time worktree state did not pass vcs_clean: "+clean.Reason)
 			}
 			ignored, verdict := a.gitPaths(path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
 			if !verdict.Safe {
@@ -485,15 +490,15 @@ func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 	if !generatedArtifactPath(ignoredRel) {
 		return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", ignoredRel))
 	}
-	if dependencyTreePath(ignoredRel) {
-		base := strings.ToLower(filepath.Base(ignoredRel))
-		if base == ".env" || base == "credentials.json" || base == "auth.json" || base == "secrets.json" {
-			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, base))
-		}
-		return safeApply()
-	}
+	// Dependency trees are exempt from content-pattern scanning, never from
+	// credential-name inspection. Check the full marker vocabulary before the
+	// dependency-tree fast path so a package checkout cannot hide a private key,
+	// npm credentials, dotenv variant, or service-account document.
 	if marker := credentialMarker(ignoredRel); marker != "" {
 		return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
+	}
+	if dependencyTreePath(ignoredRel) {
+		return safeApply()
 	}
 	full := filepath.Join(repo, filepath.FromSlash(ignoredRel))
 	entry, err := os.Lstat(full)

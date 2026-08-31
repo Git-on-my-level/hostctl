@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"hostctl/internal/vcs/gittool"
 )
 
 // IsLinkedWorktree reports whether path is a linked-worktree working copy:
@@ -35,7 +37,7 @@ func IsRegisteredLinked(path string) (bool, error) {
 	if _, err := os.Stat(gitDir); err != nil {
 		return false, nil
 	}
-	out, err := exec.Command("git", "--git-dir", gitDir, "worktree", "list", "--porcelain").CombinedOutput()
+	out, err := exec.Command(gittool.Path, "--git-dir", gitDir, "worktree", "list", "--porcelain").CombinedOutput()
 	if err != nil {
 		return false, err
 	}
@@ -70,7 +72,7 @@ func AdminDir(path string) (string, error) {
 // CommonGitDir resolves the shared repository git directory from a worktree
 // gitdir so one registry is enumerated once per repository.
 func CommonGitDir(gitDir string) (string, error) {
-	out, err := exec.Command("git", "--git-dir", gitDir, "rev-parse", "--git-common-dir").CombinedOutput()
+	out, err := exec.Command(gittool.Path, "--git-dir", gitDir, "rev-parse", "--git-common-dir").CombinedOutput()
 	if err != nil {
 		return "", err
 	}
@@ -95,7 +97,7 @@ func RemoveLinked(path string) error {
 	if err != nil {
 		return fmt.Errorf("worktree common gitdir: %w", err)
 	}
-	cmd := exec.Command("git", "--git-dir", common, "worktree", "remove", "--", path)
+	cmd := exec.Command(gittool.Path, "--git-dir", common, "worktree", "remove", "--", path)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -110,7 +112,7 @@ func ListRegistered(gitDir string) ([]string, error) {
 	if err != nil {
 		common = gitDir
 	}
-	out, err := exec.Command("git", "--git-dir", common, "worktree", "list", "--porcelain").CombinedOutput()
+	out, err := exec.Command(gittool.Path, "--git-dir", common, "worktree", "list", "--porcelain").CombinedOutput()
 	if err != nil {
 		return nil, err
 	}

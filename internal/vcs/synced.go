@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"hostctl/internal/vcs/gittool"
 )
 
 // SyncStatus is a three-valued verdict: a gate that could not be evaluated is
@@ -96,7 +98,7 @@ func Synced(path, remote string) SyncVerdict {
 func resolvableCommits(path string, tips map[string]struct{}) ([]string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), remoteQueryTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", path, "cat-file", "--batch-check", "--buffer")
+	cmd := exec.CommandContext(ctx, gittool.Path, "-C", path, "cat-file", "--batch-check", "--buffer")
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	ordered := make([]string, 0, len(tips))
 	var stdin strings.Builder
@@ -137,7 +139,7 @@ func resolvableCommits(path string, tips map[string]struct{}) ([]string, int, er
 func gitOut(path string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), remoteQueryTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", path}, args...)...)
+	cmd := exec.CommandContext(ctx, gittool.Path, append([]string{"-C", path}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_OPTIONAL_LOCKS=0",

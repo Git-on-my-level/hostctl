@@ -1,0 +1,48 @@
+package vcs
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"hostctl/internal/vcs/gittool"
+)
+
+func TestWorktreeRegistrationAndRemovalUsePinnedGit(t *testing.T) {
+	if _, err := os.Stat(gittool.Path); err != nil {
+		t.Skipf("pinned Git is unavailable: %v", err)
+	}
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	linked := filepath.Join(root, "linked")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(gittool.Path, args...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	run("-C", repo, "init", "-q", "-b", "main")
+	run("-C", repo, "commit", "--allow-empty", "-qm", "initial")
+	run("-C", repo, "worktree", "add", "-q", linked, "-b", "topic")
+
+	// A caller-controlled PATH contains no Git. Both the exact registry check
+	// and the destructive removal must therefore use the same pinned executable
+	// that the capability probe inspected, or this test fails before mutation.
+	t.Setenv("PATH", t.TempDir())
+	registered, err := IsRegisteredLinked(linked)
+	if err != nil || !registered {
+		t.Fatalf("pinned registration check = %v, %v", registered, err)
+	}
+	if err := RemoveLinked(linked); err != nil {
+		t.Fatalf("pinned no-force worktree removal failed: %v", err)
+	}
+	if _, err := os.Lstat(linked); !os.IsNotExist(err) {
+		t.Fatalf("linked worktree still exists after removal: %v", err)
+	}
+}

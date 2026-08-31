@@ -1268,12 +1268,13 @@ the backstop the mechanism, and an authority that died an hour ago is then
 indistinguishable from one answering now. A document declaring more is
 malformed.
 
-The reader MUST read the document **once per class evaluation**, not once per
-candidate. Planning and mutating apply are separate evaluations: apply MUST
-read it again rather than reuse the plan-time answer, because ownership can
-start after a plan is frozen. Within either evaluation, a run that re-read the
-document between candidates could act on two different answers rather than one
-frozen verdict set.
+Planning MUST read the document **once per class evaluation**, not once per
+candidate, so one plan is derived from one frozen answer set. Mutating apply is
+stricter: it MUST re-read the document immediately before the first destructive
+action for each candidate, because ownership can start after planning or after
+an earlier candidate in the same apply was checked. The resulting verdict is
+candidate-atomic and may be reused only for that candidate's contiguous action
+expansion.
 
 Verdicts, fail-closed:
 
