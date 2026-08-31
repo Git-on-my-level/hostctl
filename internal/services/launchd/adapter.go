@@ -54,14 +54,14 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":    services.Implementation(false, "launchctl-local-read@1"),
 			"mutation":          services.Implementation(false, "launchctl-print-read-only@1"),
 		}),
-		"service_state": capability(map[string]contract.Constraint{
+		"service_state": capability(services.WithSupervisorStateBoundary(map[string]contract.Constraint{
 			"attribute_source":   services.Implementation("launchctl_print", "launchctl-print-exact-unit@1"),
 			"activity_semantics": services.Implementation("launchd_state", "launchctl-state-parser@1"),
 			"absence_semantics":  services.Implementation("launchctl_esrch", "launchctl-esrch-absent@1"),
 			"prompt_risk":        services.Implementation(false, "launchctl-print-noninteractive@1"),
 			"network_access":     services.Implementation(false, "launchctl-local-read@1"),
 			"mutation":           services.Implementation(false, "launchctl-print-read-only@1"),
-		}),
+		})),
 	}
 }
 
