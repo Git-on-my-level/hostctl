@@ -177,6 +177,8 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "credential marker", ignore: ".build/\n", path: ".build/.env", content: "MODE=test", wantCode: "ignored_credential_marker"},
 		{name: "cargo target", ignore: "target/\n", path: "target/.rustc_info.json", content: "{}", safe: true},
 		{name: "bare venv", ignore: "venv/\n", path: "venv/bin/Activate.ps1", content: "$env:VIRTUAL_ENV = $VenvDir", safe: true},
+		{name: "python bytecode cache", ignore: "__pycache__/\n", path: "scripts/__pycache__/policy.cpython-314.pyc", content: "bytecode", safe: true},
+		{name: "credential marker in python bytecode cache", ignore: "__pycache__/\n", path: "scripts/__pycache__/.env", content: "MODE=test", wantCode: "ignored_credential_marker"},
 		// Content that merely looks like a credential no longer refuses a
 		// generated tree. Every gate above has already established that this
 		// is machine output -- gitignored, no tracked content, an allowlisted
