@@ -49,5 +49,6 @@ entry rather than an unregistered working tree.
 - [x] Worktree administrative paths bind to the exact live registration root.
 - [x] Dirty worktrees and open tree or administrative handles fail closed.
 - [x] Opaque dependency directories are scanned for credential marker names.
-- [ ] Real-host scheduled run completes with a visible shrinking backlog.
+- [x] Real-host auto run removes complete candidates and leaves a visible,
+  explicitly limited backlog; skipped candidates retain local ignored evidence.
 - [ ] Headed macOS and headless Linux CI are both green.
