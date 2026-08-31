@@ -567,9 +567,6 @@ func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 	if marker := ignoredCredentialMarker(ignoredRel); marker != "" {
 		return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
 	}
-	if dependencyTreePath(ignoredRel) {
-		return safeApply()
-	}
 	full := filepath.Join(repo, filepath.FromSlash(ignoredRel))
 	entry, err := os.Lstat(full)
 	if err != nil {
@@ -694,8 +691,12 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 		if strings.HasPrefix(lower, ".env.") {
 			return component
 		}
-		if !dependency && (strings.HasPrefix(lower, "service-account") || strings.HasPrefix(lower, "service_account")) {
-			return component
+		if strings.HasPrefix(lower, "service-account") || strings.HasPrefix(lower, "service_account") {
+			// A dependency may legitimately expose a source module with this
+			// conventional name, while a JSON document is credential material.
+			if !dependency || (!strings.HasSuffix(lower, ".py") && !strings.HasSuffix(lower, ".pyc")) {
+				return component
+			}
 		}
 		if dependency {
 			// Dependency stores ship CA bundles, test certificates and fixture

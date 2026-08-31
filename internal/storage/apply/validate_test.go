@@ -254,15 +254,10 @@ func TestValidateRejectionTable(t *testing.T) {
 		want   []string
 	}{
 		// A worktree's deregistration actions are outside the candidate root by
-		// design, so the containment rule must not report them as malformed —
-		// that verdict is true of the shape and wrong about the cause, and
-		// sends the reader hunting for a path mismatch that is not a defect.
-		// They are refused, under a code that says why.
-		// A worktree's deregistration actions are outside the candidate root by
 		// design. Apply now authorises them; they must not be refused as
 		// malformed or as an unsupported destroy.
 		"whole-worktree deregistration is accepted when scoped": {
-			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
+			mutate: func(t *testing.T, a *storageplan.Artifact, input *ValidateInput) {
 				admin := a.Actions[0]
 				admin.Scope = storageplan.ScopeAdministrative
 				admin.Path = "/var/tmp/hostctl-repo/.git/worktrees/cache-a/HEAD"
@@ -273,6 +268,8 @@ func TestValidateRejectionTable(t *testing.T) {
 				counts.PlannedActions++
 				a.ClassCounts["cache"] = counts
 				*a = reseal(t, *a)
+				input.AllowWorktreeDestroy = true
+				input.WorktreeClasses = map[string]bool{"cache": true}
 			},
 			want: []string{},
 		},
