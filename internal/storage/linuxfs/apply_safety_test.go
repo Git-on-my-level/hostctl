@@ -3,6 +3,7 @@ package linuxfs
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,6 +210,29 @@ func TestProbeApplySafetyFailsClosedWhenProcUnreadable(t *testing.T) {
 	verdict := a.ProbeApplySafety(target)
 	if verdict.Safe || verdict.Code != "open_handle_probe_permission_denied" {
 		t.Fatalf("unreadable /proc verdict = %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyFailsClosedWhenProcessScanTimesOut(t *testing.T) {
+	target := t.TempDir()
+	base := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
+	ticks := 0
+	a := New()
+	a.Timeout = 2 * time.Second
+	a.Now = func() time.Time {
+		ticks++
+		return base.Add(time.Duration(ticks) * time.Second)
+	}
+	a.ReadDir = func(path string) ([]os.DirEntry, error) {
+		if path == "/proc" {
+			return []os.DirEntry{fakeDir("7")}, nil
+		}
+		return nil, nil
+	}
+	a.ReadLink = func(string) (string, error) { return "/unrelated", nil }
+	verdict := a.ProbeApplySafety(target)
+	if verdict.Safe || verdict.Code != "open_handle_probe_failed" || !strings.Contains(verdict.Detail, "exceeded 2s") {
+		t.Fatalf("timed-out process scan must be indeterminate: %+v", verdict)
 	}
 }
 

@@ -34,6 +34,13 @@ type Target struct {
 	Domain string
 }
 
+func (t Target) Key() string {
+	if t.Domain == "" {
+		return t.Name
+	}
+	return t.Domain + "\x00" + t.Name
+}
+
 type Adapter interface {
 	ID() string
 	Manager() string

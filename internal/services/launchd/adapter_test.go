@@ -35,7 +35,7 @@ func TestObserveUsesEachExactLaunchdDomain(t *testing.T) {
 	if !reflect.DeepEqual(runner.args, want) {
 		t.Fatalf("args=%#v want=%#v", runner.args, want)
 	}
-	if snapshot.Services["com.example.agent"].Activity != "waiting" || snapshot.Services["ai.example.gateway"].Activity != "running" {
+	if snapshot.Services[(services.Target{Name: "com.example.agent", Domain: "gui"}).Key()].Activity != "waiting" || snapshot.Services[(services.Target{Name: "ai.example.gateway", Domain: "user"}).Key()].Activity != "running" {
 		t.Fatalf("snapshot=%#v", snapshot)
 	}
 }

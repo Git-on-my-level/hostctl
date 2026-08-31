@@ -75,7 +75,7 @@ func (a *Adapter) Observe(targets []services.Target) (services.Snapshot, error) 
 		if parseErr != nil {
 			return services.Snapshot{}, parseErr
 		}
-		out[name] = observation
+		out[target.Key()] = observation
 	}
 	return services.Snapshot{ObservedAt: a.now().UTC(), Services: out}, nil
 }

@@ -37,7 +37,7 @@ func TestServicesDoctorProjectsExactNativeState(t *testing.T) {
 	hostID := "darwin:LIVE"
 	root := writeServicesConfig(t, hostID)
 	source := config.Resolve(root, &hostID, now)
-	adapter := &fakeServicesAdapter{snapshot: services.Snapshot{ObservedAt: now, Services: map[string]services.Observation{"com.example.unlock": {Name: "com.example.unlock", State: "loaded", Activity: "waiting"}, "com.example.server": {Name: "com.example.server", State: "loaded", Activity: "running"}}}}
+	adapter := &fakeServicesAdapter{snapshot: services.Snapshot{ObservedAt: now, Services: map[string]services.Observation{(services.Target{Name: "com.example.unlock", Domain: "gui"}).Key(): {Name: "com.example.unlock", State: "loaded", Activity: "waiting"}, (services.Target{Name: "com.example.server", Domain: "gui"}).Key(): {Name: "com.example.server", State: "loaded", Activity: "running"}}}}
 	a := &App{Now: func() time.Time { return now }, Services: adapter, Host: func() contract.Host { return contract.Host{ID: &hostID, Basis: "probe"} }}
 	envelope := contract.NewEnvelope("services.doctor", now, contract.Host{ID: &hostID, Basis: "probe"}, source.Identity)
 	envelope, exit := a.runServices(Request{Command: "services.doctor", ConfigPath: root}, source, envelope)
@@ -51,7 +51,7 @@ func TestServicesDoctorFailsUnmetRunningExpectation(t *testing.T) {
 	hostID := "darwin:LIVE"
 	root := writeServicesConfig(t, hostID)
 	source := config.Resolve(root, &hostID, now)
-	adapter := &fakeServicesAdapter{snapshot: services.Snapshot{ObservedAt: now, Services: map[string]services.Observation{"com.example.unlock": {Name: "com.example.unlock", State: "loaded", Activity: "waiting"}, "com.example.server": {Name: "com.example.server", State: "loaded", Activity: "waiting"}}}}
+	adapter := &fakeServicesAdapter{snapshot: services.Snapshot{ObservedAt: now, Services: map[string]services.Observation{(services.Target{Name: "com.example.unlock", Domain: "gui"}).Key(): {Name: "com.example.unlock", State: "loaded", Activity: "waiting"}, (services.Target{Name: "com.example.server", Domain: "gui"}).Key(): {Name: "com.example.server", State: "loaded", Activity: "waiting"}}}}
 	a := &App{Now: func() time.Time { return now }, Services: adapter}
 	envelope := contract.NewEnvelope("services.doctor", now, contract.Host{ID: &hostID, Basis: "probe"}, source.Identity)
 	_, exit := a.runServices(Request{Command: "services.doctor", ConfigPath: root}, source, envelope)
@@ -65,7 +65,7 @@ func TestProjectServicesDoesNotTreatLoadedFailureAsSatisfied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := projectServices(serviceconfig.SortedReferences(config), services.Snapshot{Services: map[string]services.Observation{"com.example.unit": {Name: "com.example.unit", State: "loaded", Activity: "failed"}}})
+	results, err := projectServices(serviceconfig.SortedReferences(config), services.Snapshot{Services: map[string]services.Observation{(services.Target{Name: "com.example.unit", Domain: "gui"}).Key(): {Name: "com.example.unit", State: "loaded", Activity: "failed"}}})
 	if err != nil || len(results) != 1 || results[0].Satisfied {
 		t.Fatalf("results=%#v err=%v", results, err)
 	}

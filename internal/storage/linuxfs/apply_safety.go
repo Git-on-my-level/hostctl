@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
@@ -85,6 +86,20 @@ func (e *procProbeError) Error() string { return e.detail }
 // skipped. A process that still exists but denies or omits cwd/root/fd state is
 // different: the adapter did not look, so the scan fails closed.
 func (a *Adapter) scanProcessReferences(target string) (string, error) {
+	timeout := a.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	deadline := a.probeNow().Add(timeout)
+	checkDeadline := func(scope string) error {
+		if !a.probeNow().Before(deadline) {
+			return &procProbeError{detail: fmt.Sprintf("process reference scan exceeded %s before %s", timeout, scope)}
+		}
+		return nil
+	}
+	if err := checkDeadline(procPath); err != nil {
+		return "", err
+	}
 	entries, err := a.readDir(procPath)
 	if err != nil {
 		return "", newProcProbeError(fmt.Sprintf("could not list %s: %v", procPath, err), err)
@@ -97,9 +112,15 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 			continue
 		}
 		pidDir := filepath.Join(procPath, entry.Name())
+		if err := checkDeadline(pidDir); err != nil {
+			return "", err
+		}
 		processVanished := false
 		for _, suffix := range []string{"cwd", "root"} {
 			link := filepath.Join(pidDir, suffix)
+			if err := checkDeadline(link); err != nil {
+				return "", err
+			}
 			resolved, linkErr := a.readLink(link)
 			if linkErr != nil {
 				if os.IsNotExist(linkErr) {
@@ -121,6 +142,9 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 		if processVanished {
 			continue
 		}
+		if err := checkDeadline(filepath.Join(pidDir, "fd")); err != nil {
+			return "", err
+		}
 		fds, fdErr := a.readDir(filepath.Join(pidDir, "fd"))
 		if fdErr != nil {
 			if os.IsNotExist(fdErr) {
@@ -136,6 +160,9 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 		}
 		for _, fd := range fds {
 			link := filepath.Join(pidDir, "fd", fd.Name())
+			if err := checkDeadline(link); err != nil {
+				return "", err
+			}
 			resolved, linkErr := a.readLink(link)
 			if linkErr != nil {
 				// The descriptor may close between directory enumeration and
@@ -151,6 +178,13 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+func (a *Adapter) probeNow() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
 }
 
 func (a *Adapter) processVanished(pidDir string) (bool, error) {
@@ -200,7 +234,7 @@ func linuxApplyBaselineConstraints() map[string]contract.Constraint {
 			"file_scope":      "exact_path_or_ancestor",
 			"directory_scope": "whole_subtree",
 			"failure_mode":    "closed",
-		}, "linux-proc-open-handle@2"),
+		}, "linux-proc-open-handle@3"),
 		"tracked_content_probe": impl(map[string]any{
 			"mechanism":    "apply_refuses_in_repository_until_git_gates_land",
 			"scope":        "exact_path",
