@@ -17,8 +17,9 @@ import (
 const SchemaVersion = "1.0"
 
 type Authority struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Domain string `json:"domain,omitempty"`
 }
 
 type Reference struct {
@@ -92,6 +93,12 @@ func Decode(data []byte) (*Config, error) {
 	}
 	for name, reference := range out.References {
 		reference.Name = name
+		// Prescriptions recorded before exact launchd namespace selection was
+		// introduced queried the graphical domain. Preserve those bytes while
+		// making every decoded reference exact for the adapter.
+		if out.Manager == "launchd_user" && reference.Authority.Domain == "" {
+			reference.Authority.Domain = "gui"
+		}
 		out.References[name] = reference
 	}
 	return &out, nil
@@ -156,8 +163,14 @@ func validate(config *Config) error {
 		if config.Manager == "launchd_user" && reference.Authority.Kind != "agent" {
 			return &Error{Code: "services_config_authority_invalid", Path: path + "/authority/kind", Err: errors.New("launchd_user references require kind agent")}
 		}
+		if config.Manager == "launchd_user" && reference.Authority.Domain != "" && reference.Authority.Domain != "gui" && reference.Authority.Domain != "user" {
+			return &Error{Code: "services_config_authority_invalid", Path: path + "/authority/domain", Err: errors.New("launchd_user authority domain must be gui or user")}
+		}
 		if config.Manager == "systemd_user" && reference.Authority.Kind != "service" {
 			return &Error{Code: "services_config_authority_invalid", Path: path + "/authority/kind", Err: errors.New("systemd_user references require kind service")}
+		}
+		if config.Manager == "systemd_user" && reference.Authority.Domain != "" {
+			return &Error{Code: "services_config_authority_invalid", Path: path + "/authority/domain", Err: errors.New("systemd_user references do not select a launchd domain")}
 		}
 		if reference.Expect != "loaded" && reference.Expect != "running" {
 			return &Error{Code: "services_config_expect_invalid", Path: path + "/expect", Err: errors.New("expect must be loaded or running")}

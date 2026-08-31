@@ -1,6 +1,7 @@
 package linuxfs
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,14 +56,39 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 }
 
 func (a *Adapter) probeOpenHandles(path string) model.ApplySafety {
+	handle, err := a.scanProcessReferences(filepath.Clean(path))
+	if err != nil {
+		var probeErr *procProbeError
+		if errors.As(err, &probeErr) && probeErr.permission {
+			return unsafeApply("open_handle_probe_permission_denied", probeErr.Error())
+		}
+		return unsafeApply("open_handle_probe_failed", err.Error())
+	}
+	if handle != "" {
+		return unsafeApply("open_handle_present", handle)
+	}
+	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "no process cwd, root, or fd is at or below the exact target"}
+}
+
+type procProbeError struct {
+	permission bool
+	detail     string
+}
+
+func (e *procProbeError) Error() string { return e.detail }
+
+// scanProcessReferences takes one bounded snapshot of /proc's numeric entries
+// and inspects each entry exactly once. An empty target performs the same scan
+// for capability admission without comparing link destinations.
+//
+// A process that disappears during the scan is ordinary procfs churn and may be
+// skipped. A process that still exists but denies or omits cwd/root/fd state is
+// different: the adapter did not look, so the scan fails closed.
+func (a *Adapter) scanProcessReferences(target string) (string, error) {
 	entries, err := a.readDir(procPath)
 	if err != nil {
-		if os.IsPermission(err) || os.IsNotExist(err) {
-			return unsafeApply("open_handle_probe_permission_denied", fmt.Sprintf("could not list %s: %v", procPath, err))
-		}
-		return unsafeApply("open_handle_probe_failed", fmt.Sprintf("could not list %s: %v", procPath, err))
+		return "", newProcProbeError(fmt.Sprintf("could not list %s: %v", procPath, err), err)
 	}
-	target := filepath.Clean(path)
 	for _, entry := range entries {
 		if _, err := strconv.Atoi(entry.Name()); err != nil {
 			continue
@@ -71,35 +97,78 @@ func (a *Adapter) probeOpenHandles(path string) model.ApplySafety {
 			continue
 		}
 		pidDir := filepath.Join(procPath, entry.Name())
+		processVanished := false
 		for _, suffix := range []string{"cwd", "root"} {
-			if coversTarget(a.readLink, filepath.Join(pidDir, suffix), target) {
-				return unsafeApply("open_handle_present", "a process cwd or root is at or below the exact target")
+			link := filepath.Join(pidDir, suffix)
+			resolved, linkErr := a.readLink(link)
+			if linkErr != nil {
+				if os.IsNotExist(linkErr) {
+					vanished, verifyErr := a.processVanished(pidDir)
+					if verifyErr != nil {
+						return "", verifyErr
+					}
+					if vanished {
+						processVanished = true
+						break
+					}
+				}
+				return "", newProcProbeError(fmt.Sprintf("could not inspect process %s: %v", link, linkErr), linkErr)
 			}
+			if target != "" && pathCoversTarget(resolved, target) {
+				return "a process cwd or root is at or below the exact target", nil
+			}
+		}
+		if processVanished {
+			continue
 		}
 		fds, fdErr := a.readDir(filepath.Join(pidDir, "fd"))
 		if fdErr != nil {
-			if os.IsNotExist(fdErr) || os.IsPermission(fdErr) {
-				// Other users' /proc/<pid>/fd is 0700. That is "did not look at
-				// that process", not "looked at the target and found a handle".
-				// Fail closed only when /proc itself is unreadable.
-				continue
+			if os.IsNotExist(fdErr) {
+				vanished, verifyErr := a.processVanished(pidDir)
+				if verifyErr != nil {
+					return "", verifyErr
+				}
+				if vanished {
+					continue
+				}
 			}
-			return unsafeApply("open_handle_probe_failed", fmt.Sprintf("could not list process fds: %v", fdErr))
+			return "", newProcProbeError(fmt.Sprintf("could not list process fds at %s: %v", pidDir, fdErr), fdErr)
 		}
 		for _, fd := range fds {
-			if coversTarget(a.readLink, filepath.Join(pidDir, "fd", fd.Name()), target) {
-				return unsafeApply("open_handle_present", "a process has an open file descriptor at or below the exact target")
+			link := filepath.Join(pidDir, "fd", fd.Name())
+			resolved, linkErr := a.readLink(link)
+			if linkErr != nil {
+				// The descriptor may close between directory enumeration and
+				// readlink. That exact descriptor then no longer holds anything.
+				if os.IsNotExist(linkErr) {
+					continue
+				}
+				return "", newProcProbeError(fmt.Sprintf("could not inspect process fd %s: %v", link, linkErr), linkErr)
+			}
+			if target != "" && pathCoversTarget(resolved, target) {
+				return "a process has an open file descriptor at or below the exact target", nil
 			}
 		}
 	}
-	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "no process cwd, root, or fd is at or below the exact target"}
+	return "", nil
 }
 
-func coversTarget(readlink func(string) (string, error), link, target string) bool {
-	resolved, err := readlink(link)
-	if err != nil {
-		return false
+func (a *Adapter) processVanished(pidDir string) (bool, error) {
+	_, err := a.readDir(pidDir)
+	if err == nil {
+		return false, nil
 	}
+	if os.IsNotExist(err) {
+		return true, nil
+	}
+	return false, newProcProbeError(fmt.Sprintf("could not verify whether process %s still exists: %v", pidDir, err), err)
+}
+
+func newProcProbeError(detail string, err error) error {
+	return &procProbeError{permission: os.IsPermission(err), detail: detail}
+}
+
+func pathCoversTarget(resolved, target string) bool {
 	resolved = filepath.Clean(resolved)
 	target = filepath.Clean(target)
 	if resolved == target {
@@ -111,10 +180,10 @@ func coversTarget(readlink func(string) (string, error), link, target string) bo
 
 func (a *Adapter) classApplyCapability(probed, valid, observeState string) contract.Capability {
 	constraints := linuxApplyBaselineConstraints()
-	if !procReadable(a.ReadDir) {
+	if _, err := a.scanProcessReferences(""); err != nil {
 		constraints["open_handle_probe"] = contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
-		constraints["availability_reason"] = constraint("proc_unreadable", "implementation", "linux-proc-open-handle@1", "guarantee")
-		return contract.Capability{Status: "unavailable", Executable: false, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: observeState}
+		constraints["availability_reason"] = constraint("proc_visibility_incomplete", "implementation", "linux-proc-open-handle@2", "guarantee")
+		return contract.Capability{Status: "unavailable", Executable: false, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: "failed"}
 	}
 	return contract.Capability{Status: "supported", Executable: true, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: "complete"}
 }
@@ -131,7 +200,7 @@ func linuxApplyBaselineConstraints() map[string]contract.Constraint {
 			"file_scope":      "exact_path_or_ancestor",
 			"directory_scope": "whole_subtree",
 			"failure_mode":    "closed",
-		}, "linux-proc-open-handle@1"),
+		}, "linux-proc-open-handle@2"),
 		"tracked_content_probe": impl(map[string]any{
 			"mechanism":    "apply_refuses_in_repository_until_git_gates_land",
 			"scope":        "exact_path",
@@ -145,13 +214,4 @@ func linuxApplyBaselineConstraints() map[string]contract.Constraint {
 		"reclaim_recoverability": impl("unlink_no_rollback", "linux-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
-}
-
-func procReadable(readDir func(string) ([]os.DirEntry, error)) bool {
-	if readDir == nil {
-		_, err := os.ReadDir(procPath)
-		return err == nil
-	}
-	_, err := readDir(procPath)
-	return err == nil
 }

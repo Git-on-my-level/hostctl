@@ -10,11 +10,15 @@ fi
 uid="$(id -u)"
 
 observe() {
-  /usr/bin/jq -r '.references | to_entries | sort_by(.key)[] | [.key, .value.authority.name, .value.authority.kind, .value.expect] | @tsv' "$config" |
-  while IFS=$'\t' read -r name label kind expect; do
+  /usr/bin/jq -r '.references | to_entries | sort_by(.key)[] | [.key, .value.authority.name, .value.authority.kind, (.value.authority.domain // "gui"), .value.expect] | @tsv' "$config" |
+  while IFS=$'\t' read -r name label kind domain expect; do
     output=""
     command_rc=0
-    output="$(/bin/launchctl print "gui/${uid}/${label}" 2>/dev/null)" || command_rc=$?
+    if [[ "$domain" != gui && "$domain" != user ]]; then
+      print -u2 "services authority selected invalid launchd domain ${domain}"
+      exit 1
+    fi
+    output="$(/bin/launchctl print "${domain}/${uid}/${label}" 2>/dev/null)" || command_rc=$?
     state="absent"
     activity="not_loaded"
     if (( command_rc == 0 )); then
@@ -39,8 +43,8 @@ observe() {
     if [[ "$state" == loaded && ( ( "$expect" == loaded && ( "$activity" == running || "$activity" == waiting ) ) || ( "$expect" == running && "$activity" == running ) ) ]]; then
       satisfied=true
     fi
-    /usr/bin/jq -nc --arg name "$name" --arg authority_name "$label" --arg authority_kind "$kind" --arg expect "$expect" --arg state "$state" --arg activity "$activity" --argjson satisfied "$satisfied" \
-      '{name:$name,authority_name:$authority_name,authority_kind:$authority_kind,expect:$expect,state:$state,activity:$activity,satisfied:$satisfied}'
+    /usr/bin/jq -nc --arg name "$name" --arg authority_name "$label" --arg authority_kind "$kind" --arg authority_domain "$domain" --arg expect "$expect" --arg state "$state" --arg activity "$activity" --argjson satisfied "$satisfied" \
+      '{name:$name,authority_name:$authority_name,authority_kind:$authority_kind,authority_domain:$authority_domain,expect:$expect,state:$state,activity:$activity,satisfied:$satisfied}'
   done
 }
 

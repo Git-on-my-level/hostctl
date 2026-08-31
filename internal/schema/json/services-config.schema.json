@@ -16,7 +16,7 @@
         "type": "object", "additionalProperties": false,
         "required": ["authority", "expect", "description"],
         "properties": {
-          "authority": {"type": "object", "additionalProperties": false, "required": ["name", "kind"], "properties": {"name": {"type": "string", "minLength": 1}, "kind": {"enum": ["agent", "service"]}}},
+          "authority": {"type": "object", "additionalProperties": false, "required": ["name", "kind"], "properties": {"name": {"type": "string", "minLength": 1}, "kind": {"enum": ["agent", "service"]}, "domain": {"enum": ["gui", "user"]}}},
           "expect": {"enum": ["loaded", "running"]},
           "description": {"type": "string", "minLength": 1}
         }
