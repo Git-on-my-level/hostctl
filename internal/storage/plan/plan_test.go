@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -106,7 +107,7 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	}
 }
 
-// TestBudgetExhaustionNeverSlicesATargetExpansion is the regression for a plan
+// TestRemainingBudgetNeverSlicesATargetExpansion is the regression for a plan
 // this repository actually produced: on m4-air the scratch-tmp budget ran out
 // part-way through a candidate holding several hundred descendants, so the plan
 // carried that candidate's deep file removals, omitted the removal of the
@@ -114,7 +115,7 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 // refuses every truncated plan, so nothing was at risk of being half-removed —
 // but the plan is also the artifact a human reviews, and it described emptying a
 // tree while keeping it. Whole targets or none, whatever the budget.
-func TestBudgetExhaustionNeverSlicesATargetExpansion(t *testing.T) {
+func TestRemainingBudgetNeverSlicesATargetExpansion(t *testing.T) {
 	root := t.TempDir()
 	// Two sibling candidates, each a directory holding three files: four actions
 	// per candidate, deepest-first, the directory itself last.
@@ -141,14 +142,14 @@ func TestBudgetExhaustionNeverSlicesATargetExpansion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !artifact.Limits.Truncated || len(artifact.Limits.Reasons) != 1 || artifact.Limits.Reasons[0] != "max_action_items" {
-		t.Fatalf("budget exhaustion was not reported as such: %+v", artifact.Limits)
+	if artifact.Limits.Truncated {
+		t.Fatalf("second candidate was skipped instead of collapsed: %+v", artifact.Limits)
 	}
-	if len(artifact.Actions) != 4 {
-		t.Fatalf("expected one whole candidate expansion, got %d actions", len(artifact.Actions))
+	if len(artifact.Actions) != 5 {
+		t.Fatalf("expected one expanded candidate and one directory unit, got %d actions", len(artifact.Actions))
 	}
-	if counts := artifact.ClassCounts["cache"]; counts.PlannedCandidates != 1 || counts.PlannedActions != 4 {
-		t.Fatalf("counts do not describe one whole candidate: %+v", counts)
+	if counts := artifact.ClassCounts["cache"]; counts.PlannedCandidates != 2 || counts.PlannedActions != 5 {
+		t.Fatalf("counts do not describe both whole candidates: %+v", counts)
 	}
 	// The invariant itself: every path named in the plan has each of its planned
 	// ancestors, up to and including the candidate root, named too.
@@ -162,6 +163,47 @@ func TestBudgetExhaustionNeverSlicesATargetExpansion(t *testing.T) {
 				t.Fatalf("plan removes %s but never removes its parent %s: the tree would be emptied and kept", action.Path, dir)
 			}
 		}
+	}
+}
+
+func TestRemainingItemCollapseDoesNotRelaxByteBudget(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"first", "second"} {
+		target := filepath.Join(root, name)
+		if err := os.Mkdir(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(target, "large")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(file, 600<<20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 2, MinMatchedItems: 2}}
+	report := eval.Evaluate("cache", class, time.Now().Add(time.Second))
+	storage := &config.Storage{Classes: map[string]config.Class{"cache": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 3
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "2.1.0", HostctlVersion: "0.4.0", Now: time.Date(2026, 8, 30, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Reports: map[string]eval.Report{"cache": report}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !artifact.Limits.Truncated || !reflect.DeepEqual(artifact.Limits.Reasons, []string{"max_action_bytes"}) {
+		t.Fatalf("byte pressure was relaxed by item compaction: %+v", artifact.Limits)
+	}
+	if counts := artifact.ClassCounts["cache"]; counts.PlannedCandidates != 1 || counts.PlannedActions != 2 {
+		t.Fatalf("counts=%+v actions=%d", counts, len(artifact.Actions))
+	}
+}
+
+func TestApparentTreeBytesFailsOnIncompleteTraversal(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	if _, err := apparentTreeBytes(missing); err == nil {
+		t.Fatal("an incomplete directory-unit measurement must fail closed")
 	}
 }
 

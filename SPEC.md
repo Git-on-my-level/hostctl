@@ -255,6 +255,14 @@ A plan MUST be:
   apparent regular-file bytes (§ apply, directory units). The item ceiling
   bounds what a reviewer must read, and one directory line is more reviewable
   than a refusal that silently leaves the largest trees unreclaimed forever.
+  If a directory candidate fits an empty item budget but its per-entry
+  expansion would exceed the remaining item budget after earlier candidates,
+  the planner MUST use the same directory-unit representation when that whole
+  unit fits the remainder. Representation may reduce item count, never the
+  complete apparent-regular-file byte charge; an incomplete compact
+  measurement is indeterminate and MUST fail closed. This rule keeps candidate
+  admission atomic without making completeness depend on lexical order or
+  encouraging a host to inflate its reviewed ceiling.
   The byte ceiling is not negotiable by representation: a target whose bytes
   exceed `max_action_bytes` — or a non-directory target over any ceiling — can
   never be admitted, and MUST be reported with the distinct truncation reason
