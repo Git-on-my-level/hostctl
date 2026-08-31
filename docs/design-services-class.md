@@ -12,6 +12,10 @@ This boundary is intentionally narrower than an application health checker. It
 does not make network requests, consume credentials, inspect response bodies, or
 infer application readiness from process presence. A later authenticated health
 capability must be designed separately around in-process secret references.
+The `service_state` capability exposes that boundary directly as
+`observation_scope=native_supervisor_state_only`, with both workload readiness
+and external-effect verification set to false. Fleet consumers therefore do not
+need to remember prose policy when deciding whether supervisor state is enough.
 
 ## Two platform shapes
 
