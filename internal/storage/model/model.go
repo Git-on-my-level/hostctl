@@ -6,9 +6,10 @@ package model
 // deliberately diagnostic rather than policy inputs: callers may report them,
 // but may never turn a false verdict into permission to act.
 type ApplySafety struct {
-	Safe   bool
-	Code   string
-	Detail string
+	Safe               bool
+	Code               string
+	Detail             string
+	AdministrativeRoot string
 }
 
 // Device is one filesystem-facing member of the capacity domain selected by

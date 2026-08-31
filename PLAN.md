@@ -605,18 +605,34 @@ candidate-atomic safety gating and journal rotation by construction. A second
 implementation of those gates would be a second thing to keep correct, and the
 one that runs unattended is the one nobody is watching.
 
-Criterion 3 is met and tested: a truncated plan, a named `review` class, a
+Criterion 3 is met and tested: a truncated file-based plan, a named `review` class, a
 non-`ready` prescription source, and an unavailable `class_apply` capability
-each refuse with their own code. The truncation refusal is not an `auto`-side
-check — it comes from the shared validator, which is why it cannot drift. The
+each refuse with their own code. The shared validator owns the file-plan
+truncation refusal. The later bounded-progress decision below adds a distinct
+auto-only artifact without weakening that refusal. The
 review-class refusal carries the reason in its message: *absence of a human is
 not approval*. Two negative tests pin the rest: `auto` never reads stdin, and
 never writes a supervisor unit.
 
 Criterion 4 is met: the envelope carries the full plan artifact plus per-action
 outcomes, and an `auto` run whose every action is `already_absent` exits nonzero
-with `ineffective_reclaim`. The truncation test asserts the *tree* is unchanged,
-not merely the exit code.
+with `ineffective_reclaim`.
+
+### Bounded-progress auto batches landed, 2026-08-30
+
+Live dogfood found a liveness defect in the original criterion: a correctly
+evaluated worktree set projected to more literal actions than one invocation's
+ceiling, so every scheduled run refused the same truncated projection and made
+no progress. `auto` now promotes only the deterministic whole-candidate prefix
+to a new digest-bound batch. The batch records source truncation, selected and
+deferred counts and apparent bytes, stop reasons, and cursorless recomputation.
+
+The authority is a typed in-process call property, not a path string; a saved
+file named like the origin label is refused. Candidate groups are structurally
+checked for completeness, contiguity, order, and overlap. Worktree
+administrative actions additionally require the destroy-scoped class, the
+adapter capability, and exact equality with the live registered administrative
+root. `docs/design-bounded-auto-batches.md` holds the criterion checklist.
 
 Criteria 1, 2 and 5–7 landed with the shared supervisor interface. Golden and
 lifecycle tests cover the derived Darwin LaunchAgent and Linux systemd user

@@ -53,6 +53,13 @@ type StorageApplySafetyProber interface {
 	ProbeApplySafety(string) model.ApplySafety
 }
 
+// StorageWorktreeApplySafetyProber is the destroy-scope gate set. It is kept
+// separate because tracked repository content blocks ordinary cache reclaim
+// but is expected in a whole linked worktree.
+type StorageWorktreeApplySafetyProber interface {
+	ProbeWorktreeApplySafety(path, remote string) model.ApplySafety
+}
+
 type App struct {
 	Now                       func() time.Time
 	Sleep                     func(time.Duration)

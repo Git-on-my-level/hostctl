@@ -118,7 +118,11 @@ Planning emits a frozen, digested artifact but never writes it. `storage apply`
 re-checks a saved plan against the host. `--dry-run` reports what a mutating
 apply would do and changes nothing. Without `--dry-run` it mutates only the
 frozen plan's targets, after the same re-checks. `storage auto` plans and
-applies in one process under a single exclusive class lock. Nothing installs a
+applies in one process under a single exclusive class lock. When the eligible
+set is larger than one safe invocation, auto may execute a deterministic batch
+of complete candidates and reports the exact remaining candidate and byte
+backlog. Saved plan files never receive that auto-only authority, and a
+candidate that cannot fit the ceiling is never split. Nothing installs a
 supervisor unit implicitly. `supervisor plan --operation` derives an explicit
 frozen install, enable, disable, remove, cutover, or reverse action;
 `supervisor apply --plan` is the only mutation path. `capabilities supervisor`
