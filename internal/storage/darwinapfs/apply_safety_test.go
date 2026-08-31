@@ -196,6 +196,8 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "compiled artifact", ignore: ".build/\n", path: ".build/app.dill", content: "\x00\x01kernel password: hunter2hunter2\x00", safe: true},
 		{name: "credential by name", ignore: ".build/\n", path: ".build/id_rsa", content: "anything", wantCode: "ignored_credential_marker"},
 		{name: "credential by suffix", ignore: ".build/\n", path: ".build/signing.pem", content: "anything", wantCode: "ignored_credential_marker"},
+		{name: "compiled client configuration", ignore: ".build/\n", path: ".build/debug/Product.app/GoogleService-Info.plist", content: "public client metadata", safe: true},
+		{name: "ignored source client configuration", ignore: "GoogleService-Info.plist\n", path: "GoogleService-Info.plist", content: "local source", wantCode: "ignored_content_not_allowlisted"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -273,6 +275,12 @@ func TestIgnoredDependencyPackageNamesDoNotMasqueradeAsCredentials(t *testing.T)
 	}
 	if verdict := probeIgnoredEntry(repo, ".venv/"); !verdict.Safe {
 		t.Fatalf("dependency certificate fixture verdict = %+v", verdict)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".venv", "lib", "site-packages", "sdk", "service_account.py"), []byte("library"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := probeIgnoredEntry(repo, ".venv/"); !verdict.Safe {
+		t.Fatalf("dependency service-account module verdict = %+v", verdict)
 	}
 	if err := os.WriteFile(filepath.Join(repo, ".venv", "lib", "site-packages", "sdk", ".env"), []byte("TOKEN=test"), 0o600); err != nil {
 		t.Fatal(err)
