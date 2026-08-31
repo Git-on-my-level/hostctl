@@ -15,9 +15,15 @@ capability must be designed separately around in-process secret references.
 
 ## Two platform shapes
 
-On a headed macOS host, `services/launchd-user` asks `launchctl print` for each
-exact label in the graphical user's domain. Exit status 113 is the authority's
-absent answer; every other error makes the complete observation indeterminate.
+On macOS, `services/launchd-user` asks `launchctl print` for each exact label in
+the exact per-reference `gui` or `user` domain. The adapter probes the user
+bootstrap namespace rather than requiring an Aqua session, so a headless login
+can still observe `user/<uid>` units; a prescribed `gui/<uid>` unit remains
+indeterminate when that graphical namespace is unavailable. Exit status 113 is
+the selected authority's absent answer; every other error makes the complete
+observation indeterminate. Prescriptions recorded before the domain field was
+added retain their byte representation and decode as `gui`, matching the only
+namespace the original adapter queried.
 The adapter normalises the outer unit state to `running`, `waiting`, or `other`
 and never mistakes a nested event-trigger state for the unit state.
 
@@ -34,7 +40,10 @@ reachable. Finding an executable or a user id is not enough to claim support.
 
 The independent `services/services.json` document names one native supervisor,
 exact unit identities, an expectation of `loaded` or `running`, and a
-`coverage.min_satisfied` floor. Names are data, never executable paths or hooks.
+`coverage.min_satisfied` floor. A launchd reference also selects its exact
+`authority.domain` (`gui` or `user`); hostctl never searches namespaces and
+mistakes a same-labelled unit for the prescribed authority. Names and domains
+are data, never executable paths or hooks.
 Every reference is observed once; a missing observation invalidates the whole
 snapshot rather than becoming an empty or absent answer.
 

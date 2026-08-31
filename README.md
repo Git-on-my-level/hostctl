@@ -52,8 +52,9 @@ structured output is what a fleet observer reads.
 contract gets earned.
 
 Status: the contract kernel is implemented for Darwin/APFS and Linux filesystems.
-`storage`, derived `supervisor` units, `packages`, `managed-files`, and the
-headed/headless `secrets` class are implemented. Secrets values never have a CLI get surface: status and
+`storage`, derived `supervisor` units, `packages`, `managed-files`, retained
+native `services`, and the headed/headless `secrets` class are implemented.
+Secrets values never have a CLI get surface: status and
 inventory are attributes-only, doctor performs configured audited
 read-and-discard verification, and set is attended and overwrite-gated.
 Available commands are:
@@ -64,6 +65,7 @@ hostctl capabilities storage [--require capability.constraint=JSON]
 hostctl capabilities secrets [--require capability.constraint=JSON]
 hostctl capabilities packages [--require capability.constraint=JSON]
 hostctl capabilities managed-files [--require capability.constraint=JSON]
+hostctl capabilities services [--require capability.constraint=JSON]
 hostctl storage status
 hostctl storage inventory [--matched-set]
 hostctl storage doctor
@@ -79,6 +81,7 @@ hostctl managed-files status|inventory|doctor
 hostctl managed-files plan
 hostctl managed-files apply --plan PATH [--dry-run]
 hostctl managed-files reverse --plan PATH [--dry-run]
+hostctl services status|inventory|doctor
 hostctl config source init --remote GIT_URL --ref REF --plan
 hostctl config source init --remote GIT_URL --ref REF
 hostctl config source status

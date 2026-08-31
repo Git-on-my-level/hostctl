@@ -1,6 +1,51 @@
 package launchd
 
-import "testing"
+import (
+	"context"
+	"reflect"
+	"testing"
+	"time"
+
+	"hostctl/internal/services"
+)
+
+type recordingRunner struct {
+	args    [][]string
+	results []Result
+}
+
+func (r *recordingRunner) Run(_ context.Context, _ string, args []string) Result {
+	r.args = append(r.args, append([]string(nil), args...))
+	result := r.results[0]
+	r.results = r.results[1:]
+	return result
+}
+
+func TestObserveUsesEachExactLaunchdDomain(t *testing.T) {
+	runner := &recordingRunner{results: []Result{
+		{Output: []byte("gui/501/com.example.agent = {\n state = not running\n last exit code = 0\n}\n")},
+		{Output: []byte("user/501/ai.example.gateway = {\n state = running\n}\n")},
+	}}
+	adapter := &Adapter{Runner: runner, UID: "501", Now: func() time.Time { return time.Unix(0, 0).UTC() }}
+	snapshot, err := adapter.Observe([]services.Target{{Name: "com.example.agent", Domain: "gui"}, {Name: "ai.example.gateway", Domain: "user"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"print", "gui/501/com.example.agent"}, {"print", "user/501/ai.example.gateway"}}
+	if !reflect.DeepEqual(runner.args, want) {
+		t.Fatalf("args=%#v want=%#v", runner.args, want)
+	}
+	if snapshot.Services["com.example.agent"].Activity != "waiting" || snapshot.Services["ai.example.gateway"].Activity != "running" {
+		t.Fatalf("snapshot=%#v", snapshot)
+	}
+}
+
+func TestObserveRefusesUnknownLaunchdDomain(t *testing.T) {
+	adapter := &Adapter{Runner: &recordingRunner{}, UID: "501"}
+	if _, err := adapter.Observe([]services.Target{{Name: "com.example.agent", Domain: "system"}}); err == nil {
+		t.Fatal("expected invalid domain to make the snapshot indeterminate")
+	}
+}
 
 func TestParseLoadedStates(t *testing.T) {
 	code := 0

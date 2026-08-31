@@ -28,7 +28,7 @@ func (*fakeServicesAdapter) Capabilities(now time.Time) contract.CapabilitySet {
 		"service_state": capability(map[string]contract.Constraint{"attribute_source": services.Implementation("test", "test"), "activity_semantics": services.Implementation("test", "test"), "absence_semantics": services.Implementation("test", "test"), "prompt_risk": services.Implementation(false, "test"), "network_access": services.Implementation(false, "test"), "mutation": services.Implementation(false, "test")}),
 	}
 }
-func (f *fakeServicesAdapter) Observe(_ []string) (services.Snapshot, error) {
+func (f *fakeServicesAdapter) Observe(_ []services.Target) (services.Snapshot, error) {
 	return f.snapshot, f.err
 }
 
