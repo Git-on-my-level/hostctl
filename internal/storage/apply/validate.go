@@ -250,6 +250,12 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 // budget.
 func actionProjectionMismatches(artifact storageplan.Artifact) []string {
 	var mismatches []string
+	if artifact.Limits.MaxActionItems <= 0 {
+		mismatches = append(mismatches, fmt.Sprintf("limits.max_action_items must be positive, got %d", artifact.Limits.MaxActionItems))
+	}
+	if artifact.Limits.MaxActionBytes <= 0 {
+		mismatches = append(mismatches, fmt.Sprintf("limits.max_action_bytes must be positive, got %d", artifact.Limits.MaxActionBytes))
+	}
 	if artifact.Limits.PlannedActionItems != len(artifact.Actions) {
 		mismatches = append(mismatches, fmt.Sprintf("limits.planned_action_items is %d but the plan carries %d actions", artifact.Limits.PlannedActionItems, len(artifact.Actions)))
 	}

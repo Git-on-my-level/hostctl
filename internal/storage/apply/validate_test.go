@@ -479,6 +479,20 @@ func TestValidateRejectionTable(t *testing.T) {
 			},
 			want: []string{ReasonActionCountMismatch},
 		},
+		"nonpositive action ceiling": {
+			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
+				a.Limits.MaxActionItems = 0
+				*a = reseal(t, *a)
+			},
+			want: []string{ReasonActionCountMismatch},
+		},
+		"nonpositive byte ceiling": {
+			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
+				a.Limits.MaxActionBytes = -1
+				*a = reseal(t, *a)
+			},
+			want: []string{ReasonActionCountMismatch},
+		},
 		"declared class action count disagrees with its actions": {
 			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
 				counts := a.ClassCounts["cache"]

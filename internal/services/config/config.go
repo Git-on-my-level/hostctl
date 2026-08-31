@@ -178,10 +178,18 @@ func validate(config *Config) error {
 		if strings.TrimSpace(reference.Description) == "" {
 			return &Error{Code: "services_config_description_invalid", Path: path + "/description", Err: errors.New("description is required")}
 		}
-		if prior, ok := units[reference.Authority.Name]; ok {
+		authorityIdentity := reference.Authority.Name
+		if config.Manager == "launchd_user" {
+			domain := reference.Authority.Domain
+			if domain == "" {
+				domain = "gui"
+			}
+			authorityIdentity = domain + "\x00" + reference.Authority.Name
+		}
+		if prior, ok := units[authorityIdentity]; ok {
 			return &Error{Code: "services_config_authority_duplicate", Path: path + "/authority", Err: fmt.Errorf("authority identity duplicates reference %s", prior)}
 		}
-		units[reference.Authority.Name] = name
+		units[authorityIdentity] = name
 	}
 	return nil
 }

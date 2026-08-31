@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hostctl.dev/schema/services-doctor.schema.json",
+  "$id": "https://hostctl.dev/schema/services-doctor/1.1",
   "type": "object", "additionalProperties": false,
   "required": ["adapter", "manager", "observed_at", "references", "counts", "state", "findings", "coverage"],
   "properties": {
