@@ -1,0 +1,1248 @@
+  PID  PPID COMM
+    1     0 /sbin/launchd
+  175 99722 java
+  442     1 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+  457   442 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+  468     1 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+  473   457 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+  484   468 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+  495   484 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+  526     1 /usr/libexec/logd
+  527     1 /usr/libexec/smd
+  528     1 /usr/libexec/UserEventAgent
+  530     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd
+  531     1 /System/Library/PrivateFrameworks/MediaRemote.framework/Support/mediaremoted
+  534     1 /usr/sbin/systemstats
+  536     1 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/Support/accessoryupdaterd
+  537     1 /usr/libexec/uarpassetmanagerd
+  538     1 /usr/libexec/configd
+  539     1 endpointsecurityd
+  540     1 /System/Library/CoreServices/powerd.bundle/powerd
+  541     1 /usr/libexec/IOMFB_bics_daemon
+  543     1 /usr/libexec/amfid
+  545     1 /usr/libexec/remoted
+  547     1 /usr/libexec/keybagd
+  548     1 /System/Library/PrivateFrameworks/MobileSoftwareUpdate.framework/Support/softwareupdated
+  549     1 /System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd_system
+  551     1 /usr/libexec/watchdogd
+  555     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds
+  556     1 /System/Library/CoreServices/iconservicesd
+  557     1 /usr/libexec/kernelmanagerd
+  558     1 /usr/libexec/diskarbitrationd
+  561     1 /usr/libexec/coreduetd
+  562     1 /usr/sbin/syslogd
+  564     1 /usr/libexec/thermalmonitord
+  565     1 /System/Library/PrivateFrameworks/CoreDuetContext.framework/Resources/contextstored
+  566     1 /usr/libexec/xprotectd
+  567     1 /usr/libexec/opendirectoryd
+  568     1 /System/Library/PrivateFrameworks/ApplePushService.framework/apsd
+  569     1 /System/Library/CoreServices/launchservicesd
+  570     1 /usr/libexec/timed
+  571     1 /System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/Resources/usbmuxd
+  574     1 /usr/libexec/locationd
+  575     1 /usr/libexec/nesessionmanager
+  577     1 autofsd
+  578     1 /usr/libexec/dasd
+  580     1 /usr/libexec/corerepaird
+  582     1 /usr/sbin/distnoted
+  583     1 /System/Library/PrivateFrameworks/AppleCredentialManager.framework/AppleCredentialManagerDaemon
+  585     1 /usr/libexec/dirhelper
+  586     1 /System/Library/CoreServices/logind
+  587     1 /System/Library/PrivateFrameworks/GenerationalStorage.framework/Versions/A/Support/revisiond
+  588     1 /usr/sbin/KernelEventAgent
+  589     1 /usr/libexec/peakpowermanagerd
+  590     1 /usr/libexec/usermanagerd
+  593     1 /usr/sbin/notifyd
+  594     1 /usr/libexec/sandboxd
+  595     1 /usr/libexec/corebrightnessd
+  596     1 /usr/libexec/AirPlayXPCHelper
+  597     1 /System/Library/Frameworks/CoreMediaIO.framework/Versions/A/Resources/com.apple.cmio.registerassistantservice
+  598     1 aslmanager
+  599     1 /usr/libexec/logd_helper
+  600     1 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  601     1 /System/Library/PrivateFrameworks/TCC.framework/Support/tccd
+  602     1 /usr/sbin/cfprefsd
+  603     1 /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow
+  604     1 /usr/libexec/fskitd
+  605     1 /usr/libexec/powerexperienced
+  606     1 /usr/libexec/securityd_system
+  607     1 /usr/libexec/runningboardd
+  608     1 /System/Library/CoreServices/coreservicesd
+  609     1 /usr/libexec/trustd
+  610     1 /System/Library/CoreServices/TimeMachine/backupd-helper
+  611     1 /usr/libexec/PowerUIAgent
+  612     1 /usr/sbin/coreaudiod
+  613     1 /usr/sbin/mDNSResponder
+  615     1 /System/Library/CoreServices/liquiddetectiond.app/liquiddetectiond
+  616     1 /usr/libexec/trustdFileHelper
+  617     1 /usr/libexec/nsurlsessiond
+  619     1 /usr/libexec/apfsd
+  620     1 /usr/libexec/centaurid
+  621     1 /System/Library/PrivateFrameworks/CoreAccessories.framework/Support/accessoryd
+  622     1 /usr/libexec/nehelper
+  623     1 /System/Library/PrivateFrameworks/CoreAnalytics.framework/Support/analyticsd
+  624     1 /usr/libexec/biometrickitd
+  625     1 /usr/libexec/lsd
+  627     1 /usr/libexec/airportd
+  628     1 /usr/libexec/mobileassetd
+  631     1 /usr/libexec/containermanagerd_system
+  633     1 /usr/libexec/symptomsd
+  634     1 /usr/libexec/ApplicationFirewall/socketfilterfw
+  635     1 /System/Library/PrivateFrameworks/SystemStatusServer.framework/Support/systemstatusd
+  639     1 /System/Library/PrivateFrameworks/BiomeStreams.framework/Support/biomed
+  640     1 /usr/sbin/distnoted
+  641     1 /usr/sbin/mDNSResponderHelper
+  642     1 /usr/libexec/eligibilityd
+  644     1 /usr/libexec/hidd
+  649     1 /usr/libexec/cryptexd
+  652     1 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Resources/backgroundtaskmanagementd
+  654     1 /System/Library/Frameworks/Security.framework/Versions/A/XPCServices/authd.xpc/Contents/MacOS/authd
+  655     1 /usr/libexec/secinitd
+  665     1 /usr/sbin/distnoted
+  666     1 /usr/sbin/distnoted
+  667     1 /System/Library/Frameworks/CoreAudio.framework/Versions/A/XPCServices/com.apple.audio.DriverHelper.xpc/Contents/MacOS/com.apple.audio.DriverHelper
+  668     1 Core Audio Driver (ParrotAudioPlugin.driver)
+  669     1 /System/Library/Frameworks/SystemExtensions.framework/Versions/A/Helpers/sysextd
+  670     1 /usr/libexec/audiomxd
+  671     1 /System/Library/PrivateFrameworks/MobileAssetDaemon.framework/Versions/A/XPCServices/com.apple.MobileAsset.DownloadService.Builtin.xpc/Contents/MacOS/com.apple.MobileAsset.DownloadService.Builtin
+  672     1 /usr/libexec/syspolicyd
+  673     1 /System/Library/CoreServices/TimeMachine/backupd
+  674     1 /usr/sbin/WirelessRadioManagerd
+  675     1 /System/Library/Frameworks/AudioToolbox.framework/AudioComponentRegistrar
+  676     1 /System/Library/Frameworks/Security.framework/Versions/A/XPCServices/com.apple.CodeSigningHelper.xpc/Contents/MacOS/com.apple.CodeSigningHelper
+  677     1 /usr/libexec/findmybeaconingd
+  678     1 /usr/libexec/historicalaudiod
+  679     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+  680     1 /Library/Apple/System/Library/CoreServices/XProtect.app/Contents/XPCServices/XProtectPluginService.xpc/Contents/MacOS/XProtectPluginService
+  681     1 /System/Library/PrivateFrameworks/PowerLog.framework/Versions/A/XPCServices/PerfPowerTelemetryClientRegistrationService.xpc/Contents/MacOS/PerfPowerTelemetryClientRegistrationService
+  682     1 /usr/sbin/distnoted
+  683     1 /System/Library/PrivateFrameworks/CloudKitDaemon.framework/Support/cloudd
+  685     1 /usr/libexec/audioclocksyncd
+  686     1 /usr/libexec/com.apple.cmio.videodriverkithostextension.systemextension/Contents/MacOS/com.apple.cmio.videodriverkithostextension
+  689     1 /usr/libexec/cameracaptured
+  690     1 /System/Library/Frameworks/CoreMediaIO.framework/Versions/A/Resources/UVCAssistant.systemextension/Contents/MacOS/UVCAssistant
+  691     1 /usr/libexec/triald_system
+  692     1 /usr/sbin/appleh16camerad
+  693     1 /usr/libexec/colorsync.displayservices
+  695     1 /usr/libexec/audioanalyticsd
+  696     1 /usr/libexec/tzlinkd
+  697     1 /System/Library/PrivateFrameworks/AppleDeviceQuerySupport.framework/Versions/A/XPCServices/AppleDeviceQueryService.xpc/Contents/MacOS/AppleDeviceQueryService
+  698     1 /usr/libexec/storagekitd
+  699     1 /usr/libexec/ospredictiond
+  700     1 /usr/libexec/assetsubscriptiond
+  701     1 /usr/libexec/modelmanagerd
+  702     1 /System/Library/CoreServices/Software Update.app/Contents/Resources/suhelperd
+  703     1 /System/Library/PrivateFrameworks/GeoServices.framework/Versions/A/XPCServices/com.apple.geod.xpc/Contents/MacOS/com.apple.geod
+  704     1 /usr/libexec/secinitd
+  705     1 /System/Library/Frameworks/ColorSync.framework/Versions/A/XPCServices/com.apple.ColorSyncXPCAgent.xpc/Contents/MacOS/com.apple.ColorSyncXPCAgent
+  706     1 /usr/sbin/cfprefsd
+  707     1 /usr/libexec/colorsyncd
+  708     1 /usr/libexec/trustd
+  709     1 /System/Library/PrivateFrameworks/GeoServices.framework/Versions/A/XPCServices/com.apple.geod.xpc/Contents/MacOS/com.apple.geod
+  710     1 /usr/sbin/distnoted
+  712     1 /System/Library/CoreServices/osanalyticshelper
+  713     1 /usr/libexec/secinitd
+  715     1 /usr/libexec/containermanagerd
+  717     1 /usr/sbin/cfprefsd
+  718     1 /System/Library/PrivateFrameworks/Categories.framework/Versions/A/XPCServices/CategoriesService.xpc/Contents/MacOS/CategoriesService
+  719     1 /System/Library/CoreServices/Software Update.app/Contents/Resources/softwareupdated
+  720     1 /usr/libexec/rtcreportingd
+  721     1 /usr/libexec/trustd
+  722     1 /System/Library/PrivateFrameworks/MobileSoftwareUpdate.framework/Versions/A/XPCServices/com.apple.MobileSoftwareUpdate.CleanupPreparePathService.xpc/Contents/MacOS/com.apple.MobileSoftwareUpdate.CleanupPreparePathService
+  723     1 /usr/libexec/mobileactivationd
+  724     1 /usr/sbin/distnoted
+  726     1 /System/Library/DriverExtensions/com.apple.DriverKit-IOUserDockChannelSerial.dext/com.apple.DriverKit-IOUserDockChannelSerial
+  727     1 /usr/sbin/distnoted
+  729     1 /usr/libexec/containermanagerd
+  732     1 /System/Library/DriverExtensions/com.apple.AppleUserHIDDrivers.dext/com.apple.AppleUserHIDDrivers
+  734     1 /usr/libexec/searchpartyd
+  738     1 /System/Library/PrivateFrameworks/CoreAccessories.framework/Versions/A/XPCServices/ACCHWComponentAuthService.xpc/Contents/MacOS/ACCHWComponentAuthService
+  742     1 /usr/libexec/symptomsd-diag
+  743     1 /System/Library/PrivateFrameworks/SystemAdministration.framework/XPCServices/writeconfig.xpc/Contents/MacOS/writeconfig
+  756     1 /usr/libexec/sysmond
+  757     1 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/XPCServices/UARPUpdaterServiceAFU.xpc/Contents/MacOS/UARPUpdaterServiceAFU
+  758     1 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/XPCServices/UARPUpdaterServiceDisplay.xpc/Contents/MacOS/UARPUpdaterServiceDisplay
+  759     1 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/XPCServices/UARPUpdaterServiceLegacyAudio.xpc/Contents/MacOS/UARPUpdaterServiceLegacyAudio
+  760     1 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/XPCServices/UARPUpdaterServiceHID.xpc/Contents/MacOS/UARPUpdaterServiceHID
+  761     1 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/XPCServices/UARPUpdaterServiceUSBPD.xpc/Contents/MacOS/UARPUpdaterServiceUSBPD
+  762     1 /usr/sbin/distnoted
+  763     1 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/XPCServices/ThunderboltAccessoryUpdaterService.xpc/Contents/MacOS/ThunderboltAccessoryUpdaterService
+  764   534 /usr/sbin/systemstats
+  765     1 /System/Library/PrivateFrameworks/ModelCatalogRuntime.framework/Versions/A/modelcatalogd
+  766     1 /usr/libexec/wifip2pd
+  767     1 /System/Library/PrivateFrameworks/WiFiPolicy.framework/XPCServices/WiFiCloudAssetsXPCService.xpc/Contents/MacOS/WiFiCloudAssetsXPCService
+  771     1 /usr/libexec/wifianalyticsd
+  772     1 /usr/libexec/captiveagent
+  774     1 /usr/libexec/countryd
+  775     1 /usr/libexec/findmydeviced
+  776     1 /System/Library/PrivateFrameworks/FindMyDevice.framework/XPCServices/FindMyDeviceSharedConfigurationXPCService.xpc/Contents/MacOS/FindMyDeviceSharedConfigurationXPCService
+  777     1 /usr/libexec/nfcd
+  778     1 /System/Library/PrivateFrameworks/NearFieldPrivateServices.framework/Versions/A/XPCServices/NFStorageServer.xpc/Contents/MacOS/NFStorageServer
+  779     1 /usr/sbin/distnoted
+  780     1 /usr/libexec/aneuserd
+  781     1 /usr/libexec/aned
+  784     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+  785     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+  807     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+  817     1 /usr/sbin/distnoted
+  822     1 /System/Library/PrivateFrameworks/CloudTelemetry.framework/Versions/A/XPCServices/CloudTelemetryService.xpc/Contents/MacOS/CloudTelemetryService
+  834     1 /System/Library/CoreServices/appleeventsd
+  859     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds_stores
+  901     1 /System/Library/PrivateFrameworks/ViewBridge.framework/Versions/A/XPCServices/ViewBridgeAuxiliary.xpc/Contents/MacOS/ViewBridgeAuxiliary
+  902     1 /usr/libexec/bootinstalld
+  903     1 /System/Library/PrivateFrameworks/PackageKit.framework/Resources/system_installd
+  905     1 /System/Library/PrivateFrameworks/AuthKit.framework/Versions/A/Support/akd
+  906     1 /System/Library/PrivateFrameworks/ContextKit.framework/Versions/A/XPCServices/ContextService.xpc/Contents/MacOS/ContextService
+  907     1 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/XPCServices/com.apple.hiservices-xpcservice.xpc/Contents/MacOS/com.apple.hiservices-xpcservice
+  909     1 /System/Library/CoreServices/iconservicesagent
+  910     1 /System/Library/PrivateFrameworks/Heimdal.framework/Helpers/kdc
+  912     1 /usr/sbin/distnoted
+  916     1 /System/Library/PrivateFrameworks/CoreADI.framework/adid
+  919     1 /System/Library/Frameworks/CryptoTokenKit.framework/ctkd
+  921     1 /usr/sbin/distnoted
+  926     1 /usr/libexec/rosetta/oahd
+  929     1 /System/Library/Frameworks/LocalAuthentication.framework/Support/coreauthd
+  932     1 /usr/sbin/systemsoundserverd
+  935     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+  936     1 /System/Library/PrivateFrameworks/MobileInstallation.framework/Support/appinstalld
+  937     1 /System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/com.apple.MobileInstallationHelperService.xpc/Contents/MacOS/com.apple.MobileInstallationHelperService
+  938     1 /usr/sbin/distnoted
+  939     1 /usr/libexec/online-auth-agent
+  948     1 /usr/sbin/cfprefsd
+  966     1 /usr/libexec/lsd
+  968     1 /usr/libexec/applekeystored
+  969     1 /usr/libexec/trustd
+  970     1 /System/Library/PrivateFrameworks/CoreKDL.framework/Support/corekdld
+  972     1 /usr/libexec/secd
+  973     1 /System/Library/Frameworks/Security.framework/Versions/A/XPCServices/TrustedPeersHelper.xpc/Contents/MacOS/TrustedPeersHelper
+  974     1 /usr/libexec/UserEventAgent
+  975     1 /usr/libexec/gamecontrollerd
+  976     1 /usr/libexec/seld
+  977     1 /usr/libexec/uarpd
+  979     1 /System/Library/CoreServices/WindowManager.app/Contents/MacOS/WindowManager
+  980     1 /usr/libexec/knowledge-agent
+  981     1 /usr/libexec/ContinuityCaptureAgent
+  982     1 /System/Library/CoreServices/CoreServicesUIAgent.app/Contents/MacOS/CoreServicesUIAgent
+  983     1 /System/Library/PrivateFrameworks/CloudServices.framework/Helpers/com.apple.sbd
+  984     1 /usr/sbin/universalaccessd
+  986     1 /System/Library/CoreServices/ReportCrash
+  988     1 /usr/libexec/pboard
+  989     1 /usr/libexec/containermanagerd
+  990     1 /System/Library/PrivateFrameworks/BiomeStreams.framework/Support/BiomeAgent
+  992     1 /usr/libexec/linkd
+  993     1 /usr/libexec/neagent
+  994     1 /System/Library/PrivateFrameworks/AccessibilitySupport.framework/Versions/A/Resources/AccessibilityVisualsAgent.app/Contents/MacOS/AccessibilityVisualsAgent
+  995     1 /System/Library/CoreServices/APFSUserAgent
+  996     1 /usr/libexec/mobilerepaird
+  998     1 /usr/libexec/nsurlsessiond
+  999     1 /System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter
+ 1000     1 /usr/sbin/usernoted
+ 1001     1 /usr/libexec/routined
+ 1002     1 /usr/libexec/rapportd
+ 1003     1 /System/Library/PrivateFrameworks/UserNotificationsCore.framework/Support/usernotificationsd
+ 1004     1 /usr/libexec/secinitd
+ 1007     1 /System/Library/PrivateFrameworks/DoNotDisturbServer.framework/Support/donotdisturbd
+ 1008     1 /System/Library/CoreServices/CoreLocationAgent.app/Contents/MacOS/CoreLocationAgent
+ 1010     1 /System/Library/Frameworks/Accounts.framework/Versions/A/Support/accountsd
+ 1012     1 /System/Library/PrivateFrameworks/SystemMigrationNetwork.framework/Resources/migrationhelper
+ 1014     1 /System/Library/PrivateFrameworks/HomeKitDaemon.framework/Support/homed
+ 1015     1 /System/Library/PrivateFrameworks/ScreenTimeCore.framework/Versions/A/ScreenTimeAgent
+ 1016     1 /System/Library/PrivateFrameworks/CoreDuetContext.framework/Resources/ContextStoreAgent
+ 1017     1 /System/Library/PrivateFrameworks/TelephonyUtilities.framework/callservicesd
+ 1020     1 /System/Library/PrivateFrameworks/SyncedDefaults.framework/Support/syncdefaultsd
+ 1021     1 /System/Library/PrivateFrameworks/IDS.framework/identityservicesd.app/Contents/MacOS/identityservicesd
+ 1022     1 /usr/libexec/networkserviceproxy
+ 1023     1 /usr/libexec/assessmentagent
+ 1024     1 /System/Library/CoreServices/WiFiAgent.app/Contents/MacOS/WiFiAgent
+ 1025     1 /System/Library/PrivateFrameworks/PhotoLibraryServices.framework/Versions/A/Support/photolibraryd
+ 1026     1 /System/Library/PrivateFrameworks/CloudSubscriptionFeatures.framework/FeatureAccessAgent
+ 1028     1 /System/Library/PrivateFrameworks/CloudKitDaemon.framework/Support/cloudd
+ 1029     1 /System/Library/PrivateFrameworks/TCC.framework/Support/tccd
+ 1030     1 /usr/libexec/triald
+ 1031     1 /System/Library/PrivateFrameworks/UsageTracking.framework/Versions/A/UsageTrackingAgent
+ 1032     1 /System/Library/PrivateFrameworks/AuthKit.framework/Versions/A/Support/akd
+ 1033     1 /usr/libexec/findmylocateagent
+ 1034     1 /usr/libexec/siriknowledged
+ 1035     1 /usr/libexec/sharingd
+ 1036     1 /usr/libexec/dmd
+ 1037     1 /System/Library/Frameworks/ManagedSettings.framework/Versions/A/ManagedSettingsAgent
+ 1038     1 /System/Library/PrivateFrameworks/FamilyCircle.framework/Versions/A/Resources/familycircled
+ 1039     1 /System/Library/CoreServices/ScopedBookmarkAgent
+ 1040     1 /usr/libexec/searchpartyuseragent
+ 1041     1 /usr/libexec/diagnosticextensionsd
+ 1042     1 /System/Library/PrivateFrameworks/SiriInference.framework/Versions/A/siriinferenced
+ 1043     1 /System/Library/PrivateFrameworks/AvatarPersistence.framework/Support/avatarsd
+ 1044     1 /System/Library/PrivateFrameworks/AppleDeviceQuerySupport.framework/Versions/A/XPCServices/AppleDeviceQueryService.xpc/Contents/MacOS/AppleDeviceQueryService
+ 1045     1 /System/Library/PrivateFrameworks/IMCore.framework/imagent.app/Contents/MacOS/imagent
+ 1046     1 /usr/libexec/appleaccountd
+ 1049     1 /System/Library/PrivateFrameworks/IMDPersistence.framework/XPCServices/IMDPersistenceAgent.xpc/Contents/MacOS/IMDPersistenceAgent
+ 1050     1 /System/Library/Frameworks/LocalAuthentication.framework/Support/coreauthd
+ 1051     1 /usr/libexec/transparencyd
+ 1052     1 /System/Library/PrivateFrameworks/GeoServices.framework/Versions/A/XPCServices/com.apple.geod.xpc/Contents/MacOS/com.apple.geod
+ 1054     1 /System/Library/PrivateFrameworks/AssistantServices.framework/Versions/A/Support/assistantd
+ 1055     1 /System/Library/PrivateFrameworks/VoiceShortcuts.framework/Versions/A/Support/siriactionsd
+ 1056     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+ 1057     1 /System/Library/PrivateFrameworks/iCloudDriveCore.framework/Versions/A/Support/bird
+ 1058     1 /usr/sbin/filecoordinationd
+ 1059     1 /System/Library/PrivateFrameworks/CoreFollowUp.framework/Versions/A/Support/followupd
+ 1060     1 /System/Library/CoreServices/sharedfilelistd
+ 1061     1 /System/Library/PrivateFrameworks/AppSSO.framework/Support/AppSSOAgent.app/Contents/MacOS/AppSSOAgent
+ 1062     1 /System/Library/PrivateFrameworks/SocialLayer.framework/sociallayerd.app/Contents/MacOS/sociallayerd
+ 1063     1 /System/Library/PrivateFrameworks/CoreSuggestions.framework/Versions/A/Support/suggestd
+ 1064     1 /usr/libexec/frauddefensed
+ 1065     1 /System/Library/PrivateFrameworks/JetCore.framework/Support/jetpackassetd
+ 1066     1 /usr/libexec/pkd
+ 1067     1 /System/Library/PrivateFrameworks/FileProvider.framework/Support/fileproviderd
+ 1068     1 /System/Library/PrivateFrameworks/SiriTTSService.framework/sirittsd
+ 1069     1 /System/Library/PrivateFrameworks/CoreSymbolication.framework/coresymbolicationd
+ 1070     1 /System/Library/PrivateFrameworks/CloudTelemetry.framework/Versions/A/XPCServices/CloudTelemetryService.xpc/Contents/MacOS/CloudTelemetryService
+ 1071     1 /System/Library/PrivateFrameworks/ContinuousDialogManagerService.framework/assistant_cdmd
+ 1072     1 /System/Library/PrivateFrameworks/CacheDelete.framework/deleted
+ 1073     1 /System/Library/PrivateFrameworks/ProtectedCloudStorage.framework/Helpers/ProtectedCloudKeySyncing
+ 1074     1 /System/Library/CoreServices/Keychain Circle Notification.app/Contents/MacOS/Keychain Circle Notification
+ 1076     1 /System/Library/PrivateFrameworks/CoreCDP.framework/Versions/A/Resources/cdpd
+ 1078     1 /System/Library/PrivateFrameworks/GenerativeExperiencesRuntime.framework/Versions/A/generativeexperiencesd
+ 1080     1 /System/Library/Frameworks/ClassKit.framework/Versions/A/progressd
+ 1082     1 /System/Library/PrivateFrameworks/EmailDaemon.framework/Versions/A/maild
+ 1083     1 /System/Library/Frameworks/CryptoTokenKit.framework/ctkd
+ 1084     1 /System/Library/PrivateFrameworks/CommunicationsFilter.framework/CMFSyncAgent
+ 1085     1 /usr/sbin/distnoted
+ 1086     1 /System/Library/PrivateFrameworks/ContextKit.framework/Versions/A/XPCServices/ContextService.xpc/Contents/MacOS/ContextService
+ 1087     1 /System/Library/CoreServices/audioaccessoryd
+ 1088     1 /System/Library/PrivateFrameworks/TrialServer.framework/Versions/A/XPCServices/TrialArchivingService.xpc/Contents/MacOS/TrialArchivingService
+ 1089     1 /usr/libexec/gamecontrolleragentd
+ 1090     1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter
+ 1091     1 /usr/libexec/nearbyd
+ 1092     1 /System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd
+ 1094     1 /System/Library/PrivateFrameworks/PhotoAnalysis.framework/Versions/A/Support/photoanalysisd
+ 1097     1 /System/Library/PrivateFrameworks/CloudPhotoServices.framework/Versions/A/XPCServices/com.apple.CloudPhotosConfiguration.xpc/Contents/MacOS/com.apple.CloudPhotosConfiguration
+ 1098     1 /System/Library/Frameworks/FinanceKit.framework/financed
+ 1099     1 /System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd
+ 1100     1 /usr/sbin/distnoted
+ 1101     1 /usr/libexec/containermanagerd
+ 1102     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1103     1 /System/Library/Frameworks/Speech.framework/Versions/A/XPCServices/localspeechrecognition.xpc/Contents/MacOS/localspeechrecognition
+ 1105     1 /System/Library/PrivateFrameworks/AppleMediaServices.framework/Resources/amsaccountsd
+ 1106     1 /System/Library/CoreServices/AccessibilityUIServer.app/Contents/MacOS/AccessibilityUIServer
+ 1107     1 /System/Library/PrivateFrameworks/MapsSync.framework/mapssyncd
+ 1108     1 /System/Library/PrivateFrameworks/CoreRecents.framework/Versions/A/Support/recentsd
+ 1109     1 /System/Library/PrivateFrameworks/CalendarDaemon.framework/Support/calaccessd
+ 1110     1 /System/Library/PrivateFrameworks/CommunicationTrust.framework/Support/communicationtrustd
+ 1111     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/corespotlightd
+ 1112     1 /usr/libexec/textunderstandingd
+ 1113     1 cloudphotod
+ 1114     1 /System/Library/PrivateFrameworks/ModelCatalogRuntime.framework/Versions/A/ModelCatalogAgent
+ 1115     1 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
+ 1117     1 /usr/sbin/distnoted
+ 1118     1 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/XPCServices/com.apple.hiservices-xpcservice.xpc/Contents/MacOS/com.apple.hiservices-xpcservice
+ 1119     1 /System/Library/CoreServices/talagentd
+ 1120     1 /System/Library/PrivateFrameworks/ReplicatorCore.framework/Support/replicatord
+ 1121     1 /System/Library/PrivateFrameworks/iCloudDriveService.framework/XPCServices/ContainerMetadataExtractor.xpc/Contents/MacOS/ContainerMetadataExtractor
+ 1122     1 /System/Library/CoreServices/ReportCrash
+ 1123     1 /System/Library/PrivateFrameworks/AssetCacheServices.framework/Versions/A/XPCServices/AssetCacheLocatorService.xpc/Contents/MacOS/AssetCacheLocatorService
+ 1124     1 /usr/libexec/AssetCache/AssetCache
+ 1125     1 /System/Library/PrivateFrameworks/ChronoCore.framework/Support/chronod
+ 1126     1 /System/Library/PrivateFrameworks/StatusKit.framework/StatusKitAgent
+ 1127     1 /System/Library/PrivateFrameworks/AXAssetLoader.framework/Support/axassetsd
+ 1128     1 /System/Library/CoreServices/pbs
+ 1129     1 /System/Library/PrivateFrameworks/AssetCacheServicesExtensions.framework/XPCServices/AssetCacheTetheratorService.xpc/Contents/MacOS/AssetCacheTetheratorService
+ 1130     1 /System/Library/PrivateFrameworks/TextToSpeechVoiceBankingSupport.framework/Support/voicebankingd
+ 1131     1 /System/Library/Frameworks/AudioToolbox.framework/AudioComponentRegistrar
+ 1135     1 /usr/sbin/distnoted
+ 1136     1 /System/Library/PrivateFrameworks/iTunesCloud.framework/Support/itunescloudd
+ 1137     1 /System/Library/PrivateFrameworks/Ecosystem.framework/Support/ecosystemd
+ 1138     1 /System/Library/PrivateFrameworks/WiFiPolicy.framework/XPCServices/WiFiCloudAssetsXPCService.xpc/Contents/MacOS/WiFiCloudAssetsXPCService
+ 1141     1 /usr/libexec/gamepolicyd
+ 1142     1 /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter
+ 1143     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1144     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CarbonCore.framework/Versions/A/XPCServices/csnameddatad.xpc/Contents/MacOS/csnameddatad
+ 1146     1 /System/Library/PrivateFrameworks/ViewBridge.framework/Versions/A/XPCServices/ViewBridgeAuxiliary.xpc/Contents/MacOS/ViewBridgeAuxiliary
+ 1148     1 /usr/libexec/tailspind
+ 1149     1 /usr/libexec/GamePolicyAgent
+ 1150     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+ 1151     1 /System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/XPCServices/extensionkitservice.xpc/Contents/MacOS/extensionkitservice
+ 1152     1 /System/Library/PrivateFrameworks/CloudDocs.framework/PlugIns/com.apple.CloudDocs.iCloudDriveFileProvider.appex/Contents/MacOS/com.apple.CloudDocs.iCloudDriveFileProvider
+ 1154     1 /System/Library/PrivateFrameworks/CoreFP.framework/Versions/A/fairplayd
+ 1155     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+ 1156     1 /usr/libexec/MTLAssetUpgraderD
+ 1157     1 /usr/libexec/swcd
+ 1158     1 /usr/libexec/duetexpertd
+ 1159     1 /System/Library/Frameworks/MediaExtension.framework/Versions/A/Helpers/MENotificationAgent
+ 1160     1 /System/Library/PrivateFrameworks/SessionCore.framework/Support/liveactivitiesd
+ 1161     1 /System/Library/CoreServices/iconservicesagent
+ 1162     1 /System/Library/PrivateFrameworks/OnDeviceStorage.framework/Support/amsondevicestoraged
+ 1163     1 /System/Library/PrivateFrameworks/MobileTimer.framework/Executables/mobiletimerd
+ 1164     1 /System/Library/Frameworks/GSS.framework/Helpers/GSSCred
+ 1165     1 /System/Library/PrivateFrameworks/IntlPreferences.framework/Support/localizationswitcherd
+ 1166     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdbulkimport
+ 1167     1 /System/Library/PrivateFrameworks/AppSSO.framework/Support/AppSSODaemon
+ 1168     1 /System/Library/Frameworks/ApplicationServices.framework/Frameworks/ATS.framework/Support/fontd
+ 1169     1 /usr/libexec/intelligentroutingd
+ 1170     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1171     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1172     1 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/fontworker
+ 1173     1 /usr/libexec/replayd
+ 1174     1 /System/Library/PrivateFrameworks/login.framework/Versions/A/XPCServices/LoginUserService.xpc/Contents/MacOS/LoginUserService
+ 1175     1 /System/Applications/System Settings.app/Contents/PlugIns/csimporter.appex/Contents/MacOS/csimporter
+ 1176     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker
+ 1180     1 /System/Library/PrivateFrameworks/AppleMediaServicesUI.framework/amsengagementd
+ 1182     1 /System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor
+ 1184     1 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+ 1186     1 /System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/UIKitSystem
+ 1187     1 /System/Library/PrivateFrameworks/CacheDelete.framework/deleted_helper
+ 1189     1 /usr/libexec/milod
+ 1191     1 /System/Library/PrivateFrameworks/TelephonyUtilities.framework/XPCServices/com.apple.FaceTime.FTConversationService.xpc/Contents/MacOS/com.apple.FaceTime.FTConversationService
+ 1193     1 /System/Library/Frameworks/Speech.framework/Versions/A/XPCServices/localspeechrecognition.xpc/Contents/MacOS/localspeechrecognition
+ 1194     1 /System/Library/Frameworks/Translation.framework/translationd
+ 1195     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+ 1196     1 /Applications/iTerm.app/Contents/MacOS/iTerm2
+ 1197     1 /System/Library/PrivateFrameworks/MediaRemote.framework/Support/mediaremoteagent
+ 1198     1 /System/Library/PrivateFrameworks/UserActivity.framework/Agents/useractivityd
+ 1200     1 /usr/libexec/avconferenced
+ 1201     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/DictionaryServices.framework/Versions/A/XPCServices/com.apple.DictionaryServiceHelper.xpc/Contents/MacOS/com.apple.DictionaryServiceHelper
+ 1203     1 /System/Library/PrivateFrameworks/AssetCacheServices.framework/Versions/A/XPCServices/AssetCacheLocatorService.xpc/Contents/MacOS/AssetCacheLocatorService
+ 1204     1 /usr/libexec/keyboardservicesd
+ 1205     1 /usr/libexec/diagnosticspushd
+ 1207     1 /usr/libexec/swtransparencyd
+ 1208     1 /Applications/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator
+ 1210     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/AudioConverterService.xpc/Contents/MacOS/AudioConverterService
+ 1211     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/AudioConverterHardenedService.xpc/Contents/MacOS/AudioConverterHardenedService
+ 1212     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1214     1 /System/Library/CoreServices/UniversalControl.app/Contents/MacOS/UniversalControl
+ 1215     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1216     1 /Applications/Multica.app/Contents/MacOS/Multica
+ 1217     1 /usr/libexec/seserviced
+ 1218     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1219     1 /Applications/Tailscale.app/Contents/MacOS/Tailscale
+ 1220     1 /System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/XPCServices/extensionkitservice.xpc/Contents/MacOS/extensionkitservice
+ 1221     1 /System/Library/PrivateFrameworks/iCloudNotification.framework/iCloudNotificationAgent
+ 1222     1 /System/Library/PrivateFrameworks/CoreAnalytics.framework/Support/analyticsagent
+ 1225     1 /System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/Extensions/SafariWidgetExtension.appex/Contents/MacOS/SafariWidgetExtension
+ 1226     1 /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock
+ 1227     1 /System/Library/CoreServices/SystemUIServer.app/Contents/MacOS/SystemUIServer
+ 1228     1 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder
+ 1232     1 /System/Library/CoreServices/WallpaperAgent.app/Contents/MacOS/WallpaperAgent
+ 1233     1 /System/Library/Frameworks/QuickLookThumbnailing.framework/Support/com.apple.quicklook.ThumbnailsAgent
+ 1234     1 /System/Library/Frameworks/QuickLookUI.framework/Versions/A/XPCServices/QuickLookUIService.xpc/Contents/MacOS/QuickLookUIService
+ 1235     1 automountd
+ 1236     1 /System/Library/PrivateFrameworks/AMPDevices.framework/Versions/A/Support/AMPDeviceDiscoveryAgent
+ 1240     1 /usr/libexec/wallpaperexportd
+ 1241     1 /System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/XPCServices/extensionkitservice.xpc/Contents/MacOS/extensionkitservice
+ 1242     1 /System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService
+ 1243     1 /System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService
+ 1244     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1245     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1247     1 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension
+ 1248     1 /Library/Apple/System/Library/PrivateFrameworks/DeviceInterface.framework/Support/deviceinterfaced
+ 1249     1 /System/Applications/Weather.app/Contents/PlugIns/WeatherWidget.appex/Contents/MacOS/WeatherWidget
+ 1250     1 /usr/libexec/kernelmanager_helper
+ 1251     1 /System/Applications/Calendar.app/Contents/PlugIns/CalendarWidgetExtension.appex/Contents/MacOS/CalendarWidgetExtension
+ 1252     1 /System/Library/Frameworks/CryptoTokenKit.framework/ctkahp.bundle/Contents/MacOS/ctkahp
+ 1254     1 /System/Cryptexes/App/usr/libexec/AuthenticationServicesAgent
+ 1255     1 /System/Library/PrivateFrameworks/TextInputUIMacHelper.framework/Versions/A/XPCServices/CursorUIViewService.xpc/Contents/MacOS/CursorUIViewService
+ 1256     1 /System/Library/Frameworks/ColorSync.framework/Support/colorsync.useragent
+ 1257     1 /System/Library/Frameworks/ColorSync.framework/Versions/A/XPCServices/com.apple.ColorSyncXPCAgent.xpc/Contents/MacOS/com.apple.ColorSyncXPCAgent
+ 1260     1 /System/Library/Frameworks/CryptoTokenKit.framework/ctkahp.bundle/Contents/MacOS/ctkahp
+ 1262     1 /System/Library/PrivateFrameworks/AssetCacheServicesExtensions.framework/XPCServices/AssetCacheManagerService.xpc/Contents/MacOS/AssetCacheManagerService
+ 1263     1 /System/Applications/Shortcuts.app/Contents/PlugIns/ShortcutsWidgetExtension.appex/Contents/MacOS/ShortcutsWidgetExtension
+ 1264     1 /System/Applications/News.app/Contents/PlugIns/NewsToday2.appex/Contents/MacOS/NewsToday2
+ 1265     1 /System/Applications/Home.app/Contents/PlugIns/HomeEnergyWidgetsExtension.appex/Contents/MacOS/HomeEnergyWidgetsExtension
+ 1266     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+ 1267     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1268     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1269     1 /usr/libexec/SidecarRelay
+ 1272     1 /System/iOSSupport/System/Library/ExtensionKit/Extensions/KonaSynthesizer.appex/Contents/MacOS/KonaSynthesizer
+ 1274     1 /System/Library/PrivateFrameworks/MacinTalk.framework/PlugIns/MacinTalkAUSP.appex/Contents/MacOS/MacinTalkAUSP
+ 1276     1 /System/Library/PrivateFrameworks/MacinTalk.framework/PlugIns/WardaSynthesizer.appex/Contents/MacOS/WardaSynthesizer
+ 1277     1 /usr/libexec/metrickitd
+ 1278     1 /usr/libexec/loginitemregisterd
+ 1279     1 /usr/sbin/spindump
+ 1281     1 /System/iOSSupport/System/Library/ExtensionKit/Extensions/SiriAUSP.appex/Contents/MacOS/SiriAUSP
+ 1282     1 /usr/libexec/studentd
+ 1283     1 /usr/libexec/spindump_agent
+ 1287     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1288     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1289     1 /System/Library/PrivateFrameworks/StreamingZip.framework/Versions/A/XPCServices/com.apple.StreamingUnzipService.privileged.xpc/Contents/MacOS/com.apple.StreamingUnzipService.privileged
+ 1290     1 /System/Library/CoreServices/SubmitDiagInfo
+ 1294     1 /usr/libexec/keychainsharingmessagingd
+ 1295     1 /System/Library/PrivateFrameworks/CloudTelemetry.framework/Versions/A/XPCServices/CloudTelemetryService.xpc/Contents/MacOS/CloudTelemetryService
+ 1296     1 /System/iOSSupport/System/Library/ExtensionKit/Extensions/MauiAUSP.appex/Contents/MacOS/MauiAUSP
+ 1297     1 /usr/libexec/bluetoothuserd
+ 1298     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService
+ 1299     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1301     1 /System/Applications/Podcasts.app/Contents/PlugIns/PodcastsWidget.appex/Contents/MacOS/PodcastsWidget
+ 1302     1 /System/Cryptexes/App/usr/libexec/com.apple.Safari.History
+ 1303     1 /System/Library/PrivateFrameworks/CoreThreadCommissionerService.framework/CoreThreadCommissionerServiced
+ 1306     1 /Library/SystemExtensions/6F7A61B3-A2C0-4ECB-9C4F-4269C4F5D19D/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension
+ 1307     1 /System/Library/Services/AppleSpell.service/Contents/MacOS/AppleSpell
+ 1309     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+ 1313     1 /System/Library/CoreServices/Dock.app/Contents/XPCServices/com.apple.dock.external.extra.arm64.xpc/Contents/MacOS/com.apple.dock.external.extra.arm64
+ 1314     1 /System/Library/CoreServices/Dock.app/Contents/XPCServices/com.apple.dock.extra.xpc/Contents/MacOS/com.apple.dock.extra
+ 1315     1 /System/Library/PrivateFrameworks/PassKitCore.framework/passd
+ 1316     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1317     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1319     1 /System/Applications/News.app/Contents/PlugIns/NewsTag.appex/Contents/MacOS/NewsTag
+ 1320     1 /System/Applications/Clock.app/Contents/PlugIns/WorldClockWidget.appex/Contents/MacOS/WorldClockWidget
+ 1321     1 /System/Library/PrivateFrameworks/UniversalAccess.framework/Versions/A/Resources/universalAccessAuthWarn.app/Contents/MacOS/universalAccessAuthWarn
+ 1322     1 /System/Library/Frameworks/Contacts.framework/Support/postersyncd
+ 1324     1 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.170/Helpers/browser_crashpad_handler
+ 1326     1 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.170/Helpers/browser_crashpad_handler
+ 1327     1 /System/Library/PrivateFrameworks/WebPrivacy.framework/webprivacyd
+ 1328     1 /System/Library/PrivateFrameworks/Synapse.framework/Support/contentlinkingd
+ 1334     1 /System/Applications/Stocks.app/Contents/PlugIns/StocksWidget.appex/Contents/MacOS/StocksWidget
+ 1335     1 /System/Library/PrivateFrameworks/BusinessChatService.framework/businessservicesd
+ 1336     1 /System/Library/PrivateFrameworks/HearingCore.framework/heard
+ 1338     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1339     1 /usr/sbin/BTLEServerAgent
+ 1343     1 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/chrome_crashpad_handler
+ 1349     1 /System/Library/CoreServices/Spotlight.app/Contents/MacOS/Spotlight
+ 1355     1 /System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService
+ 1359     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1360     1 /System/Library/CoreServices/appplaceholdersyncd
+ 1361     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1362     1 /System/Library/Frameworks/Speech.framework/Versions/A/XPCServices/localspeechrecognition.xpc/Contents/MacOS/localspeechrecognition
+ 1363     1 /System/Library/PrivateFrameworks/AppStoreDaemon.framework/Support/appstoreagent
+ 1364     1 /System/Library/CoreServices/diagnostics_agent
+ 1365     1 /System/Library/PrivateFrameworks/GeoServices.framework/geodMachServiceBridge
+ 1366     1 /System/Library/PrivateFrameworks/PackageKit.framework/Resources/installd
+ 1370     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1371     1 /System/Library/PrivateFrameworks/InstallCoordination.framework/Support/installcoordinationd
+ 1372     1 /System/Library/PrivateFrameworks/AppStoreDaemon.framework/Versions/A/XPCServices/com.apple.AppStoreDaemon.StorePrivilegedODRService.xpc/Contents/MacOS/com.apple.AppStoreDaemon.StorePrivilegedODRService
+ 1373     1 /usr/sbin/distnoted
+ 1378  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper
+ 1380     1 /usr/libexec/inputanalyticsd
+ 1381     1 /usr/libexec/findmydevice-user-agent
+ 1384  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper
+ 1388     1 /System/Cryptexes/App/usr/libexec/SafariLaunchAgent
+ 1391     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1393     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1394  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper
+ 1395     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/AUCrashHandlerService.xpc/Contents/MacOS/AUCrashHandlerService
+ 1400     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1401     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1402     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1403     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 1404     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1406     1 /System/Library/PrivateFrameworks/AppleNeuralEngine.framework/XPCServices/ANECompilerService.xpc/Contents/MacOS/ANECompilerService
+ 1411  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+ 1420     1 /System/Applications/Reminders.app/Contents/PlugIns/RemindersWidgetExtension.appex/Contents/MacOS/RemindersWidgetExtension
+ 1421     1 /System/Applications/Home.app/Contents/PlugIns/HomeWidget.appex/Contents/MacOS/HomeWidget
+ 1422  1184 /Users/dazheng/.codex/plugins/cache/openai-bundled/chrome/latest/extension-host/macos/arm64/ChatGPT for Chrome
+ 1424     1 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/XPCServices/com.apple.CoreSimulator.CoreSimulatorService.xpc/Contents/MacOS/com.apple.CoreSimulator.CoreSimulatorService
+ 1432     1 /System/Cryptexes/App/usr/libexec/SafariNotificationAgent
+ 1440     1 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/bin/simdiskimaged
+ 1445     1 /System/Library/PrivateFrameworks/DiskImages2.framework/Versions/A/XPCServices/diskimagescontroller.xpc/Contents/MacOS/diskimagescontroller
+ 1447     1 /usr/libexec/diskimagesiod
+ 1448     1 /System/Library/CoreServices/Batteries.app/Contents/PlugIns/BatteriesAvocadoWidgetExtension.appex/Contents/MacOS/BatteriesAvocadoWidgetExtension
+ 1451     1 /usr/libexec/fskit_agent
+ 1455     1 /System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/Versions/A/XPCServices/MessagesBlastDoorService.xpc/Contents/MacOS/MessagesBlastDoorService
+ 1460     1 /usr/libexec/promotedcontentd
+ 1462     1 /usr/libexec/diskimagesiod
+ 1463     1 /System/Library/Image Capture/Support/icdd
+ 1469     1 /System/Applications/FindMy.app/Contents/PlugIns/FindMyWidgetItems.appex/Contents/MacOS/FindMyWidgetItems
+ 1472     1 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/XPCServices/SimLaunchHost.arm64.xpc/Contents/MacOS/SimLaunchHost.arm64
+ 1473     1 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/XPCServices/SimulatorTrampoline.xpc/Contents/MacOS/SimulatorTrampoline
+ 1475     1 /usr/libexec/fairplaydeviceidentityd
+ 1476     1 /System/Applications/Photos.app/Contents/PlugIns/PhotosReliveWidget.appex/Contents/MacOS/PhotosReliveWidget
+ 1477     1 /System/Library/PrivateFrameworks/NewDeviceOutreach.framework/ndoagent
+ 1479     1 /System/Applications/Notes.app/Contents/PlugIns/com.apple.Notes.WidgetExtension.appex/Contents/MacOS/com.apple.Notes.WidgetExtension
+ 1481     1 /System/Applications/FindMy.app/Contents/PlugIns/FindMyWidgetPeople.appex/Contents/MacOS/FindMyWidgetPeople
+ 1485     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+ 1488  1485 /bin/bash
+ 1502     1 /System/Library/CoreServices/PeopleViewService.app/Contents/PlugIns/PeopleWidget_macOSExtension.appex/Contents/MacOS/PeopleWidget_macOSExtension
+ 1507     1 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/SimStreamProcessorServices.simdeviceio/Contents/XPCServices/SimStreamProcessorService.xpc/Contents/MacOS/SimStreamProcessorService
+ 1517     1 /System/Applications/Journal.app/Contents/PlugIns/JournalWidgets.appex/Contents/MacOS/JournalWidgets
+ 1518     1 /System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/XPCServices/extensionkitservice.xpc/Contents/MacOS/extensionkitservice
+ 1519     1 /System/Library/PrivateFrameworks/PromotedContentJetSupport.framework/Versions/A/XPCServices/PromotedContentJetService.xpc/Contents/MacOS/PromotedContentJetService
+ 1520     1 /System/Applications/Calendar.app/Contents/Extensions/CalendarIntentsExtension.appex/Contents/MacOS/CalendarIntentsExtension
+ 1521     1 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/SimAudioProcessorServices.simdeviceio/Contents/XPCServices/SimAudioProcessorService.xpc/Contents/MacOS/SimAudioProcessorService
+ 1522     1 /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/CVMServer
+ 1528     1 /System/Library/CoreServices/Screen Time.app/Contents/PlugIns/ScreenTimeWidgetExtension.appex/Contents/MacOS/ScreenTimeWidgetExtension
+ 1529     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1530     1 /System/Library/Frameworks/MediaAccessibility.framework/Versions/A/XPCServices/com.apple.accessibility.mediaaccessibilityd.xpc/Contents/MacOS/com.apple.accessibility.mediaaccessibilityd
+ 1531     1 /System/Applications/Tips.app/Contents/PlugIns/TipsWidgetExtension.appex/Contents/MacOS/TipsWidgetExtension
+ 1535  1196 /Users/dazheng/Library/Application Support/iTerm2/iTermServer-3.6.11
+ 1536     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1538     1 /System/Applications/Journal.app/Contents/PlugIns/JournalWidgetsSecure.appex/Contents/MacOS/JournalWidgetsSecure
+ 1539     1 /Applications/iTerm.app/Contents/XPCServices/pidinfo.xpc/Contents/MacOS/pidinfo
+ 1540     1 /System/Library/PrivateFrameworks/StocksKit.framework/XPCServices/StocksKitService.xpc/Contents/MacOS/StocksKitService
+ 1542     1 /System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper
+ 1546     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1547     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1575     1 /System/Library/PrivateFrameworks/IntelligenceFlowContextRuntime.framework/Versions/A/intelligencecontextd
+ 1576     1 /System/Library/PrivateFrameworks/LockdownMode.framework/Versions/A/XPCServices/lockdownmoded
+ 1577     1 /System/Library/Frameworks/StoreKit.framework/Support/storekitagent
+ 1588     1 /System/Cryptexes/App/usr/libexec/SafariBookmarksSyncAgent
+ 1599     1 /System/Library/PrivateFrameworks/CloudTelemetry.framework/Versions/A/XPCServices/CloudTelemetryService.xpc/Contents/MacOS/CloudTelemetryService
+ 1600     1 /System/Library/PrivateFrameworks/XprotectFramework.framework/Versions/A/XPCServices/XProtectBridgeService.xpc/Contents/MacOS/XProtectBridgeService
+ 1608     1 /System/Library/PrivateFrameworks/SoftwareUpdate.framework/Resources/SoftwareUpdateNotificationManager.app/Contents/MacOS/SoftwareUpdateNotificationManager
+ 1616     1 /System/Library/PrivateFrameworks/WiFiPolicy.framework/XPCServices/WiFiCloudAssetsXPCService.xpc/Contents/MacOS/WiFiCloudAssetsXPCService
+ 1676     1 /System/Library/PrivateFrameworks/CoreEmbeddedSpeechRecognition.framework/Versions/A/XPCServices/com.apple.siri.embeddedspeech.xpc/Contents/MacOS/com.apple.siri.embeddedspeech
+ 1677     1 /System/Library/PrivateFrameworks/UARPAssetManager.framework/XPCServices/UARPAssetManagerServiceMobileAsset.xpc/Contents/MacOS/UARPAssetManagerServiceMobileAsset
+ 1704  1216 /Applications/Multica.app/Contents/Frameworks/Multica Helper (GPU).app/Contents/MacOS/Multica Helper (GPU)
+ 1705  1216 /Applications/Multica.app/Contents/Frameworks/Multica Helper.app/Contents/MacOS/Multica Helper
+ 1710     1 /System/Library/Frameworks/InputMethodKit.framework/Resources/imklaunchagent
+ 1712     1 /System/Library/CoreServices/Siri.app/Contents/MacOS/Siri
+ 1714     1 /System/Library/PrivateFrameworks/AskPermission.framework/Versions/A/Resources/askpermissiond
+ 1716     1 /System/Library/CoreServices/AirPlayUIAgent.app/Contents/MacOS/AirPlayUIAgent
+ 1721     1 /System/Library/CoreServices/TextInputMenuAgent.app/Contents/MacOS/TextInputMenuAgent
+ 1726     1 /Applications/Magnet.app/Contents/MacOS/Magnet
+ 1727     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1731     1 /System/Library/PrivateFrameworks/FindMyMac.framework/Resources/FindMyMacd
+ 1732  1216 /Applications/Multica.app/Contents/Frameworks/Multica Helper (Renderer).app/Contents/MacOS/Multica Helper (Renderer)
+ 1734     1 /System/Library/CoreServices/TextInputSwitcher.app/Contents/MacOS/TextInputSwitcher
+ 1735     1 /Applications/Flycut.app/Contents/MacOS/Flycut
+ 1736     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 1741     1 /Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica
+ 1822  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+ 1927     1 /System/Library/PrivateFrameworks/DeviceCheckInternal.framework/devicecheckd
+ 1966 99449 sleep
+ 2068     1 /usr/libexec/diagnosticd
+ 2078     1 /System/Library/CoreServices/Setup Assistant.app/Contents/Resources/mbuseragent
+ 2083     1 /System/Library/PrivateFrameworks/CommerceKit.framework/Versions/A/Resources/commerce
+ 2159     1 /usr/libexec/taskgated
+ 2369     1 /bin/sh
+ 2384  2369 codex
+ 2561     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+ 2600     1 /System/Library/PrivateFrameworks/GeoServices.framework/Versions/A/XPCServices/com.apple.geod.xpc/Contents/MacOS/com.apple.geod
+ 2611     1 /usr/libexec/secinitd
+ 2621     1 /usr/libexec/textcomposerd
+ 2623     1 /System/Library/ExtensionKit/Extensions/TGOnDeviceInferenceProviderService.appex/Contents/MacOS/TGOnDeviceInferenceProviderService
+ 2625     1 /usr/sbin/distnoted
+ 2630     1 /System/Library/PrivateFrameworks/WorkflowKit.framework/XPCServices/ShortcutsViewService.xpc/Contents/MacOS/ShortcutsViewService
+ 2632     1 /System/Library/ExtensionKit/Extensions/GenerativeExperiencesSafetyInferenceProvider.appex/Contents/MacOS/GenerativeExperiencesSafetyInferenceProvider
+ 2638     1 /usr/sbin/cfprefsd
+ 2647     1 /usr/libexec/trustd
+ 2652     1 /usr/libexec/tipsd
+ 2657     1 /usr/libexec/trustd
+ 2658     1 /usr/libexec/secd
+ 2667     1 /System/Library/Frameworks/Contacts.framework/Support/contactsd
+ 2695     1 /System/Library/PrivateFrameworks/CoreFP.framework/Versions/A/XPCServices/com.apple.fpsd.arcadeservice.xpc/Contents/MacOS/com.apple.fpsd.arcadeservice
+ 2696     1 /usr/sbin/distnoted
+ 2697     1 /usr/libexec/containermanagerd
+ 2716     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker
+ 2717     1 /Library/Apple/System/Library/CoreServices/XProtect.app/Contents/XPCServices/XProtectPluginService.xpc/Contents/MacOS/XProtectPluginService
+ 2721     1 /System/Library/PrivateFrameworks/HomeKitEvents.framework/Support/homeeventsd
+ 2722     1 /System/Library/PrivateFrameworks/DataAccess.framework/Support/dataaccessd
+ 2724     1 /System/Library/PrivateFrameworks/People.framework/peopled
+ 2725     1 /usr/libexec/proactived
+ 2741     1 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/Support/fudHelperAgent
+ 2742     1 /usr/libexec/adprivacyd
+ 2754     1 /System/Library/CoreServices/CrashReporterSupportHelper
+ 2773     1 /System/Library/ExtensionKit/Extensions/WallpaperSonomaExtension.appex/Contents/MacOS/WallpaperSonomaExtension
+ 2774     1 /System/Library/ExtensionKit/Extensions/WallpaperLegacyExtension.appex/Contents/MacOS/WallpaperLegacyExtension
+ 2775     1 /System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension
+ 2776     1 /System/Library/ExtensionKit/Extensions/WallpaperGradientExtension.appex/Contents/MacOS/WallpaperGradientExtension
+ 2777     1 /System/Library/ExtensionKit/Extensions/WallpaperSequoiaExtension.appex/Contents/MacOS/WallpaperSequoiaExtension
+ 2778     1 /System/Library/ExtensionKit/Extensions/WallpaperDynamicExtension.appex/Contents/MacOS/WallpaperDynamicExtension
+ 2779     1 /System/Library/ExtensionKit/Extensions/NeptuneOneWallpaper.appex/Contents/MacOS/NeptuneOneWallpaper
+ 2780     1 /System/Library/ExtensionKit/Extensions/WallpaperMacintoshExtension.appex/Contents/MacOS/WallpaperMacintoshExtension
+ 2797     1 /System/Library/PrivateFrameworks/WeatherDaemon.framework/weatherd
+ 2813     1 /System/Library/PrivateFrameworks/SafariSafeBrowsing.framework/com.apple.Safari.SafeBrowsing.Service
+ 2814     1 /System/Library/PrivateFrameworks/ScreenTimeSettingsFoundation.framework/Versions/A/ScreenTimeSettingsAgent
+ 2836     1 /System/Library/CoreServices/Siri.app/Contents/XPCServices/SiriNCService.xpc/Contents/MacOS/SiriNCService
+ 2853     1 /System/Library/PrivateFrameworks/AppleAccountTransparency.framework/Versions/A/Resources/appleaccounttransparencyd
+ 2867     1 /System/Library/PrivateFrameworks/SiriSuggestionsSupport.framework/Versions/A/XPCServices/SiriSuggestionsBookkeepingService.xpc/Contents/MacOS/SiriSuggestionsBookkeepingService
+ 2884     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/remotemanagementd
+ 2887     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/SecuritySubscriber.xpc/Contents/MacOS/SecuritySubscriber
+ 2888     1 /usr/sbin/distnoted
+ 2889     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/InteractiveLegacyProfilesSubscriber.xpc/Contents/MacOS/InteractiveLegacyProfilesSubscriber
+ 2890     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ScreenSharingSubscriber.xpc/Contents/MacOS/ScreenSharingSubscriber
+ 2893     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/LegacyProfilesSubscriber.xpc/Contents/MacOS/LegacyProfilesSubscriber
+ 2894     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/PasscodeSettingsSubscriber.xpc/Contents/MacOS/PasscodeSettingsSubscriber
+ 2895     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/DiskManagementSubscriber.xpc/Contents/MacOS/DiskManagementSubscriber
+ 2896     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ManagedPreferencesSubscriber.xpc/Contents/MacOS/ManagedPreferencesSubscriber
+ 2897     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/SoftwareUpdateSubscriber.xpc/Contents/MacOS/SoftwareUpdateSubscriber
+ 2898     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/MigrationSubscriber.xpc/Contents/MacOS/MigrationSubscriber
+ 2899     1 /System/Library/PrivateFrameworks/SystemMigration.framework/Resources/systemmigrationd
+ 2900     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ManagedAppsSubscriber.xpc/Contents/MacOS/ManagedAppsSubscriber
+ 2901     1 /System/Library/Frameworks/ManagedAppDistribution.framework/Support/managedappdistributiond
+ 2902     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ManagementTestSubscriber.xpc/Contents/MacOS/ManagementTestSubscriber
+ 2903     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ManagedConfigurationFilesSubscriber.xpc/Contents/MacOS/ManagedConfigurationFilesSubscriber
+ 2913     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 2918     1 /usr/libexec/naturallanguaged
+ 2967     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/managedcorespotlightd
+ 2975     1 /System/Library/PrivateFrameworks/IntelligencePlatformCore.framework/Versions/A/intelligenceplatformd
+ 2990     1 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/SpeechSynthesis.framework/Versions/A/XPCServices/SpeechSynthesisServerXPC.xpc/Contents/MacOS/SpeechSynthesisServerXPC
+ 2995     1 /usr/libexec/icloudwebd
+ 3006     1 /System/Library/CoreServices/Dock.app/Contents/XPCServices/DockHelper.xpc/Contents/MacOS/DockHelper
+ 3007     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 3008     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 3252     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+ 3525     1 /usr/libexec/feedbackd
+ 3840     1 /usr/libexec/filevaultd
+ 3994     1 /usr/libexec/mlhostd
+ 3995     1 /System/Library/PrivateFrameworks/IntelligenceTasksEngine.framework/Support/intelligencetasksd
+ 3996     1 /System/Cryptexes/App/usr/libexec/PasswordBreachAgent
+ 3997     1 /System/Library/PrivateFrameworks/CloudTelemetry.framework/Versions/A/XPCServices/CloudTelemetryService.xpc/Contents/MacOS/CloudTelemetryService
+ 4032     1 /usr/libexec/ASPCarryLog
+ 4033     1 /usr/libexec/backgroundassets.user
+ 4037     1 /System/Library/PrivateFrameworks/StreamingExtractor.framework/Versions/A/XPCServices/STExtractionService.privileged.xpc/Contents/MacOS/STExtractionService.privileged
+ 4441 99137 bash
+ 4445  4441 bun
+ 4788 10347 sleep
+ 5023     1 /System/Library/PrivateFrameworks/XprotectFramework.framework/Versions/A/XPCServices/XprotectService.xpc/Contents/MacOS/XprotectService
+ 5244     1 /System/Library/PrivateFrameworks/SiriAnalytics.framework/Versions/A/XPCServices/SAExtensionOrchestrator.xpc/Contents/MacOS/SAExtensionOrchestrator
+ 5245     1 /System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/XPCServices/extensionkitservice.xpc/Contents/MacOS/extensionkitservice
+ 5246     1 /System/Library/ExtensionKit/Extensions/GMSSELFIngestor.appex/Contents/MacOS/GMSSELFIngestor
+ 5247     1 /System/Library/ExtensionKit/Extensions/IFTranscriptSELFIngestor.appex/Contents/MacOS/IFTranscriptSELFIngestor
+ 5249     1 /System/Library/ExtensionKit/Extensions/BiomeSELFIngestor.appex/Contents/MacOS/BiomeSELFIngestor
+ 5252     1 /System/Library/ExtensionKit/Extensions/IFTelemetrySELFIngestor.appex/Contents/MacOS/IFTelemetrySELFIngestor
+ 5269     1 /usr/bin/ssh-agent
+ 5696     1 /usr/libexec/mmaintenanced
+ 5698     1 /System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/XPCServices/extensionkitservice.xpc/Contents/MacOS/extensionkitservice
+ 5708     1 /usr/sbin/cfprefsd
+ 5709     1 /usr/sbin/cfprefsd
+ 5710     1 /usr/sbin/cfprefsd
+ 5711     1 /usr/sbin/cfprefsd
+ 5713     1 /usr/sbin/cfprefsd
+ 5755     1 /usr/sbin/cfprefsd
+ 5756     1 /usr/sbin/cfprefsd
+ 5757     1 /usr/sbin/cfprefsd
+ 5758     1 /usr/sbin/cfprefsd
+ 5759     1 /usr/sbin/cfprefsd
+ 5906     1 /Applications/omi-conversations-canonical.app/Contents/MacOS/Omi Computer
+ 5934  5906 /Applications/omi-conversations-canonical.app/Contents/Resources/Omi Computer_Omi Computer.bundle/Contents/Resources/node
+ 5939     1 /usr/libexec/mlruntimed
+ 5955     1 /Users/dazheng/.darkbloom/Darkbloom.app/Contents/MacOS/darkbloom
+ 5962     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+ 5963  5962 /bin/bash
+ 5979  5955 /usr/bin/caffeinate
+ 5981     1 /usr/libexec/betaenrollmentagent
+ 5982     1 /usr/libexec/betaenrollmentd
+ 6012     1 zsh
+ 6024  6012 darkbloom
+ 6032  6024 /bin/ps
+ 6087  5934 pi
+ 6118     1 /System/Library/ExtensionKit/Extensions/TGOnDeviceInferenceProviderService.appex/Contents/MacOS/TGOnDeviceInferenceProviderService
+ 6180     1 /usr/libexec/seputil
+ 6240     1 /System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha
+ 6312     1 darkbloom
+ 6322  6312 /bin/ps
+ 6609     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 6610     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 6613     1 /System/Library/PrivateFrameworks/BookKit.framework/Versions/A/XPCServices/com.apple.BKAgentService.xpc/Contents/MacOS/com.apple.BKAgentService
+ 6767     1 /System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/ThemeWidgetControlViewService.xpc/Contents/MacOS/ThemeWidgetControlViewService
+ 7219     1 sshd-session: dazheng [priv]
+ 7236  7219 <defunct>
+ 7320 79150 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+ 7321 79150 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+ 7358 79150 /Applications/ChatGPT.app/Contents/Resources/codex
+ 7460     1 /Applications/Claude.app/Contents/MacOS/Claude
+ 7471     1 /Applications/Claude.app/Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler
+ 7472  7460 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper
+ 7474  7460 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper
+ 7496  7460 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)
+ 7504  7460 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)
+ 7507  7460 /Applications/Claude.app/Contents/Helpers/disclaimer
+ 7508  7507 /Applications/Context for Claude.app/Contents/MacOS/context-for-claude-mcp
+ 7534  7460 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper
+ 7535  7460 /Applications/Claude.app/Contents/Helpers/disclaimer
+ 7536  7535 /Applications/Context for Claude.app/Contents/MacOS/context-for-claude-mcp
+ 7537  7460 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper
+ 7538  7460 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper
+ 7597 73628 sleep
+ 7606 75805 sleep
+ 7769  1488 sleep
+ 7777     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 7780     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+ 8145 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Renderer).app/Contents/MacOS/Codex (Renderer)
+ 8163 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Service).app/Contents/MacOS/Codex (Service)
+ 8164 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Service).app/Contents/MacOS/Codex (Service)
+ 8446     1 /usr/libexec/DataDetectorsSourceAccess
+ 9080     1 /System/Library/Frameworks/CoreSpotlight.framework/spotlightknowledged
+ 9278 18244 sleep
+ 9780 35959 sleep
+ 9855     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+ 9865  9855 /bin/bash
+ 9993  7219 sshd-session: dazheng@notty
+10194     1 /System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService
+10216     1 /System/Library/PrivateFrameworks/CharacterPicker.framework/Versions/A/XPCServices/com.apple.CharacterPicker.FileService.xpc/Contents/MacOS/com.apple.CharacterPicker.FileService
+10217     1 /System/Library/PrivateFrameworks/Stickers.framework/Support/stickersd
+10218  9993 /usr/libexec/sftp-server
+10288 27379 bash
+10347     1 /bin/bash
+10414 74402 /Users/dazheng/.claude/remote/ccd-cli/2.1.246
+10515 10414 /Applications/Context for Claude.app/Contents/MacOS/context-for-claude-mcp
+10627 74402 /Users/dazheng/.claude/remote/ccd-cli/2.1.247
+10642 10627 /Applications/Context for Claude.app/Contents/MacOS/context-for-claude-mcp
+10685  5963 sleep
+10757     1 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/XPCServices/EAUpdaterService.xpc/Contents/MacOS/EAUpdaterService
+10816  9993 /Users/dazheng/.claude/remote/srv/7d193f89fc02cf1035a391245312e34ad419f63e/server
+11284     1 /System/Library/PrivateFrameworks/UniversalAccess.framework/Versions/A/Resources/AXVisualSupportAgent.app/Contents/MacOS/AXVisualSupportAgent
+11289 21875 sleep
+11404     1 /System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper
+11409     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+11410     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+11809 76589 sleep
+11810  9865 sleep
+11853 22184 sleep
+12136 74708 sleep
+12190     1 /usr/libexec/usbpowerd
+12191     1 /System/Library/CryptoTokenKit/com.apple.ifdreader.slotd/Contents/MacOS/com.apple.ifdreader
+12195     1 /System/Library/PrivateFrameworks/MobileDevice.framework/Resources/MobileDeviceUpdater.app/Contents/MacOS/MobileDeviceUpdater
+12199     1 /Library/Apple/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/XPCServices/MDRemoteServiceSupport.xpc/Contents/MacOS/MDRemoteServiceSupport
+12343 88209 sleep
+13230     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
+13675 46646 tsserver[6.0.3]: syntax
+13677 46646 tsserver[6.0.3]: semantic
+13685 19945 Cursor Helper (Plugin): extension-host jit-beta-rollout [1-14]
+13692 13677 /Applications/Cursor.app/Contents/Resources/app/resources/helpers/node
+13720 13685 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)
+13726 19945 Cursor Helper (Plugin): extension-host upstream-keep-clean [1-15]
+13753 89381 sleep
+13790 74882 sleep
+13812 19945 Cursor Helper: fileWatcher [1:9e25b31c9d572394083062d9fe42a1b6]
+13850 82034 sleep
+13851 35129 sleep
+13866 13726 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)
+13932 19945 Cursor Helper: fileWatcher [1:120b37a90f642e51cec231614b5e56d5]
+14173 20408 sleep
+14900     1 /System/Library/PrivateFrameworks/CallHistory.framework/Support/CallHistoryPluginHelper
+15275 27379 /bin/zsh
+15358 15275 bash
+15375 62647 sleep
+15541 27379 /Applications/Xcode.app/Contents/Developer/usr/bin/make
+15759     1 /Users/dazheng/.hermes/hermes-agent/venv/bin/python
+15760 15759 /Users/dazheng/.hermes/hermes-agent/venv/bin/python
+15925 15541 go
+16184 15925 /var/folders/3v/4wd8xf9s0z175zhynpxrt4g80000gn/T/go-build1738175531/b001/exe/bundle
+16403 15358 sh
+16465 16403 sh
+16466 16465 bash
+16467 16465 sed
+16468 16465 head
+16484 70146 (sleep)
+16488 10288 (sleep)
+16490 16184 /bin/ps
+16636     1 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/SpeechSynthesis.framework/Versions/A/XPCServices/SpeechSynthesisServerXPC.xpc/Contents/MacOS/SpeechSynthesisServerXPC
+16664  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+16666  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+16668  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+16673  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+16674  1184 /System/Cryptexes/App/System/Library/CoreServices/PasswordManagerBrowserExtensionHelper.app/Contents/MacOS/PasswordManagerBrowserExtensionHelper
+16680  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper
+16719     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTEncoderXPCService.xpc/Contents/MacOS/VTEncoderXPCService
+16779     1 /System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper
+16782  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+16783     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService
+16800  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+17350     1 /System/Library/PrivateFrameworks/IntelligencePlatformCompute.framework/Versions/A/XPCServices/IntelligencePlatformComputeService.xpc/Contents/MacOS/IntelligencePlatformComputeService
+17516     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+17517 17516 /bin/bash
+17945     1 /System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService
+18231     1 bash
+18243 18231 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+18244 18243 /bin/bash
+19463     1 /System/Library/PrivateFrameworks/AppleVirtualPlatform.framework/Versions/A/XPCServices/AppleVirtualPlatformSystemService.xpc/Contents/MacOS/AppleVirtualPlatformSystemService
+19467     1 /System/Library/PrivateFrameworks/CoreLSKD.framework/Versions/A/lskdd
+19471     1 /usr/libexec/dhcp6d
+19623     1 sshd-session: dazheng [priv]
+19628 19623 <defunct>
+19650 19623 sshd-session: dazheng@notty
+19652 19650 zsh
+19663 19652 /Users/dazheng/.darkbloom/Darkbloom.app/Contents/MacOS/darkbloom
+19849 19663 /bin/ps
+19945     1 /Applications/Cursor.app/Contents/MacOS/Cursor
+19955     1 /Applications/Cursor.app/Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler
+19956 19945 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper
+19958 19945 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper
+19961 19945 Cursor Helper: shared-process
+19963 19945 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
+20016 19945 Cursor Helper: mcp-process
+20018     1 /System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper
+20023 19945 Cursor Helper: fileWatcher [1:empty-window]
+20028 19945 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper
+20029     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+20066 19945 Cursor Helper: conversation-search
+20166     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+20170     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+20188 19945 Cursor Helper: fileWatcher [1:faba3b82b71b3d8f19a38ac127775dd5]
+20247     1 /Users/dazheng/Library/Application Support/Cursor/User/globalStorage/anysphere.cursor-agent-worker/agent-cli/.local/bin/cursor-agent
+20329     1 /System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper
+20337     1 /System/Library/PrivateFrameworks/MediaAnalysisAccess.framework/Versions/A/XPCServices/mediaanalysisd-access.xpc/Contents/MacOS/mediaanalysisd-access
+20408     1 /bin/bash
+20780     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService
+21071     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+21214 19945 Cursor Helper: terminal pty-host
+21409     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+21695     1 /System/Library/PrivateFrameworks/AOSKit.framework/Versions/A/XPCServices/com.apple.iCloudHelper.xpc/Contents/MacOS/com.apple.iCloudHelper
+21789     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+21837     1 /Applications/Xcode.app/Contents/Developer/usr/bin/make
+21861 21837 bash
+21862 21861 bash
+21874 21862 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+21875 21874 /bin/bash
+21976     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+22024     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTEncoderXPCService.xpc/Contents/MacOS/VTEncoderXPCService
+22179     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+22184 22179 /bin/bash
+22588     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+22910     1 /opt/homebrew/Cellar/node_exporter/1.12.1/bin/node_exporter
+23737  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+23935     1 /usr/libexec/ciphermld
+24360     1 /System/Library/PrivateFrameworks/IDSBlastDoorSupport.framework/Versions/A/XPCServices/IDSBlastDoorService.xpc/Contents/MacOS/IDSBlastDoorService
+24407     1 /System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/Versions/A/XPCServices/MessagesBlastDoorService.xpc/Contents/MacOS/MessagesBlastDoorService
+24573     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+24574     1 /System/Library/PrivateFrameworks/MediaConversionService.framework/Versions/A/XPCServices/com.apple.photos.ImageConversionService.xpc/Contents/MacOS/com.apple.photos.ImageConversionService
+24575     1 /System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/Versions/A/XPCServices/HubbleBlastDoorService.xpc/Contents/MacOS/HubbleBlastDoorService
+24714     1 /usr/libexec/PerfPowerServices
+24723 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+24724 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+25713     1 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/SpeechSynthesis.framework/Versions/A/XPCServices/SpeechSynthesisServerXPC.xpc/Contents/MacOS/SpeechSynthesisServerXPC
+25870     1 /Applications/Grok Bot.app/Contents/MacOS/Grok Bot
+25892     1 /Applications/Grok Bot.app/Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler
+25893 25870 /Applications/Grok Bot.app/Contents/Frameworks/Grok Bot Helper.app/Contents/MacOS/Grok Bot Helper
+25895 25870 /Applications/Grok Bot.app/Contents/Frameworks/Grok Bot Helper.app/Contents/MacOS/Grok Bot Helper
+25896 25870 /Applications/Grok Bot.app/Contents/Frameworks/Grok Bot Helper (Renderer).app/Contents/MacOS/Grok Bot Helper (Renderer)
+25897     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+25899     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+25901 25870 /Applications/Grok Bot.app/Contents/Frameworks/Grok Bot Helper.app/Contents/MacOS/Grok Bot Helper
+25904 25870 /Applications/Grok Bot.app/Contents/Frameworks/Grok Bot Helper.app/Contents/MacOS/Grok Bot Helper
+25905 25870 /Applications/Grok Bot.app/Contents/Frameworks/Grok Bot Helper.app/Contents/MacOS/Grok Bot Helper
+25911 25870 /Applications/Grok Bot.app/Contents/MacOS/Grok Bot
+26266     1 /usr/bin/caffeinate
+26851  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+26863     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+27171     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+27302     1 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT
+27339     1 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/browser_crashpad_handler
+27341     1 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/browser_crashpad_handler
+27345 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Service).app/Contents/MacOS/Codex (Service)
+27346 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Service).app/Contents/MacOS/Codex (Service)
+27347 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Service).app/Contents/MacOS/Codex (Service)
+27377 27302 /Applications/ChatGPT.app/Contents/Resources/native/bare-modifier-monitor
+27379 27302 /Applications/ChatGPT.app/Contents/Resources/codex
+27389 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Renderer).app/Contents/MacOS/Codex (Renderer)
+27390 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Renderer).app/Contents/MacOS/Codex (Renderer)
+27402 27302 /Applications/ChatGPT.app/Contents/Resources/native/bare-modifier-monitor
+27403 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Renderer).app/Contents/MacOS/Codex (Renderer)
+27420 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Renderer).app/Contents/MacOS/Codex (Renderer)
+27423     1 /System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper
+27433 27302 /Users/dazheng/.codex/computer-use/Codex Computer Use.app/Contents/MacOS/SkyComputerUseService
+27559     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTEncoderXPCService.xpc/Contents/MacOS/VTEncoderXPCService
+27618 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+27620 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+27973 27379 /Applications/ChatGPT.app/Contents/Resources/codex-code-mode-host
+28525     1 /System/Library/CoreServices/ReportSystemMemory
+28678  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+29281     1 /System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/Versions/A/XPCServices/MessagesBlastDoorService.xpc/Contents/MacOS/MessagesBlastDoorService
+29283     1 /System/Library/PrivateFrameworks/NewsDaemon.framework/newsd
+29336     1 /usr/libexec/spotlightknowledged.updater
+29391     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+29603 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+29604 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+29987     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+29988     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+30064     1 zsh
+30068 30064 /Users/dazheng/.darkbloom/Darkbloom.app/Contents/MacOS/darkbloom
+30378 24724 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+30379 24724 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+30395 30068 /bin/ps
+30396 24724 /Applications/ChatGPT.app/Contents/Resources/codex
+30537     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+30753     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+31190     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService
+31705 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+31706 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+31714     1 /Library/Developer/PrivateFrameworks/CoreDevice.framework/Versions/A/XPCServices/CoreDeviceService.xpc/Contents/MacOS/CoreDeviceService
+31733     1 /Library/Apple/System/Library/PrivateFrameworks/RemotePairing.framework/Versions/A/XPCServices/remotepairingd.xpc/Contents/MacOS/remotepairingd
+31734     1 /Library/Apple/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/XPCServices/MDRemoteServiceSupport.xpc/Contents/MacOS/MDRemoteServiceSupport
+31745     1 /Library/Apple/System/Library/PrivateFrameworks/RemotePairing.framework/Versions/A/Resources/bin/RemotePairingDataVaultHelper
+31794 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+31795 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+31819     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+32247     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+32517 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+32518 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+33151 27379 /bin/zsh
+33355     1 /System/Library/CoreServices/diagnosticservicesd
+33563 33151 /tmp/hostctl-plan-candidate
+33564 33151 jq
+35129     1 /bin/bash
+35324     1 /bin/bash
+35796 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+35797 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+35959     1 /bin/bash
+36303     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+36745     1 /usr/sbin/bluetoothd
+36751     1 /System/Library/DriverExtensions/AppleCentauriAlpha.dext/AppleCentauriAlpha
+36752     1 /System/Library/DriverExtensions/AppleCentauriControl.dext/AppleCentauriControl
+36753     1 /System/Library/DriverExtensions/AppleCentauriBeta.dext/AppleCentauriBeta
+36766     1 /System/Library/DriverExtensions/IOUserBluetoothSerialDriver.dext/IOUserBluetoothSerialDriver
+37576     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdwrite
+37579     1 /System/Library/CoreServices/UserNotificationCenter.app/Contents/MacOS/UserNotificationCenter
+37593     1 /usr/libexec/misagent
+37631     1 /System/Library/PrivateFrameworks/AutomationMode.framework/automationmode-writer
+37694     1 /usr/libexec/appleidsetupd
+37836  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+37923     1 /System/Library/PrivateFrameworks/RecoveryOS.framework/Versions/A/XPCServices/recoveryos_lockout_service.xpc/Contents/MacOS/recoveryos_lockout_service
+38531     1 /usr/libexec/wifivelocityd
+39234     1 /usr/libexec/remindd
+39549     1 /Applications/Telegram.app/Contents/MacOS/Telegram
+39559     1 /Applications/Telegram.app/Contents/Helpers/crashpad_handler
+39565     1 /System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper
+40235     1 sshd-session: dazheng [priv]
+40243 40235 <defunct>
+40321 40235 sshd-session: dazheng@notty
+40327 40321 bash
+41101 40327 hostctl
+41450 32517 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+41451 32517 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+41457 32517 /Applications/ChatGPT.app/Contents/Resources/codex
+41761  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+41764  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+41777  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+41789  1184 /Users/dazheng/.codex/plugins/cache/openai-bundled/chrome/latest/extension-host/macos/arm64/ChatGPT for Chrome
+41801  1184 /System/Cryptexes/App/System/Library/CoreServices/PasswordManagerBrowserExtensionHelper.app/Contents/MacOS/PasswordManagerBrowserExtensionHelper
+42201 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Renderer).app/Contents/MacOS/Codex (Renderer)
+43087     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+43474     1 /usr/libexec/microstackshot
+43627  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+43713 27618 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+43714 27618 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+43736 27618 /Applications/ChatGPT.app/Contents/Resources/codex
+46419     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+46645 19945 Cursor Helper (Plugin): extension-host Agents Window [1-10]
+46646 19945 Cursor Helper (Plugin): extension-host omi [1-11]
+46695 46645 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)
+46766 46646 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)
+46850     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+47250 19945 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
+47255 19945 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
+47283 10288 bash
+47285 47283 .venv/bin/python
+49098     1 /System/Library/PrivateFrameworks/SafariFoundation.framework/Versions/A/XPCServices/CredentialProviderExtensionHelper.xpc/Contents/MacOS/CredentialProviderExtensionHelper
+49099     1 /System/Library/Frameworks/AuthenticationServices.framework/Versions/A/XPCServices/com.apple.AuthenticationServices.Helper.xpc/Contents/MacOS/com.apple.AuthenticationServices.Helper
+49196     1 /Users/dazheng/.local/bin/hostctl
+49613     1 /System/Library/PrivateFrameworks/Noticeboard.framework/Versions/A/Resources/nbagent.app/Contents/MacOS/nbagent
+49615     1 /System/Library/PrivateFrameworks/Noticeboard.framework/Versions/A/Resources/nbstated
+50178     1 /System/Library/Frameworks/NetFS.framework/Versions/A/XPCServices/PlugInLibraryService.xpc/Contents/MacOS/PlugInLibraryService
+50392     1 /System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/Versions/A/XPCServices/MessagesBlastDoorService.xpc/Contents/MacOS/MessagesBlastDoorService
+50417     1 /System/Library/PrivateFrameworks/IMTranscoding.framework/XPCServices/IMTranscoderAgent.xpc/Contents/MacOS/IMTranscoderAgent
+50418     1 /System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/Versions/A/XPCServices/MessagesBlastDoorService.xpc/Contents/MacOS/MessagesBlastDoorService
+50420     1 /System/Library/PrivateFrameworks/ToneLibrary.framework/Versions/A/XPCServices/com.apple.tonelibraryd.xpc/Contents/MacOS/com.apple.tonelibraryd
+50425     1 /System/Library/Frameworks/Intents.framework/XPCServices/intents_helper.xpc/Contents/MacOS/intents_helper
+50438     1 /System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService
+50471     1 /System/Library/Frameworks/Intents.framework/XPCServices/intents_helper.xpc/Contents/MacOS/intents_helper
+50472     1 /System/Applications/Messages.app/Contents/PlugIns/Messages Assistant Extension.appex/Contents/MacOS/Messages Assistant Extension
+51139     1 /usr/libexec/griddatad
+51156     1 /usr/libexec/tzd
+51157     1 /System/Library/PrivateFrameworks/XprotectFramework.framework/Versions/A/XPCServices/XProtectUpdateService.xpc/Contents/MacOS/XProtectUpdateService
+51684     1 /System/Library/CoreServices/EscrowSecurityAlert.app/Contents/MacOS/EscrowSecurityAlert
+51801     1 /System/Library/PrivateFrameworks/AppleNeuralEngine.framework/XPCServices/ANEStorageMaintainer.xpc/Contents/MacOS/ANEStorageMaintainer
+51803     1 /usr/sbin/distnoted
+51804     1 /usr/sbin/cfprefsd
+52573     1 /System/Library/PrivateFrameworks/AppleNeuralEngine.framework/XPCServices/ANEStorageMaintainer.xpc/Contents/MacOS/ANEStorageMaintainer
+52575     1 /usr/libexec/sysdiagnosed
+52679     1 /System/Library/PrivateFrameworks/AssistantServices.framework/Versions/A/XPCServices/media-indexer.xpc/Contents/MacOS/media-indexer
+52681     1 /System/Library/PrivateFrameworks/AMPLibrary.framework/Versions/A/Support/AMPLibraryAgent
+52682     1 /System/Library/PrivateFrameworks/PodcastServices.framework/XPCServices/PodcastContentService.xpc/Contents/MacOS/PodcastContentService
+52683     1 /System/Library/PrivateFrameworks/AMPLibrary.framework/Versions/A/Support/AMPArtworkAgent
+52684     1 /System/Library/PrivateFrameworks/Categories.framework/Versions/A/XPCServices/CategoriesService.xpc/Contents/MacOS/CategoriesService
+52898     1 /System/Library/Frameworks/PaperKit.framework/Contents/LinkedNotesUIService.app/Contents/MacOS/LinkedNotesUIService
+52899     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+52906     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+52907     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+52933     1 /System/Library/CoreServices/UserPictureSyncAgent
+52935     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService
+52938     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService
+53101     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+54073  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+55272     1 /bin/bash
+55594 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Renderer).app/Contents/MacOS/Codex (Renderer)
+55708     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+56008  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+56216     1 /Users/dazheng/.darkbloom/Darkbloom.app/Contents/MacOS/darkbloom
+56958     1 /System/iOSSupport/System/Library/PrivateFrameworks/HomeEnergyDaemon.framework/Support/homeenergyd
+57152     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+57946     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+58656 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+58657 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+59290 27302 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.174/Helpers/Codex (Renderer).app/Contents/MacOS/Codex (Renderer)
+60601     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+60754     1 /System/Library/PrivateFrameworks/PrivateCloudCompute.framework/privatecloudcomputed.app/Contents/MacOS/privatecloudcomputed
+60761     1 /System/Library/PrivateFrameworks/GeoAnalytics.framework/geoanalyticsd
+60763     1 /System/Library/PrivateFrameworks/CloudTelemetry.framework/Versions/A/XPCServices/CloudTelemetryService.xpc/Contents/MacOS/CloudTelemetryService
+60989  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+61058  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper
+61064     1 /usr/libexec/dprivacyd
+61108     1 /System/Library/PrivateFrameworks/ContactsDonation.framework/Versions/A/Support/contactsdonationagent
+61524 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+62057  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+62060  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+62647     1 /bin/zsh
+63738 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+63739 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+63768     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+63769     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+64594     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+64595     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+65690     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+65865 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+66100     1 /System/Library/PrivateFrameworks/AmbientDisplay.framework/Versions/A/XPCServices/com.apple.AmbientDisplayAgent.xpc/Contents/MacOS/com.apple.AmbientDisplayAgent
+66104     1 /System/Library/Frameworks/ColorSync.framework/Versions/A/XPCServices/com.apple.ColorSyncXPCAgent.xpc/Contents/MacOS/com.apple.ColorSyncXPCAgent
+66106     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTEncoderXPCService.xpc/Contents/MacOS/VTEncoderXPCService
+66117     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+66517 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+66551     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+67728     1 /usr/sbin/securityd
+67978     1 /System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/Versions/A/XPCServices/MessagesBlastDoorService.xpc/Contents/MacOS/MessagesBlastDoorService
+68753     1 /System/Library/Frameworks/ShazamKit.framework/shazamd
+68754     1 /System/Library/PrivateFrameworks/CallHistory.framework/Support/CallHistorySyncHelper
+68755     1 /usr/libexec/gamed
+68756     1 /System/Library/PrivateFrameworks/FaceTimeMessageStore.framework/facetimemessagestored
+68757     1 /usr/libexec/icloudmailagent
+68758     1 /System/Library/PrivateFrameworks/BookDataStore.framework/Support/bookdatastored
+68759     1 /System/Library/PrivateFrameworks/WatchListKit.framework/Support/watchlistd
+70146 72230 bash
+70459     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+70553     1 /Applications/Xcode.app/Contents/MacOS/Xcode
+70556     1 /Applications/Xcode.app/Contents/SharedFrameworks/DVTFoundation.framework/Versions/A/XPCServices/com.apple.dt.Xcode.DeveloperSystemPolicyService.xpc/Contents/MacOS/com.apple.dt.Xcode.DeveloperSystemPolicyService
+70562     1 /Applications/Xcode.app/Contents/SharedFrameworks/DVTSourceControl.framework/Versions/A/XPCServices/com.apple.dt.Xcode.sourcecontrol.SSHHelper.xpc/Contents/MacOS/com.apple.dt.Xcode.sourcecontrol.SSHHelper
+70567     1 /Applications/Xcode.app/Contents/PlugIns/IDEIntelligenceChat.framework/Versions/A/XPCServices/com.apple.dt.ExternalViewService.xpc/Contents/MacOS/com.apple.dt.ExternalViewService
+70568     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+70569     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+70571     1 /Applications/Xcode.app/Contents/PlugIns/GPUDebugger.ideplugin/Contents/Frameworks/GPUToolsTransportAgents.framework/Versions/A/XPCServices/GPUToolsCompatService.xpc/Contents/MacOS/GPUToolsCompatService
+70572     1 /usr/libexec/gputoolsserviced
+70573     1 /Applications/Xcode.app/Contents/PlugIns/GPUDebugger.ideplugin/Contents/Frameworks/GPUToolsTransportAgents.framework/Versions/A/XPCServices/GPUToolsAgentService.xpc/Contents/MacOS/GPUToolsAgentService
+70574     1 /Applications/Xcode.app/Contents/SharedFrameworks/DVTKeychainService.framework/Versions/A/XPCServices/com.apple.dt.Xcode.KeychainService.xpc/Contents/MacOS/com.apple.dt.Xcode.KeychainService
+70575     1 /Applications/Xcode.app/Contents/PlugIns/IDEIntelligenceChat.framework/Versions/A/XPCServices/com.apple.dt.ExternalModelService.xpc/Contents/MacOS/com.apple.dt.ExternalModelService
+70576     1 /Applications/Xcode.app/Contents/SharedFrameworks/SourceKit.framework/Versions/A/XPCServices/com.apple.dt.SKAgent.xpc/Contents/MacOS/com.apple.dt.SKAgent
+70579     1 /Applications/Xcode.app/Contents/SharedFrameworks/DVTSourceControl.framework/Versions/A/XPCServices/com.apple.dt.Xcode.sourcecontrol.WorkingCopyScanner.xpc/Contents/MacOS/com.apple.dt.Xcode.sourcecontrol.WorkingCopyScanner
+70620 70553 /Applications/Xcode.app/Contents/SharedFrameworks/SwiftBuild.framework/Versions/A/PlugIns/SWBBuildService.bundle/Contents/MacOS/SWBBuildService
+70659     1 /Applications/Xcode.app/Contents/SharedFrameworks/DNTDocumentationSupport.framework/Versions/A/XPCServices/com.apple.dt.Xcode.DNTCoreDocumentationServiceHelper.xpc/Contents/MacOS/com.apple.dt.Xcode.DNTCoreDocumentationServiceHelper
+71408     1 /System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/com.apple.appkit.xpc.openAndSavePanelService.xpc/Contents/MacOS/com.apple.appkit.xpc.openAndSavePanelService
+71409     1 /System/Library/Frameworks/QuickLookUI.framework/Versions/A/XPCServices/QuickLookUIService.xpc/Contents/MacOS/QuickLookUIService
+71724 70146 bash
+71726 71724 /Volumes/Ephemeral/scratch/worktrees/omi/jit-beta-rollout/backend/.venv/bin/python
+71946     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+71947 71946 /bin/bash
+72160 13685 /bin/zsh
+72169 72160 /opt/homebrew/bin/git
+72171 72169 <defunct>
+72206 72169 /Volumes/Ephemeral/scratch/worktrees/omi/jit-beta-rollout/backend/.venv/bin/python
+72230 72206 bash
+73182  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+73208  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+73627     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+73628 73627 /bin/bash
+74402     1 /Users/dazheng/.claude/remote/srv/7d193f89fc02cf1035a391245312e34ad419f63e/server
+74692     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+74708 74692 /bin/bash
+74879     1 /System/Library/PrivateFrameworks/IMDPersistence.framework/IMAutomaticHistoryDeletionAgent.app/Contents/MacOS/IMAutomaticHistoryDeletionAgent
+74881     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+74882 74881 /bin/bash
+75235     1 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.170/Helpers/browser_crashpad_handler
+75237     1 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/151.0.7922.170/Helpers/browser_crashpad_handler
+75804     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+75805 75804 /bin/bash
+76588     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+76589 76588 /bin/bash
+76661     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+77024     1 /Users/dazheng/.claude/remote/srv/7d193f89fc02cf1035a391245312e34ad419f63e/server
+77801     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+77873 70553 /Applications/Xcode.app/Contents/SharedFrameworks/LLDBRPC.framework/Resources/lldb-rpc-server
+77958     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/RemoteManagementAgent
+77969     1 /System/Library/PrivateFrameworks/SafariFoundation.framework/Versions/A/XPCServices/SafariConfigurationSubscriber.xpc/Contents/MacOS/SafariConfigurationSubscriber
+77972     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/SecuritySubscriber.xpc/Contents/MacOS/SecuritySubscriber
+77977     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/InteractiveLegacyProfilesSubscriber.xpc/Contents/MacOS/InteractiveLegacyProfilesSubscriber
+78007     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ScreenSharingSubscriber.xpc/Contents/MacOS/ScreenSharingSubscriber
+78014     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/LegacyProfilesSubscriber.xpc/Contents/MacOS/LegacyProfilesSubscriber
+78023     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/PasscodeSettingsSubscriber.xpc/Contents/MacOS/PasscodeSettingsSubscriber
+78032     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/AccountSubscriber.xpc/Contents/MacOS/AccountSubscriber
+78041     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ManagedAppsSubscriber.xpc/Contents/MacOS/ManagedAppsSubscriber
+78046     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ManagementTestSubscriber.xpc/Contents/MacOS/ManagementTestSubscriber
+78055     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ASConfigurationSubscriber.xpc/Contents/MacOS/ASConfigurationSubscriber
+78064     1 /System/Library/PrivateFrameworks/RemoteManagement.framework/XPCServices/ManagedSettingsSubscriber.xpc/Contents/MacOS/ManagedSettingsSubscriber
+78297 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+78298 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+78779     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+78949     1 /usr/libexec/proactiveeventtrackerd
+78950     1 /usr/libexec/dprivacyd
+79149 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
+79150 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+79838  7460 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)
+80215     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+80216     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+80449     1 /Users/dazheng/.local/bin/agentctl
+80450     1 /usr/libexec/taskgated-helper
+80631     1 tmux
+81146  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+81147  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+82034     1 /bin/bash
+82818     1 /System/Library/PrivateFrameworks/GameControllerFoundation.framework/Versions/A/XPCServices/GameControllerConfigService.xpc/Contents/MacOS/GameControllerConfigService
+83849  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+83950     1 /System/Library/PrivateFrameworks/AppStoreComponents.framework/Support/appstorecomponentsd
+84124     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+84639     1 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Support/BackgroundTaskManagementAgent.app/Contents/MacOS/BackgroundTaskManagementAgent
+85205     1 /System/Library/CoreServices/ControlCenter.app/Contents/XPCServices/ControlCenterHelper.xpc/Contents/MacOS/ControlCenterHelper
+85305     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+85625  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper
+85626     1 /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+85629     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+85630     1 /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService
+87117     1 /System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/XPCServices/extensionkitservice.xpc/Contents/MacOS/extensionkitservice
+87118     1 /System/Library/ExtensionKit/Extensions/TextThumbnailExtension.appex/Contents/MacOS/TextThumbnailExtension
+87137     1 /Library/Apple/System/Library/CoreServices/XProtect.app/Contents/MacOS/XProtect
+87138     1 /Library/Apple/System/Library/CoreServices/XProtect.app/Contents/MacOS/XProtect
+87150     1 /System/Library/PrivateFrameworks/AppleIntelligenceReportingProcessing.framework/Versions/A/XPCServices/AppleIntelligenceReportingProcessingService.xpc/Contents/MacOS/AppleIntelligenceReportingProcessingService
+87636     1 /Applications/omi-onboarding-permissions.app/Contents/MacOS/Omi Computer
+87654     1 /System/Library/PrivateFrameworks/FileProviderDaemon.framework/XPCServices/FPCKService.xpc/Contents/MacOS/FPCKService
+87742     1 /System/Library/PrivateFrameworks/AppPredictionFoundation.framework/Versions/A/XPCServices/AppPredictionIntentsHelperService.xpc/Contents/MacOS/AppPredictionIntentsHelperService
+87879 87636 /Applications/omi-onboarding-permissions.app/Contents/Resources/Omi Computer_Omi Computer.bundle/Contents/Resources/node
+88208     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+88209 88208 /bin/bash
+88342  2384 /Users/dazheng/.local/bin/codex-code-mode-host
+89190     1 /System/Library/Frameworks/Contacts.framework/PlugIns/ContactsCoreSpotlightExtension.appex/Contents/MacOS/ContactsCoreSpotlightExtension
+89309     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+89375     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+89381 89375 /bin/bash
+90504     1 sshd-session: dazheng [priv]
+90505 90504 <defunct>
+90520 90504 sshd-session: dazheng@notty
+90524 90520 codex
+90611     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+91236     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+91270 46646 node
+91516  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+91829     1 /System/Library/PrivateFrameworks/ManagedBackgroundAssets.framework/Versions/A/XPCServices/Managed Background Assets Helper Service.xpc/Contents/MacOS/Managed Background Assets Helper Service
+91861     1 /System/Library/Frameworks/ManagedAppDistribution.framework/Support/managedappdistributionagent
+91934     1 /usr/sbin/netbiosd
+92983  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+93348  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+93362  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+93421  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+94405 27379 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
+94418  1184 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.172/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+94600     1 /usr/sbin/BTLEServer
+94685     1 /System/Library/PrivateFrameworks/GeoServices.framework/Versions/A/XPCServices/com.apple.geod.xpc/Contents/MacOS/com.apple.geod
+94686     1 /usr/libexec/containermanagerd
+97381 17517 sleep
+97399 55272 sleep
+98321     1 /System/Library/PrivateFrameworks/KerberosHelper/Helpers/DiskUnmountWatcher
+98579     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
+98616 71947 sleep
+98802 27379 /Applications/Xcode.app/Contents/Developer/usr/bin/make
+98834     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
+98968 98802 /Volumes/Ephemeral/scratch/worktrees/omi/pr-11105-rebase/backend/.venv/bin/python
+99137 98968 /Volumes/Ephemeral/scratch/worktrees/omi/pr-11105-rebase/backend/.venv/bin/python
+99440     1 /Volumes/Ephemeral/scratch/worktrees/meeting-shots/backend/.venv/bin/python
+99449 99440 /bin/bash
+99715     1 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99717 99715 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99720     1 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99722 99717 node
+99723 99720 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99726     1 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99730 99723 /opt/homebrew/bin/redis-server 127.0.0.1:18083
+99740 99726 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99747     1 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99751 99740 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99754 99747 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99766 99754 /Volumes/Ephemeral/scratch/worktrees/omi/jit-qa-integration/backend/.venv/bin/python
+99912     1 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python
+99913 35324 sleep
+80792 80631 -zsh
+93200 27379 bun
+38706 27379 kubectl
