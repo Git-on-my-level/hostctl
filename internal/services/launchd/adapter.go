@@ -39,7 +39,7 @@ func (*Adapter) Manager() string { return "launchd_user" }
 
 func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	uid, uidErr := a.uid()
-	available := uidErr == nil && probeDomain(uid, a.timeout())
+	available := uidErr == nil && probeDomain("user", uid, a.timeout())
 	status, state, proof := "supported", "complete", "launchctl-user-domain:"+uid
 	if !available {
 		status, state, proof = "unavailable", "failed", "launchctl-user-domain-unavailable"
@@ -65,25 +65,29 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	}
 }
 
-func probeDomain(uid string, timeout time.Duration) bool {
+func probeDomain(domain, uid string, timeout time.Duration) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, "/bin/launchctl", "print", "gui/"+uid)
+	command := exec.CommandContext(ctx, "/bin/launchctl", "print", domain+"/"+uid)
 	command.Stdin = nil
 	command.Stdout = io.Discard
 	command.Stderr = io.Discard
 	return command.Run() == nil
 }
 
-func (a *Adapter) Observe(names []string) (services.Snapshot, error) {
+func (a *Adapter) Observe(targets []services.Target) (services.Snapshot, error) {
 	uid, err := a.uid()
 	if err != nil {
 		return services.Snapshot{}, services.ErrAuthorityUnavailable
 	}
-	out := make(map[string]services.Observation, len(names))
-	for _, name := range names {
+	out := make(map[string]services.Observation, len(targets))
+	for _, target := range targets {
+		if target.Domain != "gui" && target.Domain != "user" {
+			return services.Snapshot{}, fmt.Errorf("launchd unit %s selected an invalid domain: %w", target.Name, services.ErrObservationIncomplete)
+		}
+		name := target.Name
 		ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
-		result := a.runner().Run(ctx, "/bin/launchctl", []string{"print", "gui/" + uid + "/" + name})
+		result := a.runner().Run(ctx, "/bin/launchctl", []string{"print", target.Domain + "/" + uid + "/" + name})
 		cancel()
 		if result.Err != nil && result.ExitCode == 113 {
 			out[name] = services.Observation{Name: name, State: "absent", Activity: "not_loaded"}
