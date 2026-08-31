@@ -106,6 +106,14 @@ invalidates recorded evidence should fail loudly rather than quietly.
 
 ## Recorded runs
 
+- `m4-air-worktree-reclaim-v1-20260831T033850Z` — complete read-only
+  whole-worktree comparison from the clean detached `review` prescription.
+  Eligible mutation targets agree exactly at zero with no hostctl-only eligible
+  path. Discovery remains unequal at 139 hostctl matches versus 138 incumbent
+  in-scope matches after 19 explicitly out-of-scope registry entries are
+  excluded, and the incumbent does not enumerate its 138 withheld paths. This
+  bundle therefore records target parity but does not accept discovery coverage
+  or activate the class.
 - `m4-air-m1-20260820T050806Z` — first real comparison against the m4-air
   reapers. Findings in `m4-air-m1-findings.md`; the short version is that the
   prescription's `artifact_names` is narrower than the incumbent's selector and
