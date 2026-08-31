@@ -95,6 +95,36 @@ type ClassCounts struct {
 	TruncationReasons  []string `json:"truncation_reasons"`
 }
 
+// BoundedBatch is present only on an unattended bounded-progress artifact.
+// It does not claim that the full eligible set fit in one run. It says the
+// opposite explicitly while recording that every selected candidate is fully
+// represented and may be applied as one reviewed operational batch.
+type BoundedBatch struct {
+	Mode                       string                       `json:"mode"`
+	SourceProjectionTruncated  bool                         `json:"source_projection_truncated"`
+	SelectionOrder             string                       `json:"selection_order"`
+	CandidateBytesBasis        string                       `json:"candidate_bytes_basis"`
+	SelectedCandidatesComplete bool                         `json:"selected_candidates_complete"`
+	EligibleSetComplete        bool                         `json:"eligible_set_complete"`
+	BacklogRemaining           bool                         `json:"backlog_remaining"`
+	SelectedCandidates         int                          `json:"selected_candidates"`
+	DeferredCandidates         int                          `json:"deferred_candidates"`
+	SelectedCandidateBytes     int64                        `json:"selected_candidate_bytes"`
+	DeferredCandidateBytes     int64                        `json:"deferred_candidate_bytes"`
+	StopReasons                []string                     `json:"stop_reasons"`
+	NextRun                    string                       `json:"next_run"`
+	Classes                    map[string]BoundedBatchClass `json:"classes"`
+}
+
+type BoundedBatchClass struct {
+	EligibleCandidates     int      `json:"eligible_candidates"`
+	SelectedCandidates     int      `json:"selected_candidates"`
+	DeferredCandidates     int      `json:"deferred_candidates"`
+	SelectedCandidateBytes int64    `json:"selected_candidate_bytes"`
+	DeferredCandidateBytes int64    `json:"deferred_candidate_bytes"`
+	StopReasons            []string `json:"stop_reasons"`
+}
+
 // ReviewAcknowledgement records, inside the frozen plan, that a person
 // approved specific candidates of a review class. It is part of the artifact
 // and therefore part of its digest: the approval travels with the plan into
@@ -126,6 +156,10 @@ type Artifact struct {
 	ClassCounts          map[string]ClassCounts `json:"class_counts"`
 	Actions              []Action               `json:"actions"`
 	Limits               Limits                 `json:"limits"`
+	// Batch is omitted from ordinary attended plans. A truncated attended plan
+	// remains review-only; only storage auto can request this explicit bounded
+	// progress projection.
+	Batch *BoundedBatch `json:"batch,omitempty"`
 	// ReviewAcknowledgements is omitted entirely when no review class
 	// contributed, so a plan that predates the mechanism digests identically.
 	ReviewAcknowledgements []ReviewAcknowledgement `json:"review_acknowledgements,omitempty"`

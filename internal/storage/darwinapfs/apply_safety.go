@@ -135,12 +135,21 @@ func (a *Adapter) probeApplyTools() applyToolState {
 	if a.ApplyRunner == nil || a.ApplyToolProbe == nil {
 		return applyToolState{status: "unavailable", probeState: "failed", reason: "apply_probe_runner_unavailable", evidence: "darwin-apply-tool-path-probe@1:runner-missing"}
 	}
+	resolvedGit, err := exec.LookPath("git")
+	if err != nil {
+		return applyToolState{status: "unavailable", probeState: "failed", reason: "git_missing", evidence: "darwin-apply-tool-path-probe@2:git-missing"}
+	}
+	resolvedGit, err = filepath.EvalSymlinks(resolvedGit)
+	if err != nil {
+		return applyToolState{status: "unavailable", probeState: "failed", reason: "git_path_unresolvable", evidence: "darwin-apply-tool-path-probe@2:git-path-unresolvable"}
+	}
 	checks := []struct {
 		name string
 		path string
 	}{
 		{name: "lsof", path: lsofPath},
-		{name: "git", path: gitPath},
+		{name: "system_git", path: gitPath},
+		{name: "path_git", path: resolvedGit},
 	}
 	for _, check := range checks {
 		ctx, cancel := a.probeContext()
@@ -163,7 +172,7 @@ func (a *Adapter) probeApplyTools() applyToolState {
 			return applyToolState{status: "unavailable", probeState: "failed", reason: reason, evidence: "darwin-apply-tool-path-probe@1:" + reason}
 		}
 	}
-	return applyToolState{status: "supported", executable: true, probeState: "complete", evidence: "darwin-apply-tool-path-probe@1:lsof+git"}
+	return applyToolState{status: "supported", executable: true, probeState: "complete", evidence: "darwin-apply-tool-path-probe@2:lsof+system-git+path-resolved-git"}
 }
 
 func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
@@ -189,7 +198,7 @@ func (a *Adapter) applyCapability(now time.Time) contract.Capability {
 	valid := now.Add(30 * time.Second).UTC().Format(time.RFC3339)
 	state := a.probeApplyTools()
 	constraints := applyBaselineConstraints()
-	constraints["apply_probe_tools"] = constraint([]string{"/usr/sbin/lsof", "/usr/bin/git"}, "probe", state.evidence, "direct")
+	constraints["apply_probe_tools"] = constraint([]string{"/usr/sbin/lsof", "/usr/bin/git", "PATH-resolved git"}, "probe", state.evidence, "direct")
 	if state.status != "supported" {
 		constraints["availability_reason"] = constraint(state.reason, "probe", state.evidence, "direct")
 	}
@@ -321,6 +330,60 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 		}
 	}
 	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open handles, tracked content, ignored allowlist, and credential probes completed for the exact target"}
+}
+
+// ProbeWorktreeApplySafety runs the destroy-scope conjunction that differs
+// fundamentally from cache safety: tracked content is expected, but the
+// linked-worktree registry, private operation state, live remote containment,
+// both open-handle scopes, and ignored credential content must all pass.
+func (a *Adapter) ProbeWorktreeApplySafety(path, remote string) model.ApplySafety {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return unsafeApply("worktree_probe_lstat_failed", fmt.Sprintf("candidate is not an inspectable directory: %v", err))
+	}
+	registered, err := vcs.IsRegisteredLinked(path)
+	if err != nil {
+		return unsafeApply("worktree_registration_indeterminate", err.Error())
+	}
+	if !registered {
+		return unsafeApply("worktree_not_registered", "the repository registry does not name the exact candidate")
+	}
+	registration, registrationAnswer := vcsgit.Registered(path)
+	if registrationAnswer.Verdict != vcsgit.Yes {
+		return unsafeApply("worktree_registration_indeterminate", registrationAnswer.Reason)
+	}
+	clean := vcsgit.Clean(path, registration, true)
+	if clean.Verdict != vcsgit.Yes {
+		return unsafeApply("worktree_not_clean", clean.Reason)
+	}
+	synced := vcs.Synced(path, remote)
+	if synced.Status != vcs.SyncPassed {
+		return unsafeApply("worktree_not_synced", synced.Reason)
+	}
+	if verdict := a.probeOpenHandles(path, true); !verdict.Safe {
+		return verdict
+	}
+	adminInfo, err := os.Lstat(registration.AdminDir)
+	if err != nil || !adminInfo.IsDir() {
+		return unsafeApply("worktree_admin_probe_failed", fmt.Sprintf("administrative directory is not inspectable: %v", err))
+	}
+	if verdict := a.probeOpenHandles(registration.AdminDir, true); !verdict.Safe {
+		return unsafeApply("worktree_admin_"+verdict.Code, verdict.Detail)
+	}
+	ignored, verdict := a.gitPaths(path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ".")
+	if !verdict.Safe {
+		return verdict
+	}
+	for _, ignoredRel := range ignored {
+		cleaned := filepath.ToSlash(filepath.Clean(ignoredRel))
+		if filepath.IsAbs(ignoredRel) || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the worktree")
+		}
+		if verdict := probeIgnoredEntry(path, cleaned); !verdict.Safe {
+			return verdict
+		}
+	}
+	return model.ApplySafety{Safe: true, Code: "worktree_apply_safety_complete", Detail: "registration, private state, live remote containment, tree and admin handles, and ignored credential probes passed", AdministrativeRoot: registration.AdminDir}
 }
 
 func (a *Adapter) probeOpenHandles(path string, directory bool) model.ApplySafety {
@@ -512,6 +575,13 @@ func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 		return probeIgnoredDirectory(repo, full)
 	case !entry.Mode().IsRegular():
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file, directory, or symlink", ignoredRel))
+	}
+	// Dependency files are not content-scanned because third-party fixtures
+	// routinely contain secret-shaped examples. Their names, and every name in
+	// a dependency directory reported as one opaque ignored entry, are still
+	// scanned above or by probeIgnoredDirectory.
+	if dependencyTreePath(ignoredRel) {
+		return safeApply()
 	}
 	return safeApply()
 }

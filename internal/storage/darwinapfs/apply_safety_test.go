@@ -13,6 +13,7 @@ import (
 
 	"hostctl/internal/contract"
 	"hostctl/internal/vcs"
+	vcsgit "hostctl/internal/vcs/git"
 )
 
 type applyRunnerFunc func(context.Context, string, ...string) (ApplyProbeOutput, error)
@@ -196,6 +197,61 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 				t.Fatalf("verdict = %+v, want safe=%v code=%s", verdict, test.safe, test.wantCode)
 			}
 		})
+	}
+}
+
+func TestWorktreeApplySafetyRequiresLiveCleanRegisteredRemoteContainedState(t *testing.T) {
+	requireDarwinProbeTools(t)
+	worktree := newLinkedWorktreeProbeFixture(t)
+	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); !verdict.Safe || verdict.Code != "worktree_apply_safety_complete" {
+		t.Fatalf("safe linked worktree verdict = %+v", verdict)
+	}
+
+	untracked := filepath.Join(worktree, "untracked.txt")
+	if err := os.WriteFile(untracked, []byte("unique"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe || verdict.Code != "worktree_not_clean" {
+		t.Fatalf("untracked linked worktree verdict = %+v", verdict)
+	}
+}
+
+func TestWorktreeApplySafetyChecksAdministrativeDirectoryHandles(t *testing.T) {
+	requireDarwinProbeTools(t)
+	worktree := newLinkedWorktreeProbeFixture(t)
+	registration, answer := vcsgit.Registered(worktree)
+	if answer.Verdict != vcsgit.Yes {
+		t.Fatalf("registration = %+v", answer)
+	}
+	handle, err := os.Open(filepath.Join(registration.AdminDir, "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe || verdict.Code != "worktree_admin_open_handle_present" {
+		t.Fatalf("administrative handle verdict = %+v", verdict)
+	}
+}
+
+func TestWorktreeApplySafetyRefusesOrdinaryDirectory(t *testing.T) {
+	requireDarwinProbeTools(t)
+	if verdict := New().ProbeWorktreeApplySafety(t.TempDir(), "origin"); verdict.Safe || verdict.Code != "worktree_not_registered" {
+		t.Fatalf("ordinary directory verdict = %+v", verdict)
+	}
+}
+
+func TestIgnoredDependencyDirectoryStillScansNestedCredentialNames(t *testing.T) {
+	repo := newGitProbeFixture(t, "node_modules/pkg/keep.txt", "generated", "node_modules/\n")
+	nestedRepo := filepath.Join(repo, "node_modules", "pkg", ".git")
+	if err := os.MkdirAll(nestedRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "node_modules", "pkg", ".env"), []byte("TOKEN=test"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verdict := probeIgnoredEntry(repo, "node_modules/")
+	if verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("opaque dependency directory verdict = %+v", verdict)
 	}
 }
 
@@ -516,6 +572,30 @@ func newGitProbeFixture(t *testing.T, relative, content, ignore string) string {
 		t.Fatal(err)
 	}
 	return repo
+}
+
+func newLinkedWorktreeProbeFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	remote := filepath.Join(root, "remote.git")
+	main := filepath.Join(root, "main")
+	worktree := filepath.Join(root, "worktree")
+	gitRun(t, root, "init", "--bare", "-q", remote)
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, main, "init", "-q")
+	gitRun(t, main, "config", "user.name", "hostctl-test")
+	gitRun(t, main, "config", "user.email", "hostctl@example.invalid")
+	if err := os.WriteFile(filepath.Join(main, "tracked.txt"), []byte("tracked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, main, "add", "tracked.txt")
+	gitRun(t, main, "commit", "-qm", "fixture")
+	gitRun(t, main, "remote", "add", "origin", remote)
+	gitRun(t, main, "push", "-q", "-u", "origin", "HEAD:refs/heads/main")
+	gitRun(t, main, "worktree", "add", "-q", "-b", "topic", worktree)
+	return worktree
 }
 
 func gitRun(t *testing.T, directory string, args ...string) {

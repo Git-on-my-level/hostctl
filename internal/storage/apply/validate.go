@@ -58,6 +58,9 @@ const (
 	// The plan hit a limit and is therefore an incomplete description of what
 	// the operator reviewed. Useful for review, never authorisation to mutate.
 	ReasonTruncated = "plan_truncated"
+	// A bounded-progress artifact is produced and consumed only by one locked
+	// storage-auto invocation; an attended file apply cannot replay it.
+	ReasonBoundedBatchUnsupported = "plan_bounded_batch_unsupported"
 	// The stable capability projection digest moved between plan and apply.
 	ReasonCapabilityMismatch = "plan_capability_mismatch"
 	// A capability the plan depends on is no longer supported, no longer
@@ -115,6 +118,14 @@ type ValidateInput struct {
 	// these actions to run. Empty means the caller asserts none are needed,
 	// which is itself a decision the caller has to make explicitly.
 	RequiredCapabilities []string
+	// AllowBoundedBatch is true only for the in-process storage-auto path.
+	AllowBoundedBatch bool
+	// AllowWorktreeDestroy is true only when the running adapter exposes the
+	// worktree-specific apply-time gate set.
+	AllowWorktreeDestroy bool
+	// WorktreeClasses names the config classes whose reviewed prescription is
+	// handler=worktree_reclaim with destroy.scope=worktree.
+	WorktreeClasses map[string]bool
 	// Now is the apply-time clock reading.
 	Now time.Time
 }
@@ -213,6 +224,9 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 			}
 		}
 	}
+	if artifact.Batch != nil && !input.AllowBoundedBatch {
+		add(ReasonBoundedBatchUnsupported, "bounded-progress plans are auto-only in-process artifacts and cannot be applied from a plan file")
+	}
 
 	refusals = append(refusals, validateCapabilities(artifact, input)...)
 
@@ -226,10 +240,13 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 			addAction(index, ReasonMalformedAction, message)
 		}
 		// A whole-worktree candidate's deregistration actions are the one
-		// designed exception to containment (SPEC §11.1). Apply authorises
-		// them: ProbeApplySafety covers the tree and admin dir, then
-		// git worktree remove -- with no --force. Containment already
-		// exempts scope=administrative from the inside-root rule.
+		// designed exception to containment (SPEC §11.1): the administrative
+		// directory lives inside the repository, not under the worktree. Only
+		// the worktree-specific adapter probe plus a destroy-scoped reviewed
+		// prescription can authorise them; ordinary containment remains strict.
+		if action.Scope == storageplan.ScopeAdministrative && (!input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class]) {
+			addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("action path %q is administrative, but class %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path, action.Class))
+		}
 		if first, duplicate := seen[action.Path]; duplicate {
 			addAction(index, ReasonMalformedAction, fmt.Sprintf("path %q is already planned as action %d", action.Path, first))
 		} else {
@@ -250,6 +267,8 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 // budget.
 func actionProjectionMismatches(artifact storageplan.Artifact) []string {
 	var mismatches []string
+	mismatches = append(mismatches, boundedBatchMismatches(artifact)...)
+	mismatches = append(mismatches, administrativeProjectionMismatches(artifact)...)
 	if artifact.Limits.MaxActionItems <= 0 {
 		mismatches = append(mismatches, fmt.Sprintf("limits.max_action_items must be positive, got %d", artifact.Limits.MaxActionItems))
 	}
@@ -336,6 +355,224 @@ func actionProjectionMismatches(artifact storageplan.Artifact) []string {
 	}
 
 	sort.Strings(mismatches)
+	return mismatches
+}
+
+func administrativeProjectionMismatches(artifact storageplan.Artifact) []string {
+	type candidateState struct {
+		seenTreeRoot bool
+		adminStarted bool
+		adminPaths   []string
+		adminRoot    string
+	}
+	states := map[string]*candidateState{}
+	closed := map[string]bool{}
+	lastKey := ""
+	var mismatches []string
+	for _, action := range artifact.Actions {
+		key := action.Class + "\x00" + action.CandidateRoot
+		if key != lastKey {
+			if closed[key] {
+				mismatches = append(mismatches, fmt.Sprintf("candidate %q has non-contiguous actions", action.CandidateRoot))
+			}
+			if lastKey != "" {
+				closed[lastKey] = true
+			}
+			lastKey = key
+		}
+		state := states[key]
+		if state == nil {
+			state = &candidateState{}
+			states[key] = state
+		}
+		if action.Scope == storageplan.ScopeAdministrative {
+			state.adminStarted = true
+			state.adminPaths = append(state.adminPaths, action.Path)
+			state.adminRoot = action.Path
+			continue
+		}
+		if state.adminStarted {
+			mismatches = append(mismatches, fmt.Sprintf("candidate %q returns to tree actions after administrative actions", action.CandidateRoot))
+		}
+		if action.Path == action.CandidateRoot && action.Operation == "remove_directory" {
+			state.seenTreeRoot = true
+		}
+	}
+	for key, state := range states {
+		if len(state.adminPaths) == 0 {
+			continue
+		}
+		if !state.seenTreeRoot {
+			mismatches = append(mismatches, fmt.Sprintf("candidate %q has administrative actions without a terminal tree-root removal", key))
+		}
+		for _, path := range state.adminPaths {
+			if path != state.adminRoot && !strings.HasPrefix(path, strings.TrimSuffix(state.adminRoot, "/")+"/") {
+				mismatches = append(mismatches, fmt.Sprintf("candidate %q administrative path %q is outside terminal administrative root %q", key, path, state.adminRoot))
+			}
+		}
+	}
+	return mismatches
+}
+
+func boundedBatchMismatches(artifact storageplan.Artifact) []string {
+	batch := artifact.Batch
+	if batch == nil {
+		return nil
+	}
+	var mismatches []string
+	mismatches = append(mismatches, boundedBatchActionStructureMismatches(artifact)...)
+	if batch.Mode != storageplan.BoundedBatchMode || !batch.SourceProjectionTruncated || batch.SelectionOrder != storageplan.BoundedBatchSelectionOrder || batch.CandidateBytesBasis != storageplan.BoundedBatchBytesBasis || batch.NextRun != storageplan.BoundedBatchNextRun {
+		mismatches = append(mismatches, "bounded batch contract identifiers are unsupported")
+	}
+	if !batch.SelectedCandidatesComplete || !batch.EligibleSetComplete {
+		mismatches = append(mismatches, "bounded batch does not declare complete selected candidates and eligible-set evaluation")
+	}
+	if !batch.BacklogRemaining || batch.DeferredCandidates <= 0 {
+		mismatches = append(mismatches, "bounded batch does not declare a remaining backlog")
+	}
+	if batch.SelectedCandidates <= 0 || batch.SelectedCandidateBytes < 0 || batch.DeferredCandidateBytes < 0 {
+		mismatches = append(mismatches, "bounded batch candidate counts and bytes do not describe positive progress")
+	}
+	if artifact.Limits.Truncated {
+		mismatches = append(mismatches, "bounded batch is also marked truncated")
+	}
+	if len(artifact.ReviewAcknowledgements) != 0 {
+		mismatches = append(mismatches, "bounded unattended batch carries review acknowledgements")
+	}
+
+	listed := map[string]bool{}
+	for _, name := range artifact.StorageClasses {
+		listed[name] = true
+	}
+	selectedRoots := map[string]map[string]bool{}
+	for _, action := range artifact.Actions {
+		if selectedRoots[action.Class] == nil {
+			selectedRoots[action.Class] = map[string]bool{}
+		}
+		selectedRoots[action.Class][action.CandidateRoot] = true
+	}
+	selectedTotal, deferredTotal := 0, 0
+	selectedBytes, deferredBytes := int64(0), int64(0)
+	stopSet := map[string]bool{}
+	for _, name := range artifact.StorageClasses {
+		progress, ok := batch.Classes[name]
+		if !ok {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch has no class progress for %q", name))
+			continue
+		}
+		counts := artifact.ClassCounts[name]
+		if progress.EligibleCandidates != counts.EligibleCandidates || progress.SelectedCandidates != counts.PlannedCandidates {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q candidate counts disagree with class_counts", name))
+		}
+		if progress.EligibleCandidates < 0 || progress.SelectedCandidates < 0 || progress.DeferredCandidates < 0 || progress.SelectedCandidateBytes < 0 || progress.DeferredCandidateBytes < 0 {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q has negative counts or bytes", name))
+		}
+		if progress.DeferredCandidates != counts.EligibleCandidates-counts.PlannedCandidates {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q deferred candidates disagree with eligible minus selected", name))
+		}
+		if len(selectedRoots[name]) != progress.SelectedCandidates {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q selects %d candidate roots but declares %d", name, len(selectedRoots[name]), progress.SelectedCandidates))
+		}
+		selectedTotal += progress.SelectedCandidates
+		deferredTotal += progress.DeferredCandidates
+		var okBytes bool
+		selectedBytes, okBytes = checkedAddInt64(selectedBytes, progress.SelectedCandidateBytes)
+		if !okBytes {
+			mismatches = append(mismatches, "bounded batch selected candidate bytes overflow int64")
+		}
+		deferredBytes, okBytes = checkedAddInt64(deferredBytes, progress.DeferredCandidateBytes)
+		if !okBytes {
+			mismatches = append(mismatches, "bounded batch deferred candidate bytes overflow int64")
+		}
+		for _, reason := range progress.StopReasons {
+			if reason == "candidate_exceeds_limit" {
+				mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q contains a permanently oversized candidate", name))
+			}
+			stopSet[reason] = true
+		}
+	}
+	for name := range batch.Classes {
+		if !listed[name] {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch names unknown storage class %q", name))
+		}
+	}
+	if selectedTotal != batch.SelectedCandidates || deferredTotal != batch.DeferredCandidates || selectedBytes != batch.SelectedCandidateBytes || deferredBytes != batch.DeferredCandidateBytes {
+		mismatches = append(mismatches, "bounded batch aggregate candidate counts or bytes disagree with its classes")
+	}
+	declaredStops := append([]string(nil), batch.StopReasons...)
+	actualStops := make([]string, 0, len(stopSet))
+	for reason := range stopSet {
+		actualStops = append(actualStops, reason)
+	}
+	sort.Strings(declaredStops)
+	sort.Strings(actualStops)
+	if strings.Join(declaredStops, "\x00") != strings.Join(actualStops, "\x00") || len(actualStops) == 0 {
+		mismatches = append(mismatches, "bounded batch stop reasons disagree with its classes")
+	}
+	return mismatches
+}
+
+func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []string {
+	if artifact.Batch == nil {
+		return nil
+	}
+	type group struct {
+		class string
+		root  string
+		items []storageplan.Action
+	}
+	var groups []group
+	seen := map[string]bool{}
+	for _, action := range artifact.Actions {
+		key := action.Class + "\x00" + action.CandidateRoot
+		if len(groups) == 0 || groups[len(groups)-1].class+"\x00"+groups[len(groups)-1].root != key {
+			if seen[key] {
+				return []string{fmt.Sprintf("bounded batch candidate %q is not one contiguous action group", action.CandidateRoot)}
+			}
+			seen[key] = true
+			groups = append(groups, group{class: action.Class, root: action.CandidateRoot})
+		}
+		groups[len(groups)-1].items = append(groups[len(groups)-1].items, action)
+	}
+	var mismatches []string
+	for index, current := range groups {
+		if index > 0 {
+			previous := groups[index-1]
+			if current.class < previous.class || (current.class == previous.class && current.root <= previous.root) {
+				mismatches = append(mismatches, "bounded batch candidate groups are not ordered by class then candidate path")
+			}
+		}
+		rootIndex := -1
+		adminStarted := false
+		for itemIndex, action := range current.items {
+			if action.Scope == storageplan.ScopeAdministrative {
+				adminStarted = true
+				continue
+			}
+			if adminStarted {
+				mismatches = append(mismatches, fmt.Sprintf("bounded batch candidate %q returns to tree actions after administrative actions", current.root))
+			}
+			if action.Path == current.root && action.Operation == "remove_directory" {
+				rootIndex = itemIndex
+			}
+		}
+		if rootIndex < 0 {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch candidate %q has no complete tree-root removal", current.root))
+		} else {
+			for itemIndex := rootIndex + 1; itemIndex < len(current.items); itemIndex++ {
+				if current.items[itemIndex].Scope != storageplan.ScopeAdministrative {
+					mismatches = append(mismatches, fmt.Sprintf("bounded batch candidate %q has tree actions after its root removal", current.root))
+				}
+			}
+		}
+	}
+	for left := range groups {
+		for right := left + 1; right < len(groups); right++ {
+			if groups[left].root == groups[right].root || strings.HasPrefix(groups[left].root, strings.TrimSuffix(groups[right].root, "/")+"/") || strings.HasPrefix(groups[right].root, strings.TrimSuffix(groups[left].root, "/")+"/") {
+				mismatches = append(mismatches, fmt.Sprintf("bounded batch candidate roots %q and %q overlap", groups[left].root, groups[right].root))
+			}
+		}
+	}
 	return mismatches
 }
 
@@ -530,7 +767,7 @@ func Codes() []string {
 		ReasonConfigNotReady, ReasonDigestMismatch, ReasonExpired, ReasonFutureDated,
 		ReasonHostMismatch, ReasonHostctlVersionMismatch, ReasonMalformedAction,
 		ReasonSchemaUnsupported, ReasonTimestampMalformed, ReasonTruncated,
-		ReasonWorktreeDestroyUnsupported,
+		ReasonBoundedBatchUnsupported, ReasonWorktreeDestroyUnsupported,
 	}
 	sort.Strings(codes)
 	return codes
