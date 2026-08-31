@@ -674,8 +674,8 @@
     },
     "ineffective_reclaim": {
       "kind": "error",
-      "meaning": "A mutating storage apply reclaimed no observed space while below the protected reserve, or could not verify post-run free space after successful removals.",
-      "remediation": "Inspect the per-action outcomes and capacity evidence in the error details, preserve the journal, and diagnose why successful removals did not produce observable reclaim (snapshot or purgeable retention is the usual cause) before retrying."
+      "meaning": "A mutating storage apply applied no reclaim action or reclaimed no observed space while below the protected reserve, or could not verify post-run free space after successful removals.",
+      "remediation": "Inspect the per-action outcomes and capacity evidence in the error details. If no action applied, repair the blocking gates or selector; otherwise preserve the journal and diagnose why successful removals did not produce observable reclaim before retrying."
     },
     "live_host_id_unavailable": {
       "kind": "config_diagnostic",

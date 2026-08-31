@@ -575,6 +575,34 @@ func TestStorageApplyIneffectiveReclaimBelowReserve(t *testing.T) {
 	}
 }
 
+// The filesystem-wide free-space counter is not causal evidence for this run.
+// If every target vanished before apply, unrelated host activity may still
+// raise free space during the observation window; zero applied actions must
+// remain ineffective below reserve.
+func TestStorageApplyDoesNotAttributeAmbientFreeSpaceToZeroActions(t *testing.T) {
+	fixture := newApplyFixture(t)
+	app := fixture.mutatingApp()
+	storage := app.Storage.(*supportedApplyStorage)
+	low := int64(1)
+	storage.freeByCall = []int64{low, low, low + (1 << 30)}
+	artifact := fixture.planWithApp(t, app)
+	for _, action := range artifact.Actions {
+		if err := os.Remove(action.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitPartial || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "ineffective_reclaim" {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := mutatingResultOf(t, envelope)
+	if result.Summary.Applied != 0 || result.Summary.ObservedBytes == 0 || result.Effectiveness.Effective {
+		t.Fatalf("ambient free-space change was attributed to reclaim: %+v", result)
+	}
+}
+
 // An apply_partial error has to say what did not apply. Dogfooded on m4-air,
 // where a twelve-action reclaim skipped five and the error said only that "one
 // or more" actions had been skipped — the caller had to walk the action array
