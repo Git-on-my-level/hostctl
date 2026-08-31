@@ -62,21 +62,23 @@ func (ExecApplyProbeRunner) Run(ctx context.Context, name string, args ...string
 }
 
 var generatedArtifactComponents = map[string]string{
-	".build":                        "SwiftPM build products",
-	".dart_tool":                    "Dart tool state and build products",
-	"DerivedData":                   "Xcode derived build products",
-	"Pods":                          "CocoaPods installed dependencies",
-	"build":                         "language and application build products",
-	"node_modules":                  "package-manager installed dependencies",
-	"target":                        "Cargo and Maven build products",
-	".venv":                         "Python virtualenv",
-	"venv":                          "Python virtualenv",
-	".openapi-venv":                 "Python OpenAPI virtualenv",
-	"__pycache__":                   "Python bytecode cache",
-	".pytest_cache":                 "pytest cache",
-	".ruff_cache":                   "Ruff cache",
-	"fast-dev-bundles":              "local fast-development bundle stamps",
-	".flutter-plugins-dependencies": "Flutter generated plugin metadata",
+	".build":                         "SwiftPM build products",
+	".dart_tool":                     "Dart tool state and build products",
+	"DerivedData":                    "Xcode derived build products",
+	"Pods":                           "CocoaPods installed dependencies",
+	"build":                          "language and application build products",
+	"node_modules":                   "package-manager installed dependencies",
+	"target":                         "Cargo and Maven build products",
+	".venv":                          "Python virtualenv",
+	"venv":                           "Python virtualenv",
+	".openapi-venv":                  "Python OpenAPI virtualenv",
+	"__pycache__":                    "Python bytecode cache",
+	".pytest_cache":                  "pytest cache",
+	".ruff_cache":                    "Ruff cache",
+	"fast-dev-bundles":               "local fast-development bundle stamps",
+	"local-signing":                  "local development signing metadata",
+	".flutter-plugins-dependencies":  "Flutter generated plugin metadata",
+	"GeneratedPluginRegistrant.java": "Flutter generated plugin registrant",
 }
 
 var credentialMarkerNames = map[string]struct{}{
@@ -231,9 +233,9 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 		"ignored_content_probe": impl(map[string]any{
 			"mechanism":    "git_ls-files_ignored_plus_credential_marker_scan_over_reported_paths_and_their_subtrees",
 			"scope":        "exact_path_or_whole_subtree",
-			"allowlist":    "darwin-generated-artifacts@3",
+			"allowlist":    "darwin-generated-artifacts@4",
 			"failure_mode": "closed",
-		}, "darwin-git-ignored-content@3"),
+		}, "darwin-git-ignored-content@4"),
 		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
@@ -687,6 +689,12 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 		}
 		if strings.HasPrefix(lower, ".env.") || strings.HasPrefix(lower, "service-account") || strings.HasPrefix(lower, "service_account") {
 			return component
+		}
+		if dependency {
+			// Dependency stores ship CA bundles, test certificates and fixture
+			// keys under these suffixes. High-confidence exact names above still
+			// block, including .env, id_rsa and credentials.json.
+			continue
 		}
 		for _, suffix := range credentialMarkerSuffixes {
 			if strings.HasSuffix(lower, suffix) {
