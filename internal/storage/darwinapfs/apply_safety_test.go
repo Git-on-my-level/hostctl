@@ -179,6 +179,10 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "bare venv", ignore: "venv/\n", path: "venv/bin/Activate.ps1", content: "$env:VIRTUAL_ENV = $VenvDir", safe: true},
 		{name: "python bytecode cache", ignore: "__pycache__/\n", path: "scripts/__pycache__/policy.cpython-314.pyc", content: "bytecode", safe: true},
 		{name: "credential marker in python bytecode cache", ignore: "__pycache__/\n", path: "scripts/__pycache__/.env", content: "MODE=test", wantCode: "ignored_credential_marker"},
+		{name: "pytest cache", ignore: ".pytest_cache/\n", path: ".pytest_cache/v/cache/nodeids", content: "[]", safe: true},
+		{name: "ruff cache", ignore: ".ruff_cache/\n", path: ".ruff_cache/content.bin", content: "cache", safe: true},
+		{name: "Flutter plugin metadata", ignore: ".flutter-plugins-dependencies\n", path: "app/.flutter-plugins-dependencies", content: "{}", safe: true},
+		{name: "fast dev stamp", ignore: "fast-dev-bundles/\n", path: ".dev/fast-dev-bundles/app.stamp", content: "built", safe: true},
 		// Content that merely looks like a credential no longer refuses a
 		// generated tree. Every gate above has already established that this
 		// is machine output -- gitignored, no tracked content, an allowlisted
@@ -254,6 +258,19 @@ func TestIgnoredDependencyDirectoryStillScansNestedCredentialNames(t *testing.T)
 	verdict := probeIgnoredEntry(repo, "node_modules/")
 	if verdict.Safe || verdict.Code != "ignored_credential_marker" {
 		t.Fatalf("opaque dependency directory verdict = %+v", verdict)
+	}
+}
+
+func TestIgnoredDependencyPackageNamesDoNotMasqueradeAsCredentials(t *testing.T) {
+	repo := newGitProbeFixture(t, ".venv/lib/site-packages/sdk/credentials/__init__.py", "library", ".venv/\n")
+	if verdict := probeIgnoredEntry(repo, ".venv/"); !verdict.Safe {
+		t.Fatalf("dependency package named credentials verdict = %+v", verdict)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".venv", "lib", "site-packages", "sdk", ".env"), []byte("TOKEN=test"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := probeIgnoredEntry(repo, ".venv/"); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("nested dependency credential verdict = %+v", verdict)
 	}
 }
 

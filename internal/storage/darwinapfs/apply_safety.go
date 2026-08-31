@@ -62,17 +62,21 @@ func (ExecApplyProbeRunner) Run(ctx context.Context, name string, args ...string
 }
 
 var generatedArtifactComponents = map[string]string{
-	".build":        "SwiftPM build products",
-	".dart_tool":    "Dart tool state and build products",
-	"DerivedData":   "Xcode derived build products",
-	"Pods":          "CocoaPods installed dependencies",
-	"build":         "language and application build products",
-	"node_modules":  "package-manager installed dependencies",
-	"target":        "Cargo and Maven build products",
-	".venv":         "Python virtualenv",
-	"venv":          "Python virtualenv",
-	".openapi-venv": "Python OpenAPI virtualenv",
-	"__pycache__":   "Python bytecode cache",
+	".build":                        "SwiftPM build products",
+	".dart_tool":                    "Dart tool state and build products",
+	"DerivedData":                   "Xcode derived build products",
+	"Pods":                          "CocoaPods installed dependencies",
+	"build":                         "language and application build products",
+	"node_modules":                  "package-manager installed dependencies",
+	"target":                        "Cargo and Maven build products",
+	".venv":                         "Python virtualenv",
+	"venv":                          "Python virtualenv",
+	".openapi-venv":                 "Python OpenAPI virtualenv",
+	"__pycache__":                   "Python bytecode cache",
+	".pytest_cache":                 "pytest cache",
+	".ruff_cache":                   "Ruff cache",
+	"fast-dev-bundles":              "local fast-development bundle stamps",
+	".flutter-plugins-dependencies": "Flutter generated plugin metadata",
 }
 
 var credentialMarkerNames = map[string]struct{}{
@@ -555,10 +559,10 @@ func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 		return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", ignoredRel))
 	}
 	// Dependency trees are exempt from content-pattern scanning, never from
-	// credential-name inspection. Check the full marker vocabulary before the
-	// dependency-tree fast path so a package checkout cannot hide a private key,
-	// npm credentials, dotenv variant, or service-account document.
-	if marker := credentialMarker(ignoredRel); marker != "" {
+	// high-confidence credential-name inspection. Check that vocabulary before
+	// the dependency-tree fast path so a package checkout cannot hide a private
+	// key, npm credentials, dotenv variant, or service-account document.
+	if marker := ignoredCredentialMarker(ignoredRel); marker != "" {
 		return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
 	}
 	if dependencyTreePath(ignoredRel) {
@@ -601,7 +605,7 @@ func probeIgnoredDirectory(repo, root string) model.ApplySafety {
 			return err
 		}
 		relToRepo = filepath.ToSlash(relToRepo)
-		if marker := credentialMarker(relToRepo); marker != "" {
+		if marker := ignoredCredentialMarker(relToRepo); marker != "" {
 			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", relToRepo, marker))
 			return fs.SkipAll
 		}
@@ -661,8 +665,23 @@ func dependencyTreePath(path string) bool {
 }
 
 func credentialMarker(path string) string {
+	return credentialMarkerWithDependencyPolicy(path, false)
+}
+
+// ignoredCredentialMarker keeps high-confidence credential names active in
+// dependency stores while excluding generic package/module names such as
+// `credentials` and `secrets`. A nested .env, key file, credential JSON, or
+// account directory still blocks the whole candidate.
+func ignoredCredentialMarker(path string) string {
+	return credentialMarkerWithDependencyPolicy(path, dependencyTreePath(path))
+}
+
+func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
 		lower := strings.ToLower(component)
+		if dependency && (lower == "credentials" || lower == "secrets") {
+			continue
+		}
 		if _, ok := credentialMarkerNames[lower]; ok {
 			return component
 		}
