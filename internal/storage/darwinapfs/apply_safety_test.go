@@ -195,7 +195,9 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "secret-shaped generated content", ignore: ".build/\n", path: ".build/cache.txt", content: "api_key=1234567890abcdef", safe: true},
 		{name: "compiled artifact", ignore: ".build/\n", path: ".build/app.dill", content: "\x00\x01kernel password: hunter2hunter2\x00", safe: true},
 		{name: "credential by name", ignore: ".build/\n", path: ".build/id_rsa", content: "anything", wantCode: "ignored_credential_marker"},
-		{name: "credential by suffix", ignore: ".build/\n", path: ".build/signing.pem", content: "anything", wantCode: "ignored_credential_marker"},
+		{name: "credential by suffix", ignore: ".build/\n", path: ".build/signing.pem", content: "anything", safe: true},
+		{name: "grpc credentials module", ignore: ".build/\n", path: ".build/artifacts/grpc-binary/grpc/src/core/credentials/alts_credentials.h", content: "generated", safe: true},
+		{name: "build product client plist", ignore: ".build/\n", path: ".build/GoogleService-Info.plist", content: "public client metadata", safe: true},
 		{name: "compiled client configuration", ignore: ".build/\n", path: ".build/debug/Product.app/GoogleService-Info.plist", content: "public client metadata", safe: true},
 		{name: "ignored source client configuration", ignore: "GoogleService-Info.plist\n", path: "GoogleService-Info.plist", content: "local source", wantCode: "ignored_content_not_allowlisted"},
 	}

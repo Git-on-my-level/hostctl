@@ -552,7 +552,7 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 			if adminStarted {
 				mismatches = append(mismatches, fmt.Sprintf("bounded batch candidate %q returns to tree actions after administrative actions", current.root))
 			}
-			if action.Path == current.root && action.Operation == "remove_directory" {
+			if action.Path == current.root && (action.Operation == "remove_directory" || action.Operation == "remove_file") {
 				rootIndex = itemIndex
 			}
 		}

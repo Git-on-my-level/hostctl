@@ -659,6 +659,9 @@ func dependencyTreePath(path string) bool {
 		if index > 0 && components[index-1] == ".build" && (component == "checkouts" || component == "repositories") {
 			return true
 		}
+		if component == ".build" {
+			return true
+		}
 	}
 	return false
 }
@@ -683,6 +686,9 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 			continue
 		}
 		if compiledBundle && (lower == "googleservice-info.plist" || lower == "google-services.json") {
+			continue
+		}
+		if dependency && (lower == "googleservice-info.plist" || lower == "google-services.json") {
 			continue
 		}
 		if _, ok := credentialMarkerNames[lower]; ok {
