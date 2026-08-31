@@ -1020,6 +1020,56 @@ func TestStorageApplyRequiresReadyConfig(t *testing.T) {
 	}
 }
 
+func TestPlanFileNamedInProcessCannotAcquireAutoOnlyBatchAuthority(t *testing.T) {
+	fixture := newApplyFixture(t)
+	artifact := fixture.plan(t)
+	counts := artifact.ClassCounts["targets"]
+	counts.MatchedCandidates++
+	counts.EligibleCandidates++
+	artifact.ClassCounts["targets"] = counts
+	artifact.Batch = &storageplan.BoundedBatch{
+		Mode: storageplan.BoundedBatchMode, SourceProjectionTruncated: true,
+		SelectionOrder: storageplan.BoundedBatchSelectionOrder, CandidateBytesBasis: storageplan.BoundedBatchBytesBasis,
+		SelectedCandidatesComplete: true, EligibleSetComplete: true, BacklogRemaining: true,
+		SelectedCandidates: counts.PlannedCandidates, DeferredCandidates: 1,
+		StopReasons: []string{"max_action_items"}, NextRun: storageplan.BoundedBatchNextRun,
+		Classes: map[string]storageplan.BoundedBatchClass{"targets": {
+			EligibleCandidates: counts.EligibleCandidates, SelectedCandidates: counts.PlannedCandidates, DeferredCandidates: 1,
+			StopReasons: []string{"max_action_items"},
+		}},
+	}
+	artifact.Digest = ""
+	digest, err := storageplan.Digest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Digest = digest
+	data, err := json.Marshal(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(fixture.root, inProcessPlanOrigin)
+	if err := os.WriteFile(planPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := appSnapshot(t, fixture.targets)
+	envelope, exit := fixture.mutatingApp().Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitRefusal {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	result := mutatingResultOf(t, envelope)
+	found := false
+	for _, refusal := range result.Validation.Refusals {
+		found = found || refusal.Code == apply.ReasonBoundedBatchUnsupported
+	}
+	if !found {
+		t.Fatalf("bounded plan file refusal not reported: %+v", result.Validation.Refusals)
+	}
+	if after := appSnapshot(t, fixture.targets); after != before {
+		t.Fatalf("forged in-process filename mutated targets\nbefore=%s\nafter=%s", before, after)
+	}
+}
+
 // ------------------------------------------------------------------- fixture
 
 type applyFixture struct {

@@ -206,9 +206,13 @@ Additionally:
 
 - `auto` MUST consider only `eligibility: auto` policy classes. A `review` class
   is never actionable unattended, whatever else is true.
-- `auto` MUST refuse a truncated plan, exactly as `apply` does. A budget ceiling
-  reached without a human present is a reason to do less, never to do part of
-  something.
+- `auto` MUST NOT apply a truncated artifact. When the full eligible set was
+  evaluated successfully but its literal projection exceeded a per-class
+  budget, `auto` MAY derive a **bounded-progress batch** (§6.1): a newly
+  digested, candidate-atomic artifact that completely represents a
+  deterministic prefix and records both the source truncation and backlog. A
+  ceiling permits a smaller complete unit, never a partial candidate or an
+  unreported cap.
 - `auto` MUST emit its plan artifact and its outcomes in the result envelope, so
   an unattended run is as auditable after the fact as an attended one.
 - `auto` MUST NOT prompt, wait, or read a TTY, and MUST refuse any class whose
@@ -324,6 +328,34 @@ expired or implausibly in the future; it was truncated; required capabilities
 are no longer satisfactory; or the current config source is not `ready` (§9).
 There is no override. A bounded but truncated plan is useful for review but is
 not authorisation to mutate.
+
+### 6.1 Bounded-progress batches
+
+A bounded-progress batch is not a truncated plan with its flag cleared. It is
+an optional member of the additive `storage-plan/2.0` shape, valid only inside
+the same locked `auto` invocation that evaluated and projected it. `storage
+apply --plan`, including a file whose name resembles the in-process origin
+label, MUST refuse it under `plan_bounded_batch_unsupported`.
+
+Promotion requires all of the following:
+
+- the eligible set was fully evaluated and every selected candidate has its
+  complete action expansion;
+- candidate groups are contiguous, non-overlapping, and ordered by class name
+  then resolved candidate path;
+- at least one complete candidate fits, at least one candidate remains, and no
+  candidate is permanently larger than its configured ceiling;
+- selected and deferred candidate counts and apparent bytes are recorded per
+  class and in aggregate, with the exact stop reasons; and
+- `source_projection_truncated: true` remains inside the new digest while the
+  batch's own `limits.truncated` is false.
+
+The next run recomputes from live state without a cursor, preserving the config
+repo as the only desired-state store. It may repeatedly retain a candidate whose
+gates changed, but never silently skips one: remaining counts and bytes are
+emitted through result limits, and a batch that applies nothing remains an
+effectiveness failure. A vanished candidate root or ambiguous accounting probe
+aborts promotion and forces a fresh evaluation.
 
 Apply reads the plan file once into memory before validation and never follows
 changes to that file. Immediately before each destructive action it rechecks
@@ -1138,14 +1170,29 @@ lives inside the repository, not under the worktree. The plan MUST mark them —
 which of two containment rules applies from the paths. A plan containing no
 such action omits the member entirely.
 
-Apply authorises these actions only as part of the same candidate-atomic
-worktree removal: it probes open handles over the tree *and* administrative
-directory, proves exact registration, re-checks `vcs_clean` and `vcs_synced` at
-the candidate root, and re-asks any declared `active_claim_absent` authority
-immediately before acting. A paused operation, a live CWD, a new execution
-claim, an unavailable claims authority, or a remote-containment failure is
-`skipped_gate`. The ordinary tree-reclaim tracked-content rule is not relaxed;
-whole-worktree removal uses this different, stricter conjunction.
+An adapter may authorise them only when it exposes the `worktree_reclaim`
+capability and the current prescription names the action's class as
+`handler: worktree_reclaim` with `destroy.scope: worktree`. Otherwise apply MUST
+refuse under `plan_worktree_destroy_unsupported`. File-based apply does not
+authorise this scope in the current contract; only the locked in-process `auto`
+invocation that produced the plan may do so.
+
+The worktree gate set is a different conjunction from tree reclaim:
+open handles over the tree *and* the administrative directory, the
+{registered, clean, synced} set re-checked at the candidate root immediately
+before acting, any declared `active_claim_absent` authority re-asked at that
+same boundary, and the ignored-allowlist and credential probes retained
+unchanged, because an ignored `.env` inside a fully synced worktree is exactly
+the content that exists nowhere else. A paused operation, a live CWD, a new
+execution claim, an unavailable claims authority, or a remote-containment
+failure is `skipped_gate`. The ordinary tree-reclaim tracked-content rule is
+not relaxed; whole-worktree removal uses this different, stricter conjunction.
+
+The live registration probe MUST return the exact administrative root. Apply
+MUST require the terminal planned administrative root to equal it and every
+administrative action to remain beneath it; a digest-valid action elsewhere is
+still refused. The tree-root removal precedes every administrative action, and
+the administrative expansion ends at that exact root.
 
 A whole-worktree candidate whose per-entry expansion exceeds `max_items` MUST
 collapse to a directory unit for the tree, followed by the same, still fully

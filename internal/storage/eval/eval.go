@@ -31,6 +31,52 @@ type Candidate struct {
 	Reason     string    `json:"reason"`
 }
 
+// CandidateRecheck is the apply-time answer for one frozen candidate. It
+// repeats the candidate gates against live state without rediscovering or
+// selecting any other path. Only Passed authorises the candidate's contiguous
+// action group; every other answer is fail-closed.
+type CandidateRecheck struct {
+	Passed bool
+	Reason string
+}
+
+// RecheckCandidate repeats the gates whose facts can change between planning
+// and mutation. It is intentionally narrower than Evaluate: the frozen plan
+// already supplies the literal candidate path and the unchanged prescription
+// supplies its scope. A retention policy depends on the whole candidate set and
+// therefore cannot be reconstructed candidate-locally; such a class is refused
+// until it has a set-aware apply recheck.
+func RecheckCandidate(path string, class config.Class, now time.Time) CandidateRecheck {
+	if class.Retention != nil {
+		return CandidateRecheck{Reason: "retention_policy_requires_set_aware_recheck"}
+	}
+	if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+		registered, err := vcs.IsRegisteredLinked(path)
+		if err != nil {
+			return CandidateRecheck{Reason: "worktree_registration_indeterminate:" + err.Error()}
+		}
+		if !registered {
+			return CandidateRecheck{Reason: "worktree_not_registered"}
+		}
+	}
+	report := Report{Name: "apply-recheck", State: "healthy", EvidenceSample: []Evidence{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
+	probe := askClaimAuthority(class, now, &report)
+	candidate, safe, pinned, err := evaluateCandidate(path, class, probe, &report)
+	if err != nil {
+		return CandidateRecheck{Reason: "candidate_gate_indeterminate:" + err.Error()}
+	}
+	if !safe {
+		return CandidateRecheck{Reason: candidate.Reason}
+	}
+	if pinned {
+		return CandidateRecheck{Reason: "exact_pin"}
+	}
+	if !oldEnough(candidate.AgeTime, now, class.Age.MinAgeHours) {
+		return CandidateRecheck{Reason: "age_below_minimum"}
+	}
+	return CandidateRecheck{Passed: true, Reason: "candidate gates rechecked against live state"}
+}
+
 type Assertion struct {
 	Name     string `json:"name"`
 	Expected any    `json:"expected"`

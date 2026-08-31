@@ -159,6 +159,90 @@ func TestValidateAcceptsAFreshPlan(t *testing.T) {
 	}
 }
 
+func TestValidateBoundedBatchIsAutoOnlyAndDigestBound(t *testing.T) {
+	artifact := fixtureArtifact(t)
+	artifact.Batch = &storageplan.BoundedBatch{
+		Mode: storageplan.BoundedBatchMode, SourceProjectionTruncated: true,
+		SelectionOrder: storageplan.BoundedBatchSelectionOrder, CandidateBytesBasis: storageplan.BoundedBatchBytesBasis,
+		SelectedCandidatesComplete: true, EligibleSetComplete: true, BacklogRemaining: true,
+		SelectedCandidates: 1, DeferredCandidates: 1, SelectedCandidateBytes: 103, DeferredCandidateBytes: 211,
+		StopReasons: []string{"max_action_items"}, NextRun: storageplan.BoundedBatchNextRun,
+		Classes: map[string]storageplan.BoundedBatchClass{"cache": {
+			EligibleCandidates: 2, SelectedCandidates: 1, DeferredCandidates: 1,
+			SelectedCandidateBytes: 103, DeferredCandidateBytes: 211, StopReasons: []string{"max_action_items"},
+		}},
+	}
+	artifact = reseal(t, artifact)
+	if got := codesOf(Validate(artifact, fixtureInput())); strings.Join(got, ",") != ReasonBoundedBatchUnsupported {
+		t.Fatalf("attended apply refusal codes=%v", got)
+	}
+	input := fixtureInput()
+	input.AllowBoundedBatch = true
+	if refusals := Validate(artifact, input); len(refusals) != 0 {
+		t.Fatalf("in-process bounded batch refused: %+v", refusals)
+	}
+	artifact.Batch.DeferredCandidateBytes++
+	artifact = reseal(t, artifact)
+	if got := codesOf(Validate(artifact, input)); !containsString(got, ReasonActionCountMismatch) {
+		t.Fatalf("tampered batch accounting refusal codes=%v", got)
+	}
+}
+
+func TestValidateBoundedBatchRequiresCompleteContiguousCandidateExpansion(t *testing.T) {
+	artifact := fixtureArtifact(t)
+	artifact.Batch = &storageplan.BoundedBatch{
+		Mode: storageplan.BoundedBatchMode, SourceProjectionTruncated: true,
+		SelectionOrder: storageplan.BoundedBatchSelectionOrder, CandidateBytesBasis: storageplan.BoundedBatchBytesBasis,
+		SelectedCandidatesComplete: true, EligibleSetComplete: true, BacklogRemaining: true,
+		SelectedCandidates: 1, DeferredCandidates: 1, SelectedCandidateBytes: 103, DeferredCandidateBytes: 211,
+		StopReasons: []string{"max_action_items"}, NextRun: storageplan.BoundedBatchNextRun,
+		Classes: map[string]storageplan.BoundedBatchClass{"cache": {
+			EligibleCandidates: 2, SelectedCandidates: 1, DeferredCandidates: 1,
+			SelectedCandidateBytes: 103, DeferredCandidateBytes: 211, StopReasons: []string{"max_action_items"},
+		}},
+	}
+	artifact.Actions[1].Operation = "remove_file"
+	artifact = reseal(t, artifact)
+	input := fixtureInput()
+	input.AllowBoundedBatch = true
+	if got := codesOf(Validate(artifact, input)); !containsString(got, ReasonActionCountMismatch) {
+		t.Fatalf("incomplete candidate expansion refusal codes=%v", got)
+	}
+}
+
+func TestValidateAdministrativeActionsRequireWorktreeApplySupport(t *testing.T) {
+	artifact := fixtureArtifact(t)
+	admin := artifact.Actions[0]
+	admin.Scope = storageplan.ScopeAdministrative
+	admin.Path = "/var/tmp/hostctl-repo/.git/worktrees/cache-a/HEAD"
+	artifact.Actions = append(artifact.Actions, admin)
+	artifact.Limits.PlannedActionItems++
+	artifact.Limits.PlannedActionBytes += admin.Metadata.SizeBytes
+	counts := artifact.ClassCounts["cache"]
+	counts.PlannedActions++
+	artifact.ClassCounts["cache"] = counts
+	artifact = reseal(t, artifact)
+
+	input := fixtureInput()
+	if got := codesOf(Validate(artifact, input)); !containsString(got, ReasonWorktreeDestroyUnsupported) {
+		t.Fatalf("unsupported worktree refusal codes=%v", got)
+	}
+	input.AllowWorktreeDestroy = true
+	input.WorktreeClasses = map[string]bool{"cache": true}
+	if refusals := Validate(artifact, input); len(refusals) != 0 {
+		t.Fatalf("supported worktree artifact refused: %+v", refusals)
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
 // TestValidateRejectionTable is SPEC section 6's whole-plan rejection table as
 // fault injection: start from a valid plan, change one thing, and require
 // exactly the expected refusal set. "Exactly" matters in both directions -- a
