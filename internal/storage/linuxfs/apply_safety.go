@@ -78,6 +78,11 @@ type procProbeError struct {
 
 func (e *procProbeError) Error() string { return e.detail }
 
+type processReferenceScanResult struct {
+	detail string
+	err    error
+}
+
 // scanProcessReferences takes one bounded snapshot of /proc's numeric entries
 // and inspects each entry exactly once. An empty target performs the same scan
 // for capability admission without comparing link destinations.
@@ -90,6 +95,22 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
+	results := make(chan processReferenceScanResult, 1)
+	go func() {
+		detail, err := a.scanProcessReferencesSync(target, timeout)
+		results <- processReferenceScanResult{detail: detail, err: err}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case result := <-results:
+		return result.detail, result.err
+	case <-timer.C:
+		return "", &procProbeError{detail: fmt.Sprintf("process reference scan exceeded %s", timeout)}
+	}
+}
+
+func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration) (string, error) {
 	deadline := a.probeNow().Add(timeout)
 	checkDeadline := func(scope string) error {
 		if !a.probeNow().Before(deadline) {
@@ -103,6 +124,9 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 	entries, err := a.readDir(procPath)
 	if err != nil {
 		return "", newProcProbeError(fmt.Sprintf("could not list %s: %v", procPath, err), err)
+	}
+	if err := checkDeadline(procPath); err != nil {
+		return "", err
 	}
 	for _, entry := range entries {
 		if _, err := strconv.Atoi(entry.Name()); err != nil {
@@ -122,6 +146,9 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 				return "", err
 			}
 			resolved, linkErr := a.readLink(link)
+			if err := checkDeadline(link); err != nil {
+				return "", err
+			}
 			if linkErr != nil {
 				if os.IsNotExist(linkErr) {
 					vanished, verifyErr := a.processVanished(pidDir)
@@ -146,6 +173,9 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 			return "", err
 		}
 		fds, fdErr := a.readDir(filepath.Join(pidDir, "fd"))
+		if err := checkDeadline(filepath.Join(pidDir, "fd")); err != nil {
+			return "", err
+		}
 		if fdErr != nil {
 			if os.IsNotExist(fdErr) {
 				vanished, verifyErr := a.processVanished(pidDir)
@@ -164,6 +194,9 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 				return "", err
 			}
 			resolved, linkErr := a.readLink(link)
+			if err := checkDeadline(link); err != nil {
+				return "", err
+			}
 			if linkErr != nil {
 				// The descriptor may close between directory enumeration and
 				// readlink. That exact descriptor then no longer holds anything.
@@ -176,6 +209,9 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 				return "a process has an open file descriptor at or below the exact target", nil
 			}
 		}
+	}
+	if err := checkDeadline(procPath); err != nil {
+		return "", err
 	}
 	return "", nil
 }
@@ -216,7 +252,7 @@ func (a *Adapter) classApplyCapability(probed, valid, observeState string) contr
 	constraints := linuxApplyBaselineConstraints()
 	if _, err := a.scanProcessReferences(""); err != nil {
 		constraints["open_handle_probe"] = contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
-		constraints["availability_reason"] = constraint("proc_visibility_incomplete", "implementation", "linux-proc-open-handle@2", "guarantee")
+		constraints["availability_reason"] = constraint("proc_visibility_incomplete", "implementation", "linux-proc-open-handle@3", "guarantee")
 		return contract.Capability{Status: "unavailable", Executable: false, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: "failed"}
 	}
 	return contract.Capability{Status: "supported", Executable: true, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: "complete"}

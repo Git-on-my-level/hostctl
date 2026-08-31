@@ -2,6 +2,7 @@ package launchd
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -12,6 +13,28 @@ import (
 type recordingRunner struct {
 	args    [][]string
 	results []Result
+}
+
+func TestObserveKeysAbsentUnitsByExactLaunchdDomain(t *testing.T) {
+	runner := &recordingRunner{results: []Result{
+		{Err: errors.New("not loaded"), ExitCode: 113},
+		{Err: errors.New("not loaded"), ExitCode: 113},
+	}}
+	adapter := &Adapter{Runner: runner, UID: "501", Now: func() time.Time { return time.Unix(0, 0).UTC() }}
+	targets := []services.Target{{Name: "com.example.shared", Domain: "gui"}, {Name: "com.example.shared", Domain: "user"}}
+	snapshot, err := adapter.Observe(targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Services) != 2 {
+		t.Fatalf("snapshot=%#v", snapshot)
+	}
+	for _, target := range targets {
+		observation, ok := snapshot.Services[target.Key()]
+		if !ok || observation.State != "absent" || observation.Activity != "not_loaded" {
+			t.Fatalf("target=%#v snapshot=%#v", target, snapshot)
+		}
+	}
 }
 
 func (r *recordingRunner) Run(_ context.Context, _ string, args []string) Result {
