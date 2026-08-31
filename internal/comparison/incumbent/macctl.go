@@ -84,11 +84,12 @@ func parseMacctlCleanupPlan(class string, stdout []byte) (comparison.CandidateSe
 	}
 
 	var (
-		paths      = make([]string, 0)
-		skips      = map[string]int{}
-		arrayCount int
-		seen       bool
-		eligible   int
+		matchedPaths  = make([]string, 0)
+		eligiblePaths = make([]string, 0)
+		skips         = map[string]int{}
+		arrayCount    int
+		seen          bool
+		eligible      int
 	)
 	for index, candidate := range plan.Candidates {
 		if candidate.Class == "" {
@@ -108,13 +109,15 @@ func parseMacctlCleanupPlan(class string, stdout []byte) (comparison.CandidateSe
 		if candidate.Eligibility == "" {
 			return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: candidates[%d] path %q has no eligibility; auto and review are observed values and an omitted one cannot be inferred", IDMacctlCleanupPlan, index, candidate.Path)
 		}
+		path := filepath.Clean(candidate.Path)
+		matchedPaths = append(matchedPaths, path)
 		if deferred, skipReason := macctlCandidateSkip(candidate); deferred {
 			skips[skipReason]++
 			continue
 		}
-		paths = append(paths, filepath.Clean(candidate.Path))
 		if candidate.Eligibility == "auto" {
 			eligible++
+			eligiblePaths = append(eligiblePaths, path)
 		}
 	}
 
@@ -135,36 +138,33 @@ func parseMacctlCleanupPlan(class string, stdout []byte) (comparison.CandidateSe
 		}
 	}
 
-	discovered := len(paths)
-	for _, count := range skips {
-		discovered += count
-	}
+	matched := len(matchedPaths)
 
 	var notes []string
 	notes = append(notes, fmt.Sprintf("macctl candidate_bytes_kind=%q (document-wide, not a per-class total); CandidateSet has no byte field, so the kind is recorded here rather than treated as reclaimable allocated bytes", plan.CandidateBytesKind))
 	if deferred, err := plan.DeferredBytes.Int64(); err == nil && deferred > 0 {
 		notes = append(notes, fmt.Sprintf("macctl reports deferred_bytes=%d at document scope; those bytes are a measurement of reclaim that may not land, not a named skip path, unless a candidate itself is marked deferred", deferred))
 	}
-	if len(skips) == 0 && discovered == eligible {
-		notes = append(notes, "macctl's plan lists reclaim candidates for the requested classes; it does not publish a discovered-minus-eligible walk, so DiscoveredCount equals EligibleCount for this class")
+	if len(skips) == 0 && matched == eligible {
+		notes = append(notes, "macctl's plan lists reclaim candidates for the requested classes; it does not publish a wider discovery walk, so MatchedCount equals EligibleCount for this class")
 	}
 
 	set := comparison.CandidateSet{
-		Class:           class,
-		DiscoveredCount: discovered,
-		EligibleCount:   eligible,
-		Paths:           paths,
-		PathsComplete:   true,
-		SkipReasons:     skips,
-		Notes:           notes,
+		Class: class, MatchedCount: matched, EligibleCount: eligible,
+		MatchedPaths:  comparison.PathPopulation{Paths: matchedPaths, Complete: true},
+		EligiblePaths: comparison.PathPopulation{Paths: eligiblePaths, Complete: true},
+		SkipReasons:   skips, Notes: notes,
 	}
 	if len(set.SkipReasons) == 0 {
 		set.SkipReasons = nil
 	}
-	before := len(set.Paths)
+	matchedBefore, eligibleBefore := len(set.MatchedPaths.Paths), len(set.EligiblePaths.Paths)
 	set.Normalize()
-	if dropped := before - len(set.Paths); dropped > 0 {
-		set.Notes = append(set.Notes, fmt.Sprintf("%d duplicate path(s) in the candidate list were collapsed", dropped))
+	if dropped := matchedBefore - len(set.MatchedPaths.Paths); dropped > 0 {
+		set.Notes = append(set.Notes, fmt.Sprintf("%d duplicate matched path(s) in the candidate list were collapsed", dropped))
+	}
+	if dropped := eligibleBefore - len(set.EligiblePaths.Paths); dropped > 0 {
+		set.Notes = append(set.Notes, fmt.Sprintf("%d duplicate eligible path(s) in the candidate list were collapsed", dropped))
 	}
 	return set, nil
 }

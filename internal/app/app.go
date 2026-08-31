@@ -641,8 +641,13 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 	classes := make([]map[string]any, 0, len(names))
 	for _, name := range names {
 		report := reports[name]
-		paths := append([]string{}, report.MatchedPaths...)
-		sort.Strings(paths)
+		matchedPaths := append([]string{}, report.MatchedPaths...)
+		sort.Strings(matchedPaths)
+		eligiblePaths := make([]string, 0, len(report.Candidates))
+		for _, candidate := range report.Candidates {
+			eligiblePaths = append(eligiblePaths, candidate.Path)
+		}
+		sort.Strings(eligiblePaths)
 		// The retained set with its reasons is the half of the matched set an
 		// operator tuning a prescription actually reads: "matched 33, eligible
 		// 0" is a riddle until each retention names its gate. Doctor's
@@ -661,7 +666,8 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 			"name":                name,
 			"matched_candidates":  report.MatchedCandidates,
 			"eligible_candidates": report.EligibleCandidates,
-			"paths":               paths,
+			"matched_paths":       matchedPaths,
+			"eligible_paths":      eligiblePaths,
 			"retained":            retained,
 		}
 		// A class gated on liveness cannot be tuned without seeing what the

@@ -101,7 +101,7 @@
       }
     },
     "comparison": {
-      "description": "The normalized comparison, one entry per compared field. Omission is not agreement: a field that could not be compared appears here with a finding code saying why.",
+      "description": "The normalized comparison, one entry per compared field. Omission is not agreement: a field that could not be compared appears here with a finding code saying why. Storage candidate classes use separate matched_count/matched_paths discovery fields and eligible_count/eligible_paths mutation-target fields; incumbent_eligible_paths_covered and hostctl_only_eligible_paths consume only eligible paths.",
       "type": "array",
       "items": {
         "type": "object",

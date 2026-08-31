@@ -769,8 +769,7 @@ type storagePlan struct {
 //
 // A plan-level truncation marks the class truncated too. The plan says the
 // budget was hit but not which class lost entries, so treating a plan-level cap
-// as "this class was complete" would let a cap masquerade as agreement -- the
-// failure candidate_paths exists to catch.
+// as "this class was complete" would let a cap masquerade as agreement.
 func PlanCandidateSet(result json.RawMessage, class string) (CandidateSet, error) {
 	var plan storagePlan
 	if err := json.Unmarshal(result, &plan); err != nil {
@@ -781,16 +780,17 @@ func PlanCandidateSet(result json.RawMessage, class string) (CandidateSet, error
 		return CandidateSet{}, fmt.Errorf("storage plan has no class_counts entry for class %q", class)
 	}
 	set := CandidateSet{
-		Class:           class,
-		DiscoveredCount: counts.MatchedCandidates,
-		EligibleCount:   counts.EligibleCandidates,
-		PathsComplete:   !counts.Truncated && !plan.Limits.Truncated,
+		Class:         class,
+		MatchedCount:  counts.MatchedCandidates,
+		EligibleCount: counts.EligibleCandidates,
 	}
 	reasons := append(append([]string{}, counts.TruncationReasons...), plan.Limits.Reasons...)
-	if !set.PathsComplete {
-		set.Truncation = strings.Join(dedupe(reasons), ", ")
-		if set.Truncation == "" {
-			set.Truncation = "the plan reports truncation without naming a reason"
+	eligibleComplete := !counts.Truncated && !plan.Limits.Truncated
+	set.EligiblePaths.Complete = eligibleComplete
+	if !eligibleComplete {
+		set.EligiblePaths.Truncation = strings.Join(dedupe(reasons), ", ")
+		if set.EligiblePaths.Truncation == "" {
+			set.EligiblePaths.Truncation = "the plan reports truncation without naming a reason"
 		}
 	}
 	// Compare candidate roots, not action paths. An action is one entry in a
@@ -814,15 +814,21 @@ func PlanCandidateSet(result json.RawMessage, class string) (CandidateSet, error
 			continue
 		}
 		seen[root] = true
-		set.Paths = append(set.Paths, root)
+		set.EligiblePaths.Paths = append(set.EligiblePaths.Paths, root)
+	}
+	set.MatchedPaths.Paths = append([]string{}, set.EligiblePaths.Paths...)
+	set.MatchedPaths.Complete = eligibleComplete && counts.MatchedCandidates == counts.EligibleCandidates
+	if !set.MatchedPaths.Complete {
+		set.MatchedPaths.Truncation = "storage plan only enumerates eligible candidate roots; use storage inventory --matched-set for complete pre-eligibility paths"
 	}
 	set.Normalize()
 	return set, nil
 }
 
-// InventoryMatchedSet reduces a storage inventory --matched-set result to the
-// pre-budget matched path set for one class. That is the set M1's subset check
-// must examine; a plan is the wrong source because it is budget-truncated.
+// InventoryMatchedSet reduces a storage inventory --matched-set result to both
+// explicit pre-budget populations for one class. Matched paths measure
+// discovery; eligible paths are the exact mutation-target comparison set. A
+// plan is the wrong source because it is budget-truncated.
 func InventoryMatchedSet(result json.RawMessage, class string) (CandidateSet, error) {
 	var inventory struct {
 		MatchedSet *struct {
@@ -830,7 +836,8 @@ func InventoryMatchedSet(result json.RawMessage, class string) (CandidateSet, er
 				Name               string   `json:"name"`
 				MatchedCandidates  int      `json:"matched_candidates"`
 				EligibleCandidates int      `json:"eligible_candidates"`
-				Paths              []string `json:"paths"`
+				MatchedPaths       []string `json:"matched_paths"`
+				EligiblePaths      []string `json:"eligible_paths"`
 			} `json:"classes"`
 		} `json:"matched_set"`
 	}
@@ -845,11 +852,17 @@ func InventoryMatchedSet(result json.RawMessage, class string) (CandidateSet, er
 			continue
 		}
 		set := CandidateSet{
-			Class:           class,
-			DiscoveredCount: entry.MatchedCandidates,
-			EligibleCount:   entry.EligibleCandidates,
-			Paths:           append([]string{}, entry.Paths...),
-			PathsComplete:   true,
+			Class:         class,
+			MatchedCount:  entry.MatchedCandidates,
+			EligibleCount: entry.EligibleCandidates,
+			MatchedPaths:  PathPopulation{Paths: append([]string{}, entry.MatchedPaths...), Complete: true},
+			EligiblePaths: PathPopulation{Paths: append([]string{}, entry.EligiblePaths...), Complete: true},
+		}
+		if len(set.MatchedPaths.Paths) != set.MatchedCount {
+			return CandidateSet{}, fmt.Errorf("storage inventory matched_set class %q reports %d matched candidates but enumerates %d matched_paths", class, set.MatchedCount, len(set.MatchedPaths.Paths))
+		}
+		if len(set.EligiblePaths.Paths) != set.EligibleCount {
+			return CandidateSet{}, fmt.Errorf("storage inventory matched_set class %q reports %d eligible candidates but enumerates %d eligible_paths", class, set.EligibleCount, len(set.EligiblePaths.Paths))
 		}
 		set.Normalize()
 		return set, nil

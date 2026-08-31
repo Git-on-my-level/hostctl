@@ -377,6 +377,14 @@ then the incumbent schedule is disabled and verified inactive for a bounded
 hostctl ownership window; restoration or continued cutover is an explicit
 operator decision after the run (M5).
 
+Candidate comparison keeps two populations separate. The matched population
+is the pre-eligibility discovery surface; the eligible population is the exact
+set an implementation would mutate. Coverage is assessed from matched counts
+and, where completely enumerated, matched paths. Exact target parity and every
+hostctl-only acceptance check compare incumbent eligible paths with hostctl
+eligible paths. A matched-only difference must never be mislabeled as a
+mutation target.
+
 Accepted when:
 
 1. Tests prove absent, malformed, wrong-host, dirty, stale, digest-mismatched,

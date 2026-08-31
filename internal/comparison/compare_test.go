@@ -23,14 +23,13 @@ func byField(t *testing.T, fields []Field) map[string]Field {
 	return indexed
 }
 
-func set(class string, discovered, eligible int, complete bool, truncation string, paths ...string) CandidateSet {
+func set(class string, matched, eligible int, complete bool, truncation string, paths ...string) CandidateSet {
 	return CandidateSet{
-		Class:           class,
-		DiscoveredCount: discovered,
-		EligibleCount:   eligible,
-		Paths:           paths,
-		PathsComplete:   complete,
-		Truncation:      truncation,
+		Class:         class,
+		MatchedCount:  matched,
+		EligibleCount: eligible,
+		MatchedPaths:  PathPopulation{Paths: append([]string{}, paths...), Complete: complete, Truncation: truncation},
+		EligiblePaths: PathPopulation{Paths: paths, Complete: complete, Truncation: truncation},
 	}
 }
 
@@ -55,12 +54,38 @@ func TestCompareClass(t *testing.T) {
 				IncumbentAvailable: true,
 			},
 			wantFindings: map[string]Finding{
-				class + ".candidate_set_stable":    FindingEqual,
-				class + ".discovered_count":        FindingEqual,
-				class + ".eligible_count":          FindingEqual,
-				class + ".candidate_paths":         FindingEqual,
-				class + ".incumbent_paths_covered": FindingEqual,
-				class + ".hostctl_only_paths":      FindingEqual,
+				class + ".candidate_set_stable":             FindingEqual,
+				class + ".matched_count":                    FindingEqual,
+				class + ".matched_paths":                    FindingEqual,
+				class + ".eligible_count":                   FindingEqual,
+				class + ".eligible_paths":                   FindingEqual,
+				class + ".incumbent_eligible_paths_covered": FindingEqual,
+				class + ".hostctl_only_eligible_paths":      FindingEqual,
+			},
+		},
+		{
+			name: "matched discovery differs while empty eligible target sets are equal",
+			observation: ClassObservation{
+				Class: class,
+				HostctlA: CandidateSet{Class: class, MatchedCount: 2, EligibleCount: 0,
+					MatchedPaths:  PathPopulation{Paths: []string{"/a", "/hostctl-only-match"}, Complete: true},
+					EligiblePaths: PathPopulation{Paths: []string{}, Complete: true}},
+				HostctlB: CandidateSet{Class: class, MatchedCount: 2, EligibleCount: 0,
+					MatchedPaths:  PathPopulation{Paths: []string{"/hostctl-only-match", "/a"}, Complete: true},
+					EligiblePaths: PathPopulation{Paths: []string{}, Complete: true}},
+				HostctlAvailable: true,
+				Incumbent: CandidateSet{Class: class, MatchedCount: 1, EligibleCount: 0,
+					MatchedPaths:  PathPopulation{Paths: []string{"/a"}, Complete: true},
+					EligiblePaths: PathPopulation{Paths: []string{}, Complete: true}},
+				IncumbentAvailable: true,
+			},
+			wantFindings: map[string]Finding{
+				class + ".matched_count":                    FindingUnequal,
+				class + ".matched_paths":                    FindingUnequal,
+				class + ".eligible_count":                   FindingEqual,
+				class + ".eligible_paths":                   FindingEqual,
+				class + ".incumbent_eligible_paths_covered": FindingNotCompared,
+				class + ".hostctl_only_eligible_paths":      FindingEqual,
 			},
 		},
 		{
@@ -74,14 +99,14 @@ func TestCompareClass(t *testing.T) {
 				IncumbentAvailable: true,
 			},
 			wantFindings: map[string]Finding{
-				class + ".discovered_count":        FindingUnequal,
-				class + ".eligible_count":          FindingUnequal,
-				class + ".candidate_paths":         FindingUnequal,
-				class + ".incumbent_paths_covered": FindingUnequal,
-				class + ".hostctl_only_paths":      FindingEqual,
+				class + ".matched_count":                    FindingUnequal,
+				class + ".eligible_count":                   FindingUnequal,
+				class + ".eligible_paths":                   FindingUnequal,
+				class + ".incumbent_eligible_paths_covered": FindingUnequal,
+				class + ".hostctl_only_eligible_paths":      FindingEqual,
 			},
 			wantEvidence: map[string][]string{
-				class + ".incumbent_paths_covered": {"/z"},
+				class + ".incumbent_eligible_paths_covered": {"/z"},
 			},
 		},
 		{
@@ -95,12 +120,12 @@ func TestCompareClass(t *testing.T) {
 				IncumbentAvailable: true,
 			},
 			wantFindings: map[string]Finding{
-				class + ".hostctl_only_paths":      FindingHostctlOnly,
-				class + ".incumbent_paths_covered": FindingEqual,
-				class + ".candidate_paths":         FindingUnequal,
+				class + ".hostctl_only_eligible_paths":      FindingHostctlOnly,
+				class + ".incumbent_eligible_paths_covered": FindingEqual,
+				class + ".eligible_paths":                   FindingUnequal,
 			},
 			wantEvidence: map[string][]string{
-				class + ".hostctl_only_paths": {"/only-hostctl"},
+				class + ".hostctl_only_eligible_paths": {"/only-hostctl"},
 			},
 		},
 		{
@@ -114,12 +139,12 @@ func TestCompareClass(t *testing.T) {
 				IncumbentAvailable: true,
 			},
 			wantFindings: map[string]Finding{
-				class + ".candidate_paths":         FindingNotCompared,
-				class + ".hostctl_only_paths":      FindingNotCompared,
-				class + ".incumbent_paths_covered": FindingEqual,
+				class + ".eligible_paths":                   FindingNotCompared,
+				class + ".hostctl_only_eligible_paths":      FindingNotCompared,
+				class + ".incumbent_eligible_paths_covered": FindingEqual,
 			},
 			wantEvidence: map[string][]string{
-				class + ".candidate_paths": {"max_action_items", "printed list capped at 40 of 71"},
+				class + ".eligible_paths": {"max_action_items", "printed list capped at 40 of 71"},
 			},
 		},
 		{
@@ -133,9 +158,9 @@ func TestCompareClass(t *testing.T) {
 				IncumbentAvailable: true,
 			},
 			wantFindings: map[string]Finding{
-				class + ".incumbent_paths_covered": FindingEqual,
-				class + ".candidate_paths":         FindingNotCompared,
-				class + ".hostctl_only_paths":      FindingNotCompared,
+				class + ".incumbent_eligible_paths_covered": FindingEqual,
+				class + ".eligible_paths":                   FindingNotCompared,
+				class + ".hostctl_only_eligible_paths":      FindingNotCompared,
 			},
 		},
 		{
@@ -149,7 +174,7 @@ func TestCompareClass(t *testing.T) {
 				IncumbentAvailable: true,
 			},
 			wantFindings: map[string]Finding{
-				class + ".incumbent_paths_covered": FindingNotCompared,
+				class + ".incumbent_eligible_paths_covered": FindingNotCompared,
 			},
 		},
 		{
@@ -163,9 +188,9 @@ func TestCompareClass(t *testing.T) {
 				IncumbentAvailable: true,
 			},
 			wantFindings: map[string]Finding{
-				class + ".discovered_count": FindingUnavailableIncumbent,
-				class + ".eligible_count":   FindingUnavailableIncumbent,
-				class + ".candidate_paths":  FindingEqual,
+				class + ".matched_count":  FindingUnavailableIncumbent,
+				class + ".eligible_count": FindingUnavailableIncumbent,
+				class + ".eligible_paths": FindingEqual,
 			},
 		},
 		{
@@ -179,15 +204,15 @@ func TestCompareClass(t *testing.T) {
 				IncumbentAvailable: true,
 			},
 			wantFindings: map[string]Finding{
-				class + ".candidate_set_stable":    FindingIndeterminate,
-				class + ".discovered_count":        FindingIndeterminate,
-				class + ".eligible_count":          FindingIndeterminate,
-				class + ".candidate_paths":         FindingIndeterminate,
-				class + ".incumbent_paths_covered": FindingIndeterminate,
-				class + ".hostctl_only_paths":      FindingIndeterminate,
+				class + ".candidate_set_stable":             FindingIndeterminate,
+				class + ".matched_count":                    FindingIndeterminate,
+				class + ".eligible_count":                   FindingIndeterminate,
+				class + ".eligible_paths":                   FindingIndeterminate,
+				class + ".incumbent_eligible_paths_covered": FindingIndeterminate,
+				class + ".hostctl_only_eligible_paths":      FindingIndeterminate,
 			},
 			wantEvidence: map[string][]string{
-				class + ".candidate_paths": {"/b"},
+				class + ".eligible_paths": {"/b"},
 			},
 		},
 		{
@@ -200,11 +225,11 @@ func TestCompareClass(t *testing.T) {
 				IncumbentUnavailure: "the reaper exited 3",
 			},
 			wantFindings: map[string]Finding{
-				class + ".candidate_set_stable":    FindingEqual,
-				class + ".discovered_count":        FindingUnavailableIncumbent,
-				class + ".candidate_paths":         FindingUnavailableIncumbent,
-				class + ".incumbent_paths_covered": FindingUnavailableIncumbent,
-				class + ".hostctl_only_paths":      FindingUnavailableIncumbent,
+				class + ".candidate_set_stable":             FindingEqual,
+				class + ".matched_count":                    FindingUnavailableIncumbent,
+				class + ".eligible_paths":                   FindingUnavailableIncumbent,
+				class + ".incumbent_eligible_paths_covered": FindingUnavailableIncumbent,
+				class + ".hostctl_only_eligible_paths":      FindingUnavailableIncumbent,
 			},
 		},
 		{
@@ -215,7 +240,7 @@ func TestCompareClass(t *testing.T) {
 			},
 			wantFindings: map[string]Finding{
 				class + ".candidate_set_stable": FindingUnavailableHostctl,
-				class + ".candidate_paths":      FindingUnavailableHostctl,
+				class + ".eligible_paths":       FindingUnavailableHostctl,
 			},
 		},
 	}
@@ -227,8 +252,8 @@ func TestCompareClass(t *testing.T) {
 			// Exhaustiveness is the point: omission is not agreement, so
 			// every class field must be present whatever happened.
 			for _, name := range []string{
-				"candidate_set_stable", "discovered_count", "eligible_count",
-				"candidate_paths", "incumbent_paths_covered", "hostctl_only_paths",
+				"candidate_set_stable", "matched_count", "matched_paths", "eligible_count",
+				"eligible_paths", "incumbent_eligible_paths_covered", "hostctl_only_eligible_paths",
 			} {
 				if _, ok := indexed[class+"."+name]; !ok {
 					t.Errorf("missing comparison entry %s.%s", class, name)
@@ -270,9 +295,9 @@ func TestComparePathsCapsAndDeclaresTheCap(t *testing.T) {
 	}
 	fields, redactions := CompareClass(observation)
 	indexed := byField(t, fields)
-	value, ok := indexed["scratch-tmp.candidate_paths"].HostctlValue.([]string)
+	value, ok := indexed["scratch-tmp.eligible_paths"].HostctlValue.([]string)
 	if !ok {
-		t.Fatalf("hostctl_value is %T, want []string", indexed["scratch-tmp.candidate_paths"].HostctlValue)
+		t.Fatalf("hostctl_value is %T, want []string", indexed["scratch-tmp.eligible_paths"].HostctlValue)
 	}
 	if len(value) != PathValueCap {
 		t.Errorf("recorded %d paths, want the cap of %d", len(value), PathValueCap)
@@ -415,14 +440,14 @@ func TestPlanCandidateSet(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if strings.Join(got.Paths, ",") != strings.Join(test.wantPaths, ",") {
-				t.Errorf("paths = %v, want %v", got.Paths, test.wantPaths)
+			if strings.Join(got.EligiblePaths.Paths, ",") != strings.Join(test.wantPaths, ",") {
+				t.Errorf("eligible paths = %v, want %v", got.EligiblePaths.Paths, test.wantPaths)
 			}
-			if got.PathsComplete != test.wantComplete {
-				t.Errorf("paths_complete = %t, want %t", got.PathsComplete, test.wantComplete)
+			if got.EligiblePaths.Complete != test.wantComplete {
+				t.Errorf("eligible paths complete = %t, want %t", got.EligiblePaths.Complete, test.wantComplete)
 			}
-			if got.Truncation != test.wantTruncated {
-				t.Errorf("truncation = %q, want %q", got.Truncation, test.wantTruncated)
+			if got.EligiblePaths.Truncation != test.wantTruncated {
+				t.Errorf("eligible truncation = %q, want %q", got.EligiblePaths.Truncation, test.wantTruncated)
 			}
 		})
 	}
@@ -883,36 +908,44 @@ func TestHostctlCandidateSetDeduplicatesExpansions(t *testing.T) {
 		t.Fatalf("hostctlCandidateSet returned an error: %v", err)
 	}
 	want := []string{"/tmp/one", "/tmp/two"}
-	if len(got.Paths) != len(want) {
-		t.Fatalf("paths = %v, want %v", got.Paths, want)
+	if len(got.EligiblePaths.Paths) != len(want) {
+		t.Fatalf("eligible paths = %v, want %v", got.EligiblePaths.Paths, want)
 	}
 	for i := range want {
-		if got.Paths[i] != want[i] {
-			t.Fatalf("paths = %v, want %v", got.Paths, want)
+		if got.EligiblePaths.Paths[i] != want[i] {
+			t.Fatalf("eligible paths = %v, want %v", got.EligiblePaths.Paths, want)
 		}
 	}
 }
 
 func TestInventoryMatchedSetIsPreBudget(t *testing.T) {
-	raw := `{"adapter":{"id":"storage/linux-fs","version":"0.1.0"},"observed_at":"2026-08-22T00:00:00Z","capacity":{"kind":"filesystem","reference":"1","uuid":null,"total_bytes":1,"free_bytes":1,"used_bytes":0,"allocation_unit_bytes":4096,"backing_pool":null,"evidence":["x"]},"devices":[{"device_identifier":"d","uuid":null,"name":"n","mount_point":"/","filesystem_type":"ext4","used_bytes":0}],"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":3,"eligible_candidates":2,"paths":["/tmp/c","/tmp/a","/tmp/b"]}]}}`
+	raw := `{"adapter":{"id":"storage/linux-fs","version":"0.1.0"},"observed_at":"2026-08-22T00:00:00Z","capacity":{"kind":"filesystem","reference":"1","uuid":null,"total_bytes":1,"free_bytes":1,"used_bytes":0,"allocation_unit_bytes":4096,"backing_pool":null,"evidence":["x"]},"devices":[{"device_identifier":"d","uuid":null,"name":"n","mount_point":"/","filesystem_type":"ext4","used_bytes":0}],"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":3,"eligible_candidates":2,"matched_paths":["/tmp/c","/tmp/a","/tmp/b"],"eligible_paths":["/tmp/a","/tmp/b"]}]}}`
 	got, err := InventoryMatchedSet(json.RawMessage(raw), "labelled-trash")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.PathsComplete || got.EligibleCount != 2 {
-		t.Fatalf("complete=%v eligible=%d", got.PathsComplete, got.EligibleCount)
+	if !got.MatchedPaths.Complete || !got.EligiblePaths.Complete || got.EligibleCount != 2 {
+		t.Fatalf("matched_complete=%v eligible_complete=%v eligible=%d", got.MatchedPaths.Complete, got.EligiblePaths.Complete, got.EligibleCount)
 	}
 	want := []string{"/tmp/a", "/tmp/b", "/tmp/c"}
-	if len(got.Paths) != len(want) {
-		t.Fatalf("paths=%v want %v", got.Paths, want)
+	if len(got.MatchedPaths.Paths) != len(want) {
+		t.Fatalf("matched paths=%v want %v", got.MatchedPaths.Paths, want)
 	}
 	for i := range want {
-		if got.Paths[i] != want[i] {
-			t.Fatalf("paths=%v want %v", got.Paths, want)
+		if got.MatchedPaths.Paths[i] != want[i] {
+			t.Fatalf("matched paths=%v want %v", got.MatchedPaths.Paths, want)
 		}
 	}
 	if _, err := InventoryMatchedSet(json.RawMessage(`{"devices":[]}`), "labelled-trash"); err == nil {
 		t.Fatal("missing matched_set succeeded")
+	}
+	legacy := `{"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":1,"eligible_candidates":0,"paths":["/tmp/a"]}]}}`
+	if _, err := InventoryMatchedSet(json.RawMessage(legacy), "labelled-trash"); err == nil || !strings.Contains(err.Error(), "matched_paths") {
+		t.Fatalf("ambiguous legacy paths were accepted: %v", err)
+	}
+	contradictory := `{"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":1,"eligible_candidates":0,"matched_paths":["/tmp/a"],"eligible_paths":["/tmp/a"]}]}}`
+	if _, err := InventoryMatchedSet(json.RawMessage(contradictory), "labelled-trash"); err == nil || !strings.Contains(err.Error(), "eligible candidates") {
+		t.Fatalf("eligible count/path contradiction was accepted: %v", err)
 	}
 }
 

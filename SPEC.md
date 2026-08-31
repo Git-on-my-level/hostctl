@@ -1179,7 +1179,10 @@ and never contributes to saturation.
 
 **Eligibility on cutover.** A `worktree` scope class MUST remain
 `eligibility: review` until a recorded comparison bundle exists on the host and
-every target `hostctl` would reclaim that its incumbent would not is
+the bundle records matched and eligible path populations separately. Matched
+paths establish discovery coverage; exact target parity compares only the
+incumbent's eligible paths with hostctl's eligible paths. Every eligible target
+`hostctl` would reclaim that its incumbent would not is
 individually attributed, in a recorded decision document, to a stated
 prescription rule. A prescription that omits `remote_change_request` is expected
 to be *broader* than an incumbent that requires it. Broader is the more
