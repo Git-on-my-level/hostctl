@@ -164,6 +164,27 @@ func TestCompareClass(t *testing.T) {
 			},
 		},
 		{
+			name: "hostctl eligible enumeration incomplete cannot assert hostctl-only parity",
+			observation: ClassObservation{
+				Class: class,
+				HostctlA: CandidateSet{Class: class, MatchedCount: 2, EligibleCount: 2,
+					MatchedPaths:  PathPopulation{Paths: []string{"/a", "/b"}, Complete: true},
+					EligiblePaths: PathPopulation{Paths: []string{"/a"}, Truncation: "hostctl stopped before naming every eligible path"}},
+				HostctlB: CandidateSet{Class: class, MatchedCount: 2, EligibleCount: 2,
+					MatchedPaths:  PathPopulation{Paths: []string{"/a", "/b"}, Complete: true},
+					EligiblePaths: PathPopulation{Paths: []string{"/a"}, Truncation: "hostctl stopped before naming every eligible path"}},
+				HostctlAvailable: true,
+				Incumbent: CandidateSet{Class: class, MatchedCount: 1, EligibleCount: 1,
+					MatchedPaths:  PathPopulation{Paths: []string{"/a"}, Complete: true},
+					EligiblePaths: PathPopulation{Paths: []string{"/a"}, Complete: true}},
+				IncumbentAvailable: true,
+			},
+			wantFindings: map[string]Finding{
+				class + ".eligible_paths":              FindingNotCompared,
+				class + ".hostctl_only_eligible_paths": FindingNotCompared,
+			},
+		},
+		{
 			name: "incumbent enumerated nothing",
 			observation: ClassObservation{
 				Class:              class,
@@ -308,6 +329,21 @@ func TestComparePathsCapsAndDeclaresTheCap(t *testing.T) {
 	for _, redaction := range redactions {
 		if redaction.Method != RedactionTruncated {
 			t.Errorf("redaction method = %q, want %q", redaction.Method, RedactionTruncated)
+		}
+	}
+}
+
+func TestMatchedNormalizationBasisIsRecorded(t *testing.T) {
+	const basis = "excluded 19 raw registry entries reported as out-of-scope; they do not belong to the declared root population"
+	hostctl := CandidateSet{Class: "worktrees", MatchedCount: 139, EligibleCount: 0,
+		MatchedPaths: PathPopulation{Paths: []string{"/a"}, Complete: true}, EligiblePaths: PathPopulation{Paths: []string{}, Complete: true}}
+	incumbent := CandidateSet{Class: "worktrees", MatchedCount: 138, MatchedCountBasis: basis, EligibleCount: 0,
+		MatchedPaths: PathPopulation{Complete: false, Truncation: "incumbent names only eligible paths", Basis: basis}, EligiblePaths: PathPopulation{Paths: []string{}, Complete: true}}
+	fields, _ := CompareClass(ClassObservation{Class: "worktrees", HostctlA: hostctl, HostctlB: hostctl, HostctlAvailable: true, Incumbent: incumbent, IncumbentAvailable: true})
+	indexed := byField(t, fields)
+	for _, field := range []string{"worktrees.matched_count", "worktrees.matched_paths"} {
+		if !strings.Contains(indexed[field].Evidence, basis) {
+			t.Errorf("%s evidence does not record normalization basis: %q", field, indexed[field].Evidence)
 		}
 	}
 }
@@ -919,7 +955,7 @@ func TestHostctlCandidateSetDeduplicatesExpansions(t *testing.T) {
 }
 
 func TestInventoryMatchedSetIsPreBudget(t *testing.T) {
-	raw := `{"adapter":{"id":"storage/linux-fs","version":"0.1.0"},"observed_at":"2026-08-22T00:00:00Z","capacity":{"kind":"filesystem","reference":"1","uuid":null,"total_bytes":1,"free_bytes":1,"used_bytes":0,"allocation_unit_bytes":4096,"backing_pool":null,"evidence":["x"]},"devices":[{"device_identifier":"d","uuid":null,"name":"n","mount_point":"/","filesystem_type":"ext4","used_bytes":0}],"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":3,"eligible_candidates":2,"matched_paths":["/tmp/c","/tmp/a","/tmp/b"],"eligible_paths":["/tmp/a","/tmp/b"]}]}}`
+	raw := `{"adapter":{"id":"storage/linux-fs","version":"0.1.0"},"observed_at":"2026-08-22T00:00:00Z","capacity":{"kind":"filesystem","reference":"1","uuid":null,"total_bytes":1,"free_bytes":1,"used_bytes":0,"allocation_unit_bytes":4096,"backing_pool":null,"evidence":["x"]},"devices":[{"device_identifier":"d","uuid":null,"name":"n","mount_point":"/","filesystem_type":"ext4","used_bytes":0}],"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":3,"eligible_candidates":2,"paths":["/tmp/c","/tmp/a","/tmp/b"],"matched_paths":["/tmp/c","/tmp/a","/tmp/b"],"eligible_paths":["/tmp/a","/tmp/b"]}]}}`
 	got, err := InventoryMatchedSet(json.RawMessage(raw), "labelled-trash")
 	if err != nil {
 		t.Fatal(err)
@@ -943,9 +979,21 @@ func TestInventoryMatchedSetIsPreBudget(t *testing.T) {
 	if _, err := InventoryMatchedSet(json.RawMessage(legacy), "labelled-trash"); err == nil || !strings.Contains(err.Error(), "matched_paths") {
 		t.Fatalf("ambiguous legacy paths were accepted: %v", err)
 	}
-	contradictory := `{"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":1,"eligible_candidates":0,"matched_paths":["/tmp/a"],"eligible_paths":["/tmp/a"]}]}}`
+	missingZero := `{"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":0,"eligible_candidates":0,"paths":[],"matched_paths":[]}]}}`
+	if _, err := InventoryMatchedSet(json.RawMessage(missingZero), "labelled-trash"); err == nil || !strings.Contains(err.Error(), "explicitly emit") {
+		t.Fatalf("missing zero-count eligible_paths was accepted: %v", err)
+	}
+	contradictory := `{"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":1,"eligible_candidates":0,"paths":["/tmp/a"],"matched_paths":["/tmp/a"],"eligible_paths":["/tmp/a"]}]}}`
 	if _, err := InventoryMatchedSet(json.RawMessage(contradictory), "labelled-trash"); err == nil || !strings.Contains(err.Error(), "eligible candidates") {
 		t.Fatalf("eligible count/path contradiction was accepted: %v", err)
+	}
+	duplicate := `{"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":2,"eligible_candidates":0,"paths":["/tmp/a","/tmp/a"],"matched_paths":["/tmp/a","/tmp/a"],"eligible_paths":[]}]}}`
+	if _, err := InventoryMatchedSet(json.RawMessage(duplicate), "labelled-trash"); err == nil || !strings.Contains(err.Error(), "duplicate matched_paths") {
+		t.Fatalf("duplicate matched_paths was accepted: %v", err)
+	}
+	nonSubset := `{"matched_set":{"classes":[{"name":"labelled-trash","matched_candidates":1,"eligible_candidates":1,"paths":["/tmp/a"],"matched_paths":["/tmp/a"],"eligible_paths":["/tmp/b"]}]}}`
+	if _, err := InventoryMatchedSet(json.RawMessage(nonSubset), "labelled-trash"); err == nil || !strings.Contains(err.Error(), "not a subset") {
+		t.Fatalf("eligible path outside matched population was accepted: %v", err)
 	}
 }
 

@@ -33,14 +33,17 @@ func TestParseTier2Worktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := comparison.CandidateSet{
-		Class: "worktrees", MatchedCount: 6, EligibleCount: 2,
+		Class: "worktrees", MatchedCount: 6,
+		MatchedCountBasis: "excluded 2 raw registry entries reported as out-of-scope; they do not belong to the declared root population",
+		EligibleCount:     2,
 		MatchedPaths: comparison.PathPopulation{
 			Paths:      []string{"/Volumes/scratch/worktrees/project/a", "/Volumes/scratch/worktrees/project/b"},
 			Truncation: "tier2 names eligible worktrees but not 4 matched worktrees withheld by in-scope gates",
+			Basis:      "excluded 2 raw registry entries reported as out-of-scope; they do not belong to the declared root population",
 		},
 		EligiblePaths: comparison.PathPopulation{Paths: []string{"/Volumes/scratch/worktrees/project/a", "/Volumes/scratch/worktrees/project/b"}, Complete: true},
 		SkipReasons:   map[string]int{"active": 1, "dirty-or-untracked": 3, "out-of-scope": 2},
-		Notes:         []string{"excluded 2 out-of-scope registry entries from MatchedCount; they do not belong to the declared root population"},
+		Notes:         []string{"excluded 2 raw registry entries reported as out-of-scope; they do not belong to the declared root population"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("tier2 set = %#v, want %#v", got, want)
@@ -56,6 +59,8 @@ func TestParseTier2WorktreesFailsClosed(t *testing.T) {
 		{name: "outside root", stdout: header + "Eligible worktrees: 1\n  branch  /etc/passwd\n", want: "outside declared root"},
 		{name: "contradictory stats", stdout: header + "Eligible worktrees: 0\nSTATS\t0\t0\t0\t\t1\n", want: "STATS reports 1 eligible"},
 		{name: "mutation in dry run", stdout: header + "Eligible worktrees: 0\nSTATS\t1\t0\t0\tremoved\t0\n", want: "dry run must report zero removals"},
+		{name: "base registry unavailable", stdout: header + "Eligible worktrees: 0\nSkipped: base-registry-error=1\n", want: "registry population was not observable"},
+		{name: "tick deadline leaves unknown denominator", stdout: header + "Eligible worktrees: 0\nSkipped: tick-deadline=1\n", want: "unvisited registry entries have no count or path denominator"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

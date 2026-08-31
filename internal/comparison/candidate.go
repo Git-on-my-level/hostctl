@@ -24,6 +24,10 @@ type CandidateSet struct {
 	// gates; -1 when unreported. Entries outside the class's declared scope are
 	// not matched entries, even when an incumbent registry happens to see them.
 	MatchedCount int `json:"matched_count"`
+	// MatchedCountBasis explains any source normalization that changes the raw
+	// incumbent tally before it is compared (for example, excluding registry
+	// entries explicitly outside the configured root population).
+	MatchedCountBasis string `json:"matched_count_basis,omitempty"`
 	// EligibleCount is how many survived every gate; -1 when unreported.
 	EligibleCount int `json:"eligible_count"`
 	// MatchedPaths is the pre-eligibility population. It measures discovery
@@ -46,6 +50,7 @@ type PathPopulation struct {
 	Paths      []string `json:"paths"`
 	Complete   bool     `json:"complete"`
 	Truncation string   `json:"truncation,omitempty"`
+	Basis      string   `json:"basis,omitempty"`
 }
 
 // Normalize sorts both populations and drops duplicates so two sets are

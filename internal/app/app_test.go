@@ -877,11 +877,15 @@ func TestInventoryMatchedSetIsOptInAndPreBudget(t *testing.T) {
 	}
 	matchedPaths := pathsFor("matched_paths")
 	eligiblePaths := pathsFor("eligible_paths")
+	legacyPaths := pathsFor("paths")
 	if len(matchedPaths) != 1 || matchedPaths[0] != fixture {
 		t.Fatalf("pre-eligibility matched_paths=%v want [%s]", matchedPaths, fixture)
 	}
 	if len(eligiblePaths) != 0 {
 		t.Fatalf("post-gate eligible_paths=%v want none; this fixture is matched but retained", eligiblePaths)
+	}
+	if !reflect.DeepEqual(legacyPaths, matchedPaths) {
+		t.Fatalf("storage-inventory/1.0 paths alias=%v differs from matched_paths=%v", legacyPaths, matchedPaths)
 	}
 }
 
