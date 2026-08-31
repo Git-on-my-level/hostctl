@@ -156,6 +156,11 @@ invalidates recorded evidence should fail loudly rather than quietly.
   reviewed launchd units against direct `launchctl print` authority. All 19
   fields agree: five loaded, zero absent, five satisfied, with equal per-unit
   state and activity. Lifecycle ownership remains with launchd.
+- `m5-mbp-services-domains-v1-20260831T004710Z` — exact-domain follow-up after
+  the services 1.1 result shape made each launchd namespace explicit. All 24
+  predeclared fields agree, including the `user` reference and four `gui`
+  references; the structural observation window remained quiescent. Findings
+  are in `m5-mbp-services-domains-v1-findings.md`.
 - `m5-mbp-services-ownership-v1-20260824T212007Z` — complete ownership window:
   exact aggregate incumbent park, exercised plist reversal, second park, and an
   unchanged healthy five-unit native projection throughout. The incumbent
