@@ -14,9 +14,52 @@ import (
 // comparison bundles, so adding or renaming one is a schema change and has to
 // be a deliberate edit here rather than a side effect elsewhere.
 func TestParsersAreRegistered(t *testing.T) {
-	want := []string{"macctl_cleanup_plan", "tier1_worktree_artifacts", "tier3_scratch_tmp", "tier4_dev_bundles"}
+	want := []string{"macctl_cleanup_plan", "tier1_worktree_artifacts", "tier2_worktrees", "tier3_scratch_tmp", "tier4_dev_bundles"}
 	if got := Parsers(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Parsers() = %v, want %v", got, want)
+	}
+}
+
+func TestParseTier2Worktrees(t *testing.T) {
+	stdout := "[tier2 DRY RUN] base=/Users/operator/workspace/base root=/Volumes/scratch/worktrees/project\n" +
+		"Eligible worktrees: 2\n" +
+		"  feature-a  /Volumes/scratch/worktrees/project/a\n" +
+		"  (detached)  /Volumes/scratch/worktrees/project/b\n" +
+		"Skipped: active=1, dirty-or-untracked=3\n" +
+		"DRY RUN ONLY - no Git state changed.\n" +
+		"STATS\t0\t0\t0\t\t2\n"
+	got, err := Parse(IDTier2Worktrees, "worktrees", []byte(stdout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := comparison.CandidateSet{
+		Class: "worktrees", DiscoveredCount: 6, EligibleCount: 2,
+		Paths:         []string{"/Volumes/scratch/worktrees/project/a", "/Volumes/scratch/worktrees/project/b"},
+		PathsComplete: true,
+		SkipReasons:   map[string]int{"active": 1, "dirty-or-untracked": 3},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("tier2 set = %#v, want %#v", got, want)
+	}
+}
+
+func TestParseTier2WorktreesFailsClosed(t *testing.T) {
+	header := "[tier2 DRY RUN] base=/Users/operator/workspace/base root=/Volumes/scratch/worktrees/project\n"
+	tests := []struct {
+		name, stdout, want string
+	}{
+		{name: "apply output", stdout: "[tier2 APPLY] base=/Users/operator/workspace/base root=/Volumes/scratch/worktrees/project\nEligible worktrees: 0\n", want: "DRY RUN"},
+		{name: "outside root", stdout: header + "Eligible worktrees: 1\n  branch  /etc/passwd\n", want: "outside declared root"},
+		{name: "contradictory stats", stdout: header + "Eligible worktrees: 0\nSTATS\t0\t0\t0\t\t1\n", want: "STATS reports 1 eligible"},
+		{name: "mutation in dry run", stdout: header + "Eligible worktrees: 0\nSTATS\t1\t0\t0\tremoved\t0\n", want: "dry run must report zero removals"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Parse(IDTier2Worktrees, "worktrees", []byte(test.stdout))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("error = %v, want substring %q", err, test.want)
+			}
+		})
 	}
 }
 

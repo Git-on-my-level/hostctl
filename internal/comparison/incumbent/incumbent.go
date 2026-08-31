@@ -34,6 +34,7 @@ import (
 // would orphan every bundle already on disk.
 const (
 	IDTier1WorktreeArtifacts = "tier1_worktree_artifacts"
+	IDTier2Worktrees         = "tier2_worktrees"
 	IDTier3ScratchTmp        = "tier3_scratch_tmp"
 	IDTier4DevBundles        = "tier4_dev_bundles"
 	// IDMacctlCleanupPlan is Host B's config-driven reclaim tool. One stdout
@@ -145,11 +146,12 @@ var tiers = map[string]tier{
 // Parsers returns every registered parser id, sorted, so a caller can enumerate
 // the incumbents without hardcoding the list a second time.
 func Parsers() []string {
-	ids := make([]string, 0, len(tiers)+1)
+	ids := make([]string, 0, len(tiers)+2)
 	for id := range tiers {
 		ids = append(ids, id)
 	}
 	ids = append(ids, IDMacctlCleanupPlan)
+	ids = append(ids, IDTier2Worktrees)
 	sort.Strings(ids)
 	return ids
 }
@@ -191,6 +193,9 @@ func Parse(id, class string, stdout []byte) (comparison.CandidateSet, error) {
 	if id == IDMacctlCleanupPlan {
 		return parseMacctlCleanupPlan(class, stdout)
 	}
+	if id == IDTier2Worktrees {
+		return parseTier2Worktrees(class, stdout)
+	}
 	spec, known := tiers[id]
 	if !known {
 		return comparison.CandidateSet{}, fmt.Errorf("incumbent: unknown parser id %q; registered ids are %s", id, strings.Join(Parsers(), ", "))
@@ -199,6 +204,136 @@ func Parse(id, class string, stdout []byte) (comparison.CandidateSet, error) {
 		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: class %q does not match this parser's class %q", spec.id, class, spec.class)
 	}
 	return spec.parse(stdout)
+}
+
+var (
+	tier2HeaderPattern = regexp.MustCompile(`^\[tier2 (DRY RUN|APPLY)\] base=(.+) root=(.+)$`)
+	tier2EntryPattern  = regexp.MustCompile(`^  (\S+)  (/.+)$`)
+)
+
+// parseTier2Worktrees reads the whole-worktree incumbent. Its dialect differs
+// materially from the artifact reapers: the header names both the owning base
+// checkout and the managed root, entries carry branch then absolute path, and
+// its STATS trailer has six fields. Keeping the parser explicit prevents a
+// permissive common parser from accepting the wrong tool's output.
+func parseTier2Worktrees(class string, stdout []byte) (comparison.CandidateSet, error) {
+	const expectedClass = "worktrees"
+	if class != "" && class != expectedClass {
+		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: class %q does not match this parser's class %q", IDTier2Worktrees, class, expectedClass)
+	}
+	text := strings.TrimSuffix(string(stdout), "\n")
+	if strings.TrimSpace(text) == "" {
+		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: empty stdout; zero eligible must be stated by the tool", IDTier2Worktrees)
+	}
+	var (
+		root, base            string
+		eligible, enumerated  int
+		haveHeader, haveCount bool
+		haveSkips, haveStats  bool
+		paths                 []string
+		skips                 map[string]int
+		notes                 []string
+	)
+	for number, line := range strings.Split(text, "\n") {
+		where := fmt.Sprintf("line %d", number+1)
+		switch {
+		case strings.HasPrefix(line, "[tier2 "):
+			if haveHeader {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: a second header line", IDTier2Worktrees, where)
+			}
+			match := tier2HeaderPattern.FindStringSubmatch(line)
+			if match == nil || match[1] != "DRY RUN" {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: want an exact tier2 DRY RUN header", IDTier2Worktrees, where)
+			}
+			base, root = filepath.Clean(match[2]), filepath.Clean(match[3])
+			if !filepath.IsAbs(base) || !filepath.IsAbs(root) {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: base and root must be absolute", IDTier2Worktrees, where)
+			}
+			haveHeader = true
+		case strings.HasPrefix(line, "Eligible worktrees: "):
+			if haveCount {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: a second eligible count", IDTier2Worktrees, where)
+			}
+			count, err := strconv.Atoi(strings.TrimPrefix(line, "Eligible worktrees: "))
+			if err != nil || count < 0 {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: unreadable eligible count %q", IDTier2Worktrees, where, line)
+			}
+			eligible, haveCount = count, true
+		case strings.HasPrefix(line, "Skipped: "):
+			if haveSkips {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: a second Skipped line", IDTier2Worktrees, where)
+			}
+			parsed, err := parseSkips(strings.TrimPrefix(line, "Skipped: "))
+			if err != nil {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: %w", IDTier2Worktrees, where, err)
+			}
+			skips, haveSkips = parsed, true
+		case strings.HasPrefix(line, "STATS\t"):
+			if haveStats {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: a second STATS trailer", IDTier2Worktrees, where)
+			}
+			fields := strings.Split(line, "\t")
+			if len(fields) != 6 {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: STATS trailer has %d tab-separated fields, want 6", IDTier2Worktrees, where, len(fields))
+			}
+			removed, removedErr := strconv.Atoi(fields[1])
+			errorsCount, errorsErr := strconv.Atoi(fields[3])
+			statsEligible, eligibleErr := strconv.Atoi(fields[5])
+			if removedErr != nil || errorsErr != nil || eligibleErr != nil {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: STATS numeric fields are malformed", IDTier2Worktrees, where)
+			}
+			if removed != 0 || errorsCount != 0 || fields[4] != "" {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: a dry run must report zero removals, zero errors, and no removed names", IDTier2Worktrees, where)
+			}
+			if haveCount && statsEligible != eligible {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: STATS reports %d eligible but the header reports %d", IDTier2Worktrees, statsEligible, eligible)
+			}
+			haveStats = true
+		case tier2EntryPattern.MatchString(line):
+			match := tier2EntryPattern.FindStringSubmatch(line)
+			path := filepath.Clean(match[2])
+			if !haveHeader {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: candidate appeared before the root header", IDTier2Worktrees, where)
+			}
+			if path == root || !strings.HasPrefix(path, root+string(filepath.Separator)) {
+				return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: %s: candidate %q lies outside declared root %q", IDTier2Worktrees, where, path, root)
+			}
+			paths = append(paths, path)
+			enumerated++
+		}
+	}
+	if !haveHeader {
+		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: no tier2 DRY RUN header", IDTier2Worktrees)
+	}
+	if !haveCount {
+		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: no Eligible worktrees line", IDTier2Worktrees)
+	}
+	if !haveStats {
+		notes = append(notes, "no STATS trailer (the run omitted --stats); EligibleCount has no machine-readable cross-check")
+	}
+	if !haveSkips {
+		skips = map[string]int{}
+		notes = append(notes, "no Skipped line; tier2 prints one whenever its skip tally is non-empty")
+	}
+	complete := enumerated == eligible
+	truncation := ""
+	if enumerated > eligible {
+		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: enumerated %d candidates but reports only %d eligible", IDTier2Worktrees, enumerated, eligible)
+	}
+	if !complete {
+		truncation = fmt.Sprintf("tier2 named %d of %d eligible worktrees; its --limit is not echoed in stdout", enumerated, eligible)
+	}
+	discovered := eligible
+	for _, count := range skips {
+		discovered += count
+	}
+	set := comparison.CandidateSet{Class: expectedClass, DiscoveredCount: discovered, EligibleCount: eligible, Paths: paths, PathsComplete: complete, Truncation: truncation, SkipReasons: skips, Notes: notes}
+	before := len(set.Paths)
+	set.Normalize()
+	if len(set.Paths) != before {
+		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: duplicate candidate paths were printed", IDTier2Worktrees)
+	}
+	return set, nil
 }
 
 func (spec tier) parse(stdout []byte) (comparison.CandidateSet, error) {

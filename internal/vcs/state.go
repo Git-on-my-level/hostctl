@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"hostctl/internal/vcs/gittool"
 )
 
 // State is the recoverable-local-work verdict for one worktree.
@@ -51,7 +53,7 @@ func Inspect(path string) State {
 			return State{Clean: false, Reason: "operation_in_progress:" + marker, GitDir: gitDir}
 		}
 	}
-	out, err := exec.Command("git", "-C", path, "status", "--porcelain", "--untracked-files=normal").CombinedOutput()
+	out, err := exec.Command(gittool.Path, "-C", path, "status", "--porcelain", "--untracked-files=normal").CombinedOutput()
 	if err != nil {
 		return State{Clean: false, Reason: fmt.Sprintf("vcs_indeterminate:git status: %v", err), GitDir: gitDir}
 	}

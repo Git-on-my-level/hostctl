@@ -80,10 +80,11 @@ Per candidate path, fail-closed:
 - **indeterminate** — the document is missing, unreadable, malformed,
   mis-attributed, stale, or does not cover the candidate's location. Blocked.
 
-The document is read once for planning and read again for mutating apply. That
-second read closes the ordinary gap where an execution starts after a plan was
-frozen. Within one evaluation it is read once per class, so every candidate is
-judged against one deterministic answer set.
+The document is read once per class for planning. Mutating apply re-reads it
+immediately before each new candidate's candidate-atomic safety verdict. That
+closes both the ordinary gap where an execution starts after a plan was frozen
+and the within-apply gap where ownership starts after an earlier candidate was
+checked. One candidate's contiguous action expansion still uses one verdict.
 
 Indeterminate is loud, not quiet. If the authority is not answering at all, the
 class fails `hostctl storage doctor` under `active_claim_document_absent`,

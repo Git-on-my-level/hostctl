@@ -508,12 +508,10 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	// before any of that candidate's entries have been removed.
 	candidateSafety := map[string]applySafetyVerdict{}
 	// Active-claim documents are volatile host facts, not prescription state.
-	// Plan already asked them, but apply asks again so a process or execution
-	// that claimed the worktree after planning still blocks destruction. The
-	// document is read once per class for one frozen answer set, as claims-v1
-	// requires; the per-candidate overlap verdict is then cached with the other
-	// candidate-atomic safety checks.
-	claimProbes := map[string]claims.Probe{}
+	// Plan already asked them, but apply asks again immediately before each new
+	// candidate's candidate-atomic safety verdict. Reusing a class-wide snapshot
+	// would let ownership that starts after an earlier candidate's check remain
+	// invisible to a later destructive action in the same apply.
 	for index, action := range artifact.Actions {
 		if reason := applyBudgetReason(budget, processed, authorizedBytes, probes, action, a.Now()); reason != "" {
 			limitedReason = reason
@@ -554,7 +552,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						key := action.Class + "\x00" + action.CandidateRoot
 						verdict, known := candidateSafety[key]
 						if !known {
-							verdict = applyTimeClaimVerdict(current, action.Class, action.CandidateRoot, a.Now(), claimProbes)
+							verdict = applyTimeClaimVerdict(current, action.Class, action.CandidateRoot, a.Now())
 							if verdict.safe {
 								prober, available := a.Storage.(StorageApplySafetyProber)
 								if !available {
@@ -657,7 +655,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	return finishMutatingApply(envelope, result, held, journal, before, source, a, exit, code, message, limitedReason)
 }
 
-func applyTimeClaimVerdict(source config.Source, className, candidate string, now time.Time, probes map[string]claims.Probe) applySafetyVerdict {
+func applyTimeClaimVerdict(source config.Source, className, candidate string, now time.Time) applySafetyVerdict {
 	if source.Storage == nil {
 		return applySafetyVerdict{safe: false, reason: "apply_time_active_claim_indeterminate: current storage prescription is unavailable"}
 	}
@@ -668,11 +666,7 @@ func applyTimeClaimVerdict(source config.Source, className, candidate string, no
 	if class.ActiveClaim == nil || class.ActiveClaim.Document == "" {
 		return applyTimeSyncVerdict(class, candidate)
 	}
-	probe, ok := probes[className]
-	if !ok {
-		probe = claims.Ask(class.ActiveClaim.Document, class.ActiveClaim.AuthorityID, now)
-		probes[className] = probe
-	}
+	probe := claims.Ask(class.ActiveClaim.Document, class.ActiveClaim.AuthorityID, now)
 	answer := probe.Evaluate(candidate)
 	if answer.Verdict == claims.Passed {
 		return applyTimeSyncVerdict(class, candidate)

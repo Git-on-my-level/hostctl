@@ -378,8 +378,31 @@ func TestProbeApplySafetyRejectsSpotlessWorktreeWithPausedOperation(t *testing.T
 		t.Fatalf("precondition: paused-operation fixture must look clean, got %q", status)
 	}
 	verdict := New().ProbeApplySafety(linked)
-	if verdict.Safe || verdict.Code != "vcs_clean_recheck_failed" || !strings.Contains(verdict.Detail, "operation_in_progress:rebase-merge") {
+	if verdict.Safe || verdict.Code != "vcs_clean_recheck_failed" || !strings.Contains(verdict.Detail, "operation is paused") || !strings.Contains(verdict.Detail, "rebase-merge") {
 		t.Fatalf("paused operation verdict = %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyRejectsSpotlessWorktreeWithPrivateRef(t *testing.T) {
+	requireDarwinProbeTools(t)
+	_, linked := linkedWorktreeFixture(t)
+	admin, err := vcs.AdminDir(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateRefs := filepath.Join(admin, "refs", "rewritten")
+	if err := os.MkdirAll(privateRefs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(privateRefs, "guard"), []byte("private state\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status := strings.TrimSpace(gitOutput(t, linked, "status", "--porcelain=v1")); status != "" {
+		t.Fatalf("precondition: private-ref fixture must look clean, got %q", status)
+	}
+	verdict := New().ProbeApplySafety(linked)
+	if verdict.Safe || verdict.Code != "vcs_clean_recheck_failed" || !strings.Contains(verdict.Detail, "private refs under refs/rewritten") {
+		t.Fatalf("worktree-private ref verdict = %+v", verdict)
 	}
 }
 
@@ -419,6 +442,26 @@ func TestProbeApplySafetyRejectsIgnoredCredentialInWholeWorktree(t *testing.T) {
 	verdict := New().ProbeApplySafety(linked)
 	if verdict.Safe || (verdict.Code != "ignored_credential_marker" && verdict.Code != "ignored_content_not_allowlisted") || !strings.Contains(verdict.Detail, ".env") {
 		t.Fatalf("ignored credential verdict = %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyRejectsCredentialMarkersInsideDependencyTrees(t *testing.T) {
+	requireDarwinProbeTools(t)
+	tests := []string{
+		".build/checkouts/package/.ssh/id_rsa",
+		".build/checkouts/package/.env.production",
+		".build/checkouts/package/.npmrc",
+		".build/checkouts/package/service-account.json",
+		"node_modules/package/service_account.json",
+	}
+	for _, relative := range tests {
+		t.Run(strings.ReplaceAll(relative, "/", "_"), func(t *testing.T) {
+			repo := newGitProbeFixture(t, relative, "credential marker fixture\n", ".build/\nnode_modules/\n")
+			verdict := New().ProbeApplySafety(filepath.Join(repo, strings.Split(relative, "/")[0]))
+			if verdict.Safe || verdict.Code != "ignored_credential_marker" {
+				t.Fatalf("dependency-tree credential %q verdict = %+v", relative, verdict)
+			}
+		})
 	}
 }
 

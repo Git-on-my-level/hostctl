@@ -10,8 +10,8 @@ import (
 // gitBinary builds fixtures with the real git rather than whatever `git`
 // resolves to on the developer's PATH. Some hosts shim it with a wrapper that
 // refuses `git worktree add` outside managed roots, which would make these
-// fixtures unbuildable inside t.TempDir(). The probes under test still call
-// PATH git, exactly as they do in production.
+// fixtures unbuildable inside t.TempDir(). Production probes use the same
+// pinned executable through gittool.Path.
 func gitBinary() string {
 	if _, err := os.Stat("/usr/bin/git"); err == nil {
 		return "/usr/bin/git"
