@@ -201,12 +201,49 @@ func TestValidateBoundedBatchRequiresCompleteContiguousCandidateExpansion(t *tes
 			SelectedCandidateBytes: 103, DeferredCandidateBytes: 211, StopReasons: []string{"max_action_items"},
 		}},
 	}
-	artifact.Actions[1].Operation = "remove_file"
+	artifact.Actions = artifact.Actions[:1]
+	counts := artifact.ClassCounts["cache"]
+	counts.PlannedActions = 1
+	artifact.ClassCounts["cache"] = counts
+	artifact.Limits.PlannedActionItems = 1
+	artifact.Limits.PlannedActionBytes = artifact.Actions[0].Metadata.SizeBytes
 	artifact = reseal(t, artifact)
 	input := fixtureInput()
 	input.AllowBoundedBatch = true
 	if got := codesOf(Validate(artifact, input)); !containsString(got, ReasonActionCountMismatch) {
 		t.Fatalf("incomplete candidate expansion refusal codes=%v", got)
+	}
+}
+
+func TestValidateBoundedBatchAcceptsFileCandidateRoot(t *testing.T) {
+	artifact := fixtureArtifact(t)
+	fileRoot := "/var/tmp/hostctl-cache/lockfile"
+	artifact.Actions = []storageplan.Action{{
+		Class: "cache", CandidateRoot: fileRoot, Path: fileRoot, Operation: "remove_file",
+		FilesystemIdentity: "16777232", TargetIdentity: storageplan.Identity{Device: "16777232", Inode: "2001"},
+		Metadata: storageplan.Metadata{Mode: 0o600, SizeBytes: 3, ModifiedAt: "2026-08-18T09:15:00Z"},
+	}}
+	artifact.ClassCounts["cache"] = storageplan.ClassCounts{
+		MatchedCandidates: 2, EligibleCandidates: 2, PlannedCandidates: 1, PlannedActions: 1, TruncationReasons: []string{},
+	}
+	artifact.Limits.PlannedActionItems = 1
+	artifact.Limits.PlannedActionBytes = 3
+	artifact.Batch = &storageplan.BoundedBatch{
+		Mode: storageplan.BoundedBatchMode, SourceProjectionTruncated: true,
+		SelectionOrder: storageplan.BoundedBatchSelectionOrder, CandidateBytesBasis: storageplan.BoundedBatchBytesBasis,
+		SelectedCandidatesComplete: true, EligibleSetComplete: true, BacklogRemaining: true,
+		SelectedCandidates: 1, DeferredCandidates: 1, SelectedCandidateBytes: 3, DeferredCandidateBytes: 211,
+		StopReasons: []string{"max_action_items"}, NextRun: storageplan.BoundedBatchNextRun,
+		Classes: map[string]storageplan.BoundedBatchClass{"cache": {
+			EligibleCandidates: 2, SelectedCandidates: 1, DeferredCandidates: 1,
+			SelectedCandidateBytes: 3, DeferredCandidateBytes: 211, StopReasons: []string{"max_action_items"},
+		}},
+	}
+	artifact = reseal(t, artifact)
+	input := fixtureInput()
+	input.AllowBoundedBatch = true
+	if got := codesOf(Validate(artifact, input)); len(got) != 0 {
+		t.Fatalf("file candidate batch refusal codes=%v", got)
 	}
 }
 

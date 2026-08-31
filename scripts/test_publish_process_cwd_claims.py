@@ -68,6 +68,32 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(document["coverage_roots"], [str(root.resolve())])
             self.assertEqual(document["claims"][0]["holder"], "pid-42-cwd")
 
+    def test_roots_file_unions_with_stale_launchd_env(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env_root = root / "scratch"
+            extra_root = root / "workspace"
+            env_root.mkdir()
+            extra_root.mkdir()
+            destination = root / "state" / "claims.json"
+            roots_file = destination.parent / "hostctl-claims-roots"
+            roots_file.parent.mkdir()
+            roots_file.write_text(f"{extra_root}\n{env_root}\n")
+            environment = {
+                "HOSTCTL_CLAIMS_ROOTS": str(env_root),
+                "HOSTCTL_CLAIMS_DOCUMENT": str(destination),
+            }
+            with mock.patch.dict(os.environ, environment, clear=False), mock.patch.object(
+                publisher, "cwds", return_value=[("7", str(extra_root / "tree"))]
+            ):
+                publisher.main()
+            document = json.loads(destination.read_text())
+            self.assertEqual(
+                document["coverage_roots"],
+                [str(env_root.resolve()), str(extra_root.resolve())],
+            )
+            self.assertEqual(document["claims"][0]["path"], str((extra_root / "tree").resolve()))
+
 
 if __name__ == "__main__":
     unittest.main()

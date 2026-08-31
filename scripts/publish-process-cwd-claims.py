@@ -18,17 +18,34 @@ from pathlib import Path
 
 def coverage_roots() -> list[str]:
     raw = os.environ.get("HOSTCTL_CLAIMS_ROOTS", "")
-    roots = []
-    for item in raw.split(":"):
-        if not item.strip():
-            continue
-        path = Path(item).expanduser()
+    roots: list[str] = []
+    seen: set[str] = set()
+
+    def add(path: Path, source: str) -> None:
         if not path.is_absolute():
-            sys.exit(f"HOSTCTL_CLAIMS_ROOTS entry must be absolute: {item}")
-        roots.append(path.resolve())
+            sys.exit(f"{source} entry must be absolute: {path}")
+        resolved = str(path.resolve())
+        if resolved not in seen:
+            seen.add(resolved)
+            roots.append(resolved)
+
+    for item in raw.split(":"):
+        if item.strip():
+            add(Path(item).expanduser(), "HOSTCTL_CLAIMS_ROOTS")
+    extra = os.environ.get("HOSTCTL_CLAIMS_ROOTS_FILE", "").strip()
+    extra_path = Path(extra).expanduser() if extra else document_path().with_name("hostctl-claims-roots")
+    if extra:
+        if not extra_path.is_file():
+            sys.exit(f"HOSTCTL_CLAIMS_ROOTS_FILE is not a file: {extra_path}")
+    if extra_path.is_file():
+        for line_number, line in enumerate(extra_path.read_text().splitlines(), start=1):
+            text = line.strip()
+            if not text or text.startswith("#"):
+                continue
+            add(Path(text).expanduser(), f"{extra_path}:{line_number}")
     if not roots:
-        sys.exit("HOSTCTL_CLAIMS_ROOTS is required (colon-separated absolute paths)")
-    return [str(p) for p in roots]
+        sys.exit("HOSTCTL_CLAIMS_ROOTS is required (colon-separated absolute paths), or list roots in hostctl-claims-roots beside the document")
+    return roots
 
 
 def document_path() -> Path:
