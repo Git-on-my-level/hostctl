@@ -17,6 +17,7 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 	"hostctl/internal/storage/apply"
+	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 	"hostctl/internal/vcs"
@@ -280,6 +281,8 @@ func (a *App) runStorageApply(request Request, source config.Source, envelope co
 		// will require is reported as a warning instead, so the gap between "this
 		// is what apply would do" and "apply may run at all" stays visible.
 		RequiredCapabilities: nil,
+		AllowWorktreeDestroy: supportsWorktreeApply(a.Storage),
+		WorktreeClasses:      destroyScopedWorktreeClasses(source.Storage),
 		Now:                  a.Now(),
 	})
 
@@ -348,7 +351,7 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitConfig, "apply_plan_malformed", "the plan artifact is not a decodable storage plan", map[string]any{"plan": request.PlanPath, "error": err.Error()})
 	}
-	return a.applyStorageArtifact(request, source, envelope, artifact, request.PlanPath, nil)
+	return a.applyStorageArtifact(request, source, envelope, artifact, request.PlanPath, false, nil)
 }
 
 // applyStorageArtifact is the mutating apply body shared by `storage apply`
@@ -356,7 +359,7 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 // marker). held is the exclusive class lock already taken by `auto` so planning
 // and applying share one acquisition; apply passes nil and this function takes
 // the lock itself after whole-plan validation.
-func (a *App) applyStorageArtifact(request Request, source config.Source, envelope contract.Envelope, artifact storageplan.Artifact, origin string, held *lock.Exclusive) (contract.Envelope, int) {
+func (a *App) applyStorageArtifact(request Request, source config.Source, envelope contract.Envelope, artifact storageplan.Artifact, origin string, automatic bool, held *lock.Exclusive) (contract.Envelope, int) {
 	result := mutatingApplyResult{
 		DryRun:     false,
 		Plan:       applyPlanIdentity{Path: origin, Digest: artifact.Digest, CreatedAt: artifact.CreatedAt, ExpiresAt: artifact.ExpiresAt, ActionCount: len(artifact.Actions), StorageClasses: nonNilStrings(artifact.StorageClasses)},
@@ -382,12 +385,20 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		envelope.Result = result
 		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 	}
+	requiredCapabilities := []string{"class_apply"}
+	if artifactDestroysWorktree(artifact) {
+		requiredCapabilities = append(requiredCapabilities, "worktree_reclaim")
+	}
 	refusals := apply.Validate(artifact, apply.ValidateInput{
 		HostID: pointerValue(envelope.Host.ID), Class: "storage",
 		AdapterID: before.AdapterID, AdapterVersion: before.AdapterVersion,
 		HostctlVersion: Version, ConfigState: source.Identity.State,
 		ConfigDigest: pointerValue(source.Identity.Digest), Capabilities: capabilities,
-		RequiredCapabilities: []string{"class_apply"}, Now: a.Now(),
+		RequiredCapabilities: requiredCapabilities,
+		AllowBoundedBatch:    automatic,
+		AllowWorktreeDestroy: automatic && supportsWorktreeApply(a.Storage),
+		WorktreeClasses:      destroyScopedWorktreeClasses(source.Storage),
+		Now:                  a.Now(),
 	})
 	result.Validation = applyValidation{Passed: len(refusals) == 0, Refusals: renderRefusals(artifact, refusals)}
 	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the mutating plan was checked against the host"); changed {
@@ -512,6 +523,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	// candidate's candidate-atomic safety verdict. Reusing a class-wide snapshot
 	// would let ownership that starts after an earlier candidate's check remain
 	// invisible to a later destructive action in the same apply.
+	administrativeRoots := plannedAdministrativeRoots(artifact)
 	for index, action := range artifact.Actions {
 		if reason := applyBudgetReason(budget, processed, authorizedBytes, probes, action, a.Now()); reason != "" {
 			limitedReason = reason
@@ -554,9 +566,21 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						if !known {
 							verdict = applyTimeClaimVerdict(current, action.Class, action.CandidateRoot, a.Now())
 							if verdict.safe {
-								prober, available := a.Storage.(StorageApplySafetyProber)
-								if !available {
-									verdict = applySafetyVerdict{safe: false, reason: "the storage adapter has no apply-time safety probe"}
+								class := current.Storage.Classes[action.Class]
+								if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+									gate := storageeval.RecheckCandidate(action.CandidateRoot, class, a.Now())
+									if !gate.Passed {
+										verdict = applySafetyVerdict{reason: "worktree_candidate_recheck: " + gate.Reason}
+									} else if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
+										verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
+									} else if prober, available := a.Storage.(StorageWorktreeApplySafetyProber); !available {
+										verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter has no destroy-scope safety probe"}
+									} else {
+										safety := prober.ProbeWorktreeApplySafety(action.CandidateRoot, class.VcsSynced.Remote)
+										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
+									}
+								} else if prober, available := a.Storage.(StorageApplySafetyProber); !available {
+									verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: the adapter has no apply-time safety probe"}
 								} else {
 									safety := prober.ProbeApplySafety(action.CandidateRoot)
 									verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
@@ -568,6 +592,14 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
 							report.Reason = verdict.reason
 							break
+						}
+						if action.Scope == storageplan.ScopeAdministrative {
+							plannedRoot := administrativeRoots[key]
+							if plannedRoot == "" || verdict.administrativeRoot == "" || filepath.Clean(plannedRoot) != filepath.Clean(verdict.administrativeRoot) || (action.Path != verdict.administrativeRoot && !strings.HasPrefix(action.Path, strings.TrimSuffix(verdict.administrativeRoot, string(os.PathSeparator))+string(os.PathSeparator))) {
+								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+								report.Reason = "worktree_administrative_scope_changed: the planned administrative expansion does not match the live registered worktree directory"
+								break
+							}
 						}
 						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
 						if recordErr == nil {
@@ -778,6 +810,43 @@ func deriveApplyBudget(override *ApplyBudget, artifact storageplan.Artifact) App
 		budget.MaxProbes = 0
 	}
 	return budget
+}
+
+func supportsWorktreeApply(adapter StorageAdapter) bool {
+	_, ok := adapter.(StorageWorktreeApplySafetyProber)
+	return ok
+}
+
+func destroyScopedWorktreeClasses(storage *config.Storage) map[string]bool {
+	classes := map[string]bool{}
+	if storage == nil {
+		return classes
+	}
+	for name, class := range storage.Classes {
+		if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+			classes[name] = true
+		}
+	}
+	return classes
+}
+
+func plannedAdministrativeRoots(artifact storageplan.Artifact) map[string]string {
+	roots := map[string]string{}
+	for _, action := range artifact.Actions {
+		if action.Scope == storageplan.ScopeAdministrative {
+			roots[action.Class+"\x00"+action.CandidateRoot] = action.Path
+		}
+	}
+	return roots
+}
+
+func artifactDestroysWorktree(artifact storageplan.Artifact) bool {
+	for _, action := range artifact.Actions {
+		if action.Scope == storageplan.ScopeAdministrative {
+			return true
+		}
+	}
+	return false
 }
 
 func applyBudgetReason(b ApplyBudget, items int, bytes int64, probes int, action storageplan.Action, now time.Time) string {
@@ -1216,8 +1285,9 @@ func capabilityStatus(set contract.CapabilitySet, name string) string {
 // applySafetyVerdict is one candidate's safety-gate outcome, computed once and
 // reused for every action in that candidate's expansion.
 type applySafetyVerdict struct {
-	safe   bool
-	reason string
+	safe               bool
+	reason             string
+	administrativeRoot string
 }
 
 // reclaimableBytes is what the journal should compare to df. A directory inode

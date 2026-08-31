@@ -66,6 +66,9 @@ func TestObserveAPFSContainerFactsAndAssurance(t *testing.T) {
 	if apply := set["class_apply"]; apply.Status != "supported" || !apply.Executable || apply.ProbeState != "complete" {
 		t.Fatalf("class_apply = %+v", apply)
 	}
+	if worktree := set["worktree_reclaim"]; worktree.Status != "supported" || !worktree.Executable || worktree.ProbeState != "complete" {
+		t.Fatalf("worktree_reclaim = %+v", worktree)
+	}
 }
 
 func TestSnapshotDeviceDoesNotRequireMatchingVolumeIdentifier(t *testing.T) {

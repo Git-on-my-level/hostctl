@@ -103,15 +103,22 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", map[string]any{"class": name, "state": report.State, "report": report})
 		}
 	}
+	if planning.Artifact.Limits.Truncated {
+		batch, batchErr := storageplan.PromoteBoundedBatch(planning.Artifact, storage, planning.Reports)
+		if batchErr != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "the truncated projection could not be promoted to a complete bounded batch", map[string]any{"error": batchErr.Error()})
+		}
+		planning.Artifact = batch
+	}
 	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the unattended plan was frozen"); changed {
 		return envelope, exit
 	}
-	if planning.Artifact.Limits.Truncated {
-		reason := strings.Join(planning.Artifact.Limits.Reasons, ",")
+	if planning.Artifact.Batch != nil && planning.Artifact.Batch.BacklogRemaining {
+		reason := strings.Join(planning.Artifact.Batch.StopReasons, ",")
 		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
 	}
 
-	envelope, exit := a.applyStorageArtifact(request, source, envelope, planning.Artifact, inProcessPlanOrigin, held)
+	envelope, exit := a.applyStorageArtifact(request, source, envelope, planning.Artifact, inProcessPlanOrigin, true, held)
 	envelope.Result = autoResultFrom(planning.Artifact, envelope.Result, capabilities)
 	enrichAutoCapabilityRefusal(&envelope, capabilities)
 	return envelope, exit

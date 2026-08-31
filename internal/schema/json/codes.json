@@ -797,6 +797,11 @@
       "meaning": "The plan was produced by a different hostctl major version.",
       "remediation": "Regenerate the plan with the installed hostctl."
     },
+    "plan_bounded_batch_unsupported": {
+      "kind": "refusal",
+      "meaning": "A bounded-progress batch was presented outside the one locked storage-auto invocation that produced it.",
+      "remediation": "Let storage auto recompute the batch from live state. Save-and-replay apply remains reserved for complete attended plans."
+    },
     "plan_malformed_action": {
       "kind": "refusal",
       "meaning": "An action is not a literal, resolvable, bounded target (bad path, identity, operation, or metadata).",
@@ -819,8 +824,8 @@
     },
     "plan_worktree_destroy_unsupported": {
       "kind": "refusal",
-      "meaning": "The plan expands a whole-worktree candidate, whose administrative deregistration actions lie outside the candidate root by design (SPEC section 11.1). No gate in this apply substrate can authorise them: the candidate-atomic safety probe runs against the candidate root and does not cover the administrative directory, and the tree-reclaim gate set refuses a worktree's tracked content. The refusal names the action path and the worktree it would deregister.",
-      "remediation": "Whole-worktree destruction is plannable and reviewable but not yet appliable. Use `storage plan` and `storage review` to see and approve the candidates; do not relax the tree-reclaim gate set to make apply proceed, because those gates are what stop a repository being reclaimed as if it were a cache."
+      "meaning": "The plan expands a whole-worktree candidate, but the running apply path does not expose the worktree-specific candidate and administrative-directory gate set required to authorise it.",
+      "remediation": "Run the plan with an adapter that projects executable worktree_reclaim assurance. Never substitute the ordinary cache gate set, which correctly refuses tracked repository content."
     },
     "reclaim_measurement_divergence": {
       "kind": "warning",

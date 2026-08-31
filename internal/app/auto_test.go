@@ -106,33 +106,59 @@ func TestWorktreeAutoMissingClaim(t *testing.T) {
 	}
 }
 
-func TestStorageAutoRefusesTruncatedPlan(t *testing.T) {
+func TestStorageAutoMakesBoundedProgressAcrossTruncatedPlans(t *testing.T) {
 	fixture := newApplyFixture(t)
 	rewriteAutomaticMaxItems(t, fixture, 3)
+	rewriteCoverageForDrain(t, fixture)
 	app := fixture.mutatingApp()
 	provisionApplyLock(t)
 	before := appSnapshot(t, fixture.targets)
 
-	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
-	if exit != contract.ExitRefusal {
-		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	var previousBacklog int
+	for run := 0; run < 8; run++ {
+		envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+		if exit != contract.ExitOK {
+			t.Fatalf("run %d exit=%d envelope=%+v", run, exit, envelope)
+		}
+		result := autoResultOf(t, envelope)
+		assertAutoResultMatchesSchema(t, result)
+		if run == 0 {
+			if result.Plan.Batch == nil || !result.Plan.Batch.SourceProjectionTruncated {
+				t.Fatalf("first run did not carry source truncation evidence: %+v", result.Plan.Batch)
+			}
+			if result.Plan.Limits.Truncated {
+				t.Fatalf("an independently complete batch remained marked truncated: %+v", result.Plan.Limits)
+			}
+			if !envelope.Limits.Limited || envelope.Limits.Reason == nil || *envelope.Limits.Reason != "max_action_items" {
+				t.Fatalf("top-level limits did not report the remaining backlog: %+v", envelope.Limits)
+			}
+			previousBacklog = result.Plan.Batch.DeferredCandidates
+		} else if result.Plan.Batch != nil {
+			if result.Plan.Batch.DeferredCandidates >= previousBacklog {
+				t.Fatalf("run %d backlog did not shrink: previous=%d current=%d", run, previousBacklog, result.Plan.Batch.DeferredCandidates)
+			}
+			previousBacklog = result.Plan.Batch.DeferredCandidates
+		}
+		if result.Summary.Applied == 0 && result.Plan.Batch != nil {
+			t.Fatalf("run %d advertised a bounded batch but made no progress: %+v", run, result.Summary)
+		}
+		entries, err := os.ReadDir(fixture.targets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) == 0 {
+			break
+		}
+		if run == 7 {
+			t.Fatalf("bounded auto did not drain the fixture; snapshot=%s", appSnapshot(t, fixture.targets))
+		}
 	}
-	if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "apply_refused" {
-		t.Fatalf("errors=%+v", envelope.Errors)
+	entries, err := os.ReadDir(fixture.targets)
+	if err != nil {
+		t.Fatal(err)
 	}
-	result := autoResultOf(t, envelope)
-	assertAutoResultMatchesSchema(t, result)
-	if !result.Plan.Limits.Truncated {
-		t.Fatalf("expected a truncated plan: %+v", result.Plan.Limits)
-	}
-	if !envelope.Limits.Limited || envelope.Limits.Reason == nil || *envelope.Limits.Reason != "max_action_items" {
-		t.Fatalf("top-level limits did not report the truncated plan: %+v", envelope.Limits)
-	}
-	if result.Mutated {
-		t.Fatal("truncated auto mutated the host")
-	}
-	if after := appSnapshot(t, fixture.targets); after != before {
-		t.Fatalf("truncated auto mutated the tree\nbefore=%s\nafter=%s", before, after)
+	if after := appSnapshot(t, fixture.targets); after == before || len(entries) != 0 {
+		t.Fatalf("bounded auto did not drain the tree\nbefore=%s\nafter=%s entries=%d", before, after, len(entries))
 	}
 }
 
@@ -356,6 +382,25 @@ func writeCommittedStorageConfig(t *testing.T, fixture *applyFixture, maxItems i
 func rewriteAutomaticMaxItems(t *testing.T, fixture *applyFixture, maxItems int) {
 	t.Helper()
 	writeCommittedStorageConfig(t, fixture, maxItems, fmt.Sprintf(`"targets":%s`, classJSON(t, fixture.targets, "auto", 4)))
+}
+
+func rewriteCoverageForDrain(t *testing.T, fixture *applyFixture) {
+	t.Helper()
+	path := filepath.Join(fixture.configDir, "storage", "ephemeral.yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := `"coverage":{"min_discovered_items":4,"min_matched_items":4}`
+	to := `"coverage":{"min_discovered_items":0,"allow_no_matches":{"reason":"bounded progress drain fixture","expires_at":"2027-01-01T00:00:00Z"}}`
+	updated := strings.Replace(string(data), from, to, 1)
+	if updated == string(data) {
+		t.Fatalf("coverage fixture marker not found in %s", path)
+	}
+	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitFixtureConfig(t, fixture.configDir)
 }
 
 func rewriteClassEligibility(t *testing.T, fixture *applyFixture, name, eligibility string) {
