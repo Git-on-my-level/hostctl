@@ -65,7 +65,7 @@ class PublisherTests(unittest.TestCase):
             document = json.loads(destination.read_text())
             self.assertEqual(document["protocol"], "claims-v1")
             self.assertEqual(document["authority_id"], "process-cwd")
-            self.assertEqual(document["coverage_roots"], [str(root)])
+            self.assertEqual(document["coverage_roots"], [str(root.resolve())])
             self.assertEqual(document["claims"][0]["holder"], "pid-42-cwd")
 
 
