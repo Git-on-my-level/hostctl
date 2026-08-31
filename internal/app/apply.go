@@ -921,15 +921,19 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 	if difference < 0 {
 		difference = -difference
 	}
-	result.Effectiveness.Effective = !result.Effectiveness.BelowReserve || result.Summary.ObservedBytes > 0
+	// Free-space observations cover the whole filesystem, not just this run.
+	// Attribute an improvement to reclaim only when hostctl actually applied at
+	// least one planned action. Otherwise a concurrent cleanup, snapshot change,
+	// or writer stopping can make a zero-action run look effective.
+	result.Effectiveness.Effective = !result.Effectiveness.BelowReserve || (result.Summary.Applied > 0 && result.Summary.ObservedBytes > 0)
 	// A pre-action budget refusal remains a refusal even below reserve. The
 	// effectiveness rule judges completed or partially completed runs; it must
 	// not rewrite "nothing was authorized" into "partial mutation".
 	if exit != contract.ExitOperational && exit != contract.ExitRefusal {
 		if probeErr != nil && result.Summary.Applied > 0 {
 			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "free space could not be re-probed after successful removals"
-		} else if result.Effectiveness.BelowReserve && result.Summary.ObservedBytes == 0 {
-			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "the run reclaimed no observed free space while below the protected reserve"
+		} else if result.Effectiveness.BelowReserve && (result.Summary.Applied == 0 || result.Summary.ObservedBytes == 0) {
+			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "the run applied no reclaim action or reclaimed no observed free space while below the protected reserve"
 		} else if result.Summary.Applied > 0 && difference > result.Summary.ToleranceBytes {
 			// Journaled bytes and the free-space delta measure different things on a
 			// copy-on-write filesystem: clones share extents, purgeable space and

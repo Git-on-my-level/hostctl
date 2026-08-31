@@ -222,7 +222,10 @@ Additionally:
   that changes nothing while its prescription says it should is that finding
   and exits nonzero. Storage's is `ineffective_reclaim`. Reporting success on
   every run while matching nothing is the exact failure this project exists to
-  prevent, and it is most dangerous precisely where nobody is watching.
+  prevent, and it is most dangerous precisely where nobody is watching. A
+  filesystem-wide free-space increase is attributable to a storage run only
+  when that run applied at least one planned action; ambient capacity movement
+  cannot make a zero-action run effective.
 - `auto` for a class whose required capabilities are `unavailable` at run time
   MUST refuse (`2`) with the capability evidence in its envelope, and MUST NOT
   disable, rewrite, or skip repairing its own unit in response: the schedule is
