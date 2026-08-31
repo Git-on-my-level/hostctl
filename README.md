@@ -39,7 +39,9 @@ The two share a shape — typed CLI, behaviour in the binary, specifics in a
 separate reviewed config repo — and `hostctl` builds and runs with no knowledge
 that `agentctl` exists: the one place they meet is a generic gate asking whether
 another authority still claims a directory, which is the only honest way to
-avoid reclaiming a worktree an agent is working in right now.
+avoid reclaiming a worktree an agent is working in right now. Planning and
+mutating apply each ask that authority; a plan-time absence is never reused as
+proof that nobody claimed the directory before apply.
 
 `hostctl` does not orchestrate fleets and does not report on them. A fleet
 observer observes and reports; `hostctl` acts and answers; `hostctl`'s

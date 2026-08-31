@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/claims"
+	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 	"hostctl/internal/schema"
@@ -303,6 +305,62 @@ func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
 	}
 	if _, err := os.Lstat(trackedPath); err != nil {
 		t.Fatalf("newly tracked path was removed: %v", err)
+	}
+}
+
+func TestApplyTimeClaimRecheckBlocksNewExecutionOwnership(t *testing.T) {
+	now := fixtureNow()
+	root := t.TempDir()
+	candidate := filepath.Join(root, "worktree")
+	document := filepath.Join(root, "claims.json")
+	source := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{
+		"worktrees": {ActiveClaim: &config.ActiveClaim{AuthorityID: "execution-supervisor", Document: document}},
+	}}}
+	writeClaims := func(claims string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"protocol":"claims-v1","authority_id":"execution-supervisor","generated_at":%q,"ttl_seconds":300,"coverage_roots":[%q],"claims":%s}`,
+			now.Format(time.RFC3339), root, claims)
+		if err := os.WriteFile(document, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeClaims("[]")
+	probes := map[string]claims.Probe{}
+	if verdict := applyTimeClaimVerdict(source, "worktrees", candidate, now, probes); !verdict.safe {
+		t.Fatalf("fresh unclaimed candidate was blocked: %+v", verdict)
+	}
+	// claims-v1 is read once per class evaluation. Rewriting after that does not
+	// produce a mixed answer set inside one apply.
+	writeClaims(fmt.Sprintf(`[{"path":%q,"holder":"exec-42","state":"running"}]`, candidate))
+	if verdict := applyTimeClaimVerdict(source, "worktrees", candidate, now, probes); !verdict.safe {
+		t.Fatalf("class probe was not frozen: %+v", verdict)
+	}
+
+	// A new apply gets a new probe and must see the execution that claimed the
+	// worktree after the plan was produced.
+	verdict := applyTimeClaimVerdict(source, "worktrees", candidate, now, map[string]claims.Probe{})
+	if verdict.safe || !strings.Contains(verdict.reason, "exec-42") || !strings.Contains(verdict.reason, "apply_time_active_claim_claimed") {
+		t.Fatalf("execution claim did not block apply: %+v", verdict)
+	}
+}
+
+func TestApplyTimeClaimRecheckFailsClosedWhenAuthorityIsUnavailable(t *testing.T) {
+	root := t.TempDir()
+	source := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{
+		"worktrees": {ActiveClaim: &config.ActiveClaim{AuthorityID: "process-cwd", Document: filepath.Join(root, "absent.json")}},
+	}}}
+	verdict := applyTimeClaimVerdict(source, "worktrees", filepath.Join(root, "worktree"), fixtureNow(), map[string]claims.Probe{})
+	if verdict.safe || !strings.Contains(verdict.reason, "active_claim_document_absent") {
+		t.Fatalf("unavailable authority did not fail closed: %+v", verdict)
+	}
+}
+
+func TestApplyTimeWorktreeSyncRecheckFailsClosedWithoutRemote(t *testing.T) {
+	class := config.Class{Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree"}}
+	verdict := applyTimeSyncVerdict(class, t.TempDir())
+	if verdict.safe || !strings.Contains(verdict.reason, "apply_time_vcs_synced_indeterminate") {
+		t.Fatalf("missing apply-time remote did not fail closed: %+v", verdict)
 	}
 }
 

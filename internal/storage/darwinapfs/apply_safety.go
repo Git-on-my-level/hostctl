@@ -170,6 +170,15 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"mechanism":    "git_worktree_list_porcelain_exact_path",
 		"failure_mode": "closed",
 	}, "implementation", "darwin-git-worktree-registry@1", "guarantee")
+	capability.Constraints["worktree_state_apply_recheck"] = constraint(map[string]any{
+		"facts":        []string{"tracked_changes", "untracked_content", "paused_operation"},
+		"failure_mode": "closed",
+	}, "implementation", "darwin-git-worktree-apply-recheck@1", "guarantee")
+	capability.Constraints["active_claim_apply_recheck"] = constraint(map[string]any{
+		"protocol":     "claims-v1",
+		"read_scope":   "once_per_class_per_apply",
+		"failure_mode": "closed",
+	}, "implementation", "hostctl-claims-apply-recheck@1", "guarantee")
 	return capability
 }
 
@@ -246,7 +255,27 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 			if verdict := a.probeOpenHandles(admin, true); !verdict.Safe {
 				return verdict
 			}
-			return model.ApplySafety{Safe: true, Code: "apply_safety_worktree_destroy", Detail: "open-handle probes over the worktree and its administrative directory completed; git proved a registered linked worktree"}
+			state := vcs.Inspect(path)
+			if !state.Clean {
+				code := "vcs_clean_recheck_failed"
+				if strings.HasPrefix(state.Reason, "vcs_indeterminate:") {
+					code = "vcs_clean_recheck_indeterminate"
+				}
+				return unsafeApply(code, "apply-time worktree state did not pass vcs_clean: "+state.Reason)
+			}
+			if state.Untracked {
+				return unsafeApply("vcs_clean_recheck_failed", "apply-time worktree state contains untracked content")
+			}
+			ignored, verdict := a.gitPaths(path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+			if !verdict.Safe {
+				return verdict
+			}
+			for _, ignoredRel := range ignored {
+				if verdict := probeIgnoredEntry(path, ignoredRel); !verdict.Safe {
+					return verdict
+				}
+			}
+			return model.ApplySafety{Safe: true, Code: "apply_safety_worktree_destroy", Detail: "open-handle probes over the worktree and its administrative directory completed; git proved a registered linked worktree with no tracked changes, untracked content, paused operation, or non-allowlisted ignored content"}
 		}
 	}
 	repo, verdict := a.gitRepository(path, info.IsDir())

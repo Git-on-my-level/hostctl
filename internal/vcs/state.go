@@ -3,7 +3,9 @@
 package vcs
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +31,7 @@ var inProgressMarkers = []string{
 	"CHERRY_PICK_HEAD",
 	"REVERT_HEAD",
 	"BISECT_LOG",
+	"sequencer",
 }
 
 // Inspect walks from path to the enclosing Git directory and reports whether
@@ -40,7 +43,11 @@ func Inspect(path string) State {
 		return State{Clean: false, Reason: "vcs_indeterminate:" + err.Error()}
 	}
 	for _, marker := range inProgressMarkers {
-		if exists(filepath.Join(gitDir, marker)) {
+		present, inspectErr := entryPresent(filepath.Join(gitDir, marker))
+		if inspectErr != nil {
+			return State{Clean: false, Reason: "vcs_indeterminate:" + inspectErr.Error(), GitDir: gitDir}
+		}
+		if present {
 			return State{Clean: false, Reason: "operation_in_progress:" + marker, GitDir: gitDir}
 		}
 	}
@@ -60,6 +67,17 @@ func Inspect(path string) State {
 		return State{Clean: false, Reason: "tracked_modifications", GitDir: gitDir, Untracked: untracked}
 	}
 	return State{Clean: true, Reason: "clean", GitDir: gitDir, Untracked: untracked}
+}
+
+func entryPresent(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, fmt.Errorf("inspect %s: %w", path, err)
 }
 
 func resolveGitDir(path string) (string, error) {
@@ -100,9 +118,4 @@ func resolveGitDir(path string) (string, error) {
 		}
 		dir = parent
 	}
-}
-
-func exists(path string) bool {
-	_, err := os.Lstat(path)
-	return err == nil
 }

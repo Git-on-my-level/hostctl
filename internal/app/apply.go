@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"hostctl/internal/claims"
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
@@ -506,6 +507,13 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	// deepest-first, so the first action reaching DecisionAct triggers the probe
 	// before any of that candidate's entries have been removed.
 	candidateSafety := map[string]applySafetyVerdict{}
+	// Active-claim documents are volatile host facts, not prescription state.
+	// Plan already asked them, but apply asks again so a process or execution
+	// that claimed the worktree after planning still blocks destruction. The
+	// document is read once per class for one frozen answer set, as claims-v1
+	// requires; the per-candidate overlap verdict is then cached with the other
+	// candidate-atomic safety checks.
+	claimProbes := map[string]claims.Probe{}
 	for index, action := range artifact.Actions {
 		if reason := applyBudgetReason(budget, processed, authorizedBytes, probes, action, a.Now()); reason != "" {
 			limitedReason = reason
@@ -543,17 +551,19 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 					decision, reason := apply.Recheck(action, apply.ObservedFromFileInfo(info, uint64(stat.Dev), uint64(stat.Ino)))
 					report.Decision, report.Reason = string(decision), reason
 					if decision == apply.DecisionAct {
-						prober, available := a.Storage.(StorageApplySafetyProber)
-						if !available {
-							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-							report.Reason = "the storage adapter has no apply-time safety probe"
-							break
-						}
 						key := action.Class + "\x00" + action.CandidateRoot
 						verdict, known := candidateSafety[key]
 						if !known {
-							safety := prober.ProbeApplySafety(action.CandidateRoot)
-							verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+							verdict = applyTimeClaimVerdict(current, action.Class, action.CandidateRoot, a.Now(), claimProbes)
+							if verdict.safe {
+								prober, available := a.Storage.(StorageApplySafetyProber)
+								if !available {
+									verdict = applySafetyVerdict{safe: false, reason: "the storage adapter has no apply-time safety probe"}
+								} else {
+									safety := prober.ProbeApplySafety(action.CandidateRoot)
+									verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+								}
+							}
 							candidateSafety[key] = verdict
 						}
 						if !verdict.safe {
@@ -645,6 +655,47 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		exit, code, message = contract.ExitPartial, "apply_partial", "one or more planned actions failed, were skipped, or remain uncertain"
 	}
 	return finishMutatingApply(envelope, result, held, journal, before, source, a, exit, code, message, limitedReason)
+}
+
+func applyTimeClaimVerdict(source config.Source, className, candidate string, now time.Time, probes map[string]claims.Probe) applySafetyVerdict {
+	if source.Storage == nil {
+		return applySafetyVerdict{safe: false, reason: "apply_time_active_claim_indeterminate: current storage prescription is unavailable"}
+	}
+	class, ok := source.Storage.Classes[className]
+	if !ok {
+		return applySafetyVerdict{safe: false, reason: fmt.Sprintf("apply_time_active_claim_indeterminate: class %s is absent from the current prescription", className)}
+	}
+	if class.ActiveClaim == nil || class.ActiveClaim.Document == "" {
+		return applyTimeSyncVerdict(class, candidate)
+	}
+	probe, ok := probes[className]
+	if !ok {
+		probe = claims.Ask(class.ActiveClaim.Document, class.ActiveClaim.AuthorityID, now)
+		probes[className] = probe
+	}
+	answer := probe.Evaluate(candidate)
+	if answer.Verdict == claims.Passed {
+		return applyTimeSyncVerdict(class, candidate)
+	}
+	code := answer.Code
+	if code == "" {
+		code = "active_claim_" + string(answer.Verdict)
+	}
+	return applySafetyVerdict{safe: false, reason: fmt.Sprintf("apply_time_%s: authority %s: %s", code, class.ActiveClaim.AuthorityID, answer.Reason)}
+}
+
+func applyTimeSyncVerdict(class config.Class, candidate string) applySafetyVerdict {
+	if class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" {
+		return applySafetyVerdict{safe: true}
+	}
+	if class.VcsSynced == nil || strings.TrimSpace(class.VcsSynced.Remote) == "" {
+		return applySafetyVerdict{safe: false, reason: "apply_time_vcs_synced_indeterminate: worktree destroy class names no remote"}
+	}
+	verdict := vcs.Synced(candidate, class.VcsSynced.Remote)
+	if verdict.Status != vcs.SyncPassed {
+		return applySafetyVerdict{safe: false, reason: fmt.Sprintf("apply_time_vcs_synced_%s: %s", verdict.Status, verdict.Reason)}
+	}
+	return applySafetyVerdict{safe: true}
 }
 
 func ensureJournalDirectory(path string) error {

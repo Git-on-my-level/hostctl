@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hostctl/internal/contract"
+	"hostctl/internal/vcs"
 )
 
 type applyRunnerFunc func(context.Context, string, ...string) (ApplyProbeOutput, error)
@@ -352,6 +353,77 @@ func TestDarwinHostApplyToolsProduceSupportedCapability(t *testing.T) {
 
 func TestProbeApplySafetyAllowsRegisteredLinkedWorktree(t *testing.T) {
 	requireDarwinProbeTools(t)
+	main, linked := linkedWorktreeFixture(t)
+	verdict := New().ProbeApplySafety(linked)
+	if !verdict.Safe || verdict.Code != "apply_safety_worktree_destroy" {
+		t.Fatalf("linked worktree verdict = %+v", verdict)
+	}
+	verdict = New().ProbeApplySafety(main)
+	if verdict.Safe || verdict.Code != "git_repository_root_target" {
+		t.Fatalf("primary checkout verdict = %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyRejectsSpotlessWorktreeWithPausedOperation(t *testing.T) {
+	requireDarwinProbeTools(t)
+	_, linked := linkedWorktreeFixture(t)
+	admin, err := vcs.AdminDir(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(admin, "rebase-merge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if status := strings.TrimSpace(gitOutput(t, linked, "status", "--porcelain=v1")); status != "" {
+		t.Fatalf("precondition: paused-operation fixture must look clean, got %q", status)
+	}
+	verdict := New().ProbeApplySafety(linked)
+	if verdict.Safe || verdict.Code != "vcs_clean_recheck_failed" || !strings.Contains(verdict.Detail, "operation_in_progress:rebase-merge") {
+		t.Fatalf("paused operation verdict = %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyRejectsProcessWhoseCWDIsCandidate(t *testing.T) {
+	requireDarwinProbeTools(t)
+	_, linked := linkedWorktreeFixture(t)
+	process := exec.Command("/bin/sleep", "30")
+	process.Dir = linked
+	if err := process.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = process.Process.Kill()
+		_, _ = process.Process.Wait()
+	}()
+	verdict := New().ProbeApplySafety(linked)
+	if verdict.Safe || verdict.Code != "open_handle_present" {
+		t.Fatalf("process cwd claim did not block worktree: %+v", verdict)
+	}
+}
+
+func TestProbeApplySafetyRejectsIgnoredCredentialInWholeWorktree(t *testing.T) {
+	requireDarwinProbeTools(t)
+	_, linked := linkedWorktreeFixture(t)
+	if err := os.WriteFile(filepath.Join(linked, ".gitignore"), []byte(".env\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linked, ".env"), []byte("MODE=test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, linked, "add", ".gitignore")
+	commit := exec.Command(gitPath, "-C", linked, "commit", "-qm", "ignore local env")
+	commit.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+	if out, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("commit: %v: %s", err, out)
+	}
+	verdict := New().ProbeApplySafety(linked)
+	if verdict.Safe || (verdict.Code != "ignored_credential_marker" && verdict.Code != "ignored_content_not_allowlisted") || !strings.Contains(verdict.Detail, ".env") {
+		t.Fatalf("ignored credential verdict = %+v", verdict)
+	}
+}
+
+func linkedWorktreeFixture(t *testing.T) (string, string) {
+	t.Helper()
 	root := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
@@ -369,14 +441,18 @@ func TestProbeApplySafetyAllowsRegisteredLinkedWorktree(t *testing.T) {
 		t.Fatalf("commit: %v: %s", err, out)
 	}
 	gitRun(t, main, "worktree", "add", "-q", linked)
-	verdict := New().ProbeApplySafety(linked)
-	if !verdict.Safe || verdict.Code != "apply_safety_worktree_destroy" {
-		t.Fatalf("linked worktree verdict = %+v", verdict)
+	return main, linked
+}
+
+func gitOutput(t *testing.T, directory string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(gitPath, append([]string{"-C", directory}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, output)
 	}
-	verdict = New().ProbeApplySafety(main)
-	if verdict.Safe || verdict.Code != "git_repository_root_target" {
-		t.Fatalf("primary checkout verdict = %+v", verdict)
-	}
+	return string(output)
 }
 
 func newGitProbeFixture(t *testing.T, relative, content, ignore string) string {

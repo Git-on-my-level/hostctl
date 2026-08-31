@@ -1111,11 +1111,13 @@ unnecessary. Omitting an optional gate is not a degraded configuration and MUST
 NOT warn.
 
 **Removal mechanics.** Whole-worktree removal stays inside the §6 plan model:
-literal actions frozen at plan time. It MUST NOT shell out to the version
-control system's own removal command — that command is the unbounded recursive
-delete primitive §6 forbids — but the gate set MUST reproduce and exceed the
-safety its non-force mode provides. There is no force path; a locked or
-ambiguously registered worktree is `skipped_gate`.
+literal actions frozen at plan time. An adapter MAY use the version control
+system's fixed-argument, non-force worktree-removal primitive for the literal
+candidate root when that is the only operation that couples directory removal
+with registry reconciliation. It MUST NOT invoke a shell, accept command text
+from a prescription, add a force option, or substitute a different path. The
+candidate-atomic apply probe MUST first reproduce and exceed the primitive's
+safety checks. A locked or ambiguously registered worktree is `skipped_gate`.
 
 A candidate's expansion is the tree in post-order, deepest first, ending with
 the worktree directory, and **then** deregistration of the administrative
@@ -1128,19 +1130,14 @@ lives inside the repository, not under the worktree. The plan MUST mark them —
 which of two containment rules applies from the paths. A plan containing no
 such action omits the member entirely.
 
-Nothing in the apply substrate can authorise them today, and apply MUST refuse
-them under `plan_worktree_destroy_unsupported` rather than reporting a
-correctly built plan as malformed. Two gaps remain, and both are gate design
-rather than wiring: the candidate-atomic safety probe runs against the
-candidate root and does not cover the administrative directory, and the
-tree-reclaim gate set refuses a worktree's tracked content by design and MUST
-NOT simply be relaxed — that refusal is what stops a repository being reclaimed
-as if it were a cache. The worktree gate set is a different conjunction:
-open handles over the tree *and* the administrative directory, the
-{registered, clean, synced} set re-checked at the candidate root immediately
-before acting, and the ignored-allowlist and credential probes retained
-unchanged, because an ignored `.env` inside a fully synced worktree is exactly
-the content that exists nowhere else.
+Apply authorises these actions only as part of the same candidate-atomic
+worktree removal: it probes open handles over the tree *and* administrative
+directory, proves exact registration, re-checks `vcs_clean` and `vcs_synced` at
+the candidate root, and re-asks any declared `active_claim_absent` authority
+immediately before acting. A paused operation, a live CWD, a new execution
+claim, an unavailable claims authority, or a remote-containment failure is
+`skipped_gate`. The ordinary tree-reclaim tracked-content rule is not relaxed;
+whole-worktree removal uses this different, stricter conjunction.
 
 A whole-worktree candidate whose per-entry expansion exceeds `max_items` MUST
 collapse to a directory unit for the tree, followed by the same, still fully
@@ -1272,9 +1269,11 @@ indistinguishable from one answering now. A document declaring more is
 malformed.
 
 The reader MUST read the document **once per class evaluation**, not once per
-candidate. Gating is candidate-atomic (§6), and a run that re-read the document
-between candidates could act on two different answers within one frozen
-verdict set.
+candidate. Planning and mutating apply are separate evaluations: apply MUST
+read it again rather than reuse the plan-time answer, because ownership can
+start after a plan is frozen. Within either evaluation, a run that re-read the
+document between candidates could act on two different answers rather than one
+frozen verdict set.
 
 Verdicts, fail-closed:
 
