@@ -1,4 +1,4 @@
-.PHONY: build build-linux fmt-check vet test test-race test-linux conformance bundle check-bundles ci ci-darwin release
+.PHONY: build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles ci ci-darwin release
 
 GO ?= go
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
@@ -19,6 +19,9 @@ vet:
 
 test:
 	$(GO_RUN) test ./...
+
+test-scripts:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_publish_process_cwd_claims.py
 
 test-race:
 	$(GO_RUN) test -race ./internal/app/ ./internal/lock/ ./internal/configsource/
@@ -63,7 +66,7 @@ test-linux:
 # ci-darwin is every gate this machine can check by itself. ci adds the Linux
 # run, because a tool that claims to work on a fleet has to be tested on more
 # than one of its members.
-ci-darwin: fmt-check build build-linux vet test test-race check-bundles
+ci-darwin: fmt-check build build-linux vet test test-scripts test-race check-bundles
 
 ci: ci-darwin test-linux
 

@@ -118,6 +118,9 @@ func TestObservePilotLVMExt4Facts(t *testing.T) {
 	if set["clone_backed_copy"].Status != "unavailable" || set["clone_backed_copy"].Executable {
 		t.Fatalf("ext4 clone capability=%+v", set["clone_backed_copy"])
 	}
+	if capability := set["worktree_reclaim"]; capability.Status != "unavailable" || capability.Executable || capability.Constraints["availability_reason"].Value != "worktree_apply_gates_not_implemented" {
+		t.Fatalf("Linux claimed worktree reclaim without apply-time Git gates: %+v", capability)
+	}
 }
 
 func TestPlainExt4ProvesIndependentFreeSpace(t *testing.T) {

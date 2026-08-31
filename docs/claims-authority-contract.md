@@ -55,6 +55,12 @@ and stopping work, the window is one file write. Write to a temporary file in
 the same directory and `rename(2)` over the target, so a reader never sees a
 partial document.
 
+If the authority's own observation fails, do **not** publish a fresh document
+with an empty `claims` list. Leave the prior document untouched and fail the
+publisher. Its TTL will expire and hostctl will retain candidates as
+indeterminate. A fresh empty document means "I looked and nobody holds this";
+it must never mean "I could not look."
+
 **Keep `ttl_seconds` short — a few minutes at most.** It is capped at 3600 and
 a document declaring more is refused as malformed. The TTL is what lets a
 reader tell a live authority from a dead one; a document declaring a day of
@@ -73,6 +79,11 @@ Per candidate path, fail-closed:
   with the holder reported. This is a *definite* answer.
 - **indeterminate** — the document is missing, unreadable, malformed,
   mis-attributed, stale, or does not cover the candidate's location. Blocked.
+
+The document is read once for planning and read again for mutating apply. That
+second read closes the ordinary gap where an execution starts after a plan was
+frozen. Within one evaluation it is read once per class, so every candidate is
+judged against one deterministic answer set.
 
 Indeterminate is loud, not quiet. If the authority is not answering at all, the
 class fails `hostctl storage doctor` under `active_claim_document_absent`,
@@ -128,3 +139,12 @@ hostctl storage inventory --matched-set --class worktrees
 The class's `active_claim` block in the result reports whether the authority
 answered, its freshness, its coverage roots, and the per-outcome counts, which
 is enough to tell a coverage mistake from a staleness mistake without guessing.
+
+On Darwin, `scripts/publish-process-cwd-claims.py` is a generic fallback
+publisher for process working directories. It reports one claim per PID and
+CWD beneath explicitly configured coverage roots. Its `lsof` probe is
+fail-closed: command failure or malformed output leaves the previous document
+untouched rather than authorising an empty claim set. A supervisor-native
+publisher remains preferable because it can name an execution id and rewrite
+synchronously at execution state transitions, including intervals without a
+live local process.

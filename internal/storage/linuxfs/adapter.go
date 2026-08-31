@@ -161,21 +161,10 @@ func (a *Adapter) Capabilities(observation *model.Observation, probeErr error, n
 	}}
 	set["class_apply"] = a.classApplyCapability(probed, valid, state)
 	set["worktree_reclaim"] = contract.Capability{Status: "unavailable", Executable: false, ProbedAt: probed, ValidUntil: valid, ProbeState: state, Constraints: map[string]contract.Constraint{
-		"registered_worktree_probe": unknown(), "tracked_content_probe": unknown(), "ignored_content_probe": unknown(), "open_handle_probe": unknown(), "lock_coverage": impl("m0_readers_only", "hostctl-executable-shared-flock@1"), "availability_reason": impl("outside_m0", "hostctl-m0-scope@1"),
+		"registered_worktree_probe": unknown(), "tracked_content_probe": unknown(), "ignored_content_probe": unknown(), "open_handle_probe": unknown(), "lock_coverage": impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"), "availability_reason": impl("worktree_apply_gates_not_implemented", "linux-worktree-apply-safety@1"),
 	}}
 	if probeErr != nil || observation == nil {
 		return set
-	}
-	if cap := set["class_apply"]; cap.Status == "supported" {
-		constraints := map[string]contract.Constraint{}
-		for key, value := range cap.Constraints {
-			constraints[key] = value
-		}
-		constraints["registered_worktree_probe"] = impl(map[string]any{
-			"mechanism":    "git_worktree_list_porcelain_exact_path",
-			"failure_mode": "closed",
-		}, "linux-git-worktree-registry@1")
-		set["worktree_reclaim"] = contract.Capability{Status: "supported", Executable: true, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: "complete"}
 	}
 
 	shared := observation.Facts["shared_free_pool"]
