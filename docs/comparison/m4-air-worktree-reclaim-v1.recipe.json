@@ -4,7 +4,7 @@
   "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
   "host_nick": "m4-air",
   "hostctl_binary": "/Volumes/scratch/worktrees/codex/meta-patterns/hostctl-workspace/hostctl",
-  "config_path": "/Volumes/scratch/worktrees/codex/meta-patterns/hostctl-workspace/docs/comparison/fixtures/m4-air-worktree-reclaim",
+  "config_path": "/Volumes/scratch/worktrees/codex/meta-patterns/hostctl-workspace-comparison-config/docs/comparison/fixtures/m4-air-worktree-reclaim",
   "quiescence": {
     "basis": "The whole-worktree registry and prescription are bracketed structurally. Observation time and APFS byte counters are volatile measurements; exact candidate stability is independently checked by re-reading the class before and after the incumbent dry run.",
     "volatile_pointers": [
@@ -38,8 +38,8 @@
     },
     {
       "kind": "filesystem_snapshot",
-      "description": "committed comparison prescription and recipe",
-      "path": "/Volumes/scratch/worktrees/codex/meta-patterns/hostctl-workspace/docs/comparison",
+      "description": "clean detached checkout containing the committed comparison prescription",
+      "path": "/Volumes/scratch/worktrees/codex/meta-patterns/hostctl-workspace-comparison-config/docs/comparison/fixtures/m4-air-worktree-reclaim",
       "method": "listing_digest",
       "max_depth": 3
     },
