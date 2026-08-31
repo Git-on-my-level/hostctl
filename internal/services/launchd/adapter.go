@@ -90,7 +90,7 @@ func (a *Adapter) Observe(targets []services.Target) (services.Snapshot, error) 
 		result := a.runner().Run(ctx, "/bin/launchctl", []string{"print", target.Domain + "/" + uid + "/" + name})
 		cancel()
 		if result.Err != nil && result.ExitCode == 113 {
-			out[name] = services.Observation{Name: name, State: "absent", Activity: "not_loaded"}
+			out[target.Key()] = services.Observation{Name: name, State: "absent", Activity: "not_loaded"}
 			continue
 		}
 		if result.Err != nil || len(result.Output) > services.MaxOutputBytes {

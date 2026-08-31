@@ -236,6 +236,26 @@ func TestProbeApplySafetyFailsClosedWhenProcessScanTimesOut(t *testing.T) {
 	}
 }
 
+func TestProbeApplySafetyReturnsWhenProcReadBlocksPastDeadline(t *testing.T) {
+	target := t.TempDir()
+	blocked := make(chan struct{})
+	a := New()
+	a.Timeout = 20 * time.Millisecond
+	a.ReadDir = func(string) ([]os.DirEntry, error) {
+		<-blocked
+		return nil, nil
+	}
+	started := time.Now()
+	verdict := a.ProbeApplySafety(target)
+	close(blocked)
+	if verdict.Safe || verdict.Code != "open_handle_probe_failed" || !strings.Contains(verdict.Detail, "exceeded 20ms") {
+		t.Fatalf("blocked process scan must time out closed: %+v", verdict)
+	}
+	if elapsed := time.Since(started); elapsed > 200*time.Millisecond {
+		t.Fatalf("blocked process scan returned after %s", elapsed)
+	}
+}
+
 func TestLinuxClassApplyIsSupportedWhenProcReadable(t *testing.T) {
 	now := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
 	a := New()
