@@ -233,9 +233,9 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 		"ignored_content_probe": impl(map[string]any{
 			"mechanism":    "git_ls-files_ignored_plus_credential_marker_scan_over_reported_paths_and_their_subtrees",
 			"scope":        "exact_path_or_whole_subtree",
-			"allowlist":    "darwin-generated-artifacts@4",
+			"allowlist":    "darwin-generated-artifacts@5",
 			"failure_mode": "closed",
-		}, "darwin-git-ignored-content@4"),
+		}, "darwin-git-ignored-content@5"),
 		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
@@ -679,15 +679,22 @@ func ignoredCredentialMarker(path string) string {
 }
 
 func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
+	compiledBundle := compiledApplicationBundlePath(path)
 	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
 		lower := strings.ToLower(component)
 		if dependency && (lower == "credentials" || lower == "secrets") {
 			continue
 		}
+		if compiledBundle && (lower == "googleservice-info.plist" || lower == "google-services.json") {
+			continue
+		}
 		if _, ok := credentialMarkerNames[lower]; ok {
 			return component
 		}
-		if strings.HasPrefix(lower, ".env.") || strings.HasPrefix(lower, "service-account") || strings.HasPrefix(lower, "service_account") {
+		if strings.HasPrefix(lower, ".env.") {
+			return component
+		}
+		if !dependency && (strings.HasPrefix(lower, "service-account") || strings.HasPrefix(lower, "service_account")) {
 			return component
 		}
 		if dependency {
@@ -703,6 +710,21 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 		}
 	}
 	return ""
+}
+
+func compiledApplicationBundlePath(path string) bool {
+	components := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	underBuild := false
+	for _, component := range components {
+		if component == ".build" || component == "build" || component == "DerivedData" {
+			underBuild = true
+		}
+		lower := strings.ToLower(component)
+		if underBuild && (strings.HasSuffix(lower, ".app") || strings.HasSuffix(lower, ".bundle")) {
+			return true
+		}
+	}
+	return false
 }
 
 func permissionDiagnostic(stderr []byte, err error) bool {
