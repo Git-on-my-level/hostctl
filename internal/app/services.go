@@ -12,14 +12,15 @@ import (
 )
 
 type serviceReferenceResult struct {
-	Name          string `json:"name"`
-	AuthorityName string `json:"authority_name"`
-	AuthorityKind string `json:"authority_kind"`
-	Expect        string `json:"expect"`
-	State         string `json:"state"`
-	Activity      string `json:"activity"`
-	LastExitCode  *int   `json:"last_exit_code"`
-	Satisfied     bool   `json:"satisfied"`
+	Name            string  `json:"name"`
+	AuthorityName   string  `json:"authority_name"`
+	AuthorityKind   string  `json:"authority_kind"`
+	AuthorityDomain *string `json:"authority_domain"`
+	Expect          string  `json:"expect"`
+	State           string  `json:"state"`
+	Activity        string  `json:"activity"`
+	LastExitCode    *int    `json:"last_exit_code"`
+	Satisfied       bool    `json:"satisfied"`
 }
 
 func (a *App) runServicesCapabilities(request Request, envelope contract.Envelope) (contract.Envelope, int) {
@@ -63,11 +64,11 @@ func (a *App) runServices(request Request, source config.Source, envelope contra
 	}
 	defer held.Close()
 	references := serviceconfig.SortedReferences(prescription)
-	names := make([]string, 0, len(references))
+	targets := make([]services.Target, 0, len(references))
 	for _, reference := range references {
-		names = append(names, reference.Authority.Name)
+		targets = append(targets, services.Target{Name: reference.Authority.Name, Domain: reference.Authority.Domain})
 	}
-	snapshot, snapshotErr := a.Services.Observe(names)
+	snapshot, snapshotErr := a.Services.Observe(targets)
 	if snapshotErr != nil {
 		return envelope, envelope.Fail(contract.ExitRefusal, "service_snapshot_indeterminate", "the native supervisor did not produce a complete trustworthy observation", map[string]any{"adapter": a.Services.ID()})
 	}
@@ -130,7 +131,12 @@ func projectServices(references []serviceconfig.Reference, snapshot services.Sna
 			return nil, services.ErrObservationIncomplete
 		}
 		satisfied := observed.State == "loaded" && ((reference.Expect == "loaded" && (observed.Activity == "running" || observed.Activity == "waiting")) || (reference.Expect == "running" && observed.Activity == "running"))
-		results = append(results, serviceReferenceResult{Name: reference.Name, AuthorityName: reference.Authority.Name, AuthorityKind: reference.Authority.Kind, Expect: reference.Expect, State: observed.State, Activity: observed.Activity, LastExitCode: observed.LastExitCode, Satisfied: satisfied})
+		var domain *string
+		if reference.Authority.Domain != "" {
+			value := reference.Authority.Domain
+			domain = &value
+		}
+		results = append(results, serviceReferenceResult{Name: reference.Name, AuthorityName: reference.Authority.Name, AuthorityKind: reference.Authority.Kind, AuthorityDomain: domain, Expect: reference.Expect, State: observed.State, Activity: observed.Activity, LastExitCode: observed.LastExitCode, Satisfied: satisfied})
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].Name < results[j].Name })
 	return results, nil

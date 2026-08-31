@@ -65,7 +65,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M0L — headless Linux contract check | criteria 1 and 2 met and CI-gated; 3 not met |
 | M1 — planning and direction-2 drift | Host A half recorded; Host B parser and recipe landed, binaries shipped, first Host B recording in progress |
 | M2 — bounded Darwin mutation | mutating apply, safety gates, candidate-atomic gating and journal rotation implemented; both dogfood defects fixed and re-dogfooded |
-| M2L — bounded headless Linux mutation | not started |
+| M2L — bounded headless Linux mutation | fail-closed `/proc` visibility substrate implemented; real-host acceptance not started |
 | M3 — typed fleet collection | not started |
 | M4 — supervisor class and self-scheduling | accepted on Host B; the hostctl unit is live, a real tick and live reverse/forward exercise are recorded, and the exact incumbent remains parked and re-enableable |
 | M5 — first cutover | accepted on Host B for the five prescribed classes; storage, secrets, packages, managed-files, and services each have recorded evidence and an explicit retained-authority split |
@@ -192,11 +192,15 @@ real host.
 candidate its aged-temp class matches is a per-service private temporary
 directory belonging to a *running* service, including one whose loss would be
 serious. They pass the age gate because those services have been up for weeks,
-and the only gate retaining them is `eligibility: review`. hostctl cannot
-currently tell that a candidate is in use on Linux and correctly says so —
-`open_handle_probe` is `unknown`, `class_plan` is `degraded`, `class_apply` is
-`unavailable`. Age is the wrong question to ask about a directory whose lifetime
-is a service's lifetime.
+and the only gate retaining them is `eligibility: review`. The Linux adapter now
+scans process `cwd`, `root`, and file-descriptor links and refuses apply when any
+still-existing process cannot be inspected; a process proven to have vanished
+during the scan is the only skipped process. Capability admission runs the same
+visibility scan, so merely listing `/proc` cannot advertise `class_apply` as
+supported. This closes the false-safe implementation gap but does not qualify a
+Linux class for `auto`: the complete-visibility case and target races remain to
+be exercised and recorded on a real headless host. Age is the wrong question to
+ask about a directory whose lifetime is a service's lifetime.
 
 ## M1 — planning and direction-2 drift, still read-only
 
@@ -532,8 +536,10 @@ M2L is accepted only with a real-host comparison bundle. It does not claim
 parity with either Mac incumbent; it proves the frozen interface and safety
 semantics survive the second platform.
 
-The open finding from M0L is a hard prerequisite: until a candidate's in-use
-state can be determined on Linux, no Linux class becomes `auto`.
+The open finding from M0L is a hard prerequisite. The adapter now fails closed
+unless `/proc` gives it complete process visibility, but no Linux class becomes
+`auto` until that assurance and the candidate-specific re-check have passed the
+real-host M2L comparison above.
 
 ## M3 — make fleet observation stop guessing
 
@@ -807,8 +813,10 @@ supervisor retained as lifecycle authority and no mutation surface.
 
 Accepted when:
 
-1. Both adapters prove their user-manager domain is reachable and observe every
-   exact prescribed unit once with bounded output and timeout.
+1. Both adapters prove their user-manager authority is reachable and observe
+   every exact prescribed unit once with bounded output and timeout. Darwin
+   observes the exact per-reference `gui` or `user` launchd domain and never
+   searches namespaces heuristically.
 2. Absence is an authoritative native state; command errors, unknown states,
    omitted fields, and partial snapshots are indeterminate and fail closed.
 3. `loaded` and `running` remain distinct reviewed expectations, and the

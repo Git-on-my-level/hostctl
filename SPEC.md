@@ -1499,8 +1499,12 @@ permission failure, unknown native state, malformed or oversized response, or
 omitted reference makes the complete observation indeterminate; none becomes
 absent or healthy.
 
-The Darwin adapter uses exact `launchctl print` queries after proving the user
-domain is reachable. The Linux adapter uses exact `systemctl --user show`
+The Darwin adapter uses exact `launchctl print` queries against the
+per-reference `gui` or `user` domain after proving the user's bootstrap
+namespace is reachable. It MUST NOT search multiple domains or treat a unit in
+an unprescribed namespace as the named authority. A missing domain in a v1
+prescription means `gui` solely for compatibility with evidence recorded before
+domain selection existed. The Linux adapter uses exact `systemctl --user show`
 queries after proving the user manager is reachable. Both report no network
 access, no prompt risk, and no mutation. `status` and `inventory` are read-only;
 `doctor` refuses on absence, an unmet loaded/running expectation, or an unmet

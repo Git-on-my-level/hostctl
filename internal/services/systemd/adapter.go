@@ -54,13 +54,17 @@ func probeManager(path string, timeout time.Duration) bool {
 	return command.Run() == nil
 }
 
-func (a *Adapter) Observe(names []string) (services.Snapshot, error) {
+func (a *Adapter) Observe(targets []services.Target) (services.Snapshot, error) {
 	path, available := systemctlExecutable()
 	if !available {
 		return services.Snapshot{}, services.ErrAuthorityUnavailable
 	}
-	out := make(map[string]services.Observation, len(names))
-	for _, name := range names {
+	out := make(map[string]services.Observation, len(targets))
+	for _, target := range targets {
+		if target.Domain != "" {
+			return services.Snapshot{}, fmt.Errorf("systemd unit %s selected an unsupported domain: %w", target.Name, services.ErrObservationIncomplete)
+		}
+		name := target.Name
 		ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
 		data, runErr := a.runner().Run(ctx, path, []string{"--user", "show", name, "--property=LoadState,ActiveState,SubState,Result", "--no-pager"})
 		cancel()

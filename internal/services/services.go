@@ -26,11 +26,19 @@ type Snapshot struct {
 	Services   map[string]Observation
 }
 
+// Target identifies one exact unit in the native supervisor authority. Domain
+// is empty for supervisors without multiple user namespaces and is an explicit
+// launchd namespace such as "gui" or "user" on Darwin.
+type Target struct {
+	Name   string
+	Domain string
+}
+
 type Adapter interface {
 	ID() string
 	Manager() string
 	Capabilities(time.Time) contract.CapabilitySet
-	Observe([]string) (Snapshot, error)
+	Observe([]Target) (Snapshot, error)
 }
 
 func evidence(value string) *string { return &value }
