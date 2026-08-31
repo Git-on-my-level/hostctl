@@ -183,6 +183,8 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "ruff cache", ignore: ".ruff_cache/\n", path: ".ruff_cache/content.bin", content: "cache", safe: true},
 		{name: "Flutter plugin metadata", ignore: ".flutter-plugins-dependencies\n", path: "app/.flutter-plugins-dependencies", content: "{}", safe: true},
 		{name: "fast dev stamp", ignore: "fast-dev-bundles/\n", path: ".dev/fast-dev-bundles/app.stamp", content: "built", safe: true},
+		{name: "local signing metadata", ignore: "local-signing/\n", path: ".dev/local-signing/app.entitlements", content: "<plist/>", safe: true},
+		{name: "Flutter generated registrant", ignore: "GeneratedPluginRegistrant.java\n", path: "app/android/GeneratedPluginRegistrant.java", content: "generated", safe: true},
 		// Content that merely looks like a credential no longer refuses a
 		// generated tree. Every gate above has already established that this
 		// is machine output -- gitignored, no tracked content, an allowlisted
@@ -265,6 +267,12 @@ func TestIgnoredDependencyPackageNamesDoNotMasqueradeAsCredentials(t *testing.T)
 	repo := newGitProbeFixture(t, ".venv/lib/site-packages/sdk/credentials/__init__.py", "library", ".venv/\n")
 	if verdict := probeIgnoredEntry(repo, ".venv/"); !verdict.Safe {
 		t.Fatalf("dependency package named credentials verdict = %+v", verdict)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".venv", "lib", "site-packages", "sdk", "cacert.pem"), []byte("public CA bundle"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := probeIgnoredEntry(repo, ".venv/"); !verdict.Safe {
+		t.Fatalf("dependency certificate fixture verdict = %+v", verdict)
 	}
 	if err := os.WriteFile(filepath.Join(repo, ".venv", "lib", "site-packages", "sdk", ".env"), []byte("TOKEN=test"), 0o600); err != nil {
 		t.Fatal(err)
