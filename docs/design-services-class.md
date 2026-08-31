@@ -53,6 +53,11 @@ one-shot may satisfy `loaded`; only an actively running unit satisfies
 `running`. Last-exit metadata is informational and does not substitute for the
 reviewed expectation.
 
+The exact domain is exposed as `authority_domain` in the services status and
+doctor 1.1 result schemas (`null` for systemd-user). That additive member is a
+versioned result-shape change on the 0.4 development line rather than an
+unannounced reinterpretation of the earlier services result schema.
+
 ## Cutover
 
 Graduation requires recorded comparisons against direct launchd and systemd

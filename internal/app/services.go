@@ -126,7 +126,8 @@ func projectServices(references []serviceconfig.Reference, snapshot services.Sna
 	}
 	results := make([]serviceReferenceResult, 0, len(references))
 	for _, reference := range references {
-		observed, ok := snapshot.Services[reference.Authority.Name]
+		target := services.Target{Name: reference.Authority.Name, Domain: reference.Authority.Domain}
+		observed, ok := snapshot.Services[target.Key()]
 		if !ok {
 			return nil, services.ErrObservationIncomplete
 		}

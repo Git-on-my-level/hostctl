@@ -100,7 +100,7 @@ func (a *Adapter) Observe(targets []services.Target) (services.Snapshot, error) 
 		if err != nil {
 			return services.Snapshot{}, err
 		}
-		out[name] = observation
+		out[target.Key()] = observation
 	}
 	return services.Snapshot{ObservedAt: a.now().UTC(), Services: out}, nil
 }
