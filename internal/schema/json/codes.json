@@ -739,8 +739,8 @@
     },
     "plan_action_count_mismatch": {
       "kind": "refusal",
-      "meaning": "The plan's action count disagrees with limits.planned_action_items or exceeds its own declared ceiling.",
-      "remediation": "Regenerate the plan; the counts are digest-bound and cannot be reconciled by hand."
+      "meaning": "The plan's action count or byte projection disagrees with its digest-bound accounting, names an unlisted class, or exceeds a per-class ceiling.",
+      "remediation": "Regenerate the plan; action and per-class accounting are digest-bound and cannot be reconciled by hand."
     },
     "plan_adapter_mismatch": {
       "kind": "refusal",

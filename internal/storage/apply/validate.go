@@ -68,8 +68,8 @@ const (
 	// The plan carries a whole-worktree candidate's deregistration actions,
 	// which no gate in this apply substrate can yet authorise.
 	ReasonWorktreeDestroyUnsupported = "plan_worktree_destroy_unsupported"
-	// limits.planned_action_items disagrees with the actual action count, or the
-	// count exceeds the declared ceiling.
+	// The plan's declared action count or bytes disagree with the actual action
+	// projection, or one policy class exceeds a declared per-class ceiling.
 	ReasonActionCountMismatch = "plan_action_count_mismatch"
 )
 
@@ -216,11 +216,8 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 
 	refusals = append(refusals, validateCapabilities(artifact, input)...)
 
-	if artifact.Limits.PlannedActionItems != len(artifact.Actions) {
-		add(ReasonActionCountMismatch, fmt.Sprintf("limits.planned_action_items is %d but the plan carries %d actions", artifact.Limits.PlannedActionItems, len(artifact.Actions)))
-	}
-	if artifact.Limits.MaxActionItems > 0 && len(artifact.Actions) > artifact.Limits.MaxActionItems {
-		add(ReasonActionCountMismatch, fmt.Sprintf("plan carries %d actions, above its own ceiling of %d", len(artifact.Actions), artifact.Limits.MaxActionItems))
+	if mismatches := actionProjectionMismatches(artifact); len(mismatches) != 0 {
+		add(ReasonActionCountMismatch, "plan action projection is inconsistent: "+strings.Join(mismatches, "; "))
 	}
 
 	seen := make(map[string]int, len(artifact.Actions))
@@ -242,6 +239,115 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 
 	sortRefusals(refusals)
 	return refusals
+}
+
+// actionProjectionMismatches checks the digest-bound accounting that makes the
+// plan's limits reviewable at apply time. automatic.max_items and
+// automatic.max_bytes_gib are per-policy-class ceilings (SPEC section 6): an
+// N-class plan may legitimately carry N times either ceiling. The aggregate
+// fields still have to equal the literal action list, while each class's actual
+// actions and bytes have to agree with its ClassCounts entry and fit one class
+// budget.
+func actionProjectionMismatches(artifact storageplan.Artifact) []string {
+	var mismatches []string
+	if artifact.Limits.PlannedActionItems != len(artifact.Actions) {
+		mismatches = append(mismatches, fmt.Sprintf("limits.planned_action_items is %d but the plan carries %d actions", artifact.Limits.PlannedActionItems, len(artifact.Actions)))
+	}
+
+	listed := make(map[string]bool, len(artifact.StorageClasses))
+	for _, name := range artifact.StorageClasses {
+		if listed[name] {
+			mismatches = append(mismatches, fmt.Sprintf("storage_classes lists policy class %q more than once", name))
+		}
+		listed[name] = true
+	}
+
+	actualItems := make(map[string]int, len(artifact.ClassCounts))
+	actualBytes := make(map[string]int64, len(artifact.ClassCounts))
+	totalBytes := int64(0)
+	totalOverflow := false
+	classOverflow := map[string]bool{}
+	unknownActionClasses := map[string]bool{}
+	for _, action := range artifact.Actions {
+		actualItems[action.Class]++
+		if !listed[action.Class] {
+			unknownActionClasses[action.Class] = true
+		}
+		if action.Metadata.SizeBytes < 0 {
+			// malformedAction reports the negative value itself. Do not let it
+			// cancel positive bytes and manufacture a matching aggregate here.
+			continue
+		}
+		var ok bool
+		totalBytes, ok = checkedAddInt64(totalBytes, action.Metadata.SizeBytes)
+		if !ok {
+			totalOverflow = true
+		}
+		classBytes, classOK := checkedAddInt64(actualBytes[action.Class], action.Metadata.SizeBytes)
+		if !classOK {
+			classOverflow[action.Class] = true
+		} else {
+			actualBytes[action.Class] = classBytes
+		}
+	}
+
+	for _, name := range sortedBoolKeys(unknownActionClasses) {
+		mismatches = append(mismatches, fmt.Sprintf("action names policy class %q, which is absent from storage_classes", name))
+	}
+	for name := range artifact.ClassCounts {
+		if !listed[name] {
+			mismatches = append(mismatches, fmt.Sprintf("class_counts names policy class %q, which is absent from storage_classes", name))
+		}
+	}
+
+	declaredItems := 0
+	for _, name := range sortedBoolKeys(listed) {
+		counts, ok := artifact.ClassCounts[name]
+		if !ok {
+			mismatches = append(mismatches, fmt.Sprintf("storage class %q has no class_counts entry", name))
+			continue
+		}
+		declaredItems += counts.PlannedActions
+		if counts.PlannedActions != actualItems[name] {
+			mismatches = append(mismatches, fmt.Sprintf("class_counts[%q].planned_actions is %d but the plan carries %d actions for that class", name, counts.PlannedActions, actualItems[name]))
+		}
+		if artifact.Limits.MaxActionItems > 0 && actualItems[name] > artifact.Limits.MaxActionItems {
+			mismatches = append(mismatches, fmt.Sprintf("policy class %q carries %d actions, above its per-class ceiling of %d", name, actualItems[name], artifact.Limits.MaxActionItems))
+		}
+		if classOverflow[name] {
+			mismatches = append(mismatches, fmt.Sprintf("policy class %q action bytes overflow int64", name))
+		} else if artifact.Limits.MaxActionBytes > 0 && actualBytes[name] > artifact.Limits.MaxActionBytes {
+			mismatches = append(mismatches, fmt.Sprintf("policy class %q carries %d action bytes, above its per-class ceiling of %d", name, actualBytes[name], artifact.Limits.MaxActionBytes))
+		}
+	}
+	if declaredItems != len(artifact.Actions) {
+		mismatches = append(mismatches, fmt.Sprintf("class_counts planned_actions sum to %d but the plan carries %d actions", declaredItems, len(artifact.Actions)))
+	}
+	if totalOverflow {
+		mismatches = append(mismatches, "action metadata bytes overflow int64")
+	} else if artifact.Limits.PlannedActionBytes != totalBytes {
+		mismatches = append(mismatches, fmt.Sprintf("limits.planned_action_bytes is %d but action metadata sum to %d", artifact.Limits.PlannedActionBytes, totalBytes))
+	}
+
+	sort.Strings(mismatches)
+	return mismatches
+}
+
+func checkedAddInt64(left, right int64) (int64, bool) {
+	const maxInt64 = int64(^uint64(0) >> 1)
+	if right > maxInt64-left {
+		return left, false
+	}
+	return left + right, true
+}
+
+func sortedBoolKeys(values map[string]bool) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // validateCapabilities enforces the three-part capability contract of SPEC

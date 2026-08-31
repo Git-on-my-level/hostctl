@@ -125,6 +125,9 @@ func TestStorageAutoRefusesTruncatedPlan(t *testing.T) {
 	if !result.Plan.Limits.Truncated {
 		t.Fatalf("expected a truncated plan: %+v", result.Plan.Limits)
 	}
+	if !envelope.Limits.Limited || envelope.Limits.Reason == nil || *envelope.Limits.Reason != "max_action_items" {
+		t.Fatalf("top-level limits did not report the truncated plan: %+v", envelope.Limits)
+	}
 	if result.Mutated {
 		t.Fatal("truncated auto mutated the host")
 	}
