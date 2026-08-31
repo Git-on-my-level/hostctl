@@ -238,12 +238,18 @@ func TestRestrictHonoursIdentityAndCurrentGates(t *testing.T) {
 	})
 
 	t.Run("path reused by a different directory is dropped", func(t *testing.T) {
-		// Replace the directory: same path, new inode. This is the case an
-		// approval keyed only by path would silently transfer to.
+		// Allocate the replacement while the reviewed directory still exists,
+		// then rename it into place. Remove-then-mkdir is not a valid identity
+		// fixture: overlayfs may immediately reuse the freed inode, making the
+		// path look unchanged even though the directory was replaced.
+		replacement := filepath.Join(filepath.Dir(candidate), "replacement")
+		if err := os.Mkdir(replacement, 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.Remove(candidate); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Mkdir(candidate, 0o755); err != nil {
+		if err := os.Rename(replacement, candidate); err != nil {
 			t.Fatal(err)
 		}
 		restricted, dropped := binding.Restrict([]string{candidate})
