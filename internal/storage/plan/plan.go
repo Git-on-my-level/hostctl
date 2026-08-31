@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -287,7 +288,54 @@ func Build(input BuildInput) (Artifact, error) {
 			}
 			expansionBytes := int64(0)
 			for _, action := range actions {
+				if action.Metadata.SizeBytes < 0 || expansionBytes > math.MaxInt64-action.Metadata.SizeBytes {
+					return Artifact{}, fmt.Errorf("class %s target %s byte total overflow", className, path)
+				}
 				expansionBytes += action.Metadata.SizeBytes
+			}
+			collapsed := false
+			collapseToDirectoryUnit := func() (bool, error) {
+				if collapsed || expansionBytes > artifact.Limits.MaxActionBytes {
+					return collapsed, nil
+				}
+				treeEnd := len(actions) - len(adminActions) - 1
+				collapsible := treeEnd >= 0 &&
+					actions[treeEnd].Operation == "remove_directory" &&
+					actions[treeEnd].Path == path
+				if _, isCandidate := candidatePaths[path]; !collapsible || !isCandidate {
+					return false, nil
+				}
+				unit, unitErr := expandRoot(className, path, &report)
+				if unitErr != nil {
+					return false, fmt.Errorf("class %s target %s directory unit: %w", className, path, unitErr)
+				}
+				if len(unit) == 0 {
+					return false, nil
+				}
+				// The complete per-entry expansion above is the authority for the
+				// compact unit's regular-file byte charge. Do not re-walk and risk
+				// admitting a partial measurement under the byte ceiling.
+				treeBytes := int64(0)
+				for _, action := range actions[:treeEnd+1] {
+					if !os.FileMode(action.Metadata.Mode).IsRegular() {
+						continue
+					}
+					if action.Metadata.SizeBytes < 0 || treeBytes > math.MaxInt64-action.Metadata.SizeBytes {
+						return false, fmt.Errorf("class %s target %s compact byte total overflow", className, path)
+					}
+					treeBytes += action.Metadata.SizeBytes
+				}
+				unit[0].Metadata.SizeBytes = treeBytes
+				unitBytes := treeBytes
+				for _, action := range adminActions {
+					if action.Metadata.SizeBytes < 0 || unitBytes > math.MaxInt64-action.Metadata.SizeBytes {
+						return false, fmt.Errorf("class %s target %s administrative byte total overflow", className, path)
+					}
+					unitBytes += action.Metadata.SizeBytes
+				}
+				actions, expansionBytes = append(unit, adminActions...), unitBytes
+				collapsed = true
+				return true, nil
 			}
 			// A target is admitted whole or not at all. expand orders an expansion
 			// deepest-first, so its last action is the removal of the target itself:
@@ -304,41 +352,14 @@ func Build(input BuildInput) (Artifact, error) {
 				// exactly the ones never reclaimed. The byte ceiling is not negotiable
 				// by representation: a tree over max_action_bytes stays skipped.
 				//
-				// A whole-worktree candidate ends its own tree with the
-				// worktree directory and then continues into the administrative
-				// directory, so the last action of the expansion is not the
-				// candidate root. Test the tree's own last action instead: a
-				// worktree collapses to a directory unit followed by the same
-				// deregistration actions, in the same normative order. Without
-				// this, every worktree with more entries than max_items is
-				// permanently unplannable — which on a live host is every
-				// worktree with a node_modules in it, and those are the ones
-				// worth reclaiming.
-				treeEnd := len(actions) - len(adminActions) - 1
-				collapsible := len(actions) > artifact.Limits.MaxActionItems &&
-					expansionBytes <= artifact.Limits.MaxActionBytes &&
-					treeEnd >= 0 &&
-					actions[treeEnd].Operation == "remove_directory" &&
-					actions[treeEnd].Path == path
-				if _, isCandidate := candidatePaths[path]; collapsible && isCandidate {
-					unit, unitErr := expandRoot(className, path, &report)
-					if unitErr != nil {
-						return Artifact{}, fmt.Errorf("class %s target %s directory unit: %w", className, path, unitErr)
-					}
-					if len(unit) == 0 {
-						continue
-					}
-					unitBytes := unit[0].Metadata.SizeBytes
-					for _, action := range adminActions {
-						unitBytes += action.Metadata.SizeBytes
-					}
-					if unitBytes <= artifact.Limits.MaxActionBytes && len(unit)+len(adminActions) <= artifact.Limits.MaxActionItems {
-						actions, expansionBytes = append(unit, adminActions...), unitBytes
-					} else {
-						limitClass(&artifact, className, "candidate_exceeds_limit")
-						continue
-					}
-				} else {
+				// A whole-worktree candidate ends its own tree with the worktree
+				// directory and then continues into the administrative directory.
+				// collapseToDirectoryUnit preserves that normative order.
+				wasCollapsed, collapseErr := collapseToDirectoryUnit()
+				if collapseErr != nil {
+					return Artifact{}, collapseErr
+				}
+				if !wasCollapsed || len(actions) > artifact.Limits.MaxActionItems || expansionBytes > artifact.Limits.MaxActionBytes {
 					// This target cannot fit an empty budget either, so stopping here
 					// would block every later target for as long as it exists. Skip it,
 					// and say so with its own reason: the budget is too small for this
@@ -348,8 +369,17 @@ func Build(input BuildInput) (Artifact, error) {
 				}
 			}
 			if classItems+len(actions) > artifact.Limits.MaxActionItems {
-				limitClass(&artifact, className, "max_action_items")
-				break
+				// The candidate fits an empty budget but not the remainder. Prefer
+				// the already-supported directory-unit representation when it lets
+				// the whole candidate fit; otherwise stop loudly at the class cap.
+				wasCollapsed, collapseErr := collapseToDirectoryUnit()
+				if collapseErr != nil {
+					return Artifact{}, collapseErr
+				}
+				if !wasCollapsed || classItems+len(actions) > artifact.Limits.MaxActionItems {
+					limitClass(&artifact, className, "max_action_items")
+					break
+				}
 			}
 			if classBytes+expansionBytes > artifact.Limits.MaxActionBytes {
 				limitClass(&artifact, className, "max_action_bytes")
@@ -398,9 +428,11 @@ func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
 	device := strconv.FormatUint(uint64(stat.Dev), 10)
 	size := info.Size()
 	if info.IsDir() {
-		if walked := apparentTreeBytes(root); walked > 0 {
-			size = walked
+		walked, walkErr := apparentTreeBytes(root)
+		if walkErr != nil {
+			return nil, walkErr
 		}
+		size = walked
 	}
 	return []Action{{
 		Class:              class,
@@ -413,20 +445,29 @@ func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
 	}}, nil
 }
 
-func apparentTreeBytes(root string) int64 {
+func apparentTreeBytes(root string) (int64, error) {
 	var total int64
-	_ = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil {
+			return fmt.Errorf("inspect %s while measuring directory unit: %w", path, err)
+		}
+		if !info.Mode().IsRegular() {
 			return nil
+		}
+		if info.Size() < 0 || total > math.MaxInt64-info.Size() {
+			return fmt.Errorf("directory unit byte total overflow at %s", path)
 		}
 		total += info.Size()
 		return nil
 	})
-	return total
+	if err != nil {
+		return 0, fmt.Errorf("measure directory unit %s: %w", root, err)
+	}
+	return total, nil
 }
 
 func expand(class, root string, report *eval.Report) ([]Action, error) {
