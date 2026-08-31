@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
@@ -104,6 +105,10 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	}
 	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the unattended plan was frozen"); changed {
 		return envelope, exit
+	}
+	if planning.Artifact.Limits.Truncated {
+		reason := strings.Join(planning.Artifact.Limits.Reasons, ",")
+		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
 	}
 
 	envelope, exit := a.applyStorageArtifact(request, source, envelope, planning.Artifact, inProcessPlanOrigin, held)

@@ -111,6 +111,30 @@ func fixtureInput() ValidateInput {
 	}
 }
 
+func TestValidateAppliesActionBudgetsPerClass(t *testing.T) {
+	artifact := fixtureArtifact(t)
+	second := append([]storageplan.Action(nil), artifact.Actions...)
+	for index := range second {
+		second[index].Class = "logs"
+		second[index].CandidateRoot = strings.Replace(second[index].CandidateRoot, "hostctl-cache/cache-a", "hostctl-logs/log-a", 1)
+		second[index].Path = strings.Replace(second[index].Path, "hostctl-cache/cache-a", "hostctl-logs/log-a", 1)
+		second[index].TargetIdentity.Inode = "200" + string(rune('0'+index))
+	}
+	artifact.StorageClasses = []string{"cache", "logs"}
+	artifact.ClassSelectorDigests["logs"] = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+	artifact.ClassCounts["logs"] = storageplan.ClassCounts{MatchedCandidates: 1, EligibleCandidates: 1, PlannedCandidates: 1, PlannedActions: 2, TruncationReasons: []string{}}
+	artifact.Actions = append(artifact.Actions, second...)
+	artifact.Limits.MaxActionItems = 2
+	artifact.Limits.MaxActionBytes = 103
+	artifact.Limits.PlannedActionItems = 4
+	artifact.Limits.PlannedActionBytes = 206
+	artifact = reseal(t, artifact)
+
+	if refusals := Validate(artifact, fixtureInput()); len(refusals) != 0 {
+		t.Fatalf("two classes that each fit one class budget were refused: %+v", refusals)
+	}
+}
+
 // setClock moves apply time and re-probes the capabilities with it, which is
 // what a real apply at that instant would have observed.
 func setClock(input *ValidateInput, now time.Time) {
@@ -160,6 +184,10 @@ func TestValidateRejectionTable(t *testing.T) {
 				admin.Path = "/var/tmp/hostctl-repo/.git/worktrees/cache-a/HEAD"
 				a.Actions = append(a.Actions, admin)
 				a.Limits.PlannedActionItems = len(a.Actions)
+				a.Limits.PlannedActionBytes += admin.Metadata.SizeBytes
+				counts := a.ClassCounts["cache"]
+				counts.PlannedActions++
+				a.ClassCounts["cache"] = counts
 				*a = reseal(t, *a)
 			},
 			want: []string{},
@@ -444,9 +472,39 @@ func TestValidateRejectionTable(t *testing.T) {
 			},
 			want: []string{ReasonActionCountMismatch},
 		},
-		"actions exceed the plan's own ceiling": {
+		"one class exceeds the per-class action ceiling": {
 			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
 				a.Limits.MaxActionItems = 1
+				*a = reseal(t, *a)
+			},
+			want: []string{ReasonActionCountMismatch},
+		},
+		"declared class action count disagrees with its actions": {
+			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
+				counts := a.ClassCounts["cache"]
+				counts.PlannedActions = 1
+				a.ClassCounts["cache"] = counts
+				*a = reseal(t, *a)
+			},
+			want: []string{ReasonActionCountMismatch},
+		},
+		"action names an unlisted class": {
+			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
+				a.Actions[0].Class = "unlisted"
+				*a = reseal(t, *a)
+			},
+			want: []string{ReasonActionCountMismatch},
+		},
+		"declared action bytes disagree with metadata": {
+			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
+				a.Limits.PlannedActionBytes--
+				*a = reseal(t, *a)
+			},
+			want: []string{ReasonActionCountMismatch},
+		},
+		"one class exceeds the per-class byte ceiling": {
+			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
+				a.Limits.MaxActionBytes = 102
 				*a = reseal(t, *a)
 			},
 			want: []string{ReasonActionCountMismatch},
