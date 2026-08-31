@@ -24,12 +24,12 @@ const (
 // A path list is evidence, but an unbounded one turns the bundle into a
 // filesystem dump nobody reads. When a value is capped the bundle says so twice:
 // in the entry's evidence prose and as a redactions entry with method
-// "truncated". Silent capping would be the same failure the candidate_paths
+// "truncated". Silent capping would be the same failure the path-population
 // rule exists to prevent -- an omission that reads as agreement.
 const PathValueCap = 50
 
 // MissingPathEvidenceCap bounds how many missing paths the
-// incumbent_paths_covered evidence names before falling back to a count.
+// incumbent eligible-path coverage evidence names before falling back to a count.
 const MissingPathEvidenceCap = 20
 
 // Finding is the per-field finding code from the bundle schema.
@@ -224,12 +224,13 @@ func (b Bundle) MarshalJSON() ([]byte, error) {
 // the class moved between plan A and plan B, the remaining entries are all
 // indeterminate, and a reader should meet the reason before the consequences.
 const (
-	fieldCandidateSetStable    = "candidate_set_stable"
-	fieldDiscoveredCount       = "discovered_count"
-	fieldEligibleCount         = "eligible_count"
-	fieldCandidatePaths        = "candidate_paths"
-	fieldIncumbentPathsCovered = "incumbent_paths_covered"
-	fieldHostctlOnlyPaths      = "hostctl_only_paths"
+	fieldCandidateSetStable            = "candidate_set_stable"
+	fieldMatchedCount                  = "matched_count"
+	fieldMatchedPaths                  = "matched_paths"
+	fieldEligibleCount                 = "eligible_count"
+	fieldEligiblePaths                 = "eligible_paths"
+	fieldIncumbentEligiblePathsCovered = "incumbent_eligible_paths_covered"
+	fieldHostctlOnlyEligiblePaths      = "hostctl_only_eligible_paths"
 	// freeBytesField is the free_space step's entry name. It is a constant
 	// because the recipe loader has to know which names are already taken
 	// before it accepts a status field that might collide with one.
@@ -240,11 +241,12 @@ const (
 func classFieldOrder() []string {
 	return []string{
 		fieldCandidateSetStable,
-		fieldDiscoveredCount,
+		fieldMatchedCount,
+		fieldMatchedPaths,
 		fieldEligibleCount,
-		fieldCandidatePaths,
-		fieldIncumbentPathsCovered,
-		fieldHostctlOnlyPaths,
+		fieldEligiblePaths,
+		fieldIncumbentEligiblePathsCovered,
+		fieldHostctlOnlyEligiblePaths,
 	}
 }
 
@@ -355,14 +357,15 @@ func CompareClass(observation ClassObservation) ([]Field, []Redaction) {
 	incumbent.Normalize()
 
 	fields := []Field{stable}
+	matchedField, matchedRedactions := compareExactPaths(name(fieldMatchedPaths), "matched discovery", hostctl.MatchedPaths, incumbent.MatchedPaths)
+	pathFields, eligibleRedactions := compareEligiblePaths(name, hostctl.EligiblePaths, incumbent.EligiblePaths)
 	fields = append(fields,
-		compareCount(name(fieldDiscoveredCount), "discovered", hostctl.DiscoveredCount, incumbent.DiscoveredCount),
+		compareCount(name(fieldMatchedCount), "matched", hostctl.MatchedCount, incumbent.MatchedCount),
+		matchedField,
 		compareCount(name(fieldEligibleCount), "eligible", hostctl.EligibleCount, incumbent.EligibleCount),
 	)
-
-	pathFields, redactions := comparePaths(name, hostctl, incumbent)
 	fields = append(fields, pathFields...)
-	return fields, redactions
+	return fields, append(matchedRedactions, eligibleRedactions...)
 }
 
 // hostctlValueFor keeps an unavailable-incumbent entry honest: hostctl's side
@@ -370,15 +373,18 @@ func CompareClass(observation ClassObservation) ([]Field, []Redaction) {
 // this, the incumbent said nothing" rather than "nothing is known".
 func hostctlValueFor(field string, set CandidateSet) any {
 	switch field {
-	case fieldDiscoveredCount:
-		return countValue(set.DiscoveredCount)
+	case fieldMatchedCount:
+		return countValue(set.MatchedCount)
 	case fieldEligibleCount:
 		return countValue(set.EligibleCount)
-	case fieldCandidatePaths, fieldHostctlOnlyPaths:
-		value, _, _ := capPaths(set.Paths)
+	case fieldMatchedPaths:
+		value, _, _ := capPaths(set.MatchedPaths.Paths)
 		return value
-	case fieldIncumbentPathsCovered:
-		return len(set.Paths)
+	case fieldEligiblePaths, fieldHostctlOnlyEligiblePaths:
+		value, _, _ := capPaths(set.EligiblePaths.Paths)
+		return value
+	case fieldIncumbentEligiblePathsCovered:
+		return len(set.EligiblePaths.Paths)
 	default:
 		return nil
 	}
@@ -429,88 +435,87 @@ func compareCount(field, label string, hostctl, incumbent int) Field {
 	}
 }
 
-// comparePaths emits the three path entries. They are separate fields because
-// they answer three different questions and a truncated enumeration answers
-// them differently:
-//
-//   - candidate_paths is set equality and is only askable when BOTH sides
-//     enumerated completely;
-//   - incumbent_paths_covered is directional and survives truncation, because
-//     "everything the incumbent did name, hostctl also named" is checkable
-//     against a partial list;
-//   - hostctl_only_paths needs a COMPLETE incumbent list, because a path
-//     missing from a truncated one is missing for an uninteresting reason.
-func comparePaths(name func(string) string, hostctl, incumbent CandidateSet) ([]Field, []Redaction) {
+// compareExactPaths compares one explicitly named population. Matched paths
+// answer discovery coverage; eligible paths answer mutation-target parity.
+// Conflating those populations produced a false 139-path hostctl-only result
+// for a run where both implementations had zero eligible targets.
+func compareExactPaths(field, label string, hostctl, incumbent PathPopulation) (Field, []Redaction) {
 	var redactions []Redaction
-	note := func(field string, capped bool, shown, total int) {
+	note := func(capped bool, total int) {
 		if !capped {
 			return
 		}
 		redactions = append(redactions, Redaction{
 			Field:  "comparison[" + field + "]",
-			Reason: fmt.Sprintf("path list capped at %d of %d entries to keep the bundle reviewable", shown, total),
+			Reason: fmt.Sprintf("path list capped at %d of %d entries to keep the bundle reviewable", PathValueCap, total),
 			Method: RedactionTruncated,
 		})
 	}
 
 	hostctlPaths, hostctlCapped, hostctlNote := capPaths(hostctl.Paths)
 	incumbentPaths, incumbentCapped, incumbentNote := capPaths(incumbent.Paths)
-
-	completeness := describeCompleteness(hostctl, incumbent)
-
-	var setField Field
+	completeness := describePopulationCompleteness(hostctl, incumbent)
+	var result Field
 	switch {
-	case !hostctl.PathsComplete || !incumbent.PathsComplete:
-		setField = Field{
-			Field: name(fieldCandidatePaths), Finding: FindingNotCompared,
+	case !hostctl.Complete || !incumbent.Complete:
+		result = Field{
+			Field: field, Finding: FindingNotCompared,
 			HostctlValue: hostctlPaths, IncumbentValue: incumbentPaths,
-			Evidence: "set equality is not askable when either enumeration is incomplete. " + completeness +
+			Evidence: label + " set equality is not askable when either enumeration is incomplete. " + completeness +
 				". The values recorded here are the partial enumerations as produced, not a compared set" +
 				hostctlNote + incumbentNote,
 		}
 	default:
 		missing, extra := setDifference(incumbent.Paths, hostctl.Paths)
 		if len(missing) == 0 && len(extra) == 0 {
-			setField = Field{
-				Field: name(fieldCandidatePaths), Finding: FindingEqual,
+			result = Field{
+				Field: field, Finding: FindingEqual,
 				HostctlValue: hostctlPaths, IncumbentValue: incumbentPaths,
-				Evidence: fmt.Sprintf("both enumerations are complete and name the same %d paths", len(hostctl.Paths)) +
+				Evidence: fmt.Sprintf("both %s enumerations are complete and name the same %d paths", label, len(hostctl.Paths)) +
 					hostctlNote + incumbentNote,
 			}
 		} else {
-			setField = Field{
-				Field: name(fieldCandidatePaths), Finding: FindingUnequal,
+			result = Field{
+				Field: field, Finding: FindingUnequal,
 				HostctlValue: hostctlPaths, IncumbentValue: incumbentPaths,
-				Evidence: fmt.Sprintf("both enumerations are complete and differ: %d path(s) only the incumbent named, %d only hostctl named. %s%s%s",
+				Evidence: fmt.Sprintf("both %s enumerations are complete and differ: %d path(s) only the incumbent named, %d only hostctl named. %s%s%s", label,
 					len(missing), len(extra), namePaths("incumbent-only", missing), namePaths("hostctl-only", extra), hostctlNote+incumbentNote),
 			}
 		}
 	}
-	note(name(fieldCandidatePaths), hostctlCapped || incumbentCapped, PathValueCap, len(hostctl.Paths)+len(incumbent.Paths))
+	note(hostctlCapped || incumbentCapped, len(hostctl.Paths)+len(incumbent.Paths))
+	return result, redactions
+}
+
+// compareEligiblePaths emits exact mutation parity plus the two directional
+// acceptance checks. These fields consume only eligible paths.
+func compareEligiblePaths(name func(string) string, hostctl, incumbent PathPopulation) ([]Field, []Redaction) {
+	exact, redactions := compareExactPaths(name(fieldEligiblePaths), "eligible mutation-target", hostctl, incumbent)
+	completeness := describePopulationCompleteness(hostctl, incumbent)
 
 	var coveredField Field
 	switch {
 	case len(incumbent.Paths) == 0:
 		coveredField = Field{
-			Field: name(fieldIncumbentPathsCovered), Finding: FindingNotCompared,
+			Field: name(fieldIncumbentEligiblePathsCovered), Finding: FindingNotCompared,
 			HostctlValue: len(hostctl.Paths), IncumbentValue: 0,
-			Evidence: "the incumbent enumerated no paths, so there is nothing to check hostctl's coverage against. " + completeness,
+			Evidence: "the incumbent enumerated no eligible mutation targets, so there is nothing to check hostctl's coverage against. " + completeness,
 		}
 	default:
 		missing, _ := setDifference(incumbent.Paths, hostctl.Paths)
 		covered := len(incumbent.Paths) - len(missing)
 		if len(missing) == 0 {
 			coveredField = Field{
-				Field: name(fieldIncumbentPathsCovered), Finding: FindingEqual,
+				Field: name(fieldIncumbentEligiblePathsCovered), Finding: FindingEqual,
 				HostctlValue: covered, IncumbentValue: len(incumbent.Paths),
-				Evidence: fmt.Sprintf("every one of the %d paths the incumbent enumerated is present in hostctl's enumeration. %s",
+				Evidence: fmt.Sprintf("every one of the %d eligible paths the incumbent enumerated is present in hostctl's eligible enumeration. %s",
 					len(incumbent.Paths), completeness),
 			}
 		} else {
 			coveredField = Field{
-				Field: name(fieldIncumbentPathsCovered), Finding: FindingUnequal,
+				Field: name(fieldIncumbentEligiblePathsCovered), Finding: FindingUnequal,
 				HostctlValue: covered, IncumbentValue: len(incumbent.Paths),
-				Evidence: fmt.Sprintf("hostctl did not enumerate %d of the %d paths the incumbent named. %s. %s",
+				Evidence: fmt.Sprintf("hostctl did not enumerate %d of the %d eligible paths the incumbent named. %s. %s",
 					len(missing), len(incumbent.Paths), namePaths("absent from hostctl", missing), completeness),
 			}
 		}
@@ -518,50 +523,53 @@ func comparePaths(name func(string) string, hostctl, incumbent CandidateSet) ([]
 
 	var onlyField Field
 	switch {
-	case !incumbent.PathsComplete:
+	case !incumbent.Complete:
+		hostctlPaths, _, hostctlNote := capPaths(hostctl.Paths)
+		incumbentPaths, _, incumbentNote := capPaths(incumbent.Paths)
 		onlyField = Field{
-			Field: name(fieldHostctlOnlyPaths), Finding: FindingNotCompared,
+			Field: name(fieldHostctlOnlyEligiblePaths), Finding: FindingNotCompared,
 			HostctlValue: hostctlPaths, IncumbentValue: incumbentPaths,
-			Evidence: "a hostctl-only path cannot be distinguished from a path the incumbent stopped printing. " + completeness +
+			Evidence: "a hostctl-only eligible path cannot be distinguished from an eligible path the incumbent stopped printing. " + completeness +
 				hostctlNote + incumbentNote,
 		}
-		note(name(fieldHostctlOnlyPaths), hostctlCapped || incumbentCapped, PathValueCap, len(hostctl.Paths)+len(incumbent.Paths))
 	default:
 		_, extra := setDifference(incumbent.Paths, hostctl.Paths)
 		extraValue, extraCapped, extraNote := capPaths(extra)
 		if len(extra) == 0 {
 			onlyField = Field{
-				Field: name(fieldHostctlOnlyPaths), Finding: FindingEqual,
+				Field: name(fieldHostctlOnlyEligiblePaths), Finding: FindingEqual,
 				HostctlValue: []string{}, IncumbentValue: []string{},
-				Evidence: fmt.Sprintf("hostctl named no path outside the incumbent's complete enumeration of %d paths", len(incumbent.Paths)),
+				Evidence: fmt.Sprintf("hostctl named no eligible mutation target outside the incumbent's complete enumeration of %d eligible paths", len(incumbent.Paths)),
 			}
 		} else {
 			onlyField = Field{
-				Field: name(fieldHostctlOnlyPaths), Finding: FindingHostctlOnly,
+				Field: name(fieldHostctlOnlyEligiblePaths), Finding: FindingHostctlOnly,
 				HostctlValue: extraValue, IncumbentValue: []string{},
-				Evidence: fmt.Sprintf("hostctl named %d path(s) absent from the incumbent's complete enumeration of %d; PLAN.md M1 makes any hostctl-only target blocking. %s%s",
+				Evidence: fmt.Sprintf("hostctl named %d eligible mutation target(s) absent from the incumbent's complete eligible enumeration of %d; PLAN.md M1 makes any hostctl-only target blocking. %s%s",
 					len(extra), len(incumbent.Paths), namePaths("hostctl-only", extra), extraNote),
 			}
-			note(name(fieldHostctlOnlyPaths), extraCapped, PathValueCap, len(extra))
+			if extraCapped {
+				redactions = append(redactions, Redaction{Field: "comparison[" + name(fieldHostctlOnlyEligiblePaths) + "]", Reason: fmt.Sprintf("path list capped at %d of %d entries to keep the bundle reviewable", PathValueCap, len(extra)), Method: RedactionTruncated})
+			}
 		}
 	}
 
-	return []Field{setField, coveredField, onlyField}, redactions
+	return []Field{exact, coveredField, onlyField}, redactions
 }
 
 // describeCompleteness names both sides' caps concretely. It is required prose
 // for every not_compared path entry: "could not compare" without saying what
 // stopped each side is the same omission the rule exists to forbid.
-func describeCompleteness(hostctl, incumbent CandidateSet) string {
-	describe := func(who string, set CandidateSet) string {
-		if set.PathsComplete {
-			return fmt.Sprintf("%s enumeration complete (%d paths)", who, len(set.Paths))
+func describePopulationCompleteness(hostctl, incumbent PathPopulation) string {
+	describe := func(who string, population PathPopulation) string {
+		if population.Complete {
+			return fmt.Sprintf("%s enumeration complete (%d paths)", who, len(population.Paths))
 		}
-		reason := set.Truncation
+		reason := population.Truncation
 		if strings.TrimSpace(reason) == "" {
 			reason = "truncated for an unstated reason"
 		}
-		return fmt.Sprintf("%s truncated: %s (%d paths enumerated)", who, reason, len(set.Paths))
+		return fmt.Sprintf("%s incomplete: %s (%d paths enumerated)", who, reason, len(population.Paths))
 	}
 	return describe("hostctl", hostctl) + "; " + describe("incumbent", incumbent)
 }
@@ -622,10 +630,12 @@ func setDifference(left, right []string) (leftOnly, rightOnly []string) {
 // stability entry: the values actually compared, never prose.
 func summarize(set CandidateSet) map[string]any {
 	return map[string]any{
-		"discovered_count": countValue(set.DiscoveredCount),
-		"eligible_count":   countValue(set.EligibleCount),
-		"path_count":       len(set.Paths),
-		"paths_complete":   set.PathsComplete,
+		"matched_count":           countValue(set.MatchedCount),
+		"eligible_count":          countValue(set.EligibleCount),
+		"matched_path_count":      len(set.MatchedPaths.Paths),
+		"matched_paths_complete":  set.MatchedPaths.Complete,
+		"eligible_path_count":     len(set.EligiblePaths.Paths),
+		"eligible_paths_complete": set.EligiblePaths.Complete,
 	}
 }
 
@@ -634,21 +644,31 @@ func summarize(set CandidateSet) map[string]any {
 // says only "unstable" cannot be acted on.
 func describeDrift(a, b CandidateSet) string {
 	var parts []string
-	if a.DiscoveredCount != b.DiscoveredCount {
-		parts = append(parts, fmt.Sprintf("discovered_count %d -> %d", a.DiscoveredCount, b.DiscoveredCount))
+	if a.MatchedCount != b.MatchedCount {
+		parts = append(parts, fmt.Sprintf("matched_count %d -> %d", a.MatchedCount, b.MatchedCount))
 	}
 	if a.EligibleCount != b.EligibleCount {
 		parts = append(parts, fmt.Sprintf("eligible_count %d -> %d", a.EligibleCount, b.EligibleCount))
 	}
-	if a.PathsComplete != b.PathsComplete {
-		parts = append(parts, fmt.Sprintf("paths_complete %t -> %t", a.PathsComplete, b.PathsComplete))
+	if a.MatchedPaths.Complete != b.MatchedPaths.Complete {
+		parts = append(parts, fmt.Sprintf("matched_paths.complete %t -> %t", a.MatchedPaths.Complete, b.MatchedPaths.Complete))
 	}
-	goneA, newB := setDifference(a.Paths, b.Paths)
+	if a.EligiblePaths.Complete != b.EligiblePaths.Complete {
+		parts = append(parts, fmt.Sprintf("eligible_paths.complete %t -> %t", a.EligiblePaths.Complete, b.EligiblePaths.Complete))
+	}
+	goneA, newB := setDifference(a.MatchedPaths.Paths, b.MatchedPaths.Paths)
 	if len(goneA) != 0 {
-		parts = append(parts, namePaths("present in plan A only", goneA))
+		parts = append(parts, namePaths("matched in observation A only", goneA))
 	}
 	if len(newB) != 0 {
-		parts = append(parts, namePaths("present in plan B only", newB))
+		parts = append(parts, namePaths("matched in observation B only", newB))
+	}
+	goneEligibleA, newEligibleB := setDifference(a.EligiblePaths.Paths, b.EligiblePaths.Paths)
+	if len(goneEligibleA) != 0 {
+		parts = append(parts, namePaths("eligible in observation A only", goneEligibleA))
+	}
+	if len(newEligibleB) != 0 {
+		parts = append(parts, namePaths("eligible in observation B only", newEligibleB))
 	}
 	return strings.Join(parts, "; ")
 }

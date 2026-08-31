@@ -25,7 +25,7 @@ func TestParseTier2Worktrees(t *testing.T) {
 		"Eligible worktrees: 2\n" +
 		"  feature-a  /Volumes/scratch/worktrees/project/a\n" +
 		"  (detached)  /Volumes/scratch/worktrees/project/b\n" +
-		"Skipped: active=1, dirty-or-untracked=3\n" +
+		"Skipped: active=1, dirty-or-untracked=3, out-of-scope=2\n" +
 		"DRY RUN ONLY - no Git state changed.\n" +
 		"STATS\t0\t0\t0\t\t2\n"
 	got, err := Parse(IDTier2Worktrees, "worktrees", []byte(stdout))
@@ -33,10 +33,14 @@ func TestParseTier2Worktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := comparison.CandidateSet{
-		Class: "worktrees", DiscoveredCount: 6, EligibleCount: 2,
-		Paths:         []string{"/Volumes/scratch/worktrees/project/a", "/Volumes/scratch/worktrees/project/b"},
-		PathsComplete: true,
-		SkipReasons:   map[string]int{"active": 1, "dirty-or-untracked": 3},
+		Class: "worktrees", MatchedCount: 6, EligibleCount: 2,
+		MatchedPaths: comparison.PathPopulation{
+			Paths:      []string{"/Volumes/scratch/worktrees/project/a", "/Volumes/scratch/worktrees/project/b"},
+			Truncation: "tier2 names eligible worktrees but not 4 matched worktrees withheld by in-scope gates",
+		},
+		EligiblePaths: comparison.PathPopulation{Paths: []string{"/Volumes/scratch/worktrees/project/a", "/Volumes/scratch/worktrees/project/b"}, Complete: true},
+		SkipReasons:   map[string]int{"active": 1, "dirty-or-untracked": 3, "out-of-scope": 2},
+		Notes:         []string{"excluded 2 out-of-scope registry entries from MatchedCount; they do not belong to the declared root population"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("tier2 set = %#v, want %#v", got, want)
@@ -79,12 +83,14 @@ func TestParseRealCaptures(t *testing.T) {
 			id:      IDTier1WorktreeArtifacts,
 			fixture: "tier1_worktree_artifacts_dryrun.out",
 			want: comparison.CandidateSet{
-				Class:           "worktree-artifacts",
-				DiscoveredCount: 10,
-				EligibleCount:   0,
-				Paths:           []string{},
-				PathsComplete:   true,
-				SkipReasons:     map[string]int{"recent": 10},
+				Class:         "worktree-artifacts",
+				MatchedCount:  10,
+				EligibleCount: 0,
+				MatchedPaths: comparison.PathPopulation{
+					Paths: []string{}, Truncation: "tier1 names eligible entries but not 10 matched entries withheld by gates",
+				},
+				EligiblePaths: comparison.PathPopulation{Paths: []string{}, Complete: true},
+				SkipReasons:   map[string]int{"recent": 10},
 				Notes: []string{
 					"tier1's STATS names field is filled only under --apply, so a dry run offers no machine-readable path list; Paths come from the printed lines alone",
 				},
@@ -95,10 +101,10 @@ func TestParseRealCaptures(t *testing.T) {
 			id:      IDTier3ScratchTmp,
 			fixture: "tier3_scratch_tmp_dryrun.out",
 			want: comparison.CandidateSet{
-				Class:           "scratch-tmp",
-				DiscoveredCount: 6954,
-				EligibleCount:   71,
-				Paths: []string{
+				Class:         "scratch-tmp",
+				MatchedCount:  6954,
+				EligibleCount: 71,
+				EligiblePaths: comparison.PathPopulation{Paths: []string{
 					"/Volumes/scratch/tmp/.tmp4rAwDj",
 					"/Volumes/scratch/tmp/.tmpFokpEM",
 					"/Volumes/scratch/tmp/.tmpeAIY9C",
@@ -139,9 +145,8 @@ func TestParseRealCaptures(t *testing.T) {
 					"/Volumes/scratch/tmp/TemporaryDirectory.upa0uK",
 					"/Volumes/scratch/tmp/TemporaryDirectory.wCh6e7",
 					"/Volumes/scratch/tmp/TemporaryDirectory.yUIQjN",
-				},
-				PathsComplete: false,
-				Truncation:    "tier3 prints at most 40 of its eligible entries; 31 of 71 were not named",
+				}, Truncation: "tier3 prints at most 40 of its eligible entries; 31 of 71 were not named"},
+				MatchedPaths: comparison.PathPopulation{Truncation: "tier3 names eligible entries but not 6883 matched entries withheld by gates"},
 				SkipReasons: map[string]int{
 					"excluded-name":           1,
 					"in-use":                  3,
@@ -158,11 +163,11 @@ func TestParseRealCaptures(t *testing.T) {
 			id:      IDTier4DevBundles,
 			fixture: "tier4_dev_bundles_dryrun.out",
 			want: comparison.CandidateSet{
-				Class:           "dev-bundles",
-				DiscoveredCount: 23,
-				EligibleCount:   0,
-				Paths:           []string{},
-				PathsComplete:   true,
+				Class:         "dev-bundles",
+				MatchedCount:  23,
+				EligibleCount: 0,
+				MatchedPaths:  comparison.PathPopulation{Paths: []string{}, Truncation: "tier4 names eligible entries but not 23 matched entries withheld by gates"},
+				EligiblePaths: comparison.PathPopulation{Paths: []string{}, Complete: true},
 				SkipReasons: map[string]int{
 					"live-process":        1,
 					"recent":              4,
@@ -175,21 +180,23 @@ func TestParseRealCaptures(t *testing.T) {
 			id:      IDTier1WorktreeArtifacts,
 			fixture: "tier1_worktree_artifacts_truncated.out",
 			want: comparison.CandidateSet{
-				Class:           "worktree-artifacts",
-				DiscoveredCount: 14,
-				EligibleCount:   5,
-				Paths: []string{
+				Class:         "worktree-artifacts",
+				MatchedCount:  14,
+				EligibleCount: 5,
+				EligiblePaths: comparison.PathPopulation{Paths: []string{
 					"/Volumes/scratch/worktrees/omi/pr-1234/.dart_tool",
 					"/Volumes/scratch/worktrees/omi/pr-1234/build",
-				},
-				PathsComplete: false,
-				Truncation:    "tier1 stopped at its --limit after 2 entries; 3 of 5 were not named. The limit is not echoed in stdout, so the cap's value is not observable here",
-				SkipReasons:   map[string]int{"in-use": 2, "recent": 7},
+				}, Truncation: "tier1 stopped at its --limit after 2 entries; 3 of 5 were not named. The limit is not echoed in stdout, so the cap's value is not observable here"},
+				MatchedPaths: comparison.PathPopulation{Truncation: "tier1 names eligible entries but not 9 matched entries withheld by gates"},
+				SkipReasons:  map[string]int{"in-use": 2, "recent": 7},
 				Notes: []string{
 					"tier1's STATS names field is filled only under --apply, so a dry run offers no machine-readable path list; Paths come from the printed lines alone",
 				},
 			},
 		},
+	}
+	for index := range tests {
+		tests[index].want.MatchedPaths.Paths = append([]string{}, tests[index].want.EligiblePaths.Paths...)
 	}
 
 	for _, test := range tests {
@@ -376,14 +383,14 @@ func TestParseCompleteByLuckIsDistinguishable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
-	if !got.PathsComplete || got.Truncation != "" {
-		t.Errorf("a list sitting exactly on the cap with no marker must be complete; got PathsComplete=%v Truncation=%q", got.PathsComplete, got.Truncation)
+	if !got.EligiblePaths.Complete || got.EligiblePaths.Truncation != "" {
+		t.Errorf("a list sitting exactly on the cap with no marker must be complete; got EligiblePaths.Complete=%v Truncation=%q", got.EligiblePaths.Complete, got.EligiblePaths.Truncation)
 	}
 	if !hasNote(got.Notes, "exactly on tier3's print cap of 40") {
 		t.Errorf("complete-by-luck must say so; got notes %q", got.Notes)
 	}
-	if got.DiscoveredCount != 40 || got.EligibleCount != 40 {
-		t.Errorf("counts = %d discovered / %d eligible, want 40 / 40", got.DiscoveredCount, got.EligibleCount)
+	if got.MatchedCount != 40 || got.EligibleCount != 40 {
+		t.Errorf("counts = %d discovered / %d eligible, want 40 / 40", got.MatchedCount, got.EligibleCount)
 	}
 }
 
@@ -402,8 +409,8 @@ func TestParseWithoutStatsTrailerSaysSo(t *testing.T) {
 	if !hasNote(got.Notes, "no STATS trailer") {
 		t.Errorf("notes = %q, want a note about the missing STATS trailer", got.Notes)
 	}
-	if got.DiscoveredCount != 10 || got.EligibleCount != 0 {
-		t.Errorf("counts = %d discovered / %d eligible, want 10 / 0", got.DiscoveredCount, got.EligibleCount)
+	if got.MatchedCount != 10 || got.EligibleCount != 0 {
+		t.Errorf("counts = %d discovered / %d eligible, want 10 / 0", got.MatchedCount, got.EligibleCount)
 	}
 }
 
@@ -424,8 +431,8 @@ func TestParseTier4CrashSnapshotsAreRecordedAsUnobservable(t *testing.T) {
 	if !hasNote(got.Notes, "would prune 6 crash snapshots") {
 		t.Errorf("notes = %q, want one recording the 6 unnamed crash snapshots", got.Notes)
 	}
-	if got.DiscoveredCount != 4 {
-		t.Errorf("DiscoveredCount = %d, want 4; crash snapshots are not part of the identity tally", got.DiscoveredCount)
+	if got.MatchedCount != 4 {
+		t.Errorf("MatchedCount = %d, want 4; crash snapshots are not part of the identity tally", got.MatchedCount)
 	}
 }
 
@@ -460,8 +467,8 @@ func TestParseRootWithSpaces(t *testing.T) {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
 	want := []string{"/Users/dazheng/Library/Application Support/Omi Dev Bundles/omi dev 42"}
-	if !reflect.DeepEqual(got.Paths, want) {
-		t.Errorf("Paths = %q, want %q", got.Paths, want)
+	if !reflect.DeepEqual(got.EligiblePaths.Paths, want) {
+		t.Errorf("EligiblePaths = %q, want %q", got.EligiblePaths.Paths, want)
 	}
 }
 

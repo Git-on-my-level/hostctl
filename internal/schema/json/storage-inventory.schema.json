@@ -30,12 +30,13 @@
           "type": "array",
           "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["name", "matched_candidates", "eligible_candidates", "paths"],
+            "required": ["name", "matched_candidates", "eligible_candidates", "matched_paths", "eligible_paths"],
             "properties": {
               "name": {"type": "string", "minLength": 1},
               "matched_candidates": {"type": "integer", "minimum": 0},
               "eligible_candidates": {"type": "integer", "minimum": 0},
-              "paths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "matched_paths": {"type": "array", "description": "Complete pre-eligibility class matches; discovery coverage only, never mutation-target parity.", "items": {"type": "string", "minLength": 1}},
+              "eligible_paths": {"type": "array", "description": "Complete post-gate candidates hostctl would plan; the mutation-target population used for parity.", "items": {"type": "string", "minLength": 1}},
               "retained": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["path", "reason"], "properties": {"path": {"type": "string", "minLength": 1}, "reason": {"type": "string", "minLength": 1}}}},
               "active_claim": {"type": "object", "additionalProperties": false, "description": "What the class's prescribed claims-v1 authority answered (SPEC section 11.3), read once per class evaluation. outcomes counts only candidates that reached the gate; a candidate blocked earlier never asked.", "required": ["authority_id", "document", "answering", "protocol", "reason", "outcomes"], "properties": {"authority_id": {"type": "string", "minLength": 1}, "document": {"type": "string", "minLength": 1}, "answering": {"type": "boolean"}, "protocol": {"const": "claims-v1"}, "reason": {"type": "string", "minLength": 1}, "code": {"enum": ["active_claim_document_absent", "active_claim_document_unreadable", "active_claim_document_malformed", "active_claim_authority_mismatch", "active_claim_document_stale"]}, "details": {"type": "object"}, "generated_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "fresh_for_seconds": {"type": "integer"}, "outcomes": {"type": "object", "additionalProperties": false, "required": ["passed", "claimed", "indeterminate"], "properties": {"passed": {"type": "integer", "minimum": 0}, "claimed": {"type": "integer", "minimum": 0}, "indeterminate": {"type": "integer", "minimum": 0}}}, "coverage_roots": {"type": "array", "items": {"type": "string"}}}}
             }

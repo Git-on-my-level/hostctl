@@ -74,6 +74,20 @@ It does not mean the two implementations disagreed. A clean, well-observed
 bundle records what was seen, and PLAN.md's criteria are the judgment applied to
 it. `complete: true` is a precondition for acceptance, never a verdict of it.
 
+Storage-class comparisons record two path populations explicitly:
+
+- `matched_count` and `matched_paths` describe the pre-eligibility population
+  and therefore measure discovery coverage. A source that reports only a count
+  or prints only eligible names marks its matched path enumeration incomplete.
+- `eligible_count` and `eligible_paths` describe the post-gate population each
+  implementation would mutate. `incumbent_eligible_paths_covered` and
+  `hostctl_only_eligible_paths` are computed only from this population.
+
+These populations are deliberately not interchangeable. A hostctl-only
+matched path is a discovery difference; it is not a hostctl-only mutation
+target. Conversely, any hostctl-only eligible path remains blocking even when
+the broader matched counts happen to agree.
+
 Bundles that did not qualify are kept. A discarded window is evidence; deleting
 it and re-running until the numbers look good is the failure mode the whole
 apparatus exists to prevent.

@@ -547,7 +547,7 @@ func TestLoadRecipeFailsClosedOnTheStatusStep(t *testing.T) {
 			mutate: func(r map[string]any) {
 				r["classes"] = baseRecipe()["classes"]
 				fields := r["status"].(map[string]any)["fields"].([]any)
-				fields[0].(map[string]any)["field"] = "worktree-artifacts.discovered_count"
+				fields[0].(map[string]any)["field"] = "worktree-artifacts.matched_count"
 			},
 			wantSub: "already emitted by class worktree-artifacts",
 		},

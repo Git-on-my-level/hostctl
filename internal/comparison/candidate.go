@@ -20,19 +20,18 @@ import "sort"
 type CandidateSet struct {
 	// Class is the storage class this observation is about.
 	Class string `json:"class"`
-	// DiscoveredCount is how many entries the implementation found before
-	// applying eligibility gates; -1 when unreported.
-	DiscoveredCount int `json:"discovered_count"`
+	// MatchedCount is how many entries matched the class before eligibility
+	// gates; -1 when unreported. Entries outside the class's declared scope are
+	// not matched entries, even when an incumbent registry happens to see them.
+	MatchedCount int `json:"matched_count"`
 	// EligibleCount is how many survived every gate; -1 when unreported.
 	EligibleCount int `json:"eligible_count"`
-	// Paths is the enumerated candidate set, sorted, absolute.
-	Paths []string `json:"paths"`
-	// PathsComplete is false when the source truncated its own enumeration.
-	// A truncated list may not be compared as a set; see Truncation.
-	PathsComplete bool `json:"paths_complete"`
-	// Truncation says why Paths is incomplete, in the source's own terms
-	// (a print cap, an action budget, a tick deadline). Empty iff complete.
-	Truncation string `json:"truncation,omitempty"`
+	// MatchedPaths is the pre-eligibility population. It measures discovery
+	// coverage and must never be compared with an eligible mutation population.
+	MatchedPaths PathPopulation `json:"matched_paths"`
+	// EligiblePaths is the population the implementation would mutate. This is
+	// the only population used for target-parity and hostctl-only acceptance.
+	EligiblePaths PathPopulation `json:"eligible_paths"`
 	// SkipReasons is the implementation's own breakdown of why discovered
 	// entries did not become eligible, keyed by its own reason vocabulary.
 	SkipReasons map[string]int `json:"skip_reasons,omitempty"`
@@ -40,16 +39,30 @@ type CandidateSet struct {
 	Notes []string `json:"notes,omitempty"`
 }
 
-// Normalize sorts Paths and drops duplicates so two sets are comparable
-// independent of the order their producers happened to emit.
+// PathPopulation is one explicitly named path population. Complete is false
+// when the source did not enumerate every member. Truncation states why and
+// may describe a source that only prints eligible entries rather than a cap.
+type PathPopulation struct {
+	Paths      []string `json:"paths"`
+	Complete   bool     `json:"complete"`
+	Truncation string   `json:"truncation,omitempty"`
+}
+
+// Normalize sorts both populations and drops duplicates so two sets are
+// comparable independent of producer order.
 func (set *CandidateSet) Normalize() {
-	sort.Strings(set.Paths)
-	deduped := set.Paths[:0]
-	for index, path := range set.Paths {
-		if index > 0 && path == set.Paths[index-1] {
+	normalizePopulation(&set.MatchedPaths)
+	normalizePopulation(&set.EligiblePaths)
+}
+
+func normalizePopulation(population *PathPopulation) {
+	sort.Strings(population.Paths)
+	deduped := population.Paths[:0]
+	for index, path := range population.Paths {
+		if index > 0 && path == population.Paths[index-1] {
 			continue
 		}
 		deduped = append(deduped, path)
 	}
-	set.Paths = deduped
+	population.Paths = deduped
 }

@@ -323,14 +323,32 @@ func parseTier2Worktrees(class string, stdout []byte) (comparison.CandidateSet, 
 	if !complete {
 		truncation = fmt.Sprintf("tier2 named %d of %d eligible worktrees; its --limit is not echoed in stdout", enumerated, eligible)
 	}
-	discovered := eligible
-	for _, count := range skips {
-		discovered += count
+	matched := eligible
+	for reason, count := range skips {
+		// tier2's registry includes linked worktrees owned by other base
+		// checkouts. Those entries are explicitly outside this class's root and
+		// are not members of the matched population hostctl reports.
+		if reason != "out-of-scope" {
+			matched += count
+		}
 	}
-	set := comparison.CandidateSet{Class: expectedClass, DiscoveredCount: discovered, EligibleCount: eligible, Paths: paths, PathsComplete: complete, Truncation: truncation, SkipReasons: skips, Notes: notes}
-	before := len(set.Paths)
+	matchedComplete := complete && matched == eligible
+	matchedTruncation := ""
+	if !matchedComplete {
+		matchedTruncation = fmt.Sprintf("tier2 names eligible worktrees but not %d matched worktrees withheld by in-scope gates", matched-eligible)
+	}
+	if skipped := skips["out-of-scope"]; skipped > 0 {
+		notes = append(notes, fmt.Sprintf("excluded %d out-of-scope registry entries from MatchedCount; they do not belong to the declared root population", skipped))
+	}
+	set := comparison.CandidateSet{
+		Class: expectedClass, MatchedCount: matched, EligibleCount: eligible,
+		MatchedPaths:  comparison.PathPopulation{Paths: append([]string{}, paths...), Complete: matchedComplete, Truncation: matchedTruncation},
+		EligiblePaths: comparison.PathPopulation{Paths: paths, Complete: complete, Truncation: truncation},
+		SkipReasons:   skips, Notes: notes,
+	}
+	before := len(set.EligiblePaths.Paths)
 	set.Normalize()
-	if len(set.Paths) != before {
+	if len(set.EligiblePaths.Paths) != before {
 		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: duplicate candidate paths were printed", IDTier2Worktrees)
 	}
 	return set, nil
@@ -459,14 +477,14 @@ func (spec tier) parse(stdout []byte) (comparison.CandidateSet, error) {
 		notes = append(notes, statsNotes...)
 	}
 
-	discovered := eligible
+	matched := eligible
 	for _, count := range skips {
-		discovered += count
+		matched += count
 	}
 	if !haveSkips {
 		// Provable, not assumed: all three reapers guard the print with
 		// `if skipped:`, so an absent line means an empty dict.
-		notes = append(notes, "no Skipped line; "+spec.label+" prints one whenever its skip tally is non-empty, so its absence proves zero skips and DiscoveredCount equals EligibleCount")
+		notes = append(notes, "no Skipped line; "+spec.label+" prints one whenever its skip tally is non-empty, so its absence proves zero skips and MatchedCount equals EligibleCount")
 	}
 
 	if spec.id == IDTier4DevBundles && backupCount != 0 {
@@ -478,18 +496,19 @@ func (spec tier) parse(stdout []byte) (comparison.CandidateSet, error) {
 	}
 
 	set := comparison.CandidateSet{
-		Class:           spec.class,
-		DiscoveredCount: discovered,
-		EligibleCount:   eligible,
-		Paths:           paths,
-		PathsComplete:   complete,
-		Truncation:      truncation,
-		SkipReasons:     skips,
-		Notes:           notes,
+		Class: spec.class, MatchedCount: matched, EligibleCount: eligible,
+		MatchedPaths: comparison.PathPopulation{
+			Paths: append([]string{}, paths...), Complete: complete && matched == eligible,
+		},
+		EligiblePaths: comparison.PathPopulation{Paths: paths, Complete: complete, Truncation: truncation},
+		SkipReasons:   skips, Notes: notes,
 	}
-	before := len(set.Paths)
+	if !set.MatchedPaths.Complete {
+		set.MatchedPaths.Truncation = fmt.Sprintf("%s names eligible entries but not %d matched entries withheld by gates", spec.label, matched-eligible)
+	}
+	before := len(set.EligiblePaths.Paths)
 	set.Normalize()
-	if dropped := before - len(set.Paths); dropped > 0 {
+	if dropped := before - len(set.EligiblePaths.Paths); dropped > 0 {
 		// A reaper naming the same entry twice would make the counts and the
 		// set disagree, so say it rather than let Normalize hide it.
 		set.Notes = append(set.Notes, fmt.Sprintf("%d duplicate path(s) in the printed list were collapsed", dropped))

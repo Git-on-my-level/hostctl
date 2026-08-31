@@ -82,13 +82,21 @@ func inventoryResult(freeBytes, totalBytes int64) map[string]any {
 	}
 }
 
-func matchedSetResult(class string, matched, eligible int, paths []string) map[string]any {
+func matchedSetResult(class string, matched, eligible int, matchedPaths, eligiblePaths []string) map[string]any {
 	return map[string]any{
 		"matched_set": map[string]any{
 			"classes": []any{
-				map[string]any{"name": class, "matched_candidates": matched, "eligible_candidates": eligible, "paths": paths},
+				map[string]any{"name": class, "matched_candidates": matched, "eligible_candidates": eligible, "matched_paths": matchedPaths, "eligible_paths": eligiblePaths},
 			},
 		},
+	}
+}
+
+func explicitCandidateSet(class string, matched, eligible int, matchedPaths, eligiblePaths []string) CandidateSet {
+	return CandidateSet{
+		Class: class, MatchedCount: matched, EligibleCount: eligible,
+		MatchedPaths:  PathPopulation{Paths: matchedPaths, Complete: true},
+		EligiblePaths: PathPopulation{Paths: eligiblePaths, Complete: true},
 	}
 }
 
@@ -210,8 +218,8 @@ func TestRecordedBundleValidatesAgainstSchema(t *testing.T) {
 	inventory := okEnvelope(t, inventoryResult(500_000_000_000, 1_000_000_000_000))
 	harness := newHarness(t,
 		[][]byte{inventory, inventory},
-		okEnvelope(t, matchedSetResult(class, 4, 2, paths)),
-		incumbentJSON(t, CandidateSet{Class: class, DiscoveredCount: 4, EligibleCount: 2, Paths: paths, PathsComplete: true}),
+		okEnvelope(t, matchedSetResult(class, 4, 2, []string{"/Volumes/scratch/tmp/a", "/Volumes/scratch/tmp/b", "/Volumes/scratch/tmp/c", "/Volumes/scratch/tmp/d"}, paths)),
+		incumbentJSON(t, explicitCandidateSet(class, 4, 2, []string{"/Volumes/scratch/tmp/a", "/Volumes/scratch/tmp/b", "/Volumes/scratch/tmp/c", "/Volumes/scratch/tmp/d"}, paths)),
 		[]byte("500000000000\n"),
 	)
 
@@ -227,13 +235,14 @@ func TestRecordedBundleValidatesAgainstSchema(t *testing.T) {
 
 	indexed := byField(t, bundle.Comparison)
 	for field, want := range map[string]Finding{
-		class + ".candidate_set_stable":    FindingEqual,
-		class + ".discovered_count":        FindingEqual,
-		class + ".eligible_count":          FindingEqual,
-		class + ".candidate_paths":         FindingEqual,
-		class + ".incumbent_paths_covered": FindingEqual,
-		class + ".hostctl_only_paths":      FindingEqual,
-		"free_bytes":                       FindingEqual,
+		class + ".candidate_set_stable":             FindingEqual,
+		class + ".matched_count":                    FindingEqual,
+		class + ".matched_paths":                    FindingEqual,
+		class + ".eligible_count":                   FindingEqual,
+		class + ".eligible_paths":                   FindingEqual,
+		class + ".incumbent_eligible_paths_covered": FindingEqual,
+		class + ".hostctl_only_eligible_paths":      FindingEqual,
+		"free_bytes":                                FindingEqual,
 	} {
 		if indexed[field].Finding != want {
 			t.Errorf("%s: finding = %q, want %q", field, indexed[field].Finding, want)
@@ -318,8 +327,8 @@ func TestRecordDiscardsAWindowWhoseStructuralDigestMoved(t *testing.T) {
 	after := okEnvelope(t, inventoryResult(500_000_000_000, 999_999_999_999)) // total_bytes is not declared volatile
 	harness := newHarness(t,
 		[][]byte{before, after},
-		okEnvelope(t, matchedSetResult(class, 1, 1, paths)),
-		incumbentJSON(t, CandidateSet{Class: class, DiscoveredCount: 1, EligibleCount: 1, Paths: paths, PathsComplete: true}),
+		okEnvelope(t, matchedSetResult(class, 1, 1, paths, paths)),
+		incumbentJSON(t, explicitCandidateSet(class, 1, 1, paths, paths)),
 		[]byte("500000000000\n"),
 	)
 
@@ -350,8 +359,8 @@ func TestRecordIgnoresDeclaredVolatilePointers(t *testing.T) {
 	after := okEnvelope(t, inventoryResult(499_000_000_000, 1_000_000_000_000))
 	harness := newHarness(t,
 		[][]byte{before, after},
-		okEnvelope(t, matchedSetResult(class, 1, 1, paths)),
-		incumbentJSON(t, CandidateSet{Class: class, DiscoveredCount: 1, EligibleCount: 1, Paths: paths, PathsComplete: true}),
+		okEnvelope(t, matchedSetResult(class, 1, 1, paths, paths)),
+		incumbentJSON(t, explicitCandidateSet(class, 1, 1, paths, paths)),
 		[]byte("500000000000\n"),
 	)
 
@@ -373,7 +382,7 @@ func TestRecordRefusesTheWrongHost(t *testing.T) {
 	inventory := okEnvelope(t, inventoryResult(1, 2))
 	harness := newHarness(t,
 		[][]byte{inventory, inventory},
-		okEnvelope(t, matchedSetResult(class, 0, 0, nil)),
+		okEnvelope(t, matchedSetResult(class, 0, 0, []string{}, []string{})),
 		incumbentJSON(t, CandidateSet{Class: class}),
 		[]byte("1\n"),
 	)
@@ -393,8 +402,8 @@ func TestRecordMarksIncompleteWhenAnEvidenceItemCannotBeCaptured(t *testing.T) {
 	inventory := okEnvelope(t, inventoryResult(1, 2))
 	harness := newHarness(t,
 		[][]byte{inventory, inventory},
-		okEnvelope(t, matchedSetResult(class, 0, 0, nil)),
-		incumbentJSON(t, CandidateSet{Class: class, PathsComplete: true}),
+		okEnvelope(t, matchedSetResult(class, 0, 0, []string{}, []string{})),
+		incumbentJSON(t, explicitCandidateSet(class, 0, 0, []string{}, []string{})),
 		[]byte("1\n"),
 	)
 	harness.runner.responses["/bin/ps -Ao pid,comm"] = []CommandResult{{ExitCode: 1, Stderr: []byte("denied\n")}}

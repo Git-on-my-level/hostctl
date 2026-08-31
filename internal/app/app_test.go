@@ -863,17 +863,25 @@ func TestInventoryMatchedSetIsOptInAndPreBudget(t *testing.T) {
 	if entry["name"] != "labelled-trash" {
 		t.Fatalf("class name=%v", entry["name"])
 	}
-	paths, _ := entry["paths"].([]string)
-	if paths == nil {
-		if anyPaths, ok := entry["paths"].([]any); ok {
-			paths = make([]string, len(anyPaths))
-			for i, p := range anyPaths {
-				paths[i] = p.(string)
+	pathsFor := func(field string) []string {
+		paths, _ := entry[field].([]string)
+		if paths == nil {
+			if anyPaths, ok := entry[field].([]any); ok {
+				paths = make([]string, len(anyPaths))
+				for i, p := range anyPaths {
+					paths[i] = p.(string)
+				}
 			}
 		}
+		return paths
 	}
-	if len(paths) != 1 || paths[0] != fixture {
-		t.Fatalf("pre-budget paths=%v want [%s]", paths, fixture)
+	matchedPaths := pathsFor("matched_paths")
+	eligiblePaths := pathsFor("eligible_paths")
+	if len(matchedPaths) != 1 || matchedPaths[0] != fixture {
+		t.Fatalf("pre-eligibility matched_paths=%v want [%s]", matchedPaths, fixture)
+	}
+	if len(eligiblePaths) != 0 {
+		t.Fatalf("post-gate eligible_paths=%v want none; this fixture is matched but retained", eligiblePaths)
 	}
 }
 

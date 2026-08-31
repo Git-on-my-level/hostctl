@@ -13,7 +13,7 @@ import (
 const (
 	macctlBytesKindNote = `macctl candidate_bytes_kind="allocated-by-path; APFS physical reclaim may be lower" (document-wide, not a per-class total); CandidateSet has no byte field, so the kind is recorded here rather than treated as reclaimable allocated bytes`
 	macctlDeferredNote  = `macctl reports deferred_bytes=4096 at document scope; those bytes are a measurement of reclaim that may not land, not a named skip path, unless a candidate itself is marked deferred`
-	macctlNoWalkNote    = `macctl's plan lists reclaim candidates for the requested classes; it does not publish a discovered-minus-eligible walk, so DiscoveredCount equals EligibleCount for this class`
+	macctlNoWalkNote    = `macctl's plan lists reclaim candidates for the requested classes; it does not publish a wider discovery walk, so MatchedCount equals EligibleCount for this class`
 )
 
 // TestParseMacctlCleanupPlanFixture is the trimmed, anonymised capture: one
@@ -31,13 +31,15 @@ func TestParseMacctlCleanupPlanFixture(t *testing.T) {
 		{
 			class: "os-temp-omi",
 			want: comparison.CandidateSet{
-				Class:           "os-temp-omi",
-				DiscoveredCount: 2,
-				EligibleCount:   1,
-				Paths:           []string{"/private/tmp/omi-temp-run"},
-				PathsComplete:   true,
-				SkipReasons:     map[string]int{"in-use": 1},
-				Notes:           []string{macctlBytesKindNote, macctlDeferredNote},
+				Class:         "os-temp-omi",
+				MatchedCount:  2,
+				EligibleCount: 1,
+				MatchedPaths: comparison.PathPopulation{Paths: []string{
+					"/private/tmp/omi-held-by-process", "/private/tmp/omi-temp-run",
+				}, Complete: true},
+				EligiblePaths: comparison.PathPopulation{Paths: []string{"/private/tmp/omi-temp-run"}, Complete: true},
+				SkipReasons:   map[string]int{"in-use": 1},
+				Notes:         []string{macctlBytesKindNote, macctlDeferredNote},
 			},
 		},
 		{
@@ -51,23 +53,25 @@ func TestParseMacctlCleanupPlanFixture(t *testing.T) {
 			// in the discovered total; they are simply not eligible.
 			class: "xcode-derived",
 			want: comparison.CandidateSet{
-				Class:           "xcode-derived",
-				DiscoveredCount: 2,
-				EligibleCount:   0,
-				Paths:           []string{"/Users/operator/Library/Developer/Xcode/DerivedData/ExampleApp-hash", "/Users/operator/Library/Developer/Xcode/DerivedData/OtherApp-hash"},
-				PathsComplete:   true,
-				Notes:           []string{macctlBytesKindNote, macctlDeferredNote},
+				Class:         "xcode-derived",
+				MatchedCount:  2,
+				EligibleCount: 0,
+				MatchedPaths: comparison.PathPopulation{Paths: []string{
+					"/Users/operator/Library/Developer/Xcode/DerivedData/ExampleApp-hash", "/Users/operator/Library/Developer/Xcode/DerivedData/OtherApp-hash",
+				}, Complete: true},
+				EligiblePaths: comparison.PathPopulation{Paths: []string{}, Complete: true},
+				Notes:         []string{macctlBytesKindNote, macctlDeferredNote},
 			},
 		},
 		{
 			class: "labelled-trash",
 			want: comparison.CandidateSet{
-				Class:           "labelled-trash",
-				DiscoveredCount: 0,
-				EligibleCount:   0,
-				Paths:           []string{},
-				PathsComplete:   true,
-				Notes:           []string{macctlBytesKindNote, macctlDeferredNote, macctlNoWalkNote},
+				Class:         "labelled-trash",
+				MatchedCount:  0,
+				EligibleCount: 0,
+				MatchedPaths:  comparison.PathPopulation{Paths: []string{}, Complete: true},
+				EligiblePaths: comparison.PathPopulation{Paths: []string{}, Complete: true},
+				Notes:         []string{macctlBytesKindNote, macctlDeferredNote, macctlNoWalkNote},
 			},
 		},
 	}
@@ -92,7 +96,7 @@ func TestParseMacctlCleanupPlanSelectsOneClass(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
-	for _, path := range got.Paths {
+	for _, path := range got.MatchedPaths.Paths {
 		if strings.Contains(path, "DerivedData") || strings.Contains(path, "apc-trashed") {
 			t.Errorf("os-temp-omi observation contains path %q from another class", path)
 		}
@@ -116,14 +120,14 @@ func TestParseMacctlNonAutoReviewEligibilityIsASkip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
-	if got.EligibleCount != 0 || got.DiscoveredCount != 2 {
-		t.Errorf("counts = %d discovered / %d eligible, want 2 / 0", got.DiscoveredCount, got.EligibleCount)
+	if got.EligibleCount != 0 || got.MatchedCount != 2 {
+		t.Errorf("counts = %d discovered / %d eligible, want 2 / 0", got.MatchedCount, got.EligibleCount)
 	}
 	if got.SkipReasons["open-file"] != 1 || got.SkipReasons["in-use"] != 1 {
 		t.Errorf("SkipReasons = %v, want open-file=1 and in-use=1", got.SkipReasons)
 	}
-	if len(got.Paths) != 0 {
-		t.Errorf("Paths = %q, want none", got.Paths)
+	if len(got.EligiblePaths.Paths) != 0 {
+		t.Errorf("EligiblePaths = %q, want none", got.EligiblePaths.Paths)
 	}
 }
 
@@ -136,8 +140,8 @@ func TestParseMacctlClassesAsNameList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
-	if got.DiscoveredCount != 0 || got.EligibleCount != 0 {
-		t.Errorf("empty class counts = %d / %d, want 0 / 0", got.DiscoveredCount, got.EligibleCount)
+	if got.MatchedCount != 0 || got.EligibleCount != 0 {
+		t.Errorf("empty class counts = %d / %d, want 0 / 0", got.MatchedCount, got.EligibleCount)
 	}
 }
 
