@@ -72,6 +72,7 @@ var generatedArtifactComponents = map[string]string{
 	".venv":         "Python virtualenv",
 	"venv":          "Python virtualenv",
 	".openapi-venv": "Python OpenAPI virtualenv",
+	"__pycache__":   "Python bytecode cache",
 }
 
 var credentialMarkerNames = map[string]struct{}{
@@ -226,9 +227,9 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 		"ignored_content_probe": impl(map[string]any{
 			"mechanism":    "git_ls-files_ignored_plus_credential_marker_scan_over_reported_paths_and_their_subtrees",
 			"scope":        "exact_path_or_whole_subtree",
-			"allowlist":    "darwin-generated-artifacts@2",
+			"allowlist":    "darwin-generated-artifacts@3",
 			"failure_mode": "closed",
-		}, "darwin-git-ignored-content@2"),
+		}, "darwin-git-ignored-content@3"),
 		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
