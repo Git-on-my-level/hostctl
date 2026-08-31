@@ -833,11 +833,12 @@ func InventoryMatchedSet(result json.RawMessage, class string) (CandidateSet, er
 	var inventory struct {
 		MatchedSet *struct {
 			Classes []struct {
-				Name               string   `json:"name"`
-				MatchedCandidates  int      `json:"matched_candidates"`
-				EligibleCandidates int      `json:"eligible_candidates"`
-				MatchedPaths       []string `json:"matched_paths"`
-				EligiblePaths      []string `json:"eligible_paths"`
+				Name               string    `json:"name"`
+				MatchedCandidates  int       `json:"matched_candidates"`
+				EligibleCandidates int       `json:"eligible_candidates"`
+				Paths              *[]string `json:"paths"`
+				MatchedPaths       *[]string `json:"matched_paths"`
+				EligiblePaths      *[]string `json:"eligible_paths"`
 			} `json:"classes"`
 		} `json:"matched_set"`
 	}
@@ -851,12 +852,15 @@ func InventoryMatchedSet(result json.RawMessage, class string) (CandidateSet, er
 		if entry.Name != class {
 			continue
 		}
+		if entry.Paths == nil || entry.MatchedPaths == nil || entry.EligiblePaths == nil {
+			return CandidateSet{}, fmt.Errorf("storage inventory matched_set class %q must explicitly emit non-null paths, matched_paths, and eligible_paths arrays; omission is not an empty population", class)
+		}
 		set := CandidateSet{
 			Class:         class,
 			MatchedCount:  entry.MatchedCandidates,
 			EligibleCount: entry.EligibleCandidates,
-			MatchedPaths:  PathPopulation{Paths: append([]string{}, entry.MatchedPaths...), Complete: true},
-			EligiblePaths: PathPopulation{Paths: append([]string{}, entry.EligiblePaths...), Complete: true},
+			MatchedPaths:  PathPopulation{Paths: append([]string{}, (*entry.MatchedPaths)...), Complete: true},
+			EligiblePaths: PathPopulation{Paths: append([]string{}, (*entry.EligiblePaths)...), Complete: true},
 		}
 		if len(set.MatchedPaths.Paths) != set.MatchedCount {
 			return CandidateSet{}, fmt.Errorf("storage inventory matched_set class %q reports %d matched candidates but enumerates %d matched_paths", class, set.MatchedCount, len(set.MatchedPaths.Paths))
@@ -864,10 +868,36 @@ func InventoryMatchedSet(result json.RawMessage, class string) (CandidateSet, er
 		if len(set.EligiblePaths.Paths) != set.EligibleCount {
 			return CandidateSet{}, fmt.Errorf("storage inventory matched_set class %q reports %d eligible candidates but enumerates %d eligible_paths", class, set.EligibleCount, len(set.EligiblePaths.Paths))
 		}
+		if !sameStringSlice(*entry.Paths, *entry.MatchedPaths) {
+			return CandidateSet{}, fmt.Errorf("storage inventory matched_set class %q legacy paths alias differs from matched_paths", class)
+		}
+		matchedBefore, eligibleBefore := len(set.MatchedPaths.Paths), len(set.EligiblePaths.Paths)
 		set.Normalize()
+		if len(set.MatchedPaths.Paths) != matchedBefore {
+			return CandidateSet{}, fmt.Errorf("storage inventory matched_set class %q contains duplicate matched_paths", class)
+		}
+		if len(set.EligiblePaths.Paths) != eligibleBefore {
+			return CandidateSet{}, fmt.Errorf("storage inventory matched_set class %q contains duplicate eligible_paths", class)
+		}
+		missing, _ := setDifference(set.EligiblePaths.Paths, set.MatchedPaths.Paths)
+		if len(missing) > 0 {
+			return CandidateSet{}, fmt.Errorf("storage inventory matched_set class %q eligible_paths is not a subset of matched_paths: %s", class, namePaths("eligible-only", missing))
+		}
 		return set, nil
 	}
 	return CandidateSet{}, fmt.Errorf("storage inventory matched_set has no class %q", class)
+}
+
+func sameStringSlice(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func dedupe(values []string) []string {

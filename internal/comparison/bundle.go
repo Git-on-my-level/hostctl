@@ -360,9 +360,9 @@ func CompareClass(observation ClassObservation) ([]Field, []Redaction) {
 	matchedField, matchedRedactions := compareExactPaths(name(fieldMatchedPaths), "matched discovery", hostctl.MatchedPaths, incumbent.MatchedPaths)
 	pathFields, eligibleRedactions := compareEligiblePaths(name, hostctl.EligiblePaths, incumbent.EligiblePaths)
 	fields = append(fields,
-		compareCount(name(fieldMatchedCount), "matched", hostctl.MatchedCount, incumbent.MatchedCount),
+		compareCount(name(fieldMatchedCount), "matched", hostctl.MatchedCount, incumbent.MatchedCount, hostctl.MatchedCountBasis, incumbent.MatchedCountBasis),
 		matchedField,
-		compareCount(name(fieldEligibleCount), "eligible", hostctl.EligibleCount, incumbent.EligibleCount),
+		compareCount(name(fieldEligibleCount), "eligible", hostctl.EligibleCount, incumbent.EligibleCount, "", ""),
 	)
 	fields = append(fields, pathFields...)
 	return fields, append(matchedRedactions, eligibleRedactions...)
@@ -399,40 +399,55 @@ func countValue(count int) any {
 	return count
 }
 
-func compareCount(field, label string, hostctl, incumbent int) Field {
+func compareCount(field, label string, hostctl, incumbent int, hostctlBasis, incumbentBasis string) Field {
+	basis := describeBasis(hostctlBasis, incumbentBasis)
 	switch {
 	case hostctl < 0 && incumbent < 0:
 		return Field{
 			Field: field, Finding: FindingNotCompared,
 			HostctlValue: nil, IncumbentValue: nil,
-			Evidence: "neither implementation reports a " + label + " count",
+			Evidence: "neither implementation reports a " + label + " count" + basis,
 		}
 	case hostctl < 0:
 		return Field{
 			Field: field, Finding: FindingUnavailableHostctl,
 			HostctlValue: nil, IncumbentValue: incumbent,
-			Evidence: "hostctl reported no " + label + " count for this class; recorded rather than read as zero",
+			Evidence: "hostctl reported no " + label + " count for this class; recorded rather than read as zero" + basis,
 		}
 	case incumbent < 0:
 		return Field{
 			Field: field, Finding: FindingUnavailableIncumbent,
 			HostctlValue: hostctl, IncumbentValue: nil,
-			Evidence: "the incumbent does not report a " + label + " count; omission recorded rather than treated as agreement",
+			Evidence: "the incumbent does not report a " + label + " count; omission recorded rather than treated as agreement" + basis,
 		}
 	case hostctl == incumbent:
 		return Field{
 			Field: field, Finding: FindingEqual,
 			HostctlValue: hostctl, IncumbentValue: incumbent,
-			Evidence: fmt.Sprintf("both implementations report %d %s entries", hostctl, label),
+			Evidence: fmt.Sprintf("both implementations report %d %s entries", hostctl, label) + basis,
 		}
 	default:
 		return Field{
 			Field: field, Finding: FindingUnequal,
 			HostctlValue: hostctl, IncumbentValue: incumbent,
 			Evidence: fmt.Sprintf("hostctl reports %d %s entries, the incumbent reports %d (difference %d)",
-				hostctl, label, incumbent, hostctl-incumbent),
+				hostctl, label, incumbent, hostctl-incumbent) + basis,
 		}
 	}
+}
+
+func describeBasis(hostctl, incumbent string) string {
+	var parts []string
+	if strings.TrimSpace(hostctl) != "" {
+		parts = append(parts, "hostctl basis: "+hostctl)
+	}
+	if strings.TrimSpace(incumbent) != "" {
+		parts = append(parts, "incumbent basis: "+incumbent)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return ". " + strings.Join(parts, "; ")
 }
 
 // compareExactPaths compares one explicitly named population. Matched paths
@@ -455,6 +470,7 @@ func compareExactPaths(field, label string, hostctl, incumbent PathPopulation) (
 	hostctlPaths, hostctlCapped, hostctlNote := capPaths(hostctl.Paths)
 	incumbentPaths, incumbentCapped, incumbentNote := capPaths(incumbent.Paths)
 	completeness := describePopulationCompleteness(hostctl, incumbent)
+	basis := describeBasis(hostctl.Basis, incumbent.Basis)
 	var result Field
 	switch {
 	case !hostctl.Complete || !incumbent.Complete:
@@ -463,7 +479,7 @@ func compareExactPaths(field, label string, hostctl, incumbent PathPopulation) (
 			HostctlValue: hostctlPaths, IncumbentValue: incumbentPaths,
 			Evidence: label + " set equality is not askable when either enumeration is incomplete. " + completeness +
 				". The values recorded here are the partial enumerations as produced, not a compared set" +
-				hostctlNote + incumbentNote,
+				hostctlNote + incumbentNote + basis,
 		}
 	default:
 		missing, extra := setDifference(incumbent.Paths, hostctl.Paths)
@@ -472,14 +488,14 @@ func compareExactPaths(field, label string, hostctl, incumbent PathPopulation) (
 				Field: field, Finding: FindingEqual,
 				HostctlValue: hostctlPaths, IncumbentValue: incumbentPaths,
 				Evidence: fmt.Sprintf("both %s enumerations are complete and name the same %d paths", label, len(hostctl.Paths)) +
-					hostctlNote + incumbentNote,
+					hostctlNote + incumbentNote + basis,
 			}
 		} else {
 			result = Field{
 				Field: field, Finding: FindingUnequal,
 				HostctlValue: hostctlPaths, IncumbentValue: incumbentPaths,
 				Evidence: fmt.Sprintf("both %s enumerations are complete and differ: %d path(s) only the incumbent named, %d only hostctl named. %s%s%s", label,
-					len(missing), len(extra), namePaths("incumbent-only", missing), namePaths("hostctl-only", extra), hostctlNote+incumbentNote),
+					len(missing), len(extra), namePaths("incumbent-only", missing), namePaths("hostctl-only", extra), hostctlNote+incumbentNote+basis),
 			}
 		}
 	}
@@ -504,7 +520,14 @@ func compareEligiblePaths(name func(string) string, hostctl, incumbent PathPopul
 	default:
 		missing, _ := setDifference(incumbent.Paths, hostctl.Paths)
 		covered := len(incumbent.Paths) - len(missing)
-		if len(missing) == 0 {
+		if len(missing) > 0 && !hostctl.Complete {
+			coveredField = Field{
+				Field: name(fieldIncumbentEligiblePathsCovered), Finding: FindingNotCompared,
+				HostctlValue: covered, IncumbentValue: len(incumbent.Paths),
+				Evidence: fmt.Sprintf("hostctl's incomplete eligible enumeration does not contain %d of the %d incumbent paths, but absence from an incomplete list is not a coverage failure. %s. %s",
+					len(missing), len(incumbent.Paths), namePaths("not present in partial hostctl enumeration", missing), completeness),
+			}
+		} else if len(missing) == 0 {
 			coveredField = Field{
 				Field: name(fieldIncumbentEligiblePathsCovered), Finding: FindingEqual,
 				HostctlValue: covered, IncumbentValue: len(incumbent.Paths),
@@ -523,14 +546,17 @@ func compareEligiblePaths(name func(string) string, hostctl, incumbent PathPopul
 
 	var onlyField Field
 	switch {
-	case !incumbent.Complete:
-		hostctlPaths, _, hostctlNote := capPaths(hostctl.Paths)
-		incumbentPaths, _, incumbentNote := capPaths(incumbent.Paths)
+	case !hostctl.Complete || !incumbent.Complete:
+		hostctlPaths, hostctlCapped, hostctlNote := capPaths(hostctl.Paths)
+		incumbentPaths, incumbentCapped, incumbentNote := capPaths(incumbent.Paths)
 		onlyField = Field{
 			Field: name(fieldHostctlOnlyEligiblePaths), Finding: FindingNotCompared,
 			HostctlValue: hostctlPaths, IncumbentValue: incumbentPaths,
-			Evidence: "a hostctl-only eligible path cannot be distinguished from an eligible path the incumbent stopped printing. " + completeness +
+			Evidence: "a hostctl-only eligible path cannot be decided when either implementation's eligible enumeration is incomplete. " + completeness +
 				hostctlNote + incumbentNote,
+		}
+		if hostctlCapped || incumbentCapped {
+			redactions = append(redactions, Redaction{Field: "comparison[" + name(fieldHostctlOnlyEligiblePaths) + "]", Reason: fmt.Sprintf("path list capped at %d of %d entries to keep the bundle reviewable", PathValueCap, len(hostctl.Paths)+len(incumbent.Paths)), Method: RedactionTruncated})
 		}
 	default:
 		_, extra := setDifference(incumbent.Paths, hostctl.Paths)

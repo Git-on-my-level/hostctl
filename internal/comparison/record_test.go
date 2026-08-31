@@ -86,7 +86,7 @@ func matchedSetResult(class string, matched, eligible int, matchedPaths, eligibl
 	return map[string]any{
 		"matched_set": map[string]any{
 			"classes": []any{
-				map[string]any{"name": class, "matched_candidates": matched, "eligible_candidates": eligible, "matched_paths": matchedPaths, "eligible_paths": eligiblePaths},
+				map[string]any{"name": class, "matched_candidates": matched, "eligible_candidates": eligible, "paths": append([]string{}, matchedPaths...), "matched_paths": matchedPaths, "eligible_paths": eligiblePaths},
 			},
 		},
 	}

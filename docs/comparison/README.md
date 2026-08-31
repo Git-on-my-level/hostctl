@@ -79,6 +79,8 @@ Storage-class comparisons record two path populations explicitly:
 - `matched_count` and `matched_paths` describe the pre-eligibility population
   and therefore measure discovery coverage. A source that reports only a count
   or prints only eligible names marks its matched path enumeration incomplete.
+  Storage inventory 1.0 also retains its original `paths` member as a
+  deprecated exact alias of `matched_paths`; the recorder rejects a mismatch.
 - `eligible_count` and `eligible_paths` describe the post-gate population each
   implementation would mutate. `incumbent_eligible_paths_covered` and
   `hostctl_only_eligible_paths` are computed only from this population.

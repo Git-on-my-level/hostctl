@@ -315,6 +315,12 @@ func parseTier2Worktrees(class string, stdout []byte) (comparison.CandidateSet, 
 		skips = map[string]int{}
 		notes = append(notes, "no Skipped line; tier2 prints one whenever its skip tally is non-empty")
 	}
+	if count := skips["base-registry-error"]; count > 0 {
+		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: base-registry-error=%d means the registry population was not observable", IDTier2Worktrees, count)
+	}
+	if count := skips["tick-deadline"]; count > 0 {
+		return comparison.CandidateSet{}, fmt.Errorf("incumbent %s: tick-deadline=%d means unvisited registry entries have no count or path denominator", IDTier2Worktrees, count)
+	}
 	complete := enumerated == eligible
 	truncation := ""
 	if enumerated > eligible {
@@ -338,11 +344,16 @@ func parseTier2Worktrees(class string, stdout []byte) (comparison.CandidateSet, 
 		matchedTruncation = fmt.Sprintf("tier2 names eligible worktrees but not %d matched worktrees withheld by in-scope gates", matched-eligible)
 	}
 	if skipped := skips["out-of-scope"]; skipped > 0 {
-		notes = append(notes, fmt.Sprintf("excluded %d out-of-scope registry entries from MatchedCount; they do not belong to the declared root population", skipped))
+		basis := fmt.Sprintf("excluded %d raw registry entries reported as out-of-scope; they do not belong to the declared root population", skipped)
+		notes = append(notes, basis)
+	}
+	matchedBasis := ""
+	if skipped := skips["out-of-scope"]; skipped > 0 {
+		matchedBasis = fmt.Sprintf("excluded %d raw registry entries reported as out-of-scope; they do not belong to the declared root population", skipped)
 	}
 	set := comparison.CandidateSet{
-		Class: expectedClass, MatchedCount: matched, EligibleCount: eligible,
-		MatchedPaths:  comparison.PathPopulation{Paths: append([]string{}, paths...), Complete: matchedComplete, Truncation: matchedTruncation},
+		Class: expectedClass, MatchedCount: matched, MatchedCountBasis: matchedBasis, EligibleCount: eligible,
+		MatchedPaths:  comparison.PathPopulation{Paths: append([]string{}, paths...), Complete: matchedComplete, Truncation: matchedTruncation, Basis: matchedBasis},
 		EligiblePaths: comparison.PathPopulation{Paths: paths, Complete: complete, Truncation: truncation},
 		SkipReasons:   skips, Notes: notes,
 	}

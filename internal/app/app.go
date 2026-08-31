@@ -668,7 +668,10 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 			"eligible_candidates": report.EligibleCandidates,
 			"matched_paths":       matchedPaths,
 			"eligible_paths":      eligiblePaths,
-			"retained":            retained,
+			// paths is the storage-inventory/1.0 compatibility alias. New
+			// consumers use the explicitly named populations above.
+			"paths":    append([]string{}, matchedPaths...),
+			"retained": retained,
 		}
 		// A class gated on liveness cannot be tuned without seeing what the
 		// authority said, and "retained: active_claim:indeterminate" repeated
