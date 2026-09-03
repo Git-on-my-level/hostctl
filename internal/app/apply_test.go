@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -259,7 +261,13 @@ func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
 	fixture := newApplyFixture(t)
 	app := fixture.mutatingApp()
 	storage := app.Storage.(*supportedApplyStorage)
-	storage.safety = darwinapfs.New().ProbeApplySafety
+	probe := darwinapfs.New()
+	// This integration test proves apply-time tracked-content recheck. Real lsof
+	// is covered without flake in darwinapfs apply_safety_test.go; a hermetic
+	// closed-world open-handle answer keeps transient fixture handles from racing
+	// the production git safety path this test owns.
+	probe.ApplyRunner = clearLsofApplyRunner{}
+	storage.safety = probe.ProbeApplySafety
 	artifact := fixture.planWithApp(t, app)
 	planPath := writePlanFile(t, artifact)
 	provisionApplyLock(t)
@@ -275,8 +283,9 @@ func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
 	if trackedIndex < 0 {
 		t.Fatal("fixture plan has no file action")
 	}
-	cmd := exec.Command("git", "-C", fixture.targets, "init", "-q")
-	if output, err := cmd.CombinedOutput(); err != nil {
+	initCmd := exec.Command("git", "-C", fixture.targets, "init", "-q")
+	initCmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	if output, err := initCmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, output)
 	}
 	app.ApplyBeforeAction = func(index int, action storageplan.Action) {
@@ -288,6 +297,7 @@ func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := exec.Command("git", "-C", fixture.targets, "add", "--", rel)
+		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git add between plan and apply: %v: %s", err, output)
 		}
@@ -1636,4 +1646,13 @@ func TestReclaimableBytesCountsDirectoryTree(t *testing.T) {
 	if got := reclaimableBytes(root, info, true); got != 20 {
 		t.Fatalf("directory-unit should journal file bytes, got %d", got)
 	}
+}
+
+type clearLsofApplyRunner struct{}
+
+func (clearLsofApplyRunner) Run(ctx context.Context, name string, args ...string) (darwinapfs.ApplyProbeOutput, error) {
+	if name == "/usr/sbin/lsof" {
+		return darwinapfs.ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
+	}
+	return darwinapfs.ExecApplyProbeRunner{}.Run(ctx, name, args...)
 }
