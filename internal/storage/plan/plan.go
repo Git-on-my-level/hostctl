@@ -213,6 +213,9 @@ func Build(input BuildInput) (Artifact, error) {
 			return Artifact{}, fmt.Errorf("class %s was not evaluated", className)
 		}
 		if report.State == "indeterminate" {
+			// The class could not be evaluated (unreadable root, incomplete
+			// discovery). A sibling that failed a sentinel is withheld by eval
+			// without flipping class state; those eligible peers still plan.
 			return Artifact{}, fmt.Errorf("class %s evaluation is indeterminate", className)
 		}
 		artifact.ClassSelectorDigests[className] = report.SelectorDigest

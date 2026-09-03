@@ -3,11 +3,13 @@ package app
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
+	storageeval "hostctl/internal/storage/eval"
 	storageplan "hostctl/internal/storage/plan"
 )
 
@@ -87,6 +89,20 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 	}
 
+	reports := evaluateClasses(storage, a.Now())
+	storage, skipped := autoPlannableStorage(storage, reports)
+	if len(skipped) > 0 && storage == nil {
+		exit := envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", unplannableClassDetails(skipped[0], reports[skipped[0]]))
+		for _, name := range skipped[1:] {
+			envelope.Errors = append(envelope.Errors, contract.Message{
+				Code:    "storage_class_not_plannable",
+				Message: "class evaluation did not satisfy its coverage and safety contract",
+				Details: unplannableClassDetails(name, reports[name]),
+			})
+		}
+		return envelope, exit
+	}
+
 	planning := projectStoragePlan(storageplan.BuildInput{
 		HostID: pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
 		HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities,
@@ -100,7 +116,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	}
 	for name, report := range planning.Reports {
 		if report.State != "healthy" {
-			return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", map[string]any{"class": name, "state": report.State, "report": report})
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", unplannableClassDetails(name, report))
 		}
 	}
 	if planning.Artifact.Limits.Truncated {
@@ -121,7 +137,46 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	envelope, exit := a.applyStorageArtifact(request, source, envelope, planning.Artifact, inProcessPlanOrigin, true, held)
 	envelope.Result = autoResultFrom(planning.Artifact, envelope.Result, capabilities)
 	enrichAutoCapabilityRefusal(&envelope, capabilities)
+	if len(skipped) > 0 {
+		for _, name := range skipped {
+			envelope.Errors = append(envelope.Errors, contract.Message{
+				Code:    "storage_class_not_plannable",
+				Message: "class evaluation did not satisfy its coverage and safety contract",
+				Details: unplannableClassDetails(name, reports[name]),
+			})
+		}
+		envelope.OK = false
+		if exit == contract.ExitOK {
+			exit = contract.ExitPartial
+		}
+	}
 	return envelope, exit
+}
+
+func autoPlannableStorage(storage *config.Storage, reports map[string]storageeval.Report) (*config.Storage, []string) {
+	skipped := make([]string, 0)
+	plannable := map[string]config.Class{}
+	for name, class := range storage.Classes {
+		if reports[name].State == "healthy" {
+			plannable[name] = class
+			continue
+		}
+		skipped = append(skipped, name)
+	}
+	sort.Strings(skipped)
+	if len(plannable) == 0 {
+		return nil, skipped
+	}
+	if len(skipped) == 0 {
+		return storage, nil
+	}
+	filtered := *storage
+	filtered.Classes = plannable
+	return &filtered, skipped
+}
+
+func unplannableClassDetails(name string, report storageeval.Report) map[string]any {
+	return map[string]any{"class": name, "state": report.State, "report": report}
 }
 
 var (

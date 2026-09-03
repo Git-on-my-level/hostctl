@@ -206,6 +206,14 @@ Additionally:
 
 - `auto` MUST consider only `eligibility: auto` policy classes. A `review` class
   is never actionable unattended, whatever else is true.
+- Unscoped `auto` evaluates every auto class independently. A class that is not
+  plannable — missing root, unreadable root, coverage failure — is skipped and
+  reported under `storage_class_not_plannable`; remaining auto classes that
+  satisfied their contract are still planned and applied. Exit is partial (`3`)
+  when any class was skipped after others applied, and refusal (`2`) only when
+  no auto class could be planned. A missing root remains that class's failure;
+  `auto` MUST NOT create missing roots. `storage plan` without `--class` still
+  refuses the whole artifact if any selected class is not plannable.
 - `auto` MUST NOT apply a truncated artifact. When the full eligible set was
   evaluated successfully but its literal projection exceeded a per-class
   budget, `auto` MAY derive a **bounded-progress batch** (§6.1): a newly
@@ -421,7 +429,12 @@ Because classes are independent by construction (§2), class X MAY plan or
 apply while class Y is mid-apply; no correctness property may depend on
 cross-class exclusion. Two classes whose prescriptions claim the same resource
 is a prescription defect: config validation MUST reject an overlap it can
-state, and `doctor` MUST report one it observes. The prescription source is
+state, and `doctor` MUST report one it observes. One stated exception:
+`worktree_artifacts` (staged generated-artifact basenames) and
+`worktree_reclaim` (linked worktree roots) MAY share a path window. They
+select different candidate kinds, so the pair is disjoint by handler rather
+than by `exclude_globs`. That is not cross-class ordering: either class
+still applies independently. The prescription source is
 the one shared input, and it needs no cross-class lock: every apply binds the
 content digest it read once, so a concurrent config update invalidates
 remaining actions through the per-action re-check rather than through
@@ -1210,7 +1223,11 @@ worktree-shaped directory, which this class can then never touch again — a
 crash would strand precisely what the class exists to remove.
 
 Gating is candidate-atomic (§6): the verdict is computed once per candidate and
-MUST NOT be invalidated by the same run's own removals.
+MUST NOT be invalidated by the same run's own removals. A sibling that is
+ineligible, or that could not itself be evaluated, MUST NOT veto candidates
+that already passed. Class-level `indeterminate` means the class could not be
+evaluated at all — an unreadable root, incomplete root discovery — not that one
+nested path failed a sentinel.
 
 **Coverage and the silent-failure shape.** Beyond §7's floors, doctor MUST make
 two assertions for this kind.

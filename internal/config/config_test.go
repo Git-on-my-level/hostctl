@@ -810,7 +810,48 @@ func TestAutoWorktreeReclaimRequiresActiveClaim(t *testing.T) {
 	}
 }
 
+func TestWorktreeArtifactAndReclaimMayShareRoot(t *testing.T) {
+	root := Root{Path: "/tmp/worktrees", MaxDepth: 2, AllChildren: false, ExcludeNames: []string{}}
+	artifacts := Class{
+		Eligibility: "auto", Handler: "worktree_artifacts",
+		HandlerParameters: HandlerParameters{Discovery: Discovery{
+			Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 2,
+			ArtifactNames: []string{".build"}, ArtifactMaxDepth: 6, PruneAtArtifactMatch: true,
+		}, SubActions: []SubAction{}},
+		Roots:            []Root{root},
+		Age:              AgePolicy{Source: "self"},
+		Coverage:         Coverage{MinDiscoveredItems: 0, AllowNoMatches: &NoMatchesException{Reason: "fixture", ExpiresAt: "2099-01-01T00:00:00Z"}},
+		Description:      "artifacts",
+		ProtectMarkers:   []string{"DISK_SPACE_KEEP"},
+		RequireSentinels: []string{},
+	}
+	reclaim := Class{
+		Eligibility: "auto", Handler: "worktree_reclaim",
+		Destroy:           &Destroy{Scope: "worktree"},
+		VcsSynced:         &VcsSynced{Remote: "origin"},
+		ActiveClaim:       &ActiveClaim{AuthorityID: "process-cwd", Document: "/tmp/claims.json"},
+		HandlerParameters: HandlerParameters{Discovery: Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 2}, SubActions: []SubAction{}},
+		Roots:             []Root{root},
+		Age:               AgePolicy{Source: "self"},
+		Coverage:          Coverage{MinDiscoveredItems: 0, AllowNoMatches: &NoMatchesException{Reason: "fixture", ExpiresAt: "2099-01-01T00:00:00Z"}},
+		Description:       "reclaim",
+		ProtectMarkers:    []string{"DISK_SPACE_KEEP"},
+	}
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{"worktree-artifacts": artifacts, "worktrees": reclaim}
+	diagnostics := validateStorage(&s)
+	if hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
+		t.Fatalf("complementary phases still overlap: %s", formatDiagnostics(diagnostics))
+	}
+	if len(diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %s", formatDiagnostics(diagnostics))
+	}
+}
+
 func snapshot(t *testing.T, root string) string {
+
 	t.Helper()
 	var records []string
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {

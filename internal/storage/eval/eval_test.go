@@ -242,6 +242,110 @@ func TestUnmappedArtifactNamesAreVisibleAndNonCounting(t *testing.T) {
 	}
 }
 
+// A nested `build` inside an in-progress `.<artifact>.seeding*` tree is not a
+// class candidate. Matching it is a false discovery: the tree is a package
+// manager's incomplete copy, and its nested build dirs fail the manifest
+// sentinel while poisoning sibling evaluation.
+func TestStagedDiscoverySkipsIncompleteSeedingTrees(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "worktree")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(testGitBinary(), args...)
+		cmd.Dir = worktree
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(worktree, "Package.swift"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(worktree, ".build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seeding := filepath.Join(worktree, ".node_modules.seeding.12345", "gaxios", "build")
+	if err := os.MkdirAll(seeding, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Handler = "worktree_artifacts"
+	class.HandlerParameters.Discovery = config.Discovery{
+		Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1,
+		ArtifactNames: []string{".build", "build", "node_modules"}, ArtifactMaxDepth: 8, PruneAtArtifactMatch: true,
+	}
+	class.Sentinels = map[string]config.Sentinel{"manifest": {Type: "parent_has_file", ParentFilesByCandidate: map[string]config.ParentFiles{".build": {AllOf: []string{"Package.swift"}}, "build": {AllOf: []string{"Package.swift"}}}}}
+	class.RequireSentinels = []string{"manifest"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	report := Evaluate("artifacts", class, time.Now().Add(time.Second))
+	if report.State != "healthy" {
+		t.Fatalf("seeding-tree false discovery made the class unevaluable: state=%s evidence=%+v", report.State, report.EvidenceSample)
+	}
+	if report.MatchedCandidates != 1 || report.EligibleCandidates != 1 {
+		t.Fatalf("matched=%d eligible=%d want 1/1; seeding nested build must not be discovered: paths=%v evidence=%+v",
+			report.MatchedCandidates, report.EligibleCandidates, report.MatchedPaths, report.EvidenceSample)
+	}
+	if filepath.Base(report.Candidates[0].Path) != ".build" {
+		t.Fatalf("planned candidate was %s, want .build", report.Candidates[0].Path)
+	}
+	for _, path := range report.MatchedPaths {
+		if strings.Contains(path, ".node_modules.seeding") {
+			t.Fatalf("seeding tree was discovered: %s", path)
+		}
+	}
+}
+
+// A peer whose git sentinel cannot be evaluated must not flip the class to
+// indeterminate or veto a sibling that already passed. Class-level
+// indeterminate is an unevaluable class, not one nested candidate.
+func TestPeerSentinelErrorDoesNotMakeClassIndeterminate(t *testing.T) {
+	root := t.TempDir()
+	good := filepath.Join(root, "good")
+	if err := os.MkdirAll(filepath.Join(good, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(testGitBinary(), args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run(good, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(good, ".gitignore"), []byte("build\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "bad", "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Roots[0].MaxDepth = 2
+	class.Roots[0].ExcludeNames = []string{".git"}
+	class.NameGlobs = []string{"build"}
+	class.Sentinels = map[string]config.Sentinel{"ignored": {Type: "git_ignored"}}
+	class.RequireSentinels = []string{"ignored"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 2}
+	report := Evaluate("artifacts", class, time.Now().Add(time.Second))
+	if report.MatchedCandidates != 2 {
+		t.Fatalf("matched=%d want 2: paths=%v", report.MatchedCandidates, report.MatchedPaths)
+	}
+	if report.State != "healthy" {
+		t.Fatalf("a peer sentinel error vetoed the class: state=%s evidence=%+v withheld=%+v", report.State, report.EvidenceSample, report.Withheld)
+	}
+	if report.EligibleCandidates != 1 {
+		t.Fatalf("eligible=%d want 1: candidates=%+v withheld=%+v", report.EligibleCandidates, report.Candidates, report.Withheld)
+	}
+	if filepath.Base(filepath.Dir(report.Candidates[0].Path)) != "good" {
+		t.Fatalf("eligible candidate was %s, want good/build", report.Candidates[0].Path)
+	}
+}
+
 func TestEligibleFloorIsOptionalAndZeroEligibleCanBeHealthy(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "fresh"), 0o755); err != nil {

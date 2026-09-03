@@ -894,8 +894,8 @@
     },
     "storage_class_not_plannable": {
       "kind": "error",
-      "meaning": "storage plan refused because a selected class evaluation did not satisfy its coverage and safety contract.",
-      "remediation": "Run `hostctl storage doctor` to see the class findings, fix the cause, then re-run `hostctl storage plan`; use --class to scope to a healthy class."
+      "meaning": "A selected class evaluation did not satisfy its coverage and safety contract, so that class was not planned. Unscoped storage auto skips the class and continues with other auto classes; storage plan without --class still refuses the whole artifact.",
+      "remediation": "Run `hostctl storage doctor` to see the class findings and fix the cause (often a missing root). Unscoped auto already continues with other healthy auto classes; `storage plan --class NAME` scopes an attended plan to a healthy class."
     },
     "storage_class_not_reviewable": {
       "kind": "error",

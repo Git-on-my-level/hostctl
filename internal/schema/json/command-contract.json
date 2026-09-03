@@ -315,7 +315,7 @@
     },
     "storage.auto": {
       "argv": ["storage", "auto"],
-      "description": "Unattended plan-and-apply in one process while holding one exclusive class lock. Considers only eligibility:auto classes, refuses a truncated plan, never prompts, and emits the plan artifact plus per-action outcomes. Not a shortcut around apply's gates (SPEC section 5).",
+      "description": "Unattended plan-and-apply in one process while holding one exclusive class lock. Considers only eligibility:auto classes, skips an unplannable auto class and continues with the others, refuses a truncated plan, never prompts, and emits the plan artifact plus per-action outcomes. Not a shortcut around apply's gates (SPEC section 5).",
       "side_effect_class": "local_operational_write",
       "requires_ready_config": true,
       "allowed_exits": [0, 2, 3, 4, 5],
