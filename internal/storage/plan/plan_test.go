@@ -341,6 +341,81 @@ func TestWorktreeReclaimPlanEndsWithAdminDir(t *testing.T) {
 	}
 }
 
+// Eligible siblings must still become actions when a peer candidate's gate is
+// indeterminate. Planning the class is refused only when the class itself
+// could not be evaluated (unreadable root), not because one nested path failed
+// a sentinel probe.
+func TestBuildPlansEligibleSiblingsWhenAPeerGateIsIndeterminate(t *testing.T) {
+	root := t.TempDir()
+	good := filepath.Join(root, "good")
+	if err := os.MkdirAll(filepath.Join(good, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		if _, err := os.Stat("/usr/bin/git"); err == nil {
+			cmd = exec.Command("/usr/bin/git", args...)
+		}
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run(good, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(good, ".gitignore"), []byte("build\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "bad", "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 2, ExcludeNames: []string{".git"}}}, NameGlobs: []string{"build"}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{"ignored": {Type: "git_ignored"}}, RequireSentinels: []string{"ignored"}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 2}}
+	report := eval.Evaluate("artifacts", class, time.Now().Add(time.Second))
+	if report.State != "healthy" || report.EligibleCandidates != 1 {
+		t.Fatalf("fixture did not produce one eligible sibling: state=%s eligible=%d evidence=%+v", report.State, report.EligibleCandidates, report.EvidenceSample)
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"artifacts": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 100
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "2.1.0", HostctlVersion: "0.5.2", Now: time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Reports: map[string]eval.Report{"artifacts": report}})
+	if err != nil {
+		t.Fatalf("eligible siblings were refused because a peer was indeterminate: %v", err)
+	}
+	if artifact.ClassCounts["artifacts"].PlannedCandidates != 1 {
+		t.Fatalf("planned_candidates=%d want 1: %+v", artifact.ClassCounts["artifacts"].PlannedCandidates, artifact.ClassCounts)
+	}
+	for _, action := range artifact.Actions {
+		if strings.Contains(action.Path, string(filepath.Separator)+"bad"+string(filepath.Separator)) || strings.HasSuffix(action.Path, string(filepath.Separator)+"bad") {
+			t.Fatalf("ineligible peer was planned: %+v", action)
+		}
+	}
+}
+
+func TestBuildRefusesAClassWhoseRootCouldNotBeEvaluated(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(file, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := filepath.Join(file, "child")
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: unreadable, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 0, MinMatchedItems: 0}}
+	report := eval.Evaluate("broken", class, time.Now().Add(time.Second))
+	if report.State != "indeterminate" {
+		t.Fatalf("ENOTDIR root state=%s want indeterminate", report.State)
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"broken": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 100
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	_, err := Build(BuildInput{HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "2.1.0", HostctlVersion: "0.5.2", Now: time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Reports: map[string]eval.Report{"broken": report}})
+	if err == nil {
+		t.Fatal("an unevaluable class was planned")
+	}
+}
+
 func TestWorktreeArtifactsPlanOneActionForAFatTree(t *testing.T) {
 	root := t.TempDir()
 	venv := filepath.Join(root, ".venv")

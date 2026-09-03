@@ -200,6 +200,9 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "build product client plist", ignore: ".build/\n", path: ".build/GoogleService-Info.plist", content: "public client metadata", safe: true},
 		{name: "compiled client configuration", ignore: ".build/\n", path: ".build/debug/Product.app/GoogleService-Info.plist", content: "public client metadata", safe: true},
 		{name: "ignored source client configuration", ignore: "GoogleService-Info.plist\n", path: "GoogleService-Info.plist", content: "local source", wantCode: "ignored_content_not_allowlisted"},
+		{name: "test capture scratch", ignore: "backend/_temp/\n", path: "backend/_temp/161cbc49-d8ec-4fe1-8d70-72cd6cc1ad84_exact.wav", content: "RIFF", safe: true},
+		{name: "local harness output", ignore: ".harness/\n", path: "desktop/macos/.harness/run.log", content: "ok", safe: true},
+		{name: "generated pr body", ignore: "PR_BODY.md\n", path: "PR_BODY.md", content: "body", safe: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

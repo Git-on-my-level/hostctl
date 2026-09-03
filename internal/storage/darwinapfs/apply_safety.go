@@ -79,6 +79,10 @@ var generatedArtifactComponents = map[string]string{
 	"local-signing":                  "local development signing metadata",
 	".flutter-plugins-dependencies":  "Flutter generated plugin metadata",
 	"GeneratedPluginRegistrant.java": "Flutter generated plugin registrant",
+	"_temp":                          "test capture and fixture scratch",
+	".harness":                       "local test-harness output",
+	"PR_BODY.md":                     "generated pull-request body",
+	"pr-body.md":                     "generated pull-request body",
 }
 
 var credentialMarkerNames = map[string]struct{}{

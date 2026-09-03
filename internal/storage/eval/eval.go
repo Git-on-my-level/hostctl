@@ -236,7 +236,6 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 				if recordVanished(&report, path, err) {
 					continue
 				}
-				report.State = "indeterminate"
 				addEvidence(&report, path, "indeterminate", err.Error())
 				continue
 			}
@@ -250,7 +249,6 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 				if recordVanished(&report, path, err) {
 					continue
 				}
-				report.State = "indeterminate"
 				addEvidence(&report, path, "indeterminate", err.Error())
 				continue
 			}
@@ -275,8 +273,9 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 			if recordVanished(&report, path, err) {
 				continue
 			}
-			report.State = "indeterminate"
+			candidate.Reason = "indeterminate:" + err.Error()
 			addEvidence(&report, path, "indeterminate", err.Error())
+			report.Withheld = append(report.Withheld, candidate)
 			continue
 		}
 		items = append(items, evaluatedCandidate{candidate, safe, pinned})
@@ -310,8 +309,26 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		return report.Candidates[i].AgeTime.Before(report.Candidates[j].AgeTime)
 	})
 	report.EligibleCandidates = len(report.Candidates)
+	if report.State == "healthy" && report.EligibleCandidates == 0 && withheldOnlyUnevaluable(&report) {
+		report.State = "indeterminate"
+	}
 	coverageAssertions(class, now, &report)
 	return report
+}
+
+// withheldOnlyUnevaluable is SPEC §11.1 saturation: every matched candidate
+// was unevaluable. A sibling that was ineligible, retained, or eligible means
+// the class was evaluated and stays healthy.
+func withheldOnlyUnevaluable(report *Report) bool {
+	if report.MatchedCandidates == 0 || len(report.Withheld) == 0 {
+		return false
+	}
+	for _, candidate := range report.Withheld {
+		if !strings.HasPrefix(candidate.Reason, "indeterminate:") {
+			return false
+		}
+	}
+	return true
 }
 
 func discoverBounded(root config.Root, class config.Class, report *Report) ([]string, error) {
@@ -427,6 +444,9 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 			if path == worktree {
 				return nil
 			}
+			if entry.IsDir() && seedingArtifactName(entry.Name(), d.ArtifactNames) {
+				return filepath.SkipDir
+			}
 			rel, _ := filepath.Rel(worktree, path)
 			if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
 				if entry.IsDir() {
@@ -532,6 +552,23 @@ func reportOutsideScope(class config.Class, report *Report) {
 			addEvidence(report, path, "worktree_outside_scope", "registry names a worktree under no configured root")
 		}
 	}
+}
+
+// seedingArtifactName reports an in-progress copy of a named artifact:
+// `.<artifact>.seeding` or `.<artifact>.seeding.<id>`. Matching nested
+// artifact names inside that tree is a false discovery, not a class-level
+// evaluation failure.
+func seedingArtifactName(name string, artifactNames []string) bool {
+	for _, artifact := range artifactNames {
+		if artifact == "" {
+			continue
+		}
+		prefix := "." + artifact + ".seeding"
+		if name == prefix || strings.HasPrefix(name, prefix+".") {
+			return true
+		}
+	}
+	return false
 }
 
 func selectorMatches(path, name string, isDir, allChildren bool, class config.Class) (bool, error) {

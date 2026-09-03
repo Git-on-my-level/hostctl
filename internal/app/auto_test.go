@@ -294,6 +294,65 @@ func TestStorageAutoDoesNotWriteSupervisorUnits(t *testing.T) {
 	}
 }
 
+func TestStorageAutoContinuesWhenOneAutoClassHasAMissingRoot(t *testing.T) {
+	fixture := newApplyFixture(t)
+	missingRoot := filepath.Join(fixture.root, "missing-root-never-created")
+	healthy := classJSON(t, fixture.targets, "auto", 4)
+	broken := classJSON(t, missingRoot, "auto", 1)
+	writeCommittedStorageConfig(t, fixture, 500, fmt.Sprintf(`"targets":%s,"broken-roots":%s`, healthy, broken))
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+	beforeMissing, err := os.Lstat(missingRoot)
+	if err == nil {
+		t.Fatalf("fixture mkdir'd the missing root: %+v", beforeMissing)
+	}
+
+	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+	if exit != contract.ExitPartial || envelope.OK {
+		t.Fatalf("missing-root class aborted the tick or reported complete success: exit=%d ok=%v envelope=%+v", exit, envelope.OK, envelope)
+	}
+	if !envelopeNamesClass(envelope, "broken-roots") {
+		t.Fatalf("envelope did not name the failed class: errors=%+v", envelope.Errors)
+	}
+	result := autoResultOf(t, envelope)
+	assertAutoResultMatchesSchema(t, result)
+	if stringSliceContains(result.Plan.StorageClasses, "broken-roots") {
+		t.Fatalf("unplannable class was planned: %v", result.Plan.StorageClasses)
+	}
+	if !stringSliceContains(result.Plan.StorageClasses, "targets") {
+		t.Fatalf("healthy class missing from plan: %v", result.Plan.StorageClasses)
+	}
+	if result.Summary.Applied == 0 {
+		t.Fatalf("healthy class was not applied: %+v", result.Summary)
+	}
+	for _, name := range []string{"keep", "gone", "swapped", "blocked"} {
+		if _, err := os.Lstat(filepath.Join(fixture.targets, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("healthy class candidate %s still present: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(missingRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("auto created the missing root: %v", err)
+	}
+
+	named := fixture.mutatingApp()
+	namedEnvelope, namedExit := named.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir, Class: "broken-roots"})
+	if namedExit != contract.ExitRefusal || namedEnvelope.OK {
+		t.Fatalf("named missing-root class: exit=%d envelope=%+v", namedExit, namedEnvelope)
+	}
+}
+
+func envelopeNamesClass(envelope contract.Envelope, class string) bool {
+	for _, message := range envelope.Errors {
+		if message.Code != "storage_class_not_plannable" {
+			continue
+		}
+		if message.Details["class"] == class {
+			return true
+		}
+	}
+	return false
+}
+
 func TestStorageAutoNoEligibleClasses(t *testing.T) {
 	fixture := newApplyFixture(t)
 	rewriteClassEligibility(t, fixture, "targets", "review")

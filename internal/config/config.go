@@ -1199,7 +1199,26 @@ func rootsProvablyOverlap(left Root, leftClass Class, right Root, rightClass Cla
 	if selectionCoveredByExclusions(left, right, rightClass) || selectionCoveredByExclusions(right, left, leftClass) {
 		return false
 	}
+	// Artifact strip and whole-tree reclaim are sequential phases on the
+	// same worktree root: one selects generated artifact basenames, the
+	// other selects linked worktree roots. That pair is disjoint by
+	// handler, not by exclude_globs.
+	if complementaryWorktreePhases(leftClass, rightClass) {
+		return false
+	}
 	return true
+}
+
+func complementaryWorktreePhases(left, right Class) bool {
+	return (worktreeArtifactPhase(left) && worktreeReclaimPhase(right)) || (worktreeArtifactPhase(right) && worktreeReclaimPhase(left))
+}
+
+func worktreeArtifactPhase(class Class) bool {
+	return class.Handler == "worktree_artifacts" && class.HandlerParameters.Discovery.Mode == "staged_worktrees"
+}
+
+func worktreeReclaimPhase(class Class) bool {
+	return class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" && class.HandlerParameters.Discovery.Mode == "linked_worktrees"
 }
 
 func rootWindowsOverlap(left, right Root) bool {
