@@ -83,6 +83,8 @@ var generatedArtifactComponents = map[string]string{
 	".harness":                       "local test-harness output",
 	"PR_BODY.md":                     "generated pull-request body",
 	"pr-body.md":                     "generated pull-request body",
+	".next":                          "Next.js build output",
+	"BUILD_ID":                       "Next.js build identity stamp",
 }
 
 var credentialMarkerNames = map[string]struct{}{
