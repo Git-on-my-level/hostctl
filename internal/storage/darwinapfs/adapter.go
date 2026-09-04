@@ -48,7 +48,7 @@ type Adapter struct {
 }
 
 func New() *Adapter {
-	return &Adapter{Runner: ExecRunner{}, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: executableToolProbe, Now: time.Now, Timeout: 5 * time.Second, DirectoryProbeTimeout: 60 * time.Second, AllocUnit: statfsAllocationUnit, RootDevice: statfsRootDevice}
+	return &Adapter{Runner: ExecRunner{}, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: executableToolProbe, Now: time.Now, Timeout: 30 * time.Second, DirectoryProbeTimeout: 60 * time.Second, AllocUnit: statfsAllocationUnit, RootDevice: statfsRootDevice}
 }
 
 func (*Adapter) AdapterID() string { return AdapterID }

@@ -658,3 +658,12 @@ func requireDarwinProbeTools(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedArtifactPathAllowsNextBuildID(t *testing.T) {
+	if !generatedArtifactPath("web/frontend/.next/BUILD_ID") {
+		t.Fatal("expected .next/BUILD_ID to be a generated artifact")
+	}
+	if generatedArtifactPath("web/frontend/src/page.tsx") {
+		t.Fatal("did not expect a source file to be a generated artifact")
+	}
+}
