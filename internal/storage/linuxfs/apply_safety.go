@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
 )
@@ -16,10 +17,30 @@ import (
 const procPath = "/proc"
 
 func (a *Adapter) readDir(path string) ([]os.DirEntry, error) {
+	entries, err := a.readDirSource(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) > boundedfs.MaxEntries {
+		return nil, fmt.Errorf("directory %s contains more than %d entries", path, boundedfs.MaxEntries)
+	}
+	return entries, nil
+}
+
+func (a *Adapter) readDirSource(path string) ([]os.DirEntry, error) {
 	if a.ReadDir != nil {
 		return a.ReadDir(path)
 	}
-	return os.ReadDir(path)
+	directory, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	entries, err := directory.ReadDir(boundedfs.MaxEntries + 1)
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
 }
 
 func (a *Adapter) readLink(path string) (string, error) {
