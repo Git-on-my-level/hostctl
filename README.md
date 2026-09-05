@@ -1,7 +1,7 @@
 # hostctl
 
 A CLI for agents to operate a host, where prescriptions are baked in as logic
-rather than prose.
+rather than prose. Licensed under [MIT](LICENSE).
 
 `hostctl` is a stable, typed, agent-facing contract over mechanisms that differ
 per machine. Hand it any machine you own and it answers what is true there, what
