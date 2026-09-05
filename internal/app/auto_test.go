@@ -14,6 +14,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
+	"hostctl/internal/maintenance"
 	"hostctl/internal/schema"
 	"hostctl/internal/storage/model"
 )
@@ -474,5 +475,30 @@ func commitFixtureConfig(t *testing.T, root string) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
+	}
+}
+
+func TestScopedAutoReleasesLockWithoutClaimingScheduledSuccess(t *testing.T) {
+	fixture, _ := newMixedEligibilityFixture(t)
+	a := fixture.mutatingApp()
+	provisionApplyLock(t)
+	envelope, exit := a.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir, Class: "targets"})
+	if exit != contract.ExitOK {
+		t.Fatal(exit, envelope.Errors)
+	}
+	if autoResultOf(t, envelope).Lock.Acquired {
+		t.Fatal("reported a retained lock after scoped auto returned")
+	}
+	held, err := lock.AcquireExclusive("storage")
+	if err != nil {
+		t.Fatal("scoped run retained lock", err)
+	}
+	held.Close()
+	store, err := maintenance.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Read(); !os.IsNotExist(err) {
+		t.Fatal("scoped run created whole-host freshness", err)
 	}
 }

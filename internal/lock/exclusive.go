@@ -165,7 +165,7 @@ func AcquireSharedClass(class string) (*SharedClass, error) {
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_RDONLY, 0)
+	file, err := openLock(path, syscall.O_RDONLY)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("open class lock %s: %w", path, ErrLockInodeAbsent)
@@ -224,7 +224,7 @@ func AcquireExclusive(class string) (*Exclusive, error) {
 func AcquireExclusiveAt(path string) (*Exclusive, error) {
 	// O_RDWR without O_CREATE: the absence of the inode is information, and
 	// creating it would destroy that information.
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	file, err := openLock(path, syscall.O_RDWR)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("open class lock %s: %w", path, ErrLockInodeAbsent)
@@ -271,4 +271,43 @@ func (e *Exclusive) Close() error {
 		return fmt.Errorf("unlock class inode %s: %w", e.path, unlockErr)
 	}
 	return closeErr
+}
+
+func openLock(path string, flags int) (*os.File, error) {
+	fd, err := syscall.Open(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), path)
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || !ok || int(st.Uid) != os.Geteuid() {
+		file.Close()
+		return nil, ErrLockInodeInsecure
+	}
+	return file, nil
+}
+
+// Verify fails when the open lock has been closed or its pathname now names a
+// different inode. Callers still must never replace a provisioned lock inode.
+func (e *Exclusive) Verify() error {
+	if e == nil || e.file == nil {
+		return errors.New("exclusive lock is not held")
+	}
+	opened, err := e.file.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := os.Lstat(e.path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(opened, current) || !current.Mode().IsRegular() {
+		return ErrLockInodeInsecure
+	}
+	return nil
 }

@@ -41,7 +41,9 @@ that `agentctl` exists: the one place they meet is a generic gate asking whether
 another authority still claims a directory, which is the only honest way to
 avoid reclaiming a worktree an agent is working in right now. Planning and
 mutating apply each ask that authority; a plan-time absence is never reused as
-proof that nobody claimed the directory before apply.
+proof that nobody claimed the directory before apply. Destructive apply now also
+requires the authority's start/release protocol to share the storage lock; a
+periodic observation alone is not reclamation permission.
 
 `hostctl` does not orchestrate fleets and does not report on them. A fleet
 observer observes and reports; `hostctl` acts and answers; `hostctl`'s
@@ -56,7 +58,17 @@ Status: the contract kernel is implemented for Darwin/APFS and Linux filesystems
 native `services`, and the headed/headless `secrets` class are implemented.
 Secrets values never have a CLI get surface: status and
 inventory are attributes-only, doctor performs configured audited
-read-and-discard verification, and set is attended and overwrite-gated.
+read-and-discard verification, and set is attended and overwrite-gated by default.
+An exact file/sealed reference can opt into absent-only unattended creation.
+`secrets resolve` returns native consumption selectors, never values. Managed
+workspace admission and retention use a durable ownership ledger under the same
+storage lock as cleanup; reservations are explicitly not hard quotas.
+
+See [Agent host lifecycle](docs/agent-host-lifecycle.md) for setup, new workflows,
+guarantees, and the required external-claims migration. The
+[implementation and verification report](docs/implementation-review-followup.md)
+records what was tested and what still needs native validation.
+
 Available commands are:
 
 ```text
@@ -75,7 +87,12 @@ hostctl storage auto
 hostctl secrets status
 hostctl secrets inventory
 hostctl secrets doctor
-hostctl secrets set --ref NAME --attended [--overwrite]
+hostctl secrets set --ref NAME [--attended] [--overwrite]
+hostctl secrets resolve --ref NAME
+hostctl workspace status [--ref ID]
+hostctl workspace acquire --ref ID --owner EXECUTION --bytes COUNT
+hostctl workspace renew --ref ID --owner EXECUTION
+hostctl workspace release --ref ID --owner EXECUTION
 hostctl packages status|inventory|doctor
 hostctl managed-files status|inventory|doctor
 hostctl managed-files plan
@@ -96,14 +113,18 @@ hostctl version
 
 An explicit `--config DIR` always wins. Otherwise, a configured source selects
 this host's prescription by its probed `host_id` from
-`hosts/<name>/<class>/*.{json,yaml,yml}`. The managed checkout is a
+`hosts/<name>/host.json` or a supported class prescription.
+Legacy storage JSON/YAML remains supported; other classes use their declared
+JSON files. A secrets-only host no longer requires a storage file. The managed checkout is a
 cache: edit and review in the private authoring repository, then run `config
 source update`. Status and context expose the applied/checkout commits,
 cleanliness, selected file, and content digests. Read-only commands never
 fetch. Update is explicit and fast-forward only.
 
-`make release VERSION=vX.Y.Z` builds stamped `darwin/arm64` and `linux/amd64`
-binaries plus `SHA256SUMS`. Install without a target Go toolchain using:
+On macOS, `make release VERSION=vX.Y.Z` builds stamped `darwin/arm64` and
+`linux/amd64` binaries plus `SHA256SUMS`. Use `DARWIN_ARCH=amd64` on Intel Macs.
+Darwin releases require CGO and native execution of the signed artifact to verify
+Keychain support. On Linux use `make release-linux VERSION=vX.Y.Z`. Install without a target Go toolchain using:
 
 ```text
 scripts/install.sh --binary dist/hostctl_vX.Y.Z_darwin_arm64 --plan

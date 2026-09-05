@@ -1,14 +1,16 @@
 package vcs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -37,7 +39,7 @@ func IsRegisteredLinked(path string) (bool, error) {
 	if _, err := os.Stat(gitDir); err != nil {
 		return false, nil
 	}
-	out, err := exec.Command(gittool.Path, "--git-dir", gitDir, "worktree", "list", "--porcelain").CombinedOutput()
+	out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", gitDir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return false, err
 	}
@@ -72,7 +74,10 @@ func AdminDir(path string) (string, error) {
 // CommonGitDir resolves the shared repository git directory from a worktree
 // gitdir so one registry is enumerated once per repository.
 func CommonGitDir(gitDir string) (string, error) {
-	out, err := exec.Command(gittool.Path, "--git-dir", gitDir, "rev-parse", "--git-common-dir").CombinedOutput()
+	return commonGitDirContext(context.Background(), gitDir)
+}
+func commonGitDirContext(ctx context.Context, gitDir string) (string, error) {
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", gitDir, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return "", err
 	}
@@ -88,18 +93,17 @@ func CommonGitDir(gitDir string) (string, error) {
 
 // RemoveLinked deregisters and deletes a registered linked worktree through
 // Git. It never uses --force: dirty, locked, or in-use trees must fail closed.
-func RemoveLinked(path string) error {
+func RemoveLinked(path string) error { return RemoveLinkedContext(context.Background(), path) }
+func RemoveLinkedContext(ctx context.Context, path string) error {
 	gitDir, err := resolveGitDir(path)
 	if err != nil {
 		return fmt.Errorf("worktree gitdir: %w", err)
 	}
-	common, err := CommonGitDir(gitDir)
+	common, err := commonGitDirContext(ctx, gitDir)
 	if err != nil {
 		return fmt.Errorf("worktree common gitdir: %w", err)
 	}
-	cmd := exec.Command(gittool.Path, "--git-dir", common, "worktree", "remove", "--", path)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.CombinedOutput()
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, gittool.Path, "--git-dir", common, "worktree", "remove", "--", path)
 	if err != nil {
 		return fmt.Errorf("git worktree remove -- %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
 	}
@@ -112,7 +116,7 @@ func ListRegistered(gitDir string) ([]string, error) {
 	if err != nil {
 		common = gitDir
 	}
-	out, err := exec.Command(gittool.Path, "--git-dir", common, "worktree", "list", "--porcelain").CombinedOutput()
+	out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", common, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}

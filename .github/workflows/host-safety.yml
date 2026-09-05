@@ -1,0 +1,30 @@
+name: Host safety contracts
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: make fmt-check vet test test-scripts test-race check-bundles
+      - name: Native macOS release feature smoke test
+        if: runner.os == 'macOS'
+        run: make release-darwin DARWIN_ARCH="$(go env GOHOSTARCH)" VERSION=ci
+      - name: Linux release
+        if: runner.os == 'Linux'
+        run: make release-linux VERSION=ci
+      - name: Reduced Darwin build must report unavailable Keychain
+        if: runner.os == 'macOS'
+        run: CGO_ENABLED=0 go test ./internal/secrets/darwinkeychain

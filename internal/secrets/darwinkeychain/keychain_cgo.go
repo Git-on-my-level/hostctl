@@ -263,6 +263,9 @@ type keychainHandle struct {
 	reference C.SecKeychainRef
 }
 
+// NativeAvailable reports the compiled Security.framework implementation.
+const NativeAvailable = true
+
 func keychainPresence(account, service string) int {
 	return keychainPresenceAt(nil, account, service)
 }

@@ -19,14 +19,17 @@
 package claims
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
+
+	"hostctl/internal/strictjson"
 )
 
 // Verdict is one candidate's active-claim outcome.
@@ -80,12 +83,13 @@ const (
 
 // Document is a claims-v1 document as published by an authority.
 type Document struct {
-	Protocol      string   `json:"protocol"`
-	AuthorityID   string   `json:"authority_id"`
-	GeneratedAt   string   `json:"generated_at"`
-	TTLSeconds    int64    `json:"ttl_seconds"`
-	CoverageRoots []string `json:"coverage_roots"`
-	Claims        []Claim  `json:"claims"`
+	Protocol      string        `json:"protocol"`
+	AuthorityID   string        `json:"authority_id"`
+	GeneratedAt   string        `json:"generated_at"`
+	TTLSeconds    int64         `json:"ttl_seconds"`
+	CoverageRoots []string      `json:"coverage_roots"`
+	Claims        []Claim       `json:"claims"`
+	Coordination  *Coordination `json:"coordination,omitempty"`
 }
 
 // Claim is one location the authority currently considers held by
@@ -154,7 +158,7 @@ func Ask(path, authorityID string, now time.Time) Probe {
 		return probe
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := readDocument(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return fail(CodeAbsent, "no claims document exists at the prescribed path, so no authority is answering", map[string]any{"error": err.Error()})
@@ -201,7 +205,7 @@ func Ask(path, authorityID string, now time.Time) Probe {
 // details under one code.
 func decode(data []byte) (Document, string) {
 	var document Document
-	if err := json.Unmarshal(data, &document); err != nil {
+	if err := strictjson.Decode(data, &document); err != nil {
 		return document, "not valid JSON: " + err.Error()
 	}
 	if document.Protocol != Protocol {
@@ -293,4 +297,28 @@ func contains(ancestor, descendant string) bool {
 		return true
 	}
 	return strings.HasPrefix(descendant, strings.TrimSuffix(ancestor, string(filepath.Separator))+string(filepath.Separator))
+}
+
+// Old observation-only publishers remain readable, but cannot authorize mutation
+// when an active-claim policy is in use. See VerifyCoordination.
+func readDocument(path string) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !ok || int(owner.Uid) != os.Geteuid() || info.Size() > 4<<20 {
+		return nil, errors.New("claims document is not an owned mode-0600 bounded regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, (4<<20)+1))
+	if len(data) > 4<<20 {
+		return nil, errors.New("claims document exceeds 4 MiB")
+	}
+	return data, err
 }

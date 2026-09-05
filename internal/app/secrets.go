@@ -65,6 +65,9 @@ func (a *App) runSecrets(request Request, source config.Source, envelope contrac
 	if request.Command == "secrets.set" {
 		return a.runSecretSet(request, source, envelope, prescription)
 	}
+	if request.Command == "secrets.resolve" {
+		return a.runSecretResolve(request, source, envelope, prescription)
+	}
 	journal, journalErr := secrets.DefaultJournal()
 	if journalErr != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "secret_journal_unavailable", "secrets access journal path could not be resolved", map[string]any{"error": journalErr.Error()})
@@ -231,12 +234,12 @@ func (a *App) doctorSecrets(envelope contract.Envelope, prescription *secretconf
 }
 
 func (a *App) runSecretSet(request Request, source config.Source, envelope contract.Envelope, prescription *secretconfig.Config) (contract.Envelope, int) {
-	if !request.Attended {
-		return envelope, envelope.Fail(contract.ExitRefusal, "secret_set_attendance_required", "secret set requires an explicit attended invocation", map[string]any{"reference": request.SecretRef})
-	}
 	ref, ok := prescription.References[request.SecretRef]
 	if !ok {
 		return envelope, envelope.Fail(contract.ExitConfig, "secret_reference_unknown", "secret reference is not prescribed", map[string]any{"reference": request.SecretRef})
+	}
+	if !request.Attended && (ref.CreatePolicy != "unattended_if_absent" || request.Overwrite) {
+		return envelope, envelope.Fail(contract.ExitRefusal, "secret_set_attendance_required", "secret creation requires an attended assertion unless unattended_if_absent is prescribed; overwrite always requires attendance", map[string]any{"reference": request.SecretRef})
 	}
 	if unmet := unmetRequirements(a.Secrets.WriteAssurance(ref), ref.Require); len(unmet) != 0 {
 		return envelope, envelope.Fail(contract.ExitRefusal, "secret_requirement_unsatisfied", "secret backing does not satisfy the prescribed assurance", map[string]any{"reference": ref.Name, "requirements": unmet})
@@ -292,6 +295,9 @@ func (a *App) runSecretSet(request Request, source config.Source, envelope contr
 	}
 	if err := journal.RecordAccess(ref.Name, capability, "started", envelope.Command, envelope.RequestID); err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "secret_access_journal_failed", "access journal failed before write; store was not changed", map[string]any{"reference": ref.Name})
+	}
+	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the secret write was admitted but not performed"); changed {
+		return envelope, exit
 	}
 	setErr := a.Secrets.Set(ref, value, request.Overwrite)
 	outcome := "succeeded"

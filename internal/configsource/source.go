@@ -1,6 +1,7 @@
 package configsource
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,12 +9,13 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
+
+	"hostctl/internal/boundedexec"
 )
 
 const StateSchemaVersion = "1.0"
@@ -264,15 +266,20 @@ func Inspect(paths Paths, liveHostID *string) Status {
 	return result
 }
 
-func PrescriptionMatches(checkout, hostID string) ([]string, error) {
-	patterns := []string{
-		filepath.Join(checkout, "hosts", "*", "storage", "ephemeral.json"),
-		filepath.Join(checkout, "hosts", "*", "storage", "ephemeral.yaml"),
-		filepath.Join(checkout, "hosts", "*", "storage", "ephemeral.yml"),
+// HostRoot maps either a host manifest or a class prescription to its host root.
+func HostRoot(path string) string {
+	if filepath.Base(path) == "host.json" {
+		return filepath.Dir(path)
 	}
-	var matches []string
-	for _, pattern := range patterns {
-		paths, err := filepath.Glob(pattern)
+	return filepath.Dir(filepath.Dir(path))
+}
+
+func PrescriptionMatches(checkout, hostID string) ([]string, error) {
+	patterns := []string{"host.json", "storage/ephemeral.json", "storage/ephemeral.yaml", "storage/ephemeral.yml", "secrets/secrets.json", "packages/packages.json", "managed-files/managed-files.json", "services/services.json", "workspace/workspace.json"}
+	roots := map[string]string{}
+	identities := map[string]string{}
+	for _, relative := range patterns {
+		paths, err := filepath.Glob(filepath.Join(checkout, "hosts", "*", relative))
 		if err != nil {
 			return nil, err
 		}
@@ -281,9 +288,9 @@ func PrescriptionMatches(checkout, hostID string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			var hostValue string
-			if len(strings.TrimSpace(string(data))) > 0 && strings.HasPrefix(strings.TrimSpace(string(data)), "{") {
-				hostValue, err = jsonHostID(data)
+			var id string
+			if strings.HasPrefix(strings.TrimSpace(string(data)), "{") {
+				id, err = jsonHostID(data)
 				if err != nil {
 					return nil, fmt.Errorf("read host_id from %s: %w", path, err)
 				}
@@ -293,17 +300,28 @@ func PrescriptionMatches(checkout, hostID string) ([]string, error) {
 					parts := strings.SplitN(line, ":", 2)
 					if len(parts) == 2 && strings.TrimSpace(parts[0]) == "host_id" {
 						if seen {
-							return nil, fmt.Errorf("read host_id from %s: duplicate host_id", path)
+							return nil, fmt.Errorf("duplicate host_id in %s", path)
 						}
 						seen = true
-						hostValue = strings.Trim(strings.TrimSpace(parts[1]), "\"'")
+						id = strings.Trim(strings.TrimSpace(parts[1]), "\"'")
 					}
 				}
 			}
-			if hostValue == hostID {
-				matches = append(matches, path)
+			root := HostRoot(path)
+			if previous, ok := identities[root]; ok && previous != id {
+				return nil, fmt.Errorf("conflicting host identities under %s", root)
+			}
+			identities[root] = id
+			if id == hostID {
+				if _, ok := roots[root]; !ok {
+					roots[root] = path
+				}
 			}
 		}
+	}
+	matches := []string{}
+	for _, path := range roots {
+		matches = append(matches, path)
 	}
 	sort.Strings(matches)
 	return matches, nil
@@ -472,13 +490,11 @@ func gitOutput(dir string, args ...string) (string, error) {
 }
 
 func gitCombined(dir string, args ...string) (string, error) {
-	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"}
+	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
 	if dir != "" {
 		base = append(base, "-C", dir)
 	}
-	cmd := exec.Command("git", append(base, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.CombinedOutput()
+	out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 30*time.Second, "git", append(base, args...)...)
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}

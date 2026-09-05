@@ -1790,3 +1790,43 @@ silent:
   was right about the danger — a tool that rewrites arbitrary units is a
   configuration-management system — and wrong about the remedy, which is an
   ownership boundary rather than abstinence.
+
+
+## Agent lifecycle extension (2026-09-04)
+
+The command-contract table and bundled result schemas add `workspace.status`,
+`workspace.acquire`, `workspace.renew`, `workspace.release`, and `secrets.resolve`.
+The operational details and migration requirements are specified in
+[Agent host lifecycle](docs/agent-host-lifecycle.md) and
+[Claims coordination](docs/claims-authority-contract.md#coordinated-admission-and-reclamation).
+This extension is an implementation candidate: compatibility/regression evidence
+is recorded separately from the native comparison evidence required by §3. It
+must not be represented as an accepted live-platform parity result.
+
+Desired state remains in the reviewed host configuration repository. Workspace
+ownership and maintenance outcomes are local operational ledgers, not a second
+desired-state store. Read-only commands never initialize these ledgers. Workspace
+admission and reclaim share the existing storage lock. Expiry never releases
+ownership; explicit release starts retention without deleting data. Reservations
+are cooperative accounting, with `hard_quota:false`; they do not constrain arbitrary
+writes. Same-user caller IDs and attendance flags are not authenticated approvals.
+
+Destructive external-claim admission requires the exact held lock-inode attestation,
+in addition to existing freshness and coverage checks. This supersedes any reading
+of §11.3 that a fresh observation alone permits concurrent reclamation. Candidate
+atomicity and all existing destructive safety gates remain in force.
+
+Secret metadata resolution never reads a value. It returns provider-native selectors
+and explicitly declares that native consumption bypasses hostctl access journaling.
+The default write policy remains attended; an exact file/sealed reference may allow
+unattended creation only while absent. Atomic publication cannot clobber a racing
+writer. Replacement remains explicit. No new secret vault or recovery authority
+is introduced. In-process bounded reads do not automatically bound an external
+native consumer's I/O.
+
+Unscoped storage auto persists started/completed maintenance evidence under its
+lock. Doctor distinguishes unavailable, unfinished, stale, blocked, failed,
+partial, no-progress and healthy states; installed supervisor state alone is not
+maintenance success. Current freshness is 26 hours. Bounds on subprocess output,
+time and directory measurement fail closed, but no universal hard wall-clock or
+kernel-I/O-preemption guarantee is made.

@@ -33,6 +33,7 @@ func (systemRunner) Run(ctx context.Context, argv []string, stdin io.Reader, std
 		return err
 	}
 	command := exec.CommandContext(ctx, path, argv[1:]...)
+	command.WaitDelay = time.Second
 	command.Stdin = stdin
 	command.Stdout = stdout
 	command.Stderr = io.Discard
@@ -147,28 +148,45 @@ func (a *Adapter) Get(ref secretconfig.Reference) (*secrets.Value, error) {
 	if presence.State == "absent" {
 		return nil, secrets.ErrAbsent
 	}
+
+	fd, err := syscall.Open(ref.Item.Path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open secret item: %w", secrets.ErrIndeterminate)
+	}
+	file := os.NewFile(uintptr(fd), ref.Item.Path)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, secrets.ErrIndeterminate
+	}
+	if err := secureFile(ref.Item.Path, info); err != nil {
+		return nil, err
+	}
 	if ref.Backing == "file" {
-		data, err := os.ReadFile(ref.Item.Path)
-		if err != nil {
-			return nil, fmt.Errorf("read secret item: %w", secrets.ErrIndeterminate)
+		data, err := io.ReadAll(io.LimitReader(file, secrets.MaxValueBytes+1))
+		defer zero(data)
+		if err != nil || len(data) > secrets.MaxValueBytes {
+			return nil, fmt.Errorf("secret read failed or exceeded capacity: %w", secrets.ErrIndeterminate)
 		}
 		return secrets.NewValue(data), nil
 	}
 	if !a.sealedAvailable() {
 		return nil, secrets.ErrBackingUnsupported
 	}
+	// Read the verified descriptor, not the path a second time. Bound ciphertext
+	// as well as plaintext so a malformed backing cannot stream forever.
+	if info.Size() > secrets.MaxValueBytes+(64<<10) {
+		return nil, secrets.ErrIndeterminate
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
 	defer cancel()
-	var out bytes.Buffer
-	if err := a.runner().Run(ctx, []string{"systemd-creds", "decrypt", ref.Item.Path, "-"}, nil, &out); err != nil {
-		return nil, fmt.Errorf("unseal secret item: %w", secrets.ErrIndeterminate)
+	out := &secretOutput{limit: secrets.MaxValueBytes, cancel: cancel}
+	defer out.destroy()
+	err = a.runner().Run(ctx, []string{"systemd-creds", "decrypt", "--name=" + ref.Name, "-", "-"}, io.LimitReader(file, secrets.MaxValueBytes+(64<<10)+1), out)
+	if err != nil || out.overflow {
+		return nil, fmt.Errorf("unseal failed or exceeded capacity: %w", secrets.ErrIndeterminate)
 	}
-	if out.Len() > secrets.MaxValueBytes {
-		return nil, fmt.Errorf("unsealed secret exceeds verified capacity")
-	}
-	value := secrets.NewValue(out.Bytes())
-	zero(out.Bytes())
-	return value, nil
+	return secrets.NewValue(out.data), nil
 }
 
 func (a *Adapter) Set(ref secretconfig.Reference, value *secrets.Value, overwrite bool) error {
@@ -227,8 +245,28 @@ func (a *Adapter) Set(ref secretconfig.Reference, value *secrets.Value, overwrit
 	} else {
 		return secrets.ErrBackingUnsupported
 	}
-	if err := os.Rename(stagePath, ref.Item.Path); err != nil {
-		return fmt.Errorf("activate secret item")
+	if overwrite {
+		if err := os.Rename(stagePath, ref.Item.Path); err != nil {
+			return fmt.Errorf("activate secret item")
+		}
+	} else {
+		// Link publishes atomically only if absent, unlike Rename which can replace
+		// a value created by a non-hostctl writer after the presence check.
+		if err := os.Link(stagePath, ref.Item.Path); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return secrets.ErrOverwriteRequired
+			}
+			return fmt.Errorf("activate secret item without overwrite")
+		}
+	}
+	directory, err := os.Open(filepath.Dir(ref.Item.Path))
+	if err != nil {
+		return fmt.Errorf("open store for durability sync")
+	}
+	syncErr := directory.Sync()
+	_ = directory.Close()
+	if syncErr != nil {
+		return fmt.Errorf("sync secret store directory")
 	}
 	stored, err := a.Get(ref)
 	if err != nil {
@@ -244,11 +282,12 @@ func (a *Adapter) Set(ref secretconfig.Reference, value *secrets.Value, overwrit
 func (a *Adapter) sealedAvailable() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
 	defer cancel()
-	var out bytes.Buffer
-	if err := a.runner().Run(ctx, []string{"systemd-creds", "has-tpm2"}, nil, &out); err != nil {
+	out := &secretOutput{limit: 4096, cancel: cancel}
+	defer out.destroy()
+	if err := a.runner().Run(ctx, []string{"systemd-creds", "has-tpm2"}, nil, out); err != nil || out.overflow {
 		return false
 	}
-	return bytes.HasPrefix(bytes.TrimSpace(out.Bytes()), []byte("yes"))
+	return bytes.HasPrefix(bytes.TrimSpace(out.data), []byte("yes"))
 }
 
 func (a *Adapter) runner() Runner {
@@ -296,3 +335,23 @@ func zero(value []byte) {
 		value[i] = 0
 	}
 }
+
+// secretOutput refuses overflow without ever retaining more than limit bytes.
+// The caller owns and clears the buffer on both success and every failure.
+type secretOutput struct {
+	data     []byte
+	limit    int
+	overflow bool
+	cancel   context.CancelFunc
+}
+
+func (w *secretOutput) Write(p []byte) (int, error) {
+	if len(p) > w.limit-len(w.data) {
+		w.overflow = true
+		w.cancel()
+		return 0, secrets.ErrIndeterminate
+	}
+	w.data = append(w.data, p...)
+	return len(p), nil
+}
+func (w *secretOutput) destroy() { zero(w.data); w.data = nil }
