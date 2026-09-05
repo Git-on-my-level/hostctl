@@ -47,6 +47,14 @@ type CandidateRecheck struct {
 // therefore cannot be reconstructed candidate-locally; such a class is refused
 // until it has a set-aware apply recheck.
 func RecheckCandidate(path string, class config.Class, now time.Time) CandidateRecheck {
+	return recheckCandidate(path, class, now, nil)
+}
+
+func RecheckCandidateWithPressure(path string, class config.Class, now time.Time, pressure *PressureEvidence) CandidateRecheck {
+	return recheckCandidate(path, class, now, pressure)
+}
+
+func recheckCandidate(path string, class config.Class, now time.Time, pressure *PressureEvidence) CandidateRecheck {
 	if class.Retention != nil {
 		return CandidateRecheck{Reason: "retention_policy_requires_set_aware_recheck"}
 	}
@@ -71,7 +79,7 @@ func RecheckCandidate(path string, class config.Class, now time.Time) CandidateR
 	if pinned {
 		return CandidateRecheck{Reason: "exact_pin"}
 	}
-	if !oldEnough(candidate.AgeTime, now, class.Age.MinAgeHours) {
+	if !oldEnough(candidate.AgeTime, now, SelectAge(class, pressure).SelectedMinAgeHours) {
 		return CandidateRecheck{Reason: "age_below_minimum"}
 	}
 	return CandidateRecheck{Passed: true, Reason: "candidate gates rechecked against live state"}
@@ -145,6 +153,8 @@ type Report struct {
 	Assertions           []Assertion       `json:"assertions"`
 	EvidenceSample       []Evidence        `json:"evidence_sample"`
 	ActiveClaim          *ClaimProbeReport `json:"active_claim,omitempty"`
+	Pressure             *PressureEvidence `json:"pressure,omitempty"`
+	AgeSelection         *AgeSelection     `json:"age_selection,omitempty"`
 	Candidates           []Candidate       `json:"-"`
 	// Retained is a planning input, not a report: plan walks it to prune
 	// destroyable descendants of candidates it is keeping, and review issues
@@ -172,7 +182,20 @@ type evaluatedCandidate struct {
 }
 
 func Evaluate(name string, class config.Class, now time.Time) Report {
+	return evaluate(name, class, now, nil)
+}
+
+func EvaluateWithPressure(name string, class config.Class, now time.Time, pressure PressureEvidence) Report {
+	return evaluate(name, class, now, &pressure)
+}
+
+func evaluate(name string, class config.Class, now time.Time, pressure *PressureEvidence) Report {
 	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
+	ageSelection := SelectAge(class, pressure)
+	if pressure != nil {
+		report.Pressure = pressure
+		report.AgeSelection = &ageSelection
+	}
 	report.SelectorDigest = selectorDigest(class)
 	if err := validateGlobs(class); err != nil {
 		report.State = "drift"
@@ -292,7 +315,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 
 	if class.Retention == nil {
 		for _, item := range items {
-			if item.safe && !item.pinned && oldEnough(item.candidate.AgeTime, now, class.Age.MinAgeHours) {
+			if item.safe && !item.pinned && oldEnough(item.candidate.AgeTime, now, ageSelection.SelectedMinAgeHours) {
 				admitCandidate(class, item, &report)
 			} else if item.safe {
 				item.candidate.Reason = firstReason(item.pinned, "exact_pin", "age_below_minimum")
@@ -300,7 +323,7 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 			}
 		}
 	} else {
-		applyRetention(class, now, items, &report)
+		applyRetention(class, now, items, &report, ageSelection.SelectedMinAgeHours)
 	}
 	sort.Slice(report.Candidates, func(i, j int) bool {
 		if report.Candidates[i].AgeTime.Equal(report.Candidates[j].AgeTime) {
@@ -853,7 +876,7 @@ func withinExcludedTree(rel string, excluded []string) bool {
 	return false
 }
 
-func applyRetention(class config.Class, now time.Time, items []evaluatedCandidate, report *Report) {
+func applyRetention(class config.Class, now time.Time, items []evaluatedCandidate, report *Report, minAgeHours float64) {
 	retention := class.Retention
 	floor := int64(retention.SizeFloorMiB * (1 << 20))
 	var above []int
@@ -888,7 +911,7 @@ func applyRetention(class config.Class, now time.Time, items []evaluatedCandidat
 			eligible = oldEnough(item.candidate.AgeTime, now, retention.BelowFloorMinAgeHours)
 			reason = "below_floor_age"
 		default:
-			eligible = oldEnough(item.candidate.AgeTime, now, class.Age.MinAgeHours)
+			eligible = oldEnough(item.candidate.AgeTime, now, minAgeHours)
 			reason = "age_below_minimum"
 		}
 		if eligible {

@@ -151,6 +151,21 @@ func TestGoValidatorAndStorageConfigSchemaAgree(t *testing.T) {
 	}
 }
 
+func TestCriticalAgeFloorNegativeIsRejectedByBothAuthorities(t *testing.T) {
+	data := readAgreementFixture(t, "valid-bounded-tree")
+	data = []byte(strings.Replace(string(data), `"critical_min_age_hours": 6`, `"critical_min_age_hours": -1`, 1))
+	if diagnostics := goVerdict(data); !hasDiagnosticCode(diagnostics, "config_value_out_of_range") {
+		t.Fatalf("Go validator accepted a negative critical age floor: %s", formatDiagnostics(diagnostics))
+	}
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if violations := validator.ValidateJSON(storageConfigSchemaID, data); len(violations) == 0 {
+		t.Fatal("storage-config schema accepted a negative critical age floor")
+	}
+}
+
 func TestCrossClassOverlapDiagnosticNamesBothClaims(t *testing.T) {
 	diagnostics := goVerdict(readAgreementFixture(t, "divergent-cross-class-reachable-root"))
 	for _, item := range diagnostics {
