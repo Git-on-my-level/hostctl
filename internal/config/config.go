@@ -1433,12 +1433,12 @@ func gitIdentity(root string) (*bool, *string, error) {
 	if !insideGit {
 		return nil, nil, nil
 	}
-	out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 10*time.Second, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", root, "status", "--porcelain=v1", "--untracked-files=all")
+	out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 10*time.Second, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C", root, "status", "--porcelain=v1", "--untracked-files=all")
 	if err != nil {
 		return nil, nil, fmt.Errorf("read Git cleanliness: %w", err)
 	}
 	clean := len(out) == 0
-	headOut, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 10*time.Second, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", root, "rev-parse", "HEAD")
+	headOut, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 10*time.Second, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C", root, "rev-parse", "HEAD")
 	if err != nil {
 		return &clean, nil, fmt.Errorf("read Git commit: %w", err)
 	}

@@ -490,7 +490,7 @@ func gitOutput(dir string, args ...string) (string, error) {
 }
 
 func gitCombined(dir string, args ...string) (string, error) {
-	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"}
+	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
 	if dir != "" {
 		base = append(base, "-C", dir)
 	}
