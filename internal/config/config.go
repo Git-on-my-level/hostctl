@@ -152,6 +152,7 @@ type ActiveClaim struct {
 type Supervisor struct {
 	Schedule          Schedule          `json:"schedule"`
 	PreviousAuthority PreviousAuthority `json:"previous_authority"`
+	Freshness         *Freshness        `json:"freshness,omitempty"`
 }
 
 type Schedule struct {
@@ -162,6 +163,12 @@ type Schedule struct {
 type PreviousAuthority struct {
 	Unit string `json:"unit"`
 	Path string `json:"path"`
+}
+
+// Freshness is an optional expectation for the last complete unscoped
+// hostctl-owned run. It does not alter the derived supervisor unit.
+type Freshness struct {
+	MaxAgeSeconds int64 `json:"max_age_seconds"`
 }
 
 type Storage struct {
@@ -597,7 +604,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			c.add("config_type_invalid", "supervisor must be an object", "/supervisor", safeValue(raw))
 		} else {
 			requireKeys(c, sup, "/supervisor", "schedule", "previous_authority")
-			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority")
+			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority", "freshness")
 			if schedule, ok := sup["schedule"].(map[string]any); !ok {
 				c.add("config_type_invalid", "supervisor schedule must be an object", "/supervisor/schedule", safeValue(sup["schedule"]))
 			} else {
@@ -611,6 +618,16 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 				requireKeys(c, previous, "/supervisor/previous_authority", "unit", "path")
 				rejectUnknown(c, previous, "/supervisor/previous_authority", "unit", "path")
 				checkStrings(c, previous, "/supervisor/previous_authority", "unit", "path")
+			}
+			if freshness, exists := sup["freshness"]; exists {
+				freshnessObject, ok := freshness.(map[string]any)
+				if !ok {
+					c.add("config_type_invalid", "supervisor freshness must be an object", "/supervisor/freshness", safeValue(freshness))
+				} else {
+					requireKeys(c, freshnessObject, "/supervisor/freshness", "max_age_seconds")
+					rejectUnknown(c, freshnessObject, "/supervisor/freshness", "max_age_seconds")
+					checkIntegers(c, freshnessObject, "/supervisor/freshness", "max_age_seconds")
+				}
 			}
 		}
 	}
@@ -1025,6 +1042,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		check(s.Supervisor.Schedule.Minute < 0 || s.Supervisor.Schedule.Minute > 59, "config_value_out_of_range", "supervisor schedule minute must be between 0 and 59", "/supervisor/schedule/minute", s.Supervisor.Schedule.Minute)
 		check(strings.TrimSpace(s.Supervisor.PreviousAuthority.Unit) == "", "config_value_required", "previous authority unit is required", "/supervisor/previous_authority/unit", s.Supervisor.PreviousAuthority.Unit)
 		check(!filepath.IsAbs(s.Supervisor.PreviousAuthority.Path), "config_previous_authority_path_not_absolute", "previous authority path must be absolute", "/supervisor/previous_authority/path", s.Supervisor.PreviousAuthority.Path)
+		if s.Supervisor.Freshness != nil {
+			check(s.Supervisor.Freshness.MaxAgeSeconds <= 0, "config_value_out_of_range", "supervisor freshness max_age_seconds must be positive", "/supervisor/freshness/max_age_seconds", s.Supervisor.Freshness.MaxAgeSeconds)
+			check(s.Supervisor.Freshness.MaxAgeSeconds > math.MaxInt64/int64(time.Second), "config_value_out_of_range", "supervisor freshness max_age_seconds is too large", "/supervisor/freshness/max_age_seconds", s.Supervisor.Freshness.MaxAgeSeconds)
+		}
 	}
 	check(s.Headroom.WarnFreeGiB < 0, "config_value_out_of_range", "warn_free_gib must not be negative", "/headroom/warn_free_gib", s.Headroom.WarnFreeGiB)
 	check(s.Headroom.CriticalFreeGiB < 0, "config_value_out_of_range", "critical_free_gib must not be negative", "/headroom/critical_free_gib", s.Headroom.CriticalFreeGiB)

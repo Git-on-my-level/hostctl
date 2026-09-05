@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/supervisor-capabilities-result/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["class", "adapter", "capabilities", "requirements", "state"],
+  "properties": {
+    "class": {"const": "supervisor"},
+    "adapter": {"type": "string"},
+    "capabilities": {"type": "object", "additionalProperties": false, "required": ["supervisor_state"], "properties": {"supervisor_state": {"$ref": "#/$defs/capability"}}},
+    "requirements": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["requirement", "matched", "actual", "basis"], "properties": {"requirement": {"type": "string"}, "matched": {"type": "boolean"}, "actual": {}, "basis": {"type": ["string", "null"]}}}},
+    "state": {"$ref": "hostctl/supervisor-state/1.0"}
+  },
+  "$defs": {
+    "constraint": {
+      "type": "object", "additionalProperties": false,
+      "required": ["value", "basis", "evidence", "evidence_kind"],
+      "properties": {
+        "value": {},
+        "basis": {"enum": ["probe", "implementation", "config", "inferred", "unknown"]},
+        "evidence": {"type": ["string", "null"]},
+        "evidence_kind": {"enum": ["direct", "guarantee", "config", "inferred", "unknown"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"basis": {"const": "probe"}}}, "then": {"properties": {"evidence": {"type": "string", "minLength": 1}, "evidence_kind": {"const": "direct"}}}},
+        {"if": {"properties": {"basis": {"const": "implementation"}}}, "then": {"properties": {"evidence": {"type": "string", "minLength": 1}, "evidence_kind": {"const": "guarantee"}}}},
+        {"if": {"properties": {"basis": {"const": "unknown"}}}, "then": {"properties": {"evidence": {"type": "null"}, "evidence_kind": {"const": "unknown"}}}}
+      ]
+    },
+    "capability": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "executable", "constraints", "probed_at", "valid_until", "probe_state"],
+      "properties": {
+        "status": {"enum": ["supported", "degraded", "unavailable"]},
+        "executable": {"type": "boolean"},
+        "constraints": {"type": "object", "additionalProperties": {"$ref": "#/$defs/constraint"}},
+        "probed_at": {"type": "string", "format": "date-time"},
+        "valid_until": {"type": "string", "format": "date-time"},
+        "probe_state": {"enum": ["complete", "partial", "failed", "timeout"]}
+      },
+      "allOf": [{"if": {"properties": {"status": {"const": "supported"}}}, "then": {"properties": {"executable": {"const": true}, "probe_state": {"const": "complete"}, "constraints": {"required": ["authority", "unit_identity", "native_state", "execution_receipt", "workload_readiness", "mutation"]}}}}]
+    }
+  }
+}
