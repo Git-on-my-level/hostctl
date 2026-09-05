@@ -93,6 +93,60 @@ func TestStorageApplyCapabilityRefusalPerformsNothing(t *testing.T) {
 	}
 }
 
+func TestStoragePlanAndApplyUseTheSameCriticalPressureAgeSelection(t *testing.T) {
+	fixture := newApplyFixture(t)
+	configPath := filepath.Join(fixture.configDir, "storage", "ephemeral.yaml")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(data), `"min_age_hours":0,"exclude_globs":[]`, `"min_age_hours":48,"critical_min_age_hours":1,"exclude_globs":[]`, 1)
+	if updated == string(data) {
+		t.Fatal("age policy fixture marker not found")
+	}
+	if err := os.WriteFile(configPath, []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitFixtureConfig(t, fixture.configDir)
+
+	app := fixture.mutatingApp()
+	storage := app.Storage.(*supportedApplyStorage)
+	critical := int64(150 << 30)
+	storage.freeByCall = []int64{critical, 500 << 30, 500 << 30}
+
+	planned, exit := app.Run(Request{Command: "storage.plan", ConfigPath: fixture.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("plan exit=%d envelope=%+v", exit, planned)
+	}
+	artifact, ok := planned.Result.(storageplan.Artifact)
+	if !ok || artifact.Pressure == nil {
+		t.Fatalf("plan result=%T pressure=%+v", planned.Result, artifact.Pressure)
+	}
+	if artifact.Pressure.Tier != "critical" || artifact.Pressure.FreeBytes != critical {
+		t.Fatalf("pressure evidence=%+v", artifact.Pressure)
+	}
+	selection := artifact.AgeSelections["targets"]
+	if selection.Source != "critical_pressure" || selection.IdleMinAgeHours != 48 || selection.SelectedMinAgeHours != 1 {
+		t.Fatalf("age selection=%+v", selection)
+	}
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+
+	applied, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitOK {
+		t.Fatalf("apply exit=%d envelope=%+v", exit, applied)
+	}
+	result := mutatingResultOf(t, applied)
+	if result.Summary.Applied == 0 || !result.Mutated {
+		t.Fatalf("apply summary=%+v", result.Summary)
+	}
+	for _, name := range []string{"keep", "gone", "swapped", "blocked"} {
+		if _, err := os.Lstat(filepath.Join(fixture.targets, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("planned candidate %s was not applied: %v", name, err)
+		}
+	}
+}
+
 func TestStorageApplyWholePlanRefusalsNeverReachRemove(t *testing.T) {
 	tests := []struct {
 		name     string

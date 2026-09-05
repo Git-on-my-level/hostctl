@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"hostctl/internal/storage/eval"
 )
 
 // canonicalBytesForTest runs the same encode/normalize/canonicalize pipeline as
@@ -146,6 +148,39 @@ func TestPlanDigestExcludesItsOwnMember(t *testing.T) {
 		if got != goldenDigest {
 			t.Fatalf("%s artifact digested to %s, want %s: the digest member is being included in its own digest", name, got, goldenDigest)
 		}
+	}
+}
+
+func TestPressureEvidenceAndAgeSelectionAreDigestBound(t *testing.T) {
+	criticalAge := 6.0
+	artifact := goldenArtifact()
+	artifact.Pressure = &eval.PressureEvidence{
+		Tier: "critical", ObservedAt: "2026-09-05T12:00:00Z", CapacityKind: "filesystem",
+		CapacityReference: "fixture", FreeBytes: 1, CriticalFreeGiB: 10, CriticalFreeBytes: 10 * (1 << 30),
+	}
+	artifact.AgeSelections = map[string]eval.AgeSelection{
+		"cache": {IdleMinAgeHours: 24, CriticalMinAgeHours: &criticalAge, SelectedMinAgeHours: 6, Source: "critical_pressure"},
+	}
+	baseline, err := digestWithoutArtifactDigest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Pressure.FreeBytes++
+	pressureChanged, err := digestWithoutArtifactDigest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pressureChanged == baseline {
+		t.Fatal("pressure evidence did not move the plan digest")
+	}
+	artifact.Pressure.FreeBytes--
+	artifact.AgeSelections["cache"] = eval.AgeSelection{IdleMinAgeHours: 24, CriticalMinAgeHours: &criticalAge, SelectedMinAgeHours: 7, Source: "critical_pressure"}
+	ageChanged, err := digestWithoutArtifactDigest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ageChanged == baseline {
+		t.Fatal("age selection evidence did not move the plan digest")
 	}
 }
 

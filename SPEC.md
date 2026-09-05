@@ -867,6 +867,7 @@ typed algorithms an adapter executes:
                         "sentinels": {}, "require_sentinels": [],
                         "age": {"source": "self|recursive|recursive_excluding",
                                 "min_age_hours": 24,
+                                "critical_min_age_hours": 6,
                                 "exclude_globs": []},
                         "retention": {"keep_most_recent": 3,
                                       "size_floor_mib": 1024,
@@ -1031,8 +1032,25 @@ schema could not say. The evidence is in
 | `entry_types` | class | select only these filesystem entry kinds |
 | `prune_at_match` | discovery | do not descend into an entry already selected |
 
-All five are implemented. Storage schema is 2.3, and 2.0 through 2.2 are still
+The five scope/selection members above are implemented. Storage schema is 2.3, and 2.0 through 2.2 are still
 accepted.
+
+`age.critical_min_age_hours` is an optional additive age-policy member. It is
+considered only for `eligibility:auto` classes that declare it, and only when
+the one capacity observation taken for the current planning or automatic run
+has `free_bytes` at or below `headroom.critical_free_gib`. The comparison is
+inclusive: exactly the threshold is critical. This change has no warn tier.
+The selected tier and effective age floor are bound into the evaluation and
+plan evidence, and apply rechecks the same bound selection rather than taking
+a new pressure decision per candidate. Review classes, automatic classes that
+omit the member, and ordinary idle evaluation use `min_age_hours` unchanged.
+The critical floor changes age eligibility only; pins, protection markers,
+claims, coverage, worktree safety, candidate atomicity, immediate apply
+re-verification, and cross-class ordering remain unchanged. Because pressure
+and age selections are serialized inside the plan digest, newly produced
+planning and automatic plans carrying this evidence intentionally have new
+digest values; the additive optional fields keep existing plans readable and
+do not require a storage schema bump.
 
 `age.exclude_globs` under `recursive_excluding` is a separate member with its
 own rule: a pattern that matches a **directory** excludes that directory's

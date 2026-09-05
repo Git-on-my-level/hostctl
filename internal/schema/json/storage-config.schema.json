@@ -122,7 +122,7 @@
          "then": {"required": ["parent_files_by_candidate"], "properties": {"parent_files_by_candidate": {"minProperties": 1}}}}
       ]
     },
-    "age": {"type": "object", "additionalProperties": false, "required": ["source", "min_age_hours", "exclude_globs"], "properties": {"source": {"enum": ["self", "recursive", "recursive_excluding"]}, "min_age_hours": {"type": "number", "minimum": 0}, "exclude_globs": {"type": "array", "items": {"type": "string"}}},
+    "age": {"type": "object", "additionalProperties": false, "required": ["source", "min_age_hours", "exclude_globs"], "properties": {"source": {"enum": ["self", "recursive", "recursive_excluding"]}, "min_age_hours": {"type": "number", "minimum": 0}, "critical_min_age_hours": {"type": "number", "minimum": 0}, "exclude_globs": {"type": "array", "items": {"type": "string"}}},
       "allOf": [
         {"if": {"required": ["source"], "properties": {"source": {"enum": ["self", "recursive"]}}},
          "then": {"properties": {"exclude_globs": {"maxItems": 0}}}}

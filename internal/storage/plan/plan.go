@@ -141,21 +141,23 @@ type ReviewAcknowledgement struct {
 }
 
 type Artifact struct {
-	SchemaVersion        string                 `json:"schema_version"`
-	HostID               string                 `json:"host_id"`
-	Class                string                 `json:"class"`
-	AdapterID            string                 `json:"adapter_id"`
-	AdapterVersion       string                 `json:"adapter_version"`
-	HostctlMajorVersion  string                 `json:"hostctl_major_version"`
-	CreatedAt            string                 `json:"created_at"`
-	ExpiresAt            string                 `json:"expires_at"`
-	Prescription         ConfigBinding          `json:"prescription"`
-	CapabilityDigest     string                 `json:"capability_digest"`
-	StorageClasses       []string               `json:"storage_classes"`
-	ClassSelectorDigests map[string]string      `json:"class_selector_digests"`
-	ClassCounts          map[string]ClassCounts `json:"class_counts"`
-	Actions              []Action               `json:"actions"`
-	Limits               Limits                 `json:"limits"`
+	SchemaVersion        string                       `json:"schema_version"`
+	HostID               string                       `json:"host_id"`
+	Class                string                       `json:"class"`
+	AdapterID            string                       `json:"adapter_id"`
+	AdapterVersion       string                       `json:"adapter_version"`
+	HostctlMajorVersion  string                       `json:"hostctl_major_version"`
+	CreatedAt            string                       `json:"created_at"`
+	ExpiresAt            string                       `json:"expires_at"`
+	Prescription         ConfigBinding                `json:"prescription"`
+	CapabilityDigest     string                       `json:"capability_digest"`
+	StorageClasses       []string                     `json:"storage_classes"`
+	ClassSelectorDigests map[string]string            `json:"class_selector_digests"`
+	ClassCounts          map[string]ClassCounts       `json:"class_counts"`
+	Pressure             *eval.PressureEvidence       `json:"pressure,omitempty"`
+	AgeSelections        map[string]eval.AgeSelection `json:"age_selections,omitempty"`
+	Actions              []Action                     `json:"actions"`
+	Limits               Limits                       `json:"limits"`
 	// Batch is omitted from ordinary attended plans. A truncated attended plan
 	// remains review-only; only storage auto can request this explicit bounded
 	// progress projection.
@@ -176,6 +178,7 @@ type BuildInput struct {
 	Storage        *config.Storage
 	Capabilities   contract.CapabilitySet
 	Reports        map[string]eval.Report
+	Pressure       *eval.PressureEvidence
 	// Acknowledgements are the operator confirmations presented for review
 	// classes, keyed by class name, already restricted to candidates that
 	// still pass the class's gates and still have the identity that was
@@ -204,8 +207,11 @@ func Build(input BuildInput) (Artifact, error) {
 		HostctlMajorVersion: major(input.HostctlVersion), CreatedAt: created.Format(time.RFC3339),
 		ExpiresAt:        created.Add(time.Duration(input.Storage.Plans.MaxAgeMinutes) * time.Minute).Format(time.RFC3339),
 		Prescription:     ConfigBinding{Source: *input.Source.Source, Digest: *input.Source.Digest, Commit: input.Source.Commit, Clean: input.Source.Clean},
-		CapabilityDigest: capabilityDigest, StorageClasses: classNames, ClassSelectorDigests: map[string]string{}, ClassCounts: map[string]ClassCounts{}, Actions: []Action{},
+		CapabilityDigest: capabilityDigest, StorageClasses: classNames, ClassSelectorDigests: map[string]string{}, ClassCounts: map[string]ClassCounts{}, Actions: []Action{}, Pressure: input.Pressure,
 		Limits: Limits{MaxActionItems: input.Storage.Automatic.MaxItems, MaxActionBytes: int64(input.Storage.Automatic.MaxBytesGiB * (1 << 30)), Reasons: []string{}},
+	}
+	if input.Pressure != nil {
+		artifact.AgeSelections = make(map[string]eval.AgeSelection, len(classNames))
 	}
 	for _, className := range classNames {
 		report, ok := input.Reports[className]
@@ -220,6 +226,9 @@ func Build(input BuildInput) (Artifact, error) {
 		}
 		artifact.ClassSelectorDigests[className] = report.SelectorDigest
 		artifact.ClassCounts[className] = ClassCounts{MatchedCandidates: report.MatchedCandidates, EligibleCandidates: report.EligibleCandidates, VanishedCandidates: report.VanishedCandidates, TruncationReasons: []string{}}
+		if input.Pressure != nil {
+			artifact.AgeSelections[className] = eval.SelectAge(input.Storage.Classes[className], input.Pressure)
+		}
 	}
 	for _, className := range classNames {
 		report := input.Reports[className]
