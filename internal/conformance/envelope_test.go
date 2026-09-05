@@ -107,6 +107,10 @@ func harnessRequiredFlagArgs(command harnessCommand) []string {
 	var args []string
 	for _, flag := range command.RequiredFlags {
 		switch flag {
+		case "--owner":
+			args = append(args, "--owner", "conformance-owner")
+		case "--bytes":
+			args = append(args, "--bytes", "1024")
 		case "--remote":
 			args = append(args, "--remote", "/nonexistent/conformance-remote.git")
 		case "--ref":

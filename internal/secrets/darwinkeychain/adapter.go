@@ -36,7 +36,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	if !interactive {
 		readStatus, readState = "unavailable", "failed"
 	}
-	return contract.CapabilitySet{
+	set := contract.CapabilitySet{
 		"secret_list": capability("supported", true, "complete", map[string]contract.Constraint{
 			"backing":           secrets.Probe("os_keychain", "Security.framework generic-password authority is present"),
 			"enumeration_scope": secrets.Implementation("prescribed_references", "adapter enumerates only config references"),
@@ -53,6 +53,14 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 		"secret_get": capability(readStatus, interactive, readState, a.getConstraints(sessionEvidence, interactive)),
 		"secret_set": capability(readStatus, interactive, readState, a.setConstraints(sessionEvidence, interactive)),
 	}
+	if !NativeAvailable {
+		for name, c := range set {
+			c.Status, c.Executable, c.ProbeState = "unavailable", false, "failed"
+			c.Constraints["native_implementation"] = secrets.Implementation(false, "binary built without Darwin CGO Security.framework support; install a native release")
+			set[name] = c
+		}
+	}
+	return set
 }
 
 func (*Adapter) Assurance(ref secretconfig.Reference) map[string]contract.Constraint {
@@ -136,6 +144,7 @@ func (*Adapter) Get(ref secretconfig.Reference) (*secrets.Value, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-a", ref.Item.Account, "-s", ref.Item.Service, "-w")
+	command.WaitDelay = time.Second
 	command.Stdin = nil
 	command.Stderr = io.Discard
 	command.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + os.Getenv("HOME")}

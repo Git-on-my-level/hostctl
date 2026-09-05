@@ -132,6 +132,7 @@ fi
 # would change the file another process is holding.
 provision_runtime() {
   mkdir -p "$lockdir"
+  chmod 0700 "$runtime_dir"
   chmod 0700 "$lockdir"
   if [ ! -e "$storage_lock" ]; then
     : > "$storage_lock"

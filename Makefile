@@ -1,9 +1,10 @@
-.PHONY: build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles ci ci-darwin release
+.PHONY: build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles ci ci-darwin release release-darwin release-linux
 
 GO ?= go
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
 VERSION ?= $(shell git describe --tags --always --dirty)
 DIST_DIR ?= dist
+DARWIN_ARCH ?= arm64
 
 build:
 	GOOS=darwin GOARCH=arm64 $(GO_RUN) build ./cmd/hostctl
@@ -21,10 +22,10 @@ test:
 	$(GO_RUN) test ./...
 
 test-scripts:
-	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_publish_process_cwd_claims.py
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"
 
 test-race:
-	$(GO_RUN) test -race ./internal/app/ ./internal/lock/ ./internal/configsource/
+	$(GO_RUN) test -race ./internal/app/ ./internal/lock/ ./internal/configsource/ ./internal/workspace/ ./internal/claims/ ./internal/maintenance/ ./internal/localstate/ ./internal/boundedexec/
 
 conformance:
 	$(GO_RUN) test ./internal/conformance/
@@ -70,9 +71,17 @@ ci-darwin: fmt-check build build-linux vet test test-scripts test-race check-bun
 
 ci: ci-darwin test-linux
 
-release:
+# A native Darwin runner is required; cross-compiling without CGO strips Keychain.
+release: release-darwin release-linux
+	cd "$(DIST_DIR)" && shasum -a 256 "hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" "hostctl_$(VERSION)_linux_amd64" > SHA256SUMS
+
+release-darwin:
+	@test "$$(uname -s)" = Darwin || { echo "release-darwin requires macOS with Xcode command-line tools and CGO; refusing a reduced Keychain build"; exit 2; }
 	mkdir -p "$(DIST_DIR)"
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION)" -o "$(DIST_DIR)/hostctl_$(VERSION)_darwin_arm64" ./cmd/hostctl
-	@if command -v codesign >/dev/null 2>&1; then codesign --force --sign - "$(DIST_DIR)/hostctl_$(VERSION)_darwin_arm64"; fi
+	CGO_ENABLED=1 GOOS=darwin GOARCH=$(DARWIN_ARCH) $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION)" -o "$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" ./cmd/hostctl
+	codesign --force --sign - "$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)"
+	"$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" version | python3 scripts/check_native_release.py
+
+release-linux:
+	mkdir -p "$(DIST_DIR)"
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION)" -o "$(DIST_DIR)/hostctl_$(VERSION)_linux_amd64" ./cmd/hostctl
-	cd "$(DIST_DIR)" && shasum -a 256 "hostctl_$(VERSION)_darwin_arm64" "hostctl_$(VERSION)_linux_amd64" > SHA256SUMS

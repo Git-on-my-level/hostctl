@@ -9,6 +9,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
+	"hostctl/internal/maintenance"
 	storageeval "hostctl/internal/storage/eval"
 	storageplan "hostctl/internal/storage/plan"
 )
@@ -22,6 +23,7 @@ const inProcessPlanOrigin = "in-process"
 // does not fit: it names a plan by file path and identity fields, and SPEC §5
 // requires the full plan artifact plus per-action outcomes in one envelope.
 type autoResult struct {
+	Maintenance        *maintenance.State     `json:"maintenance,omitempty"`
 	DryRun             bool                   `json:"dry_run"`
 	Mutated            bool                   `json:"mutated"`
 	PlanOrigin         string                 `json:"plan_origin"`
@@ -45,7 +47,7 @@ type autoCapabilityEvidence struct {
 	Constraints map[string]contract.Constraint `json:"constraints"`
 }
 
-func (a *App) runStorageAuto(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
+func (a *App) runStorageAuto(request Request, source config.Source, envelope contract.Envelope) (returned contract.Envelope, returnExit int) {
 	// SPEC §8: the class is declared by the command shape, including on refusals
 	// that never reach a write. auto is a mutating command.
 	envelope.SideEffectClass = "local_operational_write"
@@ -78,7 +80,48 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		path, _ := lock.LockPath("storage")
 		return envelope, envelope.Fail(contract.ExitRefusal, "apply_lock_unavailable", lockMessage, map[string]any{"error": err.Error(), "path": path})
 	}
-	defer held.Close()
+	defer func() {
+		// This is registered before the completion recorder, so completion is
+		// durable first. Scoped runs also report the actual released lock state.
+		if err := held.Close(); err != nil {
+			returnExit = returned.Fail(contract.ExitOperational, "apply_lock_unavailable", "storage lock release failed after the run", nil)
+		} else if result, ok := returned.Result.(autoResult); ok {
+			result.Lock.Acquired = false
+			result.Lock.Detail = "exclusive class lock released after the journal and any maintenance completion"
+			returned.Result = result
+		}
+	}()
+	// Only unscoped runs establish whole-host scheduled-maintenance freshness.
+	// A successful manually selected class must not mask a broken daily run.
+	if request.Class == "" {
+		store, err := maintenance.DefaultStore()
+		if err == nil {
+			err = store.Begin(held, envelope.RequestID, pointerValue(source.Identity.Digest), a.Now())
+		}
+		if err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance start could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error()})
+		}
+		defer func() {
+			completion := maintenance.Completion{ExitCode: returnExit}
+			if result, ok := returned.Result.(autoResult); ok {
+				completion.Applied = result.Summary.Applied
+				completion.ObservedBytes = result.Summary.ObservedBytes
+				completion.BacklogKnown = result.Validation.Passed
+				completion.BacklogRemaining = (result.Plan.Batch != nil && result.Plan.Batch.BacklogRemaining) || result.Summary.SkippedGate > 0 || result.Summary.Failed > 0 || result.Summary.Uncertain > 0
+			}
+			state, err := store.Finish(held, envelope.RequestID, completion, a.Now())
+			if err != nil {
+				code := contract.ExitOperational
+				if completion.Applied > 0 {
+					code = contract.ExitPartial
+				}
+				returnExit = returned.Fail(code, "maintenance_state_unavailable", "maintenance completion could not be recorded; inspect the operational journal before retrying", map[string]any{"error": err.Error()})
+			} else if result, ok := returned.Result.(autoResult); ok {
+				result.Maintenance = &state
+				returned.Result = result
+			}
+		}()
+	}
 
 	observation, probeErr := a.Storage.Observe()
 	if probeErr != nil {
@@ -148,6 +191,16 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		envelope.OK = false
 		if exit == contract.ExitOK {
 			exit = contract.ExitPartial
+		}
+	}
+	if request.Class != "" {
+		if err := held.Close(); err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "apply_lock_unavailable", "storage lock release failed", nil)
+		}
+		if result, ok := envelope.Result.(autoResult); ok {
+			result.Lock.Acquired = false
+			result.Lock.Detail = "exclusive class lock released after scoped auto"
+			envelope.Result = result
 		}
 	}
 	return envelope, exit

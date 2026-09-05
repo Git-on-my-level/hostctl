@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/workspace-status-result/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "enforcement",
+    "hard_quota",
+    "expiry_releases_ownership",
+    "enrolled",
+    "root",
+    "records",
+    "reserved_bytes",
+    "expired_active_leases"
+  ],
+  "properties": {
+    "enforcement": {
+      "const": "cooperative_accounting"
+    },
+    "hard_quota": {
+      "const": false
+    },
+    "expiry_releases_ownership": {
+      "const": false
+    },
+    "enrolled": {
+      "type": "boolean"
+    },
+    "root": {
+      "type": "string"
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "hostctl/workspace-record/1.0"
+      }
+    },
+    "reserved_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "expired_active_leases": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/maintenance-state/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "last",
+    "consecutive_failures",
+    "consecutive_no_progress",
+    "interrupted_runs"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "last": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "config_digest",
+        "started_at",
+        "outcome",
+        "backlog_known",
+        "backlog_remaining",
+        "applied",
+        "observed_bytes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "config_digest": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "outcome": {
+          "enum": [
+            "running",
+            "no_work",
+            "succeeded",
+            "blocked",
+            "partial",
+            "failed"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "backlog_known": {
+          "type": "boolean"
+        },
+        "backlog_remaining": {
+          "type": "boolean"
+        },
+        "applied": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed_bytes": {
+          "type": "integer"
+        }
+      }
+    },
+    "last_success_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "last_progress_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "consecutive_failures": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "consecutive_no_progress": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "interrupted_runs": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

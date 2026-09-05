@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,12 +11,12 @@ import (
 	"io/fs"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/configsource"
 	"hostctl/internal/contract"
 )
@@ -191,6 +192,12 @@ type Source struct {
 }
 
 func Resolve(explicit string, liveHostID *string, now time.Time) Source {
+	return ResolveClass(explicit, liveHostID, now, "storage")
+}
+
+// ResolveClass separates host provenance from class validation. A host manifest
+// is optional; legacy class prescriptions remain their own identity envelope.
+func ResolveClass(explicit string, liveHostID *string, now time.Time, class string) Source {
 	path := explicit
 	if path == "" {
 		data, err := os.ReadFile(DefaultPointer)
@@ -240,6 +247,9 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 	if gitErr != nil {
 		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_git_identity_unavailable", fmt.Sprintf("config source Git identity could not be verified: %v", gitErr), "/source", safeValue(canonical))})
 		return Source{Identity: identity}
+	}
+	if class != "storage" {
+		return resolveClassIdentity(canonical, class, identity, liveHostID, now)
 	}
 	configPath, prescriptionDiagnostics := prescriptionFile(canonical)
 	if len(prescriptionDiagnostics) != 0 {
@@ -296,12 +306,15 @@ func Resolve(explicit string, liveHostID *string, now time.Time) Source {
 // explicit path is supplied, a configured managed source is authoritative and no
 // legacy pointer fallback is allowed for a missing host prescription.
 func ResolveWithManaged(explicit string, liveHostID *string, now time.Time, paths configsource.Paths) (Source, configsource.Status) {
+	return ResolveWithManagedClass(explicit, liveHostID, now, paths, "storage")
+}
+func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time, paths configsource.Paths, class string) (Source, configsource.Status) {
 	status := configsource.Inspect(paths, liveHostID)
 	if explicit != "" {
-		return Resolve(explicit, liveHostID, now), status
+		return ResolveClass(explicit, liveHostID, now, class), status
 	}
 	if !status.Configured {
-		return Resolve("", liveHostID, now), status
+		return ResolveClass("", liveHostID, now, class), status
 	}
 	if status.State == "malformed" {
 		return Source{Identity: contract.Config{State: "malformed", Source: pointer(paths.Checkout), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout could not be verified", "/source", safeValue(paths.Checkout))}}}, status
@@ -318,8 +331,8 @@ func ResolveWithManaged(explicit string, liveHostID *string, now time.Time, path
 		}
 		return Source{Identity: contract.Config{State: "host_mismatch", Source: pointer(paths.Checkout), HostID: pointer(*liveHostID), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_host_not_enrolled", fmt.Sprintf("managed config source has no prescription for host id %s", *liveHostID), "/host/id", safeValue(*liveHostID))}}}, status
 	}
-	hostRoot := filepath.Dir(filepath.Dir(*status.PrescriptionPath))
-	source := Resolve(hostRoot, liveHostID, now)
+	hostRoot := configsource.HostRoot(*status.PrescriptionPath)
+	source := ResolveClass(hostRoot, liveHostID, now, class)
 	switch status.State {
 	case "dirty":
 		// Resolve observes repository-wide cleanliness and normally reaches this
@@ -1420,16 +1433,12 @@ func gitIdentity(root string) (*bool, *string, error) {
 	if !insideGit {
 		return nil, nil, nil
 	}
-	cmd := exec.Command("git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", root, "status", "--porcelain=v1", "--untracked-files=all")
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
+	out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 10*time.Second, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", root, "status", "--porcelain=v1", "--untracked-files=all")
 	if err != nil {
 		return nil, nil, fmt.Errorf("read Git cleanliness: %w", err)
 	}
 	clean := len(out) == 0
-	head := exec.Command("git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", root, "rev-parse", "HEAD")
-	head.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	headOut, err := head.Output()
+	headOut, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 10*time.Second, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", root, "rev-parse", "HEAD")
 	if err != nil {
 		return &clean, nil, fmt.Errorf("read Git commit: %w", err)
 	}

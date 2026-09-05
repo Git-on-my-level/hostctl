@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"hostctl/internal/secrets"
@@ -53,7 +54,7 @@ func (truncatingRunner) Run(_ context.Context, argv []string, stdin io.Reader, s
 		return os.WriteFile(argv[len(argv)-1], data, 0o600)
 	}
 	if len(argv) >= 3 && argv[1] == "decrypt" {
-		data, err := os.ReadFile(argv[2])
+		data, err := io.ReadAll(stdin)
 		if err != nil {
 			return err
 		}
@@ -74,5 +75,82 @@ func TestSealedWriteMakesSilentTruncationLoud(t *testing.T) {
 	defer value.Destroy()
 	if err := adapter.Set(ref, value, false); !errors.Is(err, secrets.ErrWriteMismatch) {
 		t.Fatalf("truncated write error=%v", err)
+	}
+}
+
+func TestGetRejectsOversizedFile(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	path := filepath.Join(dir, "value")
+	os.WriteFile(path, bytes.Repeat([]byte("x"), secrets.MaxValueBytes+1), 0600)
+	v, err := New().Get(secretconfig.Reference{Backing: "file", Item: secretconfig.Item{Path: path}})
+	if err == nil || v != nil {
+		t.Fatal("oversized secret was returned")
+	}
+}
+func TestGetRejectsSymlinkAndFIFO(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	path := filepath.Join(dir, "value")
+	os.WriteFile(path, []byte("x"), 0600)
+	link := filepath.Join(dir, "link")
+	os.Symlink(path, link)
+	v, err := New().Get(secretconfig.Reference{Backing: "file", Item: secretconfig.Item{Path: link}})
+	if err == nil || v != nil {
+		t.Fatal("followed secret symlink")
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	v, err = New().Get(secretconfig.Reference{Backing: "file", Item: secretconfig.Item{Path: fifo}})
+	if err == nil || v != nil {
+		t.Fatal("accepted secret FIFO")
+	}
+}
+func TestSecretOutputBoundedAndCleared(t *testing.T) {
+	cancelled := false
+	w := &secretOutput{limit: 8, cancel: func() { cancelled = true }}
+	w.Write([]byte("secret"))
+	_, err := w.Write(bytes.Repeat([]byte("x"), 100))
+	if err == nil || !cancelled || len(w.data) > 8 {
+		t.Fatal("overflow not bounded")
+	}
+	data := w.data
+	w.destroy()
+	for _, b := range data {
+		if b != 0 {
+			t.Fatal("buffer not cleared")
+		}
+	}
+}
+
+// Publish a competing value after the initial presence check but before commit.
+type competingWriter struct{ target string }
+
+func (r competingWriter) Run(ctx context.Context, argv []string, stdin io.Reader, stdout io.Writer) error {
+	if len(argv) >= 2 && argv[1] == "encrypt" {
+		if err := os.WriteFile(r.target, []byte("existing-authority-value"), 0600); err != nil {
+			return err
+		}
+	}
+	return (truncatingRunner{}).Run(ctx, argv, stdin, stdout)
+}
+func TestAbsentOnlyPublicationDoesNotClobberConcurrentWriter(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "credential")
+	adapter := &Adapter{Runner: competingWriter{target: target}}
+	ref := secretconfig.Reference{Name: "api", Backing: "hardware_sealed", Item: secretconfig.Item{Path: target}}
+	value := secrets.NewValue([]byte("new-value"))
+	defer value.Destroy()
+	if err := adapter.Set(ref, value, false); !errors.Is(err, secrets.ErrOverwriteRequired) {
+		t.Fatalf("error=%v", err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || string(data) != "existing-authority-value" {
+		t.Fatal("overwrote competing writer", err)
 	}
 }

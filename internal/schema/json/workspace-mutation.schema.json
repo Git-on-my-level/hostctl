@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/workspace-mutation-result/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "enforcement",
+    "hard_quota",
+    "expiry_releases_ownership",
+    "workspace",
+    "cleanup"
+  ],
+  "properties": {
+    "enforcement": {
+      "const": "cooperative_accounting"
+    },
+    "hard_quota": {
+      "const": false
+    },
+    "expiry_releases_ownership": {
+      "const": false
+    },
+    "workspace": {
+      "$ref": "hostctl/workspace-record/1.0"
+    },
+    "cleanup": {
+      "type": "string"
+    }
+  }
+}

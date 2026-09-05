@@ -1,0 +1,4 @@
+COMPATIBILITY ONLY: Go 1.23.2 with external os.Root stand-in and module override; -race -vet=off ./internal/app ./internal/conformance .
+
+ok  	hostctl/internal/app	5.406s
+ok  	hostctl/internal/conformance	6.307s

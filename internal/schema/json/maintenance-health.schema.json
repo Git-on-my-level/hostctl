@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/maintenance-health/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "reason",
+    "healthy",
+    "fresh_for_seconds"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "unavailable",
+        "indeterminate",
+        "unfinished",
+        "stale",
+        "no_progress",
+        "blocked",
+        "partial",
+        "failed",
+        "healthy"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "healthy": {
+      "type": "boolean"
+    },
+    "fresh_for_seconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "state": {
+      "$ref": "hostctl/maintenance-state/1.0"
+    }
+  }
+}
