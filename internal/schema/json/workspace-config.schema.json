@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/workspace-config/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "host_id",
+    "reviewed_at",
+    "valid_until",
+    "root",
+    "min_free_bytes",
+    "max_reserved_bytes",
+    "max_workspace_bytes",
+    "max_workspaces",
+    "lease_seconds",
+    "retention_seconds"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "host_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reviewed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "valid_until": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "root": {
+      "type": "string",
+      "pattern": "^/",
+      "minLength": 2
+    },
+    "min_free_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_reserved_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1152921504606846976
+    },
+    "max_workspace_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1152921504606846976
+    },
+    "max_workspaces": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4096
+    },
+    "lease_seconds": {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 3600
+    },
+    "retention_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 31536000
+    }
+  }
+}

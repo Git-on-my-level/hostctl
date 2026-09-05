@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"hostctl/internal/schema"
 	"hostctl/internal/secrets"
 	secretconfig "hostctl/internal/secrets/config"
+	"hostctl/internal/secrets/darwinkeychain"
 	"hostctl/internal/services"
 	serviceconfig "hostctl/internal/services/config"
 	storageeval "hostctl/internal/storage/eval"
@@ -115,6 +117,9 @@ type Request struct {
 	// to `storage plan`, one per review class. Each names the class it
 	// approves, so the flag may repeat and order does not matter.
 	Acknowledgements []string
+	WorkspaceRef     string
+	WorkspaceBytes   int64
+	Owner            string
 	SecretRef        string
 	Overwrite        bool
 	Attended         bool
@@ -144,7 +149,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 	if strings.HasPrefix(request.Command, "config.source.") {
 		return a.runConfigSource(request, hostIdentity, now)
 	}
-	source, sourceStatus := a.resolveConfig(request.ConfigPath, hostIdentity.ID, now)
+	source, sourceStatus := a.resolveConfig(request.ConfigPath, hostIdentity.ID, now, requestConfigClass(request))
 	envelope := contract.NewEnvelope(request.Command, now, hostIdentity, source.Identity)
 	switch request.Command {
 	case "version":
@@ -163,7 +168,7 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		}
 		envelope.Result = map[string]any{
 			"schemas":                  entries,
-			"accepted_schema_versions": map[string]any{"storage": config.AcceptedStorageSchemaVersions(), "secrets": []string{secretconfig.SchemaVersion}, "packages": []string{packageconfig.SchemaVersion}, "managed-files": []string{managedconfig.SchemaVersion}, "services": []string{serviceconfig.SchemaVersion}},
+			"accepted_schema_versions": map[string]any{"storage": config.AcceptedStorageSchemaVersions(), "secrets": []string{secretconfig.SchemaVersion}, "packages": []string{packageconfig.SchemaVersion}, "managed-files": []string{managedconfig.SchemaVersion}, "services": []string{serviceconfig.SchemaVersion}, "workspace": []string{"1.0"}, "host": []string{"1.0"}},
 			"exit_codes":               exitTable(),
 		}
 		return envelope, contract.ExitOK
@@ -175,8 +180,8 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 			"runtime_lock":   runtimeLockResult(executable),
 			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": a.Storage.AdapterID()},
 			"human_gates": []any{
-				map[string]any{"id": "storage_destructive_approval", "status": "unavailable", "reason": "mutating apply remains capability-gated until the adapter can prove every class_apply assurance", "evidence": "class_apply-capability"},
-				map[string]any{"id": "secret_set_attended", "status": "required", "reason": "secret writes require an explicit attended invocation and existing references require overwrite authorization", "evidence": "secrets-set-contract"},
+				a.storageHumanGate(),
+				map[string]any{"id": "secret_set_attended", "status": "required", "reason": "secret writes default to an attended assertion; preauthorized absent-only creation may be unattended. The flag is not authenticated human approval; overwrite remains explicit", "evidence": "secrets-set-contract"},
 			},
 		}
 		if source.Identity.State != "ready" {
@@ -189,13 +194,15 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		return a.runStorageApply(request, source, envelope)
 	case "storage.auto":
 		return a.runStorageAuto(request, source, envelope)
+	case "workspace.status", "workspace.acquire", "workspace.renew", "workspace.release":
+		return a.runWorkspace(request, source, envelope)
 	case "capabilities.supervisor":
 		return a.runSupervisorCapabilities(request, source, envelope)
 	case "capabilities.secrets":
 		return a.runSecretsCapabilities(request, envelope)
 	case "capabilities.packages":
 		return a.runPackagesCapabilities(request, envelope)
-	case "secrets.status", "secrets.inventory", "secrets.doctor", "secrets.set":
+	case "secrets.status", "secrets.inventory", "secrets.doctor", "secrets.set", "secrets.resolve":
 		return a.runSecrets(request, source, envelope)
 	case "packages.status", "packages.inventory", "packages.doctor":
 		return a.runPackages(request, source, envelope)
@@ -238,19 +245,35 @@ func defaultSupervisorPaths(source config.Source) (supervisor.Paths, error) {
 	return supervisor.HostPaths(home, binary, *source.Identity.Source), nil
 }
 
-func (a *App) resolveConfig(explicit string, hostID *string, now time.Time) (config.Source, configsource.Status) {
+func requestConfigClass(request Request) string {
+	if request.Command == "context" {
+		return "host"
+	}
+	for _, class := range []string{"secrets", "packages", "managed-files", "services", "workspace"} {
+		if strings.HasPrefix(request.Command, class+".") {
+			return class
+		}
+	}
+	return "storage"
+}
+
+func (a *App) resolveConfig(explicit string, hostID *string, now time.Time, classes ...string) (config.Source, configsource.Status) {
+	class := "storage"
+	if len(classes) > 0 {
+		class = classes[0]
+	}
 	if a.SourcePaths == nil {
-		return config.Resolve(explicit, hostID, now), configsource.Status{State: "absent", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Diagnostics: []string{}}
+		return config.ResolveClass(explicit, hostID, now, class), configsource.Status{State: "absent", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Diagnostics: []string{}}
 	}
 	paths, err := a.SourcePaths()
 	if err != nil {
 		status := configsource.Status{State: "malformed", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Diagnostics: []string{err.Error()}}
 		if explicit != "" {
-			return config.Resolve(explicit, hostID, now), status
+			return config.ResolveClass(explicit, hostID, now, class), status
 		}
 		return config.Source{Identity: contract.Config{State: "malformed", RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{{Code: "config_source_paths_unavailable", Message: "managed config source paths could not be resolved", Path: "/source"}}}}, status
 	}
-	return config.ResolveWithManaged(explicit, hostID, now, paths)
+	return config.ResolveWithManagedClass(explicit, hostID, now, paths, class)
 }
 
 func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now time.Time) (contract.Envelope, int) {
@@ -508,6 +531,9 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 	}
 	result, healthy := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
+	if !addMaintenanceHealth(result, a.Now(), source.Storage.Supervisor != nil) {
+		healthy = false
+	}
 	if source.Storage.Supervisor != nil {
 		state, observeErr := a.observeSupervisor(source)
 		if observeErr != nil {
@@ -607,7 +633,7 @@ func observationPointer(observation model.Observation, err error) *model.Observa
 // path funnels through this one helper so the re-verification cannot drift
 // between commands or be forgotten by a new one.
 func (a *App) confirmConfigUnchanged(envelope *contract.Envelope, request Request, source config.Source, during string) (int, bool) {
-	after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+	after, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now(), requestConfigClass(request))
 	if !configChanged(source, after) {
 		return contract.ExitOK, false
 	}
@@ -938,7 +964,7 @@ func exitTable() map[string]int {
 	return map[string]int{"success": 0, "usage": 1, "refusal": 2, "partial": 3, "config": 4, "operational": 5}
 }
 func versionResult() map[string]any {
-	return map[string]any{"version": Version, "schema_version": contract.SchemaVersion, "go_version": runtime.Version(), "target": runtime.GOOS + "/" + runtime.GOARCH, "exit_codes": exitTable()}
+	return map[string]any{"version": Version, "schema_version": contract.SchemaVersion, "go_version": runtime.Version(), "native_keychain": darwinkeychain.NativeAvailable, "target": runtime.GOOS + "/" + runtime.GOARCH, "exit_codes": exitTable()}
 }
 
 // ----------------------------------------------------------- self-description
@@ -1331,6 +1357,22 @@ func (a *App) Parse(args []string) (Request, error) {
 			}
 			i++
 			request.Acknowledgements = append(request.Acknowledgements, args[i])
+		case "--owner":
+			if i+1 >= len(args) || request.Owner != "" {
+				return Request{}, fmt.Errorf("--owner requires exactly one execution identity")
+			}
+			i++
+			request.Owner = args[i]
+		case "--bytes":
+			if i+1 >= len(args) || request.WorkspaceBytes != 0 {
+				return Request{}, fmt.Errorf("--bytes requires exactly one positive byte count")
+			}
+			i++
+			value, err := strconv.ParseInt(args[i], 10, 64)
+			if err != nil || value <= 0 {
+				return Request{}, fmt.Errorf("--bytes must be a positive integer")
+			}
+			request.WorkspaceBytes = value
 		case "--overwrite":
 			if request.Overwrite {
 				return Request{}, fmt.Errorf("--overwrite may be specified once")
@@ -1362,8 +1404,10 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "capabilities.managed-files"
 	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "services":
 		request.Command = "capabilities.services"
-	case len(positionals) == 2 && positionals[0] == "secrets" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "set"):
+	case len(positionals) == 2 && positionals[0] == "secrets" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "set" || positionals[1] == "resolve"):
 		request.Command = "secrets." + positionals[1]
+	case len(positionals) == 2 && positionals[0] == "workspace" && (positionals[1] == "status" || positionals[1] == "acquire" || positionals[1] == "renew" || positionals[1] == "release"):
+		request.Command = "workspace." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "packages" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor"):
 		request.Command = "packages." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "managed-files" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "reverse"):
@@ -1383,7 +1427,23 @@ func (a *App) Parse(args []string) (Request, error) {
 		// counterpart.
 		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {help|explain|context|schema|version|capabilities storage|supervisor|secrets|packages|managed-files|services|storage ...|secrets ...|packages status|inventory|doctor|managed-files status|inventory|doctor|plan|apply|reverse|services status|inventory|doctor|supervisor ...|config ...}")
 	}
-	if request.Command == "secrets.set" {
+	if strings.HasPrefix(request.Command, "workspace.") {
+		request.WorkspaceRef = request.Ref
+		request.Ref = ""
+		if request.Command != "workspace.status" && (request.WorkspaceRef == "" || request.Owner == "") {
+			return Request{}, fmt.Errorf("workspace mutations require --ref and --owner")
+		}
+		if request.Command == "workspace.acquire" && request.WorkspaceBytes == 0 {
+			return Request{}, fmt.Errorf("workspace acquire requires --bytes")
+		}
+	}
+	if request.Owner != "" && request.Command != "workspace.acquire" && request.Command != "workspace.renew" && request.Command != "workspace.release" {
+		return Request{}, fmt.Errorf("--owner is valid only for workspace mutations")
+	}
+	if request.WorkspaceBytes != 0 && request.Command != "workspace.acquire" {
+		return Request{}, fmt.Errorf("--bytes is valid only for workspace acquire")
+	}
+	if request.Command == "secrets.set" || request.Command == "secrets.resolve" {
 		request.SecretRef = request.Ref
 		request.Ref = ""
 	}
@@ -1408,11 +1468,11 @@ func (a *App) Parse(args []string) (Request, error) {
 	if request.MatchedSet && request.Command != "storage.inventory" {
 		return Request{}, fmt.Errorf("--matched-set is valid only for storage inventory")
 	}
-	if request.Command == "secrets.set" && request.SecretRef == "" {
-		return Request{}, fmt.Errorf("secrets set requires --ref NAME")
+	if (request.Command == "secrets.set" || request.Command == "secrets.resolve") && request.SecretRef == "" {
+		return Request{}, fmt.Errorf("secrets set/resolve requires --ref NAME")
 	}
-	if request.SecretRef != "" && request.Command != "secrets.set" {
-		return Request{}, fmt.Errorf("secret --ref is valid only for secrets set")
+	if request.SecretRef != "" && request.Command != "secrets.set" && request.Command != "secrets.resolve" {
+		return Request{}, fmt.Errorf("secret --ref is valid only for secrets set or resolve")
 	}
 	if request.Overwrite && request.Command != "secrets.set" {
 		return Request{}, fmt.Errorf("--overwrite is valid only for secrets set")

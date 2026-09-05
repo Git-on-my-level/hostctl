@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"hostctl/internal/boundedexec"
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/claims"
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
@@ -21,6 +24,7 @@ import (
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 	"hostctl/internal/vcs"
+	"hostctl/internal/workspace"
 )
 
 // `storage apply --plan <path> --dry-run`.
@@ -446,8 +450,11 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		journal, err = apply.OpenJournal(journalPath)
 	}
 	if err != nil {
-		closeErr := held.Close()
-		result.Lock.Acquired = false
+		var closeErr error
+		if !automatic {
+			closeErr = held.Close()
+		}
+		result.Lock.Acquired = automatic
 		result.Lock.Detail = "exclusive class lock released after journal-open refusal"
 		if closeErr != nil {
 			result.Lock.Detail += ": " + closeErr.Error()
@@ -564,7 +571,10 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						key := action.Class + "\x00" + action.CandidateRoot
 						verdict, known := candidateSafety[key]
 						if !known {
-							verdict = applyTimeClaimVerdict(current, action.Class, action.CandidateRoot, a.Now())
+							verdict = applyWorkspaceVerdict(held, current, action.CandidateRoot, a.Now())
+							if verdict.safe {
+								verdict = applyCoordinatedClaimVerdict(held, current, action.Class, action.CandidateRoot, a.Now())
+							}
 							if verdict.safe {
 								class := current.Storage.Classes[action.Class]
 								if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
@@ -611,14 +621,29 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							result.Actions = append(result.Actions, report)
 							result.Summary.Uncertain++
 							appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
-							return finishMutatingApply(envelope, result, held, journal, before, source, a, contract.ExitOperational, "apply_journal_failed", report.Reason, "")
+							return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, contract.ExitOperational, "apply_journal_failed", report.Reason, "")
 						}
 						directoryUnit := a.ApplyRemove == nil && action.Operation == "remove_directory" && action.Path == action.CandidateRoot &&
 							candidateDirectoryUnit[action.CandidateRoot] && !candidateOtherInTree[action.CandidateRoot]
-						measuredBytes := reclaimableBytes(action.Path, info, directoryUnit)
+						remaining := budget.Deadline.Sub(a.Now())
+						if remaining > 30*time.Second {
+							remaining = 30 * time.Second
+						}
+						operationContext, cancelOperation := context.WithTimeout(context.Background(), remaining)
+						defer cancelOperation()
+						measuredBytes, measureErr := measureReclaimable(operationContext, action.Path, info, directoryUnit)
+						if measureErr != nil {
+							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+							report.Reason = "bounded_measurement_failed: " + measureErr.Error()
+							cancelOperation()
+							break
+						}
 						doRemove := remove
 						if directoryUnit {
-							doRemove = os.RemoveAll
+							doRemove = func(path string) error {
+								_, err := boundedexec.Run(operationContext, "", nil, 30*time.Second, "/bin/rm", "-rf", "--", path)
+								return err
+							}
 							linked, linkErr := vcs.IsLinkedWorktree(action.Path)
 							if linkErr != nil {
 								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
@@ -637,7 +662,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
 									break
 								}
-								doRemove = vcs.RemoveLinked
+								doRemove = func(path string) error { return vcs.RemoveLinkedContext(operationContext, path) }
 							}
 						}
 						if removeErr := doRemove(action.Path); removeErr != nil {
@@ -646,6 +671,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							report.MeasuredBytes = measuredBytes
 							report.Result = string(apply.ResultApplied)
 						}
+						cancelOperation()
 					} else {
 						report.Result = string(decision.Result())
 					}
@@ -664,7 +690,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 			result.Actions = append(result.Actions, report)
 			addMutatingSummary(&result.Summary, report)
 			appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
-			return finishMutatingApply(envelope, result, held, journal, before, source, a, contract.ExitOperational, "apply_journal_failed", recordErr.Error(), "")
+			return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, contract.ExitOperational, "apply_journal_failed", recordErr.Error(), "")
 		}
 		result.Actions = append(result.Actions, report)
 		addMutatingSummary(&result.Summary, report)
@@ -684,7 +710,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	} else if result.Summary.Failed+result.Summary.SkippedGate+result.Summary.Uncertain > 0 {
 		exit, code, message = contract.ExitPartial, "apply_partial", "one or more planned actions failed, were skipped, or remain uncertain"
 	}
-	return finishMutatingApply(envelope, result, held, journal, before, source, a, exit, code, message, limitedReason)
+	return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, exit, code, message, limitedReason)
 }
 
 func applyTimeClaimVerdict(source config.Source, className, candidate string, now time.Time) applySafetyVerdict {
@@ -907,7 +933,7 @@ func symlinkParentReason(path string) string {
 	return ""
 }
 
-func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult, held *lock.Exclusive, journal *apply.Journal, before model.Observation, _ config.Source, a *App, exit int, code, message, limitedReason string) (contract.Envelope, int) {
+func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult, held *lock.Exclusive, journal *apply.Journal, before model.Observation, _ config.Source, a *App, releaseLock bool, exit int, code, message, limitedReason string) (contract.Envelope, int) {
 	after, probeErr := a.Storage.Observe()
 	if probeErr == nil {
 		result.Effectiveness.FreeBytesAfter = after.FreeBytes
@@ -966,7 +992,9 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 		result.Journal.Closed = true
 		result.Journal.Detail = "journal closed durably before releasing the class lock"
 	}
-	if err := held.Close(); err != nil {
+	if !releaseLock {
+		result.Lock.Detail = "exclusive class lock retained by auto until maintenance completion is durable"
+	} else if err := held.Close(); err != nil {
 		result.Lock.Detail = "class lock release failed: " + err.Error()
 		if result.Summary.Applied > 0 {
 			exit = contract.ExitPartial
@@ -1307,26 +1335,51 @@ func withinTree(root, path string) bool {
 }
 
 func reclaimableBytes(path string, info os.FileInfo, directoryUnit bool) int64 {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	value, _ := measureReclaimable(ctx, path, info, directoryUnit)
+	return value
+}
+func measureReclaimable(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {
 	if info == nil {
-		return 0
+		return 0, nil
 	}
 	if !directoryUnit || !info.IsDir() {
-		return info.Size()
+		return info.Size(), nil
 	}
-	var total int64
-	_ = filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		fi, err := entry.Info()
-		if err != nil || !fi.Mode().IsRegular() {
-			return nil
-		}
-		total += fi.Size()
-		return nil
-	})
+	total, err := boundedfs.Measure(ctx, path, boundedfs.MaxEntries)
+	if err != nil {
+		return 0, err
+	}
 	if total == 0 {
-		return info.Size()
+		total = info.Size()
 	}
-	return total
+	return total, nil
+}
+
+func applyWorkspaceVerdict(held *lock.Exclusive, source config.Source, candidate string, now time.Time) applySafetyVerdict {
+	store, err := workspace.DefaultStore()
+	if err != nil {
+		return applySafetyVerdict{reason: "workspace_state_unavailable: " + err.Error()}
+	}
+	enrolled := false
+	if source.Identity.Source != nil {
+		_, err := os.Lstat(filepath.Join(*source.Identity.Source, "workspace", "workspace.json"))
+		enrolled = err == nil || !os.IsNotExist(err)
+	}
+	blocked, reason := store.Protection(held, candidate, now, enrolled)
+	return applySafetyVerdict{safe: !blocked, reason: reason}
+}
+
+func applyCoordinatedClaimVerdict(held *lock.Exclusive, source config.Source, className, candidate string, now time.Time) applySafetyVerdict {
+	if source.Storage != nil {
+		class := source.Storage.Classes[className]
+		if class.ActiveClaim != nil {
+			probe := claims.Ask(class.ActiveClaim.Document, class.ActiveClaim.AuthorityID, now)
+			if err := claims.VerifyCoordination(probe, held); err != nil {
+				return applySafetyVerdict{reason: "active_claim_coordination_required: " + err.Error()}
+			}
+		}
+	}
+	return applyTimeClaimVerdict(source, className, candidate, now)
 }

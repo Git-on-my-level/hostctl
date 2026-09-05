@@ -1,0 +1,1 @@
+Go 1.23.2 vet with temporary modfile, no os.Root shim: boundedexec, boundedfs, claims, config, configsource, contract, localstate, lock, maintenance, secrets/..., strictjson, supervisor, vcs/..., workspace, schema. Returned exit 0.

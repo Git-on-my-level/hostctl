@@ -101,6 +101,7 @@ type unattributed struct {
 // helperArgs names the code-producing helper calls that are only recognised in
 // the file that defines them, with the argument index carrying the code.
 var helperArgs = map[string]map[string]int{
+	filepath.Join("internal", "config", "identity.go"): {"diagnostic": 0},
 	filepath.Join("internal", "config", "config.go"): {
 		"diagnostic": 0, // diagnostic(code, message, path, value)
 		"add":        0, // (*diagnosticCollector).add(code, message, path, value)

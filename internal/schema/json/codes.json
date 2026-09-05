@@ -1009,6 +1009,46 @@
       "kind": "error",
       "meaning": "The requested command is not implemented in this build.",
       "remediation": "Run `hostctl version` and `hostctl schema` to see the commands and exit codes this build supports."
+    },
+    "config_identity_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "Host identity header is malformed or uses an unsupported schema.",
+      "remediation": "Correct host.json or the selected class envelope and commit it."
+    },
+    "workspace_config_invalid": {
+      "kind": "error",
+      "meaning": "Workspace policy failed validation.",
+      "remediation": "Correct workspace/workspace.json; use a dedicated owned root."
+    },
+    "workspace_state_unavailable": {
+      "kind": "error",
+      "meaning": "Workspace ledger is unreadable, corrupt or inaccessible.",
+      "remediation": "Restore the protected ledger; do not delete active ownership records."
+    },
+    "workspace_lock_unavailable": {
+      "kind": "error",
+      "meaning": "Workspace could not acquire the cleanup exclusion lock.",
+      "remediation": "Retry contention or repair the pre-provisioned storage lock through installation."
+    },
+    "workspace_operation_refused": {
+      "kind": "error",
+      "meaning": "Workspace admission or ownership validation failed.",
+      "remediation": "Use the same owner/ref on retry, correct policy or reduce requested reservation; inspect details."
+    },
+    "secret_consumption_unavailable": {
+      "kind": "error",
+      "meaning": "A prescribed reference cannot currently be consumed through the advertised native route.",
+      "remediation": "Inspect presence, backing assurance and platform capability; do not fall back to printing secrets."
+    },
+    "maintenance_state_unavailable": {
+      "kind": "error",
+      "meaning": "A housekeeping start/completion record could not be persisted.",
+      "remediation": "Inspect the cleanup journal and repair or restore protected runtime state before retrying."
+    },
+    "storage_maintenance_unhealthy": {
+      "kind": "finding",
+      "meaning": "Scheduled maintenance has no fresh successful completion or repeatedly makes no necessary progress.",
+      "remediation": "Inspect result.maintenance and the storage journal; run unscoped storage auto after correcting its blockers."
     }
   }
 }

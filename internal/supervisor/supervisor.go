@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,7 +15,9 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/config"
 )
 
@@ -60,7 +63,7 @@ type Runner interface {
 type OSRunner struct{}
 
 func (OSRunner) Run(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).CombinedOutput()
+	return boundedexec.Run(context.Background(), "", nil, 15*time.Second, name, args...)
 }
 
 // Adapter is the one supervisor interface. Unsupported hosts use Unavailable;

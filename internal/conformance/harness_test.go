@@ -269,6 +269,15 @@ func harnessFixture(t *testing.T, state string) string {
 
 func harnessWriteConfig(t *testing.T, root, contents string) {
 	t.Helper()
+	cache := filepath.Join(root, "fixture-cache")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	quoted, err := json.Marshal(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents = strings.ReplaceAll(contents, `"path":"/tmp"`, `"path":`+string(quoted))
 	if err := os.MkdirAll(filepath.Join(root, "storage"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +307,8 @@ func harnessInitGit(t *testing.T, root string) {
 		gitBinary = "/usr/bin/git"
 	}
 	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "commit", "-qm", "conformance fixture"}} {
-		cmd := exec.Command(gitBinary, append([]string{"-C", root}, args...)...)
+		cmd := exec.Command(gitBinary, append([]string{"-C", root, "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}

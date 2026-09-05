@@ -170,3 +170,16 @@ func TestSmallFutureSkewIsTolerated(t *testing.T) {
 		t.Fatalf("a document one minute ahead was rejected: %s", probe.Reason)
 	}
 }
+
+func TestClaimsReadRejectsUnprotectedDocument(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "claims.json")
+	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDocument(path); err == nil {
+		t.Fatal("read claims with unprotected permissions")
+	}
+}

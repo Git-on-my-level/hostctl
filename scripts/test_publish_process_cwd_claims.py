@@ -92,7 +92,10 @@ class PublisherTests(unittest.TestCase):
                 document["coverage_roots"],
                 [str(env_root.resolve()), str(extra_root.resolve())],
             )
-            self.assertEqual(document["claims"][0]["path"], str((extra_root / "tree").resolve()))
+            self.assertEqual(
+                Path(document["claims"][0]["path"]).resolve(),
+                (extra_root / "tree").resolve(),
+            )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "host_id": "REPLACE_WITH_PROBED_HOST_ID",
+  "reviewed_at": "2026-09-04T00:00:00Z",
+  "valid_until": "2027-09-04T00:00:00Z",
+  "root": "/srv/agent-workspaces",
+  "min_free_bytes": 2147483648,
+  "max_reserved_bytes": 17179869184,
+  "max_workspace_bytes": 8589934592,
+  "max_workspaces": 8,
+  "lease_seconds": 300,
+  "retention_seconds": 86400
+}

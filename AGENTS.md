@@ -155,3 +155,21 @@ Recorded because each has already cost time or nearly shipped a defect.
   with an empty worktree and a process that no longer existed.
 - **Never weaken a gate or a test to make a suite pass.** If behaviour
   legitimately changed, say so and justify the new expectation explicitly.
+
+
+## Lifecycle invariants added in this change
+
+- Never turn workspace lease expiry into permission to reclaim or overwrite its
+  owner. Only explicit release starts retention; missing enrolled state is unsafe.
+- Workspace admission and destructive cleanup must use the same storage lock
+  inode. Do not replace it, synthesize it during mutation, or allow a polling
+  claims publisher to claim coordinated task admission.
+- Native secret resolution is metadata only. Do not add raw values to envelopes,
+  logs or model context; native consumption bypasses hostctl's access journal.
+- Unattended creation applies only to a reviewed exact reference while absent.
+  Keep atomic no-clobber publication even though hostctl writers also take a lock.
+- A scoped successful cleanup cannot overwrite whole-host maintenance freshness.
+  Preserve begun-but-unfinished evidence and contract-defined numeric exit codes.
+- Test the actual release artifact on its platform. A no-CGO Darwin binary must
+  never advertise native Keychain as executable. Compatibility shims are not
+  native toolchain or platform validation and must never enter production source.

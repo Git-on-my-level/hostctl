@@ -368,6 +368,131 @@
       "flags": ["--plan"],
       "result_schema": "config-source-status.schema.json",
       "plan_flag_result_schema": "config-source-plan.schema.json"
+    },
+    "workspace.status": {
+      "argv": [
+        "workspace",
+        "status"
+      ],
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--ref"
+      ],
+      "required_flags": [],
+      "description": "Cooperative accounting and durable ownership; not a disk quota. Expiry never grants permission to delete.",
+      "result_schema": "workspace-status.schema.json"
+    },
+    "workspace.acquire": {
+      "argv": [
+        "workspace",
+        "acquire"
+      ],
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--ref",
+        "--owner",
+        "--bytes"
+      ],
+      "required_flags": [
+        "--ref",
+        "--owner",
+        "--bytes"
+      ],
+      "description": "Cooperative accounting and durable ownership; not a disk quota. Expiry never grants permission to delete.",
+      "result_schema": "workspace-mutation.schema.json"
+    },
+    "workspace.renew": {
+      "argv": [
+        "workspace",
+        "renew"
+      ],
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--ref",
+        "--owner"
+      ],
+      "required_flags": [
+        "--ref",
+        "--owner"
+      ],
+      "description": "Cooperative accounting and durable ownership; not a disk quota. Expiry never grants permission to delete.",
+      "result_schema": "workspace-mutation.schema.json"
+    },
+    "workspace.release": {
+      "argv": [
+        "workspace",
+        "release"
+      ],
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--ref",
+        "--owner"
+      ],
+      "required_flags": [
+        "--ref",
+        "--owner"
+      ],
+      "description": "Cooperative accounting and durable ownership; not a disk quota. Expiry never grants permission to delete.",
+      "result_schema": "workspace-mutation.schema.json"
+    },
+    "secrets.resolve": {
+      "argv": [
+        "secrets",
+        "resolve"
+      ],
+      "description": "Resolve a prescribed secret into native selectors without reading its value. Native consumption bypasses hostctl journaling.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--ref"
+      ],
+      "result_schema": "secrets-resolve.schema.json",
+      "required_flags": [
+        "--ref"
+      ]
     }
   }
 }

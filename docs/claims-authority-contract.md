@@ -45,15 +45,20 @@ statement an authority has to make rather than one hostctl may infer.
 | `coverage_roots` | absolute paths, the locations this authority speaks for |
 | `claims` | `{path, holder, state}`; `path` absolute, `holder` non-empty |
 
+**Migration warning:** the example above is a valid observation document, but
+it no longer authorizes destructive apply. A coordinated authority must additionally
+follow the protocol below. Existing process/cwd polling publishers remain
+observation-only and must not claim coordinated admission.
+
 ## The two rules that are easy to get wrong
 
 **Write it synchronously when work starts and stops.** The TTL tick is a
 backstop, not the mechanism. If the document is only refreshed on a timer, the
 race window between an agent starting work in a directory and hostctl reading
-the document is one polling interval. If it is rewritten as part of starting
-and stopping work, the window is one file write. Write to a temporary file in
-the same directory and `rename(2)` over the target, so a reader never sees a
-partial document.
+the document is one polling interval. Rewriting as part of start/stop reduces but does not eliminate that window.
+Start/release and reclamation must share the exclusion protocol below. Write to a
+temporary file in the same directory and `rename(2)` over the target while holding
+the lock, so a reader never sees a partial document.
 
 If the authority's own observation fails, do **not** publish a fresh document
 with an empty `claims` list. Leave the prior document untouched and fail the
@@ -149,3 +154,64 @@ untouched rather than authorising an empty claim set. A supervisor-native
 publisher remains preferable because it can name an execution id and rewrite
 synchronously at execution state transitions, including intervals without a
 live local process.
+
+
+## Coordinated admission and reclamation
+
+This section strengthens apply-time admission. It does not change the meaning of
+legacy observation documents or the existing TTL/coverage/claim matching checks.
+Destructive apply additionally requires a fresh answering authority with:
+
+```json
+"coordination": {
+  "protocol": "hostctl-storage-lock-v1",
+  "lock_path": "ABSOLUTE_PATH_REPORTED_BY_HOSTCTL_CONTEXT",
+  "lock_device": 123,
+  "lock_inode": 456
+}
+```
+
+The numeric values above are illustrative, not deployable constants. Derive them
+from the **held storage lock descriptor**, using the same device/inode identity as
+hostctl. All participants must use the same user, HOME/XDG state selection, and
+canonical preprovisioned lock path. Never recreate or rename the inode at runtime.
+A missing lock is an installation failure. Hold a nonblocking exclusive `flock` on
+that inode; contention means retry, not permission to continue.
+
+For every start: acquire the lock, load the complete current authoritative execution
+state, retain every active claim, add the new claim, atomically publish the complete
+document, then allow the execution to use the path. The claim must be durable
+before first use. Do not publish a stale whole-document snapshot computed before
+taking the lock. Release the lock promptly; do not hold it for the task's lifetime.
+For every release: first stop use by the execution and descendants, then acquire the
+same lock, update authoritative state, and publish the complete remaining set.
+Heartbeats also take the lock and retain active claims. An expired heartbeat is
+not evidence that its execution stopped.
+
+Hostctl holds that lock across apply-time checks and deletion. It re-reads the
+claim document under exclusion and matches the attested lock path/device/inode.
+A replaced lock, absent attestation, stale authority or failed probe blocks
+reclamation. This closes the start-versus-reclaim race **for participating
+publishers**, not for arbitrary shell processes or forged attestations. The
+coordination field is a trusted-writer protocol assertion, not authentication.
+
+`internal/claims.PublishCoordinated` is the hostctl-side writer primitive and its
+tests demonstrate the protocol. It is an internal package, not a separately
+supported importable SDK. An external harness implements the same protocol in its
+own runtime. In particular, the existing process/cwd poller cannot satisfy it: it
+observes work after start and cannot prevent a new process from beginning during
+cleanup. Do not add the attestation to that poller without changing the execution
+admission path itself.
+
+The claims file must be an owned regular mode-0600 file; the provided publisher
+uses an owned mode-0700 parent and atomic/fsynced publication. Readers reject
+symlinks, special files, duplicate/unknown JSON fields, and documents over 4 MiB.
+The publisher helper validates basic publication fields; the reader remains the
+final authority for TTL, timestamp, coverage and candidate-specific validity.
+
+Rollout: quiesce old mutators, install the updated binary without replacing lock
+inodes, integrate harness start/release/heartbeat, publish a fresh coordinated
+document, and inspect plan/apply results on a disposable fixture before restoring
+automatic cleanup. An observation-only provider produces
+`active_claim_coordination_required` at destructive admission. That refusal is
+intentional; do not remove the gate to restore a green run.

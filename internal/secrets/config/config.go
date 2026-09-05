@@ -32,14 +32,15 @@ type Expect struct {
 }
 
 type Reference struct {
-	Name        string         `json:"-"`
-	Backing     string         `json:"backing"`
-	Item        Item           `json:"item"`
-	Expect      Expect         `json:"expect"`
-	Receipt     string         `json:"receipt"`
-	Verify      string         `json:"verify"`
-	Require     map[string]any `json:"require"`
-	Description string         `json:"description"`
+	Name         string         `json:"-"`
+	CreatePolicy string         `json:"create_policy,omitempty"`
+	Backing      string         `json:"backing"`
+	Item         Item           `json:"item"`
+	Expect       Expect         `json:"expect"`
+	Receipt      string         `json:"receipt"`
+	Verify       string         `json:"verify"`
+	Require      map[string]any `json:"require"`
+	Description  string         `json:"description"`
 }
 
 type Coverage struct {
@@ -170,6 +171,12 @@ func validate(config *Config) error {
 		path := "/references/" + name
 		if !safeName(name) {
 			return &Error{Code: "secrets_config_reference_invalid", Path: path, Err: errors.New("reference name must be a plain identifier")}
+		}
+		if ref.CreatePolicy != "" && ref.CreatePolicy != "attended" && ref.CreatePolicy != "unattended_if_absent" {
+			return &Error{Code: "secrets_config_item_invalid", Path: path + "/create_policy", Err: errors.New("create_policy must be attended or unattended_if_absent")}
+		}
+		if ref.CreatePolicy == "unattended_if_absent" && ref.Backing == "os_keychain" {
+			return &Error{Code: "secrets_config_item_invalid", Path: path + "/create_policy", Err: errors.New("unattended creation is supported only by file and hardware_sealed stores")}
 		}
 		switch ref.Backing {
 		case "os_keychain":
