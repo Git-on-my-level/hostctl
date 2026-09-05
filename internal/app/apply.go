@@ -583,10 +583,14 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							if verdict.safe {
 								if !classFound {
 									verdict = applySafetyVerdict{reason: "apply_candidate_recheck: class is absent from the current prescription"}
-								} else if class.Retention == nil {
+								} else if class.Retention == nil || (class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree") {
 									gate := storageeval.RecheckCandidateWithPressure(action.CandidateRoot, class, a.Now(), artifact.Pressure)
 									if !gate.Passed {
-										verdict = applySafetyVerdict{reason: "candidate_recheck: " + gate.Reason}
+										prefix := "candidate_recheck: "
+										if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+											prefix = "worktree_candidate_recheck: "
+										}
+										verdict = applySafetyVerdict{reason: prefix + gate.Reason}
 									}
 								}
 							}
