@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/supervisor-state/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["available", "writable", "will_survive_reboot", "adapter", "evidence", "installed", "loaded", "active", "drift", "incumbent", "run"],
+  "properties": {
+    "available": {"type": "boolean"},
+    "writable": {"type": "boolean"},
+    "will_survive_reboot": {"type": "boolean"},
+    "adapter": {"type": "string"},
+    "evidence": {"type": "string"},
+    "installed": {"type": "boolean"},
+    "loaded": {"type": "boolean"},
+    "active": {"type": "boolean"},
+    "drift": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["artifact", "property", "expected", "actual"], "properties": {"artifact": {"type": "string"}, "property": {"type": "string"}, "expected": {"type": "string"}, "actual": {"type": "string"}}}},
+    "incumbent": {"type": "object", "additionalProperties": false, "required": ["enabled", "active"], "properties": {"enabled": {"type": "boolean"}, "active": {"type": "boolean"}}},
+    "run": {"$ref": "#/$defs/run"}
+  },
+  "$defs": {
+    "freshness": {
+      "type": "object", "additionalProperties": false,
+      "required": ["expected", "configured", "status", "max_age_seconds"],
+      "properties": {
+        "expected": {"type": "boolean"},
+        "configured": {"type": "boolean"},
+        "status": {"enum": ["unknown", "fresh", "stale"]},
+        "max_age_seconds": {"type": "integer", "minimum": 1}
+      }
+    },
+    "run": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "inspected", "command", "unit", "receipt_path", "last_start", "last_finish", "exit_code", "freshness", "evidence", "constraints"],
+      "properties": {
+        "status": {"enum": ["never_inspected", "no_receipt", "unfinished", "failed", "stale", "healthy", "indeterminate"]},
+        "inspected": {"type": "boolean"},
+        "command": {"const": "storage auto"},
+        "unit": {"type": "string"},
+        "receipt_path": {"type": "string"},
+        "receipt_version": {"type": "string"},
+        "outcome": {"enum": ["running", "no_work", "succeeded", "blocked", "partial", "failed"]},
+        "last_start": {"type": ["string", "null"], "format": "date-time"},
+        "last_finish": {"type": ["string", "null"], "format": "date-time"},
+        "exit_code": {"type": ["integer", "null"], "minimum": 0, "maximum": 5},
+        "freshness": {"$ref": "#/$defs/freshness"},
+        "evidence": {"type": "array", "items": {"type": "string"}},
+        "constraints": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

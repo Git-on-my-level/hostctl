@@ -176,7 +176,17 @@ type Health struct {
 }
 
 func (s Store) Health(now time.Time) Health {
-	h := Health{Status: "unavailable", Reason: "no completed unscoped storage auto run has been recorded", FreshForSeconds: int64(FreshFor / time.Second)}
+	return s.HealthAt(now, FreshFor)
+}
+
+// HealthAt evaluates the existing receipt against a caller-selected freshness
+// expectation. A non-positive expectation is invalid input and falls back to
+// the historical 26-hour default, so an accidental zero never disables a gate.
+func (s Store) HealthAt(now time.Time, freshFor time.Duration) Health {
+	if freshFor <= 0 {
+		freshFor = FreshFor
+	}
+	h := Health{Status: "unavailable", Reason: "no completed unscoped storage auto run has been recorded", FreshForSeconds: int64(freshFor / time.Second)}
 	state, err := s.Read()
 	if os.IsNotExist(err) {
 		return h
@@ -193,7 +203,7 @@ func (s Store) Health(now time.Time) Health {
 		return h
 	}
 	completed, _ := time.Parse(time.RFC3339Nano, state.Last.CompletedAt)
-	if now.Before(completed) || now.Sub(completed) > FreshFor {
+	if now.Before(completed) || now.Sub(completed) > freshFor {
 		h.Status = "stale"
 		h.Reason = "the last completion is outside the freshness window or clock is inconsistent"
 		return h

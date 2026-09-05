@@ -26,7 +26,8 @@
       "required": ["schedule", "previous_authority"],
       "properties": {
         "schedule": {"type": "object", "additionalProperties": false, "required": ["hour", "minute"], "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23}, "minute": {"type": "integer", "minimum": 0, "maximum": 59}}},
-        "previous_authority": {"type": "object", "additionalProperties": false, "required": ["unit", "path"], "properties": {"unit": {"type": "string", "minLength": 1}, "path": {"type": "string", "pattern": "^/"}}}
+        "previous_authority": {"type": "object", "additionalProperties": false, "required": ["unit", "path"], "properties": {"unit": {"type": "string", "minLength": 1}, "path": {"type": "string", "pattern": "^/"}}},
+        "freshness": {"type": "object", "additionalProperties": false, "required": ["max_age_seconds"], "properties": {"max_age_seconds": {"type": "integer", "minimum": 1, "maximum": 9223372036}}}
       }
     },
     "classes": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/class"}}

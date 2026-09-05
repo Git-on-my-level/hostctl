@@ -1000,6 +1000,16 @@
       "meaning": "The user supervisor cannot be derived or managed on this host, with evidence.",
       "remediation": "Invoke hostctl manually until a supported writable user supervisor is available."
     },
+    "supervisor_capability_requirement_unsatisfied": {
+      "kind": "error",
+      "meaning": "A requested supervisor capability assurance expression was not satisfied by direct or implementation evidence.",
+      "remediation": "Inspect the reported native supervisor or hostctl receipt constraint; do not treat scheduling state as workload readiness."
+    },
+    "supervisor_capability_schema_invalid": {
+      "kind": "error",
+      "meaning": "The supervisor adapter emitted a capability projection that violated the assurance contract.",
+      "remediation": "Treat supervisor execution evidence as unavailable and repair the adapter projection before relying on it."
+    },
     "supervisor_unit_drift": {
       "kind": "finding",
       "meaning": "An installed hostctl-owned supervisor artifact differs from the pure derived result.",

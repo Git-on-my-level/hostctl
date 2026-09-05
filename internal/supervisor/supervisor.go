@@ -19,12 +19,17 @@ import (
 
 	"hostctl/internal/boundedexec"
 	"hostctl/internal/config"
+	"hostctl/internal/maintenance"
 )
 
 const Marker = "hostctl-derived-v1"
 
 type Paths struct {
 	Home, Binary, Config string
+	// ReceiptPath is the exact hostctl-owned maintenance receipt for the
+	// derived one-shot. It is supplied by the app so observation follows the
+	// same state-root policy as storage auto.
+	ReceiptPath string
 }
 
 type Artifact struct {
@@ -44,7 +49,37 @@ type State struct {
 	Active            bool      `json:"active"`
 	Drift             []Drift   `json:"drift"`
 	Incumbent         UnitState `json:"incumbent"`
+	Run               RunState  `json:"run"`
 }
+
+// RunState is hostctl-owned execution evidence. It is deliberately separate
+// from the native supervisor fields above: launchd/systemd establish scheduling
+// and unit state, while this receipt establishes the outcome of hostctl's own
+// command.
+type RunState struct {
+	Status         string         `json:"status"`
+	Inspected      bool           `json:"inspected"`
+	Command        string         `json:"command"`
+	Unit           string         `json:"unit"`
+	ReceiptPath    string         `json:"receipt_path"`
+	ReceiptVersion string         `json:"receipt_version,omitempty"`
+	Outcome        string         `json:"outcome,omitempty"`
+	LastStart      *string        `json:"last_start"`
+	LastFinish     *string        `json:"last_finish"`
+	ExitCode       *int           `json:"exit_code"`
+	Freshness      FreshnessState `json:"freshness"`
+	Evidence       []string       `json:"evidence"`
+	Constraints    []string       `json:"constraints"`
+}
+
+type FreshnessState struct {
+	Expected      bool   `json:"expected"`
+	Configured    bool   `json:"configured"`
+	Status        string `json:"status"`
+	MaxAgeSeconds int64  `json:"max_age_seconds"`
+}
+
+const runCommand = "storage auto"
 
 type UnitState struct {
 	Enabled bool `json:"enabled"`
@@ -256,11 +291,139 @@ func (u unavailable) ID() string { return "unavailable" }
 func (u unavailable) Derive(config.Supervisor, Paths) ([]Artifact, error) {
 	return nil, fmt.Errorf("no supported user supervisor on %s", u.goos)
 }
-func (u unavailable) Observe(config.Supervisor, Paths, []Artifact) State {
-	return State{Available: false, Adapter: u.ID(), Evidence: "no supported user supervisor"}
+func (u unavailable) Observe(spec config.Supervisor, paths Paths, artifacts []Artifact) State {
+	return u.ObserveAt(spec, paths, artifacts, time.Now())
+}
+func (u unavailable) ObserveAt(spec config.Supervisor, paths Paths, artifacts []Artifact, now time.Time) State {
+	run := inspectRun(spec, paths, executionUnit(artifacts), now)
+	run.Constraints = append(run.Constraints, "no supported user supervisor established native scheduling evidence")
+	return State{Available: false, Adapter: u.ID(), Evidence: "no supported user supervisor", Run: run}
 }
 func (u unavailable) Apply(string, config.Supervisor, Paths, []Artifact) error {
 	return errors.New("supervisor unavailable")
+}
+
+// ObserveAt is the deterministic observation seam used by the app and tests.
+// Observe remains a compatibility wrapper for callers that do not provide a
+// clock.
+type clockedAdapter interface {
+	ObserveAt(config.Supervisor, Paths, []Artifact, time.Time) State
+}
+
+func ObserveAt(adapter Adapter, spec config.Supervisor, paths Paths, artifacts []Artifact, now time.Time) State {
+	if clocked, ok := adapter.(clockedAdapter); ok {
+		return clocked.ObserveAt(spec, paths, artifacts, now)
+	}
+	state := adapter.Observe(spec, paths, artifacts)
+	return NormalizeRunState(spec, paths, artifacts, state)
+}
+
+// NormalizeRunState keeps third-party or test adapters from silently omitting
+// the hostctl execution boundary while preserving their native observation.
+func NormalizeRunState(spec config.Supervisor, paths Paths, artifacts []Artifact, state State) State {
+	if state.Run.Status == "" {
+		state.Run = neverInspectedRun(spec, paths.ReceiptPath, "supervisor adapter did not provide hostctl execution evidence")
+		state.Run.Unit = executionUnit(artifacts)
+	}
+	return state
+}
+
+func freshnessFor(spec config.Supervisor) (FreshnessState, time.Duration) {
+	seconds := int64(maintenance.FreshFor / time.Second)
+	configured := false
+	if spec.Freshness != nil && spec.Freshness.MaxAgeSeconds > 0 && spec.Freshness.MaxAgeSeconds <= int64(^uint64(0)>>1)/int64(time.Second) {
+		seconds = spec.Freshness.MaxAgeSeconds
+		configured = true
+	}
+	return FreshnessState{Expected: true, Configured: configured, Status: "unknown", MaxAgeSeconds: seconds}, time.Duration(seconds) * time.Second
+}
+
+func neverInspectedRun(spec config.Supervisor, path, reason string) RunState {
+	freshness, _ := freshnessFor(spec)
+	return RunState{
+		Status:      "never_inspected",
+		Inspected:   false,
+		Command:     runCommand,
+		ReceiptPath: path,
+		Freshness:   freshness,
+		Evidence:    []string{reason},
+		Constraints: []string{"hostctl execution outcome was not inspected"},
+	}
+}
+
+func executionUnit(artifacts []Artifact) string {
+	for _, artifact := range artifacts {
+		if strings.HasSuffix(artifact.Name, ".service") {
+			return artifact.Name
+		}
+	}
+	if len(artifacts) == 1 {
+		return artifacts[0].Name
+	}
+	return ""
+}
+
+func inspectRun(spec config.Supervisor, paths Paths, unit string, now time.Time) RunState {
+	freshness, freshFor := freshnessFor(spec)
+	if strings.TrimSpace(paths.ReceiptPath) == "" {
+		return neverInspectedRun(spec, paths.ReceiptPath, "receipt path was not supplied by the host path projection")
+	}
+	run := RunState{
+		Status:      "indeterminate",
+		Inspected:   true,
+		Command:     runCommand,
+		Unit:        unit,
+		ReceiptPath: paths.ReceiptPath,
+		Freshness:   freshness,
+		Evidence:    []string{"hostctl-owned maintenance receipt was inspected"},
+		Constraints: []string{"native supervisor state does not establish hostctl execution outcome"},
+	}
+	health := (maintenance.Store{Path: paths.ReceiptPath}).HealthAt(now, freshFor)
+	switch health.Status {
+	case "unavailable":
+		run.Status = "no_receipt"
+		run.Evidence = append(run.Evidence, "receipt path was inspected and no receipt exists")
+		run.Constraints = append(run.Constraints, "no hostctl run outcome is available")
+	case "unfinished":
+		run.Status = "unfinished"
+		run.Evidence = append(run.Evidence, "receipt contains a started run without a durable finish")
+	case "stale":
+		run.Status = "stale"
+		run.Freshness.Status = "stale"
+		run.Evidence = append(run.Evidence, "receipt completion is outside the configured freshness expectation")
+	case "healthy":
+		run.Status = "healthy"
+		run.Freshness.Status = "fresh"
+		run.Evidence = append(run.Evidence, "receipt contains a successful complete unscoped run")
+	default:
+		if health.Status == "indeterminate" {
+			run.Status = "indeterminate"
+			run.Constraints = append(run.Constraints, "receipt integrity or accessibility prevented outcome verification")
+		} else {
+			run.Status = "failed"
+			run.Freshness.Status = "fresh"
+			run.Evidence = append(run.Evidence, "receipt contains a complete unsuccessful run")
+		}
+	}
+	if health.State == nil {
+		return run
+	}
+	state := health.State
+	run.ReceiptVersion = state.SchemaVersion
+	run.Outcome = state.Last.Outcome
+	run.LastStart = stringPointer(state.Last.StartedAt)
+	if state.Last.CompletedAt != "" {
+		run.LastFinish = stringPointer(state.Last.CompletedAt)
+	}
+	run.ExitCode = state.Last.ExitCode
+	return run
+}
+
+func stringPointer(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 type launchd struct{ run Runner }
@@ -289,11 +452,15 @@ func (l *launchd) Derive(s config.Supervisor, p Paths) ([]Artifact, error) {
 	return []Artifact{{"dev.hostctl.storage-auto", path, c}}, nil
 }
 func (l *launchd) Observe(s config.Supervisor, p Paths, a []Artifact) State {
+	return l.ObserveAt(s, p, a, time.Now())
+}
+func (l *launchd) ObserveAt(s config.Supervisor, p Paths, a []Artifact, now time.Time) State {
 	writable := domainWritable(filepath.Join(p.Home, "Library", "LaunchAgents"))
 	available := writable && commandAvailable(l.run, "launchctl")
 	st := State{Available: available, Writable: writable, Adapter: l.ID(), Evidence: "launchctl user domain", Drift: drift(a)}
 	if !available {
 		st.Evidence = "launchctl absent or user LaunchAgents domain is not writable"
+		st.Run = inspectRun(s, p, executionUnit(a), now)
 		return st
 	}
 	st.Installed = len(st.Drift) == 0
@@ -305,6 +472,7 @@ func (l *launchd) Observe(s config.Supervisor, p Paths, a []Artifact) State {
 	incumbentEnabled := e == nil
 	incumbentActive := incumbentEnabled && !bytes.Contains(incumbentOut, []byte("state = not running")) && !bytes.Contains(incumbentOut, []byte("active count = 0"))
 	st.Incumbent = UnitState{Enabled: incumbentEnabled, Active: incumbentActive}
+	st.Run = inspectRun(s, p, executionUnit(a), now)
 	return st
 }
 func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) error {
@@ -398,11 +566,15 @@ func (s *systemd) Derive(c config.Supervisor, p Paths) ([]Artifact, error) {
 	return []Artifact{{"hostctl-storage-auto.service", filepath.Join(dir, "hostctl-storage-auto.service"), service}, {"hostctl-storage-auto.timer", filepath.Join(dir, "hostctl-storage-auto.timer"), timer}}, nil
 }
 func (s *systemd) Observe(c config.Supervisor, p Paths, a []Artifact) State {
+	return s.ObserveAt(c, p, a, time.Now())
+}
+func (s *systemd) ObserveAt(c config.Supervisor, p Paths, a []Artifact, now time.Time) State {
 	writable := domainWritable(filepath.Join(p.Home, ".config/systemd/user"))
 	available := writable && commandAvailable(s.run, "systemctl")
 	st := State{Available: available, Writable: writable, Adapter: s.ID(), Evidence: "systemd --user", Drift: drift(a)}
 	if !available {
 		st.Evidence = "systemctl absent or systemd user domain is not writable"
+		st.Run = inspectRun(c, p, executionUnit(a), now)
 		return st
 	}
 	st.Installed = len(st.Drift) == 0
@@ -415,6 +587,7 @@ func (s *systemd) Observe(c config.Supervisor, p Paths, a []Artifact) State {
 	st.Incumbent.Enabled = e == nil
 	_, e = s.run.Run("systemctl", "--user", "is-active", c.PreviousAuthority.Unit)
 	st.Incumbent.Active = e == nil
+	st.Run = inspectRun(c, p, executionUnit(a), now)
 	return st
 }
 func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) error {
