@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,6 +15,8 @@ import (
 
 	"hostctl/internal/configsource"
 	"hostctl/internal/contract"
+	packageconfig "hostctl/internal/packages/config"
+	serviceconfig "hostctl/internal/services/config"
 )
 
 func TestResolveWithManagedSelectsHostAndPreservesExplicitOverride(t *testing.T) {
@@ -92,6 +95,86 @@ func TestResolveWithManagedTreatsMalformedStateAsConfigured(t *testing.T) {
 	source, status := ResolveWithManaged("", &live, time.Now(), paths)
 	if !status.Configured || status.State != "malformed" || source.Identity.State != "malformed" || source.Identity.Diagnostics[0].Code != "config_source_state_invalid" {
 		t.Fatalf("source=%+v status=%+v", source.Identity, status)
+	}
+}
+
+func TestManagedClassResolutionUsesOnlyItsClassDocument(t *testing.T) {
+	now := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
+	live := "linux:CLASS-MATRIX"
+	tests := []struct {
+		name     string
+		class    string
+		relative string
+		content  string
+	}{
+		{name: "services-only", class: "services", relative: "services/services.json", content: servicesIdentityJSON(live, now)},
+		{name: "packages-only", class: "packages", relative: "packages/packages.json", content: packagesIdentityJSON(live, now)},
+		{name: "storage-only", class: "storage", relative: "storage/ephemeral.json", content: configJSON(live, now.Add(-time.Hour), now.Add(time.Hour), "")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			paths, hostRoot := managedClassSource(t, test.relative, test.content, now)
+			canonicalHostRoot, err := filepath.EvalSymlinks(hostRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := snapshot(t, paths.Checkout)
+
+			source, status := ResolveWithManagedClass("", &live, now, paths, test.class)
+			if status.State != "ready" || status.PrescriptionPath == nil || *status.PrescriptionPath != filepath.Join(hostRoot, test.relative) {
+				t.Fatalf("status=%+v want selected %s", status, filepath.Join(hostRoot, test.relative))
+			}
+			if source.Identity.State != "ready" || source.Identity.Source == nil || *source.Identity.Source != canonicalHostRoot {
+				t.Fatalf("source=%+v want ready host root %s", source.Identity, canonicalHostRoot)
+			}
+			if test.class == "storage" {
+				if source.Storage == nil {
+					t.Fatalf("storage source omitted typed storage document: %+v", source)
+				}
+			} else if source.Storage != nil {
+				t.Fatalf("non-storage source borrowed storage document: %+v", source)
+			}
+			switch test.class {
+			case "services":
+				_, path, err := serviceconfig.Load(*source.Identity.Source, &live, now)
+				if err != nil || path != filepath.Join(canonicalHostRoot, test.relative) {
+					t.Fatalf("services loader path=%s err=%v", path, err)
+				}
+			case "packages":
+				_, path, err := packageconfig.Load(*source.Identity.Source, &live, now)
+				if err != nil || path != filepath.Join(canonicalHostRoot, test.relative) {
+					t.Fatalf("packages loader path=%s err=%v", path, err)
+				}
+			}
+
+			for _, missingClass := range []string{"services", "packages"} {
+				if missingClass == test.class {
+					continue
+				}
+				missing, _ := ResolveWithManagedClass("", &live, now, paths, missingClass)
+				if missing.Identity.State != "ready" || missing.Identity.Source == nil || *missing.Identity.Source != canonicalHostRoot || missing.Storage != nil {
+					t.Fatalf("missing %s borrowed or failed source: %+v", missingClass, missing)
+				}
+				switch missingClass {
+				case "services":
+					_, _, err := serviceconfig.Load(*missing.Identity.Source, &live, now)
+					var configErr *serviceconfig.Error
+					if !errors.As(err, &configErr) || configErr.Code != "services_config_missing" {
+						t.Fatalf("missing services loader error=%v", err)
+					}
+				case "packages":
+					_, _, err := packageconfig.Load(*missing.Identity.Source, &live, now)
+					var configErr *packageconfig.Error
+					if !errors.As(err, &configErr) || configErr.Code != "packages_config_missing" {
+						t.Fatalf("missing packages loader error=%v", err)
+					}
+				}
+			}
+
+			if after := snapshot(t, paths.Checkout); before != after {
+				t.Fatalf("managed class source check mutated checkout\nbefore=%s\nafter=%s", before, after)
+			}
+		})
 	}
 }
 
@@ -752,6 +835,38 @@ func writeConfig(t *testing.T, root, contents string) {
 		t.Fatal(err)
 	}
 }
+
+func managedClassSource(t *testing.T, relative, contents string, now time.Time) (configsource.Paths, string) {
+	t.Helper()
+	base := t.TempDir()
+	paths := configsource.Paths{Base: filepath.Join(base, "source"), Checkout: filepath.Join(base, "source", "checkout"), State: filepath.Join(base, "source", "state.json")}
+	hostRoot := filepath.Join(paths.Checkout, "hosts", "class-matrix")
+	path := filepath.Join(hostRoot, relative)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	contents = strings.ReplaceAll(contents, `"handler":"cache"`, `"handler":"bounded_tree"`)
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	initGit(t, paths.Checkout)
+	gitRun(t, paths.Checkout, "remote", "add", "origin", "example.invalid/class-matrix")
+	commit := gitValue(t, paths.Checkout, "rev-parse", "HEAD")
+	gitRun(t, paths.Checkout, "update-ref", "refs/remotes/origin/hostctl-reviewed", commit)
+	if err := configsource.WriteState(paths, configsource.State{SchemaVersion: configsource.StateSchemaVersion, Remote: "example.invalid/class-matrix", Ref: "main", AppliedCommit: commit, AppliedAt: now.Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	return paths, hostRoot
+}
+
+func servicesIdentityJSON(host string, now time.Time) string {
+	return fmt.Sprintf(`{"schema_version":"1.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"manager":"launchd_user","references":{"fixture":{"authority":{"name":"com.example.fixture","kind":"agent"},"expect":"loaded","description":"fixture"}},"coverage":{"min_satisfied":1}}`, host, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+}
+
+func packagesIdentityJSON(host string, now time.Time) string {
+	return fmt.Sprintf(`{"schema_version":"1.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"manager":"homebrew","references":{"fixture":{"authority":{"name":"fixture","kind":"formula"},"expect":"present","description":"fixture"}},"coverage":{"min_present":1}}`, host, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+}
+
 func configJSON(host string, reviewed, valid time.Time, extra string) string {
 	return fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},"plans":{"max_age_minutes":30},"automatic":{"max_items":500,"max_bytes_gib":200},"classes":{"cache":{"eligibility":"auto","handler":"cache","handler_parameters":{"discovery":{"mode":"bounded"},"sub_actions":[]},"roots":[{"path":"/tmp/cache","max_depth":5,"all_children":false,"exclude_names":[]}],"name_globs":[],"protect_markers":[],"disposable_markers":[],"sentinels":{},"require_sentinels":[],"age":{"source":"self","min_age_hours":24,"exclude_globs":[]},"exact_pins":[],"coverage":{"min_discovered_items":1,"min_matched_items":1},"description":"cache"}}%s}`, host, reviewed.Format(time.RFC3339), valid.Format(time.RFC3339), extra)
 }
