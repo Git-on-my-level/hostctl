@@ -4,16 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/user"
 	"sort"
 	"strings"
 	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/contract"
 	"hostctl/internal/packages"
 )
@@ -42,53 +41,69 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 		status, state = "unavailable", "failed"
 		path = "checked:/opt/homebrew/bin/brew,/usr/local/bin/brew"
 	}
+	bounded := func(constraints map[string]contract.Constraint) map[string]contract.Constraint {
+		return packages.WithBoundedness(constraints, a.timeout(), "homebrew-boundedexec@1")
+	}
 	until := now.Add(30 * time.Second).UTC().Format(time.RFC3339)
 	probed := now.UTC().Format(time.RFC3339)
 	capability := func(constraints map[string]contract.Constraint) contract.Capability {
 		return contract.Capability{Status: status, Executable: available, Constraints: constraints, ProbedAt: probed, ValidUntil: until, ProbeState: state}
 	}
 	return contract.CapabilitySet{
-		"package_list": capability(map[string]contract.Constraint{
+		"package_list": capability(bounded(map[string]contract.Constraint{
 			"authority":         packages.Probe("homebrew", path),
 			"enumeration_scope": packages.Implementation("authority_snapshot_projected_to_prescription", "homebrew-list-snapshot@1"),
 			"version_source":    packages.Implementation("installed_kegs", "homebrew-list-versions@1"),
 			"network_access":    packages.Implementation(false, "homebrew-read-no-network@1"),
 			"mutation":          packages.Implementation(false, "homebrew-read-no-mutation@1"),
-		}),
-		"package_presence": capability(map[string]contract.Constraint{
+		})),
+		"package_presence": capability(bounded(map[string]contract.Constraint{
 			"attribute_source":  packages.Implementation("homebrew_installed_database", "homebrew-list-snapshot@1"),
 			"prompt_risk":       packages.Implementation(false, "homebrew-read-noninteractive@1"),
 			"version_semantics": packages.Implementation("set_of_installed_versions", "homebrew-list-versions@1"),
 			"network_access":    packages.Implementation(false, "homebrew-read-no-network@1"),
 			"mutation":          packages.Implementation(false, "homebrew-read-no-mutation@1"),
-		}),
-		"package_catalog_state": capability(map[string]contract.Constraint{
+		})),
+		"package_catalog_state": capability(bounded(map[string]contract.Constraint{
 			"catalog_source":      packages.Implementation("homebrew_local_formula_and_cask_catalog", "homebrew-outdated-json-v2@1"),
 			"freshness_semantics": packages.Implementation("current_in_installed_local_catalog", "homebrew-no-auto-update@1"),
 			"network_access":      packages.Implementation(false, "homebrew-read-no-network@1"),
 			"mutation":            packages.Implementation(false, "homebrew-read-no-mutation@1"),
-		}),
+		})),
 	}
 }
 
 func (a *Adapter) Snapshot() (packages.Snapshot, error) {
+	return a.SnapshotContext(context.Background())
+}
+
+func (a *Adapter) SnapshotContext(parent context.Context) (packages.Snapshot, error) {
 	path, ok := brewExecutable()
 	if !ok {
 		return packages.Snapshot{}, packages.ErrAuthorityUnavailable
 	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	classCtx, classCancel := context.WithTimeout(parent, 2*time.Minute)
+	defer classCancel()
 	observed := map[packages.Identity]packages.Observed{}
 	for _, query := range []struct {
 		kind string
 		args []string
 	}{{kind: "formula", args: []string{"list", "--formula", "--versions"}}, {kind: "cask", args: []string{"list", "--cask", "--versions"}}} {
-		ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
+		ctx, cancel := context.WithTimeout(classCtx, a.timeout())
 		output, err := a.runner().Run(ctx, path, query.args, brewEnvironment())
+		ctxErr := ctx.Err()
 		cancel()
+		if ctxErr != nil {
+			err = ctxErr
+		}
 		if err != nil {
-			return packages.Snapshot{}, fmt.Errorf("homebrew %s snapshot: %w", query.kind, packages.ErrSnapshotIncomplete)
+			return packages.Snapshot{}, fmt.Errorf("homebrew %s snapshot: %w: %w", query.kind, packages.ErrSnapshotIncomplete, err)
 		}
 		if len(output) > packages.MaxOutputBytes {
-			return packages.Snapshot{}, fmt.Errorf("homebrew %s output exceeded bound: %w", query.kind, packages.ErrSnapshotIncomplete)
+			return packages.Snapshot{}, fmt.Errorf("homebrew %s output exceeded bound: %w: %w", query.kind, boundedexec.ErrOutputLimit, packages.ErrSnapshotIncomplete)
 		}
 		if err := parseList(output, query.kind, observed); err != nil {
 			return packages.Snapshot{}, err
@@ -102,11 +117,18 @@ func (a *Adapter) Snapshot() (packages.Snapshot, error) {
 		kind string
 		args []string
 	}{{kind: "formula", args: []string{"outdated", "--formula", "--json=v2"}}, {kind: "cask", args: []string{"outdated", "--cask", "--json=v2"}}} {
-		ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
+		ctx, cancel := context.WithTimeout(classCtx, a.timeout())
 		output, err := a.runner().Run(ctx, path, query.args, brewEnvironment())
+		ctxErr := ctx.Err()
 		cancel()
+		if ctxErr != nil {
+			err = ctxErr
+		}
 		if err != nil || len(output) > packages.MaxOutputBytes {
-			return packages.Snapshot{}, fmt.Errorf("homebrew %s catalog snapshot: %w", query.kind, packages.ErrSnapshotIncomplete)
+			if err == nil {
+				err = fmt.Errorf("output exceeded bound: %w", boundedexec.ErrOutputLimit)
+			}
+			return packages.Snapshot{}, fmt.Errorf("homebrew %s catalog snapshot: %w: %w", query.kind, packages.ErrSnapshotIncomplete, err)
 		}
 		if err := parseOutdated(output, query.kind, observed); err != nil {
 			return packages.Snapshot{}, err
@@ -234,31 +256,9 @@ func (a *Adapter) timeout() time.Duration {
 type systemRunner struct{}
 
 func (systemRunner) Run(ctx context.Context, path string, args, environment []string) ([]byte, error) {
-	command := exec.CommandContext(ctx, path, args...)
-	command.Env = environment
-	command.Stdin = nil
-	var stdout boundedBuffer
-	command.Stdout = &stdout
-	command.Stderr = io.Discard
-	err := command.Run()
-	if stdout.overflow {
-		return nil, errors.New("authority output exceeded bound")
-	}
+	stdout, _, err := boundedexec.RunSeparate(ctx, "", environment, 0, packages.MaxOutputBytes, path, args...)
 	if err != nil {
 		return nil, err
 	}
-	return stdout.Bytes(), nil
-}
-
-type boundedBuffer struct {
-	bytes.Buffer
-	overflow bool
-}
-
-func (buffer *boundedBuffer) Write(value []byte) (int, error) {
-	if buffer.Len()+len(value) > packages.MaxOutputBytes {
-		buffer.overflow = true
-		return len(value), nil
-	}
-	return buffer.Buffer.Write(value)
+	return stdout, nil
 }
