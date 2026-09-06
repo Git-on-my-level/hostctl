@@ -180,11 +180,17 @@ cannot overwrite whole-host maintenance freshness.
 missing, unfinished, stale or unsuccessful maintenance becomes a critical finding.
 A completed no-work run can be healthy. Three consecutive known-backlog runs with
 no observed reclaim progress are not. Freshness is currently 26 hours for the
-existing daily schedule; it is not a configurable scheduling framework. Early
-configuration/eligibility refusals and lock contention before a run acquires its
-lock cannot update this ledger; they remain visible in command/supervisor output
-and eventually freshness expires. An unfinished record may mean running or
-interrupted, not necessarily dead.
+existing daily schedule; `supervisor.freshness.max_age_seconds` may override that
+expectation without changing the derived unit schedule. The supervisor capability
+and doctor projections keep native scheduling facts separate from the receipt's
+`last_start`, `last_finish`, `exit_code`, `outcome`, and freshness evidence. Their
+run status distinguishes `never_inspected`, `no_receipt`, `unfinished`, `failed`,
+`stale`, and `healthy`; inaccessible or corrupt receipts are indeterminate with
+an explicit constraint. Native loaded or active state never asserts workload
+readiness. Early configuration/eligibility refusals and lock contention before a
+run acquires its lock cannot update this ledger; they remain visible in command or
+supervisor output and eventually freshness expires. An unfinished record may mean
+running or interrupted, not necessarily dead.
 
 Upgrade initially shows unknown maintenance until a complete unscoped run is
 recorded. After reviewing the existing auto prescription, run `storage auto`, inspect

@@ -3,14 +3,22 @@ package app
 import (
 	"time"
 
+	"hostctl/internal/config"
 	"hostctl/internal/maintenance"
 )
 
-func addMaintenanceHealth(result map[string]any, now time.Time, scheduled bool) bool {
+func maintenanceFreshness(spec *config.Supervisor) time.Duration {
+	if spec != nil && spec.Freshness != nil && spec.Freshness.MaxAgeSeconds > 0 {
+		return time.Duration(spec.Freshness.MaxAgeSeconds) * time.Second
+	}
+	return maintenance.FreshFor
+}
+
+func addMaintenanceHealth(result map[string]any, now time.Time, scheduled bool, freshFor time.Duration) bool {
 	store, err := maintenance.DefaultStore()
 	health := maintenance.Health{Status: "indeterminate", Reason: "maintenance state path cannot be resolved"}
 	if err == nil {
-		health = store.Health(now)
+		health = store.HealthAt(now, freshFor)
 	}
 	result["maintenance"] = health
 	streak := map[string]any{"status": "unavailable", "consecutive": nil, "reason": health.Reason}
