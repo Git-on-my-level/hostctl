@@ -75,3 +75,31 @@ func TestSupervisorPlanApplyRoundTripIsExplicit(t *testing.T) {
 		t.Fatalf("apply exit=%d envelope=%+v calls=%v", exit, applied, fake.applied)
 	}
 }
+
+func TestSupervisorCapabilitiesNoProgressIsDegradedNotSupported(t *testing.T) {
+	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
+	set := supervisorCapabilities(supervisor.State{
+		Available: true,
+		Adapter:   "supervisor/launchd-user",
+		Evidence:  "launchctl user domain",
+		Run: supervisor.RunState{
+			Status:    "no_progress",
+			Inspected: true,
+			Command:   "storage auto",
+			Outcome:   "succeeded",
+			Freshness: supervisor.FreshnessState{Expected: true, Status: "fresh", MaxAgeSeconds: 93600},
+			Evidence:  []string{"receipt shows known backlog persisted across at least three runs without observed reclaim progress"},
+		},
+	}, now)
+	if err := contract.ValidateCapabilities(set, contract.SupervisorBaselines, now); err != nil {
+		t.Fatal(err)
+	}
+	capability := set["supervisor_state"]
+	if capability.Status != "degraded" || capability.ProbeState != "partial" {
+		t.Fatalf("capability=%+v", capability)
+	}
+	receipt, ok := capability.Constraints["execution_receipt"].Value.(map[string]any)
+	if !ok || receipt["status"] != "no_progress" || receipt["outcome"] != "succeeded" {
+		t.Fatalf("execution_receipt=%v", capability.Constraints["execution_receipt"].Value)
+	}
+}
