@@ -32,7 +32,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["status", "inspected", "command", "unit", "receipt_path", "last_start", "last_finish", "exit_code", "freshness", "evidence", "constraints"],
       "properties": {
-        "status": {"enum": ["never_inspected", "no_receipt", "unfinished", "failed", "stale", "healthy", "indeterminate"]},
+        "status": {"enum": ["never_inspected", "no_receipt", "unfinished", "failed", "stale", "no_progress", "healthy", "indeterminate"]},
         "inspected": {"type": "boolean"},
         "command": {"const": "storage auto"},
         "unit": {"type": "string"},

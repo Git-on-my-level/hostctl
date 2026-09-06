@@ -395,15 +395,18 @@ func inspectRun(spec config.Supervisor, paths Paths, unit string, now time.Time)
 		run.Status = "healthy"
 		run.Freshness.Status = "fresh"
 		run.Evidence = append(run.Evidence, "receipt contains a successful complete unscoped run")
+	case "no_progress":
+		run.Status = "no_progress"
+		run.Freshness.Status = "fresh"
+		run.Evidence = append(run.Evidence, "receipt shows known backlog persisted across at least three runs without observed reclaim progress")
+		run.Constraints = append(run.Constraints, "known backlog persisted without observed reclaim progress")
+	case "indeterminate":
+		run.Status = "indeterminate"
+		run.Constraints = append(run.Constraints, "receipt integrity or accessibility prevented outcome verification")
 	default:
-		if health.Status == "indeterminate" {
-			run.Status = "indeterminate"
-			run.Constraints = append(run.Constraints, "receipt integrity or accessibility prevented outcome verification")
-		} else {
-			run.Status = "failed"
-			run.Freshness.Status = "fresh"
-			run.Evidence = append(run.Evidence, "receipt contains a complete unsuccessful run")
-		}
+		run.Status = "failed"
+		run.Freshness.Status = "fresh"
+		run.Evidence = append(run.Evidence, "receipt contains a complete unsuccessful run")
 	}
 	if health.State == nil {
 		return run

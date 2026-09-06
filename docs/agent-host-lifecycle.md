@@ -185,10 +185,12 @@ expectation without changing the derived unit schedule. The supervisor capabilit
 and doctor projections keep native scheduling facts separate from the receipt's
 `last_start`, `last_finish`, `exit_code`, `outcome`, and freshness evidence. Their
 run status distinguishes `never_inspected`, `no_receipt`, `unfinished`, `failed`,
-`stale`, and `healthy`; inaccessible or corrupt receipts are indeterminate with
-an explicit constraint. Native loaded or active state never asserts workload
-readiness. Early configuration/eligibility refusals and lock contention before a
-run acquires its lock cannot update this ledger; they remain visible in command or
+`stale`, `no_progress`, and `healthy`; inaccessible or corrupt receipts are
+indeterminate with an explicit constraint. A fresh successful completion that
+made no reclaim progress against known backlog is `no_progress`, not `failed`.
+Native loaded or active state never asserts workload readiness. Early
+configuration/eligibility refusals and lock contention before a run acquires
+its lock cannot update this ledger; they remain visible in command or
 supervisor output and eventually freshness expires. An unfinished record may mean
 running or interrupted, not necessarily dead.
 
