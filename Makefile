@@ -1,4 +1,4 @@
-.PHONY: build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles ci ci-darwin release release-darwin release-linux
+.PHONY: build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux
 
 GO ?= go
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
@@ -47,6 +47,11 @@ check-bundles:
 	done; \
 	if [ "$$found" = 0 ]; then echo "no recorded bundles in docs/comparison/"; fi
 
+# Scan tracked repository text for credential material. The scanner prints
+# locations and rule names only, never the matched value.
+check-secrets:
+	scripts/check-secrets.sh
+
 # M0L criterion 1 is that the same tests pass unchanged on Darwin and Linux.
 # Building for Linux does not check that; only running there does. This target
 # runs the whole suite inside a Linux container against a clean copy of the tree.
@@ -67,7 +72,7 @@ test-linux:
 # ci-darwin is every gate this machine can check by itself. ci adds the Linux
 # run, because a tool that claims to work on a fleet has to be tested on more
 # than one of its members.
-ci-darwin: fmt-check build build-linux vet test test-scripts test-race check-bundles
+ci-darwin: fmt-check build build-linux vet test test-scripts test-race check-bundles check-secrets
 
 ci: ci-darwin test-linux
 
