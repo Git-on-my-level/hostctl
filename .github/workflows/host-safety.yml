@@ -18,7 +18,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: make fmt-check vet test test-scripts test-race check-bundles
+      - run: make fmt-check vet test test-scripts test-race check-bundles check-secrets
       - name: Native macOS release feature smoke test
         if: runner.os == 'macOS'
         run: make release-darwin DARWIN_ARCH="$(go env GOHOSTARCH)" VERSION=ci
