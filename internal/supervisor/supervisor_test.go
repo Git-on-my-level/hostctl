@@ -241,6 +241,12 @@ func TestRunEvidenceDistinguishesReceiptStatesOnBothUserSupervisors(t *testing.T
 		{name: "successful", write: func(t *testing.T, path string) {
 			writeMaintenanceReceipt(t, path, "succeeded", now.Add(-time.Hour), now.Add(-30*time.Minute), 0)
 		}, want: "healthy", freshness: "fresh"},
+		{name: "no progress after success", write: func(t *testing.T, path string) {
+			writeMaintenanceReceiptStreak(t, path, "succeeded", now.Add(-time.Hour), now.Add(-30*time.Minute), 0, 3)
+		}, want: "no_progress", freshness: "fresh"},
+		{name: "no progress after partial", write: func(t *testing.T, path string) {
+			writeMaintenanceReceiptStreak(t, path, "partial", now.Add(-time.Hour), now.Add(-30*time.Minute), 3, 3)
+		}, want: "no_progress", freshness: "fresh"},
 		{name: "failed", write: func(t *testing.T, path string) {
 			writeMaintenanceReceipt(t, path, "failed", now.Add(-time.Hour), now.Add(-30*time.Minute), 4)
 		}, want: "failed", freshness: "fresh"},
@@ -290,6 +296,16 @@ func TestRunEvidenceDistinguishesReceiptStatesOnBothUserSupervisors(t *testing.T
 				if tc.want != "never_inspected" && !state.Run.Inspected {
 					t.Fatal("supplied receipt path was not inspected")
 				}
+				if tc.want == "no_progress" {
+					if state.Run.Outcome != "succeeded" && state.Run.Outcome != "partial" {
+						t.Fatalf("no_progress collapsed last outcome: %+v", state.Run)
+					}
+					for _, line := range state.Run.Evidence {
+						if strings.Contains(line, "unsuccessful") {
+							t.Fatalf("no_progress reported as unsuccessful run: %v", state.Run.Evidence)
+						}
+					}
+				}
 			})
 		}
 	}
@@ -313,8 +329,12 @@ func TestRunEvidenceUsesConfiguredFreshness(t *testing.T) {
 }
 
 func writeMaintenanceReceipt(t *testing.T, path, outcome string, started, completed time.Time, exitCode int) {
+	writeMaintenanceReceiptStreak(t, path, outcome, started, completed, exitCode, 0)
+}
+
+func writeMaintenanceReceiptStreak(t *testing.T, path, outcome string, started, completed time.Time, exitCode, consecutiveNoProgress int) {
 	t.Helper()
-	state := maintenance.State{SchemaVersion: maintenance.SchemaVersion, Last: maintenance.Run{ID: "fixture", ConfigDigest: "sha256:fixture", StartedAt: started.UTC().Format(time.RFC3339Nano), Outcome: outcome}}
+	state := maintenance.State{SchemaVersion: maintenance.SchemaVersion, ConsecutiveNoProgress: consecutiveNoProgress, Last: maintenance.Run{ID: "fixture", ConfigDigest: "sha256:fixture", StartedAt: started.UTC().Format(time.RFC3339Nano), Outcome: outcome}}
 	if outcome != "running" {
 		state.Last.CompletedAt = completed.UTC().Format(time.RFC3339Nano)
 		state.Last.ExitCode = &exitCode
