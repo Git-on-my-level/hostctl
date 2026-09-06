@@ -3,6 +3,7 @@ package boundedfs
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,5 +24,40 @@ func TestMeasureBoundsAndDoesNotFollowSymlinks(t *testing.T) {
 	cancel()
 	if _, err := Measure(ctx, root, 10); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestWalkReportsEntryLimitAndDoesNotReturnPartialSuccess(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "one"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "two"), []byte("2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Walk(context.Background(), root, 1, MaxDepth, func(string, fs.DirEntry, error) error { return nil }); !errors.Is(err, ErrLimit) {
+		t.Fatalf("walk error=%v", err)
+	}
+}
+
+func TestWalkReportsHardDepthLimit(t *testing.T) {
+	root := t.TempDir()
+	current := root
+	for i := 0; i <= MaxDepth; i++ {
+		current = filepath.Join(current, "x")
+		if err := os.Mkdir(current, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Walk(context.Background(), root, MaxEntries, MaxDepth, func(string, fs.DirEntry, error) error { return nil }); !errors.Is(err, ErrLimit) {
+		t.Fatalf("walk error=%v", err)
+	}
+}
+
+func TestWalkCancellationIsNeverComplete(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := Walk(ctx, t.TempDir(), MaxEntries, MaxDepth, func(string, fs.DirEntry, error) error { return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("walk error=%v", err)
 	}
 }

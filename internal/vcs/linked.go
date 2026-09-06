@@ -17,6 +17,16 @@ import (
 // IsLinkedWorktree reports whether path is a linked-worktree working copy:
 // a directory whose .git entry is a file, not a repository directory.
 func IsLinkedWorktree(path string) (bool, error) {
+	return IsLinkedWorktreeContext(context.Background(), path)
+}
+
+func IsLinkedWorktreeContext(ctx context.Context, path string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	info, err := os.Lstat(filepath.Join(path, ".git"))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -32,14 +42,29 @@ func IsLinkedWorktree(path string) (bool, error) {
 // missing gitdir is unregistered, not an error: that is worktree_unregistered.
 // A failure to enumerate a readable registry is an error (indeterminate).
 func IsRegisteredLinked(path string) (bool, error) {
-	gitDir, err := resolveGitDir(path)
+	return IsRegisteredLinkedContext(context.Background(), path)
+}
+
+// IsRegisteredLinkedContext performs the registry probe under the caller's
+// class or invocation context and the bounded Git subprocess limit.
+func IsRegisteredLinkedContext(ctx context.Context, path string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	gitDir, err := resolveGitDirContext(ctx, path)
 	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		return false, nil
 	}
 	if _, err := os.Stat(gitDir); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		return false, nil
 	}
-	out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", gitDir, "worktree", "list", "--porcelain")
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", gitDir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return false, err
 	}
@@ -49,6 +74,9 @@ func IsRegisteredLinked(path string) (bool, error) {
 		wantResolved = want
 	}
 	for _, line := range strings.Split(string(out), "\n") {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		const prefix = "worktree "
 		if !strings.HasPrefix(line, prefix) {
 			continue
@@ -68,15 +96,25 @@ func IsRegisteredLinked(path string) (bool, error) {
 // AdminDir is the worktree-private administrative directory named by path's
 // .git pointer. Plan expands it after the working tree.
 func AdminDir(path string) (string, error) {
-	return resolveGitDir(path)
+	return AdminDirContext(context.Background(), path)
+}
+
+func AdminDirContext(ctx context.Context, path string) (string, error) {
+	return resolveGitDirContext(ctx, path)
 }
 
 // CommonGitDir resolves the shared repository git directory from a worktree
 // gitdir so one registry is enumerated once per repository.
 func CommonGitDir(gitDir string) (string, error) {
-	return commonGitDirContext(context.Background(), gitDir)
+	return CommonGitDirContext(context.Background(), gitDir)
+}
+func CommonGitDirContext(ctx context.Context, gitDir string) (string, error) {
+	return commonGitDirContext(ctx, gitDir)
 }
 func commonGitDirContext(ctx context.Context, gitDir string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", gitDir, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return "", err
@@ -95,7 +133,7 @@ func commonGitDirContext(ctx context.Context, gitDir string) (string, error) {
 // Git. It never uses --force: dirty, locked, or in-use trees must fail closed.
 func RemoveLinked(path string) error { return RemoveLinkedContext(context.Background(), path) }
 func RemoveLinkedContext(ctx context.Context, path string) error {
-	gitDir, err := resolveGitDir(path)
+	gitDir, err := resolveGitDirContext(ctx, path)
 	if err != nil {
 		return fmt.Errorf("worktree gitdir: %w", err)
 	}
@@ -112,11 +150,15 @@ func RemoveLinkedContext(ctx context.Context, path string) error {
 
 // ListRegistered returns every worktree path the repository currently claims.
 func ListRegistered(gitDir string) ([]string, error) {
-	common, err := CommonGitDir(gitDir)
+	return ListRegisteredContext(context.Background(), gitDir)
+}
+
+func ListRegisteredContext(ctx context.Context, gitDir string) ([]string, error) {
+	common, err := CommonGitDirContext(ctx, gitDir)
 	if err != nil {
 		common = gitDir
 	}
-	out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", common, "worktree", "list", "--porcelain")
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", common, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}

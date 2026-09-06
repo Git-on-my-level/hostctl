@@ -2,7 +2,9 @@ package plan
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/canonical"
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
@@ -204,6 +207,26 @@ func TestApparentTreeBytesFailsOnIncompleteTraversal(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	if _, err := apparentTreeBytes(missing); err == nil {
 		t.Fatal("an incomplete directory-unit measurement must fail closed")
+	}
+}
+
+func TestPlanTraversalCancellationAndLimitFailClosed(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := expandContext(ctx, "cache", root, &eval.Report{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled expansion error=%v", err)
+	}
+
+	current := root
+	for i := 0; i <= boundedfs.MaxDepth; i++ {
+		current = filepath.Join(current, "x")
+		if err := os.Mkdir(current, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := apparentTreeBytesContext(context.Background(), root); !errors.Is(err, boundedfs.ErrLimit) {
+		t.Fatalf("deep expansion error=%v", err)
 	}
 }
 
