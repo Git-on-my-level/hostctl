@@ -3,8 +3,10 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,72 +18,43 @@ import (
 // Class-independent metadata lives in host.json. Without it a class's own
 // envelope is sufficient. Validators still validate the full class document.
 func resolveClassIdentity(root, class string, identity contract.Config, live *string, now time.Time) Source {
-	paths := map[string]string{"secrets": "secrets/secrets.json", "packages": "packages/packages.json", "managed-files": "managed-files/managed-files.json", "services": "services/services.json", "workspace": "workspace/workspace.json"}
-	selected, ok := paths[class]
 	if class == "host" {
-		if _, err := os.Lstat(filepath.Join(root, "host.json")); err == nil {
-			selected = "host.json"
-			ok = true
-		} else {
-			// Prefer the established storage identity when available; otherwise use
-			// a deterministic class envelope, each class still validates on admission.
-			for _, ext := range []string{"json", "yaml", "yml"} {
-				if _, err := os.Lstat(filepath.Join(root, "storage", "ephemeral."+ext)); err == nil {
+		if _, err := os.Lstat(filepath.Join(root, "host.json")); errors.Is(err, fs.ErrNotExist) {
+			for _, extension := range []string{"json", "yaml", "yml"} {
+				if _, err := os.Lstat(filepath.Join(root, "storage", "ephemeral."+extension)); err == nil {
+					// Context historically uses the complete legacy storage
+					// prescription when it is the only host identity.
 					return Resolve(root, live, now)
 				}
 			}
-			for _, key := range []string{"secrets", "workspace", "packages", "managed-files", "services"} {
-				if _, err := os.Lstat(filepath.Join(root, paths[key])); err == nil {
-					selected = paths[key]
-					ok = true
-					break
-				}
-			}
 		}
 	}
-	if !ok {
+	documents, err := identityDocuments(root)
+	if err != nil {
+		identity.Diagnostics = []contract.ConfigDiagnostic{diagnostic("config_identity_invalid", err.Error(), "/host_id", nil)}
 		return Source{Identity: identity}
 	}
-	path := filepath.Join(root, "host.json")
-	_, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		path = filepath.Join(root, selected)
+	selected := selectIdentityDocument(root, class, documents)
+	if selected == "" {
+		identity.Diagnostics = []contract.ConfigDiagnostic{diagnostic("config_identity_invalid", "config source has no host or class identity document", "/host_id", nil)}
+		return Source{Identity: identity}
 	}
-	data, err := os.ReadFile(path)
-	// Backwards compatibility for a host which has not prescribed this class:
-	// resolve its legacy storage identity, then let its class loader report absent.
-	if os.IsNotExist(err) {
-		return Resolve(root, live, now)
+	if class != "host" && isStorageIdentityDocument(root, selected) {
+		// Preserve legacy storage validation when storage is the only available
+		// identity, but never expose its typed document to another class.
+		source := Resolve(root, live, now)
+		source.Storage = nil
+		return source
 	}
-	var header struct {
-		HostID        string `json:"host_id"`
-		ReviewedAt    string `json:"reviewed_at"`
-		ValidUntil    string `json:"valid_until"`
-		SchemaVersion string `json:"schema_version"`
-	}
-	if err == nil {
-		err = rejectDuplicateJSONKeys(data)
-	}
-	if err == nil {
-		if filepath.Base(path) == "host.json" {
-			decoder := json.NewDecoder(bytes.NewReader(data))
-			decoder.DisallowUnknownFields()
-			err = decoder.Decode(&header)
-			if err == nil && decoder.Decode(new(any)) != io.EOF {
-				err = fmt.Errorf("trailing identity data")
-			}
-		} else {
-			err = json.Unmarshal(data, &header)
-		}
-	}
-	reviewed, e1 := time.Parse(time.RFC3339, header.ReviewedAt)
-	valid, e2 := time.Parse(time.RFC3339, header.ValidUntil)
-	if err != nil || header.HostID == "" || e1 != nil || e2 != nil || !valid.After(reviewed) || !strings.HasSuffix(header.ReviewedAt, "Z") || !strings.HasSuffix(header.ValidUntil, "Z") {
+	header, headerErr := readIdentityHeader(selected)
+	if headerErr != nil || (filepath.Base(selected) == "host.json" && header.SchemaVersion != "1.0") {
 		identity.Diagnostics = []contract.ConfigDiagnostic{diagnostic("config_identity_invalid", "host/class identity requires valid host_id and ordered UTC validity timestamps", "/host_id", nil)}
 		return Source{Identity: identity}
 	}
-	if filepath.Base(path) == "host.json" && header.SchemaVersion != "1.0" {
-		identity.Diagnostics = []contract.ConfigDiagnostic{diagnostic("config_identity_invalid", "unsupported host identity schema", "/schema_version", nil)}
+	reviewed, e1 := time.Parse(time.RFC3339, header.ReviewedAt)
+	valid, e2 := time.Parse(time.RFC3339, header.ValidUntil)
+	if header.HostID == "" || e1 != nil || e2 != nil || !valid.After(reviewed) || !strings.HasSuffix(header.ReviewedAt, "Z") || !strings.HasSuffix(header.ValidUntil, "Z") {
+		identity.Diagnostics = []contract.ConfigDiagnostic{diagnostic("config_identity_invalid", "host/class identity requires valid host_id and ordered UTC validity timestamps", "/host_id", nil)}
 		return Source{Identity: identity}
 	}
 	identity.HostID = &header.HostID
@@ -101,4 +74,118 @@ func resolveClassIdentity(root, class string, identity contract.Config, live *st
 		identity.State = "ready"
 	}
 	return Source{Identity: identity}
+}
+
+func isStorageIdentityDocument(root, path string) bool {
+	if filepath.Dir(path) != filepath.Join(root, "storage") {
+		return false
+	}
+	base := filepath.Base(path)
+	return base == "ephemeral.json" || base == "ephemeral.yaml" || base == "ephemeral.yml"
+}
+
+type identityHeader struct {
+	HostID        string `json:"host_id"`
+	ReviewedAt    string `json:"reviewed_at"`
+	ValidUntil    string `json:"valid_until"`
+	SchemaVersion string `json:"schema_version"`
+}
+
+func identityDocuments(root string) ([]string, error) {
+	paths := []string{
+		"host.json",
+		"storage/ephemeral.json",
+		"storage/ephemeral.yaml",
+		"storage/ephemeral.yml",
+		"secrets/secrets.json",
+		"packages/packages.json",
+		"managed-files/managed-files.json",
+		"services/services.json",
+		"workspace/workspace.json",
+	}
+	var existing []string
+	for _, relative := range paths {
+		path := filepath.Join(root, relative)
+		if _, err := os.Lstat(path); err == nil {
+			existing = append(existing, path)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("inspect identity document %s: %w", relative, err)
+		}
+	}
+	return existing, nil
+}
+
+func selectIdentityDocument(root, class string, documents []string) string {
+	if class == "host" {
+		for _, path := range documents {
+			if filepath.Base(path) == "host.json" {
+				return path
+			}
+		}
+		return firstIdentityDocument(documents)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "host.json")); err == nil {
+		return filepath.Join(root, "host.json")
+	}
+	classPath := map[string]string{
+		"secrets":       "secrets/secrets.json",
+		"packages":      "packages/packages.json",
+		"managed-files": "managed-files/managed-files.json",
+		"services":      "services/services.json",
+		"workspace":     "workspace/workspace.json",
+	}[class]
+	if classPath != "" {
+		candidate := filepath.Join(root, classPath)
+		for _, path := range documents {
+			if path == candidate {
+				return path
+			}
+		}
+	}
+	return firstIdentityDocument(documents)
+}
+
+func firstIdentityDocument(documents []string) string {
+	if len(documents) == 0 {
+		return ""
+	}
+	return documents[0]
+}
+
+func readIdentityHeader(path string) (identityHeader, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return identityHeader{}, err
+	}
+	var header identityHeader
+	if filepath.Base(path) == "host.json" {
+		if err := rejectDuplicateJSONKeys(data); err != nil {
+			return identityHeader{}, err
+		}
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&header); err != nil {
+			return identityHeader{}, err
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			return identityHeader{}, fmt.Errorf("trailing identity data")
+		}
+		return header, nil
+	}
+	if firstNonSpace(data) != '{' {
+		value, err := parseYAML(data)
+		if err != nil {
+			return identityHeader{}, err
+		}
+		data, err = json.Marshal(value)
+		if err != nil {
+			return identityHeader{}, err
+		}
+	} else if err := rejectDuplicateJSONKeys(data); err != nil {
+		return identityHeader{}, err
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return identityHeader{}, err
+	}
+	return header, nil
 }
