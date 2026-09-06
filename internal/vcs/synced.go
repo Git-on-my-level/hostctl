@@ -5,12 +5,14 @@ package vcs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"sort"
 	"strings"
 	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -42,19 +44,31 @@ const remoteQueryTimeout = 30 * time.Second
 // question is unanswerable without fetching — and a gate that mutates the
 // repository it is judging is not a read — so the verdict is indeterminate.
 func Synced(path, remote string) SyncVerdict {
+	return SyncedContext(context.Background(), path, remote)
+}
+
+// SyncedContext carries the class or invocation deadline through every local
+// and remote Git query. Each query retains its own authority bound as well.
+func SyncedContext(ctx context.Context, path, remote string) SyncVerdict {
 	if strings.TrimSpace(remote) == "" {
 		return SyncVerdict{SyncIndeterminate, "no remote was named"}
 	}
-	if _, err := gitOut(path, "symbolic-ref", "-q", "HEAD"); err != nil {
+	if _, err := gitOutContext(ctx, path, "symbolic-ref", "-q", "HEAD"); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return SyncVerdict{SyncIndeterminate, "the symbolic-ref probe did not complete before the deadline"}
+		}
 		return SyncVerdict{SyncFailed, "detached head identifies no line of work"}
 	}
-	head, err := gitOut(path, "rev-parse", "--verify", "HEAD^{commit}")
+	head, err := gitOutContext(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return SyncVerdict{SyncIndeterminate, "the head probe did not complete before the deadline"}
+		}
 		return SyncVerdict{SyncFailed, "head does not resolve to a commit"}
 	}
-	advertised, err := gitOut(path, "ls-remote", "--quiet", remote)
+	advertised, err := gitOutContext(ctx, path, "ls-remote", "--quiet", remote)
 	if err != nil {
-		if strings.Contains(err.Error(), "deadline") {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return SyncVerdict{SyncIndeterminate, fmt.Sprintf("remote %s did not answer before the deadline", remote)}
 		}
 		return SyncVerdict{SyncIndeterminate, fmt.Sprintf("remote %s could not be queried: %v", remote, err)}
@@ -73,13 +87,13 @@ func Synced(path, remote string) SyncVerdict {
 	if _, ok := tips[head]; ok {
 		return SyncVerdict{SyncPassed, "head is an advertised remote tip"}
 	}
-	resolvable, unresolvable, err := resolvableCommits(path, tips)
+	resolvable, unresolvable, err := resolvableCommitsContext(ctx, path, tips)
 	if err != nil {
 		return SyncVerdict{SyncIndeterminate, fmt.Sprintf("advertised refs could not be resolved locally: %v", err)}
 	}
 	if len(resolvable) > 0 {
 		args := append([]string{"rev-list", "--max-count=1", "HEAD", "--not"}, resolvable...)
-		out, err := gitOut(path, args...)
+		out, err := gitOutContext(ctx, path, args...)
 		if err != nil {
 			return SyncVerdict{SyncIndeterminate, fmt.Sprintf("containment could not be computed: %v", err)}
 		}
@@ -96,21 +110,22 @@ func Synced(path, remote string) SyncVerdict {
 // resolvableCommits partitions advertised tips into those the local object
 // store can resolve to commits and those it cannot, with one git process.
 func resolvableCommits(path string, tips map[string]struct{}) ([]string, int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), remoteQueryTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, gittool.Path, "-C", path, "cat-file", "--batch-check", "--buffer")
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	return resolvableCommitsContext(context.Background(), path, tips)
+}
+
+func resolvableCommitsContext(ctx context.Context, path string, tips map[string]struct{}) ([]string, int, error) {
 	ordered := make([]string, 0, len(tips))
-	var stdin strings.Builder
 	for tip := range tips {
 		ordered = append(ordered, tip)
-		stdin.WriteString(tip + "^{commit}\n")
 	}
-	cmd.Stdin = strings.NewReader(stdin.String())
-	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		return nil, 0, fmt.Errorf("git cat-file: deadline exceeded")
+	sort.Strings(ordered)
+	queries := strings.Builder{}
+	for _, tip := range ordered {
+		queries.WriteString(tip + "^{commit}\n")
 	}
+	// The query set is derived from one bounded ls-remote response, and the
+	// shared runner bounds both its input-driven execution and output.
+	out, err := boundedexec.RunWithInput(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0"), remoteQueryTimeout, boundedexec.MaxOutput, strings.NewReader(queries.String()), gittool.Path, "-C", path, "cat-file", "--batch-check", "--buffer")
 	if err != nil {
 		return nil, 0, fmt.Errorf("git cat-file: %w", err)
 	}
@@ -137,23 +152,21 @@ func resolvableCommits(path string, tips map[string]struct{}) ([]string, int, er
 }
 
 func gitOut(path string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), remoteQueryTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, gittool.Path, append([]string{"-C", path}, args...)...)
-	cmd.Env = append(os.Environ(),
+	return gitOutContext(context.Background(), path, args...)
+}
+
+func gitOutContext(ctx context.Context, path string, args ...string) (string, error) {
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(),
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_OPTIONAL_LOCKS=0",
 		"GIT_SSH_COMMAND=ssh -oBatchMode=yes",
-	)
-	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		return "", fmt.Errorf("git %s: deadline exceeded", args[0])
-	}
+	), remoteQueryTimeout, gittool.Path, append([]string{"-C", path}, args...)...)
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok && len(exitErr.Stderr) > 0 {
-			return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(exitErr.Stderr)))
+		detail := strings.TrimSpace(string(out))
+		if detail == "" {
+			return "", fmt.Errorf("git %s: %w", args[0], err)
 		}
-		return "", fmt.Errorf("git %s: %w", args[0], err)
+		return "", fmt.Errorf("git %s: %s: %w", args[0], detail, err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }

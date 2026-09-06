@@ -2,6 +2,8 @@ package plan
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -13,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/canonical"
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
@@ -22,6 +25,7 @@ import (
 )
 
 const SchemaVersion = "2.0"
+const classPlanTimeout = 2 * time.Minute
 
 // ScopeAdministrative marks the deregistration half of a whole-worktree
 // candidate's expansion.
@@ -188,6 +192,18 @@ type BuildInput struct {
 }
 
 func Build(input BuildInput) (Artifact, error) {
+	return BuildContext(context.Background(), input)
+}
+
+// BuildContext carries one class-wide planning deadline through every
+// candidate expansion. Individual filesystem walks retain bounded entry and
+// depth limits; a stopped walk is an error, never a partial plan.
+func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, classPlanTimeout)
+	defer cancel()
 	if input.HostID == "" || input.Storage == nil || input.Source.Source == nil || input.Source.Digest == nil {
 		return Artifact{}, fmt.Errorf("plan binding is incomplete")
 	}
@@ -214,6 +230,9 @@ func Build(input BuildInput) (Artifact, error) {
 		artifact.AgeSelections = make(map[string]eval.AgeSelection, len(classNames))
 	}
 	for _, className := range classNames {
+		if err := ctx.Err(); err != nil {
+			return Artifact{}, fmt.Errorf("class %s planning: %w", className, err)
+		}
 		report, ok := input.Reports[className]
 		if !ok {
 			return Artifact{}, fmt.Errorf("class %s was not evaluated", className)
@@ -282,7 +301,7 @@ func Build(input BuildInput) (Artifact, error) {
 		// A review class contributes only what was signed for.
 		if class.Eligibility != "review" {
 			for _, retained := range report.Retained {
-				subPaths, err := retainedSubActions(retained.Path, class.HandlerParameters.SubActions, &report)
+				subPaths, err := retainedSubActionsContext(ctx, retained.Path, class.HandlerParameters.SubActions, &report)
 				if err != nil {
 					return Artifact{}, fmt.Errorf("class %s retained sub-actions: %w", className, err)
 				}
@@ -299,9 +318,9 @@ func Build(input BuildInput) (Artifact, error) {
 				// A venv or .build tree can be tens of thousands of files.
 				// Expanding them exceeds Automatic.MaxItems and plans nothing.
 				// Apply remove_directory uses RemoveAll after re-checking the root.
-				actions, err = expandRoot(className, path, &report)
+				actions, err = expandRootContext(ctx, className, path, &report)
 			} else {
-				actions, err = expand(className, path, &report)
+				actions, err = expandContext(ctx, className, path, &report)
 			}
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
@@ -316,11 +335,11 @@ func Build(input BuildInput) (Artifact, error) {
 			// directory unit.
 			var adminActions []Action
 			if destroysWorktree {
-				admin, adminErr := vcs.AdminDir(path)
+				admin, adminErr := vcs.AdminDirContext(ctx, path)
 				if adminErr != nil {
 					return Artifact{}, fmt.Errorf("class %s target %s admin dir: %w", className, path, adminErr)
 				}
-				adminActions, adminErr = expand(className, admin, &report)
+				adminActions, adminErr = expandContext(ctx, className, admin, &report)
 				if adminErr != nil {
 					return Artifact{}, fmt.Errorf("class %s target %s admin expand: %w", className, path, adminErr)
 				}
@@ -351,7 +370,7 @@ func Build(input BuildInput) (Artifact, error) {
 				if _, isCandidate := candidatePaths[path]; !collapsible || !isCandidate {
 					return false, nil
 				}
-				unit, unitErr := expandRoot(className, path, &report)
+				unit, unitErr := expandRootContext(ctx, className, path, &report)
 				if unitErr != nil {
 					return false, fmt.Errorf("class %s target %s directory unit: %w", className, path, unitErr)
 				}
@@ -456,6 +475,13 @@ func Build(input BuildInput) (Artifact, error) {
 }
 
 func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
+	return expandRootContext(context.Background(), class, root, report)
+}
+
+func expandRootContext(ctx context.Context, class, root string, report *eval.Report) ([]Action, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	info, err := os.Lstat(root)
 	if err != nil {
 		if eval.RecordVanished(report, root, err) {
@@ -474,7 +500,7 @@ func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
 	device := strconv.FormatUint(uint64(stat.Dev), 10)
 	size := info.Size()
 	if info.IsDir() {
-		walked, walkErr := apparentTreeBytes(root)
+		walked, walkErr := apparentTreeBytesContext(ctx, root)
 		if walkErr != nil {
 			return nil, walkErr
 		}
@@ -492,8 +518,12 @@ func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
 }
 
 func apparentTreeBytes(root string) (int64, error) {
+	return apparentTreeBytesContext(context.Background(), root)
+}
+
+func apparentTreeBytesContext(ctx context.Context, root string) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err := boundedfs.Walk(ctx, root, boundedfs.MaxEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -511,19 +541,27 @@ func apparentTreeBytes(root string) (int64, error) {
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, boundedfs.ErrLimit) {
+			return 0, fmt.Errorf("measure directory unit %s: traversal_limit_exceeded: %w", root, err)
+		}
 		return 0, fmt.Errorf("measure directory unit %s: %w", root, err)
 	}
 	return total, nil
 }
 
 func expand(class, root string, report *eval.Report) ([]Action, error) {
+	return expandContext(context.Background(), class, root, report)
+}
+
+func expandContext(ctx context.Context, class, root string, report *eval.Report) ([]Action, error) {
 	var actions []Action
 	rootVanished := false
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := boundedfs.Walk(ctx, root, boundedfs.MaxEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if eval.RecordVanished(report, path, walkErr) {
 				if path == root {
 					rootVanished = true
+					return fs.SkipAll
 				}
 				return nil
 			}
@@ -552,6 +590,9 @@ func expand(class, root string, report *eval.Report) ([]Action, error) {
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, boundedfs.ErrLimit) {
+			return nil, fmt.Errorf("expand directory %s: traversal_limit_exceeded: %w", root, err)
+		}
 		return nil, err
 	}
 	if rootVanished {
@@ -569,12 +610,16 @@ func expand(class, root string, report *eval.Report) ([]Action, error) {
 }
 
 func retainedSubActions(root string, subActions []config.SubAction, report *eval.Report) ([]string, error) {
+	return retainedSubActionsContext(context.Background(), root, subActions, report)
+}
+
+func retainedSubActionsContext(ctx context.Context, root string, subActions []config.SubAction, report *eval.Report) ([]string, error) {
 	var paths []string
 	for _, action := range subActions {
 		if action.Type != "prune_matching_descendants" {
 			return nil, fmt.Errorf("unknown sub-action type %q", action.Type)
 		}
-		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		err := boundedfs.Walk(ctx, root, boundedfs.MaxEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				if eval.RecordVanished(report, path, walkErr) {
 					return nil
@@ -601,6 +646,9 @@ func retainedSubActions(root string, subActions []config.SubAction, report *eval
 			return nil
 		})
 		if err != nil {
+			if errors.Is(err, boundedfs.ErrLimit) {
+				return nil, fmt.Errorf("retained sub-actions directory %s: traversal_limit_exceeded: %w", root, err)
+			}
 			return nil, err
 		}
 	}

@@ -65,11 +65,12 @@
     },
     "capabilities.supervisor": {
       "argv": ["capabilities", "supervisor"],
-      "description": "Report the common user-supervisor capability and observed derived-unit state. This command is read-only.",
+      "description": "Report the common user-supervisor capability, native derived-unit state, and hostctl-owned last-run receipt evidence. This command is read-only.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 4, 5],
-      "flags": ["--config"]
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config", "--require"],
+      "result_schema": "supervisor-capabilities.schema.json"
     },
     "capabilities.secrets": {
       "argv": ["capabilities", "secrets"],

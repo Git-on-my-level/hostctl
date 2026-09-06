@@ -3,15 +3,13 @@ package dpkg
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/contract"
 	"hostctl/internal/packages"
 )
@@ -39,6 +37,9 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	if !available {
 		status, state = "unavailable", "failed"
 	}
+	bounded := func(constraints map[string]contract.Constraint) map[string]contract.Constraint {
+		return packages.WithBoundedness(constraints, a.timeout(), "dpkg-boundedexec@1")
+	}
 	until := now.Add(30 * time.Second).UTC().Format(time.RFC3339)
 	probed := now.UTC().Format(time.RFC3339)
 	capability := func(constraints map[string]contract.Constraint) contract.Capability {
@@ -50,38 +51,55 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 		"network_access":      packages.Implementation(false, "dpkg-query-read-no-network@1"),
 		"mutation":            packages.Implementation(false, "dpkg-query-read-no-mutation@1"),
 	}, ProbedAt: probed, ValidUntil: until, ProbeState: "failed"}
+	unavailable.Constraints = packages.WithBoundedness(unavailable.Constraints, a.timeout(), "dpkg-boundedexec@1")
 	return contract.CapabilitySet{
-		"package_list": capability(map[string]contract.Constraint{
+		"package_list": capability(bounded(map[string]contract.Constraint{
 			"authority":         packages.Probe("dpkg", executablePath),
 			"enumeration_scope": packages.Implementation("authority_snapshot_projected_to_prescription", "dpkg-query-snapshot@1"),
 			"version_source":    packages.Implementation("selected_installed_version", "dpkg-query-status@1"),
 			"network_access":    packages.Implementation(false, "dpkg-query-read-no-network@1"),
 			"mutation":          packages.Implementation(false, "dpkg-query-read-no-mutation@1"),
-		}),
-		"package_presence": capability(map[string]contract.Constraint{
+		})),
+		"package_presence": capability(bounded(map[string]contract.Constraint{
 			"attribute_source":  packages.Implementation("dpkg_status_database", "dpkg-query-status@1"),
 			"prompt_risk":       packages.Implementation(false, "dpkg-query-read-noninteractive@1"),
 			"version_semantics": packages.Implementation("selected_installed_version", "dpkg-query-status@1"),
 			"network_access":    packages.Implementation(false, "dpkg-query-read-no-network@1"),
 			"mutation":          packages.Implementation(false, "dpkg-query-read-no-mutation@1"),
-		}),
+		})),
 		"package_catalog_state": unavailable,
 	}
 }
 
 func (a *Adapter) Snapshot() (packages.Snapshot, error) {
+	return a.SnapshotContext(context.Background())
+}
+
+func (a *Adapter) SnapshotContext(parent context.Context) (packages.Snapshot, error) {
 	if !dpkgAvailable() {
 		return packages.Snapshot{}, packages.ErrAuthorityUnavailable
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return packages.Snapshot{}, fmt.Errorf("dpkg snapshot: %w: %w", packages.ErrSnapshotIncomplete, err)
+	}
 	format := "${binary:Package}\t${Version}\t${db:Status-Abbrev}\n"
-	output, err := a.runner().Run(ctx, executablePath, []string{"-W", "-f=" + format}, []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"})
+	probeCtx, probeCancel := context.WithTimeout(ctx, a.timeout())
+	output, err := a.runner().Run(probeCtx, executablePath, []string{"-W", "-f=" + format}, []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"})
+	probeErr := probeCtx.Err()
+	probeCancel()
+	if probeErr != nil {
+		err = probeErr
+	}
 	if err != nil {
-		return packages.Snapshot{}, fmt.Errorf("dpkg snapshot: %w", packages.ErrSnapshotIncomplete)
+		return packages.Snapshot{}, fmt.Errorf("dpkg snapshot: %w: %w", packages.ErrSnapshotIncomplete, err)
 	}
 	if len(output) > packages.MaxOutputBytes {
-		return packages.Snapshot{}, fmt.Errorf("dpkg output exceeded bound: %w", packages.ErrSnapshotIncomplete)
+		return packages.Snapshot{}, fmt.Errorf("dpkg output exceeded bound: %w: %w", boundedexec.ErrOutputLimit, packages.ErrSnapshotIncomplete)
 	}
 	observed, err := parseStatus(output)
 	if err != nil {
@@ -146,31 +164,9 @@ func (a *Adapter) timeout() time.Duration {
 type systemRunner struct{}
 
 func (systemRunner) Run(ctx context.Context, path string, args, environment []string) ([]byte, error) {
-	command := exec.CommandContext(ctx, path, args...)
-	command.Env = environment
-	command.Stdin = nil
-	var stdout boundedBuffer
-	command.Stdout = &stdout
-	command.Stderr = io.Discard
-	err := command.Run()
-	if stdout.overflow {
-		return nil, errors.New("authority output exceeded bound")
-	}
+	stdout, _, err := boundedexec.RunSeparate(ctx, "", environment, 0, packages.MaxOutputBytes, path, args...)
 	if err != nil {
 		return nil, err
 	}
-	return stdout.Bytes(), nil
-}
-
-type boundedBuffer struct {
-	bytes.Buffer
-	overflow bool
-}
-
-func (buffer *boundedBuffer) Write(value []byte) (int, error) {
-	if buffer.Len()+len(value) > packages.MaxOutputBytes {
-		buffer.overflow = true
-		return len(value), nil
-	}
-	return buffer.Buffer.Write(value)
+	return stdout, nil
 }

@@ -73,6 +73,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M7 — packages read contract | accepted on headed Darwin and headless Linux; Host B ownership reversal through the retained Homebrew declaration is recorded |
 | M8/M9 — managed-files read, mutation, and reversal | accepted on headed Darwin and headless Linux; Host B forward/reverse/forward evidence is recorded |
 | M10 — retained native services read contract | accepted on launchd and systemd-user; Host B aggregate-incumbent reversal is recorded and the five native units remain launchd-owned |
+| M11 — toolchains read-only projection | candidate only; public-first boundary and admission criteria are recorded in `docs/design-toolchains-class.md`; no implementation or graduation is claimed |
 
 ## M0 — contract kernel and read-only Darwin parity
 
@@ -843,6 +844,21 @@ Accepted when:
    ownership does not move, and reversal changes no native service state.
 
 ## Deferred
+
+### M11 candidate — toolchains read-only projection
+
+The proposed `toolchains` class is a distinct, future read-only projection of
+typed installed-inventory, declared-pin, activation/shim, provenance, freshness,
+conflict, and shadowing evidence. It is not an extension of the packages class,
+and it does not add installation, upgrades, shell activation, executable hooks,
+reconciliation, or lifecycle mutation. The candidate design and its required
+headed-macOS/headless-Linux comparison recipes, vocabulary-gap gate, and
+admission criteria are in
+[`docs/design-toolchains-class.md`](docs/design-toolchains-class.md).
+
+Until those criteria are met, `toolchains` is not a hostctl command or graduated
+class. No command-contract row, bundled schema, result code, adapter, or runtime
+implementation is part of this candidate.
 
 - Managed root directory. Config-source state currently lives entirely in the
   platform local-share cache area, with `state.json` as operational provenance

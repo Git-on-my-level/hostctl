@@ -8,8 +8,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"hostctl/internal/config"
+	"hostctl/internal/maintenance"
 )
 
 type fakeRunner struct {
@@ -223,6 +225,112 @@ func TestUnwritableSupervisorDomainIsUnavailable(t *testing.T) {
 	}
 	if err := a.Apply("install", spec, paths, artifacts); err == nil {
 		t.Fatal("install succeeded in unavailable domain")
+	}
+}
+
+func TestRunEvidenceDistinguishesReceiptStatesOnBothUserSupervisors(t *testing.T) {
+	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name      string
+		write     func(t *testing.T, path string)
+		want      string
+		freshness string
+	}{
+		{name: "never inspected", want: "never_inspected", freshness: "unknown"},
+		{name: "no receipt", write: func(t *testing.T, path string) {}, want: "no_receipt", freshness: "unknown"},
+		{name: "successful", write: func(t *testing.T, path string) {
+			writeMaintenanceReceipt(t, path, "succeeded", now.Add(-time.Hour), now.Add(-30*time.Minute), 0)
+		}, want: "healthy", freshness: "fresh"},
+		{name: "failed", write: func(t *testing.T, path string) {
+			writeMaintenanceReceipt(t, path, "failed", now.Add(-time.Hour), now.Add(-30*time.Minute), 4)
+		}, want: "failed", freshness: "fresh"},
+		{name: "stale", write: func(t *testing.T, path string) {
+			writeMaintenanceReceipt(t, path, "succeeded", now.Add(-49*time.Hour), now.Add(-48*time.Hour), 0)
+		}, want: "stale", freshness: "stale"},
+		{name: "unfinished", write: func(t *testing.T, path string) {
+			writeMaintenanceReceipt(t, path, "running", now.Add(-time.Hour), time.Time{}, 0)
+		}, want: "unfinished", freshness: "unknown"},
+		{name: "corrupt", write: func(t *testing.T, path string) {
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "indeterminate", freshness: "unknown"},
+		{name: "inaccessible", write: func(t *testing.T, path string) {
+			if err := os.MkdirAll(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "indeterminate", freshness: "unknown"},
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		for _, tc := range cases {
+			t.Run(goos+"/"+tc.name, func(t *testing.T) {
+				spec, paths := fixture()
+				home := t.TempDir()
+				paths.Home = home
+				paths.ReceiptPath = filepath.Join(home, "runtime", "storage-auto.json")
+				if tc.name == "never inspected" {
+					paths.ReceiptPath = ""
+				} else if tc.write != nil {
+					tc.write(t, paths.ReceiptPath)
+				}
+				artifacts, err := New(goos, &fakeRunner{}).Derive(spec, paths)
+				if err != nil {
+					t.Fatal(err)
+				}
+				state := ObserveAt(New(goos, &fakeRunner{}), spec, paths, artifacts, now)
+				if state.Run.Status != tc.want || state.Run.Freshness.Status != tc.freshness {
+					t.Fatalf("run=%+v want status=%s freshness=%s", state.Run, tc.want, tc.freshness)
+				}
+				if tc.want == "never_inspected" && state.Run.Inspected {
+					t.Fatal("missing receipt path was reported as inspected")
+				}
+				if tc.want != "never_inspected" && !state.Run.Inspected {
+					t.Fatal("supplied receipt path was not inspected")
+				}
+			})
+		}
+	}
+}
+
+func TestRunEvidenceUsesConfiguredFreshness(t *testing.T) {
+	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
+	spec, paths := fixture()
+	spec.Freshness = &config.Freshness{MaxAgeSeconds: 60}
+	paths.Home = t.TempDir()
+	paths.ReceiptPath = filepath.Join(paths.Home, "runtime", "storage-auto.json")
+	writeMaintenanceReceipt(t, paths.ReceiptPath, "succeeded", now.Add(-5*time.Minute), now.Add(-2*time.Minute), 0)
+	artifacts, err := New("darwin", &fakeRunner{}).Derive(spec, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := ObserveAt(New("darwin", &fakeRunner{}), spec, paths, artifacts, now)
+	if state.Run.Status != "stale" || state.Run.Freshness.MaxAgeSeconds != 60 || !state.Run.Freshness.Configured {
+		t.Fatalf("configured freshness was not applied: %+v", state.Run)
+	}
+}
+
+func writeMaintenanceReceipt(t *testing.T, path, outcome string, started, completed time.Time, exitCode int) {
+	t.Helper()
+	state := maintenance.State{SchemaVersion: maintenance.SchemaVersion, Last: maintenance.Run{ID: "fixture", ConfigDigest: "sha256:fixture", StartedAt: started.UTC().Format(time.RFC3339Nano), Outcome: outcome}}
+	if outcome != "running" {
+		state.Last.CompletedAt = completed.UTC().Format(time.RFC3339Nano)
+		state.Last.ExitCode = &exitCode
+	}
+	if outcome == "succeeded" {
+		state.LastSuccessAt = state.Last.CompletedAt
+	}
+	b, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

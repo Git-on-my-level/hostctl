@@ -58,6 +58,17 @@ func Probe(value any, proof string) contract.Constraint {
 	return contract.Constraint{Value: value, Basis: "probe", Evidence: evidence(proof), EvidenceKind: "direct"}
 }
 
+// WithBoundedness makes the finite authority and output bounds visible to
+// consumers. Process-group cancellation is platform-qualified, and kernel I/O
+// may outlive a context even though the probe fails closed at that boundary.
+func WithBoundedness(constraints map[string]contract.Constraint, timeout time.Duration, proof string) map[string]contract.Constraint {
+	constraints["authority_timeout_ms"] = Implementation(timeout.Milliseconds(), proof)
+	constraints["output_limit_bytes"] = Implementation(MaxOutputBytes, proof)
+	constraints["process_cancellation"] = Implementation("process_group_on_supported_unix", proof)
+	constraints["kernel_io_deadline"] = Implementation("uninterruptible_io_may_continue", proof)
+	return constraints
+}
+
 // WithSupervisorStateBoundary makes the retained-authority boundary visible
 // to capability consumers. A native supervisor can prove unit state; it cannot,
 // by itself, prove that the workload is ready or producing its intended effect.
