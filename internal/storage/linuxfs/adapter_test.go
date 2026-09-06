@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
 )
@@ -120,6 +121,26 @@ func TestObservePilotLVMExt4Facts(t *testing.T) {
 	}
 	if capability := set["worktree_reclaim"]; capability.Status != "unavailable" || capability.Executable || capability.Constraints["availability_reason"].Value != "worktree_apply_gates_not_implemented" {
 		t.Fatalf("Linux claimed worktree reclaim without apply-time Git gates: %+v", capability)
+	}
+	assertBoundednessConstraints(t, set, a.timeout().Milliseconds(), "linux-fs-boundedexec@1")
+}
+
+func assertBoundednessConstraints(t *testing.T, set contract.CapabilitySet, timeoutMS int64, evidence string) {
+	t.Helper()
+	for name, capability := range set {
+		constraints := capability.Constraints
+		if constraints["authority_timeout_ms"].Value != timeoutMS || constraints["authority_timeout_ms"].Basis != "implementation" || constraints["authority_timeout_ms"].EvidenceKind != "guarantee" {
+			t.Fatalf("%s authority_timeout_ms=%+v", name, constraints["authority_timeout_ms"])
+		}
+		if constraints["output_limit_bytes"].Value != boundedexec.MaxOutput || constraints["output_limit_bytes"].Basis != "implementation" {
+			t.Fatalf("%s output_limit_bytes=%+v", name, constraints["output_limit_bytes"])
+		}
+		if constraints["process_cancellation"].Value != "process_group_on_supported_unix" {
+			t.Fatalf("%s process_cancellation=%+v", name, constraints["process_cancellation"])
+		}
+		if constraints["kernel_io_deadline"].Value != "uninterruptible_io_may_continue" || constraints["kernel_io_deadline"].Evidence == nil || *constraints["kernel_io_deadline"].Evidence != evidence {
+			t.Fatalf("%s kernel_io_deadline=%+v", name, constraints["kernel_io_deadline"])
+		}
 	}
 }
 

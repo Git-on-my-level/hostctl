@@ -1627,6 +1627,24 @@ func TestStorageApplyRotatesTheJournalForANewPlan(t *testing.T) {
 	}
 }
 
+func TestDirectoryUnitApplyWorktreeProbesUseOperationContext(t *testing.T) {
+	source, err := os.ReadFile("apply.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	for _, leftover := range []string{"vcs.IsLinkedWorktree(action.Path)", "vcs.IsRegisteredLinked(action.Path)"} {
+		if strings.Contains(text, leftover) {
+			t.Fatalf("directory-unit apply still probes worktrees outside operationContext: %s", leftover)
+		}
+	}
+	for _, required := range []string{"vcs.IsLinkedWorktreeContext(operationContext, action.Path)", "vcs.IsRegisteredLinkedContext(operationContext, action.Path)"} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("directory-unit apply must probe worktrees under operationContext: missing %s", required)
+		}
+	}
+}
+
 func TestReclaimableBytesCountsDirectoryTree(t *testing.T) {
 	root := t.TempDir()
 	nested := filepath.Join(root, "lib")

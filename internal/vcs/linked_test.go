@@ -1,6 +1,8 @@
 package vcs
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,5 +46,16 @@ func TestWorktreeRegistrationAndRemovalUsePinnedGit(t *testing.T) {
 	}
 	if _, err := os.Lstat(linked); !os.IsNotExist(err) {
 		t.Fatalf("linked worktree still exists after removal: %v", err)
+	}
+}
+
+func TestRegisteredLinkedContextHonorsCallerDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := IsRegisteredLinkedContext(ctx, t.TempDir()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled registry probe error=%v", err)
+	}
+	if _, err := IsLinkedWorktreeContext(ctx, t.TempDir()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled marker probe error=%v", err)
 	}
 }
