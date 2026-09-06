@@ -17,6 +17,7 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/host"
 	"hostctl/internal/lock"
+	"hostctl/internal/maintenance"
 	"hostctl/internal/managedfiles"
 	managedconfig "hostctl/internal/managedfiles/config"
 	"hostctl/internal/packages"
@@ -242,7 +243,13 @@ func defaultSupervisorPaths(source config.Source) (supervisor.Paths, error) {
 	if source.Identity.Source == nil {
 		return supervisor.Paths{}, errors.New("config source path unavailable")
 	}
-	return supervisor.HostPaths(home, binary, *source.Identity.Source), nil
+	paths := supervisor.HostPaths(home, binary, *source.Identity.Source)
+	store, err := maintenance.DefaultStore()
+	if err != nil {
+		return supervisor.Paths{}, err
+	}
+	paths.ReceiptPath = store.Path
+	return paths, nil
 }
 
 func requestConfigClass(request Request) string {
@@ -532,7 +539,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 	}
 	result, healthy := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
-	if !addMaintenanceHealth(result, a.Now(), source.Storage.Supervisor != nil) {
+	if !addMaintenanceHealth(result, a.Now(), source.Storage.Supervisor != nil, maintenanceFreshness(source.Storage.Supervisor)) {
 		healthy = false
 	}
 	if source.Storage.Supervisor != nil {
@@ -1456,8 +1463,8 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.SecretRef = request.Ref
 		request.Ref = ""
 	}
-	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" && request.Command != "capabilities.secrets" && request.Command != "capabilities.packages" && request.Command != "capabilities.managed-files" && request.Command != "capabilities.services" {
-		return Request{}, fmt.Errorf("--require is valid only for capabilities storage, capabilities secrets, capabilities packages, capabilities managed-files, or capabilities services")
+	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" && request.Command != "capabilities.supervisor" && request.Command != "capabilities.secrets" && request.Command != "capabilities.packages" && request.Command != "capabilities.managed-files" && request.Command != "capabilities.services" {
+		return Request{}, fmt.Errorf("--require is valid only for capabilities storage, capabilities supervisor, capabilities secrets, capabilities packages, capabilities managed-files, or capabilities services")
 	}
 	if request.Class != "" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.inventory" && request.Command != "storage.review" {
 		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, storage inventory, and storage review")

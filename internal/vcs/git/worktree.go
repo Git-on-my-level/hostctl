@@ -12,15 +12,17 @@
 package git
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"hostctl/internal/boundedexec"
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -62,23 +64,12 @@ type Registration struct {
 const probeTimeout = 20 * time.Second
 
 func run(dir string, args ...string) (string, error) {
-	command := exec.Command(gittool.Path, args...)
-	command.Dir = dir
+	return runContext(context.Background(), dir, args...)
+}
+
+func runContext(ctx context.Context, dir string, args ...string) (string, error) {
 	// A repository hook or config that prompts would hang an unattended run.
-	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
-	done := make(chan struct{})
-	var out []byte
-	var err error
-	go func() {
-		out, err = command.Output()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(probeTimeout):
-		_ = command.Process.Kill()
-		return "", fmt.Errorf("git %s timed out after %s", strings.Join(args, " "), probeTimeout)
-	}
+	out, err := boundedexec.Run(ctx, dir, append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), probeTimeout, gittool.Path, args...)
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
@@ -93,6 +84,16 @@ func run(dir string, args ...string) (string, error) {
 // reporting it as registered would let the class destroy something no registry
 // is tracking.
 func Registered(path string) (Registration, Answer) {
+	return RegisteredContext(context.Background(), path)
+}
+
+func RegisteredContext(ctx context.Context, path string) (Registration, Answer) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return Registration{}, indeterminate("the worktree registration probe was cancelled: " + err.Error())
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return Registration{}, indeterminate(fmt.Sprintf("%s could not be examined: %v", path, err))
@@ -115,11 +116,11 @@ func Registered(path string) (Registration, Answer) {
 		return Registration{}, Answer{Verdict: No, Reason: fmt.Sprintf("%s holds a repository rather than being a linked worktree of one", path), Evidence: "git-worktree-probe@1"}
 	}
 
-	adminDir, err := run(path, "rev-parse", "--absolute-git-dir")
+	adminDir, err := runContext(ctx, path, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return Registration{}, indeterminate("the worktree's administrative directory could not be resolved: " + err.Error())
 	}
-	commonDir, err := run(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	commonDir, err := runContext(ctx, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return Registration{}, indeterminate("the shared repository directory could not be resolved: " + err.Error())
 	}
@@ -149,7 +150,14 @@ var operationMarkers = []string{
 // no worktree-private recorded refs beyond HEAD. Untracked handling is the
 // caller's policy, so untracked entries are reported rather than judged here.
 func Clean(path string, registration Registration, blockUntracked bool) Answer {
-	status, err := run(path, "status", "--porcelain=v1", "--untracked-files=normal")
+	return CleanContext(context.Background(), path, registration, blockUntracked)
+}
+
+func CleanContext(ctx context.Context, path string, registration Registration, blockUntracked bool) Answer {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	status, err := runContext(ctx, path, "status", "--porcelain=v1", "--untracked-files=normal")
 	if err != nil {
 		return indeterminate("the working tree state could not be read: " + err.Error())
 	}
@@ -175,6 +183,9 @@ func Clean(path string, registration Registration, blockUntracked bool) Answer {
 		return indeterminate("the worktree's administrative directory is unknown, so what removal would destroy cannot be enumerated")
 	}
 	for _, marker := range operationMarkers {
+		if err := ctx.Err(); err != nil {
+			return indeterminate("the worktree safety probe was cancelled: " + err.Error())
+		}
 		markerPath := filepath.Join(registration.AdminDir, marker)
 		if _, err := os.Lstat(markerPath); err == nil {
 			return Answer{
@@ -191,21 +202,40 @@ func Clean(path string, registration Registration, blockUntracked bool) Answer {
 	// the admin directory and are destroyed with it. HEAD is expected; anything
 	// else recorded here is state the shared repository does not hold.
 	privateRefs := filepath.Join(registration.AdminDir, "refs")
-	entries, err := os.ReadDir(privateRefs)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return indeterminate(fmt.Sprintf("%s could not be enumerated, so what removal would destroy is unknown: %v", privateRefs, err))
-	}
-	for _, entry := range entries {
-		nested, err := os.ReadDir(filepath.Join(privateRefs, entry.Name()))
-		if err != nil {
-			return indeterminate(fmt.Sprintf("%s could not be enumerated: %v", filepath.Join(privateRefs, entry.Name()), err))
-		}
-		if len(nested) > 0 {
-			return Answer{
-				Verdict:  No,
-				Reason:   fmt.Sprintf("this worktree holds private refs under refs/%s that the shared repository does not", entry.Name()),
-				Evidence: "git-worktree-probe@1",
+	rootMissing := false
+	privateRefFound := ""
+	walkErr := boundedfs.Walk(ctx, privateRefs, boundedfs.MaxEntries, 2, func(current string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if current == privateRefs && errors.Is(walkErr, fs.ErrNotExist) {
+				rootMissing = true
+				return fs.SkipAll
 			}
+			return walkErr
+		}
+		if current == privateRefs {
+			return nil
+		}
+		rel, err := filepath.Rel(privateRefs, current)
+		if err != nil {
+			return err
+		}
+		if filepath.Dir(rel) == "." {
+			if !entry.IsDir() {
+				return fmt.Errorf("%s is not a private ref directory", current)
+			}
+			return nil
+		}
+		privateRefFound = rel
+		return fs.SkipAll
+	})
+	if walkErr != nil {
+		return indeterminate(fmt.Sprintf("%s could not be enumerated, so what removal would destroy is unknown: %v", privateRefs, walkErr))
+	}
+	if !rootMissing && privateRefFound != "" {
+		return Answer{
+			Verdict:  No,
+			Reason:   fmt.Sprintf("this worktree holds private refs under refs/%s that the shared repository does not", filepath.Dir(privateRefFound)),
+			Evidence: "git-worktree-probe@1",
 		}
 	}
 

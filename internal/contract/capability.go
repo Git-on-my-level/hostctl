@@ -103,6 +103,10 @@ var ServiceBaselines = map[string][]string{
 	"service_state": {"attribute_source", "activity_semantics", "absence_semantics", "prompt_risk", "network_access", "mutation"},
 }
 
+var SupervisorBaselines = map[string][]string{
+	"supervisor_state": {"authority", "unit_identity", "native_state", "execution_receipt", "workload_readiness", "mutation"},
+}
+
 func ValidateCapabilities(set CapabilitySet, baselines map[string][]string, now time.Time) error {
 	for name, required := range baselines {
 		capability, ok := set[name]

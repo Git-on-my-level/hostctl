@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"hostctl/internal/boundedexec"
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
 	"hostctl/internal/vcs"
@@ -42,19 +44,17 @@ type ApplyProbeRunner interface {
 type ExecApplyProbeRunner struct{}
 
 func (ExecApplyProbeRunner) Run(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	environment := os.Environ()
 	if name == gitPath {
-		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+		environment = append(environment, "GIT_OPTIONAL_LOCKS=0")
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	result := ApplyProbeOutput{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), ExitCode: 0}
+	stdout, stderr, err := boundedexec.RunSeparate(ctx, "", environment, 0, boundedexec.MaxOutput, name, args...)
+	result := ApplyProbeOutput{Stdout: stdout, Stderr: stderr, ExitCode: 0}
 	if err == nil {
 		return result, nil
 	}
 	result.ExitCode = -1
-	var exitErr *exec.ExitError
+	var exitErr interface{ ExitCode() int }
 	if errors.As(err, &exitErr) {
 		result.ExitCode = exitErr.ExitCode()
 	}
@@ -252,60 +252,72 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 // permission denial, malformed output, a missing tool, and filesystem races all
 // produce distinct closed verdicts.
 func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
+	return a.ProbeApplySafetyContext(context.Background(), path)
+}
+
+func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) model.ApplySafety {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return unsafeApply("apply_probe_timeout", "apply safety evaluation did not start before its deadline")
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return unsafeApply("apply_probe_lstat_failed", fmt.Sprintf("exact target could not be examined: %v", err))
 	}
-	if verdict := a.probeOpenHandles(path, info.IsDir()); !verdict.Safe {
+	if verdict := a.probeOpenHandlesContext(ctx, path, info.IsDir()); !verdict.Safe {
 		return verdict
 	}
 	if info.IsDir() {
-		linked, err := vcs.IsLinkedWorktree(path)
+		linked, err := vcs.IsLinkedWorktreeContext(ctx, path)
 		if err != nil {
 			return unsafeApply("apply_probe_lstat_failed", fmt.Sprintf("linked-worktree marker could not be examined: %v", err))
 		}
 		if linked {
-			registered, err := vcs.IsRegisteredLinked(path)
+			registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 			if err != nil {
 				return unsafeApply("worktree_registry_indeterminate", fmt.Sprintf("git worktree registry could not be examined: %v", err))
 			}
 			if !registered {
 				return unsafeApply("worktree_unregistered", "a worktree-shaped directory the registry does not claim cannot be destroyed")
 			}
-			admin, err := vcs.AdminDir(path)
+			admin, err := vcs.AdminDirContext(ctx, path)
 			if err != nil {
 				return unsafeApply("worktree_registry_indeterminate", fmt.Sprintf("worktree admin dir could not be examined: %v", err))
 			}
-			if verdict := a.probeOpenHandles(admin, true); !verdict.Safe {
+			if verdict := a.probeOpenHandlesContext(ctx, admin, true); !verdict.Safe {
 				return verdict
 			}
-			registration, registrationAnswer := vcsgit.Registered(path)
+			registration, registrationAnswer := vcsgit.RegisteredContext(ctx, path)
 			if registrationAnswer.Verdict == vcsgit.Indeterminate {
 				return unsafeApply("vcs_clean_recheck_indeterminate", "apply-time worktree registration could not be proved: "+registrationAnswer.Reason)
 			}
 			if registrationAnswer.Verdict != vcsgit.Yes {
 				return unsafeApply("vcs_clean_recheck_failed", "apply-time worktree registration did not pass: "+registrationAnswer.Reason)
 			}
-			clean := vcsgit.Clean(path, registration, true)
+			clean := vcsgit.CleanContext(ctx, path, registration, true)
 			if clean.Verdict == vcsgit.Indeterminate {
 				return unsafeApply("vcs_clean_recheck_indeterminate", "apply-time worktree state could not be proved clean: "+clean.Reason)
 			}
 			if clean.Verdict != vcsgit.Yes {
 				return unsafeApply("vcs_clean_recheck_failed", "apply-time worktree state did not pass vcs_clean: "+clean.Reason)
 			}
-			ignored, verdict := a.gitPaths(path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+			ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
 			if !verdict.Safe {
 				return verdict
 			}
 			for _, ignoredRel := range ignored {
-				if verdict := probeIgnoredEntry(path, ignoredRel); !verdict.Safe {
+				if verdict := probeIgnoredEntryContext(ctx, path, ignoredRel); !verdict.Safe {
 					return verdict
 				}
 			}
 			return model.ApplySafety{Safe: true, Code: "apply_safety_worktree_destroy", Detail: "open-handle probes over the worktree and its administrative directory completed; git proved a registered linked worktree with no tracked changes, untracked content, paused operation, or non-allowlisted ignored content"}
 		}
 	}
-	repo, verdict := a.gitRepository(path, info.IsDir())
+	repo, verdict := a.gitRepositoryContext(ctx, path, info.IsDir())
 	if !verdict.Safe {
 		return verdict
 	}
@@ -323,14 +335,14 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 		// path mismatch that does not exist.
 		return unsafeApply("git_repository_root_target", "the exact target is itself a git repository root; reclaiming a whole repository requires a destroy-scoped worktree class")
 	}
-	tracked, verdict := a.gitPaths(repo, rel, "ls-files", "-z", "--", rel)
+	tracked, verdict := a.gitPathsContext(ctx, repo, rel, "ls-files", "-z", "--", rel)
 	if !verdict.Safe {
 		return verdict
 	}
 	if len(tracked) != 0 {
 		return unsafeApply("tracked_content_present", "git reported tracked content at or below the exact target")
 	}
-	ignored, verdict := a.gitPaths(repo, rel, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", rel)
+	ignored, verdict := a.gitPathsContext(ctx, repo, rel, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", rel)
 	if !verdict.Safe {
 		return verdict
 	}
@@ -338,7 +350,7 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 		if !withinLiteralPath(rel, ignoredRel) {
 			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the exact target")
 		}
-		if verdict := probeIgnoredEntry(repo, ignoredRel); !verdict.Safe {
+		if verdict := probeIgnoredEntryContext(ctx, repo, ignoredRel); !verdict.Safe {
 			return verdict
 		}
 	}
@@ -350,40 +362,52 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 // linked-worktree registry, private operation state, live remote containment,
 // both open-handle scopes, and ignored credential content must all pass.
 func (a *Adapter) ProbeWorktreeApplySafety(path, remote string) model.ApplySafety {
+	return a.ProbeWorktreeApplySafetyContext(context.Background(), path, remote)
+}
+
+func (a *Adapter) ProbeWorktreeApplySafetyContext(parent context.Context, path, remote string) model.ApplySafety {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return unsafeApply("worktree_probe_timeout", "worktree safety evaluation did not start before its deadline")
+	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() {
 		return unsafeApply("worktree_probe_lstat_failed", fmt.Sprintf("candidate is not an inspectable directory: %v", err))
 	}
-	registered, err := vcs.IsRegisteredLinked(path)
+	registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 	if err != nil {
 		return unsafeApply("worktree_registration_indeterminate", err.Error())
 	}
 	if !registered {
 		return unsafeApply("worktree_not_registered", "the repository registry does not name the exact candidate")
 	}
-	registration, registrationAnswer := vcsgit.Registered(path)
+	registration, registrationAnswer := vcsgit.RegisteredContext(ctx, path)
 	if registrationAnswer.Verdict != vcsgit.Yes {
 		return unsafeApply("worktree_registration_indeterminate", registrationAnswer.Reason)
 	}
-	clean := vcsgit.Clean(path, registration, true)
+	clean := vcsgit.CleanContext(ctx, path, registration, true)
 	if clean.Verdict != vcsgit.Yes {
 		return unsafeApply("worktree_not_clean", clean.Reason)
 	}
-	synced := vcs.Synced(path, remote)
+	synced := vcs.SyncedContext(ctx, path, remote)
 	if synced.Status != vcs.SyncPassed {
 		return unsafeApply("worktree_not_synced", synced.Reason)
 	}
-	if verdict := a.probeOpenHandles(path, true); !verdict.Safe {
+	if verdict := a.probeOpenHandlesContext(ctx, path, true); !verdict.Safe {
 		return verdict
 	}
 	adminInfo, err := os.Lstat(registration.AdminDir)
 	if err != nil || !adminInfo.IsDir() {
 		return unsafeApply("worktree_admin_probe_failed", fmt.Sprintf("administrative directory is not inspectable: %v", err))
 	}
-	if verdict := a.probeOpenHandles(registration.AdminDir, true); !verdict.Safe {
+	if verdict := a.probeOpenHandlesContext(ctx, registration.AdminDir, true); !verdict.Safe {
 		return unsafeApply("worktree_admin_"+verdict.Code, verdict.Detail)
 	}
-	ignored, verdict := a.gitPaths(path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ".")
+	ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ".")
 	if !verdict.Safe {
 		return verdict
 	}
@@ -392,7 +416,7 @@ func (a *Adapter) ProbeWorktreeApplySafety(path, remote string) model.ApplySafet
 		if filepath.IsAbs(ignoredRel) || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the worktree")
 		}
-		if verdict := probeIgnoredEntry(path, cleaned); !verdict.Safe {
+		if verdict := probeIgnoredEntryContext(ctx, path, cleaned); !verdict.Safe {
 			return verdict
 		}
 	}
@@ -400,6 +424,32 @@ func (a *Adapter) ProbeWorktreeApplySafety(path, remote string) model.ApplySafet
 }
 
 func (a *Adapter) probeOpenHandles(path string, directory bool) model.ApplySafety {
+	ctx, cancel := a.openHandleContext(directory)
+	defer cancel()
+	return a.probeOpenHandlesWithContext(ctx, path, directory)
+}
+
+func (a *Adapter) probeOpenHandlesContext(parent context.Context, path string, directory bool) model.ApplySafety {
+	if parent == nil {
+		parent = context.Background()
+	}
+	timeout := a.Timeout
+	if directory {
+		timeout = a.DirectoryProbeTimeout
+	}
+	if timeout <= 0 {
+		if directory {
+			timeout = 60 * time.Second
+		} else {
+			timeout = 5 * time.Second
+		}
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	return a.probeOpenHandlesWithContext(ctx, path, directory)
+}
+
+func (a *Adapter) probeOpenHandlesWithContext(ctx context.Context, path string, directory bool) model.ApplySafety {
 	if a.ApplyRunner == nil {
 		return unsafeApply("open_handle_tool_missing", "the apply probe runner is unavailable")
 	}
@@ -409,10 +459,8 @@ func (a *Adapter) probeOpenHandles(path string, directory bool) model.ApplySafet
 	} else {
 		args = append(args, "--", path)
 	}
-	ctx, cancel := a.openHandleContext(directory)
 	out, err := a.ApplyRunner.Run(ctx, lsofPath, args...)
 	ctxErr := ctx.Err()
-	cancel()
 	if ctxErr != nil {
 		return unsafeApply("open_handle_probe_timeout", "lsof did not complete before its deadline")
 	}
@@ -445,6 +493,10 @@ func (a *Adapter) probeOpenHandles(path string, directory bool) model.ApplySafet
 }
 
 func (a *Adapter) gitRepository(path string, directory bool) (string, model.ApplySafety) {
+	return a.gitRepositoryContext(context.Background(), path, directory)
+}
+
+func (a *Adapter) gitRepositoryContext(ctx context.Context, path string, directory bool) (string, model.ApplySafety) {
 	if a.ApplyRunner == nil {
 		return "", unsafeApply("git_tool_missing", "the apply probe runner is unavailable")
 	}
@@ -452,10 +504,10 @@ func (a *Adapter) gitRepository(path string, directory bool) (string, model.Appl
 	if !directory {
 		start = filepath.Dir(path)
 	}
-	out, verdict := a.runGit(start, "rev-parse", "--show-toplevel")
+	out, verdict := a.runGitContext(ctx, start, "rev-parse", "--show-toplevel")
 	if !verdict.Safe {
 		if verdict.Code == "git_probe_not_repository" {
-			if absent := confirmNoGitAuthority(start); !absent.Safe {
+			if absent := confirmNoGitAuthorityContext(ctx, start); !absent.Safe {
 				return "", absent
 			}
 			return "", model.ApplySafety{Safe: true, Code: "git_not_repository", Detail: "git proved the exact target is outside a repository"}
@@ -473,8 +525,15 @@ func (a *Adapter) gitRepository(path string, directory bool) (string, model.Appl
 }
 
 func confirmNoGitAuthority(start string) model.ApplySafety {
+	return confirmNoGitAuthorityContext(context.Background(), start)
+}
+
+func confirmNoGitAuthorityContext(ctx context.Context, start string) model.ApplySafety {
 	current := filepath.Clean(start)
 	for {
+		if err := ctx.Err(); err != nil {
+			return unsafeApply("git_probe_timeout", "git ancestry probe did not complete before its deadline")
+		}
 		if _, err := os.Lstat(current); err != nil {
 			return unsafeApply("git_probe_permission_denied", fmt.Sprintf("git ancestry %q could not be examined: %v", current, err))
 		}
@@ -496,7 +555,11 @@ func confirmNoGitAuthority(start string) model.ApplySafety {
 }
 
 func (a *Adapter) gitPaths(repo, rel string, args ...string) ([]string, model.ApplySafety) {
-	out, verdict := a.runGit(repo, append([]string{"--literal-pathspecs"}, args...)...)
+	return a.gitPathsContext(context.Background(), repo, rel, args...)
+}
+
+func (a *Adapter) gitPathsContext(ctx context.Context, repo, rel string, args ...string) ([]string, model.ApplySafety) {
+	out, verdict := a.runGitContext(ctx, repo, append([]string{"--literal-pathspecs"}, args...)...)
 	if !verdict.Safe {
 		return nil, verdict
 	}
@@ -512,11 +575,24 @@ func (a *Adapter) gitPaths(repo, rel string, args ...string) ([]string, model.Ap
 }
 
 func (a *Adapter) runGit(directory string, args ...string) (ApplyProbeOutput, model.ApplySafety) {
-	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", directory}
 	ctx, cancel := a.probeContext()
+	defer cancel()
+	return a.runGitWithContext(ctx, directory, args...)
+}
+
+func (a *Adapter) runGitContext(parent context.Context, directory string, args ...string) (ApplyProbeOutput, model.ApplySafety) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, a.timeout())
+	defer cancel()
+	return a.runGitWithContext(ctx, directory, args...)
+}
+
+func (a *Adapter) runGitWithContext(ctx context.Context, directory string, args ...string) (ApplyProbeOutput, model.ApplySafety) {
+	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", directory}
 	out, err := a.ApplyRunner.Run(ctx, gitPath, append(base, args...)...)
 	ctxErr := ctx.Err()
-	cancel()
 	if ctxErr != nil {
 		return out, unsafeApply("git_probe_timeout", "git did not complete before its deadline")
 	}
@@ -563,6 +639,10 @@ func nulPaths(data []byte) ([]string, bool) {
 // tree). The honest reading of a directory is not "stop looking" — it is
 // "there is more to look at", so the gates run over everything inside it.
 func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
+	return probeIgnoredEntryContext(context.Background(), repo, ignoredRel)
+}
+
+func probeIgnoredEntryContext(ctx context.Context, repo, ignoredRel string) model.ApplySafety {
 	if !generatedArtifactPath(ignoredRel) {
 		return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", ignoredRel))
 	}
@@ -582,7 +662,7 @@ func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 	case entry.Mode()&fs.ModeSymlink != 0:
 		return safeApply()
 	case entry.IsDir():
-		return probeIgnoredDirectory(repo, full)
+		return probeIgnoredDirectoryContext(ctx, repo, full)
 	case !entry.Mode().IsRegular():
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file, directory, or symlink", ignoredRel))
 	}
@@ -600,8 +680,12 @@ func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 // beneath an ignored directory. It fails closed: a subtree it cannot finish
 // walking is a subtree it cannot vouch for.
 func probeIgnoredDirectory(repo, root string) model.ApplySafety {
+	return probeIgnoredDirectoryContext(context.Background(), repo, root)
+}
+
+func probeIgnoredDirectoryContext(ctx context.Context, repo, root string) model.ApplySafety {
 	verdict := safeApply()
-	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
+	err := boundedfs.Walk(ctx, root, boundedfs.MaxEntries, boundedfs.MaxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
