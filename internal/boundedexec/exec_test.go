@@ -30,3 +30,42 @@ func TestOutput(t *testing.T) {
 		t.Fatalf("%q %v", b, err)
 	}
 }
+
+func TestRunSeparatePreservesPartialStreamsAndExit(t *testing.T) {
+	stdout, stderr, err := RunSeparate(context.Background(), "", nil, time.Second, 1024, "sh", "-c", "printf out; printf err >&2; exit 7")
+	if string(stdout) != "out" || string(stderr) != "err" {
+		t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
+	}
+	var exitErr interface{ ExitCode() int }
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 7 {
+		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestRunSeparateDeadlineReturnsPartialOutput(t *testing.T) {
+	stdout, _, err := RunSeparate(context.Background(), "", nil, 50*time.Millisecond, 1024, "sh", "-c", "printf partial; sleep 10")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
+	}
+	if string(stdout) != "partial" {
+		t.Fatalf("partial stdout=%q", stdout)
+	}
+}
+
+func TestRunSeparateOverflowReturnsPartialOutput(t *testing.T) {
+	stdout, stderr, err := RunSeparate(context.Background(), "", nil, time.Second, 16, "sh", "-c", "printf 1234567890; printf abcdefghij >&2")
+	if !errors.Is(err, ErrOutputLimit) {
+		t.Fatalf("got %v", err)
+	}
+	if len(stdout)+len(stderr) != 16 {
+		t.Fatalf("partial output lengths stdout=%d stderr=%d", len(stdout), len(stderr))
+	}
+}
+
+func TestRunRejectsInvalidOutputLimit(t *testing.T) {
+	for _, limit := range []int{0, MaxOutput + 1} {
+		if _, err := RunWithOutputLimit(context.Background(), "", nil, time.Second, limit, "true"); !errors.Is(err, ErrInvalidOutputLimit) {
+			t.Fatalf("limit %d error=%v", limit, err)
+		}
+	}
+}

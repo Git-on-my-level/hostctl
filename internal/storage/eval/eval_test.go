@@ -2,6 +2,7 @@ package eval
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -14,6 +15,21 @@ import (
 
 	"hostctl/internal/config"
 )
+
+func TestEvaluateContextCancellationReportsIncomplete(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	report := EvaluateContext(ctx, "cancelled", basicClass(t.TempDir()), time.Now())
+	if report.State != "indeterminate" {
+		t.Fatalf("state=%q report=%+v", report.State, report)
+	}
+	if assertionStatus(report.Assertions, "evaluation_complete") != "failed" {
+		t.Fatalf("assertions=%+v", report.Assertions)
+	}
+	if len(report.EvidenceSample) == 0 || !strings.Contains(strings.Join(report.EvidenceSample[0].Details, " "), "cancelled") {
+		t.Fatalf("evidence=%+v", report.EvidenceSample)
+	}
+}
 
 func TestDirection2CatchesTwoOfSeventySixLayoutChange(t *testing.T) {
 	root := t.TempDir()

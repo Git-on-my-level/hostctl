@@ -9,18 +9,23 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"hostctl/internal/boundedexec"
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/claims"
 	"hostctl/internal/config"
 	"hostctl/internal/vcs"
 )
 
-const evidenceLimit = 8
+const (
+	evidenceLimit          = 8
+	classEvaluationTimeout = 2 * time.Minute
+	maxTraversalEntries    = boundedfs.MaxEntries
+)
 
 type Candidate struct {
 	Path       string    `json:"path"`
@@ -47,11 +52,23 @@ type CandidateRecheck struct {
 // therefore cannot be reconstructed candidate-locally; such a class is refused
 // until it has a set-aware apply recheck.
 func RecheckCandidate(path string, class config.Class, now time.Time) CandidateRecheck {
+	return RecheckCandidateContext(context.Background(), path, class, now)
+}
+
+func RecheckCandidateContext(ctx context.Context, path string, class config.Class, now time.Time) CandidateRecheck {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, classEvaluationTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return CandidateRecheck{Reason: explainBoundError("candidate recheck", err).Error()}
+	}
 	if class.Retention != nil {
 		return CandidateRecheck{Reason: "retention_policy_requires_set_aware_recheck"}
 	}
 	if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
-		registered, err := vcs.IsRegisteredLinked(path)
+		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 		if err != nil {
 			return CandidateRecheck{Reason: "worktree_registration_indeterminate:" + err.Error()}
 		}
@@ -61,7 +78,7 @@ func RecheckCandidate(path string, class config.Class, now time.Time) CandidateR
 	}
 	report := Report{Name: "apply-recheck", State: "healthy", EvidenceSample: []Evidence{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
 	probe := askClaimAuthority(class, now, &report)
-	candidate, safe, pinned, err := evaluateCandidate(path, class, probe, &report)
+	candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &report)
 	if err != nil {
 		return CandidateRecheck{Reason: "candidate_gate_indeterminate:" + err.Error()}
 	}
@@ -172,6 +189,18 @@ type evaluatedCandidate struct {
 }
 
 func Evaluate(name string, class config.Class, now time.Time) Report {
+	return EvaluateContext(context.Background(), name, class, now)
+}
+
+// EvaluateContext evaluates one class under a class-wide deadline. Individual
+// authority calls and filesystem walks retain their own shorter bounds, so a
+// caller cannot accidentally reset the class deadline for every candidate.
+func EvaluateContext(parent context.Context, name string, class config.Class, now time.Time) Report {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, classEvaluationTimeout)
+	defer cancel()
 	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
 	report.SelectorDigest = selectorDigest(class)
 	if err := validateGlobs(class); err != nil {
@@ -184,6 +213,10 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 	var matched []string
 	seen := map[string]bool{}
 	for _, root := range class.Roots {
+		if err := ctx.Err(); err != nil {
+			markContextFailure(&report, err)
+			break
+		}
 		rr := RootReport{Path: root.Path, Status: "present"}
 		info, err := os.Stat(root.Path)
 		if err != nil {
@@ -203,13 +236,14 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		}
 		var found []string
 		if class.HandlerParameters.Discovery.Mode == "staged_worktrees" {
-			found, err = discoverStaged(root, class, &report)
+			found, err = discoverStaged(ctx, root, class, &report)
 		} else if class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
-			found, err = discoverLinked(root, class, &report)
+			found, err = discoverLinked(ctx, root, class, &report)
 		} else {
-			found, err = discoverBounded(root, class, &report)
+			found, err = discoverBounded(ctx, root, class, &report)
 		}
 		if err != nil {
+			err = explainBoundError("discovery", err)
 			rr.Status, rr.Error, report.State = "indeterminate", err.Error(), "indeterminate"
 		}
 		report.Roots = append(report.Roots, rr)
@@ -221,17 +255,21 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 		}
 	}
 	if class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
-		reportOutsideScope(class, &report)
+		reportOutsideScope(ctx, class, &report)
 	}
 	sort.Strings(matched)
 	selectable := make([]string, 0, len(matched))
 	for _, path := range matched {
+		if err := ctx.Err(); err != nil {
+			markContextFailure(&report, err)
+			break
+		}
 		if reason := unselectableReason(path, class); reason != "" {
 			addEvidence(&report, path, "unselectable", reason)
 			continue
 		}
 		if class.MinSizeBytes > 0 {
-			size, err := candidateSize(path, &report)
+			size, err := candidateSizeContext(ctx, path, &report)
 			if err != nil {
 				if recordVanished(&report, path, err) {
 					continue
@@ -264,11 +302,20 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 	// One document per class evaluation, not one per candidate: gating is
 	// candidate-atomic, so the run must not be able to see the authority change
 	// its mind between the first candidate and the last.
-	probe := askClaimAuthority(class, now, &report)
+	var probe *claims.Probe
+	if err := ctx.Err(); err != nil {
+		markContextFailure(&report, err)
+	} else {
+		probe = askClaimAuthority(class, now, &report)
+	}
 
 	items := make([]evaluatedCandidate, 0, len(selectable))
 	for _, path := range selectable {
-		candidate, safe, pinned, err := evaluateCandidate(path, class, probe, &report)
+		if err := ctx.Err(); err != nil {
+			markContextFailure(&report, err)
+			break
+		}
+		candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &report)
 		if err != nil {
 			if recordVanished(&report, path, err) {
 				continue
@@ -288,6 +335,9 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 			}
 			continue
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		markContextFailure(&report, err)
 	}
 
 	if class.Retention == nil {
@@ -331,9 +381,42 @@ func withheldOnlyUnevaluable(report *Report) bool {
 	return true
 }
 
-func discoverBounded(root config.Root, class config.Class, report *Report) ([]string, error) {
+func explainBoundError(operation string, err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, boundedfs.ErrLimit):
+		return fmt.Errorf("%s: traversal_limit_exceeded: %w", operation, err)
+	case errors.Is(err, boundedexec.ErrOutputLimit):
+		return fmt.Errorf("%s: output_overflow: %w", operation, err)
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%s: deadline_exhausted: %w", operation, err)
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("%s: cancelled: %w", operation, err)
+	default:
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+}
+
+func markContextFailure(report *Report, err error) {
+	if err == nil {
+		return
+	}
+	for _, assertion := range report.Assertions {
+		if assertion.Name == "evaluation_complete" && assertion.Status == "failed" {
+			return
+		}
+	}
+	reason := explainBoundError("evaluation", err)
+	report.State = "indeterminate"
+	report.Assertions = append(report.Assertions, Assertion{"evaluation_complete", true, false, "failed"})
+	addEvidence(report, report.Name, "indeterminate", reason.Error())
+}
+
+func discoverBounded(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
 	var matches []string
-	err := filepath.WalkDir(root.Path, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path != root.Path && recordVanished(report, path, walkErr) {
 				return nil
@@ -395,13 +478,13 @@ func discoverBounded(root config.Root, class config.Class, report *Report) ([]st
 	return matches, err
 }
 
-func discoverStaged(root config.Root, class config.Class, report *Report) ([]string, error) {
+func discoverStaged(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
 	d := class.HandlerParameters.Discovery
 	if d.WorktreeMarker == "" || len(d.ArtifactNames) == 0 || d.WorktreeMaxDepth < 0 || d.ArtifactMaxDepth < 0 {
 		return nil, fmt.Errorf("invalid staged discovery parameters")
 	}
 	var worktrees []string
-	err := filepath.WalkDir(root.Path, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path != root.Path && recordVanished(report, path, walkErr) {
 				return nil
@@ -434,7 +517,10 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 	}
 	var matches []string
 	for _, worktree := range worktrees {
-		err = filepath.WalkDir(worktree, func(path string, entry fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		err = boundedfs.Walk(ctx, worktree, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				if path != worktree && recordVanished(report, path, walkErr) {
 					return nil
@@ -477,10 +563,10 @@ func discoverStaged(root config.Root, class config.Class, report *Report) ([]str
 	return matches, nil
 }
 
-func discoverLinked(root config.Root, class config.Class, report *Report) ([]string, error) {
+func discoverLinked(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
 	maxDepth := class.HandlerParameters.Discovery.WorktreeMaxDepth
 	var matched []string
-	err := filepath.WalkDir(root.Path, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path != root.Path && recordVanished(report, path, walkErr) {
 				return nil
@@ -497,7 +583,7 @@ func discoverLinked(root config.Root, class config.Class, report *Report) ([]str
 		if pathDepth(rel) > maxDepth {
 			return filepath.SkipDir
 		}
-		linked, err := vcs.IsLinkedWorktree(path)
+		linked, err := vcs.IsLinkedWorktreeContext(ctx, path)
 		if err != nil {
 			return err
 		}
@@ -505,14 +591,14 @@ func discoverLinked(root config.Root, class config.Class, report *Report) ([]str
 			return nil
 		}
 		report.DiscoveredCandidates++
-		if gitDir, err := vcs.AdminDir(path); err == nil {
-			if common, err := vcs.CommonGitDir(gitDir); err == nil {
+		if gitDir, err := vcs.AdminDirContext(ctx, path); err == nil {
+			if common, err := vcs.CommonGitDirContext(ctx, gitDir); err == nil {
 				report.encounteredGitDirs[common] = struct{}{}
 			} else {
 				report.encounteredGitDirs[gitDir] = struct{}{}
 			}
 		}
-		registered, err := vcs.IsRegisteredLinked(path)
+		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 		if err != nil {
 			report.State = "indeterminate"
 			addEvidence(report, path, "worktree_indeterminate", err.Error())
@@ -528,14 +614,18 @@ func discoverLinked(root config.Root, class config.Class, report *Report) ([]str
 	return matched, err
 }
 
-func reportOutsideScope(class config.Class, report *Report) {
+func reportOutsideScope(ctx context.Context, class config.Class, report *Report) {
 	roots := make([]string, 0, len(class.Roots))
 	for _, root := range class.Roots {
 		roots = append(roots, root.Path)
 	}
 	seen := map[string]bool{}
 	for gitDir := range report.encounteredGitDirs {
-		listed, err := vcs.ListRegistered(gitDir)
+		if err := ctx.Err(); err != nil {
+			markContextFailure(report, err)
+			return
+		}
+		listed, err := vcs.ListRegisteredContext(ctx, gitDir)
 		if err != nil {
 			report.State = "indeterminate"
 			addEvidence(report, gitDir, "worktree_indeterminate", err.Error())
@@ -618,8 +708,11 @@ func askClaimAuthority(class config.Class, now time.Time, report *Report) *claim
 	return &probe
 }
 
-func evaluateCandidate(path string, class config.Class, probe *claims.Probe, report *Report) (Candidate, bool, bool, error) {
+func evaluateCandidate(ctx context.Context, path string, class config.Class, probe *claims.Probe, report *Report) (Candidate, bool, bool, error) {
 	c := Candidate{Path: path, Identifier: filepath.Base(path)}
+	if err := ctx.Err(); err != nil {
+		return c, false, false, explainBoundError("candidate evaluation", err)
+	}
 	pathInfo, err := os.Lstat(path)
 	if err != nil {
 		return c, false, false, err
@@ -655,7 +748,7 @@ func evaluateCandidate(path string, class config.Class, probe *claims.Probe, rep
 		}
 	}
 	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" || class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
-		state := vcs.Inspect(path)
+		state := vcs.InspectContext(ctx, path)
 		if !state.Clean {
 			c.Reason = "vcs_clean:" + state.Reason
 			return c, false, false, nil
@@ -672,7 +765,7 @@ func evaluateCandidate(path string, class config.Class, probe *claims.Probe, rep
 			if class.VcsSynced != nil {
 				remote = class.VcsSynced.Remote
 			}
-			verdict := vcs.Synced(path, remote)
+			verdict := vcs.SyncedContext(ctx, path, remote)
 			if verdict.Status != vcs.SyncPassed {
 				c.Reason = "vcs_synced:" + string(verdict.Status) + ":" + verdict.Reason
 				return c, false, false, nil
@@ -680,7 +773,7 @@ func evaluateCandidate(path string, class config.Class, probe *claims.Probe, rep
 		}
 	}
 	for _, name := range class.RequireSentinels {
-		ok, detail, err := evaluateSentinel(path, class.Sentinels[name])
+		ok, detail, err := evaluateSentinel(ctx, path, class.Sentinels[name])
 		if err != nil {
 			return c, false, false, fmt.Errorf("sentinel %s: %w", name, err)
 		}
@@ -689,7 +782,7 @@ func evaluateCandidate(path string, class config.Class, probe *claims.Probe, rep
 			return c, false, false, nil
 		}
 	}
-	ageAt, size, err := ageAndSize(path, class.Age, report)
+	ageAt, size, err := ageAndSizeContext(ctx, path, class.Age, report)
 	if err != nil {
 		return c, false, false, err
 	}
@@ -712,17 +805,17 @@ func unselectableReason(path string, class config.Class) string {
 	return ""
 }
 
-func evaluateSentinel(path string, sentinel config.Sentinel) (bool, string, error) {
+func evaluateSentinel(ctx context.Context, path string, sentinel config.Sentinel) (bool, string, error) {
 	switch sentinel.Type {
 	case "git_ignored":
-		out, code, err := git(path, "check-ignore", "--quiet", "--", filepath.Base(path))
+		out, code, err := gitContext(ctx, path, "check-ignore", "--quiet", "--", filepath.Base(path))
 		_ = out
 		if err != nil && code != 1 {
 			return false, "", err
 		}
 		return code == 0, "not ignored", nil
 	case "git_tracked_empty":
-		out, code, err := git(path, "ls-files", "--", filepath.Base(path))
+		out, code, err := gitContext(ctx, path, "ls-files", "--", filepath.Base(path))
 		if err != nil || code != 0 {
 			return false, "", err
 		}
@@ -762,26 +855,33 @@ func evaluateSentinel(path string, sentinel config.Sentinel) (bool, string, erro
 }
 
 func git(path string, args ...string) ([]byte, int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	base := append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", filepath.Dir(path)}, args...)
-	cmd := exec.CommandContext(ctx, "git", base...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		return nil, -1, fmt.Errorf("git probe timeout")
+	return gitContext(context.Background(), path, args...)
+}
+
+func gitContext(ctx context.Context, path string, args ...string) ([]byte, int, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	base := append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", filepath.Dir(path)}, args...)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0"), 3*time.Second, "git", base...)
 	if err == nil {
 		return out, 0, nil
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return out, exitErr.ExitCode(), err
+	var commandErr interface{ ExitCode() int }
+	if errors.As(err, &commandErr) {
+		return out, commandErr.ExitCode(), err
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, boundedexec.ErrOutputLimit) {
+		return out, -1, explainBoundError("git probe", err)
 	}
 	return out, -1, err
 }
 
 func ageAndSize(path string, policy config.AgePolicy, report *Report) (time.Time, int64, error) {
+	return ageAndSizeContext(context.Background(), path, policy, report)
+}
+
+func ageAndSizeContext(ctx context.Context, path string, policy config.AgePolicy, report *Report) (time.Time, int64, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return time.Time{}, 0, err
@@ -808,7 +908,7 @@ func ageAndSize(path string, policy config.AgePolicy, report *Report) (time.Time
 	// build tree is in use. Exclusions never affect the measured size; the
 	// bytes are still there to reclaim.
 	var excludedTrees []string
-	err = filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
+	err = boundedfs.Walk(ctx, path, maxTraversalEntries, boundedfs.MaxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if current != path && recordVanished(report, current, walkErr) {
 				return nil
@@ -1026,6 +1126,10 @@ func containsAnyMarker(dir string, markers []string) (bool, error) {
 }
 
 func candidateSize(path string, report *Report) (int64, error) {
+	return candidateSizeContext(context.Background(), path, report)
+}
+
+func candidateSizeContext(ctx context.Context, path string, report *Report) (int64, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return 0, err
@@ -1039,7 +1143,7 @@ func candidateSize(path string, report *Report) (int64, error) {
 	// Directory inode size is a filesystem accident (96 B on APFS, 4096 B on
 	// ext4). Selection by min_size_bytes is about reclaimable content.
 	var size int64
-	err = filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
+	err = boundedfs.Walk(ctx, path, maxTraversalEntries, boundedfs.MaxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if current != path && recordVanished(report, current, walkErr) {
 				return nil

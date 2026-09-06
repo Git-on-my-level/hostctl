@@ -3,13 +3,13 @@ package darwinapfs
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
 )
@@ -26,7 +26,7 @@ type Runner interface {
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).Output()
+	return boundedexec.Run(ctx, "", nil, 0, name, args...)
 }
 
 type Device = model.Device
@@ -80,14 +80,20 @@ func (a *Adapter) Observe() (Observation, error) {
 	if err != nil {
 		return Observation{}, fmt.Errorf("resolve root APFS container: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), a.Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
 	defer cancel()
 	data, err := a.Runner.Run(ctx, "/usr/sbin/diskutil", "apfs", "list", "-plist")
+	if ctx.Err() != nil {
+		return Observation{}, fmt.Errorf("diskutil probe timeout: %w", ctx.Err())
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return Observation{}, fmt.Errorf("diskutil probe timeout: %w", ctx.Err())
 		}
 		return Observation{}, fmt.Errorf("diskutil APFS probe: %w", err)
+	}
+	if len(data) > boundedexec.MaxOutput {
+		return Observation{}, fmt.Errorf("diskutil APFS output exceeded bound: %w", boundedexec.ErrOutputLimit)
 	}
 	root, err := parsePlist(data)
 	if err != nil {
@@ -245,7 +251,7 @@ func (a *Adapter) Capabilities(observation *Observation, probeErr error, now tim
 		"registered_worktree_probe": unknown(), "tracked_content_probe": unknown(), "ignored_content_probe": unknown(), "open_handle_probe": unknown(), "lock_coverage": impl("m0_readers_only", "hostctl-executable-shared-flock@1"), "availability_reason": impl("outside_m0", "hostctl-m0-scope@1"),
 	}}
 	if probeErr != nil || observation == nil {
-		return set
+		return a.withBoundedness(set)
 	}
 	set["class_apply"] = a.applyCapability(now)
 	set["worktree_reclaim"] = a.worktreeReclaimCapability(now)
@@ -272,6 +278,27 @@ func (a *Adapter) Capabilities(observation *Observation, probeErr error, now tim
 		"device_identity":          probe(observation.CapacityReference, "diskutil-apfs-list-plist-v1"),
 		"lock_coverage":            impl("m0_readers", "hostctl-executable-shared-flock@1"),
 	}}
+	return a.withBoundedness(set)
+}
+
+func (a *Adapter) timeout() time.Duration {
+	if a.Timeout > 0 {
+		return a.Timeout
+	}
+	return 30 * time.Second
+}
+
+func (a *Adapter) withBoundedness(set contract.CapabilitySet) contract.CapabilitySet {
+	for name, capability := range set {
+		if capability.Constraints == nil {
+			capability.Constraints = map[string]contract.Constraint{}
+		}
+		capability.Constraints["authority_timeout_ms"] = constraint(a.timeout().Milliseconds(), "implementation", "darwin-apfs-boundedexec@1", "guarantee")
+		capability.Constraints["output_limit_bytes"] = constraint(boundedexec.MaxOutput, "implementation", "darwin-apfs-boundedexec@1", "guarantee")
+		capability.Constraints["process_cancellation"] = constraint("process_group_on_supported_unix", "implementation", "darwin-apfs-boundedexec@1", "guarantee")
+		capability.Constraints["kernel_io_deadline"] = constraint("uninterruptible_io_may_continue", "implementation", "darwin-apfs-boundedexec@1", "guarantee")
+		set[name] = capability
+	}
 	return set
 }
 

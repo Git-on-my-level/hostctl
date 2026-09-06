@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
 )
@@ -40,7 +40,7 @@ type Runner interface {
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).Output()
+	return boundedexec.Run(ctx, "", nil, 0, name, args...)
 }
 
 type FSStat struct {
@@ -164,7 +164,7 @@ func (a *Adapter) Capabilities(observation *model.Observation, probeErr error, n
 		"registered_worktree_probe": unknown(), "tracked_content_probe": unknown(), "ignored_content_probe": unknown(), "open_handle_probe": unknown(), "lock_coverage": impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"), "availability_reason": impl("worktree_apply_gates_not_implemented", "linux-worktree-apply-safety@1"),
 	}}
 	if probeErr != nil || observation == nil {
-		return set
+		return a.withBoundedness(set)
 	}
 
 	shared := observation.Facts["shared_free_pool"]
@@ -241,17 +241,41 @@ func (a *Adapter) Capabilities(observation *model.Observation, probeErr error, n
 		}
 	}
 	set["clone_backed_copy"] = contract.Capability{Status: cloneStatus, Executable: cloneExecutable, ProbedAt: probed, ValidUntil: valid, ProbeState: cloneState, Constraints: cloneConstraints}
-	return set
+	return a.withBoundedness(set)
 }
 
 func (a *Adapter) run(name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), a.Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
 	defer cancel()
 	out, err := a.Runner.Run(ctx, name, args...)
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("probe timeout: %w", ctx.Err())
 	}
+	if len(out) > boundedexec.MaxOutput {
+		return nil, fmt.Errorf("probe output exceeded bound: %w", boundedexec.ErrOutputLimit)
+	}
 	return out, err
+}
+
+func (a *Adapter) timeout() time.Duration {
+	if a.Timeout > 0 {
+		return a.Timeout
+	}
+	return 5 * time.Second
+}
+
+func (a *Adapter) withBoundedness(set contract.CapabilitySet) contract.CapabilitySet {
+	for name, capability := range set {
+		if capability.Constraints == nil {
+			capability.Constraints = map[string]contract.Constraint{}
+		}
+		capability.Constraints["authority_timeout_ms"] = constraint(a.timeout().Milliseconds(), "implementation", "linux-fs-boundedexec@1", "guarantee")
+		capability.Constraints["output_limit_bytes"] = constraint(boundedexec.MaxOutput, "implementation", "linux-fs-boundedexec@1", "guarantee")
+		capability.Constraints["process_cancellation"] = constraint("process_group_on_supported_unix", "implementation", "linux-fs-boundedexec@1", "guarantee")
+		capability.Constraints["kernel_io_deadline"] = constraint("uninterruptible_io_may_continue", "implementation", "linux-fs-boundedexec@1", "guarantee")
+		set[name] = capability
+	}
+	return set
 }
 
 func constraint(value any, basis, evidence, kind string) contract.Constraint {

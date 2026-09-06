@@ -3,14 +3,16 @@
 package vcs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -39,12 +41,22 @@ var inProgressMarkers = []string{
 // Inspect walks from path to the enclosing Git directory and reports whether
 // removal would destroy private recorded state. A mid-rebase worktree with an
 // empty status is not clean.
-func Inspect(path string) State {
-	gitDir, err := resolveGitDir(path)
+func Inspect(path string) State { return InspectContext(context.Background(), path) }
+
+// InspectContext is Inspect with a caller-owned class or invocation context.
+// The git status subprocess also has its own shorter authority bound.
+func InspectContext(ctx context.Context, path string) State {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	gitDir, err := resolveGitDirContext(ctx, path)
 	if err != nil {
 		return State{Clean: false, Reason: "vcs_indeterminate:" + err.Error()}
 	}
 	for _, marker := range inProgressMarkers {
+		if err := ctx.Err(); err != nil {
+			return State{Clean: false, Reason: "vcs_indeterminate:vcs probe cancelled: " + err.Error(), GitDir: gitDir}
+		}
 		present, inspectErr := entryPresent(filepath.Join(gitDir, marker))
 		if inspectErr != nil {
 			return State{Clean: false, Reason: "vcs_indeterminate:" + inspectErr.Error(), GitDir: gitDir}
@@ -53,7 +65,7 @@ func Inspect(path string) State {
 			return State{Clean: false, Reason: "operation_in_progress:" + marker, GitDir: gitDir}
 		}
 	}
-	out, err := exec.Command(gittool.Path, "-C", path, "status", "--porcelain", "--untracked-files=normal").CombinedOutput()
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 10*time.Second, gittool.Path, "-C", path, "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return State{Clean: false, Reason: fmt.Sprintf("vcs_indeterminate:git status: %v", err), GitDir: gitDir}
 	}
@@ -83,6 +95,16 @@ func entryPresent(path string) (bool, error) {
 }
 
 func resolveGitDir(path string) (string, error) {
+	return resolveGitDirContext(context.Background(), path)
+}
+
+func resolveGitDirContext(ctx context.Context, path string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return "", err
@@ -93,6 +115,9 @@ func resolveGitDir(path string) (string, error) {
 	}
 	dir := start
 	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		gitPath := filepath.Join(dir, ".git")
 		st, err := os.Stat(gitPath)
 		if err == nil {
