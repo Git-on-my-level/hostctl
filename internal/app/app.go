@@ -459,7 +459,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 		}
-		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities}, acknowledgements)
+		pressure := storageeval.SelectPressure(first, storage)
+		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements)
 		if planning.AckErr != nil {
 			return envelope, acknowledgementRefusal(&envelope, planning.AckErr)
 		}
@@ -595,7 +596,7 @@ type storagePlanningProjection struct {
 // class's own plan budget, then projects the artifact's candidate-root and
 // literal-action plan counts back into the doctor reports.
 func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[string]review.Document) storagePlanningProjection {
-	reports := evaluateClasses(input.Storage, input.Now)
+	reports := evaluateClassesWithPressure(input.Storage, input.Now, input.Pressure)
 	projection := storagePlanningProjection{Reports: reports}
 	for _, report := range reports {
 		if report.State != "healthy" {
@@ -940,9 +941,17 @@ func intersectSortedStrings(left, right []string) []string {
 }
 
 func evaluateClasses(storage *config.Storage, now time.Time) map[string]storageeval.Report {
+	return evaluateClassesWithPressure(storage, now, nil)
+}
+
+func evaluateClassesWithPressure(storage *config.Storage, now time.Time, pressure *storageeval.PressureEvidence) map[string]storageeval.Report {
 	reports := make(map[string]storageeval.Report, len(storage.Classes))
 	for name, class := range storage.Classes {
-		reports[name] = storageeval.Evaluate(name, class, now)
+		if pressure == nil {
+			reports[name] = storageeval.Evaluate(name, class, now)
+		} else {
+			reports[name] = storageeval.EvaluateWithPressure(name, class, now, *pressure)
+		}
 	}
 	return reports
 }

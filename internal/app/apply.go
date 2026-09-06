@@ -571,17 +571,32 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						key := action.Class + "\x00" + action.CandidateRoot
 						verdict, known := candidateSafety[key]
 						if !known {
+							var class config.Class
+							classFound := false
+							if current.Storage != nil {
+								class, classFound = current.Storage.Classes[action.Class]
+							}
 							verdict = applyWorkspaceVerdict(held, current, action.CandidateRoot, a.Now())
 							if verdict.safe {
 								verdict = applyCoordinatedClaimVerdict(held, current, action.Class, action.CandidateRoot, a.Now())
 							}
 							if verdict.safe {
-								class := current.Storage.Classes[action.Class]
-								if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
-									gate := storageeval.RecheckCandidate(action.CandidateRoot, class, a.Now())
+								if !classFound {
+									verdict = applySafetyVerdict{reason: "apply_candidate_recheck: class is absent from the current prescription"}
+								} else if class.Retention == nil || (class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree") {
+									gate := storageeval.RecheckCandidateWithPressure(action.CandidateRoot, class, a.Now(), artifact.Pressure)
 									if !gate.Passed {
-										verdict = applySafetyVerdict{reason: "worktree_candidate_recheck: " + gate.Reason}
-									} else if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
+										prefix := "candidate_recheck: "
+										if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+											prefix = "worktree_candidate_recheck: "
+										}
+										verdict = applySafetyVerdict{reason: prefix + gate.Reason}
+									}
+								}
+							}
+							if verdict.safe {
+								if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+									if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
 										verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
 									} else if prober, available := a.Storage.(StorageWorktreeApplySafetyProber); !available {
 										verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter has no destroy-scope safety probe"}

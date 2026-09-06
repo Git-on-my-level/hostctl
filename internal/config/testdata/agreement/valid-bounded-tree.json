@@ -50,6 +50,7 @@
       "age": {
         "source": "self",
         "min_age_hours": 24,
+        "critical_min_age_hours": 6,
         "exclude_globs": []
       },
       "exact_pins": [

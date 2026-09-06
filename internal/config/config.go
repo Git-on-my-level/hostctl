@@ -60,9 +60,10 @@ type Coverage struct {
 }
 
 type AgePolicy struct {
-	Source       string   `json:"source"`
-	MinAgeHours  float64  `json:"min_age_hours"`
-	ExcludeGlobs []string `json:"exclude_globs"`
+	Source              string   `json:"source"`
+	MinAgeHours         float64  `json:"min_age_hours"`
+	CriticalMinAgeHours *float64 `json:"critical_min_age_hours,omitempty"`
+	ExcludeGlobs        []string `json:"exclude_globs"`
 }
 
 type RetentionPolicy struct {
@@ -714,7 +715,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		allowed []string
 	}{
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
-		{"age", []string{"source", "min_age_hours", "exclude_globs"}},
+		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
 		{"destroy", []string{"scope", "artifact_names"}},
 		{"active_claim", []string{"authority_id", "document"}},
@@ -735,7 +736,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		switch item.key {
 		case "age":
 			checkStrings(c, object, path, "source")
-			checkNumbers(c, object, path, "min_age_hours")
+			checkNumbers(c, object, path, "min_age_hours", "critical_min_age_hours")
 			checkStringArrays(c, object, path, "exclude_globs")
 		case "retention":
 			checkIntegers(c, object, path, "keep_most_recent")
@@ -1067,6 +1068,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		}
 		check(class.Handler != "bounded_tree" && class.Handler != "worktree_artifacts" && class.Handler != "worktree_reclaim", "config_handler_invalid", fmt.Sprintf("class %s handler is not supported", name), classPath+"/handler", class.Handler)
 		check(class.Age.MinAgeHours < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_age_hours must not be negative", name), classPath+"/age/min_age_hours", class.Age.MinAgeHours)
+		if class.Age.CriticalMinAgeHours != nil {
+			check(*class.Age.CriticalMinAgeHours < 0, "config_value_out_of_range", fmt.Sprintf("class %s critical_min_age_hours must not be negative", name), classPath+"/age/critical_min_age_hours", *class.Age.CriticalMinAgeHours)
+			check(*class.Age.CriticalMinAgeHours > class.Age.MinAgeHours, "config_value_out_of_range", fmt.Sprintf("class %s critical_min_age_hours must not exceed min_age_hours", name), classPath+"/age/critical_min_age_hours", *class.Age.CriticalMinAgeHours)
+		}
 		check(class.Coverage.MinDiscoveredItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_discovered_items must not be negative", name), classPath+"/coverage/min_discovered_items", class.Coverage.MinDiscoveredItems)
 		check(class.Coverage.MinMatchedItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_matched_items must not be negative", name), classPath+"/coverage/min_matched_items", class.Coverage.MinMatchedItems)
 		check(class.Coverage.MinEligibleItems < 0, "config_value_out_of_range", fmt.Sprintf("class %s min_eligible_items must not be negative", name), classPath+"/coverage/min_eligible_items", class.Coverage.MinEligibleItems)
