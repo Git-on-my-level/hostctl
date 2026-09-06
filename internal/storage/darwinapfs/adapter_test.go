@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/boundedexec"
 	"hostctl/internal/contract"
 )
 
@@ -68,6 +69,21 @@ func TestObserveAPFSContainerFactsAndAssurance(t *testing.T) {
 	}
 	if worktree := set["worktree_reclaim"]; worktree.Status != "supported" || !worktree.Executable || worktree.ProbeState != "complete" {
 		t.Fatalf("worktree_reclaim = %+v", worktree)
+	}
+	for name, capability := range set {
+		constraints := capability.Constraints
+		if constraints["authority_timeout_ms"].Value != a.timeout().Milliseconds() || constraints["authority_timeout_ms"].Basis != "implementation" {
+			t.Fatalf("%s authority_timeout_ms=%+v", name, constraints["authority_timeout_ms"])
+		}
+		if constraints["output_limit_bytes"].Value != boundedexec.MaxOutput {
+			t.Fatalf("%s output_limit_bytes=%+v", name, constraints["output_limit_bytes"])
+		}
+		if constraints["process_cancellation"].Value != "process_group_on_supported_unix" {
+			t.Fatalf("%s process_cancellation=%+v", name, constraints["process_cancellation"])
+		}
+		if constraints["kernel_io_deadline"].Value != "uninterruptible_io_may_continue" {
+			t.Fatalf("%s kernel_io_deadline=%+v", name, constraints["kernel_io_deadline"])
+		}
 	}
 }
 

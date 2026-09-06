@@ -659,14 +659,14 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								_, err := boundedexec.Run(operationContext, "", nil, 30*time.Second, "/bin/rm", "-rf", "--", path)
 								return err
 							}
-							linked, linkErr := vcs.IsLinkedWorktree(action.Path)
+							linked, linkErr := vcs.IsLinkedWorktreeContext(operationContext, action.Path)
 							if linkErr != nil {
 								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
 								report.Reason = fmt.Sprintf("linked-worktree marker could not be examined: %v", linkErr)
 								break
 							}
 							if linked {
-								registered, regErr := vcs.IsRegisteredLinked(action.Path)
+								registered, regErr := vcs.IsRegisteredLinkedContext(operationContext, action.Path)
 								if regErr != nil {
 									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
 									report.Reason = fmt.Sprintf("git worktree registry could not be examined: %v", regErr)
