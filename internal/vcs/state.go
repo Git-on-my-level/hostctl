@@ -46,6 +46,25 @@ func Inspect(path string) State { return InspectContext(context.Background(), pa
 // InspectContext is Inspect with a caller-owned class or invocation context.
 // The git status subprocess also has its own shorter authority bound.
 func InspectContext(ctx context.Context, path string) State {
+	return inspectContext(ctx, path, true)
+}
+
+// TrackedState deliberately has no Untracked field: this probe does not
+// observe untracked content and must not report its absence.
+type TrackedState struct {
+	Clean  bool
+	Reason string
+	GitDir string
+}
+
+// InspectTrackedContext preserves private-operation and tracked-change checks
+// for artifact reclamation, whose policy does not depend on untracked files.
+func InspectTrackedContext(ctx context.Context, path string) TrackedState {
+	state := inspectContext(ctx, path, false)
+	return TrackedState{Clean: state.Clean, Reason: state.Reason, GitDir: state.GitDir}
+}
+
+func inspectContext(ctx context.Context, path string, includeUntracked bool) State {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -65,7 +84,11 @@ func InspectContext(ctx context.Context, path string) State {
 			return State{Clean: false, Reason: "operation_in_progress:" + marker, GitDir: gitDir}
 		}
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 10*time.Second, gittool.Path, "-C", path, "status", "--porcelain", "--untracked-files=normal")
+	untrackedMode := "--untracked-files=no"
+	if includeUntracked {
+		untrackedMode = "--untracked-files=normal"
+	}
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 10*time.Second, gittool.Path, "-C", path, "status", "--porcelain", untrackedMode)
 	if err != nil {
 		return State{Clean: false, Reason: fmt.Sprintf("vcs_indeterminate:git status: %v", err), GitDir: gitDir}
 	}

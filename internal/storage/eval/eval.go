@@ -807,16 +807,25 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		}
 	}
 	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" || class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
-		state := vcs.InspectContext(ctx, path)
-		if !state.Clean {
-			c.Reason = "vcs_clean:" + state.Reason
+		var clean bool
+		var reason string
+		var untracked bool
+		if class.Destroy != nil && class.Destroy.Scope == "worktree" {
+			state := vcs.InspectContext(ctx, path)
+			clean, reason, untracked = state.Clean, state.Reason, state.Untracked
+		} else {
+			state := vcs.InspectTrackedContext(ctx, path)
+			clean, reason = state.Clean, state.Reason
+		}
+		if !clean {
+			c.Reason = "vcs_clean:" + reason
 			return c, false, false, nil
 		}
 		if class.Destroy != nil && class.Destroy.Scope == "worktree" {
 			// Destroying the worktree destroys what git never recorded, so
 			// untracked files block here even though artifact reclaim
 			// rightly ignores them.
-			if state.Untracked {
+			if untracked {
 				c.Reason = "vcs_clean:untracked_present"
 				return c, false, false, nil
 			}
