@@ -75,10 +75,60 @@ those outcomes and the live activation/reclaim results have been recorded.
   The monolithic artifact evaluation found 634 eligible candidates but still
   timed out. The class is now partitioned into build output, JavaScript
   dependencies, and Python environments. Each excludes the other artifact
-  names before traversal, and each now uses the live claims authority.
+  names before traversal, with their original artifact safety gates retained. Adding the polling claims
+  publisher as an apply gate was tested and rejected: it does not attest
+  lock-coordinated admission. That addition was reverted in config `bf1e0ef`;
+  nine live or pinned worktrees were explicitly excluded, and whole-worktree
+  deletion was changed to review-only because its claims cannot prove coordination.
 - All Darwin CI gates passed with an isolated test home. Local `make ci` cannot
   execute Linux without Docker, but the native Ubuntu and macOS GitHub jobs
   both passed for source commit `885be99305fedf30df60cd55a6bd7eb3bbdbb85d` in
   PR #28 (run 34162245298). This is source/test evidence, not reclaim evidence.
 - A scoped build-output auto run is in progress. The Xcode review remains
   unapproved. No successful whole-host maintenance claim is made yet.
+
+### Follow-up: bounded Git output
+
+The first successful build-output batch recovered 2,438,094,848 observed APFS
+bytes (7 applied, 30 skipped). Twenty-six large build candidates failed with
+`git_probe_failed` exit -1. A read-only reproduction on one candidate produced
+6,899,437 filename bytes, exceeding the 4 MiB authority output bound.
+
+Commit `6e38326` uses Git's `--directory` listing only for exact generated-tree
+candidates. Existing bounded recursive credential-name inspection still covers
+every entry; broader parents retain their leaf listing and allowlist semantics.
+A real-Git regression creates a listing over 4 MiB, verifies the compact probe,
+and verifies that a deeply nested `.env` still refuses the candidate. Output
+limit errors also now say that inspection was incomplete instead of exit -1.
+
+The native signed release `v0.5.3-pressure.6e38326` was installed at 21:46 UTC;
+SHA-256 `f9d32a51d3a8efb3e98232222c3e50f43946d947e582321bd21a8a183b1f5b48`.
+The previous release and cutover records are retained for rollback. Live reclaim
+verification is ongoing; scheduler installation alone is not completion.
+
+### Follow-up: batch starvation by credential-name refusals
+
+The compact-Git batch completed with all 30 actions safely refused: 26 Swift
+build trees contained a vendored `posthog-ios/.npmrc`, and four iOS build trees
+contained a vendored signing-certificate filename. No credential gate was relaxed.
+Because these large candidates filled the 200 GiB batch budget repeatedly, they
+prevented other automatic classes from reaching apply.
+
+Using the earlier matched-path inventory as a discovery hint, live exact-path
+checks identified 114 existing build trees with those marker files. They received
+an exclusive-created `HOSTCTL_CREDENTIAL_REVIEW_REQUIRED` marker; the full created
+path list and evidence are retained in the recovery directory. Config commit
+`2a6886903a1af2e5f555b32995e8b5a90573a350` excludes that marker before discovery,
+keeping these trees out of automatic budgets until reviewed. This narrows scope.
+Two early launchd evaluations were stopped before apply while this config was
+being finalized; their unfinished state was not represented as successful work.
+The final whole-host launchd verification started at approximately 21:59 UTC.
+
+For code commit `6e38326`, all local Darwin CI gates passed; local `make ci` stopped
+only at the unavailable Docker daemon. Both native macOS and Ubuntu GitHub CI
+jobs passed (run 34164266592). The exact native installed binary is recorded above.
+
+During native verification, a roughly 42-second `taskpolicy -B` diagnostic
+did not materially improve progress (about two additional CPU seconds);
+background policy was restored with `taskpolicy -b`. No persistent scheduling
+priority change was made, and throttling is not claimed as a confirmed cause.
