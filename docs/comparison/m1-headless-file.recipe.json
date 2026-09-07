@@ -6,12 +6,13 @@
   "hostctl_binary": "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
   "config_path": "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file",
   "quiescence": {
-    "basis": "Compare filesystem identity and membership; live capacity counters and observation time may vary. Disposable secret mutation runs once after the status comparison.",
+    "basis": "Compare filesystem identity and membership; live capacity counters and observation time may vary. Disposable secret mutation runs once after the status comparison. APFS backing_pool.free_bytes is the same live free-space counter as capacity.free_bytes; identities and total capacities remain compared.",
     "volatile_pointers": [
       "/observed_at",
       "/capacity/free_bytes",
       "/capacity/used_bytes",
-      "/devices/*/used_bytes"
+      "/devices/*/used_bytes",
+      "/capacity/backing_pool/free_bytes"
     ]
   },
   "status": {
