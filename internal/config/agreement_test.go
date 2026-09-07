@@ -343,3 +343,24 @@ func TestSupervisorIntervalAgreement(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanningTimeoutAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{{"1", true}, {"600", true}, {"900", true}, {"0", false}, {"901", false}, {"1.5", false}, {"null", false}} {
+		t.Run(tc.value, func(t *testing.T) {
+			data := readAgreementFixture(t, "valid-bounded-tree")
+			data = []byte(strings.Replace(string(data), `"max_items":`, fmt.Sprintf(`"planning_timeout_seconds":%s,"max_items":`, tc.value), 1))
+			ga := len(goVerdict(data)) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v", ga, sa, tc.valid)
+			}
+		})
+	}
+}

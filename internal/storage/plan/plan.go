@@ -191,6 +191,13 @@ type BuildInput struct {
 	Acknowledgements map[string]review.Binding
 }
 
+func planningTimeout(storage *config.Storage) time.Duration {
+	if storage != nil && storage.Automatic.PlanningTimeoutSeconds != nil {
+		return time.Duration(*storage.Automatic.PlanningTimeoutSeconds) * time.Second
+	}
+	return classPlanTimeout
+}
+
 func Build(input BuildInput) (Artifact, error) {
 	return BuildContext(context.Background(), input)
 }
@@ -202,7 +209,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parent, classPlanTimeout)
+	ctx, cancel := context.WithTimeout(parent, planningTimeout(input.Storage))
 	defer cancel()
 	if input.HostID == "" || input.Storage == nil || input.Source.Source == nil || input.Source.Digest == nil {
 		return Artifact{}, fmt.Errorf("plan binding is incomplete")

@@ -712,3 +712,33 @@ func TestFatWorktreeCollapsesToADirectoryUnitAndStillDeregisters(t *testing.T) {
 		t.Fatalf("deregistration preceded the tree: first action %+v", first)
 	}
 }
+
+func TestPlanningTimeoutPreservesDefaultAndParentCancellation(t *testing.T) {
+	if planningTimeout(nil) != 2*time.Minute {
+		t.Fatal("default changed")
+	}
+	storage := &config.Storage{}
+	seconds := 600
+	storage.Automatic.PlanningTimeoutSeconds = &seconds
+	if planningTimeout(storage) != 10*time.Minute {
+		t.Fatal("configured bound ignored")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	root := t.TempDir()
+	target := filepath.Join(root, "candidate")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, Age: config.AgePolicy{Source: "self"}, Coverage: config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}}
+	storage.Classes = map[string]config.Class{"cache": class}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 100
+	storage.Automatic.MaxBytesGiB = 1
+	report := eval.Evaluate("cache", class, time.Now().Add(time.Second))
+	source, digest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	input := BuildInput{HostID: "darwin:LIVE", Storage: storage, Source: contract.Config{Source: &source, Digest: &digest}, Reports: map[string]eval.Report{"cache": report}, Now: time.Now()}
+	if artifact, err := BuildContext(ctx, input); !errors.Is(err, context.Canceled) || len(artifact.Actions) != 0 {
+		t.Fatalf("parent cancellation lost or partial artifact escaped: %+v %v", artifact, err)
+	}
+}

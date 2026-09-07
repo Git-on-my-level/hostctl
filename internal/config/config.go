@@ -189,8 +189,9 @@ type Storage struct {
 		MaxAgeMinutes int `json:"max_age_minutes"`
 	} `json:"plans"`
 	Automatic struct {
-		MaxItems    int     `json:"max_items"`
-		MaxBytesGiB float64 `json:"max_bytes_gib"`
+		MaxItems               int     `json:"max_items"`
+		MaxBytesGiB            float64 `json:"max_bytes_gib"`
+		PlanningTimeoutSeconds *int    `json:"planning_timeout_seconds,omitempty"`
 	} `json:"automatic"`
 	Supervisor *Supervisor      `json:"supervisor,omitempty"`
 	Classes    map[string]Class `json:"classes"`
@@ -597,8 +598,11 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		}
 	} else {
 		requireKeys(c, automatic, "/automatic", "max_items", "max_bytes_gib")
-		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib")
-		checkIntegers(c, automatic, "/automatic", "max_items")
+		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib", "planning_timeout_seconds")
+		checkIntegers(c, automatic, "/automatic", "max_items", "planning_timeout_seconds")
+		if value, present := automatic["planning_timeout_seconds"]; present && value == nil {
+			c.add("config_type_invalid", "planning timeout must be an integer", "/automatic/planning_timeout_seconds", nil)
+		}
 		checkNumbers(c, automatic, "/automatic", "max_bytes_gib")
 	}
 	if raw, exists := top["supervisor"]; exists {
@@ -1046,6 +1050,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 	check(s.Plans.MaxAgeMinutes <= 0, "config_value_out_of_range", "max_age_minutes must be positive", "/plans/max_age_minutes", s.Plans.MaxAgeMinutes)
 	check(s.Automatic.MaxItems <= 0 || s.Automatic.MaxItems > 10_000_000, "config_value_out_of_range", "max_items must be between 1 and 10000000", "/automatic/max_items", s.Automatic.MaxItems)
 	check(s.Automatic.MaxBytesGiB < 0 || s.Automatic.MaxBytesGiB > 8_388_607, "config_value_out_of_range", "max_bytes_gib must be between 0 and 8388607", "/automatic/max_bytes_gib", s.Automatic.MaxBytesGiB)
+	if s.Automatic.PlanningTimeoutSeconds != nil {
+		v := *s.Automatic.PlanningTimeoutSeconds
+		check(v < 1 || v > 900, "config_value_out_of_range", "planning timeout must be between 1 and 900 seconds", "/automatic/planning_timeout_seconds", v)
+	}
 	if s.Supervisor != nil {
 		if s.Supervisor.Schedule.IntervalMinutes != nil {
 			v := *s.Supervisor.Schedule.IntervalMinutes

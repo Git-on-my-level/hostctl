@@ -20,7 +20,7 @@
       }
     },
     "plans": {"type": "object", "additionalProperties": false, "required": ["max_age_minutes"], "properties": {"max_age_minutes": {"type": "integer", "minimum": 1}}},
-    "automatic": {"type": "object", "additionalProperties": false, "required": ["max_items", "max_bytes_gib"], "properties": {"max_items": {"type": "integer", "minimum": 1, "maximum": 10000000}, "max_bytes_gib": {"type": "number", "minimum": 0, "maximum": 8388607}}},
+    "automatic": {"type": "object", "additionalProperties": false, "required": ["max_items", "max_bytes_gib"], "properties": {"max_items": {"type": "integer", "minimum": 1, "maximum": 10000000}, "max_bytes_gib": {"type": "number", "minimum": 0, "maximum": 8388607}, "planning_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 900}}},
     "supervisor": {
       "type": "object", "additionalProperties": false,
       "required": ["schedule", "previous_authority"],

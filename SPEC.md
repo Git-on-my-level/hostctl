@@ -1469,6 +1469,14 @@ limits, or destructive action budgets. Exhaustion makes the evaluation incomplet
 and unplannable, even if some eligible candidates were found. Both desktop and
 headless hosts use the same bound and failure semantics.
 
+Prescriptions MAY set `automatic.planning_timeout_seconds` from 1 through 900
+for the complete plan projection, including bounded directory-unit measurements.
+The default remains 120 seconds. This does not extend parent cancellation,
+per-walk entry/depth limits, plan byte/item limits, or apply-time safety probes.
+A planning deadline failure returns no actionable partial artifact. The setting
+has identical semantics on desktop and headless hosts. Automatic runs reuse their
+completed class evaluation for projection; exact-target apply gates remain fresh.
+
 **Model: scheduled one-shot.** The unit invokes `hostctl <class> auto` (§5).
 The process starts, acquires its locks, does bounded work, journals it, and
 exits. There is no resident process, no IPC surface, no socket, and no
