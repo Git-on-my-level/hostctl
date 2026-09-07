@@ -1,0 +1,1 @@
+{"ok": true, "steps": ["unattended_create_roundtrip", "no_clobber_refusal", "independent_headless_exact_readback", "audited_doctor", "insecure_mode_refused"], "cleanup": "exact_fixture_removed", "leak_detected": false}
