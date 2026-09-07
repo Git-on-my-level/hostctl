@@ -167,7 +167,10 @@ func TestFileOnlyNeverInvokesSystemd(t *testing.T) {
 	if a.sealedAvailable() {
 		t.Fatal("file-only adapter claims hardware seal")
 	}
-	a.Capabilities(time.Now())
+	caps := a.Capabilities(time.Now())
+	if c := caps["secret_get"].Constraints["hardware_backed"]; c.Basis != "implementation" || c.Value != false {
+		t.Fatal("file-only hardware assurance must not claim a TPM probe")
+	}
 	ref := secretconfig.Reference{Backing: "hardware_sealed", Item: secretconfig.Item{Path: filepath.Join(t.TempDir(), "sealed")}}
 	if _, err := a.Presence(ref); !errors.Is(err, secrets.ErrBackingUnsupported) {
 		t.Fatal("unsupported backing accepted")

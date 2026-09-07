@@ -66,8 +66,10 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	sealed := a.sealedAvailable()
 	backings := []string{"file", "hardware_sealed"}
 	evidence := fmt.Sprintf("systemd-creds TPM2 availability=%t", sealed)
+	hardware := secrets.Probe(sealed, "systemd-creds has-tpm2 probe")
 	if a.FileOnly {
 		backings = []string{"file"}
+		hardware = secrets.Implementation(false, "plain POSIX file backing has no hardware seal")
 		evidence = "POSIX file backing only; no hardware seal or session dependency"
 	}
 	status := "degraded"
@@ -94,7 +96,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 		}),
 		"secret_get": common(map[string]contract.Constraint{
 			"backing":                      secrets.Probe(backings, evidence),
-			"hardware_backed":              secrets.Probe(sealed, "systemd-creds has-tpm2 probe"),
+			"hardware_backed":              hardware,
 			"encrypted_at_rest":            secrets.Unknown("per_reference"),
 			"access_control":               secrets.Implementation("any_same_user_process", "owner-only files are readable by the owning account"),
 			"requires_interactive_session": secrets.Implementation(false, "headless store has no GUI-session dependency"),
@@ -103,7 +105,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 		}),
 		"secret_set": common(map[string]contract.Constraint{
 			"backing":                      secrets.Probe(backings, evidence),
-			"hardware_backed":              secrets.Probe(sealed, "systemd-creds has-tpm2 probe"),
+			"hardware_backed":              hardware,
 			"encrypted_at_rest":            secrets.Unknown("per_reference"),
 			"access_control":               secrets.Implementation("any_same_user_process", "owner-only files are readable by the owning account"),
 			"requires_interactive_session": secrets.Implementation(false, "headless store has no GUI-session dependency"),
