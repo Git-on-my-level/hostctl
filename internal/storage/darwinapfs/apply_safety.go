@@ -342,7 +342,14 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 	if len(tracked) != 0 {
 		return unsafeApply("tracked_content_present", "git reported tracked content at or below the exact target")
 	}
-	ignored, verdict := a.gitPathsContext(ctx, repo, rel, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", rel)
+	// Compact only an exact generated tree. Broader parents still need Git's
+	// leaf listing to distinguish allowlisted artifacts from unrelated data.
+	ignoredArgs := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard"}
+	if info.IsDir() && generatedArtifactPath(rel) {
+		ignoredArgs = append(ignoredArgs, "--directory")
+	}
+	ignoredArgs = append(ignoredArgs, "--", rel)
+	ignored, verdict := a.gitPathsContext(ctx, repo, rel, ignoredArgs...)
 	if !verdict.Safe {
 		return verdict
 	}
@@ -607,6 +614,9 @@ func (a *Adapter) runGitWithContext(ctx context.Context, directory string, args 
 	}
 	if out.ExitCode == 128 && strings.Contains(string(out.Stderr), "not a git repository") {
 		return out, unsafeApply("git_probe_not_repository", "git reported that the target is outside a repository")
+	}
+	if errors.Is(err, boundedexec.ErrOutputLimit) {
+		return out, unsafeApply("git_probe_failed", "git output exceeded the bounded authority output limit; inspection is incomplete")
 	}
 	return out, unsafeApply("git_probe_failed", fmt.Sprintf("git failed with exit %d", out.ExitCode))
 }

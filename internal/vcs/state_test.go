@@ -1,6 +1,7 @@
 package vcs
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,5 +57,44 @@ func TestInspectCleanWorktreeIsClean(t *testing.T) {
 	state := Inspect(root)
 	if !state.Clean {
 		t.Fatalf("clean repo dirty: %+v", state)
+	}
+}
+
+func TestTrackedInspectionRetainsSafetyWithoutClaimingUntrackedAbsence(t *testing.T) {
+	root := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git: %s %v", out, err)
+		}
+	}
+	run("init", "-q")
+	if err := os.WriteFile(filepath.Join(root, "tracked"), []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "tracked")
+	run("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
+	if err := os.WriteFile(filepath.Join(root, "untracked"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if full := Inspect(root); !full.Clean || !full.Untracked {
+		t.Fatalf("full inspection lost untracked: %+v", full)
+	}
+	if tracked := InspectTrackedContext(context.Background(), root); !tracked.Clean {
+		t.Fatalf("tracked inspection: %+v", tracked)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tracked"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if tracked := InspectTrackedContext(context.Background(), root); tracked.Clean || tracked.Reason != "tracked_modifications" {
+		t.Fatalf("tracked change lost: %+v", tracked)
+	}
+	run("checkout", "--", "tracked")
+	if err := os.Mkdir(filepath.Join(root, ".git", "rebase-merge"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if tracked := InspectTrackedContext(context.Background(), root); tracked.Clean || tracked.Reason != "operation_in_progress:rebase-merge" {
+		t.Fatalf("paused operation lost: %+v", tracked)
 	}
 }

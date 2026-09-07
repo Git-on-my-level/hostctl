@@ -20,12 +20,12 @@
       }
     },
     "plans": {"type": "object", "additionalProperties": false, "required": ["max_age_minutes"], "properties": {"max_age_minutes": {"type": "integer", "minimum": 1}}},
-    "automatic": {"type": "object", "additionalProperties": false, "required": ["max_items", "max_bytes_gib"], "properties": {"max_items": {"type": "integer", "minimum": 1, "maximum": 10000000}, "max_bytes_gib": {"type": "number", "minimum": 0, "maximum": 8388607}}},
+    "automatic": {"type": "object", "additionalProperties": false, "required": ["max_items", "max_bytes_gib"], "properties": {"max_items": {"type": "integer", "minimum": 1, "maximum": 10000000}, "max_bytes_gib": {"type": "number", "minimum": 0, "maximum": 8388607}, "planning_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 900}}},
     "supervisor": {
       "type": "object", "additionalProperties": false,
       "required": ["schedule", "previous_authority"],
       "properties": {
-        "schedule": {"type": "object", "additionalProperties": false, "required": ["hour", "minute"], "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23}, "minute": {"type": "integer", "minimum": 0, "maximum": 59}}},
+        "schedule": {"type": "object", "additionalProperties": false, "required": ["hour", "minute"], "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23}, "minute": {"type": "integer", "minimum": 0, "maximum": 59}, "interval_minutes": {"type": "integer", "minimum": 5, "maximum": 1440}}},
         "previous_authority": {"type": "object", "additionalProperties": false, "required": ["unit", "path"], "properties": {"unit": {"type": "string", "minLength": 1}, "path": {"type": "string", "pattern": "^/"}}},
         "freshness": {"type": "object", "additionalProperties": false, "required": ["max_age_seconds"], "properties": {"max_age_seconds": {"type": "integer", "minimum": 1, "maximum": 9223372036}}}
       }
@@ -38,6 +38,7 @@
       "required": ["eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description"],
       "properties": {
         "eligibility": {"enum": ["auto", "review"]},
+        "evaluation_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 900},
         "handler": {"enum": ["bounded_tree", "worktree_artifacts", "worktree_reclaim"]},
         "handler_parameters": {"$ref": "#/$defs/handler_parameters"},
         "roots": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/root"}},
