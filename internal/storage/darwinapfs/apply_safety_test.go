@@ -3,6 +3,8 @@ package darwinapfs
 import (
 	"context"
 	"errors"
+	"fmt"
+	"hostctl/internal/boundedexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -665,5 +667,44 @@ func TestGeneratedArtifactPathAllowsNextBuildID(t *testing.T) {
 	}
 	if generatedArtifactPath("web/frontend/src/page.tsx") {
 		t.Fatal("did not expect a source file to be a generated artifact")
+	}
+}
+
+// Large ignored trees must not require a filename transcript larger than the
+// authority output bound. Compact Git output still receives a complete walk.
+func TestLargeIgnoredTreeUsesCompactGitListingAndKeepsCredentialGate(t *testing.T) {
+	requireDarwinProbeTools(t)
+	repo := newGitProbeFixture(t, ".build/keep.txt", "generated", ".build/\n")
+	nested := filepath.Join(".build", strings.Repeat("x", 220))
+	if err := os.MkdirAll(filepath.Join(repo, nested), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 16000; i++ {
+		name := fmt.Sprintf("%060d", i)
+		if err := os.WriteFile(filepath.Join(repo, nested, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := ExecApplyProbeRunner{}
+	_, err := runner.Run(context.Background(), gitPath, "-C", repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ".build")
+	if !errors.Is(err, boundedexec.ErrOutputLimit) {
+		t.Fatalf("fixture must exceed output bound: %v", err)
+	}
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+		if name == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
+		}
+		return runner.Run(ctx, name, args...)
+	})
+	target := filepath.Join(repo, ".build")
+	if verdict := a.ProbeApplySafety(target); !verdict.Safe {
+		t.Fatalf("compact probe: %+v", verdict)
+	}
+	if err := os.WriteFile(filepath.Join(repo, nested, ".env"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := a.ProbeApplySafety(target); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("nested marker lost: %+v", verdict)
 	}
 }
