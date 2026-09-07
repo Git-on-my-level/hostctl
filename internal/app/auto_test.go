@@ -532,4 +532,8 @@ func TestPlanningUsesCompleteSuppliedEvaluationWithoutRediscovery(t *testing.T) 
 	if missing := projectStoragePlan(input, nil); missing.Err == nil || missing.Available {
 		t.Fatalf("missing report accepted: %+v", missing)
 	}
+	input.Reports = map[string]storageeval.Report{"targets": {Name: "different-class", State: "healthy"}}
+	if mismatched := projectStoragePlan(input, nil); mismatched.Err == nil || mismatched.Available {
+		t.Fatalf("mismatched report accepted: %+v", mismatched)
+	}
 }

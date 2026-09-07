@@ -607,8 +607,8 @@ func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[strin
 		reports = make(map[string]storageeval.Report, len(input.Storage.Classes))
 		for name := range input.Storage.Classes {
 			report, found := supplied[name]
-			if !found {
-				return storagePlanningProjection{Err: fmt.Errorf("completed evaluation missing for class %q", name)}
+			if !found || report.Name != name {
+				return storagePlanningProjection{Err: fmt.Errorf("completed evaluation missing or mismatched for class %q", name)}
 			}
 			reports[name] = report
 		}
