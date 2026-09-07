@@ -27,6 +27,15 @@ const (
 	maxTraversalEntries    = boundedfs.MaxEntries
 )
 
+// A host may budget more time for a large class without removing its deadline.
+// Apply-time rechecks retain their independent, shorter action budget.
+func evaluationTimeout(class config.Class) time.Duration {
+	if class.EvaluationTimeoutSeconds != nil && *class.EvaluationTimeoutSeconds >= 1 && *class.EvaluationTimeoutSeconds <= 900 {
+		return time.Duration(*class.EvaluationTimeoutSeconds) * time.Second
+	}
+	return classEvaluationTimeout
+}
+
 type Candidate struct {
 	Path       string    `json:"path"`
 	Identifier string    `json:"identifier"`
@@ -217,7 +226,7 @@ func EvaluateContext(parent context.Context, name string, class config.Class, no
 	if len(pressures) > 0 {
 		pressure = pressures[0]
 	}
-	ctx, cancel := context.WithTimeout(parent, classEvaluationTimeout)
+	ctx, cancel := context.WithTimeout(parent, evaluationTimeout(class))
 	defer cancel()
 	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
 	ageSelection := SelectAge(class, pressure)
@@ -437,6 +446,22 @@ func markContextFailure(report *Report, err error) {
 	addEvidence(report, report.Name, "indeterminate", reason.Error())
 }
 
+// excludedByRoot applies the same scope exclusions before every discovery mode
+// inspects a candidate or traverses its descendants.
+func excludedByRoot(root config.Root, path string, entry fs.DirEntry) (bool, error) {
+	if contains(root.ExcludeNames, entry.Name()) {
+		return true, nil
+	}
+	matched, err := matchesAnyGlob(root.ExcludeGlobs, entry.Name())
+	if err != nil || matched {
+		return matched, err
+	}
+	if entry.IsDir() {
+		return containsAnyMarker(path, root.ExcludeMarkers)
+	}
+	return false, nil
+}
+
 func discoverBounded(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
 	var matches []string
 	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -454,30 +479,14 @@ func discoverBounded(ctx context.Context, root config.Root, class config.Class, 
 			return err
 		}
 		depth := pathDepth(rel)
-		if contains(root.ExcludeNames, entry.Name()) {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		excluded, err := matchesAnyGlob(root.ExcludeGlobs, entry.Name())
-		if err != nil {
-			return err
-		}
-		if excluded {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			marked, err := containsAnyMarker(path, root.ExcludeMarkers)
+		if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
 			if err != nil {
 				return err
 			}
-			if marked {
+			if entry.IsDir() {
 				return filepath.SkipDir
 			}
+			return nil
 		}
 		if depth > root.MaxDepth {
 			if entry.IsDir() {
@@ -517,6 +526,15 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 		if path == root.Path {
 			return nil
 		}
+		if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		rel, _ := filepath.Rel(root.Path, path)
 		depth := pathDepth(rel)
 		if depth > d.WorktreeMaxDepth {
@@ -551,6 +569,15 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 				return walkErr
 			}
 			if path == worktree {
+				return nil
+			}
+			if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
+				if err != nil {
+					return err
+				}
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			if entry.IsDir() && seedingArtifactName(entry.Name(), d.ArtifactNames) {
@@ -597,6 +624,15 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 			return walkErr
 		}
 		if path == root.Path {
+			return nil
+		}
+		if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !entry.IsDir() {

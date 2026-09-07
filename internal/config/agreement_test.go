@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -299,4 +300,46 @@ func verdictWord(accepts bool) string {
 		return "accepts"
 	}
 	return "rejects"
+}
+
+func TestEvaluationTimeoutAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{{"1", true}, {"600", true}, {"900", true}, {"0", false}, {"901", false}, {"1.5", false}, {"null", false}} {
+		t.Run(tc.value, func(t *testing.T) {
+			data := readAgreementFixture(t, "valid-bounded-tree")
+			data = []byte(strings.Replace(string(data), `"eligibility":`, fmt.Sprintf(`"evaluation_timeout_seconds":%s,"eligibility":`, tc.value), 1))
+			ga := len(goVerdict(data)) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v", ga, sa, tc.valid)
+			}
+		})
+	}
+}
+
+func TestSupervisorIntervalAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{{"5", true}, {"60", true}, {"1440", true}, {"0", false}, {"1441", false}, {"1.5", false}, {"null", false}} {
+		t.Run(tc.value, func(t *testing.T) {
+			data := readAgreementFixture(t, "valid-bounded-tree")
+			data = []byte(strings.Replace(string(data), `"classes":`, fmt.Sprintf(`"supervisor":{"schedule":{"hour":4,"minute":15,"interval_minutes":%s},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, tc.value), 1))
+			ga := len(goVerdict(data)) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, goVerdict(data))
+			}
+		})
+	}
 }

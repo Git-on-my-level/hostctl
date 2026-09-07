@@ -1461,6 +1461,14 @@ them. The reason is practical: a tool whose whole purpose is to stop
 prescriptions from drifting silently cannot leave its own activation as a
 hand-written unit file that no command asserts is still correct.
 
+Storage classes MAY prescribe `evaluation_timeout_seconds`, an integer from
+1 through 900, to bound the complete discovery and eligibility evaluation.
+Omission retains the 120-second default. A parent deadline remains authoritative;
+this setting does not extend individual authority probes, filesystem traversal
+limits, or destructive action budgets. Exhaustion makes the evaluation incomplete
+and unplannable, even if some eligible candidates were found. Both desktop and
+headless hosts use the same bound and failure semantics.
+
 **Model: scheduled one-shot.** The unit invokes `hostctl <class> auto` (§5).
 The process starts, acquires its locks, does bounded work, journals it, and
 exits. There is no resident process, no IPC surface, no socket, and no
@@ -1469,6 +1477,14 @@ this design: the lock and journal contract of §6 assumes a process whose death
 releases everything it held, and a resident process would need a separate
 liveness, restart, and ownership story for no capability the schedule does not
 already provide.
+
+The daily `supervisor.schedule.hour` and `minute` may be supplemented by
+`interval_minutes`, an integer from 5 through 1440. Omission preserves existing
+unit bytes. The optional interval adds launchd `StartInterval` or systemd
+`OnUnitActiveSec`; the daily calendar trigger remains. Native supervisors own
+sleep, missed ticks, overlap and restart behavior. This is a bounded one-shot
+cadence, not a cleanup loop or a guarantee of free-space recovery. Each invocation
+still uses the exclusive storage lock and the same eligibility and action gates.
 
 **The unit is derived, never authored.** A unit's schedule, arguments, and
 identity are computed from the prescription and the binary's own contract, so

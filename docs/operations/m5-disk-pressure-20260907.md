@@ -1,0 +1,60 @@
+# M5 disk-pressure recovery, 2026-09-07
+
+## Observed incident
+
+At 20:45 UTC, `diskutil apfs list` reported 308,158,464 bytes free in
+container disk3 (1,995,165,736,960 bytes total). Ephemeral consumed
+1,520,610,066,432 bytes; Data consumed 450,591,834,112 bytes. Neither
+Ephemeral nor Data had APFS snapshots. These are observations, not prescriptions.
+
+An allocated-by-path `du` walk reported 2,275,969,460 KiB across the worktree
+forest, including 1,840,231,184 KiB under its `omi` group. APFS clone sharing
+means these totals exceed physical allocation and are not reclaim promises.
+
+The loaded `dev.hostctl.storage-auto` job used a manually installed wrapper,
+ran only at 04:15, and lacked hostctl's derivation marker. The last completed
+wrapper snapshot initially dated September 3. A concurrent SSH-triggered run
+started at 20:45:06, ended without an envelope, and left unfinished maintenance
+evidence. Later a separate operator ran the named-apps auto class, holding the
+storage lock. This task does not own those processes.
+
+## Confirmed blockers
+
+- Staged and linked discovery ignored root exclusion fields. The newly
+  prescribed `meeting-shots` exclusion therefore failed to prevent an oversized
+  SQLite fixture subtree from making artifact evaluation indeterminate.
+- Artifact evaluation discovered 1,671 paths but exhausted its 120-second
+  class deadline before evaluating the complete population. Planning refused
+  despite finding eligible artifacts. Partial evaluations remain unsafe.
+- The daily cadence and 50,000-action budget let expanded candidates consume
+  repeated per-entry rechecks rather than compact directory actions.
+- Pressure-sensitive age selection was implemented in the installed binary but
+  not configured for this host. The OS-temp root also retained the symlinked
+  `/var` spelling, which earlier apply journals correctly refused.
+- Xcode DerivedData was review-only. A review sheet identified 159 candidates
+  older than 72 hours totaling 53,193,930,763 apparent bytes; owner approval is
+  pending, and apply must recheck exact targets and open handles.
+
+## Prepared repair
+
+The code change applies root exclusions before every worktree discovery phase;
+adds an optional 1–900 second class evaluation budget (default unchanged at 120);
+and adds an optional native interval alongside the existing daily calendar.
+Parent deadlines, individual probes, traversal limits and apply gates remain.
+
+The isolated config branch prepares hourly ticks, two-hour freshness, a
+600-second evaluation budget for both worktree classes, a 500-action budget,
+critical-pressure ages for regenerable output, and the canonical private-var
+OS-temp root. No model or VM exclusions are removed.
+
+The exact oversized `.build` tree was given a `DISK_SPACE_KEEP` marker as a
+reversible protective measure. No source repository was deleted by this task.
+
+## Verification and activation record
+
+Focused config, evaluation and supervisor tests pass. The first full Darwin
+suite passed; subsequent runs with new options encountered another operator's
+live storage lock. An isolated-home `make ci` run is the final validation route.
+Linux execution requires an available Docker daemon; the default socket was
+absent. Do not call this Linux runtime validation or deployed recovery until
+those outcomes and the live activation/reclaim results have been recorded.

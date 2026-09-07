@@ -103,22 +103,23 @@ type HandlerParameters struct {
 }
 
 type Class struct {
-	Eligibility       string              `json:"eligibility"`
-	Handler           string              `json:"handler"`
-	HandlerParameters HandlerParameters   `json:"handler_parameters"`
-	Roots             []Root              `json:"roots"`
-	NameGlobs         []string            `json:"name_globs"`
-	MinSizeBytes      int64               `json:"min_size_bytes,omitempty"`
-	EntryTypes        []string            `json:"entry_types,omitempty"`
-	ProtectMarkers    []string            `json:"protect_markers"`
-	DisposableMarkers []string            `json:"disposable_markers"`
-	Sentinels         map[string]Sentinel `json:"sentinels"`
-	RequireSentinels  []string            `json:"require_sentinels"`
-	Age               AgePolicy           `json:"age"`
-	Retention         *RetentionPolicy    `json:"retention,omitempty"`
-	ExactPins         []string            `json:"exact_pins"`
-	Coverage          Coverage            `json:"coverage"`
-	Description       string              `json:"description"`
+	EvaluationTimeoutSeconds *int                `json:"evaluation_timeout_seconds,omitempty"`
+	Eligibility              string              `json:"eligibility"`
+	Handler                  string              `json:"handler"`
+	HandlerParameters        HandlerParameters   `json:"handler_parameters"`
+	Roots                    []Root              `json:"roots"`
+	NameGlobs                []string            `json:"name_globs"`
+	MinSizeBytes             int64               `json:"min_size_bytes,omitempty"`
+	EntryTypes               []string            `json:"entry_types,omitempty"`
+	ProtectMarkers           []string            `json:"protect_markers"`
+	DisposableMarkers        []string            `json:"disposable_markers"`
+	Sentinels                map[string]Sentinel `json:"sentinels"`
+	RequireSentinels         []string            `json:"require_sentinels"`
+	Age                      AgePolicy           `json:"age"`
+	Retention                *RetentionPolicy    `json:"retention,omitempty"`
+	ExactPins                []string            `json:"exact_pins"`
+	Coverage                 Coverage            `json:"coverage"`
+	Description              string              `json:"description"`
 	// ActiveClaim is the §11.3 document the class asks before auto-reclaiming
 	// a worktree-scoped candidate. Required when eligibility is auto and the
 	// handler discovers worktrees.
@@ -157,8 +158,9 @@ type Supervisor struct {
 }
 
 type Schedule struct {
-	Hour   int `json:"hour"`
-	Minute int `json:"minute"`
+	IntervalMinutes *int `json:"interval_minutes,omitempty"`
+	Hour            int  `json:"hour"`
+	Minute          int  `json:"minute"`
 }
 
 type PreviousAuthority struct {
@@ -610,8 +612,11 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 				c.add("config_type_invalid", "supervisor schedule must be an object", "/supervisor/schedule", safeValue(sup["schedule"]))
 			} else {
 				requireKeys(c, schedule, "/supervisor/schedule", "hour", "minute")
-				rejectUnknown(c, schedule, "/supervisor/schedule", "hour", "minute")
-				checkIntegers(c, schedule, "/supervisor/schedule", "hour", "minute")
+				rejectUnknown(c, schedule, "/supervisor/schedule", "hour", "minute", "interval_minutes")
+				checkIntegers(c, schedule, "/supervisor/schedule", "hour", "minute", "interval_minutes")
+				if value, present := schedule["interval_minutes"]; present && value == nil {
+					c.add("config_type_invalid", "supervisor interval must be an integer", "/supervisor/schedule/interval_minutes", nil)
+				}
 			}
 			if previous, ok := sup["previous_authority"].(map[string]any); !ok {
 				c.add("config_type_invalid", "previous_authority must be an object", "/supervisor/previous_authority", safeValue(sup["previous_authority"]))
@@ -648,10 +653,13 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			continue
 		}
 		requireKeys(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description")
-		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description", "active_claim", "destroy", "vcs_synced")
+		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description", "active_claim", "destroy", "vcs_synced", "evaluation_timeout_seconds")
 		checkStrings(c, class, classPath, "eligibility", "handler", "description")
 		checkStringArrays(c, class, classPath, "name_globs", "protect_markers", "disposable_markers", "require_sentinels", "exact_pins", "entry_types")
-		checkIntegers(c, class, classPath, "min_size_bytes")
+		checkIntegers(c, class, classPath, "min_size_bytes", "evaluation_timeout_seconds")
+		if value, present := class["evaluation_timeout_seconds"]; present && value == nil {
+			c.add("config_type_invalid", "evaluation timeout must be an integer", classPath+"/evaluation_timeout_seconds", nil)
+		}
 		roots, ok := class["roots"].([]any)
 		if !ok || len(roots) == 0 {
 			if _, exists := class["roots"]; exists {
@@ -1039,6 +1047,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 	check(s.Automatic.MaxItems <= 0 || s.Automatic.MaxItems > 10_000_000, "config_value_out_of_range", "max_items must be between 1 and 10000000", "/automatic/max_items", s.Automatic.MaxItems)
 	check(s.Automatic.MaxBytesGiB < 0 || s.Automatic.MaxBytesGiB > 8_388_607, "config_value_out_of_range", "max_bytes_gib must be between 0 and 8388607", "/automatic/max_bytes_gib", s.Automatic.MaxBytesGiB)
 	if s.Supervisor != nil {
+		if s.Supervisor.Schedule.IntervalMinutes != nil {
+			v := *s.Supervisor.Schedule.IntervalMinutes
+			check(v < 5 || v > 1440, "config_value_out_of_range", "supervisor interval must be between 5 and 1440 minutes", "/supervisor/schedule/interval_minutes", v)
+		}
 		check(s.Supervisor.Schedule.Hour < 0 || s.Supervisor.Schedule.Hour > 23, "config_value_out_of_range", "supervisor schedule hour must be between 0 and 23", "/supervisor/schedule/hour", s.Supervisor.Schedule.Hour)
 		check(s.Supervisor.Schedule.Minute < 0 || s.Supervisor.Schedule.Minute > 59, "config_value_out_of_range", "supervisor schedule minute must be between 0 and 59", "/supervisor/schedule/minute", s.Supervisor.Schedule.Minute)
 		check(strings.TrimSpace(s.Supervisor.PreviousAuthority.Unit) == "", "config_value_required", "previous authority unit is required", "/supervisor/previous_authority/unit", s.Supervisor.PreviousAuthority.Unit)
@@ -1061,6 +1073,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 	for _, name := range classNames {
 		class := s.Classes[name]
 		classPath := joinPointer("/classes", name)
+		if class.EvaluationTimeoutSeconds != nil {
+			v := *class.EvaluationTimeoutSeconds
+			check(v < 1 || v > 900, "config_value_out_of_range", "class evaluation timeout must be between 1 and 900 seconds", classPath+"/evaluation_timeout_seconds", v)
+		}
 		check(name == "", "config_class_name_invalid", "class name must not be empty", "/classes", name)
 		check(class.Eligibility != "auto" && class.Eligibility != "review", "config_eligibility_invalid", fmt.Sprintf("class %s eligibility must be auto or review", name), classPath+"/eligibility", class.Eligibility)
 		if class.Eligibility == "auto" && class.Handler == "worktree_reclaim" && (class.ActiveClaim == nil || class.ActiveClaim.Document == "") {

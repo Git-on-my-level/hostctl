@@ -506,3 +506,28 @@ func TestCutoverAndReverseNeverOverlapAuthorities(t *testing.T) {
 		})
 	}
 }
+
+func TestAdditionalIntervalPreservesNativeCalendar(t *testing.T) {
+	minutes := 60
+	spec := config.Supervisor{Schedule: config.Schedule{Hour: 4, Minute: 15, IntervalMinutes: &minutes}}
+	paths := Paths{Home: "/home/operator", Binary: "/opt/hostctl", Config: "/etc/hostctl"}
+	for _, platform := range []string{"darwin", "linux"} {
+		t.Run(platform, func(t *testing.T) {
+			artifacts, err := New(platform, nil).Derive(spec, paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := ""
+			for _, a := range artifacts {
+				all += a.Content
+			}
+			if platform == "darwin" {
+				if !strings.Contains(all, "<key>StartInterval</key><integer>3600</integer>") || !strings.Contains(all, "<key>StartCalendarInterval</key>") {
+					t.Fatal(all)
+				}
+			} else if !strings.Contains(all, "OnUnitActiveSec=3600s") || !strings.Contains(all, "OnCalendar=*-*-* 04:15:00") {
+				t.Fatal(all)
+			}
+		})
+	}
+}
