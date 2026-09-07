@@ -1848,3 +1848,14 @@ partial, no-progress and healthy states; installed supervisor state alone is not
 maintenance success. Current freshness is 26 hours. Bounds on subprocess output,
 time and directory measurement fail closed, but no universal hard wall-clock or
 kernel-I/O-preemption guarantee is made.
+
+### Explicit headless file backing on Darwin
+
+Darwin supports an explicit `file` prescription through the same bounded POSIX
+store used by the headless Linux adapter. Native Keychain session restrictions
+remain unchanged. No backing substitution is permitted; `hardware_sealed` is
+unsupported on Darwin. Aggregate capabilities scope their claims to files,
+while reference resolution admits only the selected backing's capabilities.
+Plain files claim same-account access and volume-dependent encryption only.
+Existing absent-only publication, ownership/mode checks, audited access,
+roundtrip verification and explicit overwrite requirements apply unchanged.

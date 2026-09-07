@@ -47,17 +47,32 @@ func (systemRunner) Run(ctx context.Context, argv []string, stdin io.Reader, std
 type Adapter struct {
 	Runner  Runner
 	Timeout time.Duration
+	// FileOnly reuses the POSIX store without probing or enabling systemd/TPM.
+	FileOnly bool
 }
 
 func New() *Adapter { return &Adapter{Runner: systemRunner{}, Timeout: 10 * time.Second} }
 
-func (*Adapter) ID() string { return "secrets/linux-file-sealed" }
+func NewFileStore() *Adapter { return &Adapter{FileOnly: true} }
+
+func (a *Adapter) ID() string {
+	if a.FileOnly {
+		return "secrets/posix-file"
+	}
+	return "secrets/linux-file-sealed"
+}
 
 func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	sealed := a.sealedAvailable()
+	backings := []string{"file", "hardware_sealed"}
+	evidence := fmt.Sprintf("systemd-creds TPM2 availability=%t", sealed)
+	if a.FileOnly {
+		backings = []string{"file"}
+		evidence = "POSIX file backing only; no hardware seal or session dependency"
+	}
 	status := "degraded"
 	probeState := "complete"
-	if !sealed {
+	if !sealed && !a.FileOnly {
 		probeState = "partial"
 	}
 	common := func(constraints map[string]contract.Constraint) contract.Capability {
@@ -65,7 +80,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	}
 	return contract.CapabilitySet{
 		"secret_list": common(map[string]contract.Constraint{
-			"backing":           secrets.Probe([]string{"file", "hardware_sealed"}, fmt.Sprintf("systemd-creds TPM2 availability=%t", sealed)),
+			"backing":           secrets.Probe(backings, evidence),
 			"enumeration_scope": secrets.Implementation("prescribed_references", "adapter enumerates only config references"),
 		}),
 		"secret_presence": common(map[string]contract.Constraint{
@@ -78,7 +93,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"requires_interactive_session": secrets.Implementation(false, "headless store has no GUI-session dependency"),
 		}),
 		"secret_get": common(map[string]contract.Constraint{
-			"backing":                      secrets.Probe([]string{"file", "hardware_sealed"}, fmt.Sprintf("systemd-creds TPM2 availability=%t", sealed)),
+			"backing":                      secrets.Probe(backings, evidence),
 			"hardware_backed":              secrets.Probe(sealed, "systemd-creds has-tpm2 probe"),
 			"encrypted_at_rest":            secrets.Unknown("per_reference"),
 			"access_control":               secrets.Implementation("any_same_user_process", "owner-only files are readable by the owning account"),
@@ -87,7 +102,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"prompt_risk":                  secrets.Implementation(false, "adapter never invokes an interactive channel"),
 		}),
 		"secret_set": common(map[string]contract.Constraint{
-			"backing":                      secrets.Probe([]string{"file", "hardware_sealed"}, fmt.Sprintf("systemd-creds TPM2 availability=%t", sealed)),
+			"backing":                      secrets.Probe(backings, evidence),
 			"hardware_backed":              secrets.Probe(sealed, "systemd-creds has-tpm2 probe"),
 			"encrypted_at_rest":            secrets.Unknown("per_reference"),
 			"access_control":               secrets.Implementation("any_same_user_process", "owner-only files are readable by the owning account"),
@@ -124,7 +139,7 @@ func (a *Adapter) WriteAssurance(ref secretconfig.Reference) map[string]contract
 }
 
 func (a *Adapter) Presence(ref secretconfig.Reference) (secrets.Presence, error) {
-	if ref.Backing != "file" && ref.Backing != "hardware_sealed" {
+	if ref.Backing != "file" && (ref.Backing != "hardware_sealed" || a.FileOnly) {
 		return secrets.Presence{State: "indeterminate", Attributes: map[string]any{}}, secrets.ErrBackingUnsupported
 	}
 	info, err := os.Lstat(ref.Item.Path)
@@ -280,6 +295,9 @@ func (a *Adapter) Set(ref secretconfig.Reference, value *secrets.Value, overwrit
 }
 
 func (a *Adapter) sealedAvailable() bool {
+	if a.FileOnly {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
 	defer cancel()
 	out := &secretOutput{limit: 4096, cancel: cancel}

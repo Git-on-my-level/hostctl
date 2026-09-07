@@ -16,7 +16,7 @@ func (a *App) runSecretResolve(request Request, source config.Source, envelope c
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitRefusal, "secret_consumption_unavailable", "backing has no native consumption route", map[string]any{"reference": ref.Name})
 	}
-	set := a.Secrets.Capabilities(a.Now())
+	set := secrets.CapabilitiesFor(a.Secrets, ref, a.Now())
 	if err := contract.ValidateCapabilities(set, contract.SecretBaselines, a.Now()); err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "secret_capability_schema_invalid", "invalid native capability projection", nil)
 	}
