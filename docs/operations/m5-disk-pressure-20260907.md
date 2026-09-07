@@ -58,3 +58,27 @@ live storage lock. An isolated-home `make ci` run is the final validation route.
 Linux execution requires an available Docker daemon; the default socket was
 absent. Do not call this Linux runtime validation or deployed recovery until
 those outcomes and the live activation/reclaim results have been recorded.
+
+### Activation update, 21:20 UTC
+
+- Native Darwin release `v0.5.3-pressure.885be99` was built with CGO, signed,
+  verified with the native-release checker and installed atomically. Its SHA-256
+  is `5279048ecb3e206280efc52cee6772d310996fd89082806b01cebf6c1fb878b1`.
+  The prior installed binary remains available.
+- A recorded exact-unit cutover retained the manually edited
+  `gui/501/dev.hostctl.storage-auto` plist and wrapper, unloaded the inactive
+  incumbent, and used hostctl plans to install and enable the derived unit.
+  `launchctl print` reports a 3600-second interval. Hostctl reports installed,
+  loaded, reboot-persistent, with no drift. Rollback records are under
+  `~/.local/state/hostctl/recovery/20260907-pressure`.
+- Config commit `16041e604191292a5886dd03a3d8b7055ddb542e` is applied and in sync.
+  The monolithic artifact evaluation found 634 eligible candidates but still
+  timed out. The class is now partitioned into build output, JavaScript
+  dependencies, and Python environments. Each excludes the other artifact
+  names before traversal, and each now uses the live claims authority.
+- All Darwin CI gates passed with an isolated test home. Local `make ci` cannot
+  execute Linux without Docker, but the native Ubuntu and macOS GitHub jobs
+  both passed for source commit `885be99305fedf30df60cd55a6bd7eb3bbdbb85d` in
+  PR #28 (run 34162245298). This is source/test evidence, not reclaim evidence.
+- A scoped build-output auto run is in progress. The Xcode review remains
+  unapproved. No successful whole-host maintenance claim is made yet.
