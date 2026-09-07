@@ -328,6 +328,17 @@ func TestStorageAutoContinuesWhenOneAutoClassHasAMissingRoot(t *testing.T) {
 	if result.Summary.Applied == 0 {
 		t.Fatalf("healthy class was not applied: %+v", result.Summary)
 	}
+	if result.Maintenance == nil || result.Maintenance.Last.BacklogKnown {
+		t.Fatalf("subset plan claimed whole-host backlog coverage: %+v", result.Maintenance)
+	}
+	store, err := maintenance.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := store.Read()
+	if err != nil || persisted.Last.BacklogKnown {
+		t.Fatalf("persisted incomplete coverage as known: %+v, %v", persisted, err)
+	}
 	for _, name := range []string{"keep", "gone", "swapped", "blocked"} {
 		if _, err := os.Lstat(filepath.Join(fixture.targets, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("healthy class candidate %s still present: %v", name, err)
