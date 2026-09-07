@@ -16,7 +16,9 @@ import (
 	"hostctl/internal/lock"
 	"hostctl/internal/maintenance"
 	"hostctl/internal/schema"
+	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
+	storageplan "hostctl/internal/storage/plan"
 )
 
 const autoResultID = "hostctl/storage-auto-result/1.0"
@@ -500,5 +502,34 @@ func TestScopedAutoReleasesLockWithoutClaimingScheduledSuccess(t *testing.T) {
 	}
 	if _, err := store.Read(); !os.IsNotExist(err) {
 		t.Fatal("scoped run created whole-host freshness", err)
+	}
+}
+
+func TestPlanningUsesCompleteSuppliedEvaluationWithoutRediscovery(t *testing.T) {
+	fixture, _ := newMixedEligibilityFixture(t)
+	source := config.Resolve(fixture.configDir, &fixture.hostID, fixture.now)
+	storage, err := scopedStorage(source.Storage, "targets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := evaluateClasses(storage, fixture.now)
+	before := reports["targets"].MatchedCandidates
+	late := filepath.Join(fixture.targets, "late-candidate")
+	if err := os.Mkdir(late, 0700); err != nil {
+		t.Fatal(err)
+	}
+	input := storageplan.BuildInput{HostID: fixture.hostID, AdapterID: "storage/darwin-apfs", AdapterVersion: "0.1.0", HostctlVersion: Version, Now: fixture.now, Source: source.Identity, Storage: storage, Reports: reports}
+	frozen := projectStoragePlan(input, nil)
+	if frozen.Err != nil || !frozen.Available || frozen.Reports["targets"].MatchedCandidates != before {
+		t.Fatalf("frozen projection: %+v", frozen)
+	}
+	input.Reports = nil
+	fresh := projectStoragePlan(input, nil)
+	if fresh.Reports["targets"].MatchedCandidates != before+1 {
+		t.Fatalf("fixture did not distinguish rediscovery: %+v", fresh.Reports)
+	}
+	input.Reports = map[string]storageeval.Report{}
+	if missing := projectStoragePlan(input, nil); missing.Err == nil || missing.Available {
+		t.Fatalf("missing report accepted: %+v", missing)
 	}
 }

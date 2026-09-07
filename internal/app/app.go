@@ -596,7 +596,23 @@ type storagePlanningProjection struct {
 // class's own plan budget, then projects the artifact's candidate-root and
 // literal-action plan counts back into the doctor reports.
 func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[string]review.Document) storagePlanningProjection {
-	reports := evaluateClassesWithPressure(input.Storage, input.Now, input.Pressure)
+	reports := input.Reports
+	if reports == nil {
+		reports = evaluateClassesWithPressure(input.Storage, input.Now, input.Pressure)
+	} else {
+		// Auto already completed class evaluation under its storage lock.
+		// Freeze that observation rather than traversing the forest twice.
+		// Apply still rechecks each exact candidate immediately before acting.
+		supplied := reports
+		reports = make(map[string]storageeval.Report, len(input.Storage.Classes))
+		for name := range input.Storage.Classes {
+			report, found := supplied[name]
+			if !found {
+				return storagePlanningProjection{Err: fmt.Errorf("completed evaluation missing for class %q", name)}
+			}
+			reports[name] = report
+		}
+	}
 	projection := storagePlanningProjection{Reports: reports}
 	for _, report := range reports {
 		if report.State != "healthy" {
