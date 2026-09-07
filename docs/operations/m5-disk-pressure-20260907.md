@@ -132,3 +132,61 @@ During native verification, a roughly 42-second `taskpolicy -B` diagnostic
 did not materially improve progress (about two additional CPU seconds);
 background policy was restored with `taskpolicy -b`. No persistent scheduling
 priority change was made, and throttling is not claimed as a confirmed cause.
+
+### Native outcome and final planning repairs
+
+The native run completed at 22:45:10 UTC after 46 minutes: 117 applied actions,
+no failed or skipped actions, and a measured 14,866,051,072-byte increase in APFS
+free space during apply (8,536,652,912 apparent bytes removed). Concurrent host
+activity means these are observations, not an attribution of every freed extent.
+Free space ended at 26,712,363,008 bytes. The result was partial: UV exceeded a
+100,000-entry candidate measurement, named apps hit the evaluation deadline,
+and the JavaScript/Python classes exhausted their complete evaluations.
+
+Further source inspection found that automatic cleanup evaluated the selected
+classes twice, and artifact cleanliness probes enumerated untracked source files
+whose result they intentionally did not use. Commits `b457710` and `e62a32d`
+remove those duplicate costs. Full-worktree untracked checks, tracked changes,
+paused-operation checks, and immediate apply rechecks remain intact. A separate
+tracked-state type cannot claim untracked absence. Regression tests cover both
+safety distinctions and supplied-report completeness.
+
+A Python retry then completed evaluation but hit the separate two-minute plan
+projection deadline while measuring directory units. Commit `c4980be` admits
+`automatic.planning_timeout_seconds` in 1–900 seconds, retaining the 120-second
+default, parent cancellation, traversal bounds, byte budgets and no partial
+artifact on failure. Config `917c7cf` uses 900 seconds, scopes UV archive entries
+individually, and gives named-app evaluation 600 seconds. Config validation passed.
+The UV root and archive root had no existing `DISK_SPACE_KEEP` marker at cutover.
+
+Native signed release `v0.5.3-pressure.c4980be` is installed with SHA-256
+`da8e8e9a347436bdcae3b195104571b28b5b3f8f5148c457635d6b846c2da162`.
+Local Darwin gates and both native macOS/Ubuntu CI jobs passed (run 34168247728).
+A final scoped Python cleanup is in progress; scoped work does not overwrite the
+whole-host partial maintenance result. Live claims were rechecked at 22:55 UTC;
+all five observed active worktrees remained excluded.
+
+### Final scoped outcome, 23:19 UTC
+
+The installed `c4980be` binary completed the Python class with `ok=true`:
+146 of 146 complete directory units applied, no skips, failures, uncertainties,
+or truncation. The run removed 122,260,561,102 apparent bytes and observed an
+APFS free-space increase of 20,009,795,584 bytes during apply, ending at
+47,777,898,496 bytes. Shared extents and concurrent host activity make apparent
+bytes a poor prediction of net headroom. Follow-up samples varied from about
+41.3 to 47.8 GB; the configured warning target is 300 GiB and critical threshold
+is 40 GiB. This is material recovery, not a claim of sustained healthy headroom.
+
+The exact installed binary's Python-class doctor reports healthy: 13 remaining
+candidates, none eligible, retained by their gates. The overall doctor still
+reports storage prescription drift from global headroom. The supervisor is
+installed, loaded, reboot-persistent and without artifact drift; its last completed
+whole-host receipt correctly remains the earlier partial run. The scoped success
+did not overwrite whole-host status. Latest whole-host completion with the final
+binary is not claimed.
+
+The Xcode class remains review-only. The pending 159-candidate review (53.2 GB
+apparent, older than 72 hours) and exact recovery receipts are retained in the
+recovery directory. Approval and a fresh exact-target recheck remain required.
+The UV archive and QA-app prescription changes passed validation, but their
+final live apply outcomes and the large JavaScript class are not yet verified.
