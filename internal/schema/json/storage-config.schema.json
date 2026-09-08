@@ -25,6 +25,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["schedule", "previous_authority"],
       "properties": {
+        "resource_priority": {"type": "string", "enum": ["background", "normal"]},
         "schedule": {"type": "object", "additionalProperties": false, "required": ["hour", "minute"], "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23}, "minute": {"type": "integer", "minimum": 0, "maximum": 59}, "interval_minutes": {"type": "integer", "minimum": 5, "maximum": 1440}}},
         "previous_authority": {"type": "object", "additionalProperties": false, "required": ["unit", "path"], "properties": {"unit": {"type": "string", "minLength": 1}, "path": {"type": "string", "pattern": "^/"}}},
         "freshness": {"type": "object", "additionalProperties": false, "required": ["max_age_seconds"], "properties": {"max_age_seconds": {"type": "integer", "minimum": 1, "maximum": 9223372036}}}
