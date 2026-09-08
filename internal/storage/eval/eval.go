@@ -223,30 +223,54 @@ type evaluatedCandidate struct {
 // worktree across storage classes in one planning pass. Artifact classes often
 // inspect the same worktree; repeating `git status` once per class made an
 // unattended run spend most of its budget in duplicate subprocesses. The
-// cache is per invocation, so a later run always rechecks live state.
+// cache is per invocation, so a later run always rechecks live state. Probes
+// for different worktrees remain concurrent; a same-key probe is coalesced.
 type TrackedStateCache struct {
-	mu     sync.Mutex
-	states map[string]vcs.TrackedState
+	mu      sync.Mutex
+	states  map[string]vcs.TrackedState
+	pending map[string]*trackedStateProbe
+}
+
+type trackedStateProbe struct {
+	done  chan struct{}
+	state vcs.TrackedState
 }
 
 func NewTrackedStateCache() *TrackedStateCache {
-	return &TrackedStateCache{states: map[string]vcs.TrackedState{}}
+	return &TrackedStateCache{states: map[string]vcs.TrackedState{}, pending: map[string]*trackedStateProbe{}}
 }
 
 func (c *TrackedStateCache) inspect(ctx context.Context, path string) vcs.TrackedState {
 	if c == nil {
 		return vcs.InspectTrackedContext(ctx, path)
 	}
-	// Hold the small cache lock across the probe. This serialises duplicate
-	// probes for the same key when classes run concurrently and avoids a stampede
-	// of git processes against a large shared worktree forest.
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if state, ok := c.states[path]; ok {
+		c.mu.Unlock()
 		return state
 	}
+	if probe, ok := c.pending[path]; ok {
+		c.mu.Unlock()
+		select {
+		case <-probe.done:
+			return probe.state
+		case <-ctx.Done():
+			return vcs.InspectTrackedContext(ctx, path)
+		}
+	}
+	probe := &trackedStateProbe{done: make(chan struct{})}
+	c.pending[path] = probe
+	c.mu.Unlock()
 	state := vcs.InspectTrackedContext(ctx, path)
+	c.mu.Lock()
+	probe.state = state
 	c.states[path] = state
+	delete(c.pending, path)
+	close(probe.done)
+	c.mu.Unlock()
 	return state
 }
 
