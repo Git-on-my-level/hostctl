@@ -365,3 +365,12 @@ Native Darwin/arm64 `v0.5.11.3` (SHA-256
 installed, signed, and passes `hostctl install check`. The live capability
 probe now reports `run_status:partial`, `run_outcome:partial`, and a fresh
 receipt while the loaded LaunchAgent remains reboot-persistent.
+
+### 2026-09-08 isolated automatic-config promotion
+
+To separate unattended behavior from review approvals, a second config branch,
+`codex/m5-uv-auto-only` at `a3e0067`, adds only
+`/Users/dazheng/.cache/uv/archive-v0` to the existing automatic UV class. It
+passes `hostctl config lint` and is pushed from current config `main`; the live
+checkout remains unchanged until that branch is promoted. This change does not
+authorize model, Xcode, scratch, or native Tart cleanup.
