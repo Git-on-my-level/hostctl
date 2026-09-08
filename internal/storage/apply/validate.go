@@ -584,7 +584,12 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 		ordered := current.class > previous.class
 		if current.class == previous.class {
 			if artifact.Batch.SelectionOrder == storageplan.BoundedBatchSelectionOrderLargest {
-				ordered = current.bytes < previous.bytes || (current.bytes == previous.bytes && current.root > previous.root)
+				// A candidate's apparent size is measured before expansion, while
+				// validation sees the frozen action expansion. Equal action-byte
+				// totals can therefore represent distinct measurements from the
+				// planner; the byte order remains meaningful, but a path tie-break
+				// is not reconstructable here and must not reject a valid batch.
+				ordered = current.bytes <= previous.bytes
 			} else {
 				ordered = current.root > previous.root
 			}
