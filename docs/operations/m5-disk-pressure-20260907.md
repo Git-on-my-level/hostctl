@@ -405,3 +405,16 @@ The source branch includes the planner, plan-schema, apply-validation, config
 validation, and regression-test changes. `go test ./...` and `make ci-darwin`
 pass; the release still needs installation and live supervisor verification
 before the behavior is considered deployed.
+
+### 2026-09-08 installed v0.5.11.5
+
+The source branch was released as native Darwin/arm64 `v0.5.11.5` with
+SHA-256
+`9fdcb51a62138ce587cfc32cf17415f2396c8dfc1e1f5f4dbca570e5f38ef9db`. The
+immutable artifact is installed at
+`/Users/dazheng/.local/lib/hostctl/hostctl-v0.5.11.5-9fdcb51a6213`; the
+candidate passes `install check`, the code-signature verification, and the
+installer's compatibility gate. The existing LaunchAgent remains loaded and
+reboot-persistent, so its next tick will execute this binary. Its current
+receipt is still the earlier bounded whole-host partial run until that tick;
+the capability probe reports that receipt and its known backlog explicitly.
