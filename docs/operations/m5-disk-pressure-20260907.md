@@ -241,3 +241,29 @@ outside automatic cleanup. Tart reports its local VMs stopped, and the model
 services are stopped, but these native-owned stores remain protected pending
 exact owner authorization and immediate handle rechecks. Review-only Xcode and
 scratch classes remain separately gated.
+
+### 2026-09-08 cache backlog and configuration follow-through
+
+Two additional scoped `ephemeral-cache` automatic batches completed through the
+installed `v0.5.11` binary. Each applied 500 bounded actions with no failed,
+uncertain, or gate-skipped targets; the batches measured 36,307,173 and
+91,990,782 bytes respectively, while both observed zero net APFS free-space
+increase. The second batch left 751 eligible candidates. This is expected
+copy-on-write accounting evidence, not permission to treat logical deletion as
+physical recovery.
+
+A separate `hostctl-config` branch, `codex/m5-cache-review-classes` at commit
+`5daf0c7`, passed `hostctl config lint` with 13 classes. It keeps the user UV
+archive under the existing automatic bounded class and adds review-only
+`model-caches` and `toolchain-caches` prescriptions. The exact review sheets
+show 51,910,304,033 bytes of model/Hugging Face candidates and 1,405,507,513
+bytes of Node template candidates. The branch is pushed for review; the live
+config remains commit `35d3f16` until it is explicitly promoted.
+
+Current `disk3` free space is 689,747,222,528 bytes, leaving a
+310,252,777,472-byte gap to the 1,000,000,000,000-byte objective. The remaining
+large stores are native-owned Tart data (about 146 GB of cache and 108 GB of
+allocated VM trees), Xcode DerivedData (about 53 GB), model/Hugging Face data
+(about 52 GB in the proposed review class), and scratch data (about 13 GB).
+Tart VM deletion and review-class cleanup remain exact-target, owner-approved
+operations; active claims and native runtime authorities stay protected.
