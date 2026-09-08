@@ -297,5 +297,9 @@ A live scoped `ephemeral-cache` retry applied its full 500-action bound with no
 failed or uncertain actions, including the previously blocking UV symlinks. It
 was limited by the declared `max_action_items` bound and left further eligible
 cache candidates for later ticks; the apply recorded 59,928,576 observed bytes
-of free-space increase. Current disk3 free space is 843,863,281,664 bytes,
-leaving a 156,136,718,336-byte gap to the 1,000,000,000,000-byte objective.
+of free-space increase. Two subsequent bounded retries also completed with zero
+failures or uncertainties and observed 187,895,808 and 110,350,336 additional
+bytes. The latest plan still reports 581 eligible UV candidates, so the hourly
+unit will continue draining them under the same bound. Current disk3 free space
+is 844,156,911,616 bytes, leaving a 155,843,088,384-byte gap to the
+1,000,000,000,000-byte objective.
