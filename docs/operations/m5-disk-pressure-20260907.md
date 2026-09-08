@@ -253,7 +253,8 @@ copy-on-write accounting evidence, not permission to treat logical deletion as
 physical recovery.
 
 A separate `hostctl-config` branch, `codex/m5-cache-review-classes` at commit
-`5daf0c7`, passed `hostctl config lint` with 13 classes. It keeps the user UV
+`367c3c1` (rebased onto the current config `main`), passed `hostctl config lint`
+with 13 classes. It keeps the user UV
 archive under the existing automatic bounded class and adds review-only
 `model-caches` and `toolchain-caches` prescriptions. The exact review sheets
 show 51,910,304,033 bytes of model/Hugging Face candidates and 1,405,507,513
