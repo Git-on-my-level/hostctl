@@ -620,59 +620,100 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 	if err != nil {
 		return nil, err
 	}
-	var matches []string
-	for _, worktree := range worktrees {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		err = boundedfs.Walk(ctx, worktree, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				if path != worktree && recordVanished(report, path, walkErr) {
+	sort.Strings(worktrees)
+	type worktreeResult struct {
+		matches []string
+		report  Report
+		err     error
+	}
+	results := make([]worktreeResult, len(worktrees))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(worktrees) {
+		workers = len(worktrees)
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for n := 0; n < workers; n++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				worktree := worktrees[index]
+				local := Report{candidateWorktrees: map[string]string{}, vanishedPaths: map[string]struct{}{}}
+				var matches []string
+				err := boundedfs.Walk(ctx, worktree, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
+					if walkErr != nil {
+						if path != worktree && recordVanished(&local, path, walkErr) {
+							return nil
+						}
+						return walkErr
+					}
+					if path == worktree {
+						return nil
+					}
+					if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
+						if err != nil {
+							return err
+						}
+						if entry.IsDir() {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+					if entry.IsDir() && seedingArtifactName(entry.Name(), d.ArtifactNames) {
+						return filepath.SkipDir
+					}
+					rel, _ := filepath.Rel(worktree, path)
+					if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+						if entry.IsDir() {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+					depth := pathDepth(rel)
+					if depth > d.ArtifactMaxDepth {
+						if entry.IsDir() {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+					if entry.IsDir() && contains(d.ArtifactNames, entry.Name()) {
+						local.DiscoveredCandidates++
+						matches = append(matches, path)
+						local.candidateWorktrees[path] = worktree
+						if d.PruneAtArtifactMatch {
+							return filepath.SkipDir
+						}
+					}
 					return nil
-				}
-				return walkErr
+				})
+				results[index] = worktreeResult{matches: matches, report: local, err: err}
 			}
-			if path == worktree {
-				return nil
-			}
-			if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
-				if err != nil {
-					return err
-				}
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if entry.IsDir() && seedingArtifactName(entry.Name(), d.ArtifactNames) {
-				return filepath.SkipDir
-			}
-			rel, _ := filepath.Rel(worktree, path)
-			if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			depth := pathDepth(rel)
-			if depth > d.ArtifactMaxDepth {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if entry.IsDir() && contains(d.ArtifactNames, entry.Name()) {
-				report.DiscoveredCandidates++
-				matches = append(matches, path)
-				report.candidateWorktrees[path] = worktree
-				if d.PruneAtArtifactMatch {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
+		}()
+	}
+	for index := range worktrees {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+	var matches []string
+	for _, result := range results {
+		if result.err != nil {
+			return nil, result.err
+		}
+		matches = append(matches, result.matches...)
+		report.DiscoveredCandidates += result.report.DiscoveredCandidates
+		for path, worktree := range result.report.candidateWorktrees {
+			report.candidateWorktrees[path] = worktree
+		}
+		for path := range result.report.vanishedPaths {
+			recordVanished(report, path, fs.ErrNotExist)
 		}
 	}
 	return matches, nil
