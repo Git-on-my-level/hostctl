@@ -222,6 +222,11 @@
       "meaning": "A mutating storage apply completed only partially because at least one planned action failed, was gate-rejected, or remained uncertain. Earlier successes were not rolled back.",
       "remediation": "Read details.reasons first: it counts the unapplied actions by gate code, and a single code covering every skip is one prescription or allowlist fault rather than many. details.unapplied samples those actions with their path and verdict, and details.unapplied_omitted counts any beyond the sample; result.actions and the journal carry the complete record. Preserve unexpected objects, and freeze a fresh plan before retrying unresolved work."
     },
+    "apply_operation_timeout": {
+      "kind": "error",
+      "meaning": "A mutating storage apply did not complete a planned action because its remaining frozen-plan deadline elapsed during bounded measurement or removal. Ordinary exact-target measurement keeps a 30-second window; a directory unit's measurement and removal are distinct windows, each capped by the remaining overall apply deadline. Mutation does not start after measurement exhausts that deadline. Bytes of a timed-out tree are not claimed as reclaimed.",
+      "remediation": "Inspect the timed-out path in result.actions and freeze a fresh plan for remaining work. Do not raise age gates or retry a live path without a new identity re-check. A large directory unit may need the remaining plan lifetime, not a silent raised cap."
+    },
     "apply_plan_malformed": {
       "kind": "error",
       "meaning": "The file named by --plan is not a decodable storage plan artifact: it carries unknown or ill-typed members, or more than one JSON document.",
