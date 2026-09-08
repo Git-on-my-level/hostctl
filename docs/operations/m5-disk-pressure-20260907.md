@@ -341,3 +341,17 @@ measurement bound. The UV archive still has 581 eligible candidates under its
 500-action batch limit. A contemporaneous disk3 sample measured 853,389,619,200
 bytes free; APFS headroom is sampled again immediately before every destructive
 step.
+
+### 2026-09-08 supervisor status consistency
+
+The installed capability report previously labeled a progressing bounded
+`partial` receipt as `failed`, even though maintenance health had verified
+physical progress. The supervisor mapper now preserves `partial`, marks its
+freshness as fresh, and reports the remaining backlog as a constraint. The
+regression is covered in `internal/supervisor/supervisor_test.go`.
+
+Native Darwin/arm64 `v0.5.11.3` (SHA-256
+`b115c4ea5e9bbb85f53580f2b13f5d5256304e6119fa42442a56ae4ce688cd8c`) is
+installed, signed, and passes `hostctl install check`. The live capability
+probe now reports `run_status:partial`, `run_outcome:partial`, and a fresh
+receipt while the loaded LaunchAgent remains reboot-persistent.

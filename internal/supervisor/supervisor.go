@@ -400,6 +400,15 @@ func inspectRun(spec config.Supervisor, paths Paths, unit string, now time.Time)
 		run.Freshness.Status = "fresh"
 		run.Evidence = append(run.Evidence, "receipt shows known backlog persisted across at least three runs without observed reclaim progress")
 		run.Constraints = append(run.Constraints, "known backlog persisted without observed reclaim progress")
+	case "partial":
+		// A bounded automatic invocation can finish before its backlog is
+		// exhausted. maintenance.HealthAt reserves this status for a run that
+		// made verified reclaim progress, so expose it as partial and healthy
+		// rather than collapsing it into the generic failed state below.
+		run.Status = "partial"
+		run.Freshness.Status = "fresh"
+		run.Evidence = append(run.Evidence, "receipt contains a bounded partial run with verified reclaim progress")
+		run.Constraints = append(run.Constraints, "known backlog remains for a later bounded invocation")
 	case "indeterminate":
 		run.Status = "indeterminate"
 		run.Constraints = append(run.Constraints, "receipt integrity or accessibility prevented outcome verification")
