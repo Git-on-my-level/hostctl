@@ -1072,6 +1072,150 @@ func TestWorktreeArtifactAndReclaimMayShareRoot(t *testing.T) {
 	}
 }
 
+func TestStagedWorktreeArtifactPartitionResolvesOverlap(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(outer, inner *Class)
+		overlap bool
+	}{
+		{name: "mutual exclude_names and required enclosing"},
+		{
+			name: "nested root bypasses ancestor exclusions",
+			mutate: func(outer, inner *Class) {
+				inner.Roots[0].Path = outer.Roots[0].Path + "/nested"
+				outer.Roots[0].AllChildren = true
+			},
+			overlap: true,
+		},
+		{
+			name:    "no exclusions",
+			mutate:  func(outer, inner *Class) { outer.Roots[0].ExcludeNames = nil; inner.Roots[0].ExcludeNames = nil },
+			overlap: true,
+		},
+		{
+			name:    "missing container exclusion",
+			mutate:  func(outer, _ *Class) { outer.Roots[0].ExcludeNames = nil },
+			overlap: true,
+		},
+		{
+			name:    "missing artifact exclusion",
+			mutate:  func(_, inner *Class) { inner.Roots[0].ExcludeNames = []string{"checkouts"} },
+			overlap: true,
+		},
+		{
+			name: "non-required enclosing sentinel",
+			mutate: func(_, inner *Class) {
+				inner.RequireSentinels = []string{"ignored"}
+				inner.Sentinels["ignored"] = Sentinel{Type: "git_ignored"}
+			},
+			overlap: true,
+		},
+		{
+			name: "additional container name",
+			mutate: func(_, inner *Class) {
+				sentinel := inner.Sentinels["enclosing"]
+				sentinel.ContainerNames = []string{".build", "DerivedData"}
+				inner.Sentinels["enclosing"] = sentinel
+			},
+			overlap: true,
+		},
+		{
+			name: "additional ordinary artifact name",
+			mutate: func(outer, _ *Class) {
+				outer.HandlerParameters.Discovery.ArtifactNames = []string{"node_modules", "target", "dist"}
+				outer.Sentinels["manifest"] = Sentinel{Type: "parent_has_file", ParentFilesByCandidate: mappedParentFiles("node_modules", "target", "dist")}
+			},
+			overlap: true,
+		},
+		{
+			name: "exclude_globs are not container names",
+			mutate: func(outer, _ *Class) {
+				outer.Roots[0].ExcludeNames = nil
+				outer.Roots[0].ExcludeGlobs = []string{".build"}
+			},
+			overlap: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			outer, inner := partitionedStagedArtifactClasses()
+			if test.mutate != nil {
+				test.mutate(&outer, &inner)
+			}
+			if got := rootsProvablyOverlap(outer.Roots[0], outer, inner.Roots[0], inner); got != test.overlap {
+				t.Fatalf("rootsProvablyOverlap=%v want overlap=%v", got, test.overlap)
+			}
+			s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+			s.Plans.MaxAgeMinutes = 1
+			s.Automatic.MaxItems = 1
+			s.Classes = map[string]Class{"worktree-artifacts": outer, "compiler-output": inner}
+			diagnostics := validateStorage(&s)
+			if test.overlap {
+				if !hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
+					t.Fatalf("want overlap, got %s", formatDiagnostics(diagnostics))
+				}
+				return
+			}
+			if hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
+				t.Fatalf("partition still overlapping: %s", formatDiagnostics(diagnostics))
+			}
+			if len(diagnostics) != 0 {
+				t.Fatalf("unexpected diagnostics: %s", formatDiagnostics(diagnostics))
+			}
+		})
+	}
+}
+
+func TestExistingCrossClassAmbiguityFixturesRemainRefused(t *testing.T) {
+	for _, fixture := range []string{"divergent-cross-class-identical-roots", "divergent-cross-class-reachable-root"} {
+		diagnostics := goVerdict(readAgreementFixture(t, fixture))
+		if !hasDiagnosticCode(diagnostics, "config_cross_class_root_overlap") {
+			t.Fatalf("%s accepted: %s", fixture, formatDiagnostics(diagnostics))
+		}
+	}
+}
+
+func partitionedStagedArtifactClasses() (Class, Class) {
+	outer := Class{
+		Eligibility: "auto", Handler: "worktree_artifacts",
+		HandlerParameters: HandlerParameters{Discovery: Discovery{
+			Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 2,
+			ArtifactNames: []string{"node_modules", "target"}, ArtifactMaxDepth: 6, PruneAtArtifactMatch: true,
+		}},
+		Roots:            []Root{{Path: "/tmp/worktrees", MaxDepth: 2, ExcludeNames: []string{".build"}}},
+		Age:              AgePolicy{Source: "self"},
+		RequireSentinels: []string{"manifest"},
+		Sentinels:        map[string]Sentinel{"manifest": {Type: "parent_has_file", ParentFilesByCandidate: mappedParentFiles("node_modules", "target")}},
+		Coverage:         Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		Description:      "ordinary artifacts",
+	}
+	inner := Class{
+		Eligibility: "auto", Handler: "worktree_artifacts",
+		HandlerParameters: HandlerParameters{Discovery: Discovery{
+			Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 2,
+			ArtifactNames: []string{"debug", "release"}, ArtifactMaxDepth: 8, PruneAtArtifactMatch: true,
+		}},
+		Roots:            []Root{{Path: "/tmp/worktrees", MaxDepth: 2, ExcludeNames: []string{"node_modules", "target"}}},
+		Age:              AgePolicy{Source: "self"},
+		RequireSentinels: []string{"enclosing"},
+		Sentinels: map[string]Sentinel{"enclosing": {
+			Type: "enclosing_container_has_file", ContainerNames: []string{".build"},
+			ParentFilesByCandidate: mappedParentFiles("debug", "release"),
+		}},
+		Coverage:    Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		Description: "compiler outputs",
+	}
+	return outer, inner
+}
+
+func mappedParentFiles(names ...string) map[string]ParentFiles {
+	files := make(map[string]ParentFiles, len(names))
+	for _, name := range names {
+		files[name] = ParentFiles{AllOf: []string{"Package.swift"}}
+	}
+	return files
+}
+
 func snapshot(t *testing.T, root string) string {
 
 	t.Helper()

@@ -330,7 +330,7 @@
     "config_cross_class_root_overlap": {
       "kind": "config_diagnostic",
       "meaning": "Two distinct policy classes declare canonical roots whose statable depth windows claim the same filesystem subtree.",
-      "remediation": "Move or narrow one class root, reduce its max_depth, disable all_children, exclude the overlapping path component, or add exclude_globs that cover the other class's name_globs and exclude_markers that cover its disposable_markers so each filesystem subtree is claimed by only one class."
+      "remediation": "Move or narrow one class root, reduce its max_depth, disable all_children, exclude the overlapping path component, or add exclude_globs that cover the other class's name_globs and exclude_markers that cover its disposable_markers so each filesystem subtree is claimed by only one class. Two staged worktree_artifacts classes on one window are disjoint only when a required enclosing_container_has_file sentinel's every container_names entry is a literal exclude_names member of the other overlapping root, and that enclosing class's overlapping root exclude_names contains every other class discovery.artifact_names entry."
     },
     "config_decode_failed": {
       "kind": "config_diagnostic",

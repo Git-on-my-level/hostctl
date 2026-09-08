@@ -433,8 +433,24 @@ state, and `doctor` MUST report one it observes. One stated exception:
 `worktree_artifacts` (staged generated-artifact basenames) and
 `worktree_reclaim` (linked worktree roots) MAY share a path window. They
 select different candidate kinds, so the pair is disjoint by handler rather
-than by `exclude_globs`. That is not cross-class ordering: either class
-still applies independently. The prescription source is
+than by `exclude_globs`. A second stated exception: two `worktree_artifacts`
+classes rooted at the same path MAY share a path window when one class requires
+`enclosing_container_has_file` and the overlapping roots state a mutual
+literal-name prune. Every `container_names` entry of that required sentinel
+MUST be a member of the other class's overlapping root `exclude_names`, and
+every `discovery.artifact_names` entry of that other class MUST be a member
+of the enclosing class's overlapping root `exclude_names`. Scope already
+applies `exclude_names` as an exact basename match at every walk depth and
+does not descend into a matching directory, so the outer scanner cannot
+select inside the named containers and the inner scanner cannot select
+inside the outer artifact directories. That is a subtree partition the
+document can prove without seeing the filesystem, not cross-class ordering
+and not glob-language covering. Different root paths remain overlapping because
+a nested root could start below the other scanner's pruning boundary. A defined but unrequired enclosing
+sentinel, a container name or outer artifact name missing from the
+corresponding `exclude_names`, or any covering that would require inferring
+names from globs keeps the overlap. Neither exception is cross-class
+ordering: either class still applies independently. The prescription source is
 the one shared input, and it needs no cross-class lock: every apply binds the
 content digest it read once, so a concurrent config update invalidates
 remaining actions through the per-action re-check rather than through

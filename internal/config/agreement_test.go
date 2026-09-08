@@ -38,16 +38,17 @@ const storageConfigSchemaID = "hostctl/storage-config/2.0"
 // own normative schema forbids. They are recorded, not papered over, and need
 // human review.
 var knownDivergences = map[string]string{
-	"divergent-valid-until-before-reviewed-at":    "go-stricter: valid_until > reviewed_at is a cross-field ordering rule; JSON Schema cannot compare two instance values",
-	"divergent-root-not-canonical":                "go-stricter: filepath.Clean(path) == path is not expressible as an ECMA-262 pattern without negative lookahead",
-	"divergent-marker-both-polarities":            "go-stricter: disjointness of protect_markers and disposable_markers compares two arrays against each other",
-	"divergent-require-undefined-sentinel":        "go-stricter: require_sentinels entries must be keys of the sibling sentinels object; JSON Schema has no cross-member key reference",
-	"divergent-artifact-name-without-parent-rule": "go-stricter: every discovery.artifact_names entry must be a key of a required parent_has_file sentinel's parent_files_by_candidate, two levels away",
-	"divergent-enclosing-artifact-unmapped":       "go-stricter: every discovery.artifact_names entry must be a key of a required enclosing_container_has_file sentinel's parent_files_by_candidate, two levels away",
-	"divergent-artifact-container-overlap":        "go-stricter: a required enclosing_container_has_file sentinel's container_names must be disjoint from discovery.artifact_names",
-	"divergent-parent-has-file-container-names":   "go-stricter: container_names is only valid on enclosing_container_has_file; JSON Schema cannot forbid a sibling property by sibling type without the unsupported not keyword",
-	"divergent-cross-class-identical-roots":       "go-stricter: equality and bounded path ancestry compare roots across two class object members, which JSON Schema cannot express",
-	"divergent-cross-class-reachable-root":        "go-stricter: bounded path ancestry compares roots and depth windows across two class object members, which JSON Schema cannot express",
+	"divergent-valid-until-before-reviewed-at":      "go-stricter: valid_until > reviewed_at is a cross-field ordering rule; JSON Schema cannot compare two instance values",
+	"divergent-root-not-canonical":                  "go-stricter: filepath.Clean(path) == path is not expressible as an ECMA-262 pattern without negative lookahead",
+	"divergent-marker-both-polarities":              "go-stricter: disjointness of protect_markers and disposable_markers compares two arrays against each other",
+	"divergent-require-undefined-sentinel":          "go-stricter: require_sentinels entries must be keys of the sibling sentinels object; JSON Schema has no cross-member key reference",
+	"divergent-artifact-name-without-parent-rule":   "go-stricter: every discovery.artifact_names entry must be a key of a required parent_has_file sentinel's parent_files_by_candidate, two levels away",
+	"divergent-enclosing-artifact-unmapped":         "go-stricter: every discovery.artifact_names entry must be a key of a required enclosing_container_has_file sentinel's parent_files_by_candidate, two levels away",
+	"divergent-artifact-container-overlap":          "go-stricter: a required enclosing_container_has_file sentinel's container_names must be disjoint from discovery.artifact_names",
+	"divergent-parent-has-file-container-names":     "go-stricter: container_names is only valid on enclosing_container_has_file; JSON Schema cannot forbid a sibling property by sibling type without the unsupported not keyword",
+	"divergent-cross-class-identical-roots":         "go-stricter: equality and bounded path ancestry compare roots across two class object members, which JSON Schema cannot express",
+	"divergent-cross-class-reachable-root":          "go-stricter: bounded path ancestry compares roots and depth windows across two class object members, which JSON Schema cannot express",
+	"divergent-cross-class-staged-artifact-overlap": "go-stricter: staged worktree artifact subtree partition compares required enclosing container_names and discovery.artifact_names against the other class root exclude_names, which JSON Schema cannot express across class object members",
 }
 
 type agreementCase struct {
@@ -64,6 +65,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-cross-class-string-prefix-siblings", accept: true},
 	{fixture: "valid-cross-class-exclude-globs", accept: true},
 	{fixture: "valid-cross-class-exclude-markers", accept: true},
+	{fixture: "valid-cross-class-staged-artifact-partition", accept: true},
 	{fixture: "valid-same-class-overlapping-roots", accept: true},
 	{fixture: "valid-entry-types-and-prune", accept: true},
 	{fixture: "valid-enclosing-container", accept: true},
@@ -116,6 +118,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "divergent-artifact-name-without-parent-rule", code: "config_artifact_sentinel_unmapped"},
 	{fixture: "divergent-cross-class-identical-roots", code: "config_cross_class_root_overlap"},
 	{fixture: "divergent-cross-class-reachable-root", code: "config_cross_class_root_overlap"},
+	{fixture: "divergent-cross-class-staged-artifact-overlap", code: "config_cross_class_root_overlap"},
 	{fixture: "divergent-empty-candidate-parent-files", code: "config_candidate_mapping_empty"},
 	{fixture: "divergent-enclosing-artifact-unmapped", code: "config_artifact_sentinel_unmapped"},
 	{fixture: "divergent-artifact-container-overlap", code: "config_artifact_container_overlap"},

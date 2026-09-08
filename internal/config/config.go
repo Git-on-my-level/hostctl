@@ -1290,6 +1290,13 @@ func rootsProvablyOverlap(left Root, leftClass Class, right Root, rightClass Cla
 	if complementaryWorktreePhases(leftClass, rightClass) {
 		return false
 	}
+	// Two staged artifact classes on one window are a subtree partition
+	// only when a required enclosing-container class and the other class
+	// mutually prune by literal exclude_names. Glob covering, an
+	// unrequired sentinel, or a missing name keeps the overlap.
+	if partitionedStagedWorktreeArtifacts(left, leftClass, right, rightClass) {
+		return false
+	}
 	return true
 }
 
@@ -1303,6 +1310,74 @@ func worktreeArtifactPhase(class Class) bool {
 
 func worktreeReclaimPhase(class Class) bool {
 	return class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" && class.HandlerParameters.Discovery.Mode == "linked_worktrees"
+}
+
+// partitionedStagedWorktreeArtifacts reports whether two staged artifact
+// classes rooted at the same path cannot select inside each other's targets.
+//
+// Proven, in either orientation:
+//   - roots start at the same path; nested roots could bypass ancestor pruning
+//   - both handlers are worktree_artifacts / staged_worktrees
+//   - the inner class requires enclosing_container_has_file with a non-empty
+//     container_names list
+//   - every inner container name is a literal member of the outer root's
+//     exclude_names (outer walk SkipDir at those basenames at every depth)
+//   - every outer discovery.artifact_names entry is a literal member of the
+//     inner root's exclude_names (inner walk SkipDir at those basenames)
+//
+// excludedByRoot matches entry.Name() with no depth bound, so the outer
+// scanner never enters the named containers and the inner scanner never
+// enters an outer artifact directory. The required sentinel then confines
+// inner eligibility to those containers. That is a document-stated subtree
+// partition, not glob inference and not a filesystem probe.
+func partitionedStagedWorktreeArtifacts(left Root, leftClass Class, right Root, rightClass Class) bool {
+	if left.Path != right.Path || !worktreeArtifactPhase(leftClass) || !worktreeArtifactPhase(rightClass) {
+		return false
+	}
+	return stagedArtifactSubtreePartition(left, leftClass, right, rightClass) || stagedArtifactSubtreePartition(right, rightClass, left, leftClass)
+}
+
+func stagedArtifactSubtreePartition(innerRoot Root, inner Class, outerRoot Root, outer Class) bool {
+	containers := requiredEnclosingContainerNames(inner)
+	artifacts := outer.HandlerParameters.Discovery.ArtifactNames
+	if len(containers) == 0 || len(artifacts) == 0 {
+		return false
+	}
+	return literalNamesCover(outerRoot.ExcludeNames, containers) && literalNamesCover(innerRoot.ExcludeNames, artifacts)
+}
+
+func requiredEnclosingContainerNames(class Class) []string {
+	var names []string
+	seen := map[string]struct{}{}
+	for _, required := range class.RequireSentinels {
+		sentinel, ok := class.Sentinels[required]
+		if !ok || sentinel.Type != "enclosing_container_has_file" {
+			continue
+		}
+		for _, name := range sentinel.ContainerNames {
+			if name == "" {
+				continue
+			}
+			if _, dup := seen[name]; dup {
+				continue
+			}
+			seen[name] = struct{}{}
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func literalNamesCover(exclude, selected []string) bool {
+	if len(selected) == 0 {
+		return false
+	}
+	for _, name := range selected {
+		if !stringSliceContains(exclude, name) {
+			return false
+		}
+	}
+	return true
 }
 
 func rootWindowsOverlap(left, right Root) bool {
