@@ -330,3 +330,14 @@ the exact `.env` credential-marker gate; no failed or uncertain action was
 reported. The current live sample is 846,939,500,544 bytes free, with the
 remaining headroom supplied by review-gated and native-owned stores described
 above.
+
+### 2026-09-08 automatic backlog recheck
+
+The latest live recheck found no eligible labelled-trash, OS-temp, general
+artifact, or Swift product work. Seven node dependency trees remain withheld by
+the `.env` credential-marker gate, and the Python environment class remains
+indeterminate because one virtual environment exceeds the fixed recursive
+measurement bound. The UV archive still has 581 eligible candidates under its
+500-action batch limit. A contemporaneous disk3 sample measured 853,389,619,200
+bytes free; APFS headroom is sampled again immediately before every destructive
+step.
