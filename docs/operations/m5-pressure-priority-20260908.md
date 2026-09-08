@@ -51,3 +51,23 @@ Compact listing is now restricted to the first generated component. A real-Git
 regression on nested compiler output verifies successful inspection and retained
 .env refusal. A read-only apply-safety probe on the exact formerly failing live
 path passed after the fix. Full batch reclamation remains to be verified.
+
+## Whole-directory proof and recovery
+
+With the nested-listing repair installed, the first Swift batch applied all 500
+candidates without skips or failures. Apparent reclaimed bytes were
+157676686403; observed APFS free-space increase was 160654548992, reaching about
+205 GB free. The next bounded batch was started from fresh state.
+
+A native probe of the full compiler-output subtree passed under the existing
+credential policy. The earlier filename-only inspection was overconservative:
+the existing dependency policy recognizes bundled client metadata. Checkouts
+with exact credential markers remain held. The binary-artifact subtree still
+exceeded the bounded ignored-leaf transcript even after the nested-path repair.
+
+The revised generated-directory proof requires empty tracked and unignored sets
+and a complete bounded recursive credential scan. A native read-only probe of
+the formerly overflowing binary-artifact subtree passed. The original credential
+regressions still pass, and a new regression rejects unignored content. No
+output or traversal bound has been raised. Whole-directory production apply
+requires the validated release artifact and a fresh plan.

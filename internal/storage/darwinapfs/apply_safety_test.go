@@ -671,9 +671,8 @@ func TestGeneratedArtifactPathAllowsNextBuildID(t *testing.T) {
 }
 
 // Large ignored trees must not require a filename transcript larger than the
-// authority output bound. Compact Git output still receives a complete walk.
-func TestLargeIgnoredTreeUsesCompactGitListingAndKeepsCredentialGate(t *testing.T) {
-	requireDarwinProbeTools(t)
+// authority output bound. The directory proof still performs a complete walk.
+func TestLargeIgnoredTreeUsesCompleteDirectoryProofAndKeepsCredentialGate(t *testing.T) {
 	repo := newGitProbeFixture(t, ".build/keep.txt", "generated", ".build/\n")
 	nested := filepath.Join(".build", strings.Repeat("x", 220))
 	if err := os.MkdirAll(filepath.Join(repo, nested), 0700); err != nil {
@@ -736,10 +735,17 @@ func TestNestedGeneratedDirectoryUsesBoundedLeavesAndKeepsCredentialGate(t *test
 	}
 }
 
-func TestCompactArtifactRootDoesNotIncludeDescendants(t *testing.T) {
-	for path, want := range map[string]bool{"desktop/.build": true, "web/node_modules": true, "desktop/.build/debug/ModuleCache": false, "web/node_modules/package/node_modules": false, "web": false} {
-		if got := compactArtifactRoot(path); got != want {
-			t.Errorf("%s: got %v want %v", path, got, want)
+func TestGeneratedDirectoryRejectsUnignoredContent(t *testing.T) {
+	repo := newGitProbeFixture(t, ".build/kept.txt", "mutable", ".build/*\n!.build/kept.txt\n")
+	runner := ExecApplyProbeRunner{}
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+		if name == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
 		}
+		return runner.Run(ctx, name, args...)
+	})
+	if v := a.ProbeApplySafety(filepath.Join(repo, ".build")); v.Safe || v.Code != "ignored_content_not_allowlisted" {
+		t.Fatalf("unignored content accepted: %+v", v)
 	}
 }

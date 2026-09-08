@@ -1913,3 +1913,12 @@ pace with producers. Neither setting guarantees bandwidth or a completion
 deadline; the native supervisor and kernel retain scheduling authority. The
 option changes no candidate safety gate, cleanup budget or other service.
 Invalid types, null and unknown values are configuration errors (exit 4).
+
+For an exact generated directory, the apply adapter may prove its whole contents
+without emitting an ignored-filename transcript: the tracked set and the
+unignored/untracked set must both be empty, and the complete bounded recursive
+credential inspection must pass. This is a conjunction, not an inference from an
+empty ignored listing. Non-generated parent targets retain the ignored-leaf
+allowlist check. Output overflow, incomplete traversal, ambiguous Git results,
+and any credential marker still refuse mutation. The capability reports the
+proof mechanism; this optimization changes no traversal or output budget.
