@@ -105,3 +105,14 @@ func Probe(value any, evidence string) contract.Constraint {
 func Unknown(value any) contract.Constraint {
 	return contract.Constraint{Value: value, Basis: "unknown", EvidenceKind: "unknown"}
 }
+
+// CapabilitiesFor keeps admission tied to the exact prescribed backing. A
+// multi-backing adapter's aggregate discovery cannot authorize another backing.
+func CapabilitiesFor(a Adapter, ref secretconfig.Reference, now time.Time) contract.CapabilitySet {
+	if selector, ok := a.(interface {
+		ForReference(secretconfig.Reference) Adapter
+	}); ok {
+		return selector.ForReference(ref).Capabilities(now)
+	}
+	return a.Capabilities(now)
+}

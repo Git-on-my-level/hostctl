@@ -157,3 +157,19 @@ Not implemented, and named here so the gap is not mistaken for a feature:
 external secret brokering or loader replacement, secret deletion, package
 mutation, managed-files auto/templating/copy, and the remaining operational
 classes named in SPEC §3.
+
+### Headless macOS credentials
+
+Explicit `file` secret prescriptions on macOS use the owner-only POSIX store,
+with mode 0600 items under mode 0700 directories. This is same-account access,
+not a hardware seal; encryption at rest remains volume-dependent and is not
+claimed. `unattended_if_absent` permits only atomic creation of the exact
+reviewed reference. Overwrite still requires an attended assertion. Keychain
+prescriptions retain their native graphical-session checks and never fall back
+to files. Darwin does not support `hardware_sealed` prescriptions.
+
+Aggregate Darwin capability discovery describes the file backing scope;
+`secrets resolve --ref NAME` checks the exact backing and returns only native
+selectors. Hostctl writes and doctor reads are audited. External native file
+reads bypass hostctl's journal and must enforce permissions before consuming
+bytes in process. No CLI envelope contains a credential.

@@ -1,0 +1,172 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M6",
+  "host_id": "darwin:D4141C94-BB7C-52ED-AB0F-094DD29D8958",
+  "interval": {
+    "started_at": "2026-09-07T21:33:18Z",
+    "ended_at": "2026-09-07T21:33:25Z"
+  },
+  "hostctl": {
+    "version": "headless-dev",
+    "binary_digest": "sha256:568e6a2a77ac179b08a74cfeb53237a4e4e58905f95d1b394e5f49f71e7dffcc"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file",
+    "commit": "0085b3938cc3450c000263e9ed32f06d8fb7c554",
+    "content_digest": "sha256:e1d001131557f8cc3e1351de7e72a66cecc1f4471dd3a296c9890a5dc9b137b4",
+    "state": "malformed"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:fe56dfd8da4e961ec66d9ff6de945f39214f5ff3ad439152cc37d921d8df8141",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-07T21:33:19Z",
+        "ended_at": "2026-09-07T21:33:20Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:20c65302b69ad1e2a23e361f60496265f007d2757cf5a4ccadf7dd4d4aadabc1",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-07T21:33:20Z",
+        "ended_at": "2026-09-07T21:33:22Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "secrets",
+        "status",
+        "--config",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file"
+      ],
+      "exit_code": 4,
+      "stdout_digest": "sha256:6adf26789c4f53dd735c1545501b6493e71cc6dda85ed911c5937c4a6212c205",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-07T21:33:22Z",
+        "ended_at": "2026-09-07T21:33:22Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:c1cf30d9c92498880bd7ec225f27949080f5dc1ab4032d00ed27960025d248b4",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-07T21:33:22Z",
+        "ended_at": "2026-09-07T21:33:24Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "reference_total",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /counts/total from: /Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64 secrets status --config /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file exited 4 (ok=false): config_not_ready: secrets operations require a ready prescription source"
+    },
+    {
+      "field": "reference_present",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /counts/present from: /Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64 secrets status --config /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file exited 4 (ok=false): config_not_ready: secrets operations require a ready prescription source"
+    },
+    {
+      "field": "reference_state",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /references/0/state from: /Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64 secrets status --config /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file exited 4 (ok=false): config_not_ready: secrets operations require a ready prescription source"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Typed file-scope capabilities without GUI or TPM assumptions",
+        "path": null,
+        "digest": "sha256:2060858d3e0334a7a55288cf822948a54f4f91db50b1b1a16a8390f4c98ed0a0",
+        "captured_at": "2026-09-07T21:33:18Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Typed file-scope capabilities without GUI or TPM assumptions",
+        "path": null,
+        "digest": "sha256:39127f3638344f8e888cfc0662c875e8363dbfcc0d4bdd3e3d58788637943e50",
+        "captured_at": "2026-09-07T21:33:24Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "CAPTURE FAILED (/opt/homebrew/bin/python3 /Volumes/scratch/worktrees/hostctl-headless-m1/scripts/headless-file-fixture/run.py exercise /Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64 /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file /Users/david/.local/share/hostctl-headless-fixture/value exited 1: Traceback (most recent call last):\n  File \"/Volumes/scratch/worktrees/hostctl-headless-m1/scripts/headless-file-fixture/run.py\", line 37, in \u003cmodule\u003e\n    assert code == 0 and e['result']['roundtrip_verified']; steps.append('unattended_create_roundtrip')\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError): Synthetic unattended create, no-clobber, independent native readback, audited doctor, mode refusal and exact cleanup",
+        "path": null,
+        "digest": "sha256:29225077338a9701a14d2abd0329fe0c58f3ab14aa1c641d3c9fd2d044a68db5",
+        "captured_at": "2026-09-07T21:33:24Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": false,
+  "notes": [
+    "hostctl_binary \"/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64\" resolved to /Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+    "structural quiescence basis: Compare filesystem identity and membership; live capacity counters and observation time may vary. Disposable secret mutation runs once after the status comparison.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:12bc8dc6074085aca068108edb0c707a5a08f6ebe9213c692e93ae72f6c09d8a after=sha256:0f2d0b0fe6952c134d00009332bd0557bd0b6b9dc97a453db690f8f2815f4d86",
+    "recipe /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/m1-headless-file.recipe.json sha256=sha256:ac98651fa5c3ea9dadd915b5c6f6d32aed6af140cc4d4a347a73c61466c4b5a3",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m1-headless-file-20260907.bundle.raw/, one file per digest",
+    "complete = false for 4 reason(s):",
+    "  - command \"/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64 secrets status --config /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file\" exited 4",
+    "  - the hostctl status command failed, so no status field has a hostctl value: /Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64 secrets status --config /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file exited 4 (ok=false): config_not_ready: secrets operations require a ready prescription source",
+    "  - after evidence[1] (command_output) could not be captured: /opt/homebrew/bin/python3 /Volumes/scratch/worktrees/hostctl-headless-m1/scripts/headless-file-fixture/run.py exercise /Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64 /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file /Users/david/.local/share/hostctl-headless-fixture/value exited 1: Traceback (most recent call last):\n  File \"/Volumes/scratch/worktrees/hostctl-headless-m1/scripts/headless-file-fixture/run.py\", line 37, in \u003cmodule\u003e\n    assert code == 0 and e['result']['roundtrip_verified']; steps.append('unattended_create_roundtrip')\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError",
+    "  - the structural inventory digest changed within the window; the window is discarded rather than explained after the fact"
+  ]
+}

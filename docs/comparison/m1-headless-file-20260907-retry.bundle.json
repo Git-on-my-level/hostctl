@@ -1,0 +1,187 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M6",
+  "host_id": "darwin:D4141C94-BB7C-52ED-AB0F-094DD29D8958",
+  "interval": {
+    "started_at": "2026-09-07T21:33:54Z",
+    "ended_at": "2026-09-07T21:33:59Z"
+  },
+  "hostctl": {
+    "version": "headless-dev",
+    "binary_digest": "sha256:568e6a2a77ac179b08a74cfeb53237a4e4e58905f95d1b394e5f49f71e7dffcc"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file",
+    "commit": "f004d64ded996650fa53821cc58a4e8fa7f28c3a",
+    "content_digest": "sha256:e1d001131557f8cc3e1351de7e72a66cecc1f4471dd3a296c9890a5dc9b137b4",
+    "state": "malformed"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:ba7a2e54beb9d74186b472f6069bf069952a7a69d992b091735f50e68fca577f",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-07T21:33:54Z",
+        "ended_at": "2026-09-07T21:33:54Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:344a587fcb9ea4836e2aa866572d47cb28db924964ec168296de7aee0a2f6a03",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-07T21:33:54Z",
+        "ended_at": "2026-09-07T21:33:55Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "secrets",
+        "status",
+        "--config",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:58d53d7dedcd22102241b3dd7f0a4939d4854275ffd3903bf0476b72888bfb91",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-07T21:33:55Z",
+        "ended_at": "2026-09-07T21:33:56Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/opt/homebrew/bin/python3",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/scripts/headless-file-fixture/run.py",
+        "status",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file",
+        "/Users/david/.local/share/hostctl-headless-fixture/value"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:05c67bc6faa95b8faaaff2b8d51a46b57b1a03680e0edcec17011a5c466477ea",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-07T21:33:56Z",
+        "ended_at": "2026-09-07T21:33:56Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:b1261b356f9dfba9490e34cd70fd29fbb7450eb8bd2931d575404f533b84d4ae",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-07T21:33:56Z",
+        "ended_at": "2026-09-07T21:33:56Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "reference_total",
+      "finding": "equal",
+      "hostctl_value": 1,
+      "incumbent_value": 1,
+      "evidence": "both implementations report 1."
+    },
+    {
+      "field": "reference_present",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "reference_state",
+      "finding": "equal",
+      "hostctl_value": "absent",
+      "incumbent_value": "absent",
+      "evidence": "hostctl's /references/0/state and the incumbent's /state decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Typed file-scope capabilities without GUI or TPM assumptions",
+        "path": null,
+        "digest": "sha256:e19146d7b734d8a9cd86bc994f6fe8481fef297738a318844edef0433baacf01",
+        "captured_at": "2026-09-07T21:33:54Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Typed file-scope capabilities without GUI or TPM assumptions",
+        "path": null,
+        "digest": "sha256:ea15b4c1a249ff254fc5eac7ad7a7368b16c29858a052d55fe899e994fb59a07",
+        "captured_at": "2026-09-07T21:33:56Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "Synthetic unattended create, no-clobber, independent native readback, audited doctor, mode refusal and exact cleanup",
+        "path": null,
+        "digest": "sha256:5499cbac573bf6f9850f6ed8ea9e74777fa8695131b935e963af3952c616a250",
+        "captured_at": "2026-09-07T21:33:57Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": false,
+  "notes": [
+    "hostctl_binary \"/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64\" resolved to /Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+    "structural quiescence basis: Compare filesystem identity and membership; live capacity counters and observation time may vary. Disposable secret mutation runs once after the status comparison.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:81becb607ecc1f7d4b7b0304daaa833be6340ca540b8d0affc23c29701dca18b after=sha256:abae3259d9893e238c1b6321b838e32deb92000cd5cdabde5e1f9a89045a0970",
+    "recipe /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/m1-headless-file.recipe.json sha256=sha256:ac98651fa5c3ea9dadd915b5c6f6d32aed6af140cc4d4a347a73c61466c4b5a3",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m1-headless-file-20260907-retry.bundle.raw/, one file per digest",
+    "complete = false for 1 reason(s):",
+    "  - the structural inventory digest changed within the window; the window is discarded rather than explained after the fact"
+  ]
+}

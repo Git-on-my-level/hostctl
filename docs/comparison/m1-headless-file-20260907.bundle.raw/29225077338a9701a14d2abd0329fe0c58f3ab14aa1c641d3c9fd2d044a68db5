@@ -1,0 +1,5 @@
+CAPTURE FAILED: /opt/homebrew/bin/python3 /Volumes/scratch/worktrees/hostctl-headless-m1/scripts/headless-file-fixture/run.py exercise /Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64 /Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file /Users/david/.local/share/hostctl-headless-fixture/value exited 1: Traceback (most recent call last):
+  File "/Volumes/scratch/worktrees/hostctl-headless-m1/scripts/headless-file-fixture/run.py", line 37, in <module>
+    assert code == 0 and e['result']['roundtrip_verified']; steps.append('unattended_create_roundtrip')
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

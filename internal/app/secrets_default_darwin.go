@@ -4,7 +4,7 @@ package app
 
 import (
 	"hostctl/internal/secrets"
-	"hostctl/internal/secrets/darwinkeychain"
+	"hostctl/internal/secrets/darwinstore"
 )
 
-func defaultSecretsAdapter() secrets.Adapter { return darwinkeychain.New() }
+func defaultSecretsAdapter() secrets.Adapter { return darwinstore.New() }

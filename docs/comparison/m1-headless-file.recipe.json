@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M6",
+  "host_id": "darwin:D4141C94-BB7C-52ED-AB0F-094DD29D8958",
+  "host_nick": "m1-mac-studio-headless",
+  "hostctl_binary": "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+  "config_path": "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file",
+  "quiescence": {
+    "basis": "Compare filesystem identity and membership; live capacity counters and observation time may vary. Disposable secret mutation runs once after the status comparison. APFS backing_pool.free_bytes is the same live free-space counter as capacity.free_bytes; identities and total capacities remain compared.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/devices/*/used_bytes",
+      "/capacity/backing_pool/free_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": [
+      "secrets",
+      "status"
+    ],
+    "incumbent_argv": [
+      "/opt/homebrew/bin/python3",
+      "/Volumes/scratch/worktrees/hostctl-headless-m1/scripts/headless-file-fixture/run.py",
+      "status",
+      "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+      "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file",
+      "/Users/david/.local/share/hostctl-headless-fixture/value"
+    ],
+    "incumbent_timeout_seconds": 30,
+    "fields": [
+      {
+        "field": "reference_total",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/total",
+        "incumbent_pointer": "/counts/total",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_present",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/present",
+        "incumbent_pointer": "/counts/present",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_state",
+        "kind": "exact",
+        "hostctl_pointer": "/references/0/state",
+        "incumbent_pointer": "/state"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "Typed file-scope capabilities without GUI or TPM assumptions",
+      "method": "command",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "capabilities",
+        "secrets"
+      ],
+      "timeout_seconds": 30
+    },
+    {
+      "kind": "command_output",
+      "description": "Synthetic unattended create, no-clobber, independent native readback, audited doctor, mode refusal and exact cleanup",
+      "method": "command",
+      "argv": [
+        "/opt/homebrew/bin/python3",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/scripts/headless-file-fixture/run.py",
+        "exercise",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/dist/hostctl_headless-dev_darwin_arm64",
+        "/Volumes/scratch/worktrees/hostctl-headless-m1/docs/comparison/fixtures/darwin-headless-file",
+        "/Users/david/.local/share/hostctl-headless-fixture/value"
+      ],
+      "timeout_seconds": 120,
+      "capture": "after"
+    }
+  ]
+}

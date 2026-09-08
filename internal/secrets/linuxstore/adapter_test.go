@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"hostctl/internal/secrets"
 	secretconfig "hostctl/internal/secrets/config"
@@ -152,5 +153,26 @@ func TestAbsentOnlyPublicationDoesNotClobberConcurrentWriter(t *testing.T) {
 	data, err := os.ReadFile(target)
 	if err != nil || string(data) != "existing-authority-value" {
 		t.Fatal("overwrote competing writer", err)
+	}
+}
+
+type panicRunner struct{}
+
+func (panicRunner) Run(context.Context, []string, io.Reader, io.Writer) error {
+	panic("file-only adapter invoked external authority")
+}
+func TestFileOnlyNeverInvokesSystemd(t *testing.T) {
+	a := NewFileStore()
+	a.Runner = panicRunner{}
+	if a.sealedAvailable() {
+		t.Fatal("file-only adapter claims hardware seal")
+	}
+	caps := a.Capabilities(time.Now())
+	if c := caps["secret_get"].Constraints["hardware_backed"]; c.Basis != "implementation" || c.Value != false {
+		t.Fatal("file-only hardware assurance must not claim a TPM probe")
+	}
+	ref := secretconfig.Reference{Backing: "hardware_sealed", Item: secretconfig.Item{Path: filepath.Join(t.TempDir(), "sealed")}}
+	if _, err := a.Presence(ref); !errors.Is(err, secrets.ErrBackingUnsupported) {
+		t.Fatal("unsupported backing accepted")
 	}
 }
