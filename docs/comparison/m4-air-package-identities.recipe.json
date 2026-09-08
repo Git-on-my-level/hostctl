@@ -1,0 +1,98 @@
+{
+  "schema_version": "1.0",
+  "milestone": "packages-authority-identities",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "host_nick": "m4-air",
+  "hostctl_binary": "./hostctl",
+  "config_path": "/Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host",
+  "quiescence": {
+    "basis": "Compare five predeclared package references with independent named Homebrew queries. No package mutation or refresh. Stable capacity identity brackets an active host; exact projected references must agree without numeric tolerance.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/capacity/backing_pool/free_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": [
+      "packages",
+      "status"
+    ],
+    "incumbent_argv": [
+      "/usr/bin/python3",
+      "/Users/dazheng/workspace/hostctl/scripts/comparison/incumbent-package-reference-status.py",
+      "/Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host/packages/packages.json",
+      "/opt/homebrew/bin/brew"
+    ],
+    "incumbent_timeout_seconds": 120,
+    "fields": [
+      {
+        "field": "references",
+        "kind": "exact",
+        "hostctl_pointer": "/references",
+        "incumbent_pointer": "/references"
+      },
+      {
+        "field": "reference_total",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/total",
+        "incumbent_pointer": "/counts/total",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_present",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/present",
+        "incumbent_pointer": "/counts/present",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_absent",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/absent",
+        "incumbent_pointer": "/counts/absent",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_current",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/current",
+        "incumbent_pointer": "/counts/current",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_outdated",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/outdated",
+        "incumbent_pointer": "/counts/outdated",
+        "tolerance": 0
+      },
+      {
+        "field": "reference_not_requested",
+        "kind": "numeric",
+        "hostctl_pointer": "/counts/not_requested",
+        "incumbent_pointer": "/counts/not_requested",
+        "tolerance": 0
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "Exact installed formula rack identity and versions with no auto-update",
+      "method": "command",
+      "argv": [
+        "/usr/bin/env",
+        "HOMEBREW_NO_AUTO_UPDATE=1",
+        "HOMEBREW_NO_ANALYTICS=1",
+        "/opt/homebrew/bin/brew",
+        "list",
+        "--formula",
+        "--versions"
+      ],
+      "timeout_seconds": 30
+    }
+  ]
+}

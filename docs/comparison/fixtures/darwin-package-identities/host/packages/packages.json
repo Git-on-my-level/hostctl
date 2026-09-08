@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "reviewed_at": "2026-09-08T13:40:00Z",
+  "valid_until": "2026-12-08T13:40:00Z",
+  "manager": "homebrew",
+  "references": {
+    "runtime": {
+      "authority": {
+        "name": "node@24",
+        "kind": "formula"
+      },
+      "expect": "present",
+      "description": "Read-only native package identity comparison; no installation or scheduling."
+    },
+    "service": {
+      "authority": {
+        "name": "redis",
+        "kind": "formula"
+      },
+      "expect": "catalog_current",
+      "description": "Read-only native package identity comparison; no installation or scheduling."
+    },
+    "renamed": {
+      "authority": {
+        "name": "sdl2",
+        "kind": "formula"
+      },
+      "expect": "catalog_current",
+      "description": "Read-only native package identity comparison; no installation or scheduling."
+    },
+    "tapped": {
+      "authority": {
+        "name": "getsentry/xcodebuildmcp/xcodebuildmcp",
+        "kind": "formula"
+      },
+      "expect": "catalog_current",
+      "description": "Read-only native package identity comparison; no installation or scheduling."
+    },
+    "orphan-presence": {
+      "authority": {
+        "name": "mutagen",
+        "kind": "formula"
+      },
+      "expect": "present",
+      "description": "Read-only native package identity comparison; no installation or scheduling."
+    }
+  },
+  "coverage": {
+    "min_present": 5
+  }
+}
