@@ -106,6 +106,12 @@ invalidates recorded evidence should fail loudly rather than quietly.
 
 ## Recorded runs
 
+- `m4-air-package-identities-20260908T1350` — complete native Homebrew
+  identity comparison: all eight fields agree across five exact references,
+  including renamed, tap-qualified and orphaned installed packages. Three
+  references remain correctly outdated. The refused `1348` source-isolation
+  run is retained. See `m4-air-package-identities-findings.md`.
+
 - `m4-air-worktree-reclaim-v1-20260831T033850Z` — complete read-only
   whole-worktree comparison from the clean detached `review` prescription.
   Eligible mutation targets agree exactly at zero with no hostctl-only eligible

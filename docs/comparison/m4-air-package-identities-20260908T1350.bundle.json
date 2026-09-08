@@ -1,0 +1,317 @@
+{
+  "schema_version": "1.0",
+  "milestone": "packages-authority-identities",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "interval": {
+    "started_at": "2026-09-08T13:48:42Z",
+    "ended_at": "2026-09-08T13:48:50Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:3be0eafc9eed328970774501c0d426e6f5834e2faa368b8b9f2804a32580dd7e"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Volumes/scratch/worktrees/hostctl-package-identities-e85c3a1/docs/comparison/fixtures/darwin-package-identities/host",
+    "commit": "e85c3a1fcadc0405e2eaa7ffe641abe36cc7ce7d",
+    "content_digest": "sha256:998d62b55255020cadbcceaecf1f39c9d133a659de36b1cd4012dd0ec78d1995",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:1aa197a5cedc3db6652f1e28dac6c1b0d4cbd46904de952a06ddcb6d0ac9c298",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T13:48:42Z",
+        "ended_at": "2026-09-08T13:48:42Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/scratch/worktrees/hostctl-package-identities-e85c3a1/docs/comparison/fixtures/darwin-package-identities/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:1b80e994db38ac873d052150e0dfd35fcb54cd99917b458706f3af1260dc7e77",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T13:48:42Z",
+        "ended_at": "2026-09-08T13:48:43Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "packages",
+        "status",
+        "--config",
+        "/Volumes/scratch/worktrees/hostctl-package-identities-e85c3a1/docs/comparison/fixtures/darwin-package-identities/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:73dfdf754fe7c1cd16ec069814bfa5364919ed061bb5a084153cfb58954b0be8",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T13:48:43Z",
+        "ended_at": "2026-09-08T13:48:46Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/dazheng/workspace/hostctl/scripts/comparison/incumbent-package-reference-status.py",
+        "/Volumes/scratch/worktrees/hostctl-package-identities-e85c3a1/docs/comparison/fixtures/darwin-package-identities/host/packages/packages.json",
+        "/opt/homebrew/bin/brew"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:382b0b86e9ede1b7e6870c44adb71ec5f86408ab858b32726d4d80b3d1adfde2",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T13:48:46Z",
+        "ended_at": "2026-09-08T13:48:48Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/scratch/worktrees/hostctl-package-identities-e85c3a1/docs/comparison/fixtures/darwin-package-identities/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:711fd4102405e6787dd0850a1a19c7419dcf0ed209d04001b6e503e50c2ebc60",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T13:48:48Z",
+        "ended_at": "2026-09-08T13:48:49Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "references",
+      "finding": "equal",
+      "hostctl_value": [
+        {
+          "authority_kind": "formula",
+          "authority_name": "mutagen",
+          "catalog_state": "not_requested",
+          "expect": "present",
+          "name": "orphan-presence",
+          "observed_versions": [
+            "0.18.1"
+          ],
+          "state": "present"
+        },
+        {
+          "authority_kind": "formula",
+          "authority_name": "sdl2",
+          "catalog_state": "outdated",
+          "expect": "catalog_current",
+          "name": "renamed",
+          "observed_versions": [
+            "2.32.10"
+          ],
+          "state": "present"
+        },
+        {
+          "authority_kind": "formula",
+          "authority_name": "node@24",
+          "catalog_state": "not_requested",
+          "expect": "present",
+          "name": "runtime",
+          "observed_versions": [
+            "24.18.0"
+          ],
+          "state": "present"
+        },
+        {
+          "authority_kind": "formula",
+          "authority_name": "redis",
+          "catalog_state": "outdated",
+          "expect": "catalog_current",
+          "name": "service",
+          "observed_versions": [
+            "8.8.0"
+          ],
+          "state": "present"
+        },
+        {
+          "authority_kind": "formula",
+          "authority_name": "getsentry/xcodebuildmcp/xcodebuildmcp",
+          "catalog_state": "outdated",
+          "expect": "catalog_current",
+          "name": "tapped",
+          "observed_versions": [
+            "2.6.2"
+          ],
+          "state": "present"
+        }
+      ],
+      "incumbent_value": [
+        {
+          "authority_kind": "formula",
+          "authority_name": "mutagen",
+          "catalog_state": "not_requested",
+          "expect": "present",
+          "name": "orphan-presence",
+          "observed_versions": [
+            "0.18.1"
+          ],
+          "state": "present"
+        },
+        {
+          "authority_kind": "formula",
+          "authority_name": "sdl2",
+          "catalog_state": "outdated",
+          "expect": "catalog_current",
+          "name": "renamed",
+          "observed_versions": [
+            "2.32.10"
+          ],
+          "state": "present"
+        },
+        {
+          "authority_kind": "formula",
+          "authority_name": "node@24",
+          "catalog_state": "not_requested",
+          "expect": "present",
+          "name": "runtime",
+          "observed_versions": [
+            "24.18.0"
+          ],
+          "state": "present"
+        },
+        {
+          "authority_kind": "formula",
+          "authority_name": "redis",
+          "catalog_state": "outdated",
+          "expect": "catalog_current",
+          "name": "service",
+          "observed_versions": [
+            "8.8.0"
+          ],
+          "state": "present"
+        },
+        {
+          "authority_kind": "formula",
+          "authority_name": "getsentry/xcodebuildmcp/xcodebuildmcp",
+          "catalog_state": "outdated",
+          "expect": "catalog_current",
+          "name": "tapped",
+          "observed_versions": [
+            "2.6.2"
+          ],
+          "state": "present"
+        }
+      ],
+      "evidence": "hostctl's /references and the incumbent's /references decode to the same JSON value"
+    },
+    {
+      "field": "reference_total",
+      "finding": "equal",
+      "hostctl_value": 5,
+      "incumbent_value": 5,
+      "evidence": "both implementations report 5."
+    },
+    {
+      "field": "reference_present",
+      "finding": "equal",
+      "hostctl_value": 5,
+      "incumbent_value": 5,
+      "evidence": "both implementations report 5."
+    },
+    {
+      "field": "reference_absent",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "reference_current",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "reference_outdated",
+      "finding": "equal",
+      "hostctl_value": 3,
+      "incumbent_value": 3,
+      "evidence": "both implementations report 3."
+    },
+    {
+      "field": "reference_not_requested",
+      "finding": "equal",
+      "hostctl_value": 2,
+      "incumbent_value": 2,
+      "evidence": "both implementations report 2."
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Exact installed formula rack identity and versions with no auto-update",
+        "path": null,
+        "digest": "sha256:d9be833c7d7b2ab30213c05a750f6a2e376cf162e68e857318f180313612471b",
+        "captured_at": "2026-09-08T13:48:42Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Exact installed formula rack identity and versions with no auto-update",
+        "path": null,
+        "digest": "sha256:d9be833c7d7b2ab30213c05a750f6a2e376cf162e68e857318f180313612471b",
+        "captured_at": "2026-09-08T13:48:49Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"./hostctl\" resolved to /Users/dazheng/workspace/hostctl/hostctl",
+    "structural quiescence basis: Compare five predeclared package references with independent named Homebrew queries. No package mutation or refresh. Stable capacity identity brackets an active host; exact projected references must agree without numeric tolerance.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:290ef0533fb91a8581020d7718c5617224e32db0957d1734d8515506964cf5f4 after=sha256:290ef0533fb91a8581020d7718c5617224e32db0957d1734d8515506964cf5f4",
+    "recipe /Users/dazheng/workspace/hostctl/docs/comparison/m4-air-package-identities.recipe.json sha256=sha256:009be6f880eea6f997164f8e3db9d67dc173a1c3ed2e5f13b0c40e892d205ab6",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m4-air-package-identities-20260908T1350.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}
