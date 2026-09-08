@@ -219,6 +219,37 @@ type evaluatedCandidate struct {
 	pinned    bool
 }
 
+// TrackedStateCache shares the immutable tracked-content result for a
+// worktree across storage classes in one planning pass. Artifact classes often
+// inspect the same worktree; repeating `git status` once per class made an
+// unattended run spend most of its budget in duplicate subprocesses. The
+// cache is per invocation, so a later run always rechecks live state.
+type TrackedStateCache struct {
+	mu     sync.Mutex
+	states map[string]vcs.TrackedState
+}
+
+func NewTrackedStateCache() *TrackedStateCache {
+	return &TrackedStateCache{states: map[string]vcs.TrackedState{}}
+}
+
+func (c *TrackedStateCache) inspect(ctx context.Context, path string) vcs.TrackedState {
+	if c == nil {
+		return vcs.InspectTrackedContext(ctx, path)
+	}
+	// Hold the small cache lock across the probe. This serialises duplicate
+	// probes for the same key when classes run concurrently and avoids a stampede
+	// of git processes against a large shared worktree forest.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state, ok := c.states[path]; ok {
+		return state
+	}
+	state := vcs.InspectTrackedContext(ctx, path)
+	c.states[path] = state
+	return state
+}
+
 func Evaluate(name string, class config.Class, now time.Time) Report {
 	return EvaluateContext(context.Background(), name, class, now, nil)
 }
@@ -231,12 +262,18 @@ func EvaluateWithPressure(name string, class config.Class, now time.Time, pressu
 // authority calls and filesystem walks retain their own shorter bounds, so a
 // caller cannot accidentally reset the class deadline for every candidate.
 func EvaluateContext(parent context.Context, name string, class config.Class, now time.Time, pressures ...*PressureEvidence) Report {
-	if parent == nil {
-		parent = context.Background()
-	}
 	var pressure *PressureEvidence
 	if len(pressures) > 0 {
 		pressure = pressures[0]
+	}
+	return EvaluateContextWithCache(parent, name, class, now, pressure, nil)
+}
+
+// EvaluateContextWithCache is EvaluateContext with an invocation-scoped cache
+// for tracked-state probes shared by concurrently evaluated classes.
+func EvaluateContextWithCache(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache) Report {
+	if parent == nil {
+		parent = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(parent, evaluationTimeout(class))
 	defer cancel()
@@ -358,7 +395,7 @@ func EvaluateContext(parent context.Context, name string, class config.Class, no
 	// immutable while candidates are evaluated concurrently.
 	for _, worktree := range report.candidateWorktrees {
 		if _, ok := report.trackedStates[worktree]; !ok {
-			report.trackedStates[worktree] = vcs.InspectTrackedContext(ctx, worktree)
+			report.trackedStates[worktree] = trackedCache.inspect(ctx, worktree)
 		}
 	}
 

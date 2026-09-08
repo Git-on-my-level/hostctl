@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"hostctl/internal/config"
@@ -966,13 +968,68 @@ func evaluateClasses(storage *config.Storage, now time.Time) map[string]storagee
 }
 
 func evaluateClassesWithPressure(storage *config.Storage, now time.Time, pressure *storageeval.PressureEvidence) map[string]storageeval.Report {
-	reports := make(map[string]storageeval.Report, len(storage.Classes))
-	for name, class := range storage.Classes {
-		if pressure == nil {
-			reports[name] = storageeval.Evaluate(name, class, now)
-		} else {
-			reports[name] = storageeval.EvaluateWithPressure(name, class, now, *pressure)
-		}
+	if storage == nil {
+		return map[string]storageeval.Report{}
+	}
+	// A class deadline is not a whole-run deadline. With the old sequential
+	// loop, eight classes with their permitted 10-minute evaluations could hold
+	// the storage lock for more than an hour, so an hourly supervisor pass did
+	// not provide useful pressure relief. Share the configured planning budget
+	// across a small, bounded class worker pool. Results are merged in sorted
+	// name order below, keeping evidence and plan ordering deterministic while
+	// allowing independent read-only class walks to overlap.
+	names := sortedNames(storage.Classes)
+	reports := make(map[string]storageeval.Report, len(names))
+	if len(names) == 0 {
+		return reports
+	}
+	planningTimeout := 15 * time.Minute
+	if storage.Automatic.PlanningTimeoutSeconds != nil && *storage.Automatic.PlanningTimeoutSeconds >= 1 && *storage.Automatic.PlanningTimeoutSeconds <= 900 {
+		planningTimeout = time.Duration(*storage.Automatic.PlanningTimeoutSeconds) * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), planningTimeout)
+	defer cancel()
+	workers := 2
+	if len(names) < workers {
+		workers = len(names)
+	}
+	trackedCache := storageeval.NewTrackedStateCache()
+	type result struct {
+		name   string
+		report storageeval.Report
+	}
+	jobs := make(chan string)
+	results := make(chan result, len(names))
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for name := range jobs {
+				class := storage.Classes[name]
+				var report storageeval.Report
+				if pressure == nil {
+					report = storageeval.EvaluateContextWithCache(ctx, name, class, now, nil, trackedCache)
+				} else {
+					report = storageeval.EvaluateContextWithCache(ctx, name, class, now, pressure, trackedCache)
+				}
+				results <- result{name: name, report: report}
+			}
+		}()
+	}
+	for _, name := range names {
+		jobs <- name
+	}
+	close(jobs)
+	wg.Wait()
+	close(results)
+	ordered := make([]result, 0, len(names))
+	for item := range results {
+		ordered = append(ordered, item)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].name < ordered[j].name })
+	for _, item := range ordered {
+		reports[item.name] = item.report
 	}
 	return reports
 }
