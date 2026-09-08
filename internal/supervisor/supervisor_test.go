@@ -3,6 +3,7 @@ package supervisor
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,6 +28,138 @@ func (f *fakeRunner) Run(name string, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, key)
 	r := f.replies[key]
 	return []byte(r.out), r.err
+}
+
+func darwinLaunchdReplies(extra map[string]struct {
+	out string
+	err error
+}) map[string]struct {
+	out string
+	err error
+} {
+	domain := fmt.Sprintf("launchctl print gui/%d", os.Getuid())
+	replies := map[string]struct {
+		out string
+		err error
+	}{domain: {out: "domain active"}}
+	for key, reply := range extra {
+		replies[key] = reply
+	}
+	return replies
+}
+
+func TestLaunchdObservationInstalledPlistAbsentGUIDomain(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	spec, paths := fixture()
+	home := t.TempDir()
+	paths.Home = home
+	paths.ReceiptPath = filepath.Join(home, "runtime", "storage-auto.json")
+	artifacts, err := New("darwin", &fakeRunner{replies: darwinLaunchdReplies(map[string]struct {
+		out string
+		err error
+	}{fmt.Sprintf("launchctl print gui/%d", os.Getuid()): {err: errors.New("domain absent")}})}).Derive(spec, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := install(artifacts); err != nil {
+		t.Fatal(err)
+	}
+	state := ObserveAt(New("darwin", &fakeRunner{replies: darwinLaunchdReplies(map[string]struct {
+		out string
+		err error
+	}{fmt.Sprintf("launchctl print gui/%d", os.Getuid()): {err: errors.New("domain absent")}})}), spec, paths, artifacts, now)
+	if state.Available || state.Loaded || state.WillSurviveReboot {
+		t.Fatalf("state=%+v", state)
+	}
+	if !state.Writable || !state.Installed {
+		t.Fatalf("installed observation lost: %+v", state)
+	}
+	if !strings.Contains(state.Evidence, "login") {
+		t.Fatalf("evidence=%q", state.Evidence)
+	}
+}
+
+func TestLaunchdObservationLoadedHealthyHeadedJob(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	spec, paths := fixture()
+	home := t.TempDir()
+	paths.Home = home
+	paths.ReceiptPath = filepath.Join(home, "runtime", "storage-auto.json")
+	writeMaintenanceReceipt(t, paths.ReceiptPath, "succeeded", now.Add(-time.Hour), now.Add(-30*time.Minute), 0)
+	artifacts, err := New("darwin", &fakeRunner{}).Derive(spec, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := install(artifacts); err != nil {
+		t.Fatal(err)
+	}
+	unitKey := fmt.Sprintf("launchctl print gui/%d/dev.hostctl.storage-auto", os.Getuid())
+	r := &fakeRunner{replies: darwinLaunchdReplies(map[string]struct {
+		out string
+		err error
+	}{unitKey: {out: "active count = 1\nstate = running"}})}
+	state := ObserveAt(New("darwin", r), spec, paths, artifacts, now)
+	if !state.Available || !state.Installed || !state.Loaded || !state.Active || state.WillSurviveReboot {
+		t.Fatalf("state=%+v", state)
+	}
+	if state.Run.Status != "healthy" {
+		t.Fatalf("run=%+v", state.Run)
+	}
+}
+
+func TestLaunchdObservationHealthyReceiptUnloadedJob(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	spec, paths := fixture()
+	home := t.TempDir()
+	paths.Home = home
+	paths.ReceiptPath = filepath.Join(home, "runtime", "storage-auto.json")
+	writeMaintenanceReceipt(t, paths.ReceiptPath, "succeeded", now.Add(-time.Hour), now.Add(-30*time.Minute), 0)
+	artifacts, err := New("darwin", &fakeRunner{}).Derive(spec, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := install(artifacts); err != nil {
+		t.Fatal(err)
+	}
+	unitKey := fmt.Sprintf("launchctl print gui/%d/dev.hostctl.storage-auto", os.Getuid())
+	r := &fakeRunner{replies: darwinLaunchdReplies(map[string]struct {
+		out string
+		err error
+	}{unitKey: {err: launchdProbeExit(113)}})}
+	state := ObserveAt(New("darwin", r), spec, paths, artifacts, now)
+	if !state.Available || !state.Installed || state.Loaded || state.WillSurviveReboot {
+		t.Fatalf("state=%+v", state)
+	}
+	if state.Run.Status != "healthy" {
+		t.Fatalf("run=%+v", state.Run)
+	}
+}
+
+func TestLaunchdObservationCommandProbeFailure(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	spec, paths := fixture()
+	home := t.TempDir()
+	paths.Home = home
+	paths.ReceiptPath = filepath.Join(home, "runtime", "storage-auto.json")
+	artifacts, err := New("darwin", &fakeRunner{}).Derive(spec, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := install(artifacts); err != nil {
+		t.Fatal(err)
+	}
+	unitKey := fmt.Sprintf("launchctl print gui/%d/dev.hostctl.storage-auto", os.Getuid())
+	r := &fakeRunner{replies: darwinLaunchdReplies(map[string]struct {
+		out string
+		err error
+	}{unitKey: {err: errors.New("launchctl: operation not permitted")}})}
+	state := ObserveAt(New("darwin", r), spec, paths, artifacts, now)
+	if state.Available || state.Loaded || !strings.Contains(state.Evidence, "could not be observed") {
+		t.Fatalf("state=%+v", state)
+	}
+	if !state.Installed {
+		t.Fatalf("installed observation lost: %+v", state)
+	}
 }
 
 func fixture() (config.Supervisor, Paths) {
@@ -174,10 +307,10 @@ func TestEnableRefusesObservedIncumbent(t *testing.T) {
 	paths.Binary = "/bin/hostctl"
 	paths.Config = "/config"
 	incumbentKey := "launchctl print " + spec.PreviousAuthority.Unit
-	r := &fakeRunner{replies: map[string]struct {
+	r := &fakeRunner{replies: darwinLaunchdReplies(map[string]struct {
 		out string
 		err error
-	}{incumbentKey: {out: "state = not running"}}}
+	}{incumbentKey: {out: "state = not running"}})}
 	a := New("darwin", r)
 	artifacts, _ := a.Derive(spec, paths)
 	if err := install(artifacts); err != nil {
@@ -289,7 +422,11 @@ func TestRunEvidenceDistinguishesReceiptStatesOnBothUserSupervisors(t *testing.T
 				if err != nil {
 					t.Fatal(err)
 				}
-				state := ObserveAt(New(goos, &fakeRunner{}), spec, paths, artifacts, now)
+				var runner Runner = &fakeRunner{}
+				if goos == "darwin" {
+					runner = &fakeRunner{replies: darwinLaunchdReplies(nil)}
+				}
+				state := ObserveAt(New(goos, runner), spec, paths, artifacts, now)
 				if state.Run.Status != tc.want || state.Run.Freshness.Status != tc.freshness {
 					t.Fatalf("run=%+v want status=%s freshness=%s", state.Run, tc.want, tc.freshness)
 				}
@@ -325,7 +462,7 @@ func TestRunEvidenceUsesConfiguredFreshness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := ObserveAt(New("darwin", &fakeRunner{}), spec, paths, artifacts, now)
+	state := ObserveAt(New("darwin", &fakeRunner{replies: darwinLaunchdReplies(nil)}), spec, paths, artifacts, now)
 	if state.Run.Status != "stale" || state.Run.Freshness.MaxAgeSeconds != 60 || !state.Run.Freshness.Configured {
 		t.Fatalf("configured freshness was not applied: %+v", state.Run)
 	}
@@ -385,6 +522,12 @@ type lifecycleRunner struct {
 func (r *lifecycleRunner) Run(name string, args ...string) ([]byte, error) {
 	joined := strings.Join(args, " ")
 	if r.goos == "darwin" {
+		if strings.HasPrefix(joined, "print gui/") {
+			target := strings.TrimPrefix(joined, "print ")
+			if strings.Count(target, "/") == 1 {
+				return []byte("domain active"), nil
+			}
+		}
 		if strings.Contains(joined, "dev.hostctl.storage-auto") {
 			if strings.Contains(joined, "bootstrap") {
 				r.loaded = true
@@ -603,3 +746,8 @@ func TestResourcePriorityIsExplicitAndDefaultBytesStayStable(t *testing.T) {
 		})
 	}
 }
+
+type launchdProbeExit int
+
+func (e launchdProbeExit) Error() string { return fmt.Sprintf("exit status %d", e) }
+func (e launchdProbeExit) ExitCode() int { return int(e) }

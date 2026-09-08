@@ -90,7 +90,7 @@ func supervisorCapabilities(state supervisor.State, now time.Time) contract.Capa
 	if state.Available {
 		status = "degraded"
 		probeState = "partial"
-		if state.Run.Status == "healthy" {
+		if state.Loaded && state.Run.Status == "healthy" {
 			status = "supported"
 			probeState = "complete"
 		}

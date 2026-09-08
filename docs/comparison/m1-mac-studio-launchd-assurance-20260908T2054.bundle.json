@@ -1,0 +1,156 @@
+{
+  "schema_version": "1.0",
+  "milestone": "launchd-scheduler-native-assurance",
+  "host_id": "darwin:D4141C94-BB7C-52ED-AB0F-094DD29D8958",
+  "interval": {
+    "started_at": "2026-09-08T20:51:30Z",
+    "ended_at": "2026-09-08T20:51:32Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:2e9523d9ff84d2d0c1f260c41a46ed1793798f259a494d5bce27805574ba12d0"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio",
+    "commit": "fe9a4a81613cbee5d89d7f2af05e86f2fd856c51",
+    "content_digest": "sha256:7454e4bf8e9d99e4a8e85e099c3a341e94905be07aa1d1a9e8f90ce610d47689",
+    "state": "malformed"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:ed0699d5ad1c775bb4c028d6c81441e144d268ea3f6f361c4e1c81228afc6d74",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:51:30Z",
+        "ended_at": "2026-09-08T20:51:31Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:cd96dd1bb10b4b87dc64167da05b8597c32d128475acac8b09f4da5455ab8890",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:51:31Z",
+        "ended_at": "2026-09-08T20:51:31Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+        "capabilities",
+        "supervisor",
+        "--config",
+        "/Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio"
+      ],
+      "exit_code": 4,
+      "stdout_digest": "sha256:251c95f1aca16c5ee7c1a4539de704a4f1f79f8b47fa28a95339f1c16dec3c8f",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:51:31Z",
+        "ended_at": "2026-09-08T20:51:32Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:e1fee56e0f2d6cb8491cee6aa3f381f64b239cdecba7831e0c1e5d729f3e93c2",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:51:32Z",
+        "ended_at": "2026-09-08T20:51:32Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "available",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /state/available from: /Users/david/.local/state/hostctl-schedule-assurance/hostctl capabilities supervisor --config /Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio exited 4 (ok=false): config_not_ready: supervisor capability projection requires a ready prescription"
+    },
+    {
+      "field": "loaded",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /state/loaded from: /Users/david/.local/state/hostctl-schedule-assurance/hostctl capabilities supervisor --config /Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio exited 4 (ok=false): config_not_ready: supervisor capability projection requires a ready prescription"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Exact GUI domain and derived job native observation with exit classifications",
+        "path": null,
+        "digest": "sha256:c27e0ecec9dc2020b0ee6dc8effff01a11f2b5843ca7556f3884c8002418db45",
+        "captured_at": "2026-09-08T20:51:30Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Exact GUI domain and derived job native observation with exit classifications",
+        "path": null,
+        "digest": "sha256:c27e0ecec9dc2020b0ee6dc8effff01a11f2b5843ca7556f3884c8002418db45",
+        "captured_at": "2026-09-08T20:51:32Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": false,
+  "notes": [
+    "hostctl_binary \"/Users/david/.local/state/hostctl-schedule-assurance/hostctl\" resolved to /Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+    "structural quiescence basis: Read-only native GUI domain and exact derived job observations. Storage inventory brackets host and filesystem identity; changing utilization counters are not scheduling evidence. No login, logout, loading or unloading occurs during recording.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:cf4cf216f72c74a82ba201519d42437f9fffa78ab1d5edb206038377515ad619 after=sha256:cf4cf216f72c74a82ba201519d42437f9fffa78ab1d5edb206038377515ad619",
+    "recipe /Users/david/.local/state/hostctl-schedule-assurance/m1-mac-studio-launchd-assurance.recipe.json sha256=sha256:e811bfecef262e64b936edc1c47da6679e35fe96ed5b48dd09902d342d099133",
+    "recipe git state: NOT TRACKED by git, so its tolerances cannot be shown to have been fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m1-mac-studio-launchd-assurance-20260908T2054.bundle.raw/, one file per digest",
+    "complete = false for 2 reason(s):",
+    "  - command \"/Users/david/.local/state/hostctl-schedule-assurance/hostctl capabilities supervisor --config /Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio\" exited 4",
+    "  - the hostctl status command failed, so no status field has a hostctl value: /Users/david/.local/state/hostctl-schedule-assurance/hostctl capabilities supervisor --config /Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio exited 4 (ok=false): config_not_ready: supervisor capability projection requires a ready prescription"
+  ]
+}

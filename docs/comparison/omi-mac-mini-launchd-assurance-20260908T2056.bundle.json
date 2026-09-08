@@ -1,0 +1,168 @@
+{
+  "schema_version": "1.0",
+  "milestone": "launchd-scheduler-native-assurance",
+  "host_id": "darwin:4774E7BC-8D46-5601-9E11-32B955C62CF0",
+  "interval": {
+    "started_at": "2026-09-08T20:54:39Z",
+    "ended_at": "2026-09-08T20:54:41Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:afa75293df17c80dd08d416836c7db3b354245f436df427f55fe144fb2fcf5ab"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/omibot/Library/Application Support/hostctl/config-source/checkout/hosts/omi-mac-mini",
+    "commit": "e3c2ff12d8d68a1bcb8f06644a8feef83a6be2ff",
+    "content_digest": "sha256:3e2a61482aba47f09703334d7afc7212fd069efe6b06674f7850869c21735485",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/omibot/.local/state/hostctl-schedule-assurance/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:1c9114dd2bfdec0131c0ab8f169b7ec1bbf2a5a19b5b0ad205b6c23503658907",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:39Z",
+        "ended_at": "2026-09-08T20:54:40Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/omibot/.local/state/hostctl-schedule-assurance/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/omibot/Library/Application Support/hostctl/config-source/checkout/hosts/omi-mac-mini"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:a3a712b150a2d7ef19780fcaff4e854417a815b074a0cfb38a550636c0648bcf",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:40Z",
+        "ended_at": "2026-09-08T20:54:40Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/omibot/.local/state/hostctl-schedule-assurance/hostctl",
+        "capabilities",
+        "supervisor",
+        "--config",
+        "/Users/omibot/Library/Application Support/hostctl/config-source/checkout/hosts/omi-mac-mini"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:3991efaeb625b9869243765528c5124686dcde48df126394344d1107ab11f4ff",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:40Z",
+        "ended_at": "2026-09-08T20:54:40Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/omibot/.local/state/hostctl-schedule-assurance/incumbent-launchd-scheduler.py"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:3e61ff553a71fb40c19c4a57cb3a4401cb5dbefa6c8946d1294b61991b2254d5",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:40Z",
+        "ended_at": "2026-09-08T20:54:40Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/omibot/.local/state/hostctl-schedule-assurance/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/omibot/Library/Application Support/hostctl/config-source/checkout/hosts/omi-mac-mini"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:7151839757054efd89130182ec8aa6136410023acb3722ecb12f870f59567ad8",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:40Z",
+        "ended_at": "2026-09-08T20:54:41Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "available",
+      "finding": "equal",
+      "hostctl_value": false,
+      "incumbent_value": false,
+      "evidence": "hostctl's /state/available and the incumbent's /available decode to the same JSON value"
+    },
+    {
+      "field": "loaded",
+      "finding": "equal",
+      "hostctl_value": false,
+      "incumbent_value": false,
+      "evidence": "hostctl's /state/loaded and the incumbent's /loaded decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Exact GUI domain and derived job native observation with exit classifications",
+        "path": null,
+        "digest": "sha256:3e61ff553a71fb40c19c4a57cb3a4401cb5dbefa6c8946d1294b61991b2254d5",
+        "captured_at": "2026-09-08T20:54:39Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Exact GUI domain and derived job native observation with exit classifications",
+        "path": null,
+        "digest": "sha256:3e61ff553a71fb40c19c4a57cb3a4401cb5dbefa6c8946d1294b61991b2254d5",
+        "captured_at": "2026-09-08T20:54:41Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/Users/omibot/.local/state/hostctl-schedule-assurance/hostctl\" resolved to /Users/omibot/.local/state/hostctl-schedule-assurance/hostctl",
+    "structural quiescence basis: Read-only native GUI domain and exact derived job observations. Storage inventory brackets host and filesystem identity; changing utilization counters are not scheduling evidence. No login, logout, loading or unloading occurs during recording.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:5fa6ef11991ca32250d5204647a0714a40117a4d09781d8e38da14cf4ba77041 after=sha256:5fa6ef11991ca32250d5204647a0714a40117a4d09781d8e38da14cf4ba77041",
+    "recipe /Users/omibot/.local/state/hostctl-schedule-assurance/omi-mac-mini-launchd-assurance.recipe.json sha256=sha256:b85e914dc4acd2c379b964245d986e96ae6fe6d1f2f9102b5a7c519dfc9de753",
+    "recipe git state: NOT TRACKED by git, so its tolerances cannot be shown to have been fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in omi-mac-mini-launchd-assurance-20260908T2056.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

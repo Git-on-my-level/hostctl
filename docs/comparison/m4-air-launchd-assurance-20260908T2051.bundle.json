@@ -1,0 +1,168 @@
+{
+  "schema_version": "1.0",
+  "milestone": "launchd-scheduler-native-assurance",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "interval": {
+    "started_at": "2026-09-08T20:50:01Z",
+    "ended_at": "2026-09-08T20:50:04Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:2e9523d9ff84d2d0c1f260c41a46ed1793798f259a494d5bce27805574ba12d0"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m4-air",
+    "commit": "fe9a4a81613cbee5d89d7f2af05e86f2fd856c51",
+    "content_digest": "sha256:143fb0d49e72d19d5a7dbc302d3f6d826e5ce435201a3dd1e4c93f5773cdef58",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/state/hostctl-schedule-assurance/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:b73a8f4b8904f29e08e1d28171cf78b967a95106515ced2db0ed3516616e3b60",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:50:01Z",
+        "ended_at": "2026-09-08T20:50:02Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/state/hostctl-schedule-assurance/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m4-air"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:ebd92004e326971f0af723efab96ac27f0ce95fb41be3a099e7afe51bb24bfd3",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:50:02Z",
+        "ended_at": "2026-09-08T20:50:03Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/state/hostctl-schedule-assurance/hostctl",
+        "capabilities",
+        "supervisor",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m4-air"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:1604ed28e39587ee1806f7e051c6eca315954158b8e9087590211a38f7b22b6e",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:50:03Z",
+        "ended_at": "2026-09-08T20:50:03Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/dazheng/.local/state/hostctl-schedule-assurance/incumbent-launchd-scheduler.py"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:000881ad559038e6dac4a9596c3dd5a86ac319bc640f03b2ebacae6ff470e316",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:50:03Z",
+        "ended_at": "2026-09-08T20:50:03Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/dazheng/.local/state/hostctl-schedule-assurance/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m4-air"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:7d9fff1f61064a943aa9b147713157e269f730bd22360686abc6144e235d57d1",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:50:03Z",
+        "ended_at": "2026-09-08T20:50:04Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "available",
+      "finding": "unequal",
+      "hostctl_value": false,
+      "incumbent_value": true,
+      "evidence": "hostctl's /state/available and the incumbent's /available decode to different JSON values"
+    },
+    {
+      "field": "loaded",
+      "finding": "equal",
+      "hostctl_value": false,
+      "incumbent_value": false,
+      "evidence": "hostctl's /state/loaded and the incumbent's /loaded decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Exact GUI domain and derived job native observation with exit classifications",
+        "path": null,
+        "digest": "sha256:000881ad559038e6dac4a9596c3dd5a86ac319bc640f03b2ebacae6ff470e316",
+        "captured_at": "2026-09-08T20:50:01Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Exact GUI domain and derived job native observation with exit classifications",
+        "path": null,
+        "digest": "sha256:000881ad559038e6dac4a9596c3dd5a86ac319bc640f03b2ebacae6ff470e316",
+        "captured_at": "2026-09-08T20:50:04Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/Users/dazheng/.local/state/hostctl-schedule-assurance/hostctl\" resolved to /Users/dazheng/.local/state/hostctl-schedule-assurance/hostctl",
+    "structural quiescence basis: Read-only native GUI domain and exact derived job observations. Storage inventory brackets host and filesystem identity; changing utilization counters are not scheduling evidence. No login, logout, loading or unloading occurs during recording.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:290ef0533fb91a8581020d7718c5617224e32db0957d1734d8515506964cf5f4 after=sha256:290ef0533fb91a8581020d7718c5617224e32db0957d1734d8515506964cf5f4",
+    "recipe /Users/dazheng/workspace/hostctl/docs/comparison/m4-air-launchd-assurance.recipe.json sha256=sha256:da59935fb0d47a4155963713b09d6896288cb80a27a2ec5591e20334f9278cd5",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m4-air-launchd-assurance-20260908T2051.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

@@ -76,6 +76,59 @@ func TestSupervisorPlanApplyRoundTripIsExplicit(t *testing.T) {
 	}
 }
 
+func TestSupervisorCapabilitiesHealthyReceiptUnloadedIsDegraded(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	set := supervisorCapabilities(supervisor.State{
+		Available: true,
+		Adapter:   "supervisor/launchd-user",
+		Evidence:  "gui/501 user domain; GUI LaunchAgents require login and do not establish boot-time unattended scheduling",
+		Installed: true,
+		Run: supervisor.RunState{
+			Status:    "healthy",
+			Inspected: true,
+			Command:   "storage auto",
+			Freshness: supervisor.FreshnessState{Expected: true, Status: "fresh", MaxAgeSeconds: 93600},
+			Evidence:  []string{"receipt contains a successful complete unscoped run"},
+		},
+	}, now)
+	if err := contract.ValidateCapabilities(set, contract.SupervisorBaselines, now); err != nil {
+		t.Fatal(err)
+	}
+	capability := set["supervisor_state"]
+	if capability.Status != "degraded" || capability.ProbeState != "partial" {
+		t.Fatalf("capability=%+v", capability)
+	}
+}
+
+func TestSupervisorCapabilitiesLoadedHealthyIsSupported(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	set := supervisorCapabilities(supervisor.State{
+		Available: true,
+		Loaded:    true,
+		Adapter:   "supervisor/launchd-user",
+		Evidence:  "gui/501 user domain; GUI LaunchAgents require login and do not establish boot-time unattended scheduling",
+		Installed: true,
+		Run: supervisor.RunState{
+			Status:    "healthy",
+			Inspected: true,
+			Command:   "storage auto",
+			Freshness: supervisor.FreshnessState{Expected: true, Status: "fresh", MaxAgeSeconds: 93600},
+			Evidence:  []string{"receipt contains a successful complete unscoped run"},
+		},
+	}, now)
+	if err := contract.ValidateCapabilities(set, contract.SupervisorBaselines, now); err != nil {
+		t.Fatal(err)
+	}
+	capability := set["supervisor_state"]
+	if capability.Status != "supported" || capability.ProbeState != "complete" {
+		t.Fatalf("capability=%+v", capability)
+	}
+	native, ok := capability.Constraints["native_state"].Value.(map[string]any)
+	if !ok || native["loaded"] != true || native["will_survive_reboot"] != false {
+		t.Fatalf("native_state=%v", capability.Constraints["native_state"].Value)
+	}
+}
+
 func TestSupervisorCapabilitiesNoProgressIsDegradedNotSupported(t *testing.T) {
 	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
 	set := supervisorCapabilities(supervisor.State{
@@ -101,5 +154,14 @@ func TestSupervisorCapabilitiesNoProgressIsDegradedNotSupported(t *testing.T) {
 	receipt, ok := capability.Constraints["execution_receipt"].Value.(map[string]any)
 	if !ok || receipt["status"] != "no_progress" || receipt["outcome"] != "succeeded" {
 		t.Fatalf("execution_receipt=%v", capability.Constraints["execution_receipt"].Value)
+	}
+}
+
+func TestSupervisorUnavailableEvidenceDoesNotAssertNativeObservation(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	set := supervisorCapabilities(supervisor.State{Adapter: "unavailable", Evidence: "host paths could not be resolved"}, now)
+	native := set["supervisor_state"].Constraints["native_state"]
+	if native.Basis != "unknown" || native.Value != nil {
+		t.Fatalf("failure explanation must not become direct native evidence: %+v", native)
 	}
 }

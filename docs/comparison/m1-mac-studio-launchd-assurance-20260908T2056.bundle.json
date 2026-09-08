@@ -1,0 +1,168 @@
+{
+  "schema_version": "1.0",
+  "milestone": "launchd-scheduler-native-assurance",
+  "host_id": "darwin:D4141C94-BB7C-52ED-AB0F-094DD29D8958",
+  "interval": {
+    "started_at": "2026-09-08T20:54:40Z",
+    "ended_at": "2026-09-08T20:54:42Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:afa75293df17c80dd08d416836c7db3b354245f436df427f55fe144fb2fcf5ab"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio",
+    "commit": "fe9a4a81613cbee5d89d7f2af05e86f2fd856c51",
+    "content_digest": "sha256:7454e4bf8e9d99e4a8e85e099c3a341e94905be07aa1d1a9e8f90ce610d47689",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:077dd15b420f521550a3fd96c09885c174ea1e7febec2e114b53bc00270c8182",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:40Z",
+        "ended_at": "2026-09-08T20:54:40Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:5701ffaf304278776573902d03d1cccbd806f1700c4cd1042ff9dee416eb2e29",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:40Z",
+        "ended_at": "2026-09-08T20:54:41Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+        "capabilities",
+        "supervisor",
+        "--config",
+        "/Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:e71f150eeb84a1675ac44ad60d66e416714214f931160084684d8fc6abada679",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:41Z",
+        "ended_at": "2026-09-08T20:54:41Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/david/.local/state/hostctl-schedule-assurance/incumbent-launchd-scheduler.py"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:c27e0ecec9dc2020b0ee6dc8effff01a11f2b5843ca7556f3884c8002418db45",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:41Z",
+        "ended_at": "2026-09-08T20:54:41Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/david/Library/Application Support/hostctl/config-source/checkout/hosts/m1-mac-studio"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:b37ecc8936b6e0a7a625ce1af947d048328fd6a7334d4fc00daf06f7071483c5",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T20:54:41Z",
+        "ended_at": "2026-09-08T20:54:42Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "available",
+      "finding": "equal",
+      "hostctl_value": true,
+      "incumbent_value": true,
+      "evidence": "hostctl's /state/available and the incumbent's /available decode to the same JSON value"
+    },
+    {
+      "field": "loaded",
+      "finding": "equal",
+      "hostctl_value": true,
+      "incumbent_value": true,
+      "evidence": "hostctl's /state/loaded and the incumbent's /loaded decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Exact GUI domain and derived job native observation with exit classifications",
+        "path": null,
+        "digest": "sha256:c27e0ecec9dc2020b0ee6dc8effff01a11f2b5843ca7556f3884c8002418db45",
+        "captured_at": "2026-09-08T20:54:40Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Exact GUI domain and derived job native observation with exit classifications",
+        "path": null,
+        "digest": "sha256:c27e0ecec9dc2020b0ee6dc8effff01a11f2b5843ca7556f3884c8002418db45",
+        "captured_at": "2026-09-08T20:54:42Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/Users/david/.local/state/hostctl-schedule-assurance/hostctl\" resolved to /Users/david/.local/state/hostctl-schedule-assurance/hostctl",
+    "structural quiescence basis: Read-only native GUI domain and exact derived job observations. Storage inventory brackets host and filesystem identity; changing utilization counters are not scheduling evidence. No login, logout, loading or unloading occurs during recording.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:cf4cf216f72c74a82ba201519d42437f9fffa78ab1d5edb206038377515ad619 after=sha256:cf4cf216f72c74a82ba201519d42437f9fffa78ab1d5edb206038377515ad619",
+    "recipe /Users/david/.local/state/hostctl-schedule-assurance/m1-mac-studio-launchd-assurance.recipe.json sha256=sha256:e811bfecef262e64b936edc1c47da6679e35fe96ed5b48dd09902d342d099133",
+    "recipe git state: NOT TRACKED by git, so its tolerances cannot be shown to have been fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m1-mac-studio-launchd-assurance-20260908T2056.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

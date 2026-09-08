@@ -474,24 +474,48 @@ func (l *launchd) Observe(s config.Supervisor, p Paths, a []Artifact) State {
 }
 func (l *launchd) ObserveAt(s config.Supervisor, p Paths, a []Artifact, now time.Time) State {
 	writable := domainWritable(filepath.Join(p.Home, "Library", "LaunchAgents"))
-	available := writable && commandAvailable(l.run, "launchctl")
-	st := State{Available: available, Writable: writable, Adapter: l.ID(), Evidence: "launchctl user domain", Drift: drift(a)}
-	if !available {
-		st.Evidence = "launchctl absent or user LaunchAgents domain is not writable"
-		st.Run = inspectRun(s, p, executionUnit(a), now)
+	launchctl := commandAvailable(l.run, "launchctl")
+	st := State{Writable: writable, Adapter: l.ID(), Drift: drift(a), WillSurviveReboot: false}
+	st.Installed = len(st.Drift) == 0
+	st.Run = inspectRun(s, p, executionUnit(a), now)
+	if !launchctl {
+		st.Evidence = "launchctl absent"
 		return st
 	}
-	st.Installed = len(st.Drift) == 0
-	st.WillSurviveReboot = st.Installed
-	out, e := l.run.Run("launchctl", "print", fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel(a)))
-	st.Loaded = e == nil
+	if !writable {
+		st.Evidence = "user LaunchAgents domain is not writable"
+		return st
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	if _, err := l.run.Run("launchctl", "print", domain); err != nil {
+		st.Evidence = domain + " domain is absent or unreadable; GUI LaunchAgents require an interactive login session"
+		st.Incumbent = l.observeIncumbent(s)
+		return st
+	}
+	st.Available = true
+	st.Evidence = domain + " user domain; GUI LaunchAgents require login and do not establish boot-time unattended scheduling"
+	out, err := l.run.Run("launchctl", "print", domain+"/"+launchdLabel(a))
+	st.Loaded = err == nil
+	if err != nil {
+		var nativeExit interface{ ExitCode() int }
+		if !errors.As(err, &nativeExit) || nativeExit.ExitCode() != 113 {
+			st.Available = false
+			st.Evidence = domain + " derived unit state could not be observed; GUI LaunchAgents require login"
+		}
+	}
 	st.Active = st.Loaded && !bytes.Contains(out, []byte("state = not running")) && !bytes.Contains(out, []byte("active count = 0"))
-	incumbentOut, e := l.run.Run("launchctl", "print", s.PreviousAuthority.Unit)
-	incumbentEnabled := e == nil
-	incumbentActive := incumbentEnabled && !bytes.Contains(incumbentOut, []byte("state = not running")) && !bytes.Contains(incumbentOut, []byte("active count = 0"))
-	st.Incumbent = UnitState{Enabled: incumbentEnabled, Active: incumbentActive}
-	st.Run = inspectRun(s, p, executionUnit(a), now)
+	st.Incumbent = l.observeIncumbent(s)
 	return st
+}
+
+func (l *launchd) observeIncumbent(s config.Supervisor) UnitState {
+	if strings.TrimSpace(s.PreviousAuthority.Unit) == "" {
+		return UnitState{}
+	}
+	out, err := l.run.Run("launchctl", "print", s.PreviousAuthority.Unit)
+	enabled := err == nil
+	active := enabled && !bytes.Contains(out, []byte("state = not running")) && !bytes.Contains(out, []byte("active count = 0"))
+	return UnitState{Enabled: enabled, Active: active}
 }
 func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) error {
 	if !domainWritable(filepath.Join(p.Home, "Library", "LaunchAgents")) || !commandAvailable(l.run, "launchctl") {

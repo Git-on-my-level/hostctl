@@ -1654,6 +1654,12 @@ whether `hostctl` can write to the domain at all. A host where units cannot be
 managed — no supervisor, insufficient privilege, an immutable image — reports
 `unavailable` with evidence, and `hostctl` remains fully usable there as a
 manually invoked tool. Self-scheduling is a capability, not a requirement.
+The launchd-user adapter observes the exact per-reference `gui/<uid>` domain;
+an absent or unreadable domain is unavailable even when the installed plist
+matches. GUI LaunchAgents require an interactive login session, so an installed
+plist alone does not establish boot-time scheduling and `will_survive_reboot`
+remains false. A healthy hostctl execution receipt does not establish that the
+native unit is currently loaded.
 
 **Command surface.** `capabilities supervisor` and the supervisor projection in
 `storage doctor` are read-only. Mutation is two-step: `supervisor plan
