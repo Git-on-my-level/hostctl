@@ -366,6 +366,13 @@ installed, signed, and passes `hostctl install check`. The live capability
 probe now reports `run_status:partial`, `run_outcome:partial`, and a fresh
 receipt while the loaded LaunchAgent remains reboot-persistent.
 
+The pressure branch was then rebased onto hostctl `main` at `c4a3ec7` so the
+parallel Air worktree-detection fix is retained. Darwin CI passed again, and
+native Darwin/arm64 `v0.5.11.4` (SHA-256
+`2692e1a1988483483ecf599a16c7d04fa426b24d087835bf83790e3d6333636c`) is
+installed and code-signature valid. Its live supervisor probe preserves the
+fresh progressing-partial status.
+
 ### 2026-09-08 isolated automatic-config promotion
 
 To separate unattended behavior from review approvals, a second config branch,
