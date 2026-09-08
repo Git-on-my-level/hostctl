@@ -410,7 +410,9 @@ func EvaluateContext(parent context.Context, name string, class config.Class, no
 		candidate, safe, pinned, err := result.candidate.candidate, result.candidate.safe, result.candidate.pinned, result.err
 		if err != nil {
 			if _, vanished := result.report.vanishedPaths[path]; vanished {
-				recordVanished(&report, path, err)
+				continue
+			}
+			if recordVanished(&report, path, err) {
 				continue
 			}
 			candidate.Reason = "indeterminate:" + err.Error()
@@ -894,6 +896,9 @@ func mergeCandidateProbe(dst, src *Report) {
 			dst.ActiveClaim.Outcomes[verdict] += count
 		}
 	}
+	for path := range src.vanishedPaths {
+		recordVanished(dst, path, fs.ErrNotExist)
+	}
 }
 
 func evaluateCandidate(ctx context.Context, path string, class config.Class, probe *claims.Probe, report *Report) (Candidate, bool, bool, error) {
@@ -954,13 +959,13 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			if worktree := report.candidateWorktrees[path]; worktree != "" {
 				probePath = worktree
 			}
-			if report.trackedStates == nil {
-				report.trackedStates = map[string]vcs.TrackedState{}
-			}
 			state, ok := report.trackedStates[probePath]
 			if !ok {
+				// Non-staged candidates have no shared worktree key. Do not add a
+				// fallback entry here: workers intentionally share this map as a
+				// read-only cache, and a bounded-tree class may evaluate many
+				// unrelated paths concurrently.
 				state = vcs.InspectTrackedContext(ctx, probePath)
-				report.trackedStates[probePath] = state
 			}
 			clean, reason = state.Clean, state.Reason
 		}
