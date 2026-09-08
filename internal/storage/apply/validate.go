@@ -16,6 +16,7 @@ package apply
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -421,7 +422,7 @@ func boundedBatchMismatches(artifact storageplan.Artifact) []string {
 	}
 	var mismatches []string
 	mismatches = append(mismatches, boundedBatchActionStructureMismatches(artifact)...)
-	if batch.Mode != storageplan.BoundedBatchMode || !batch.SourceProjectionTruncated || batch.SelectionOrder != storageplan.BoundedBatchSelectionOrder || batch.CandidateBytesBasis != storageplan.BoundedBatchBytesBasis || batch.NextRun != storageplan.BoundedBatchNextRun {
+	if batch.Mode != storageplan.BoundedBatchMode || !batch.SourceProjectionTruncated || !storageplan.ValidBoundedBatchSelectionOrder(batch.SelectionOrder) || batch.CandidateBytesBasis != storageplan.BoundedBatchBytesBasis || batch.NextRun != storageplan.BoundedBatchNextRun {
 		mismatches = append(mismatches, "bounded batch contract identifiers are unsupported")
 	}
 	if !batch.SelectedCandidatesComplete || !batch.EligibleSetComplete {
@@ -519,6 +520,7 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 	type group struct {
 		class string
 		root  string
+		bytes int64
 		items []storageplan.Action
 	}
 	var groups []group
@@ -530,20 +532,16 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 				return []string{fmt.Sprintf("bounded batch candidate %q is not one contiguous action group", action.CandidateRoot)}
 			}
 			seen[key] = true
-			groups = append(groups, group{class: action.Class, root: action.CandidateRoot})
+			groups = append(groups, group{class: action.Class, root: action.CandidateRoot, bytes: -1})
 		}
 		groups[len(groups)-1].items = append(groups[len(groups)-1].items, action)
 	}
 	var mismatches []string
-	for index, current := range groups {
-		if index > 0 {
-			previous := groups[index-1]
-			if current.class < previous.class || (current.class == previous.class && current.root <= previous.root) {
-				mismatches = append(mismatches, "bounded batch candidate groups are not ordered by class then candidate path")
-			}
-		}
+	for index := range groups {
+		current := &groups[index]
 		rootIndex := -1
 		adminStarted := false
+		var regularBytes int64
 		for itemIndex, action := range current.items {
 			if action.Scope == storageplan.ScopeAdministrative {
 				adminStarted = true
@@ -554,7 +552,22 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 			}
 			if action.Path == current.root && (action.Operation == "remove_directory" || action.Operation == "remove_file") {
 				rootIndex = itemIndex
+				current.bytes = action.Metadata.SizeBytes
 			}
+			if action.Scope != storageplan.ScopeAdministrative && os.FileMode(action.Metadata.Mode).IsRegular() && action.Metadata.SizeBytes >= 0 {
+				var ok bool
+				regularBytes, ok = checkedAddInt64(regularBytes, action.Metadata.SizeBytes)
+				if !ok {
+					mismatches = append(mismatches, fmt.Sprintf("candidate %q regular-file byte total overflows int64", current.root))
+				}
+			}
+		}
+		// Expanded directory actions carry the filesystem directory entry size
+		// on their root, not the candidate's apparent bytes. For the largest
+		// selection order, use the complete regular-file sum when available; a
+		// compact directory unit already records that sum on its root action.
+		if regularBytes > 0 {
+			current.bytes = regularBytes
 		}
 		if rootIndex < 0 {
 			mismatches = append(mismatches, fmt.Sprintf("bounded batch candidate %q has no complete tree-root removal", current.root))
@@ -564,6 +577,20 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 					mismatches = append(mismatches, fmt.Sprintf("bounded batch candidate %q has tree actions after its root removal", current.root))
 				}
 			}
+		}
+	}
+	for index := 1; index < len(groups); index++ {
+		previous, current := groups[index-1], groups[index]
+		ordered := current.class > previous.class
+		if current.class == previous.class {
+			if artifact.Batch.SelectionOrder == storageplan.BoundedBatchSelectionOrderLargest {
+				ordered = current.bytes < previous.bytes || (current.bytes == previous.bytes && current.root > previous.root)
+			} else {
+				ordered = current.root > previous.root
+			}
+		}
+		if !ordered {
+			mismatches = append(mismatches, "bounded batch candidate groups are not ordered by the declared selection order")
 		}
 	}
 	for left := range groups {

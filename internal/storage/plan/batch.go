@@ -10,11 +10,18 @@ import (
 )
 
 const (
-	BoundedBatchMode           = "bounded_progress_v1"
-	BoundedBatchSelectionOrder = "class_name_then_candidate_path_lexicographic_v1"
-	BoundedBatchBytesBasis     = "evaluation_apparent_candidate_bytes"
-	BoundedBatchNextRun        = "recompute_from_live_state_without_cursor"
+	BoundedBatchMode = "bounded_progress_v1"
+	// BoundedBatchSelectionOrder is the historical default and remains the
+	// compatibility value used by plans without an explicit pressure policy.
+	BoundedBatchSelectionOrder        = "class_name_then_candidate_path_lexicographic_v1"
+	BoundedBatchSelectionOrderLargest = "class_name_then_candidate_bytes_desc_path_lexicographic_v1"
+	BoundedBatchBytesBasis            = "evaluation_apparent_candidate_bytes"
+	BoundedBatchNextRun               = "recompute_from_live_state_without_cursor"
 )
+
+func ValidBoundedBatchSelectionOrder(order string) bool {
+	return order == BoundedBatchSelectionOrder || order == BoundedBatchSelectionOrderLargest
+}
 
 // PromoteBoundedBatch turns the whole-candidate prefix of a truncated auto
 // projection into an independently digested operational batch. It is strict on
@@ -40,8 +47,12 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		selectedRoots[action.Class][action.CandidateRoot] = struct{}{}
 	}
 
+	selectionOrder := BoundedBatchSelectionOrder
+	if artifact.selectionOrder == selectionOrderLargest {
+		selectionOrder = BoundedBatchSelectionOrderLargest
+	}
 	batch := &BoundedBatch{
-		Mode: BoundedBatchMode, SelectionOrder: BoundedBatchSelectionOrder,
+		Mode: BoundedBatchMode, SelectionOrder: selectionOrder,
 		SourceProjectionTruncated:  true,
 		CandidateBytesBasis:        BoundedBatchBytesBasis,
 		SelectedCandidatesComplete: true, EligibleSetComplete: true,

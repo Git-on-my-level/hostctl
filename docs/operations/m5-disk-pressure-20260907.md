@@ -381,3 +381,27 @@ To separate unattended behavior from review approvals, a second config branch,
 passes `hostctl config lint` and is pushed from current config `main`; the live
 checkout remains unchanged until that branch is promoted. This change does not
 authorize model, Xcode, scratch, or native Tart cleanup.
+
+### 2026-09-08 critical largest-candidate automatic batches
+
+The bounded automatic prefix was previously ordered by candidate path. On this
+host that let the UV archive consume all 500 action slots on small files while
+multi-hundred-MB cache trees waited behind them. Hostctl now accepts the typed
+`automatic.selection_order: largest_candidate_bytes` policy. Under critical
+pressure it orders auto candidates by complete apparent bytes descending, with a
+path tie-break; normal pressure and review classes retain path order. The batch
+records the selected order in its digest and apply validates the same ordering.
+
+The config change is staged on `codex/m5-uv-auto-only` at `9a01584` and
+`codex/m5-cache-review-classes` at `829c6c5`; neither branch has been promoted
+to the live checkout. Dogfooding the isolated UV policy applied 500 candidates
+per run with no failures, skipped gates, or uncertainties. The first batch
+measured 5,495,347,318 bytes and observed a 2,041,188,352-byte APFS increase;
+the second measured 2,544,604,961 bytes while active producers consumed the
+observed gain during the run. A fresh sample is 857,221,267,456 bytes free,
+leaving a 142,778,732,544-byte gap to the 1,000,000,000,000-byte objective.
+
+The source branch includes the planner, plan-schema, apply-validation, config
+validation, and regression-test changes. `go test ./...` and `make ci-darwin`
+pass; the release still needs installation and live supervisor verification
+before the behavior is considered deployed.
