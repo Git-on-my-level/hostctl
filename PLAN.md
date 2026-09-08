@@ -862,7 +862,8 @@ implementation is part of this candidate.
 
 - Managed root directory. Config-source state currently lives entirely in the
   platform local-share cache area, with `state.json` as operational provenance
-  (remote, ref, applied commit and time), not desired state. A future managed
+  (remote, ref, applied commit and time) and `last-attempt.json` as the closed
+  update-attempt receipt, not desired state. A future managed
   root can absorb the whole `config-source/` directory as one unit; its checkout
   and state paths plus the context schema are the migration seam. No root is
   chosen here for locks, notes, scratch, journals, or other tool state.

@@ -119,6 +119,7 @@ func UpdatePlan(paths Paths, state State) Plan {
 		"refuse unless the fetched commit fast-forwards the checkout",
 		"detach the checkout at the fetched commit",
 		"record the applied commit atomically",
+		"record the closed last-attempt receipt atomically",
 	}}
 }
 
@@ -186,13 +187,13 @@ func Update(paths Paths, now time.Time) (Status, error) {
 }
 
 func UpdateContext(ctx context.Context, paths Paths, now time.Time) (Status, error) {
+	elapsedStart := time.Now()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(ctx, UpdateTimeout)
 	defer cancel()
-	state, err := readStateContext(ctx, paths)
-	if err != nil {
+	if _, err := readStateContext(ctx, paths); err != nil {
 		return Status{}, updateTimeout(err)
 	}
 	release, err := acquireUpdateLock(paths)
@@ -200,7 +201,16 @@ func UpdateContext(ctx context.Context, paths Paths, now time.Time) (Status, err
 		return Status{}, err
 	}
 	defer release()
-	state, err = readStateContext(ctx, paths)
+	startedAt := now.UTC().Format(time.RFC3339Nano)
+	status, err := updateHeld(ctx, paths, now)
+	if recErr := writeClosedAttempt(paths, startedAt, now.Add(time.Since(elapsedStart)), status, err); recErr != nil {
+		return Status{}, &Error{Code: "config_source_receipt_write_failed", Message: "config source last-attempt receipt could not be written", Err: recErr}
+	}
+	return status, err
+}
+
+func updateHeld(ctx context.Context, paths Paths, now time.Time) (Status, error) {
+	state, err := readStateContext(ctx, paths)
 	if err != nil {
 		return Status{}, updateTimeout(err)
 	}

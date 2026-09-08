@@ -609,7 +609,15 @@ to storage on disk.
   update are explicit local-operational-write commands; read-only commands never
   fetch, pull, repair, materialise, or activate config. Update fetches only the
   configured ref, requires a clean checkout and a fast-forward transition, and
-  records the applied commit atomically. A clean checkout at a different commit
+  records the applied commit atomically. A mutating update that acquired the
+  overlap lock also atomically replaces a bounded owner-only last-attempt receipt
+  in the managed source base when that attempt closes. The receipt records
+  schema, start and finish timestamps, ok, a closed outcome, registered codes,
+  and the applied commit only after final provenance verification succeeds. It
+  MUST NOT contain raw messages, URLs, credentials, environment, the envelope, or
+  config content. Overlap refusals and read-only commands MUST NOT write or
+  replace that receipt. A receipt write failure is an error and MUST NOT be
+  reported as success. A clean checkout at a different commit
   is not called dirty, but it is unapplied and cannot authorise planning.
   A derived user-supervisor unit MAY invoke `config source update` on a native
   launchd or systemd timer. That unit is computed from the binary contract, not
