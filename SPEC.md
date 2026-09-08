@@ -1568,7 +1568,10 @@ bounded batches choose the largest eligible candidate roots first, descending by
 their complete apparent byte measurement and breaking ties by path. Omission,
 `candidate_path_lexicographic`, and every non-critical run retain the historical
 path order. The selected order is recorded in the digest-bound batch metadata;
-it never slices a candidate expansion or relaxes any safety gate.
+the per-class selected root sequence is checked against the action groups at
+apply time. Apply does not reconstruct that order from expanded byte totals,
+which may change while active producers run. This never slices a candidate
+expansion or relaxes any safety gate.
 
 Unattended class evaluation shares a 15-minute parent deadline across a
 two-worker pool so an hourly supervisor pass cannot hold the exclusive storage

@@ -121,11 +121,15 @@ type BoundedBatch struct {
 }
 
 type BoundedBatchClass struct {
-	EligibleCandidates     int      `json:"eligible_candidates"`
-	SelectedCandidates     int      `json:"selected_candidates"`
-	DeferredCandidates     int      `json:"deferred_candidates"`
-	SelectedCandidateBytes int64    `json:"selected_candidate_bytes"`
-	DeferredCandidateBytes int64    `json:"deferred_candidate_bytes"`
+	EligibleCandidates     int   `json:"eligible_candidates"`
+	SelectedCandidates     int   `json:"selected_candidates"`
+	DeferredCandidates     int   `json:"deferred_candidates"`
+	SelectedCandidateBytes int64 `json:"selected_candidate_bytes"`
+	DeferredCandidateBytes int64 `json:"deferred_candidate_bytes"`
+	// SelectedCandidateOrder records the planner's digest-bound root order for
+	// largest-first batches. Apply validates this sequence rather than trying
+	// to reconstruct selection from mutable post-expansion filesystem sizes.
+	SelectedCandidateOrder []string `json:"selected_candidate_order,omitempty"`
 	StopReasons            []string `json:"stop_reasons"`
 }
 

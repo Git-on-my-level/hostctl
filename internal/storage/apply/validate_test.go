@@ -253,10 +253,20 @@ func TestValidateLargestBoundedBatchAllowsEqualActionBytes(t *testing.T) {
 			{Class: "cache", CandidateRoot: "/var/tmp/cache/b", Path: "/var/tmp/cache/b", Operation: "remove_file", Metadata: storageplan.Metadata{Mode: 0o600, SizeBytes: 10}},
 			{Class: "cache", CandidateRoot: "/var/tmp/cache/a", Path: "/var/tmp/cache/a", Operation: "remove_file", Metadata: storageplan.Metadata{Mode: 0o600, SizeBytes: 10}},
 		},
-		Batch: &storageplan.BoundedBatch{SelectionOrder: storageplan.BoundedBatchSelectionOrderLargest},
+		Batch: &storageplan.BoundedBatch{
+			SelectionOrder: storageplan.BoundedBatchSelectionOrderLargest,
+			Classes: map[string]storageplan.BoundedBatchClass{"cache": {
+				SelectedCandidates:     2,
+				SelectedCandidateOrder: []string{"/var/tmp/cache/b", "/var/tmp/cache/a"},
+			}},
+		},
 	}
 	if mismatches := boundedBatchActionStructureMismatches(artifact); len(mismatches) != 0 {
 		t.Fatalf("equal expanded bytes were rejected: %v", mismatches)
+	}
+	artifact.Actions[1].Metadata.SizeBytes = 20
+	if mismatches := boundedBatchActionStructureMismatches(artifact); len(mismatches) != 0 {
+		t.Fatalf("post-evaluation expansion drift was rejected: %v", mismatches)
 	}
 }
 

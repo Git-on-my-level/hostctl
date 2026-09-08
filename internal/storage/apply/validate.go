@@ -579,17 +579,38 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 			}
 		}
 	}
+	if artifact.Batch.SelectionOrder == storageplan.BoundedBatchSelectionOrderLargest {
+		actualOrder := map[string][]string{}
+		for _, current := range groups {
+			roots := actualOrder[current.class]
+			if len(roots) == 0 || roots[len(roots)-1] != current.root {
+				actualOrder[current.class] = append(roots, current.root)
+			}
+		}
+		for className, progress := range artifact.Batch.Classes {
+			declared := progress.SelectedCandidateOrder
+			actual := actualOrder[className]
+			if len(declared) != progress.SelectedCandidates || len(actual) != len(declared) {
+				mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q does not declare its complete selected candidate order", className))
+				continue
+			}
+			for index := range declared {
+				if declared[index] != actual[index] {
+					mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q candidate order disagrees with its action groups", className))
+					break
+				}
+			}
+		}
+	}
 	for index := 1; index < len(groups); index++ {
 		previous, current := groups[index-1], groups[index]
 		ordered := current.class > previous.class
 		if current.class == previous.class {
 			if artifact.Batch.SelectionOrder == storageplan.BoundedBatchSelectionOrderLargest {
-				// A candidate's apparent size is measured before expansion, while
-				// validation sees the frozen action expansion. Equal action-byte
-				// totals can therefore represent distinct measurements from the
-				// planner; the byte order remains meaningful, but a path tie-break
-				// is not reconstructable here and must not reject a valid batch.
-				ordered = current.bytes <= previous.bytes
+				// The planner records the selected root order in digest-bound
+				// metadata. Expansion bytes are intentionally not compared here:
+				// active producers may change them between evaluation and apply.
+				ordered = true
 			} else {
 				ordered = current.root > previous.root
 			}

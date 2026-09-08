@@ -95,6 +95,25 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 			SelectedCandidates: counts.PlannedCandidates,
 			StopReasons:        append([]string(nil), counts.TruncationReasons...),
 		}
+		if selectionOrder == BoundedBatchSelectionOrderLargest {
+			seenOrder := map[string]struct{}{}
+			for _, action := range artifact.Actions {
+				if action.Class != className {
+					continue
+				}
+				if _, selected := selectedRoots[className][action.CandidateRoot]; !selected {
+					continue
+				}
+				if _, seen := seenOrder[action.CandidateRoot]; seen {
+					continue
+				}
+				seenOrder[action.CandidateRoot] = struct{}{}
+				progress.SelectedCandidateOrder = append(progress.SelectedCandidateOrder, action.CandidateRoot)
+			}
+			if len(progress.SelectedCandidateOrder) != progress.SelectedCandidates {
+				return Artifact{}, fmt.Errorf("storage class %q selected candidate order has %d roots, expected %d", className, len(progress.SelectedCandidateOrder), progress.SelectedCandidates)
+			}
+		}
 		for _, reason := range progress.StopReasons {
 			if reason == "candidate_exceeds_limit" {
 				return Artifact{}, fmt.Errorf("storage class %q contains a candidate that cannot fit in any configured batch", className)
