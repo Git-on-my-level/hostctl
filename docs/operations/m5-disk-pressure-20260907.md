@@ -304,3 +304,20 @@ bytes. The latest plan still reports 581 eligible UV candidates, so the hourly
 unit will continue draining them under the same bound. Current disk3 free space
 is 844,156,911,616 bytes, leaving a 155,843,088,384-byte gap to the
 1,000,000,000,000-byte objective.
+
+### 2026-09-08 remaining automatic artifact batches
+
+After the observer released the storage lock, the installed binary completed
+the remaining eligible automatic artifact work. Node dependencies applied four
+directory units; seven additional candidates were withheld by the credential
+marker gate. Swift products applied three units and observed 5,623,119,872
+bytes, and the general worktree-artifact class applied two units. No action
+failed or became uncertain. The node batch returned partial because its seven
+credential-marked candidates remain intentionally protected; this is visible
+progress under the bounded health rule, not a successful deletion of those
+paths.
+
+The latest disk3 sample is 850,075,934,720 bytes free, leaving a
+149,924,065,280-byte gap to the objective. The Python-environment class remains
+indeterminate for one oversized virtual environment whose recursive measurement
+exceeds the fixed traversal bound, so it remains fail-closed.
