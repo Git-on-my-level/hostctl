@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "milestone": "systemd-system-scope-native-assurance",
+  "host_id": "linux:5561a5e14cca43f6b72a2a2bc8fdfc2e",
+  "host_nick": "metrics-01",
+  "hostctl_binary": "/home/ubuntu/hostctl-system-scope-comparison/hostctl",
+  "config_path": "/home/ubuntu/hostctl-system-scope-comparison/config",
+  "quiescence": {
+    "basis": "Read-only exact system timer and service observation as the nonroot owner. No unit installation, enablement, start or stop occurs. Storage inventory brackets stable host and filesystem identity.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/capacity/backing_pool/free_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": [
+      "capabilities",
+      "supervisor"
+    ],
+    "incumbent_argv": [
+      "/usr/bin/python3",
+      "/home/ubuntu/hostctl-system-scope-comparison/incumbent-systemd-system-scope.py"
+    ],
+    "incumbent_timeout_seconds": 40,
+    "fields": [
+      {
+        "field": "available",
+        "kind": "exact",
+        "hostctl_pointer": "/state/available",
+        "incumbent_pointer": "/available"
+      },
+      {
+        "field": "loaded",
+        "kind": "exact",
+        "hostctl_pointer": "/state/loaded",
+        "incumbent_pointer": "/loaded"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "Native exact system timer and service observation with raw systemctl outputs",
+      "method": "command",
+      "argv": [
+        "/usr/bin/python3",
+        "/home/ubuntu/hostctl-system-scope-comparison/incumbent-systemd-system-scope.py"
+      ],
+      "timeout_seconds": 40
+    }
+  ]
+}
