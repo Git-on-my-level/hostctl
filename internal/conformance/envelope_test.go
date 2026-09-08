@@ -91,6 +91,7 @@ func TestParsedGrammarMatchesContractTable(t *testing.T) {
 		{"--config", "/tmp/x", "config", "source", "status"},
 		{"config", "source", "init", "--remote", "/tmp/repo"},
 		{"config", "source", "init", "--ref", "main"},
+		{"install"}, {"install", "status"},
 	} {
 		if request, err := a.Parse(argv); err == nil {
 			t.Errorf("parser accepted out-of-contract argv %v as %q", argv, request.Command)

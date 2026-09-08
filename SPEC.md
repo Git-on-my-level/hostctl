@@ -1706,9 +1706,26 @@ roundtrip obligations.
 ### 13.3 Commands and mutation
 
 The CLI surface is `capabilities secrets`, `secrets status`, `secrets
-inventory`, `secrets doctor`, and `secrets set --ref NAME --attended
-[--overwrite]`. There is no CLI get, delete, plan, apply, auto, template, or
-exec-with-environment surface.
+inventory`, `secrets doctor`, `secrets set --ref NAME --attended
+[--overwrite]`, and `install check`. There is no CLI get, delete, plan, apply,
+auto, template, or exec-with-environment surface.
+
+`install check` is read-only metadata admission. It reports whether this
+binary's per-reference capability projection can support each prescribed secret
+backing. It MUST NOT read secret bytes, call presence or get, doctor, journal,
+take a class lock, prompt, fetch or update config, or consult aggregate secrets
+discovery or `native_keychain` alone. An unenrolled host, or a ready host with
+no secrets prescription, is compatible. A configured but unreadable,
+malformed, dirty, stale, or host-mismatched source is a refusal, not an
+unenrolled host. A host with a managed source but no prescription of its own is
+compatible. Absent or locked credentials do not fail this check.
+
+The installer stages a candidate at an immutable path, runs that candidate's
+`install check`, and activates the symlink only after a proven compatible
+result. `--plan` runs the same check read-only and creates nothing. A candidate
+that lacks the command cannot prove compatibility and MUST NOT be activated.
+There is no latest-pull or bypass flag. A refused candidate leaves the current
+symlink, previous-binary evidence, and every lock inode unchanged.
 
 `status` and `inventory` are read-only and attributes-only. `doctor` is
 `local_operational_write` because references configured for non-interactive
@@ -1880,6 +1897,7 @@ store used by the headless Linux adapter. Native Keychain session restrictions
 remain unchanged. No backing substitution is permitted; `hardware_sealed` is
 unsupported on Darwin. Aggregate capabilities scope their claims to files,
 while reference resolution admits only the selected backing's capabilities.
+Install admission uses that per-reference projection, never aggregate discovery.
 Plain files claim same-account access and volume-dependent encryption only.
 Existing absent-only publication, ownership/mode checks, audited access,
 roundtrip verification and explicit overwrite requirements apply unchanged.

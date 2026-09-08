@@ -181,6 +181,7 @@
     "secrets_config_host_mismatch": {"kind": "error", "meaning": "The secrets prescription host identity differs from the live host.", "remediation": "Select the correct per-host config root; never reuse another host's secrets prescription."},
     "secrets_config_invalid": {"kind": "error", "meaning": "The independent secrets prescription failed strict decoding or semantic validation.", "remediation": "Validate secrets/secrets.json against secrets-config.schema.json and correct the reported structural reason."},
     "secrets_config_missing": {"kind": "error", "meaning": "The ready config source has no independent secrets/secrets.json prescription.", "remediation": "Add and review a secrets v1 prescription in the per-host config repository before using the class."},
+    "install_secret_backing_unsupported": {"kind": "error", "meaning": "The candidate binary cannot support one or more prescribed secret backings, so install admission refuses activation.", "remediation": "Keep the current binary. Install a candidate whose per-reference capabilities include each prescribed backing. Absent or locked credentials are not this failure; aggregate secrets discovery and native_keychain alone are not admission."},
     "apply_budget_limited": {
       "kind": "error",
       "meaning": "A declared item, byte, time, or probe budget stopped a mutating storage apply. The envelope limits.reason names the binding budget and every remaining action is accounted for as not attempted.",
@@ -456,7 +457,7 @@
     },
     "config_not_ready": {
       "kind": "error",
-      "meaning": "storage doctor or storage plan was invoked while the config source state was not ready, and prescription agreement cannot be evaluated without one.",
+      "meaning": "A command that needs a readable prescription, including install admission, was invoked while the config source was dirty, malformed, stale, or host-mismatched. A configured but unreadable source is never treated as unenrolled.",
       "remediation": "Read config.state and config.diagnostics in the same envelope, fix the source (often `hostctl config source update`), then re-run; `hostctl storage status` still returns facts meanwhile."
     },
     "config_pointer_empty": {

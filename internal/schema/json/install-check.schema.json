@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/install-check-result/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["compatible", "adapter", "references"],
+  "properties": {
+    "compatible": {"const": true},
+    "adapter": {"type": "string", "minLength": 1},
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "backing", "supported"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "backing": {"type": "string", "minLength": 1},
+          "supported": {"const": true}
+        }
+      }
+    }
+  }
+}

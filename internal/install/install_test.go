@@ -23,8 +23,8 @@ func TestInstallerPlanIdempotencyUpgradeAndLegacyMigration(t *testing.T) {
 
 	prefix := filepath.Join(t.TempDir(), "prefix")
 	plan := run(t, script, "--binary", v1, "--prefix", prefix, "--plan")
-	if !strings.Contains(plan, "atomically replace") {
-		t.Fatalf("plan omitted atomic swap: %s", plan)
+	if !strings.Contains(plan, "atomically replace") || !strings.Contains(plan, "install check") {
+		t.Fatalf("plan omitted atomic swap or admission check: %s", plan)
 	}
 	if _, err := os.Stat(prefix); !os.IsNotExist(err) {
 		t.Fatalf("plan mutated prefix: %v", err)
@@ -108,12 +108,60 @@ func TestInstallerRefusesNonemptyStoreWithoutSentinel(t *testing.T) {
 
 func fakeBinary(t *testing.T, dir, name, version string) string {
 	t.Helper()
+	return fakeBinaryCheck(t, dir, name, version, "pass")
+}
+
+func fakeBinaryCheck(t *testing.T, dir, name, version string, check string) string {
+	t.Helper()
 	path := filepath.Join(dir, name)
-	contents := "#!/bin/sh\nprintf '%s\\n' '{\"result\":{\"version\":\"" + version + "\"}}'\n"
-	if err := os.WriteFile(path, []byte(contents), 0o755); err != nil {
+	script := "#!/bin/sh\n"
+	switch check {
+	case "missing":
+		script += "if [ \"$1\" = install ]; then\n"
+		script += "  echo 'usage: hostctl [--config DIR] {help|explain|context|schema|version}' >&2\n"
+		script += "  exit 1\n"
+		script += "fi\n"
+		script += "printf '%s\\n' '{\"result\":{\"version\":\"" + version + "\"}}'\n"
+	case "refuse":
+		script += "if [ \"$1\" = install ] && [ \"$2\" = check ]; then\n"
+		script += "  printf '%s\\n' '{\"command\":\"install.check\",\"ok\":false}'\n"
+		script += "  exit 2\n"
+		script += "fi\n"
+		script += "printf '%s\\n' '{\"result\":{\"version\":\"" + version + "\"}}'\n"
+	default:
+		script += "if [ \"$1\" = install ] && [ \"$2\" = check ]; then\n"
+		script += "  printf '%s\\n' '{\"command\":\"install.check\",\"ok\":true}'\n"
+		script += "  exit 0\n"
+		script += "fi\n"
+		script += "printf '%s\\n' '{\"result\":{\"version\":\"" + version + "\"}}'\n"
+	}
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func runExpect(t *testing.T, script string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("sh", append([]string{script}, args...)...)
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func statClassLocks(t *testing.T, runtimeDir string) (storage, secretsLock, managed os.FileInfo) {
+	t.Helper()
+	var err error
+	if storage, err = os.Stat(filepath.Join(runtimeDir, "locks", "storage.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if secretsLock, err = os.Stat(filepath.Join(runtimeDir, "locks", "secrets.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if managed, err = os.Stat(filepath.Join(runtimeDir, "locks", "managed-files.lock")); err != nil {
+		t.Fatal(err)
+	}
+	return
 }
 
 func run(t *testing.T, script string, args ...string) string {
@@ -238,5 +286,90 @@ func TestInstallerRuntimeDirDefaultMatchesTheRuntimeScheme(t *testing.T) {
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
 		t.Fatalf("provisioned lock inode mode is %v", info.Mode())
+	}
+}
+
+func TestInstallerRefusesIncompatibleCandidateWithoutTouchingCurrentOrLocks(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "scripts", "install.sh")
+	fixtures := t.TempDir()
+	current := fakeBinary(t, fixtures, "hostctl-v1", "v1.0.0")
+	incompatible := fakeBinaryCheck(t, fixtures, "hostctl-v2", "v2.0.0", "refuse")
+	prefix := filepath.Join(t.TempDir(), "prefix")
+	runtimeDir := filepath.Join(t.TempDir(), "runtime")
+	run(t, script, "--binary", current, "--prefix", prefix, "--runtime-dir", runtimeDir)
+	link := filepath.Join(prefix, "bin", "hostctl")
+	wantTarget, err := os.Readlink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, secretsLock, managed := statClassLocks(t, runtimeDir)
+	if _, err := os.Lstat(filepath.Join(prefix, "bin", "hostctl.old")); !os.IsNotExist(err) {
+		t.Fatalf("current install should not have a previous binary yet: %v", err)
+	}
+
+	out, err := runExpect(t, script, "--binary", incompatible, "--prefix", prefix, "--runtime-dir", runtimeDir)
+	if err == nil || !strings.Contains(out, "not compatible") {
+		t.Fatalf("incompatible candidate err=%v out=%s", err, out)
+	}
+	gotTarget, err := os.Readlink(link)
+	if err != nil || gotTarget != wantTarget {
+		t.Fatalf("current symlink changed: got=%q want=%q err=%v", gotTarget, wantTarget, err)
+	}
+	if _, err := os.Lstat(filepath.Join(prefix, "bin", "hostctl.old")); !os.IsNotExist(err) {
+		t.Fatal("incompatible candidate preserved a previous binary that did not exist")
+	}
+	storageAfter, secretsAfter, managedAfter := statClassLocks(t, runtimeDir)
+	if !os.SameFile(storage, storageAfter) || !os.SameFile(secretsLock, secretsAfter) || !os.SameFile(managed, managedAfter) {
+		t.Fatal("incompatible candidate replaced a lock inode")
+	}
+}
+
+func TestInstallerRefusesOlderCandidateLackingInstallCheck(t *testing.T) {
+	root, _ := filepath.Abs(filepath.Join("..", ".."))
+	script := filepath.Join(root, "scripts", "install.sh")
+	fixtures := t.TempDir()
+	current := fakeBinary(t, fixtures, "hostctl-v1", "v1.0.0")
+	older := fakeBinaryCheck(t, fixtures, "hostctl-old", "v0.5.4", "missing")
+	prefix := filepath.Join(t.TempDir(), "prefix")
+	runtimeDir := filepath.Join(t.TempDir(), "runtime")
+	run(t, script, "--binary", current, "--prefix", prefix, "--runtime-dir", runtimeDir)
+	wantTarget, err := os.Readlink(filepath.Join(prefix, "bin", "hostctl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, secretsLock, managed := statClassLocks(t, runtimeDir)
+	out, err := runExpect(t, script, "--binary", older, "--prefix", prefix, "--runtime-dir", runtimeDir)
+	if err == nil || !strings.Contains(out, "does not implement install check") {
+		t.Fatalf("older candidate err=%v out=%s", err, out)
+	}
+	gotTarget, err := os.Readlink(filepath.Join(prefix, "bin", "hostctl"))
+	if err != nil || gotTarget != wantTarget {
+		t.Fatalf("older candidate changed current symlink: got=%q want=%q err=%v", gotTarget, wantTarget, err)
+	}
+	storageAfter, secretsAfter, managedAfter := statClassLocks(t, runtimeDir)
+	if !os.SameFile(storage, storageAfter) || !os.SameFile(secretsLock, secretsAfter) || !os.SameFile(managed, managedAfter) {
+		t.Fatal("older candidate replaced a lock inode")
+	}
+}
+
+func TestInstallerPlanOfIncompatibleCandidateWritesNothing(t *testing.T) {
+	root, _ := filepath.Abs(filepath.Join("..", ".."))
+	script := filepath.Join(root, "scripts", "install.sh")
+	incompatible := fakeBinaryCheck(t, t.TempDir(), "hostctl", "v2.0.0", "refuse")
+	prefix := filepath.Join(t.TempDir(), "prefix")
+	runtimeDir := filepath.Join(t.TempDir(), "runtime")
+	out, err := runExpect(t, script, "--binary", incompatible, "--prefix", prefix, "--runtime-dir", runtimeDir, "--plan")
+	if err == nil {
+		t.Fatalf("incompatible plan succeeded: %s", out)
+	}
+	if _, err := os.Stat(prefix); !os.IsNotExist(err) {
+		t.Fatalf("incompatible plan mutated prefix: %v", err)
+	}
+	if _, err := os.Stat(runtimeDir); !os.IsNotExist(err) {
+		t.Fatalf("incompatible plan mutated runtime dir: %v", err)
 	}
 }

@@ -109,6 +109,7 @@ hostctl schema
 hostctl help
 hostctl explain --code CODE
 hostctl version
+hostctl install check
 ```
 
 An explicit `--config DIR` always wins. Otherwise, a configured source selects
@@ -131,9 +132,15 @@ scripts/install.sh --binary dist/hostctl_vX.Y.Z_darwin_arm64 --plan
 scripts/install.sh --binary dist/hostctl_vX.Y.Z_darwin_arm64
 ```
 
-The installer writes every release to a new immutable path, atomically swaps a
-symlink, and preserves the previous install as `hostctl.old`. Its default
-prefix is `~/.local`; use an explicit absolute `--prefix` for a system install.
+The installer writes every release to a new immutable path, runs the staged
+candidate's `install check` against this host's prescribed secret backings, and
+only then atomically swaps a symlink. A successful upgrade preserves the previous
+install as `hostctl.old`. `--plan` runs that same check read-only
+and creates nothing. A candidate that lacks `install check`, or that cannot
+support a prescribed backing, is refused and leaves the current symlink,
+`hostctl.old`, and every lock inode unchanged. Absent or locked credentials do
+not fail this check. There is no latest-pull or bypass flag. Its default prefix
+is `~/.local`; use an explicit absolute `--prefix` for a system install.
 
 Planning emits a frozen, digested artifact but never writes it. `storage apply`
 re-checks a saved plan against the host. `--dry-run` reports what a mutating

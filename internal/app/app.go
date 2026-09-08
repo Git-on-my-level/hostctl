@@ -160,6 +160,8 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		return runHelp(request, envelope)
 	case "explain":
 		return runExplain(request, envelope)
+	case "install.check":
+		return a.runInstallCheck(request, source, envelope)
 	case "config.lint":
 		return runConfigLint(request, envelope, now)
 	case "schema":
@@ -255,6 +257,9 @@ func defaultSupervisorPaths(source config.Source) (supervisor.Paths, error) {
 func requestConfigClass(request Request) string {
 	if request.Command == "context" {
 		return "host"
+	}
+	if request.Command == "install.check" {
+		return "secrets"
 	}
 	for _, class := range []string{"secrets", "packages", "managed-files", "services", "workspace"} {
 		if strings.HasPrefix(request.Command, class+".") {
@@ -1422,6 +1427,8 @@ func (a *App) Parse(args []string) (Request, error) {
 	switch {
 	case len(positionals) == 1 && (positionals[0] == "context" || positionals[0] == "schema" || positionals[0] == "version" || positionals[0] == "help" || positionals[0] == "explain"):
 		request.Command = positionals[0]
+	case len(positionals) == 2 && positionals[0] == "install" && positionals[1] == "check":
+		request.Command = "install.check"
 	case len(positionals) == 2 && positionals[0] == "config" && positionals[1] == "lint":
 		request.Command = "config.lint"
 	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "storage":
@@ -1457,7 +1464,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
 		// documented no-envelope exception, and `hostctl help` is its structured
 		// counterpart.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {help|explain|context|schema|version|capabilities storage|supervisor|secrets|packages|managed-files|services|storage ...|secrets ...|packages status|inventory|doctor|managed-files status|inventory|doctor|plan|apply|reverse|services status|inventory|doctor|supervisor ...|config ...}")
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {help|explain|context|schema|version|install check|capabilities storage|supervisor|secrets|packages|managed-files|services|storage ...|secrets ...|packages status|inventory|doctor|managed-files status|inventory|doctor|plan|apply|reverse|services status|inventory|doctor|supervisor ...|config ...}")
 	}
 	if strings.HasPrefix(request.Command, "workspace.") {
 		request.WorkspaceRef = request.Ref

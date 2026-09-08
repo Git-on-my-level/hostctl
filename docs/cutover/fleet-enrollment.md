@@ -36,8 +36,12 @@ scripts/install.sh --binary ./hostctl_vX.Y.Z_<os>_<arch>
 hostctl context
 ```
 
-The installer provisions the stable storage lock inode as well as the immutable
-binary and symlink. Do not create an alternate lock path by hand.
+The installer stages the candidate, runs `hostctl install check` against the
+staged inode, then provisions the stable lock inodes and atomically swaps the
+symlink. `--plan` runs that check read-only and creates nothing. A candidate that
+lacks `install check` cannot prove compatibility and must not be activated.
+Do not create an alternate lock path by hand. There is no latest-pull or
+bypass flag.
 
 ## 3. Initialize the reviewed config source
 

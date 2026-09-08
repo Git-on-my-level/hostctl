@@ -148,18 +148,50 @@ provision_runtime() {
   chmod 0600 "$managed_files_lock"
 }
 
-if [ "$plan" = false ]; then
-  provision_runtime
-fi
+# Admit a candidate by running its own read-only `install check`. Exit 0 with
+# command=install.check and ok=true is the only proof. Older binaries that
+# lack the command cannot prove compatibility and must not be activated.
+admit_candidate() {
+  candidate=$1
+  set +e
+  check_out=$("$candidate" install check 2>&1)
+  check_rc=$?
+  set -e
+  if [ "$check_rc" -eq 0 ]; then
+    case "$check_out" in
+      *'"command":"install.check"'*)
+        case "$check_out" in
+          *'"ok":true'*) return 0 ;;
+        esac
+        ;;
+    esac
+    echo "install: candidate install check did not prove compatibility" >&2
+    printf '%s\n' "$check_out" >&2
+    return 2
+  fi
+  if [ "$check_rc" -eq 1 ]; then
+    echo "install: candidate does not implement install check; compatibility cannot be proven" >&2
+    printf '%s\n' "$check_out" >&2
+    return 2
+  fi
+  echo "install: candidate is not compatible with this host's prescribed secret backing" >&2
+  printf '%s\n' "$check_out" >&2
+  return 2
+}
 
 if [ -f "$sentinel" ] && [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ] && [ -f "$target" ]; then
+  if [ "$plan" = false ]; then
+    provision_runtime
+  fi
   echo "install: already installed $version at $target"
   exit 0
 fi
 
 if [ "$plan" = true ]; then
+  admit_candidate "$binary" || exit $?
   echo "install plan:"
   echo "  verify executable version $version and sha256 $digest"
+  echo "  prove candidate secret-backing compatibility via install check"
   echo "  stage a new inode under $store"
   echo "  activate immutable binary $target"
   if [ -e "$link" ] || [ -L "$link" ]; then
@@ -189,11 +221,23 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 cp "$binary" "$stage"
 chmod 0755 "$stage"
+created_target=false
 if [ ! -f "$target" ]; then
   mv "$stage" "$target"
+  created_target=true
 else
   rm -f "$stage"
 fi
+
+if ! admit_candidate "$target"; then
+  # A first install that fails admission must not leave a sentinel-less store
+  # that later refuses to adopt itself. An upgrade keeps the staged inode.
+  if [ "$created_target" = true ] && [ ! -f "$sentinel" ]; then
+    rm -f "$target"
+  fi
+  exit 2
+fi
+provision_runtime
 
 if [ -e "$link" ] || [ -L "$link" ]; then
   old_stage=$old.new.$$

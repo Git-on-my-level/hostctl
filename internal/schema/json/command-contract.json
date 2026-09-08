@@ -46,6 +46,15 @@
       "required_flags": ["--code"],
       "result_schema": "explain.schema.json"
     },
+    "install.check": {
+      "argv": ["install", "check"],
+      "description": "Report whether this binary's per-reference secret capabilities can support each prescribed backing. Metadata only: no secret bytes, presence, get, doctor, journal, lock, prompt, or config mutation. An unenrolled host or a host with no secrets prescription is compatible. A configured but unreadable source is a refusal, not an unenrolled host. Absent or locked credentials do not fail this check.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "install-check.schema.json"
+    },
     "config.lint": {
       "argv": ["config", "lint"],
       "side_effect_class": "read_only",

@@ -116,3 +116,55 @@ func CapabilitiesFor(a Adapter, ref secretconfig.Reference, now time.Time) contr
 	}
 	return a.Capabilities(now)
 }
+
+// SupportsBacking reports whether a per-reference capability projection can
+// support the prescribed backing. Absent or session-locked credentials do not
+// fail this check: only missing backing membership or an unavailable listing
+// capability does. Callers must pass CapabilitiesFor, not aggregate discovery.
+func SupportsBacking(set contract.CapabilitySet, backing string) bool {
+	if backing == "" || set == nil {
+		return false
+	}
+	capability, ok := set["secret_list"]
+	if !ok {
+		capability, ok = set["secret_get"]
+	}
+	if !ok {
+		return false
+	}
+	if !capability.Executable || (capability.Status != "supported" && capability.Status != "degraded") || (capability.ProbeState != "complete" && capability.ProbeState != "partial") {
+		return false
+	}
+	constraint, ok := capability.Constraints["backing"]
+	if !ok || (constraint.Basis != "probe" && constraint.Basis != "implementation") {
+		return false
+	}
+	if backing == "hardware_sealed" {
+		get, present := set["secret_get"]
+		hardware, observed := get.Constraints["hardware_backed"]
+		if !present || !observed || (hardware.Basis != "probe" && hardware.Basis != "implementation") || hardware.Value != true {
+			return false
+		}
+	}
+	return constraintListsBacking(constraint.Value, backing)
+}
+
+func constraintListsBacking(value any, backing string) bool {
+	switch typed := value.(type) {
+	case string:
+		return typed == backing
+	case []string:
+		for _, item := range typed {
+			if item == backing {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if s, ok := item.(string); ok && s == backing {
+				return true
+			}
+		}
+	}
+	return false
+}
