@@ -86,7 +86,7 @@ func (a *App) runPackages(request Request, source config.Source, envelope contra
 		return envelope, contract.ExitOK
 	}
 	if request.Command == "packages.inventory" {
-		base["authority_snapshot_count"] = len(snapshot.Packages)
+		base["authority_snapshot_count"] = snapshot.AuthorityCount()
 		base["capabilities"] = a.Packages.Capabilities(a.Now())
 		envelope.Result = base
 		return envelope, contract.ExitOK
@@ -115,7 +115,7 @@ func (a *App) runPackages(request Request, source config.Source, envelope contra
 	base["state"] = state
 	base["findings"] = findings
 	base["coverage"] = map[string]any{"min_present": prescription.Coverage.MinPresent, "present": counts["present"]}
-	base["authority_snapshot_count"] = len(snapshot.Packages)
+	base["authority_snapshot_count"] = snapshot.AuthorityCount()
 	envelope.Result = base
 	if len(findings) != 0 {
 		return envelope, contract.ExitRefusal

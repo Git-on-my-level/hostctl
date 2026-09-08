@@ -1691,6 +1691,15 @@ prove installed presence but has no candidate catalog, so catalog currency is
 unavailable there. Any future Linux catalog adapter must define its catalog
 freshness and privilege boundary rather than inferring either from dpkg status.
 
+Homebrew's installed rack names and catalog names are different identity
+surfaces. A catalog join MUST use the authority's installed metadata, including
+explicit full names, aliases and old names, and agree on installed versions.
+Suffix matching and guessed rename tables are not evidence. An installed rack
+omitted by catalog metadata retains observed presence with unavailable catalog
+state; it must never become current merely because it is absent from an outdated
+list. Ambiguous identities, conflicting versions and malformed or incomplete
+authority documents refuse the observation.
+
 After recorded declaration, presence, and catalog-state comparisons, cutover
 parks the incumbent aggregate package workflow. Native package-manager commands
 remain the explicit convergence path. Ownership reversal restores the prior

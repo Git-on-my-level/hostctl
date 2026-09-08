@@ -32,6 +32,19 @@ type Snapshot struct {
 	Packages   map[Identity]Observed
 }
 
+// AuthorityCount excludes alternate lookup names for the same native package.
+func (snapshot Snapshot) AuthorityCount() int {
+	seen := map[Identity]bool{}
+	for key, item := range snapshot.Packages {
+		identity := item.Identity
+		if identity == (Identity{}) {
+			identity = key
+		}
+		seen[identity] = true
+	}
+	return len(seen)
+}
+
 type Adapter interface {
 	ID() string
 	Manager() string
