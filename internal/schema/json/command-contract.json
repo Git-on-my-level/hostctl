@@ -379,6 +379,24 @@
       "result_schema": "config-source-status.schema.json",
       "plan_flag_result_schema": "config-source-plan.schema.json"
     },
+    "config.source.schedule.plan": {
+      "argv": ["config", "source", "schedule", "plan"],
+      "description": "Derive a frozen native unit for unattended config source update. Produces no host mutation.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 1, 4, 5],
+      "flags": ["--operation"],
+      "required_flags": ["--operation"]
+    },
+    "config.source.schedule.apply": {
+      "argv": ["config", "source", "schedule", "apply"],
+      "description": "Validate and execute one frozen config source schedule plan. Ownership gates are re-checked immediately before mutation.",
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--plan"],
+      "required_flags": ["--plan"]
+    },
     "workspace.status": {
       "argv": [
         "workspace",

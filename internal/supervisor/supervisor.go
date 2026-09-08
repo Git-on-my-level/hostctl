@@ -471,7 +471,7 @@ func (l *launchd) ObserveAt(s config.Supervisor, p Paths, a []Artifact, now time
 	}
 	st.Installed = len(st.Drift) == 0
 	st.WillSurviveReboot = st.Installed
-	out, e := l.run.Run("launchctl", "print", fmt.Sprintf("gui/%d/dev.hostctl.storage-auto", os.Getuid()))
+	out, e := l.run.Run("launchctl", "print", fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel(a)))
 	st.Loaded = e == nil
 	st.Active = st.Loaded && !bytes.Contains(out, []byte("state = not running")) && !bytes.Contains(out, []byte("active count = 0"))
 	incumbentOut, e := l.run.Run("launchctl", "print", s.PreviousAuthority.Unit)
@@ -486,7 +486,7 @@ func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 		return errors.New("launchctl absent or user LaunchAgents domain is not writable")
 	}
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	own := domain + "/dev.hostctl.storage-auto"
+	own := domain + "/" + launchdLabel(a)
 	switch op {
 	case "install":
 		for _, x := range a {
@@ -502,8 +502,10 @@ func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 		if e := requireDerivedInstalled(a); e != nil {
 			return e
 		}
-		if st := l.Observe(s, p, a); st.Incumbent.Enabled {
-			return errors.New("previous authority is still enabled")
+		if previousAuthorityRequired(s) {
+			if st := l.Observe(s, p, a); st.Incumbent.Enabled {
+				return errors.New("previous authority is still enabled")
+			}
 		}
 		if len(a) != 1 {
 			return errors.New("derived artifact count")
@@ -527,6 +529,9 @@ func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 		}
 		return remove(a)
 	case "cutover":
+		if !previousAuthorityRequired(s) {
+			return errors.New("unsupported operation")
+		}
 		if e := requireDerivedInstalled(a); e != nil {
 			return e
 		}
@@ -543,6 +548,9 @@ func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 		}
 		return l.Apply("enable", s, p, a)
 	case "reverse":
+		if !previousAuthorityRequired(s) {
+			return errors.New("unsupported operation")
+		}
 		if e := l.Apply("disable", s, p, a); e != nil {
 			return e
 		}
@@ -588,10 +596,10 @@ func (s *systemd) ObserveAt(c config.Supervisor, p Paths, a []Artifact, now time
 		return st
 	}
 	st.Installed = len(st.Drift) == 0
-	_, e := s.run.Run("systemctl", "--user", "is-enabled", "hostctl-storage-auto.timer")
+	_, e := s.run.Run("systemctl", "--user", "is-enabled", systemdTimerName(a))
 	st.Loaded = e == nil
 	st.WillSurviveReboot = st.Loaded
-	_, e = s.run.Run("systemctl", "--user", "is-active", "hostctl-storage-auto.service")
+	_, e = s.run.Run("systemctl", "--user", "is-active", systemdServiceName(a))
 	st.Active = e == nil
 	_, e = s.run.Run("systemctl", "--user", "is-enabled", c.PreviousAuthority.Unit)
 	st.Incumbent.Enabled = e == nil
@@ -623,10 +631,12 @@ func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) e
 		if e := requireDerivedInstalled(a); e != nil {
 			return e
 		}
-		if st := s.Observe(c, p, a); st.Incumbent.Enabled {
-			return errors.New("previous authority is still enabled")
+		if previousAuthorityRequired(c) {
+			if st := s.Observe(c, p, a); st.Incumbent.Enabled {
+				return errors.New("previous authority is still enabled")
+			}
 		}
-		_, e := s.run.Run("systemctl", "--user", "enable", "--now", "hostctl-storage-auto.timer")
+		_, e := s.run.Run("systemctl", "--user", "enable", "--now", systemdTimerName(a))
 		return e
 	case "disable":
 		for _, x := range a {
@@ -634,7 +644,7 @@ func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) e
 				return e
 			}
 		}
-		_, e := s.run.Run("systemctl", "--user", "disable", "--now", "hostctl-storage-auto.timer")
+		_, e := s.run.Run("systemctl", "--user", "disable", "--now", systemdTimerName(a))
 		return ignoreNotLoaded(e)
 	case "remove":
 		for _, x := range a {
@@ -651,6 +661,9 @@ func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) e
 		_, e := s.run.Run("systemctl", "--user", "daemon-reload")
 		return e
 	case "cutover":
+		if !previousAuthorityRequired(c) {
+			return errors.New("unsupported operation")
+		}
 		if _, e := s.run.Run("systemctl", "--user", "disable", "--now", c.PreviousAuthority.Unit); e != nil {
 			return e
 		}
@@ -659,10 +672,13 @@ func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) e
 		}
 		return s.Apply("enable", c, p, a)
 	case "reverse":
+		if !previousAuthorityRequired(c) {
+			return errors.New("unsupported operation")
+		}
 		if e := s.Apply("disable", c, p, a); e != nil {
 			return e
 		}
-		if _, e := s.run.Run("systemctl", "--user", "is-active", "hostctl-storage-auto.service"); e == nil {
+		if _, e := s.run.Run("systemctl", "--user", "is-active", systemdServiceName(a)); e == nil {
 			return errors.New("hostctl unit remained active")
 		}
 		_, e := s.run.Run("systemctl", "--user", "enable", "--now", c.PreviousAuthority.Unit)

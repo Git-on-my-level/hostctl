@@ -64,6 +64,12 @@ the plan contains only the reviewed host roots, and the runtime storage lock is
 reported provisioned. Scheduling is a separate cutover decision: never enable
 `hostctl storage auto` while another cleanup authority is enabled.
 
+Unattended config-source convergence is a second, explicit derived unit. After
+enrollment, plan and apply `config source schedule` with `install` then
+`enable`. That unit invokes `hostctl config source update` against the already
+recorded remote and ref. It does not enroll, pull a binary, or reset a dirty or
+non-fast-forward checkout. Do not fold it into the storage-auto cutover.
+
 Do **not** copy Host B's cutover. Another Mac or Linux box needs its own
 `hosts/<name>/` file (`host_id`, roots, and if it will self-schedule, a
 `supervisor.previous_authority` that names *that* host's incumbent unit and

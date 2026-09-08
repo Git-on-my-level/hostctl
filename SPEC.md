@@ -591,6 +591,20 @@ to storage on disk.
   configured ref, requires a clean checkout and a fast-forward transition, and
   records the applied commit atomically. A clean checkout at a different commit
   is not called dirty, but it is unapplied and cannot authorise planning.
+  A derived user-supervisor unit MAY invoke `config source update` on a native
+  launchd or systemd timer. That unit is computed from the binary contract, not
+  from a second desired-state store: its argv is exactly `config source update`,
+  the remote and ref are the already-enrolled values in managed source state, and
+  install, enable, disable, and remove are explicit plan/apply operations. The
+  schedule MUST NOT init, change remotes, pull a binary, or reset a dirty,
+  missing, or non-fast-forward checkout. A disabled unit is not invoked. Install and enable require enrolled source
+  state; disabling or removing a derived unit remains possible after that state
+  is lost, using the same ownership and plan checks. An unenrolled host refuses
+  update before fetch. Concurrent updates refuse rather
+  than wait. Update enforces one shared 120-second deadline across its Git probes;
+  systemd additionally bounds service startup. launchd ExitTimeOut bounds shutdown,
+  not runtime. Schedule commands use the installed hostctl launcher on PATH,
+  verified against the running executable, so upgrades keep the scheduled path stable.
 - Managed host selection scans only
   `hosts/<name>/<class>/*.{json,yaml,yml}` and binds each file's `host_id` to the
   live probed host identity. Human host names are directory labels for people;
@@ -1477,14 +1491,21 @@ A planning deadline failure returns no actionable partial artifact. The setting
 has identical semantics on desktop and headless hosts. Automatic runs reuse their
 completed class evaluation for projection; exact-target apply gates remain fresh.
 
-**Model: scheduled one-shot.** The unit invokes `hostctl <class> auto` (§5).
-The process starts, acquires its locks, does bounded work, journals it, and
-exits. There is no resident process, no IPC surface, no socket, and no
+**Model: scheduled one-shot.** The storage unit invokes `hostctl <class> auto`
+(§5). The process starts, acquires its locks, does bounded work, journals it,
+and exits. There is no resident process, no IPC surface, no socket, and no
 supervisor-of-the-supervisor. `hostctl` MUST NOT ship a long-running daemon in
 this design: the lock and journal contract of §6 assumes a process whose death
 releases everything it held, and a resident process would need a separate
 liveness, restart, and ownership story for no capability the schedule does not
 already provide.
+
+The enrolled config source has a separate derived one-shot whose argv is
+`hostctl config source update`. It uses the same ownership marker, explicit
+plan/apply install path, and native overlap behaviour as other hostctl units,
+and it MUST NOT share the storage-auto unit identity or previous-authority
+cutover. Cadence and timeout are binary-contract constants; they are not a
+second desired-state document.
 
 The daily `supervisor.schedule.hour` and `minute` may be supplemented by
 `interval_minutes`, an integer from 5 through 1440. Omission preserves existing

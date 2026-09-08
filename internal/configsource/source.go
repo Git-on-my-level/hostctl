@@ -13,12 +13,17 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"hostctl/internal/boundedexec"
 )
 
-const StateSchemaVersion = "1.0"
+const (
+	StateSchemaVersion = "1.0"
+	UpdateTimeout      = 120 * time.Second
+	updateLockName     = "update.lock"
+)
 
 type Paths struct {
 	Base     string `json:"base_path"`
@@ -141,19 +146,29 @@ func Init(paths Paths, remote, ref string, now time.Time) (Status, error) {
 	if err := os.MkdirAll(paths.Base, 0o700); err != nil {
 		return Status{}, fmt.Errorf("create config source cache: %w", err)
 	}
+	release, err := acquireUpdateLock(paths)
+	if err != nil {
+		return Status{}, err
+	}
+	defer release()
+	if _, err := os.Lstat(paths.Checkout); err == nil {
+		return Status{}, &Error{Code: "config_source_checkout_exists", Message: "checkout exists without valid source state; refusing to adopt or overwrite it", Refusal: true}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Status{}, err
+	}
 	tmp, err := os.MkdirTemp(paths.Base, ".checkout-")
 	if err != nil {
 		return Status{}, fmt.Errorf("create staged checkout: %w", err)
 	}
 	defer os.RemoveAll(tmp)
-	if err := runGit("", "clone", "--no-checkout", "--origin", "origin", "--", remote, tmp); err != nil {
+	if err := runGit(context.Background(), "", "clone", "--no-checkout", "--origin", "origin", "--", remote, tmp); err != nil {
 		return Status{}, fmt.Errorf("clone config source: %w", err)
 	}
-	commit, err := fetchRef(tmp, ref)
+	commit, err := fetchRef(context.Background(), tmp, ref)
 	if err != nil {
 		return Status{}, err
 	}
-	if err := runGit(tmp, "checkout", "--detach", commit); err != nil {
+	if err := runGit(context.Background(), tmp, "checkout", "--detach", commit); err != nil {
 		return Status{}, fmt.Errorf("checkout reviewed ref: %w", err)
 	}
 	if err := os.Rename(tmp, paths.Checkout); err != nil {
@@ -167,11 +182,32 @@ func Init(paths Paths, remote, ref string, now time.Time) (Status, error) {
 }
 
 func Update(paths Paths, now time.Time) (Status, error) {
-	state, err := ReadState(paths)
+	return UpdateContext(context.Background(), paths, now)
+}
+
+func UpdateContext(ctx context.Context, paths Paths, now time.Time) (Status, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, UpdateTimeout)
+	defer cancel()
+	state, err := readStateContext(ctx, paths)
+	if err != nil {
+		return Status{}, updateTimeout(err)
+	}
+	release, err := acquireUpdateLock(paths)
 	if err != nil {
 		return Status{}, err
 	}
-	status := Inspect(paths, nil)
+	defer release()
+	state, err = readStateContext(ctx, paths)
+	if err != nil {
+		return Status{}, updateTimeout(err)
+	}
+	status := InspectContext(ctx, paths, nil)
+	if err := updateTimeout(ctx.Err()); err != nil {
+		return Status{}, err
+	}
 	if status.CheckoutClean == nil || !*status.CheckoutClean {
 		return Status{}, &Error{Code: "config_source_checkout_dirty", Message: "managed checkout is dirty; inspect and restore it instead of clobbering local edits", Refusal: true}
 	}
@@ -181,29 +217,46 @@ func Update(paths Paths, now time.Time) (Status, error) {
 	if status.State != "ready" || (status.CheckoutRefRelation != "equal" && status.CheckoutRefRelation != "behind_reviewed_ref") {
 		return Status{}, &Error{Code: "config_source_checkout_untrusted", Message: "managed checkout provenance is not safe to update", Refusal: true}
 	}
-	commit, err := fetchRef(paths.Checkout, state.Ref)
+	commit, err := fetchRef(ctx, paths.Checkout, state.Ref)
 	if err != nil {
-		return Status{}, err
+		return Status{}, updateTimeout(err)
 	}
-	if err := runGit(paths.Checkout, "merge-base", "--is-ancestor", *status.CheckoutCommit, commit); err != nil {
+	if err := runGit(ctx, paths.Checkout, "merge-base", "--is-ancestor", *status.CheckoutCommit, commit); err != nil {
+		if timed := updateTimeout(err); timed != err {
+			return Status{}, timed
+		}
 		return Status{}, &Error{Code: "config_source_non_fast_forward", Message: "reviewed ref does not fast-forward the managed checkout", Refusal: true, Err: err}
 	}
 	if commit != *status.CheckoutCommit {
-		if err := runGit(paths.Checkout, "checkout", "--detach", commit); err != nil {
-			return Status{}, fmt.Errorf("activate fetched commit: %w", err)
+		if err := runGit(ctx, paths.Checkout, "checkout", "--detach", commit); err != nil {
+			return Status{}, updateTimeout(fmt.Errorf("activate fetched commit: %w", err))
 		}
+	}
+	if err := updateTimeout(ctx.Err()); err != nil {
+		return Status{}, err
 	}
 	state.AppliedCommit = commit
 	state.AppliedAt = now.UTC().Format(time.RFC3339Nano)
 	if err := WriteState(paths, state); err != nil {
 		return Status{}, err
 	}
-	return Inspect(paths, nil), nil
+	result := InspectContext(ctx, paths, nil)
+	if err := updateTimeout(ctx.Err()); err != nil {
+		return Status{}, err
+	}
+	if result.State != "ready" || !result.InSync || result.CheckoutCommit == nil || *result.CheckoutCommit != commit {
+		return Status{}, &Error{Code: "config_source_checkout_untrusted", Message: "updated checkout did not pass final provenance verification", Refusal: true}
+	}
+	return result, nil
 }
 
 func Inspect(paths Paths, liveHostID *string) Status {
+	return InspectContext(context.Background(), paths, liveHostID)
+}
+
+func InspectContext(ctx context.Context, paths Paths, liveHostID *string) Status {
 	result := Status{State: "absent", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Paths: paths, Diagnostics: []string{}}
-	state, err := ReadState(paths)
+	state, err := readStateContext(ctx, paths)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			result.Configured = true
@@ -214,20 +267,20 @@ func Inspect(paths Paths, liveHostID *string) Status {
 	}
 	result.Configured = true
 	result.Remote, result.Ref, result.AppliedCommit = ptr(state.Remote), ptr(state.Ref), ptr(state.AppliedCommit)
-	clean, commit, err := gitIdentity(paths.Checkout)
+	clean, commit, err := gitIdentity(ctx, paths.Checkout)
 	result.CheckoutClean, result.CheckoutCommit = clean, commit
 	if err != nil {
 		result.State = "malformed"
 		result.Diagnostics = append(result.Diagnostics, err.Error())
 		return result
 	}
-	origin, err := gitOutput(paths.Checkout, "remote", "get-url", "origin")
+	origin, err := gitOutput(ctx, paths.Checkout, "remote", "get-url", "origin")
 	if err != nil || origin != state.Remote {
 		result.State = "malformed"
 		result.Diagnostics = append(result.Diagnostics, "managed checkout origin does not match recorded remote")
 		return result
 	}
-	result.CheckoutRefRelation = refRelation(paths.Checkout, *commit, "refs/remotes/origin/hostctl-reviewed")
+	result.CheckoutRefRelation = refRelation(ctx, paths.Checkout, *commit, "refs/remotes/origin/hostctl-reviewed")
 	if !*clean {
 		result.State = "dirty"
 		result.Diagnostics = append(result.Diagnostics, "managed checkout has uncommitted or untracked content")
@@ -328,6 +381,13 @@ func PrescriptionMatches(checkout, hostID string) ([]string, error) {
 }
 
 func ReadState(paths Paths) (State, error) {
+	return readStateContext(context.Background(), paths)
+}
+
+func readStateContext(ctx context.Context, paths Paths) (State, error) {
+	if err := ctx.Err(); err != nil {
+		return State{}, err
+	}
 	data, err := os.ReadFile(paths.State)
 	if err != nil {
 		return State{}, err
@@ -341,7 +401,10 @@ func ReadState(paths Paths) (State, error) {
 	if state.SchemaVersion != StateSchemaVersion || state.Remote == "" || state.Ref == "" || state.AppliedCommit == "" || state.AppliedAt == "" {
 		return State{}, fmt.Errorf("config source state is incomplete or unsupported")
 	}
-	if !validRef(state.Ref) {
+	if !validRefContext(ctx, state.Ref) {
+		if err := ctx.Err(); err != nil {
+			return State{}, err
+		}
 		return State{}, fmt.Errorf("config source ref is invalid")
 	}
 	if !isHexCommit(state.AppliedCommit) {
@@ -354,8 +417,10 @@ func ReadState(paths Paths) (State, error) {
 	return state, nil
 }
 
-func validRef(ref string) bool {
-	return ref != "" && !strings.HasPrefix(ref, "-") && runGit("", "check-ref-format", "--allow-onelevel", ref) == nil
+func validRef(ref string) bool { return validRefContext(context.Background(), ref) }
+
+func validRefContext(ctx context.Context, ref string) bool {
+	return ref != "" && !strings.HasPrefix(ref, "-") && runGit(ctx, "", "check-ref-format", "--allow-onelevel", ref) == nil
 }
 
 func isHexCommit(value string) bool {
@@ -435,70 +500,126 @@ func WriteState(paths Paths, state State) error {
 	return nil
 }
 
-func fetchRef(checkout, ref string) (string, error) {
-	if err := runGit(checkout, "fetch", "--no-tags", "origin", ref); err != nil {
+func fetchRef(ctx context.Context, checkout, ref string) (string, error) {
+	if err := runGit(ctx, checkout, "fetch", "--no-tags", "origin", ref); err != nil {
 		return "", fmt.Errorf("fetch reviewed ref %q: %w", ref, err)
 	}
-	commit, err := gitOutput(checkout, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+	commit, err := gitOutput(ctx, checkout, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("resolve reviewed ref %q: %w", ref, err)
 	}
-	if err := runGit(checkout, "update-ref", "refs/remotes/origin/hostctl-reviewed", commit); err != nil {
+	if err := runGit(ctx, checkout, "update-ref", "refs/remotes/origin/hostctl-reviewed", commit); err != nil {
 		return "", fmt.Errorf("record fetched reviewed ref: %w", err)
 	}
 	return commit, nil
 }
 
-func gitIdentity(checkout string) (*bool, *string, error) {
-	status, err := gitOutput(checkout, "status", "--porcelain=v1", "--untracked-files=all")
+func gitIdentity(ctx context.Context, checkout string) (*bool, *string, error) {
+	status, err := gitOutput(ctx, checkout, "status", "--porcelain=v1", "--untracked-files=all")
 	if err != nil {
 		return nil, nil, fmt.Errorf("read checkout cleanliness: %w", err)
 	}
 	clean := status == ""
-	commit, err := gitOutput(checkout, "rev-parse", "HEAD")
+	commit, err := gitOutput(ctx, checkout, "rev-parse", "HEAD")
 	if err != nil {
 		return &clean, nil, fmt.Errorf("read checkout commit: %w", err)
 	}
 	return &clean, &commit, nil
 }
 
-func refRelation(checkout, commit, ref string) string {
-	refCommit, err := gitOutput(checkout, "rev-parse", "--verify", ref+"^{commit}")
+func refRelation(ctx context.Context, checkout, commit, ref string) string {
+	refCommit, err := gitOutput(ctx, checkout, "rev-parse", "--verify", ref+"^{commit}")
 	if err != nil {
 		return "unknown"
 	}
 	if commit == refCommit {
 		return "equal"
 	}
-	if runGit(checkout, "merge-base", "--is-ancestor", commit, refCommit) == nil {
+	if runGit(ctx, checkout, "merge-base", "--is-ancestor", commit, refCommit) == nil {
 		return "behind_reviewed_ref"
 	}
-	if runGit(checkout, "merge-base", "--is-ancestor", refCommit, commit) == nil {
+	if runGit(ctx, checkout, "merge-base", "--is-ancestor", refCommit, commit) == nil {
 		return "ahead_of_reviewed_ref"
 	}
 	return "diverged"
 }
 
-func runGit(dir string, args ...string) error {
-	_, err := gitCombined(dir, args...)
+func runGit(ctx context.Context, dir string, args ...string) error {
+	_, err := gitCombined(ctx, dir, args...)
 	return err
 }
 
-func gitOutput(dir string, args ...string) (string, error) {
-	out, err := gitCombined(dir, args...)
+func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := gitCombined(ctx, dir, args...)
 	return strings.TrimSpace(out), err
 }
 
-func gitCombined(dir string, args ...string) (string, error) {
+var gitExec = execGit
+
+func gitCombined(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitExec(ctx, dir, args...)
+}
+
+func execGit(ctx context.Context, dir string, args ...string) (string, error) {
 	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
 	if dir != "" {
 		base = append(base, "-C", dir)
 	}
-	out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 30*time.Second, "git", append(base, args...)...)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 30*time.Second, "git", append(base, args...)...)
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
+}
+
+func acquireUpdateLock(paths Paths) (func() error, error) {
+	if paths.Base == "" {
+		return nil, fmt.Errorf("config source base path is empty")
+	}
+	if err := os.MkdirAll(paths.Base, 0o700); err != nil {
+		return nil, fmt.Errorf("create config source cache: %w", err)
+	}
+	path := filepath.Join(paths.Base, updateLockName)
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open config source update lock: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), path)
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("stat config source update lock: %w", err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || !ok || int(st.Uid) != os.Geteuid() {
+		file.Close()
+		return nil, fmt.Errorf("config source update lock is not an owner-only regular file")
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		file.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return nil, &Error{Code: "config_source_update_in_progress", Message: "another config source update holds the overlap lock", Refusal: true, Err: err}
+		}
+		return nil, fmt.Errorf("lock config source update: %w", err)
+	}
+	return func() error {
+		unlockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		closeErr := file.Close()
+		if unlockErr != nil {
+			return unlockErr
+		}
+		return closeErr
+	}, nil
+}
+
+func updateTimeout(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return &Error{Code: "config_source_update_timeout", Message: "config source update exceeded its deadline", Err: err}
+	}
+	return err
 }
 
 func fileSHA256(path string) (string, error) {

@@ -104,6 +104,8 @@ hostctl config source init --remote GIT_URL --ref REF
 hostctl config source status
 hostctl config source update --plan
 hostctl config source update
+hostctl config source schedule plan --operation install|enable|disable|remove
+hostctl config source schedule apply --plan PATH
 hostctl config lint --config DIR
 hostctl schema
 hostctl help
@@ -120,7 +122,10 @@ JSON files. A secrets-only host no longer requires a storage file. The managed c
 cache: edit and review in the private authoring repository, then run `config
 source update`. Status and context expose the applied/checkout commits,
 cleanliness, selected file, and content digests. Read-only commands never
-fetch. Update is explicit and fast-forward only.
+fetch. Update is explicit and fast-forward only. An already-enrolled host may
+install a separate native timer that invokes that same update; it does not
+fetch from storage auto or from read-only commands, and it does not init,
+change remotes, or pull a binary.
 
 On macOS, `make release VERSION=vX.Y.Z` builds stamped `darwin/arm64` and
 `linux/amd64` binaries plus `SHA256SUMS`. Use `DARWIN_ARCH=amd64` on Intel Macs.
@@ -154,8 +159,10 @@ of complete candidates and reports the exact remaining candidate and byte
 backlog. Saved plan files never receive that auto-only authority, and a
 candidate that cannot fit the ceiling is never split. Nothing installs a
 supervisor unit implicitly. `supervisor plan --operation` derives an explicit
-frozen install, enable, disable, remove, cutover, or reverse action;
-`supervisor apply --plan` is the only mutation path. `capabilities supervisor`
+frozen install, enable, disable, remove, cutover, or reverse action for the
+storage-auto unit; `config source schedule plan --operation` derives the separate
+config-source update unit. `supervisor apply --plan` and `config source schedule
+apply --plan` are the only mutation paths for those derived units. `capabilities supervisor`
 reports whether the user supervisor is manageable, and `storage doctor` reports
 derived-unit drift without repairing it. Darwin uses a LaunchAgent in the user
 domain; Linux uses a systemd user timer plus one-shot service.

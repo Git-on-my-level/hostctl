@@ -77,6 +77,7 @@ type App struct {
 	Host                      func() contract.Host
 	SourcePaths               func() (configsource.Paths, error)
 	SupervisorPaths           func(config.Source) (supervisor.Paths, error)
+	ConfigSourceSchedulePaths func() (supervisor.Paths, error)
 	// ApplyRemove and ApplyBeforeAction are narrow test seams around the only
 	// destructive syscall in hostctl. Production leaves them nil and therefore
 	// uses os.Remove with no callback.
@@ -294,11 +295,14 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 	envelope := contract.NewEnvelope(request.Command, now, hostIdentity, absent)
 	// The side-effect class is declared by the command shape, not by whether a
 	// write happened before a refusal (SPEC §8).
-	if !request.Plan && (request.Command == "config.source.init" || request.Command == "config.source.update") {
+	if request.Command == "config.source.schedule.apply" || (!request.Plan && (request.Command == "config.source.init" || request.Command == "config.source.update")) {
 		envelope.SideEffectClass = "local_operational_write"
 	}
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "config_source_paths_unavailable", "config source paths could not be resolved", map[string]any{"error": err.Error()})
+	}
+	if strings.HasPrefix(request.Command, "config.source.schedule.") {
+		return a.runConfigSourceSchedule(request, envelope, paths)
 	}
 	switch request.Command {
 	case "config.source.status":
@@ -1459,6 +1463,8 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "storage." + positionals[1]
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
 		request.Command = "config.source." + positionals[2]
+	case len(positionals) == 4 && positionals[0] == "config" && positionals[1] == "source" && positionals[2] == "schedule" && (positionals[3] == "plan" || positionals[3] == "apply"):
+		request.Command = "config.source.schedule." + positionals[3]
 	default:
 		// Bare `hostctl`, `hostctl --help` and `hostctl -h` all land here: the
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
@@ -1528,17 +1534,23 @@ func (a *App) Parse(args []string) (Request, error) {
 	if request.Command == "supervisor.apply" && request.PlanPath == "" {
 		return Request{}, fmt.Errorf("supervisor apply requires --plan PATH")
 	}
+	if request.Command == "config.source.schedule.apply" && request.PlanPath == "" {
+		return Request{}, fmt.Errorf("config source schedule apply requires --plan PATH")
+	}
 	if (request.Command == "managed-files.apply" || request.Command == "managed-files.reverse") && request.PlanPath == "" {
 		return Request{}, fmt.Errorf("%s requires --plan PATH", strings.ReplaceAll(request.Command, ".", " "))
 	}
-	if request.PlanPath != "" && request.Command != "storage.apply" && request.Command != "supervisor.apply" && request.Command != "managed-files.apply" && request.Command != "managed-files.reverse" {
-		return Request{}, fmt.Errorf("--plan takes a plan artifact path only for storage apply, supervisor apply, managed-files apply, or managed-files reverse")
+	if request.PlanPath != "" && request.Command != "storage.apply" && request.Command != "supervisor.apply" && request.Command != "config.source.schedule.apply" && request.Command != "managed-files.apply" && request.Command != "managed-files.reverse" {
+		return Request{}, fmt.Errorf("--plan takes a plan artifact path only for storage apply, supervisor apply, config source schedule apply, managed-files apply, or managed-files reverse")
 	}
 	if request.Command == "supervisor.plan" && request.Operation == "" {
 		return Request{}, fmt.Errorf("supervisor plan requires --operation")
 	}
-	if request.Operation != "" && request.Command != "supervisor.plan" {
-		return Request{}, fmt.Errorf("--operation is valid only for supervisor plan")
+	if request.Command == "config.source.schedule.plan" && request.Operation == "" {
+		return Request{}, fmt.Errorf("config source schedule plan requires --operation")
+	}
+	if request.Operation != "" && request.Command != "supervisor.plan" && request.Command != "config.source.schedule.plan" {
+		return Request{}, fmt.Errorf("--operation is valid only for supervisor plan or config source schedule plan")
 	}
 	if request.DryRun && request.Command != "storage.apply" && request.Command != "managed-files.apply" && request.Command != "managed-files.reverse" {
 		return Request{}, fmt.Errorf("--dry-run is valid only for storage apply, managed-files apply, or managed-files reverse")

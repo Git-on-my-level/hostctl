@@ -558,7 +558,7 @@
     "config_source_not_configured": {
       "kind": "error",
       "meaning": "config source update was invoked but no valid managed source state exists.",
-      "remediation": "Run `hostctl config source init --remote <git-url> --ref <reviewed-ref>` first."
+      "remediation": "Run `hostctl config source init --remote <git-url> --ref <reviewed-ref>` first. Scheduling a native update unit also requires that enrolled state."
     },
     "config_source_not_directory": {
       "kind": "config_diagnostic",
@@ -607,6 +607,16 @@
       "kind": "config_diagnostic",
       "meaning": "The config source path could not be resolved to a canonical absolute path, for example because of a broken or looping symlink.",
       "remediation": "Repair the path that --config or /etc/hostctl/config-source points at so it resolves to a real directory."
+    },
+    "config_source_update_in_progress": {
+      "kind": "error",
+      "meaning": "config source update refused because another update already holds the overlap lock, so a second fetch would race the managed checkout.",
+      "remediation": "Wait for the in-flight update to finish, then re-run `hostctl config source update` or the next scheduled tick."
+    },
+    "config_source_update_timeout": {
+      "kind": "error",
+      "meaning": "config source update exceeded its finite deadline before completing a fast-forward of the enrolled ref.",
+      "remediation": "Inspect the managed checkout and retry; a timeout is not permission to reset, force-fetch, or skip overlap exclusion."
     },
     "config_stale": {
       "kind": "warning",
