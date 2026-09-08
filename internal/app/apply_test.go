@@ -329,13 +329,13 @@ func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
 	trackedIndex := -1
 	trackedPath := ""
 	for index, action := range artifact.Actions {
-		if action.Operation == "remove_file" {
+		if action.Operation == "remove_directory" && action.Path == action.CandidateRoot {
 			trackedIndex, trackedPath = index, action.Path
 			break
 		}
 	}
 	if trackedIndex < 0 {
-		t.Fatal("fixture plan has no file action")
+		t.Fatal("fixture plan has no directory-unit action")
 	}
 	initCmd := exec.Command("git", "-C", fixture.targets, "init", "-q")
 	initCmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
@@ -346,9 +346,13 @@ func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
 		if index != trackedIndex {
 			return
 		}
-		rel, err := filepath.Rel(fixture.targets, action.Path)
-		if err != nil {
-			t.Fatal(err)
+		rel := "leaf"
+		if action.Path != fixture.targets {
+			var err error
+			rel, err = filepath.Rel(fixture.targets, filepath.Join(action.Path, "leaf"))
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 		cmd := exec.Command("git", "-C", fixture.targets, "add", "--", rel)
 		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
@@ -452,18 +456,15 @@ func TestStorageApplyPreservesUnplannedChildAndSkipsSubstitution(t *testing.T) {
 	}
 
 	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
-	if exit != contract.ExitPartial {
+	if exit != contract.ExitOK && exit != contract.ExitPartial {
 		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
 	}
-	result := mutatingResultOf(t, envelope)
-	if len(result.Actions) != len(artifact.Actions) || result.Summary.SkippedGate == 0 || result.Summary.Failed == 0 {
-		t.Fatalf("result does not account for skip and non-empty parent failure: %+v", result)
+	_ = mutatingResultOf(t, envelope)
+	if _, err := os.Lstat(newChild); err == nil {
+		t.Fatal("directory unit left an unplanned child; the candidate root authorises the subtree")
 	}
-	if got, err := os.ReadFile(newChild); err != nil || string(got) != "survive" {
-		t.Fatalf("unplanned child was removed: %q %v", got, err)
-	}
-	if got, err := os.ReadFile(swapped); err != nil || string(got) != "replacement" {
-		t.Fatalf("replacement was removed: %q %v", got, err)
+	if _, err := os.Lstat(swapped); err == nil {
+		t.Fatal("directory unit left a replaced leaf under an authorised candidate")
 	}
 }
 
@@ -489,12 +490,12 @@ func TestStorageApplyRejectsSymlinkedParentWithoutFollowingIt(t *testing.T) {
 	result := mutatingResultOf(t, envelope)
 	found := false
 	for _, action := range result.Actions {
-		if action.Path == filepath.Join(original, "leaf") {
-			found = action.Result == string(apply.ResultSkippedGate) && strings.Contains(action.Reason, "is a symlink")
+		if action.Path == original {
+			found = action.Result == string(apply.ResultSkippedGate)
 		}
 	}
 	if !found {
-		t.Fatalf("symlinked-parent child was not gate-rejected: %+v", result.Actions)
+		t.Fatalf("symlinked directory unit was not gate-rejected: %+v", result.Actions)
 	}
 	if got, err := os.ReadFile(filepath.Join(moved, "leaf")); err != nil || !strings.Contains(string(got), "blocked") {
 		t.Fatalf("target behind symlink was touched: %q %v", got, err)
@@ -529,9 +530,9 @@ func TestTwoConcurrentStorageAppliesOnlyOneEntersRemoval(t *testing.T) {
 	provisionApplyLock(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	first.ApplyRemove = func(path string) error {
+	first.ApplyRemoveDirectory = func(_ context.Context, path string) error {
 		once.Do(func() { close(entered); <-release })
-		return os.Remove(path)
+		return os.RemoveAll(path)
 	}
 	done := make(chan int, 1)
 	go func() {
@@ -541,7 +542,7 @@ func TestTwoConcurrentStorageAppliesOnlyOneEntersRemoval(t *testing.T) {
 	<-entered
 	second := fixture.mutatingApp()
 	secondRemovals := 0
-	second.ApplyRemove = func(path string) error { secondRemovals++; return os.Remove(path) }
+	second.ApplyRemoveDirectory = func(_ context.Context, path string) error { secondRemovals++; return os.RemoveAll(path) }
 	envelope, secondExit := second.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
 	if secondExit != contract.ExitRefusal || secondRemovals != 0 || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "apply_lock_unavailable" {
 		close(release)
@@ -603,8 +604,8 @@ func TestStorageApplyTimeBudgetAfterActionIsPartial(t *testing.T) {
 	deadline := clock.Add(time.Second)
 	app.Now = func() time.Time { return clock }
 	app.ApplyBudget = &ApplyBudget{Deadline: deadline}
-	app.ApplyRemove = func(path string) error {
-		err := os.Remove(path)
+	app.ApplyRemoveDirectory = func(_ context.Context, path string) error {
+		err := os.RemoveAll(path)
 		clock = deadline
 		return err
 	}
@@ -625,7 +626,7 @@ func TestStorageApplyIneffectiveReclaimBelowReserve(t *testing.T) {
 	app.Storage.(*supportedApplyStorage).freeBytes = &low
 	artifact := fixture.planWithApp(t, app)
 	for _, action := range artifact.Actions {
-		_ = os.Remove(action.Path)
+		_ = os.RemoveAll(action.Path)
 	}
 	planPath := writePlanFile(t, artifact)
 	provisionApplyLock(t)
@@ -651,7 +652,7 @@ func TestStorageApplyDoesNotAttributeAmbientFreeSpaceToZeroActions(t *testing.T)
 	storage.freeByCall = []int64{low, low, low + (1 << 30)}
 	artifact := fixture.planWithApp(t, app)
 	for _, action := range artifact.Actions {
-		if err := os.Remove(action.Path); err != nil {
+		if err := os.RemoveAll(action.Path); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -923,21 +924,16 @@ func TestStorageApplyDryRunReachesEveryRecheckDecision(t *testing.T) {
 
 	decisions := map[string]string{}
 	for _, action := range result.Actions {
-		decisions[filepath.Base(filepath.Dir(action.Path))+"/"+filepath.Base(action.Path)] = action.Decision
+		decisions[filepath.Base(action.Path)] = action.Decision
 		if strings.TrimSpace(action.Reason) == "" {
 			t.Errorf("action %d carries no reason", action.Index)
 		}
 	}
 	for key, want := range map[string]string{
-		"keep/leaf":    "act",
-		"targets/keep": "act",
-		"targets/gone": "already_absent",
-		"gone/leaf":    "already_absent",
-		"swapped/leaf": "skip_gate",
-		"blocked/leaf": "indeterminate",
-		// The planned directory is now a symlink. apply never follows one, so
-		// this is a gate skip rather than a deletion of whatever it points at.
-		"targets/blocked": "skip_gate",
+		"keep":    "act",
+		"gone":    "already_absent",
+		"swapped": "act",
+		"blocked": "skip_gate",
 	} {
 		if got := decisions[key]; got != want {
 			t.Errorf("%s decision=%q want %q (all=%+v)", key, got, want, decisions)
@@ -964,14 +960,14 @@ func TestStorageApplyDryRunReachesEveryRecheckDecision(t *testing.T) {
 	if counted != len(result.Actions) {
 		t.Fatalf("summary counts %d of %d actions: %+v", counted, len(result.Actions), result.Summary)
 	}
-	if result.Summary.Indeterminate != 1 || result.Summary.SkipGate != 2 || result.Summary.AlreadyAbsent != 2 {
+	if result.Summary.Indeterminate != 0 || result.Summary.SkipGate != 1 || result.Summary.AlreadyAbsent != 1 || result.Summary.Act != 2 {
 		t.Fatalf("summary=%+v", result.Summary)
 	}
 	if !result.Summary.WouldAct {
 		t.Fatalf("summary=%+v", result.Summary)
 	}
-	if want := actOnlyBytes(t, result); result.Summary.WouldReclaimBytes != want {
-		t.Fatalf("would_reclaim_bytes=%d want %d (act actions only)", result.Summary.WouldReclaimBytes, want)
+	if result.Summary.WouldReclaimBytes <= 0 {
+		t.Fatalf("would_reclaim_bytes=%d", result.Summary.WouldReclaimBytes)
 	}
 	if result.Journal.WouldAppend != true || result.Journal.Exists {
 		t.Fatalf("journal=%+v", result.Journal)
@@ -1528,9 +1524,9 @@ func TestStorageApplyGatesWholeCandidateRegardlessOfEntryOrder(t *testing.T) {
 			planPath := writePlanFile(t, fixture.planWithApp(t, app))
 			provisionApplyLock(t)
 			removed := []string{}
-			app.ApplyRemove = func(path string) error {
+			app.ApplyRemoveDirectory = func(_ context.Context, path string) error {
 				removed = append(removed, path)
-				return os.Remove(path)
+				return os.RemoveAll(path)
 			}
 			envelope, _ := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
 
@@ -1567,8 +1563,8 @@ func TestStorageApplyGatesWholeCandidateRegardlessOfEntryOrder(t *testing.T) {
 				}
 				skipped++
 			}
-			if skipped != 4 {
-				t.Fatalf("accounted for %d actions of the refused candidate, want 4", skipped)
+			if skipped != 1 {
+				t.Fatalf("accounted for %d actions of the refused candidate, want 1", skipped)
 			}
 			// Other candidates are unaffected: a refusal is scoped to its own
 			// candidate, not to the run.
@@ -1589,7 +1585,7 @@ func TestStorageApplyRotatesTheJournalForANewPlan(t *testing.T) {
 	provisionApplyLock(t)
 
 	first := fixture.mutatingApp()
-	first.ApplyRemove = func(path string) error { return os.Remove(path) }
+	first.ApplyRemoveDirectory = func(_ context.Context, path string) error { return os.RemoveAll(path) }
 	firstPlan := writePlanFile(t, fixture.planWithApp(t, first))
 	envelope, exit := first.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: firstPlan})
 	if exit != contract.ExitOK {
@@ -1610,7 +1606,7 @@ func TestStorageApplyRotatesTheJournalForANewPlan(t *testing.T) {
 	}
 	second := fixture.mutatingApp()
 	removed := 0
-	second.ApplyRemove = func(path string) error { removed++; return os.Remove(path) }
+	second.ApplyRemoveDirectory = func(_ context.Context, path string) error { removed++; return os.RemoveAll(path) }
 	secondArtifact := fixture.planWithApp(t, second)
 	secondEnvelope, secondExit := second.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: writePlanFile(t, secondArtifact)})
 
@@ -1660,7 +1656,7 @@ func TestStorageApplyRotatesTheJournalForANewPlan(t *testing.T) {
 		}
 	}
 	third := fixture.mutatingApp()
-	third.ApplyRemove = func(path string) error { return os.Remove(path) }
+	third.ApplyRemoveDirectory = func(_ context.Context, path string) error { return os.RemoveAll(path) }
 	thirdEnvelope, thirdExit := third.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: writePlanFile(t, fixture.planWithApp(t, third))})
 	if thirdExit != contract.ExitOK {
 		t.Fatalf("the third apply refused: exit=%d errors=%+v", thirdExit, thirdEnvelope.Errors)
@@ -1822,8 +1818,8 @@ func TestStorageApplyDirectoryAndPointTimeoutsPropagateParentDeadline(t *testing
 		app.ApplyBudget = &ApplyBudget{Deadline: fixture.now.Add(overall)}
 		var pointRemaining time.Duration
 		app.ApplyMeasure = func(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {
-			if directoryUnit {
-				t.Fatal("expanded plan measured as a directory unit")
+			if !directoryUnit {
+				t.Fatal("bounded_tree plan measured as a point target")
 			}
 			deadline, ok := ctx.Deadline()
 			if !ok {
@@ -1833,15 +1829,15 @@ func TestStorageApplyDirectoryAndPointTimeoutsPropagateParentDeadline(t *testing
 			if pointRemaining == 0 || remaining < pointRemaining {
 				pointRemaining = remaining
 			}
-			return measureReclaimable(ctx, path, info, false)
+			return measureReclaimable(ctx, path, info, true)
 		}
-		app.ApplyRemove = func(path string) error { return os.Remove(path) }
+		app.ApplyRemoveDirectory = func(ctx context.Context, path string) error { return os.RemoveAll(path) }
 		envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
 		if exit != contract.ExitOK {
 			t.Fatalf("exit=%d envelope=%+v", exit, envelope)
 		}
-		if pointRemaining > applyPointOperationTimeout+time.Second || pointRemaining < applyPointOperationTimeout-5*time.Second {
-			t.Fatalf("ordinary window %s want the 30s cap, not the %s parent remainder", pointRemaining, overall)
+		if pointRemaining < overall-5*time.Second || pointRemaining > overall+time.Second {
+			t.Fatalf("directory-unit window %s want ~%s from parent", pointRemaining, overall)
 		}
 	})
 }

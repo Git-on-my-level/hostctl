@@ -313,25 +313,30 @@ Apply MUST re-probe and require (1) the stable digest still matches, (2) live
 probes are unexpired at apply time, (3) status remains satisfactory. Apply is
 not implemented in this milestone; this is the contract it will have to keep.
 
-A recursive reclaim is expanded at plan time into literal leaf and directory
-actions in safe post-order, and every expanded filesystem entry counts toward
-`limits.max_action_items`; an adapter MUST NOT pass an expanded parent path to
-a recursive-delete primitive. Apply never follows symlinks. For an expanded
-parent, an unplanned child appearing later is left intact and causes the parent
-removal to fail partial rather than being swept into the approved action.
+Directory units are the default reclaim representation. An eligible directory
+candidate for `bounded_tree`, `worktree_artifacts`, and the tree half of
+`worktree_reclaim` MUST be planned as a single `remove_directory` action whose
+path equals the candidate root. Per-entry expansion is reserved for
+non-directory candidates and for the small administrative gitdir that follows a
+whole-worktree removal. A plan MUST NOT expand a cache or tmp tree into one
+action per blob: that burns the apply-time budget on probes and never deletes
+the tree.
 
-Directory units are the stated exception. A plan MAY represent an eligible
-directory candidate as a single `remove_directory` action whose path equals its
-candidate root (`worktree_artifacts` always plans this way; other handlers only
-when per-entry expansion would exceed `max_action_items`, § plan budgets).
 Apply MUST execute a directory unit with a recursive removal only when that
-action is the candidate's sole action, and only after the candidate-atomic
-safety gates pass at apply time — the open-handle probe over the whole subtree,
-plus either proof the target is outside any repository or the tracked-content,
-ignored-allowlist, and credential probes within one; those gates, not per-entry
-inode pinning, are what authorise the subtree. The action's recorded size MUST
-be the tree's apparent regular-file bytes at plan time so budgets and the
-reclaim journal describe the tree, not the directory inode.
+action is the candidate's sole in-tree action, and only after the
+candidate-atomic safety gates pass at apply time — the open-handle probe over
+the whole subtree, plus either proof the target is outside any repository or
+the tracked-content, ignored-allowlist, and credential probes within one; those
+gates, not per-entry inode pinning, are what authorise the subtree. The action's
+recorded size MUST be the tree's apparent regular-file bytes at plan time so
+budgets and the reclaim journal describe the tree, not the directory inode.
+Apply never follows symlinks. An unplanned child under an authorised directory
+unit is part of the subtree and is removed with it. Per-entry expansions still
+leave an unplanned sibling intact and fail the parent partial.
+
+The `max_action_items` overflow collapse in the budget rules above remains for
+any residual per-entry expansion (administrative gitdirs, and older plans). It
+is not the primary way directory candidates become units.
 
 Ordinary exact-target apply measurement uses a 30-second operation window.
 A directory unit's recursive measurement and recursive removal receive
@@ -1313,12 +1318,9 @@ administrative action to remain beneath it; a digest-valid action elsewhere is
 still refused. The tree-root removal precedes every administrative action, and
 the administrative expansion ends at that exact root.
 
-A whole-worktree candidate whose per-entry expansion exceeds `max_items` MUST
-collapse to a directory unit for the tree, followed by the same, still fully
-expanded, deregistration actions. The item ceiling was never a reason to leave
-the largest worktrees permanently unplannable, and a worktree large enough to
-overflow it is one with a dependency tree in it — which is every worktree worth
-reclaiming. A run
+A whole-worktree candidate MUST be planned as a directory unit for the tree,
+followed by the same, still fully expanded, deregistration actions. Per-entry
+expansion of the worktree itself is not used. A run
 that stops between the two leaves a stale registration for an absent directory:
 benign, visible, prunable by the version control system, and reported by the
 next doctor. The reverse order would manufacture an *unregistered*

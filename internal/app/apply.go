@@ -680,7 +680,10 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							removeCtx, cancelRemove = applyDeadlineContext(applyParent, removeTimeout)
 							if a.ApplyRemoveDirectory != nil {
 								doRemove = func(path string) error { return a.ApplyRemoveDirectory(removeCtx, path) }
-							} else if a.ApplyRemove == nil {
+							} else {
+								// Never reuse the file-remove seam: os.Remove cannot
+								// delete a tree and would spend apply-time failing
+								// "directory not empty" on every unit.
 								doRemove = func(path string) error {
 									_, err := boundedexec.Run(removeCtx, "", nil, removeTimeout, "/bin/rm", "-rf", "--", path)
 									return err
