@@ -71,3 +71,25 @@ the formerly overflowing binary-artifact subtree passed. The original credential
 regressions still pass, and a new regression rejects unignored content. No
 output or traversal bound has been raised. Whole-directory production apply
 requires the validated release artifact and a fresh plan.
+
+## Verified Swift reclamation and native follow-through
+
+The native Darwin artifact `v0.5.4-pressure.8f87a55` was installed with SHA256
+`ba17f22641b6769f697c3f56026a62103a18240552819408243568ed9fadbe18`.
+Its exact-head GitHub run 34174996544 passed on macOS and Ubuntu. Local Darwin
+checks passed; local full `make ci` could not run its Linux stage because the
+Docker socket was unavailable.
+
+Four fresh automatic batches applied 500, 234, 98, and 86 actions respectively,
+with no skips or failures. The latter two used the expanded SwiftPM compiler,
+binary-artifact, and repository-cache class. Actual APFS capacity free reached
+679016062976 bytes at approximately 01:19 UTC. This is below the 1000000000000
+byte goal. Source worktrees, dependency checkouts, credential-review markers,
+and pinned or actively claimed worktrees were retained.
+
+A whole-host run was then started through the installed launchd unit at
+01:19:48 UTC, receipt id `2d1a8d83-1c4b-4076-958a-7c4467de6583`. Its binary
+identity was independently verified through its open executable. Completion
+and whole-host freshness remain pending; scoped cleanup success does not prove
+whole-host maintenance health. Config commit 35d3f16 retains hourly normal
+priority scheduling and the raised headroom thresholds.
