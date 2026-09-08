@@ -544,18 +544,17 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 	if !artifact.Limits.Truncated || artifact.Limits.MaxActionItems != 7 || !reflect.DeepEqual(artifact.Limits.Reasons, []string{"max_action_items"}) {
 		t.Fatalf("plan limits=%+v", artifact.Limits)
 	}
-	// Each candidate expands to two actions. A seven-item class budget holds
-	// three expanded candidates plus one whole directory unit; a fifth candidate
-	// cannot fit even in that compact representation.
+	// Each candidate is one directory unit. A seven-item class budget holds
+	// seven of eight alpha candidates; later classes still plan in full.
 	alpha, beta, gamma := artifact.ClassCounts["alpha"], artifact.ClassCounts["beta"], artifact.ClassCounts["gamma"]
-	if !alpha.Truncated || alpha.PlannedCandidates != 4 || alpha.PlannedActions != 7 || !reflect.DeepEqual(alpha.TruncationReasons, []string{"max_action_items"}) {
+	if !alpha.Truncated || alpha.PlannedCandidates != 7 || alpha.PlannedActions != 7 || !reflect.DeepEqual(alpha.TruncationReasons, []string{"max_action_items"}) {
 		t.Fatalf("alpha truncation=%+v", alpha)
 	}
-	if beta.Truncated || beta.PlannedCandidates != 2 || beta.PlannedActions != 4 {
+	if beta.Truncated || beta.PlannedCandidates != 2 || beta.PlannedActions != 2 {
 		t.Fatalf("later class was starved or truncated: beta=%+v", beta)
 	}
-	if gamma.Truncated || gamma.PlannedCandidates != 4 || gamma.PlannedActions != 7 {
-		t.Fatalf("gamma should fit its fourth candidate as a directory unit: %+v", gamma)
+	if gamma.Truncated || gamma.PlannedCandidates != 4 || gamma.PlannedActions != 4 {
+		t.Fatalf("gamma should plan every directory unit: %+v", gamma)
 	}
 	if artifact.Limits.PlannedActionItems != alpha.PlannedActions+beta.PlannedActions+gamma.PlannedActions {
 		t.Fatalf("planned_action_items=%d class sum=%d", artifact.Limits.PlannedActionItems, alpha.PlannedActions+beta.PlannedActions+gamma.PlannedActions)
@@ -574,8 +573,9 @@ func TestDoctorAndPlanShareMultiClassTruncatedProjection(t *testing.T) {
 			t.Fatalf("class %s doctor=%+v plan=%+v", name, report, counts)
 		}
 	}
-	if totalCandidates := artifact.ClassCounts["alpha"].PlannedCandidates + artifact.ClassCounts["beta"].PlannedCandidates + artifact.ClassCounts["gamma"].PlannedCandidates; artifact.Limits.PlannedActionItems <= totalCandidates {
-		t.Fatalf("recursive candidates did not expand: planned_candidates=%d planned_action_items=%d", totalCandidates, artifact.Limits.PlannedActionItems)
+	totalCandidates := artifact.ClassCounts["alpha"].PlannedCandidates + artifact.ClassCounts["beta"].PlannedCandidates + artifact.ClassCounts["gamma"].PlannedCandidates
+	if artifact.Limits.PlannedActionItems != totalCandidates {
+		t.Fatalf("directory units should be one action each: planned_candidates=%d planned_action_items=%d", totalCandidates, artifact.Limits.PlannedActionItems)
 	}
 	if got := doctorResult["plan_limits"].(storageplan.Limits); !reflect.DeepEqual(got, artifact.Limits) {
 		t.Fatalf("doctor limits=%+v plan limits=%+v", got, artifact.Limits)

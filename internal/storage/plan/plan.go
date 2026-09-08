@@ -331,10 +331,15 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 		for _, path := range unique(paths) {
 			var actions []Action
 			var err error
-			if class.Handler == "worktree_artifacts" {
-				// A venv or .build tree can be tens of thousands of files.
-				// Expanding them exceeds Automatic.MaxItems and plans nothing.
-				// Apply remove_directory uses RemoveAll after re-checking the root.
+			destroysWorktree := class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree"
+			// Directory candidates are one apply action. Per-entry expansion
+			// spent the apply-time budget probing tens of thousands of cache
+			// blobs and never deleted the tree. worktree_artifacts already
+			// planned this way; bounded_tree and whole-worktree reclaim now
+			// do too. The git administrative directory stays per-entry: it is
+			// small and must remain fully named after the tree is gone.
+			planDirectoryUnit := class.Handler == "worktree_artifacts" || class.Handler == "bounded_tree" || destroysWorktree
+			if planDirectoryUnit {
 				actions, err = expandRootContext(ctx, className, path, &report)
 			} else {
 				actions, err = expandContext(ctx, className, path, &report)
@@ -342,7 +347,6 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
 			}
-			destroysWorktree := class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree"
 			// The administrative directory is deregistered after the tree, never
 			// before: the reverse order would manufacture an unregistered
 			// worktree-shaped directory that this class can then never touch
