@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "milestone": "launchd-scheduler-native-assurance",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "host_nick": "m4-air",
+  "hostctl_binary": "/Users/dazheng/.local/state/hostctl-schedule-assurance/hostctl",
+  "config_path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m4-air",
+  "quiescence": {
+    "basis": "Read-only native GUI domain and exact derived job observations. Storage inventory brackets host and filesystem identity; changing utilization counters are not scheduling evidence. No login, logout, loading or unloading occurs during recording.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/capacity/backing_pool/free_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": [
+      "capabilities",
+      "supervisor"
+    ],
+    "incumbent_argv": [
+      "/usr/bin/python3",
+      "/Users/dazheng/.local/state/hostctl-schedule-assurance/incumbent-launchd-scheduler.py"
+    ],
+    "incumbent_timeout_seconds": 40,
+    "fields": [
+      {
+        "field": "available",
+        "kind": "exact",
+        "hostctl_pointer": "/state/available",
+        "incumbent_pointer": "/available"
+      },
+      {
+        "field": "loaded",
+        "kind": "exact",
+        "hostctl_pointer": "/state/loaded",
+        "incumbent_pointer": "/loaded"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "Exact GUI domain and derived job native observation with exit classifications",
+      "method": "command",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/dazheng/.local/state/hostctl-schedule-assurance/incumbent-launchd-scheduler.py"
+      ],
+      "timeout_seconds": 40
+    }
+  ]
+}

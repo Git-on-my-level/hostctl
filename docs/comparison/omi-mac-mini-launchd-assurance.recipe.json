@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "milestone": "launchd-scheduler-native-assurance",
+  "host_id": "darwin:4774E7BC-8D46-5601-9E11-32B955C62CF0",
+  "host_nick": "omi-mac-mini",
+  "hostctl_binary": "/Users/omibot/.local/state/hostctl-schedule-assurance/hostctl",
+  "config_path": "/Users/omibot/Library/Application Support/hostctl/config-source/checkout/hosts/omi-mac-mini",
+  "quiescence": {
+    "basis": "Read-only native GUI domain and exact derived job observations. Storage inventory brackets host and filesystem identity; changing utilization counters are not scheduling evidence. No login, logout, loading or unloading occurs during recording.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/capacity/backing_pool/free_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": [
+      "capabilities",
+      "supervisor"
+    ],
+    "incumbent_argv": [
+      "/usr/bin/python3",
+      "/Users/omibot/.local/state/hostctl-schedule-assurance/incumbent-launchd-scheduler.py"
+    ],
+    "incumbent_timeout_seconds": 40,
+    "fields": [
+      {
+        "field": "available",
+        "kind": "exact",
+        "hostctl_pointer": "/state/available",
+        "incumbent_pointer": "/available"
+      },
+      {
+        "field": "loaded",
+        "kind": "exact",
+        "hostctl_pointer": "/state/loaded",
+        "incumbent_pointer": "/loaded"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "Exact GUI domain and derived job native observation with exit classifications",
+      "method": "command",
+      "argv": [
+        "/usr/bin/python3",
+        "/Users/omibot/.local/state/hostctl-schedule-assurance/incumbent-launchd-scheduler.py"
+      ],
+      "timeout_seconds": 40
+    }
+  ]
+}
