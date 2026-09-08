@@ -93,3 +93,12 @@ identity was independently verified through its open executable. Completion
 and whole-host freshness remain pending; scoped cleanup success does not prove
 whole-host maintenance health. Config commit 35d3f16 retains hourly normal
 priority scheduling and the raised headroom thresholds.
+
+The dependency class subsequently reproduced the original failure: 1,206
+generated directories reached evaluation, but sequential recursive size walks
+consumed the 900-second class deadline and made the class unplannable. Commit
+`c04c55f` caches tracked-state probes per staged worktree, evaluates candidates
+with a bounded eight-worker pool while merging results in path order, and gives
+each candidate a 45-second child deadline. A real-host run using the resulting
+binary produced a complete bounded dependency plan and began applying its 500
+actions; its journal remains the authoritative progress record.
