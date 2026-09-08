@@ -708,3 +708,38 @@ func TestLargeIgnoredTreeUsesCompactGitListingAndKeepsCredentialGate(t *testing.
 		t.Fatalf("nested marker lost: %+v", verdict)
 	}
 }
+
+func TestNestedGeneratedDirectoryUsesBoundedLeavesAndKeepsCredentialGate(t *testing.T) {
+	repo := newGitProbeFixture(t, ".build/arm64/debug/ModuleCache/object.o", "generated", ".build/\n")
+	target := filepath.Join(repo, ".build", "arm64", "debug", "ModuleCache")
+	runner := ExecApplyProbeRunner{}
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+		if name == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
+		}
+		for _, arg := range args {
+			if arg == "--directory" {
+				t.Fatal("nested ignored target used compact listing")
+			}
+		}
+		return runner.Run(ctx, name, args...)
+	})
+	if verdict := a.ProbeApplySafety(target); !verdict.Safe {
+		t.Fatalf("nested output refused: %+v", verdict)
+	}
+	if err := os.WriteFile(filepath.Join(target, ".env"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := a.ProbeApplySafety(target); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("credential gate lost: %+v", verdict)
+	}
+}
+
+func TestCompactArtifactRootDoesNotIncludeDescendants(t *testing.T) {
+	for path, want := range map[string]bool{"desktop/.build": true, "web/node_modules": true, "desktop/.build/debug/ModuleCache": false, "web/node_modules/package/node_modules": false, "web": false} {
+		if got := compactArtifactRoot(path); got != want {
+			t.Errorf("%s: got %v want %v", path, got, want)
+		}
+	}
+}

@@ -345,7 +345,7 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 	// Compact only an exact generated tree. Broader parents still need Git's
 	// leaf listing to distinguish allowlisted artifacts from unrelated data.
 	ignoredArgs := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard"}
-	if info.IsDir() && generatedArtifactPath(rel) {
+	if info.IsDir() && compactArtifactRoot(rel) {
 		ignoredArgs = append(ignoredArgs, "--directory")
 	}
 	ignoredArgs = append(ignoredArgs, "--", rel)
@@ -728,6 +728,19 @@ func safeApply() model.ApplySafety {
 func withinLiteralPath(candidate, path string) bool {
 	candidate, path = filepath.ToSlash(filepath.Clean(candidate)), filepath.ToSlash(filepath.Clean(path))
 	return path == candidate || strings.HasPrefix(path, candidate+"/")
+}
+
+// Compact listing is only valid at the first generated component. Git may
+// reject a pathspec inside an ignored ancestor with "directory entry not
+// superset of prefix". Nested output uses the bounded leaf listing instead.
+func compactArtifactRoot(path string) bool {
+	components := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	for i, component := range components {
+		if _, ok := generatedArtifactComponents[component]; ok {
+			return i == len(components)-1
+		}
+	}
+	return false
 }
 
 func generatedArtifactPath(path string) bool {
