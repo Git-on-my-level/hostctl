@@ -85,6 +85,26 @@ func TestNoProgressAndFailClosedState(t *testing.T) {
 	}
 }
 
+func TestProgressingPartialRunRemainsHealthy(t *testing.T) {
+	s, h, now := fixture(t)
+	if err := s.Begin(h, "progress", "digest", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Finish(h, "progress", Completion{
+		ExitCode:         contract.ExitPartial,
+		BacklogKnown:     true,
+		BacklogRemaining: true,
+		Applied:          4,
+		ObservedBytes:    1 << 20,
+	}, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	health := s.Health(now.Add(2 * time.Second))
+	if !health.Healthy || health.Status != "partial" {
+		t.Fatalf("progressing bounded run should be healthy: %+v", health)
+	}
+}
+
 func TestOutcomeUsesContractExitCodes(t *testing.T) {
 	for code, want := range map[int]string{contract.ExitOK: "succeeded", contract.ExitPartial: "partial", contract.ExitRefusal: "blocked", contract.ExitOperational: "failed", contract.ExitConfig: "failed", contract.ExitUsage: "failed"} {
 		s, h, now := fixture(t)

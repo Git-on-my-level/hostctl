@@ -10,11 +10,18 @@ import (
 )
 
 const (
-	BoundedBatchMode           = "bounded_progress_v1"
-	BoundedBatchSelectionOrder = "class_name_then_candidate_path_lexicographic_v1"
-	BoundedBatchBytesBasis     = "evaluation_apparent_candidate_bytes"
-	BoundedBatchNextRun        = "recompute_from_live_state_without_cursor"
+	BoundedBatchMode = "bounded_progress_v1"
+	// BoundedBatchSelectionOrder is the historical default and remains the
+	// compatibility value used by plans without an explicit pressure policy.
+	BoundedBatchSelectionOrder        = "class_name_then_candidate_path_lexicographic_v1"
+	BoundedBatchSelectionOrderLargest = "class_name_then_candidate_bytes_desc_path_lexicographic_v1"
+	BoundedBatchBytesBasis            = "evaluation_apparent_candidate_bytes"
+	BoundedBatchNextRun               = "recompute_from_live_state_without_cursor"
 )
+
+func ValidBoundedBatchSelectionOrder(order string) bool {
+	return order == BoundedBatchSelectionOrder || order == BoundedBatchSelectionOrderLargest
+}
 
 // PromoteBoundedBatch turns the whole-candidate prefix of a truncated auto
 // projection into an independently digested operational batch. It is strict on
@@ -40,8 +47,12 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		selectedRoots[action.Class][action.CandidateRoot] = struct{}{}
 	}
 
+	selectionOrder := BoundedBatchSelectionOrder
+	if artifact.selectionOrder == selectionOrderLargest {
+		selectionOrder = BoundedBatchSelectionOrderLargest
+	}
 	batch := &BoundedBatch{
-		Mode: BoundedBatchMode, SelectionOrder: BoundedBatchSelectionOrder,
+		Mode: BoundedBatchMode, SelectionOrder: selectionOrder,
 		SourceProjectionTruncated:  true,
 		CandidateBytesBasis:        BoundedBatchBytesBasis,
 		SelectedCandidatesComplete: true, EligibleSetComplete: true,
@@ -83,6 +94,25 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 			EligibleCandidates: counts.EligibleCandidates,
 			SelectedCandidates: counts.PlannedCandidates,
 			StopReasons:        append([]string(nil), counts.TruncationReasons...),
+		}
+		if selectionOrder == BoundedBatchSelectionOrderLargest {
+			seenOrder := map[string]struct{}{}
+			for _, action := range artifact.Actions {
+				if action.Class != className {
+					continue
+				}
+				if _, selected := selectedRoots[className][action.CandidateRoot]; !selected {
+					continue
+				}
+				if _, seen := seenOrder[action.CandidateRoot]; seen {
+					continue
+				}
+				seenOrder[action.CandidateRoot] = struct{}{}
+				progress.SelectedCandidateOrder = append(progress.SelectedCandidateOrder, action.CandidateRoot)
+			}
+			if len(progress.SelectedCandidateOrder) != progress.SelectedCandidates {
+				return Artifact{}, fmt.Errorf("storage class %q selected candidate order has %d roots, expected %d", className, len(progress.SelectedCandidateOrder), progress.SelectedCandidates)
+			}
 		}
 		for _, reason := range progress.StopReasons {
 			if reason == "candidate_exceeds_limit" {

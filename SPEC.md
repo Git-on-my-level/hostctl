@@ -363,8 +363,11 @@ Promotion requires all of the following:
 
 - the eligible set was fully evaluated and every selected candidate has its
   complete action expansion;
-- candidate groups are contiguous, non-overlapping, and ordered by class name
-  then resolved candidate path;
+- candidate groups are contiguous and non-overlapping. Their order is the
+  deterministic selection order recorded in the batch: the historical
+  class-name then candidate-path order, or the explicitly configured critical
+  pressure order (class name then descending apparent candidate bytes, with
+  candidate path as the tie-break);
 - at least one complete candidate fits, at least one candidate remains, and no
   candidate is permanently larger than its configured ceiling;
 - selected and deferred candidate counts and apparent bytes are recorded per
@@ -1559,6 +1562,17 @@ A planning deadline failure returns no actionable partial artifact. The setting
 has identical semantics on desktop and headless hosts. Automatic runs reuse their
 completed class evaluation for projection; exact-target apply gates remain fresh.
 
+Prescriptions MAY set `automatic.selection_order` to
+`largest_candidate_bytes`. During critical pressure, this makes automatic
+bounded batches choose the largest eligible candidate roots first, descending by
+their complete apparent byte measurement and breaking ties by path. Omission,
+`candidate_path_lexicographic`, and every non-critical run retain the historical
+path order. The selected order is recorded in the digest-bound batch metadata;
+the per-class selected root sequence is checked against the action groups at
+apply time. Apply does not reconstruct that order from expanded byte totals,
+which may change while active producers run. This never slices a candidate
+expansion or relaxes any safety gate.
+
 Unattended class evaluation shares a 15-minute parent deadline across a
 two-worker pool so an hourly supervisor pass cannot hold the exclusive storage
 lock for the product of per-class timeouts. Exhaustion makes the evaluation
@@ -1996,6 +2010,11 @@ partial, no-progress and healthy states; installed supervisor state alone is not
 maintenance success. Current freshness is 26 hours. Bounds on subprocess output,
 time and directory measurement fail closed, but no universal hard wall-clock or
 kernel-I/O-preemption guarantee is made.
+
+A bounded-progress `partial` run with at least one applied action and a positive
+observed free-space delta is healthy for maintenance scheduling while its known
+backlog remains. It stays visibly `partial` and retains the backlog evidence;
+only a partial run without observed progress reaches the no-progress health gate.
 
 ### Explicit headless file backing on Darwin
 

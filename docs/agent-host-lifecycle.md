@@ -177,10 +177,12 @@ observed reclaimed bytes and failure/no-progress streaks. A successful scoped ru
 cannot overwrite whole-host maintenance freshness.
 
 `storage doctor` includes maintenance health; when a supervisor is prescribed,
-missing, unfinished, stale or unsuccessful maintenance becomes a critical finding.
-A completed no-work run can be healthy. Three consecutive known-backlog runs with
-no observed reclaim progress are not. Freshness is currently 26 hours for the
-existing daily schedule; `supervisor.freshness.max_age_seconds` may override that
+missing, unfinished, stale or non-progressing maintenance becomes a critical
+finding. A completed no-work run can be healthy. A bounded partial run that
+applied actions and observed positive free-space progress remains healthy while
+its backlog is known, but stays visibly partial. Three consecutive known-backlog
+runs with no observed reclaim progress are not. Freshness is currently 26 hours
+for the existing daily schedule; `supervisor.freshness.max_age_seconds` may override that
 expectation without changing the derived unit schedule. The supervisor capability
 and doctor projections keep native scheduling facts separate from the receipt's
 `last_start`, `last_finish`, `exit_code`, `outcome`, and freshness evidence. Their

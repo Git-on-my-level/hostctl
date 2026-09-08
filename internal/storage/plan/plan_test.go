@@ -110,6 +110,50 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	}
 }
 
+func TestCriticalLargestSelectionPrefersLargestCandidate(t *testing.T) {
+	root := t.TempDir()
+	for _, candidate := range []struct {
+		name string
+		size int
+	}{
+		{name: "a-small", size: 1},
+		{name: "b-large", size: 64},
+	} {
+		path := filepath.Join(root, candidate.name)
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "payload"), bytes.Repeat([]byte{'x'}, candidate.size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 2, MinMatchedItems: 2}}
+	report := eval.Evaluate("cache", class, time.Now().Add(time.Second))
+	storage := &config.Storage{Classes: map[string]config.Class{"cache": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 1
+	storage.Automatic.MaxBytesGiB = 1
+	storage.Automatic.SelectionOrder = "largest_candidate_bytes"
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "2.1.0", HostctlVersion: "0.5.0", Now: time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Pressure: &eval.PressureEvidence{Tier: eval.PressureTierCritical}, Reports: map[string]eval.Report{"cache": report}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Path != filepath.Join(root, "b-large") {
+		t.Fatalf("critical largest selection did not choose the largest directory unit first: %+v", artifact.Actions)
+	}
+	if !artifact.Limits.Truncated || len(artifact.Limits.Reasons) != 1 || artifact.Limits.Reasons[0] != "max_action_items" {
+		t.Fatalf("expected bounded prefix after largest candidate: %+v", artifact.Limits)
+	}
+	batch, err := PromoteBoundedBatch(artifact, storage, map[string]eval.Report{"cache": report})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.Batch == nil || batch.Batch.SelectionOrder != BoundedBatchSelectionOrderLargest {
+		t.Fatalf("bounded batch did not record largest selection order: %+v", batch.Batch)
+	}
+}
+
 // TestRemainingBudgetNeverSlicesATargetExpansion is the regression for a plan
 // this repository actually produced: on m4-air the scratch-tmp budget ran out
 // part-way through a candidate holding several hundred descendants, so the plan

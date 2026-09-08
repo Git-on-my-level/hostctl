@@ -213,6 +213,18 @@ func (s Store) HealthAt(now time.Time, freshFor time.Duration) Health {
 		h.Reason = "known backlog persisted across at least three runs without observed reclaim progress"
 		return h
 	}
+	// A bounded automatic run is allowed to finish partially when its safety
+	// budget stops it before the backlog is exhausted. Treat that state as
+	// healthy while it is making verified physical progress; otherwise every
+	// healthy bounded batch would raise the same critical maintenance finding as
+	// a run that is actually stuck. The explicit no-progress streak above still
+	// fails closed after three such runs.
+	if state.Last.Outcome == "partial" && state.Last.Applied > 0 && state.Last.ObservedBytes > 0 {
+		h.Status = "partial"
+		h.Healthy = true
+		h.Reason = "the last bounded invocation made observed reclaim progress while backlog remains"
+		return h
+	}
 	if state.Last.Outcome != "succeeded" && state.Last.Outcome != "no_work" {
 		h.Status = state.Last.Outcome
 		h.Reason = "the last maintenance invocation did not complete successfully"
