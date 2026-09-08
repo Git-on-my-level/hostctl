@@ -987,6 +987,63 @@ func TestMidRebaseEmptyStatusIsRetained(t *testing.T) {
 	}
 }
 
+// Artifact reclaim is candidate-local: a tracked edit elsewhere in the
+// worktree must not make an ignored, tracked-empty generated directory
+// unevaluable. The old blanket clean-worktree gate left these trees behind on
+// every active branch even though their own sentinels proved they were safe.
+func TestGeneratedArtifactSurvivesParentTrackedModification(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "wt")
+	if err := os.Mkdir(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(testGitBinary(), args...)
+		cmd.Dir = worktree
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	if err := os.WriteFile(filepath.Join(worktree, ".gitignore"), []byte("build/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "Package.swift"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "README.md"), []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("add", ".gitignore", "Package.swift", "README.md")
+	run("commit", "-qm", "one")
+	if err := os.WriteFile(filepath.Join(worktree, "README.md"), []byte("edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(worktree, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "build", "output.o"), []byte("generated\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	class := basicClass(root)
+	class.Handler = "worktree_artifacts"
+	class.HandlerParameters.Discovery = config.Discovery{Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1, ArtifactNames: []string{"build"}, ArtifactMaxDepth: 1, PruneAtArtifactMatch: true}
+	class.Sentinels = map[string]config.Sentinel{
+		"ignored":   {Type: "git_ignored"},
+		"untracked": {Type: "git_tracked_empty"},
+		"manifest":  {Type: "parent_has_file", ParentFilesByCandidate: map[string]config.ParentFiles{"build": {AnyOf: []string{"Package.swift"}}}},
+	}
+	class.RequireSentinels = []string{"ignored", "untracked", "manifest"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	report := Evaluate("artifacts", class, time.Now().Add(time.Second))
+	if report.State != "healthy" || report.EligibleCandidates != 1 {
+		t.Fatalf("tracked parent edit blocked a proven generated candidate: state=%s eligible=%d withheld=%+v evidence=%+v", report.State, report.EligibleCandidates, report.Withheld, report.EvidenceSample)
+	}
+}
+
 func TestLinkedWorktreeUnregisteredIsNotMatched(t *testing.T) {
 	root := t.TempDir()
 	main := filepath.Join(root, "main")

@@ -989,7 +989,14 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			}
 			clean, reason = state.Clean, state.Reason
 		}
-		if !clean {
+		// Generated-directory classes prove the candidate itself is ignored and
+		// contains no tracked paths. A tracked edit elsewhere in the parent
+		// worktree is therefore irrelevant to removing this generated tree; the
+		// old blanket clean-worktree gate made artifact reclaim permanently
+		// ineffective on active branches. Keep blocking operation-in-progress and
+		// indeterminate VCS states, and require both candidate-local sentinels
+		// before allowing this narrower exception.
+		if !clean && !(generatedCandidateMayIgnoreDirtyWorktree(class) && reason == "tracked_modifications") {
 			c.Reason = "vcs_clean:" + reason
 			return c, false, false, nil
 		}
@@ -1029,6 +1036,22 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 	c.AgeTime, c.AgeAt, c.SizeBytes = ageAt, ageAt.UTC().Format(time.RFC3339Nano), size
 	pinned := contains(class.ExactPins, c.Identifier)
 	return c, true, pinned, nil
+}
+
+func generatedCandidateMayIgnoreDirtyWorktree(class config.Class) bool {
+	if class.Handler != "worktree_artifacts" {
+		return false
+	}
+	ignored, trackedEmpty := false, false
+	for _, name := range class.RequireSentinels {
+		switch class.Sentinels[name].Type {
+		case "git_ignored":
+			ignored = true
+		case "git_tracked_empty":
+			trackedEmpty = true
+		}
+	}
+	return ignored && trackedEmpty
 }
 
 func unselectableReason(path string, class config.Class) string {
