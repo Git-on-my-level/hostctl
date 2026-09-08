@@ -723,12 +723,15 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								doRemove = func(path string) error { return vcs.RemoveLinkedContext(removeCtx, path) }
 							}
 							cancelProbe()
-							if applyParent.Err() != nil || !a.Now().Before(budget.Deadline) {
+
+						}
+						if applyParent.Err() != nil || !a.Now().Before(budget.Deadline) {
+							if cancelRemove != nil {
 								cancelRemove()
-								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-								report.Reason = applyTimeoutReason("pre-mutation deadline", context.DeadlineExceeded)
-								break
 							}
+							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+							report.Reason = applyTimeoutReason("pre-mutation deadline", context.DeadlineExceeded)
+							break
 						}
 						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
 						if recordErr == nil {
