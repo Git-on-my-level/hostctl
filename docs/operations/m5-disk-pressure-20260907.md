@@ -373,6 +373,18 @@ native Darwin/arm64 `v0.5.11.4` (SHA-256
 installed and code-signature valid. Its live supervisor probe preserves the
 fresh progressing-partial status.
 
+### 2026-09-08 v0.5.11.5 LaunchAgent dogfood
+
+The host-owned `dev.hostctl.storage-auto` unit was kickstarted after the
+install and executed `/Users/dazheng/.local/bin/hostctl` v0.5.11.5 end to end.
+The run completed at `2026-09-08T12:40:14.4369Z` with 500 applied actions, no
+failures, skipped gates, or uncertainties, and an explicit `partial` outcome
+because the bounded backlog remains. The receipt observed zero net free-space
+increase while the active build/model producers were writing concurrently. A
+fresh `capabilities supervisor` probe reports `run_status:partial`, the new
+receipt timestamp, `loaded:true`, and `will_survive_reboot:true`. The current
+disk3 sample is 857,201,139,712 bytes free, leaving a 142,798,860,288-byte gap.
+
 ### 2026-09-08 isolated automatic-config promotion
 
 To separate unattended behavior from review approvals, a second config branch,
