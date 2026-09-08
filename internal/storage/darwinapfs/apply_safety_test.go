@@ -764,9 +764,8 @@ func TestWithinLiteralPathInnerTargetDoesNotIncludeParentOrSibling(t *testing.T)
 }
 
 // Large ignored trees must not require a filename transcript larger than the
-// authority output bound. Compact Git output still receives a complete walk.
-func TestLargeIgnoredTreeUsesCompactGitListingAndKeepsCredentialGate(t *testing.T) {
-	requireDarwinProbeTools(t)
+// authority output bound. The directory proof still performs a complete walk.
+func TestLargeIgnoredTreeUsesCompleteDirectoryProofAndKeepsCredentialGate(t *testing.T) {
 	repo := newGitProbeFixture(t, ".build/keep.txt", "generated", ".build/\n")
 	nested := filepath.Join(".build", strings.Repeat("x", 220))
 	if err := os.MkdirAll(filepath.Join(repo, nested), 0700); err != nil {
@@ -799,5 +798,84 @@ func TestLargeIgnoredTreeUsesCompactGitListingAndKeepsCredentialGate(t *testing.
 	}
 	if verdict := a.ProbeApplySafety(target); verdict.Safe || verdict.Code != "ignored_credential_marker" {
 		t.Fatalf("nested marker lost: %+v", verdict)
+	}
+}
+
+func TestNestedGeneratedDirectoryUsesBoundedLeavesAndKeepsCredentialGate(t *testing.T) {
+	repo := newGitProbeFixture(t, ".build/arm64/debug/ModuleCache/object.o", "generated", ".build/\n")
+	target := filepath.Join(repo, ".build", "arm64", "debug", "ModuleCache")
+	runner := ExecApplyProbeRunner{}
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+		if name == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
+		}
+		for _, arg := range args {
+			if arg == "--directory" {
+				t.Fatal("nested ignored target used compact listing")
+			}
+		}
+		return runner.Run(ctx, name, args...)
+	})
+	if verdict := a.ProbeApplySafety(target); !verdict.Safe {
+		t.Fatalf("nested output refused: %+v", verdict)
+	}
+	if err := os.WriteFile(filepath.Join(target, ".env"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := a.ProbeApplySafety(target); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("credential gate lost: %+v", verdict)
+	}
+}
+
+func TestGeneratedDirectoryProofDoesNotSerializeIgnoredLeaves(t *testing.T) {
+	repo := newGitProbeFixture(t, ".build/arm64-apple-macosx/debug/ModuleCache/object.o", "generated", ".build/\n")
+	target := filepath.Join(repo, ".build", "arm64-apple-macosx", "debug")
+	runner := ExecApplyProbeRunner{}
+	var ignoredLeafListing bool
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+		if name == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
+		}
+		hasIgnored, hasOthers, hasDirectory := false, false, false
+		for _, arg := range args {
+			switch arg {
+			case "--ignored":
+				hasIgnored = true
+			case "--others":
+				hasOthers = true
+			case "--directory":
+				hasDirectory = true
+			}
+		}
+		if hasDirectory {
+			t.Fatal("generated directory used compact --directory listing")
+		}
+		if hasIgnored && hasOthers {
+			ignoredLeafListing = true
+		}
+		return runner.Run(ctx, name, args...)
+	})
+	if verdict := a.ProbeApplySafety(target); !verdict.Safe {
+		t.Fatalf("nested generated directory refused: %+v", verdict)
+	}
+	if ignoredLeafListing {
+		t.Fatal("generated directory serialized an ignored-leaf listing")
+	}
+}
+
+func TestGeneratedDirectoryRejectsUnignoredContent(t *testing.T) {
+	repo := newGitProbeFixture(t, ".build/kept.txt", "mutable", ".build/*\n!.build/kept.txt\n")
+	runner := ExecApplyProbeRunner{}
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+		if name == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
+		}
+		return runner.Run(ctx, name, args...)
+	})
+	if v := a.ProbeApplySafety(filepath.Join(repo, ".build")); v.Safe || v.Code != "ignored_content_not_allowlisted" {
+		t.Fatalf("unignored content accepted: %+v", v)
 	}
 }

@@ -531,3 +531,52 @@ func TestAdditionalIntervalPreservesNativeCalendar(t *testing.T) {
 		})
 	}
 }
+
+func TestResourcePriorityIsExplicitAndDefaultBytesStayStable(t *testing.T) {
+	for _, platform := range []string{"darwin", "linux"} {
+		t.Run(platform, func(t *testing.T) {
+			spec, paths := fixture()
+			adapter := New(platform, &fakeRunner{})
+			baseline, err := adapter.Derive(spec, paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			background := "background"
+			spec.ResourcePriority = &background
+			explicit, err := adapter.Derive(spec, paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(baseline, explicit) {
+				t.Fatal("explicit background changed default artifact bytes")
+			}
+			normal := "normal"
+			spec.ResourcePriority = &normal
+			artifacts, err := adapter.Derive(spec, paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(artifacts) != len(baseline) {
+				t.Fatal("priority changed unit topology")
+			}
+			for i, a := range artifacts {
+				if a.Path != baseline[i].Path {
+					t.Fatal("priority changed unit path")
+				}
+			}
+			content := artifacts[0].Content
+			if platform == "darwin" {
+				if !strings.Contains(content, "<key>ProcessType</key><string>Standard</string>") || !strings.Contains(content, "<key>LowPriorityIO</key><false/>") || strings.Contains(content, "<string>Background</string>") {
+					t.Fatal(content)
+				}
+			} else {
+				if !strings.Contains(content, "Nice=0\nIOSchedulingClass=best-effort\nIOSchedulingPriority=4\n") || strings.Contains(content, "IOSchedulingClass=idle") {
+					t.Fatal(content)
+				}
+				if artifacts[1] != baseline[1] {
+					t.Fatal("priority changed timer")
+				}
+			}
+		})
+	}
+}

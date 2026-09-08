@@ -153,6 +153,7 @@ type ActiveClaim struct {
 // host fact; no incumbent executable or platform-specific policy is built into
 // hostctl.
 type Supervisor struct {
+	ResourcePriority  *string           `json:"resource_priority,omitempty"`
 	Schedule          Schedule          `json:"schedule"`
 	PreviousAuthority PreviousAuthority `json:"previous_authority"`
 	Freshness         *Freshness        `json:"freshness,omitempty"`
@@ -612,7 +613,14 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			c.add("config_type_invalid", "supervisor must be an object", "/supervisor", safeValue(raw))
 		} else {
 			requireKeys(c, sup, "/supervisor", "schedule", "previous_authority")
-			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority", "freshness")
+			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority", "freshness", "resource_priority")
+			if value, present := sup["resource_priority"]; present {
+				if priority, ok := value.(string); !ok {
+					c.add("config_type_invalid", "resource priority must be a string", "/supervisor/resource_priority", safeValue(value))
+				} else if priority != "background" && priority != "normal" {
+					c.add("config_value_out_of_range", "resource priority must be background or normal", "/supervisor/resource_priority", priority)
+				}
+			}
 			if schedule, ok := sup["schedule"].(map[string]any); !ok {
 				c.add("config_type_invalid", "supervisor schedule must be an object", "/supervisor/schedule", safeValue(sup["schedule"]))
 			} else {
@@ -1057,6 +1065,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		check(v < 1 || v > 900, "config_value_out_of_range", "planning timeout must be between 1 and 900 seconds", "/automatic/planning_timeout_seconds", v)
 	}
 	if s.Supervisor != nil {
+		if s.Supervisor.ResourcePriority != nil {
+			v := *s.Supervisor.ResourcePriority
+			check(v != "background" && v != "normal", "config_value_out_of_range", "resource priority must be background or normal", "/supervisor/resource_priority", v)
+		}
 		if s.Supervisor.Schedule.IntervalMinutes != nil {
 			v := *s.Supervisor.Schedule.IntervalMinutes
 			check(v < 5 || v > 1440, "config_value_out_of_range", "supervisor interval must be between 5 and 1440 minutes", "/supervisor/schedule/interval_minutes", v)

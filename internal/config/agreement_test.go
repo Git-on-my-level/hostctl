@@ -375,3 +375,26 @@ func TestPlanningTimeoutAgreement(t *testing.T) {
 		})
 	}
 }
+
+func TestSupervisorResourcePriorityAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{`"background"`, true}, {`"normal"`, true}, {`""`, false}, {`"high"`, false}, {`null`, false}, {`1`, false}, {`true`, false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			data := readAgreementFixture(t, "valid-bounded-tree")
+			data = []byte(strings.Replace(string(data), `"classes":`, fmt.Sprintf(`"supervisor":{"resource_priority":%s,"schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, tc.value), 1))
+			ga := len(goVerdict(data)) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, goVerdict(data))
+			}
+		})
+	}
+}

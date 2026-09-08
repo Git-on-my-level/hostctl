@@ -452,6 +452,9 @@ func (l *launchd) Derive(s config.Supervisor, p Paths) ([]Artifact, error) {
 <key>StandardOutPath</key><string>%s/storage-auto.log</string><key>StandardErrorPath</key><string>%s/storage-auto.err.log</string>
 </dict></plist>
 `, Marker, xml(p.Binary), xml(p.Config), s.Schedule.Hour, s.Schedule.Minute, xml(p.Home), xml(logs), xml(logs))
+	if s.ResourcePriority != nil && *s.ResourcePriority == "normal" {
+		c = strings.Replace(c, "<key>ProcessType</key><string>Background</string>\n<key>LowPriorityIO</key><true/>", "<key>ProcessType</key><string>Standard</string>\n<key>LowPriorityIO</key><false/>", 1)
+	}
 	if s.Schedule.IntervalMinutes != nil {
 		c = strings.Replace(c, "<key>WorkingDirectory</key>", fmt.Sprintf("<key>StartInterval</key><integer>%d</integer>\n<key>WorkingDirectory</key>", *s.Schedule.IntervalMinutes*60), 1)
 	}
@@ -576,6 +579,9 @@ func (s *systemd) Derive(c config.Supervisor, p Paths) ([]Artifact, error) {
 	dir := filepath.Join(p.Home, ".config/systemd/user")
 	logs := filepath.Join(p.Home, ".local/state/hostctl")
 	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nWorkingDirectory=%s\nExecStart=%s --config %s storage auto\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, systemdQuote(p.Home), systemdQuote(p.Binary), systemdQuote(p.Config), systemdQuote(filepath.Join(logs, "storage-auto.log")), systemdQuote(filepath.Join(logs, "storage-auto.err.log")))
+	if c.ResourcePriority != nil && *c.ResourcePriority == "normal" {
+		service = strings.Replace(service, "Nice=10\nIOSchedulingClass=idle\n", "Nice=0\nIOSchedulingClass=best-effort\nIOSchedulingPriority=4\n", 1)
+	}
 	timer := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage schedule\n[Timer]\nOnCalendar=*-*-* %02d:%02d:00\nPersistent=true\nUnit=hostctl-storage-auto.service\n[Install]\nWantedBy=timers.target\n", Marker, c.Schedule.Hour, c.Schedule.Minute)
 	if c.Schedule.IntervalMinutes != nil {
 		timer = strings.Replace(timer, "Persistent=true", fmt.Sprintf("OnUnitActiveSec=%ds\nPersistent=true", *c.Schedule.IntervalMinutes*60), 1)

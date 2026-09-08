@@ -1964,3 +1964,24 @@ Install admission uses that per-reference projection, never aggregate discovery.
 Plain files claim same-account access and volume-dependent encryption only.
 Existing absent-only publication, ownership/mode checks, audited access,
 roundtrip verification and explicit overwrite requirements apply unchanged.
+
+`supervisor.resource_priority` optionally selects `background` (the default)
+or `normal` for hostctl's own scheduled process. Omission preserves previously
+derived artifact bytes. `normal` maps to launchd `ProcessType=Standard` with
+`LowPriorityIO=false`, and to systemd `Nice=0`,
+`IOSchedulingClass=best-effort`, `IOSchedulingPriority=4`. Background preserves
+launchd Background/low-priority I/O and systemd nice 10/idle I/O. The operator
+may select normal when background throttling prevents maintenance from keeping
+pace with producers. Neither setting guarantees bandwidth or a completion
+deadline; the native supervisor and kernel retain scheduling authority. The
+option changes no candidate safety gate, cleanup budget or other service.
+Invalid types, null and unknown values are configuration errors (exit 4).
+
+For an exact generated directory, the apply adapter may prove its whole contents
+without emitting an ignored-filename transcript: the tracked set and the
+unignored/untracked set must both be empty, and the complete bounded recursive
+credential inspection must pass. This is a conjunction, not an inference from an
+empty ignored listing. Non-generated parent targets retain the ignored-leaf
+allowlist check. Output overflow, incomplete traversal, ambiguous Git results,
+and any credential marker still refuse mutation. The capability reports the
+proof mechanism; this optimization changes no traversal or output budget.

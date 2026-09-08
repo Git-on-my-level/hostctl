@@ -10,8 +10,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"hostctl/internal/boundedexec"
@@ -24,7 +26,11 @@ import (
 const (
 	evidenceLimit          = 8
 	classEvaluationTimeout = 2 * time.Minute
-	maxTraversalEntries    = boundedfs.MaxEntries
+	// A single generated tree can contain an unbounded dependency expansion.
+	// Bound its recursive measurement independently so one pathological
+	// candidate cannot consume the whole class deadline and starve siblings.
+	candidateEvaluationTimeout = 45 * time.Second
+	maxTraversalEntries        = boundedfs.MaxEntries
 )
 
 // A host may budget more time for a large class without removing its deadline.
@@ -200,12 +206,24 @@ type Report struct {
 	MatchedPaths       []string    `json:"-"` // compared by doctor; serialising would be unbounded
 	vanishedPaths      map[string]struct{}
 	encounteredGitDirs map[string]struct{}
+	// candidateWorktrees lets artifact classes share the one tracked-state
+	// probe for every candidate discovered inside the same worktree. Running
+	// `git status` once per generated directory made large dependency classes
+	// spend their whole evaluation deadline on duplicate subprocesses.
+	candidateWorktrees map[string]string
+	trackedStates      map[string]vcs.TrackedState
 }
 
 type evaluatedCandidate struct {
 	candidate Candidate
 	safe      bool
 	pinned    bool
+}
+
+type candidateResult struct {
+	candidate evaluatedCandidate
+	err       error
+	report    Report
 }
 
 func Evaluate(name string, class config.Class, now time.Time) Report {
@@ -229,7 +247,7 @@ func EvaluateContext(parent context.Context, name string, class config.Class, no
 	}
 	ctx, cancel := context.WithTimeout(parent, evaluationTimeout(class))
 	defer cancel()
-	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
+	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}, candidateWorktrees: map[string]string{}, trackedStates: map[string]vcs.TrackedState{}}
 	ageSelection := SelectAge(class, pressure)
 	if pressure != nil {
 		report.Pressure = pressure
@@ -342,31 +360,56 @@ func EvaluateContext(parent context.Context, name string, class config.Class, no
 		probe = askClaimAuthority(class, now, &report)
 	}
 
+	// Artifact candidates in one staged worktree share their tracked-state
+	// result. Resolve those probes before the worker pool starts so the map is
+	// immutable while candidates are evaluated concurrently. Linked worktrees
+	// that are not destroy-scoped use the same cache and must be populated here
+	// too: evaluateCandidate never writes the shared map.
+	prefetchTrackedStates(ctx, class, selectable, &report)
+
+	// Candidate gates are independent after the one class-wide claim probe. A
+	// bounded worker pool keeps large generated-directory classes from spending
+	// their entire deadline on sequential recursive size walks. Results are
+	// merged in selectable order below, so evidence and plan ordering stay
+	// deterministic.
+	results := make([]candidateResult, len(selectable))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(selectable) {
+		workers = len(selectable)
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for n := 0; n < workers; n++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				path := selectable[index]
+				// candidateWorktrees and trackedStates are read-only after
+				// prefetch; vanishedPaths and ActiveClaim outcomes stay worker-local.
+				local := Report{ActiveClaim: cloneClaimProbeReport(report.ActiveClaim), candidateWorktrees: report.candidateWorktrees, trackedStates: report.trackedStates, vanishedPaths: map[string]struct{}{}}
+				candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &local)
+				results[index] = candidateResult{candidate: evaluatedCandidate{candidate, safe, pinned}, err: err, report: local}
+			}
+		}()
+	}
+	for index := range selectable {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+
 	items := make([]evaluatedCandidate, 0, len(selectable))
-	for _, path := range selectable {
-		if err := ctx.Err(); err != nil {
-			markContextFailure(&report, err)
-			break
-		}
-		candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &report)
-		if err != nil {
-			if recordVanished(&report, path, err) {
-				continue
-			}
-			candidate.Reason = "indeterminate:" + err.Error()
-			addEvidence(&report, path, "indeterminate", err.Error())
-			report.Withheld = append(report.Withheld, candidate)
-			continue
-		}
-		items = append(items, evaluatedCandidate{candidate, safe, pinned})
-		if !safe {
-			addEvidence(&report, path, "ineligible", candidate.Reason)
-			report.Withheld = append(report.Withheld, candidate)
-			if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "vcs_synced:") || strings.HasPrefix(candidate.Reason, "active_claim:") {
-				report.Retained = append(report.Retained, candidate)
-				addEvidence(&report, path, "retained", candidate.Reason)
-			}
-			continue
+	for index, path := range selectable {
+		item, keep := absorbEvaluatedCandidate(&report, path, results[index])
+		if keep {
+			items = append(items, item)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -516,6 +559,9 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 	if d.WorktreeMarker == "" || len(d.ArtifactNames) == 0 || d.WorktreeMaxDepth < 0 || d.ArtifactMaxDepth < 0 {
 		return nil, fmt.Errorf("invalid staged discovery parameters")
 	}
+	if report.candidateWorktrees == nil {
+		report.candidateWorktrees = map[string]string{}
+	}
 	var worktrees []string
 	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -557,58 +603,102 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 	if err != nil {
 		return nil, err
 	}
-	var matches []string
-	for _, worktree := range worktrees {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		err = boundedfs.Walk(ctx, worktree, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				if path != worktree && recordVanished(report, path, walkErr) {
+	sort.Strings(worktrees)
+	type worktreeResult struct {
+		matches []string
+		report  Report
+		err     error
+	}
+	results := make([]worktreeResult, len(worktrees))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(worktrees) {
+		workers = len(worktrees)
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for n := 0; n < workers; n++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				worktree := worktrees[index]
+				// Worker-private maps: candidateWorktrees and vanishedPaths are
+				// merged in worktree order after Wait, never shared across workers.
+				local := Report{candidateWorktrees: map[string]string{}, vanishedPaths: map[string]struct{}{}}
+				var matches []string
+				err := boundedfs.Walk(ctx, worktree, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
+					if walkErr != nil {
+						if path != worktree && recordVanished(&local, path, walkErr) {
+							return nil
+						}
+						return walkErr
+					}
+					if path == worktree {
+						return nil
+					}
+					if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
+						if err != nil {
+							return err
+						}
+						if entry.IsDir() {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+					if entry.IsDir() && seedingArtifactName(entry.Name(), d.ArtifactNames) {
+						return filepath.SkipDir
+					}
+					rel, _ := filepath.Rel(worktree, path)
+					if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+						if entry.IsDir() {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+					depth := pathDepth(rel)
+					if depth > d.ArtifactMaxDepth {
+						if entry.IsDir() {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+					if entry.IsDir() && contains(d.ArtifactNames, entry.Name()) {
+						local.DiscoveredCandidates++
+						matches = append(matches, path)
+						local.candidateWorktrees[path] = worktree
+						if d.PruneAtArtifactMatch {
+							return filepath.SkipDir
+						}
+					}
 					return nil
-				}
-				return walkErr
+				})
+				results[index] = worktreeResult{matches: matches, report: local, err: err}
 			}
-			if path == worktree {
-				return nil
-			}
-			if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
-				if err != nil {
-					return err
-				}
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if entry.IsDir() && seedingArtifactName(entry.Name(), d.ArtifactNames) {
-				return filepath.SkipDir
-			}
-			rel, _ := filepath.Rel(worktree, path)
-			if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			depth := pathDepth(rel)
-			if depth > d.ArtifactMaxDepth {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if entry.IsDir() && contains(d.ArtifactNames, entry.Name()) {
-				report.DiscoveredCandidates++
-				matches = append(matches, path)
-				if d.PruneAtArtifactMatch {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
+		}()
+	}
+	for index := range worktrees {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+	var matches []string
+	for _, result := range results {
+		if result.err != nil {
+			return nil, result.err
+		}
+		matches = append(matches, result.matches...)
+		report.DiscoveredCandidates += result.report.DiscoveredCandidates
+		for path, worktree := range result.report.candidateWorktrees {
+			report.candidateWorktrees[path] = worktree
+		}
+		for path := range result.report.vanishedPaths {
+			recordVanished(report, path, fs.ErrNotExist)
 		}
 	}
 	return matches, nil
@@ -768,13 +858,119 @@ func askClaimAuthority(class config.Class, now time.Time, report *Report) *claim
 	return &probe
 }
 
+func cloneClaimProbeReport(in *ClaimProbeReport) *ClaimProbeReport {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.Outcomes = make(map[string]int, len(in.Outcomes))
+	for key, value := range in.Outcomes {
+		out.Outcomes[key] = value
+	}
+	return &out
+}
+
+func mergeCandidateProbe(dst, src *Report) {
+	if dst == nil || src == nil {
+		return
+	}
+	if dst.ActiveClaim != nil && src.ActiveClaim != nil {
+		for verdict, count := range src.ActiveClaim.Outcomes {
+			dst.ActiveClaim.Outcomes[verdict] += count
+		}
+	}
+	for path := range src.vanishedPaths {
+		recordVanished(dst, path, fs.ErrNotExist)
+	}
+}
+
+// absorbEvaluatedCandidate merges one worker's result in selectable order.
+// A direct Lstat disappearance is vanished even when the worker's local map
+// never recorded the path: evaluateCandidate returns the ENOENT before any
+// nested walk can call recordVanished.
+func absorbEvaluatedCandidate(report *Report, path string, result candidateResult) (evaluatedCandidate, bool) {
+	mergeCandidateProbe(report, &result.report)
+	candidate, safe, pinned, err := result.candidate.candidate, result.candidate.safe, result.candidate.pinned, result.err
+	if err != nil {
+		if recordVanished(report, path, err) {
+			return evaluatedCandidate{}, false
+		}
+		candidate.Reason = "indeterminate:" + err.Error()
+		addEvidence(report, path, "indeterminate", err.Error())
+		report.Withheld = append(report.Withheld, candidate)
+		return evaluatedCandidate{}, false
+	}
+	item := evaluatedCandidate{candidate, safe, pinned}
+	if !safe {
+		addEvidence(report, path, "ineligible", candidate.Reason)
+		report.Withheld = append(report.Withheld, candidate)
+		if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "vcs_synced:") || strings.HasPrefix(candidate.Reason, "active_claim:") {
+			report.Retained = append(report.Retained, candidate)
+			addEvidence(report, path, "retained", candidate.Reason)
+		}
+	}
+	return item, true
+}
+
+func prefetchTrackedStates(ctx context.Context, class config.Class, selectable []string, report *Report) {
+	if !usesTrackedStateCache(class) {
+		return
+	}
+	if report.trackedStates == nil {
+		report.trackedStates = map[string]vcs.TrackedState{}
+	}
+	seen := map[string]struct{}{}
+	for _, path := range selectable {
+		probePath := trackedProbePath(path, report)
+		if _, ok := seen[probePath]; ok {
+			continue
+		}
+		seen[probePath] = struct{}{}
+		if _, ok := report.trackedStates[probePath]; !ok {
+			report.trackedStates[probePath] = vcs.InspectTrackedContext(ctx, probePath)
+		}
+	}
+}
+
+func usesTrackedStateCache(class config.Class) bool {
+	mode := class.HandlerParameters.Discovery.Mode
+	if mode != "staged_worktrees" && mode != "linked_worktrees" {
+		return false
+	}
+	return class.Destroy == nil || class.Destroy.Scope != "worktree"
+}
+
+func trackedProbePath(path string, report *Report) string {
+	if report != nil && report.candidateWorktrees != nil {
+		if worktree := report.candidateWorktrees[path]; worktree != "" {
+			return worktree
+		}
+	}
+	return path
+}
+
+func cachedTrackedState(ctx context.Context, probePath string, report *Report) vcs.TrackedState {
+	if report != nil && report.trackedStates != nil {
+		if state, ok := report.trackedStates[probePath]; ok {
+			return state
+		}
+	}
+	return vcs.InspectTrackedContext(ctx, probePath)
+}
+
 func evaluateCandidate(ctx context.Context, path string, class config.Class, probe *claims.Probe, report *Report) (Candidate, bool, bool, error) {
+	candidateCtx, cancel := context.WithTimeout(ctx, candidateEvaluationTimeout)
+	defer cancel()
+	ctx = candidateCtx
 	c := Candidate{Path: path, Identifier: filepath.Base(path)}
 	if err := ctx.Err(); err != nil {
 		return c, false, false, explainBoundError("candidate evaluation", err)
 	}
 	pathInfo, err := os.Lstat(path)
 	if err != nil {
+		if report != nil {
+			recordVanished(report, path, err)
+		}
 		return c, false, false, err
 	}
 	// The protect marker is the operator's explicit pin: it is judged first so
@@ -815,7 +1011,12 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			state := vcs.InspectContext(ctx, path)
 			clean, reason, untracked = state.Clean, state.Reason, state.Untracked
 		} else {
-			state := vcs.InspectTrackedContext(ctx, path)
+			// All generated candidates beneath one staged worktree share the
+			// same tracked VCS state. Cache that result by worktree so a class
+			// with hundreds of dependency directories does not launch one Git
+			// subprocess per candidate.
+			probePath := trackedProbePath(path, report)
+			state := cachedTrackedState(ctx, probePath, report)
 			clean, reason = state.Clean, state.Reason
 		}
 		if !clean {

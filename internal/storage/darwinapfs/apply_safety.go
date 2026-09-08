@@ -237,11 +237,11 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 			"failure_mode": "closed",
 		}, "darwin-git-tracked-content@1"),
 		"ignored_content_probe": impl(map[string]any{
-			"mechanism":    "git_ls-files_ignored_plus_credential_marker_scan_over_reported_paths_and_their_subtrees",
+			"mechanism":    "generated_directory_empty_tracked_and_unignored_sets_plus_complete_credential_scan_otherwise_ignored_leaf_listing",
 			"scope":        "exact_path_or_whole_subtree",
 			"allowlist":    "darwin-generated-artifacts@5",
 			"failure_mode": "closed",
-		}, "darwin-git-ignored-content@5"),
+		}, "darwin-git-ignored-content@6"),
 		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
@@ -342,42 +342,37 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 	if len(tracked) != 0 {
 		return unsafeApply("tracked_content_present", "git reported tracked content at or below the exact target")
 	}
-	// Compact only generated-tree candidates. Broader parents still need Git's
-	// leaf listing to distinguish allowlisted artifacts from unrelated data.
-	// Inner compiler-output paths such as `.build/debug` are generated trees
-	// too: `--directory` keeps their listings inside the authority output bound.
-	ignoredArgs := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard"}
+	// For a generated directory, prove the absence of tracked and unignored
+	// content without serializing every ignored leaf. Git's `--directory`
+	// compact listing is not used: a nested ignored prefix such as
+	// `.build/arm64-apple-macosx/debug` can fail closed with "directory entry
+	// not superset of prefix". The complete recursive credential scan remains
+	// mandatory and bounded. Broader parents still require the ignored leaf
+	// listing to establish the generated allowlist.
 	if info.IsDir() && generatedArtifactPath(rel) {
-		ignoredArgs = append(ignoredArgs, "--directory")
+		if verdict := probeIgnoredEntryContext(ctx, repo, rel); !verdict.Safe {
+			return verdict
+		}
+		unignored, verdict := a.gitPathsContext(ctx, repo, rel, "ls-files", "-z", "--others", "--exclude-standard", "--", rel)
+		if !verdict.Safe {
+			return verdict
+		}
+		if len(unignored) != 0 {
+			return unsafeApply("ignored_content_not_allowlisted", "the generated directory contains unignored content")
+		}
+		return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open handles, empty tracked and unignored sets, and complete bounded generated-directory credential scan verified the exact target"}
 	}
-	ignoredArgs = append(ignoredArgs, "--", rel)
-	ignored, verdict := a.gitPathsContext(ctx, repo, rel, ignoredArgs...)
+	ignored, verdict := a.gitPathsContext(ctx, repo, rel, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", rel)
 	if !verdict.Safe {
 		return verdict
 	}
-	inspectedExactTarget := false
 	for _, ignoredRel := range ignored {
-		if withinLiteralPath(rel, ignoredRel) {
-			if verdict := probeIgnoredEntryContext(ctx, repo, ignoredRel); !verdict.Safe {
-				return verdict
-			}
-			continue
+		if !withinLiteralPath(rel, ignoredRel) {
+			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the exact target")
 		}
-		// Compact listings of an inner generated tree can name the enclosing
-		// ignored directory (`.build/` for a probe of `.build/debug`) rather
-		// than the pathspec. Walking that parent would inspect siblings such as
-		// checkouts. Inspect the exact target, never the parent or a cousin.
-		if generatedArtifactPath(rel) && withinLiteralPath(ignoredRel, rel) {
-			if inspectedExactTarget {
-				continue
-			}
-			if verdict := probeIgnoredDirectoryContext(ctx, repo, path); !verdict.Safe {
-				return verdict
-			}
-			inspectedExactTarget = true
-			continue
+		if verdict := probeIgnoredEntryContext(ctx, repo, ignoredRel); !verdict.Safe {
+			return verdict
 		}
-		return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the exact target")
 	}
 	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open handles, tracked content, ignored allowlist, and credential probes completed for the exact target"}
 }

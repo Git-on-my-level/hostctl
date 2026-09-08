@@ -91,6 +91,8 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			returned.Result = result
 		}
 	}()
+	// A valid plan for a subset cannot establish whole-host backlog coverage.
+	backlogCoverageComplete := false
 	// Only unscoped runs establish whole-host scheduled-maintenance freshness.
 	// A successful manually selected class must not mask a broken daily run.
 	if request.Class == "" {
@@ -106,7 +108,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			if result, ok := returned.Result.(autoResult); ok {
 				completion.Applied = result.Summary.Applied
 				completion.ObservedBytes = result.Summary.ObservedBytes
-				completion.BacklogKnown = result.Validation.Passed
+				completion.BacklogKnown = backlogCoverageComplete && result.Validation.Passed
 				completion.BacklogRemaining = (result.Plan.Batch != nil && result.Plan.Batch.BacklogRemaining) || result.Summary.SkippedGate > 0 || result.Summary.Failed > 0 || result.Summary.Uncertain > 0
 			}
 			state, err := store.Finish(held, envelope.RequestID, completion, a.Now())
@@ -135,6 +137,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	pressure := storageeval.SelectPressure(observation, storage)
 	reports := evaluateClassesWithPressure(storage, a.Now(), &pressure)
 	storage, skipped := autoPlannableStorage(storage, reports)
+	backlogCoverageComplete = len(skipped) == 0
 	if len(skipped) > 0 && storage == nil {
 		exit := envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", unplannableClassDetails(skipped[0], reports[skipped[0]]))
 		for _, name := range skipped[1:] {
