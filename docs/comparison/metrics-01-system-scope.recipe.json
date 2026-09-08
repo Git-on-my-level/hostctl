@@ -11,7 +11,6 @@
       "/observed_at",
       "/capacity/free_bytes",
       "/capacity/used_bytes",
-      "/capacity/backing_pool/free_bytes",
       "/devices/*/used_bytes"
     ]
   },
