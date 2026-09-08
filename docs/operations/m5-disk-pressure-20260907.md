@@ -215,3 +215,29 @@ model/Tart/package caches and Data-volume consumers; whole-worktree review is
 unplannable while Git state is dirty, detached, unregistered, or indeterminate.
 Those paths require an owner-approved, exact-target cleanup and are not made
 automatic by this canary.
+
+### 2026-09-08 bounded follow-through
+
+The published Darwin/arm64 `v0.5.11` artifact was independently exercised again
+through the exact configured command. The whole-host tick applied 672 actions,
+observed a 10,427,838,464-byte container-free-space increase, and ended with
+679,231,029,248 bytes free. It returned exit 3 because the bounded apply budget
+left work for the next tick; there were no failed or uncertain actions. A
+single slow directory removal was recorded as an apply-time skip, and 320
+additional actions were deferred by the same deadline.
+
+A subsequent scoped `worktree-node-dependencies` auto run applied 175
+directories and observed another 13,579,669,504 bytes free, ending at
+686,244,245,504 bytes. One directory removal exceeded its remaining apply
+deadline; 156 candidates remained deferred and seven credential-marked
+candidates stayed withheld. Scoped success did not overwrite the whole-host
+maintenance receipt, which remains a fresh partial bounded-progress record.
+
+The shared APFS container therefore remains about 313.8 GB short of the
+1,000,000,000,000-byte target. Read-only inventory measured approximately
+243.9 GB under excluded `/Volumes/Ephemeral/cache` children, 54.3 GB in
+`/Users/dazheng/.cache`, and 9.9 GB in `/Users/dazheng/.colima`; all remain
+outside automatic cleanup. Tart reports its local VMs stopped, and the model
+services are stopped, but these native-owned stores remain protected pending
+exact owner authorization and immediate handle rechecks. Review-only Xcode and
+scratch classes remain separately gated.
