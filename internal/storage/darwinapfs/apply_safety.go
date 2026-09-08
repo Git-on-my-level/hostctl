@@ -832,7 +832,11 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 }
 
 func dependencySourceModule(name string) bool {
-	for _, suffix := range []string{".py", ".pyc", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"} {
+	// Declaration and source maps retain the source extension at the end of
+	// their name (`.d.mts`, `.ts.map`), so strip one map suffix before the
+	// extension check. JSON and other data documents remain protected.
+	name = strings.TrimSuffix(name, ".map")
+	for _, suffix := range []string{".py", ".pyc", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".cts"} {
 		if strings.HasSuffix(name, suffix) {
 			return true
 		}

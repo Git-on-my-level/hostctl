@@ -289,7 +289,7 @@ func TestIgnoredDependencyPackageNamesDoNotMasqueradeAsCredentials(t *testing.T)
 	if verdict := probeIgnoredEntry(repo, ".venv/"); !verdict.Safe {
 		t.Fatalf("dependency service-account module verdict = %+v", verdict)
 	}
-	for _, source := range []string{"service-accounts.js", "service-accounts.mjs", "service_account.ts", "service-account.tsx"} {
+	for _, source := range []string{"service-accounts.js", "service-accounts.mjs", "service_account.ts", "service-account.tsx", "service-accounts.d.mts", "service-accounts.ts.map"} {
 		if err := os.WriteFile(filepath.Join(repo, ".venv", "lib", "site-packages", "sdk", source), []byte("library"), 0o600); err != nil {
 			t.Fatal(err)
 		}
