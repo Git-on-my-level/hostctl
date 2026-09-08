@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/config"
 	"hostctl/internal/configsource"
 	"hostctl/internal/contract"
 	"hostctl/internal/supervisor"
@@ -65,7 +66,7 @@ func TestConfigSourceSchedulePlanRefusesUnenrolledWithoutUnits(t *testing.T) {
 
 func TestConfigSourceSchedulePlanDerivesUpdateArgvWhenEnrolled(t *testing.T) {
 	now := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
-	remote := scheduleRemote(t)
+	remote := scheduleRemote(t, scheduleHostOnlyStorageJSON())
 	base := t.TempDir()
 	paths := configsource.Paths{Base: filepath.Join(base, "source"), Checkout: filepath.Join(base, "source", "checkout"), State: filepath.Join(base, "source", "state.json")}
 	if _, err := configsource.Init(paths, remote, "main", now); err != nil {
@@ -101,7 +102,7 @@ func TestConfigSourceSchedulePlanDerivesUpdateArgvWhenEnrolled(t *testing.T) {
 	}
 }
 
-func scheduleRemote(t *testing.T) string {
+func scheduleRemote(t *testing.T, storageJSON string) string {
 	t.Helper()
 	root := t.TempDir()
 	run := func(args ...string) {
@@ -124,12 +125,144 @@ func scheduleRemote(t *testing.T) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ephemeral.json"), []byte(`{"schema_version":"2.0","host_id":"linux:TEST"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ephemeral.json"), []byte(storageJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	run("add", ".")
 	run("-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "commit", "-m", "initial")
 	return root
+}
+
+func scheduleHostOnlyStorageJSON() string {
+	return `{
+  "schema_version": "2.0",
+  "host_id": "linux:TEST",
+  "reviewed_at": "2026-08-01T00:00:00Z",
+  "valid_until": "2027-08-01T00:00:00Z",
+  "headroom": {"warn_free_gib": 120, "critical_free_gib": 60, "protected_reserve_gib": 60, "growth_warn_gib_per_hour": 8},
+  "plans": {"max_age_minutes": 30},
+  "automatic": {"max_items": 500, "max_bytes_gib": 200},
+  "classes": {
+    "cache": {
+      "eligibility": "auto",
+      "handler": "bounded_tree",
+      "handler_parameters": {"discovery": {"mode": "bounded"}, "sub_actions": []},
+      "roots": [{"path": "/var/tmp/hostctl-cache", "max_depth": 2, "all_children": false, "exclude_names": []}],
+      "name_globs": ["cache-*"],
+      "protect_markers": [],
+      "disposable_markers": [],
+      "sentinels": {},
+      "require_sentinels": [],
+      "age": {"source": "self", "min_age_hours": 0, "exclude_globs": []},
+      "exact_pins": [],
+      "coverage": {"min_discovered_items": 1, "min_matched_items": 1},
+      "description": "host-only schedule fixture without supervisor placement"
+    }
+  }
+}`
+}
+
+func scheduleInvalidSystemScopeStorageJSON() string {
+	return strings.Replace(scheduleHostOnlyStorageJSON(), `"classes": {`, `"supervisor":{"scope":"system","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"previous.timer","path":"/host/previous.unit"}},"classes": {`, 1)
+}
+
+func TestConfigSourceScheduleRefusesInvalidSystemScope(t *testing.T) {
+	now := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	remote := scheduleRemote(t, scheduleInvalidSystemScopeStorageJSON())
+	base := t.TempDir()
+	paths := configsource.Paths{Base: filepath.Join(base, "source"), Checkout: filepath.Join(base, "source", "checkout"), State: filepath.Join(base, "source", "state.json")}
+	if _, err := configsource.Init(paths, remote, "main", now); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	hostID := "linux:TEST"
+	tracker := &trackingScheduleSupervisor{}
+	a := &App{
+		Now:         func() time.Time { return now },
+		Host:        func() contract.Host { return contract.Host{ID: &hostID, Basis: "fixture"} },
+		SourcePaths: func() (configsource.Paths, error) { return paths, nil },
+		Supervisor:  tracker,
+		ConfigSourceSchedulePaths: func() (supervisor.Paths, error) {
+			return supervisor.Paths{Home: home, Binary: "/opt/hostctl/bin/hostctl"}, nil
+		},
+	}
+	envelope, exit := a.Run(Request{Command: "config.source.schedule.plan", Operation: "install"})
+	if exit != contract.ExitConfig || envelope.OK {
+		t.Fatalf("install plan exit=%d envelope=%+v", exit, envelope)
+	}
+	if len(tracker.applied) != 0 {
+		t.Fatalf("apply called on refused placement: %v", tracker.applied)
+	}
+	plan, err := supervisor.BuildConfigSourcePlan("install", tracker, supervisor.Paths{Home: home, Binary: "/opt/hostctl/bin/hostctl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(planPath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	envelope, exit = a.Run(Request{Command: "config.source.schedule.apply", PlanPath: planPath})
+	if exit != contract.ExitConfig || envelope.OK {
+		t.Fatalf("apply exit=%d envelope=%+v", exit, envelope)
+	}
+	if len(tracker.applied) != 0 {
+		t.Fatalf("apply invoked despite ambiguous placement: %v", tracker.applied)
+	}
+}
+
+func TestConfigSourceScheduleHostOnlyRetainsUserScope(t *testing.T) {
+	now := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	remote := scheduleRemote(t, scheduleHostOnlyStorageJSON())
+	base := t.TempDir()
+	paths := configsource.Paths{Base: filepath.Join(base, "source"), Checkout: filepath.Join(base, "source", "checkout"), State: filepath.Join(base, "source", "state.json")}
+	if _, err := configsource.Init(paths, remote, "main", now); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	hostID := "linux:TEST"
+	a := &App{
+		Now:         func() time.Time { return now },
+		Host:        func() contract.Host { return contract.Host{ID: &hostID, Basis: "fixture"} },
+		SourcePaths: func() (configsource.Paths, error) { return paths, nil },
+		Supervisor:  supervisor.New("linux", scheduleRunner{}),
+		ConfigSourceSchedulePaths: func() (supervisor.Paths, error) {
+			return supervisor.Paths{Home: home, Binary: "/opt/hostctl/bin/hostctl"}, nil
+		},
+	}
+	envelope, exit := a.Run(Request{Command: "config.source.schedule.plan", Operation: "install"})
+	if exit != 0 || !envelope.OK {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	data, err := json.Marshal(envelope.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"adapter":"supervisor/systemd-user"`) {
+		t.Fatalf("host-only prescription should retain user scope: %s", data)
+	}
+}
+
+type trackingScheduleSupervisor struct {
+	applied []string
+}
+
+func (t *trackingScheduleSupervisor) ID() string { return "supervisor/systemd-user" }
+
+func (t *trackingScheduleSupervisor) Derive(_ config.Supervisor, p supervisor.Paths) ([]supervisor.Artifact, error) {
+	return supervisor.New("linux", scheduleRunner{}).Derive(config.Supervisor{}, p)
+}
+
+func (t *trackingScheduleSupervisor) Observe(_ config.Supervisor, _ supervisor.Paths, a []supervisor.Artifact) supervisor.State {
+	return supervisor.State{Available: true, Writable: true, Adapter: t.ID(), Evidence: "fixture"}
+}
+
+func (t *trackingScheduleSupervisor) Apply(op string, _ config.Supervisor, _ supervisor.Paths, _ []supervisor.Artifact) error {
+	t.applied = append(t.applied, op)
+	return nil
 }
 
 func TestDefaultConfigScheduleUsesVerifiedStableLauncher(t *testing.T) {
@@ -205,4 +338,81 @@ func (orphanScheduleRunner) Run(command string, args ...string) ([]byte, error) 
 		return nil, errors.New("Could not find service")
 	}
 	return nil, nil
+}
+
+func TestSchedulePlacementDistinguishesMissingStorageFromMalformed(t *testing.T) {
+	root := t.TempDir()
+	source := config.Source{Identity: contract.Config{State: "ready", Source: &root}}
+	if !readyHostWithoutStorage(source) {
+		t.Fatal("ready host without optional storage rejected")
+	}
+	if err := os.Mkdir(filepath.Join(root, "storage"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(root, "storage", "ephemeral.json")
+	if err := os.WriteFile(p, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if readyHostWithoutStorage(source) {
+		t.Fatal("malformed storage treated as absence")
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), p); err != nil {
+		t.Fatal(err)
+	}
+	if readyHostWithoutStorage(source) {
+		t.Fatal("dangling storage symlink treated as absence")
+	}
+	source.Identity.State = "dirty"
+	if readyHostWithoutStorage(source) {
+		t.Fatal("dirty host accepted")
+	}
+}
+
+func TestConfigSourceScheduleWithoutStorageDocumentRetainsUserScope(t *testing.T) {
+	now := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	remote := scheduleRemote(t, scheduleHostOnlyStorageJSON())
+	root := filepath.Join(remote, "hosts", "fixture")
+	if err := os.Remove(filepath.Join(root, "storage", "ephemeral.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "host.json"), []byte(`{"schema_version":"1.0","host_id":"linux:TEST","reviewed_at":"2026-08-01T00:00:00Z","valid_until":"2027-08-01T00:00:00Z"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "-m", "Host identity without storage"}} {
+		cmd := exec.Command("git", append([]string{"-C", remote}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("fixture commit: %v %s", err, out)
+		}
+	}
+	base := t.TempDir()
+	paths := configsource.Paths{Base: filepath.Join(base, "source"), Checkout: filepath.Join(base, "source", "checkout"), State: filepath.Join(base, "source", "state.json")}
+	if _, err := configsource.Init(paths, remote, "main", now); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	hostID := "linux:TEST"
+	a := &App{
+		Now:         func() time.Time { return now },
+		Host:        func() contract.Host { return contract.Host{ID: &hostID, Basis: "fixture"} },
+		SourcePaths: func() (configsource.Paths, error) { return paths, nil },
+		Supervisor:  supervisor.New("linux", scheduleRunner{}),
+		ConfigSourceSchedulePaths: func() (supervisor.Paths, error) {
+			return supervisor.Paths{Home: home, Binary: "/opt/hostctl/bin/hostctl"}, nil
+		},
+	}
+	envelope, exit := a.Run(Request{Command: "config.source.schedule.plan", Operation: "install"})
+	if exit != 0 || !envelope.OK {
+		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	data, err := json.Marshal(envelope.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"adapter":"supervisor/systemd-user"`) {
+		t.Fatalf("host-only prescription should retain user scope: %s", data)
+	}
 }

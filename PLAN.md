@@ -901,3 +901,13 @@ here so the reversal is visible rather than silent:
 | Unattended runs hide failure | `auto` emits its plan and outcomes, and reports `ineffective_reclaim` rather than success |
 | Self-scheduling becomes unit management | M4 criterion 5: a unit hostctl did not derive is never touched |
 | Prescriptions grow into programs | SPEC §10: conjunction-only gate vocabulary, no executable escape hatch, and forbidden constructs named in advance |
+
+## System supervisor scope: staged native graduation
+
+Explicit nonroot owner selection, system artifact derivation, and read-only
+native observation are implemented. Existing user unit bytes remain unchanged.
+Administrative install is not implemented in the binary; system apply refuses.
+Remaining graduation evidence: bounded external installer and reversal, exact
+incumbent retirement, native owner execution, independent execution freshness,
+and an actual post-boot comparison. Templates and an enabled unit alone do not
+satisfy those criteria.

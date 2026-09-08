@@ -33,7 +33,10 @@ func (a *App) supervisorInputs(source config.Source) (supervisor.Adapter, config
 	if err != nil {
 		return nil, config.Supervisor{}, paths, nil, err
 	}
-	adapter := a.supervisorAdapter()
+	adapter, err := selectSupervisorForScope(*source.Storage.Supervisor, paths, a.supervisorAdapter())
+	if err != nil {
+		return nil, config.Supervisor{}, paths, nil, err
+	}
 	artifacts, err := adapter.Derive(*source.Storage.Supervisor, paths)
 	return adapter, *source.Storage.Supervisor, paths, artifacts, err
 }
@@ -90,13 +93,13 @@ func supervisorCapabilities(state supervisor.State, now time.Time) contract.Capa
 	if state.Available {
 		status = "degraded"
 		probeState = "partial"
-		if state.Loaded && state.Run.Status == "healthy" {
+		if state.Installed && state.Loaded && len(state.Drift) == 0 && state.Run.Status == "healthy" {
 			status = "supported"
 			probeState = "complete"
 		}
 	}
 	constraints := map[string]contract.Constraint{
-		"authority":          supervisorImplementation(state.Adapter, "the selected adapter delegates scheduling and native unit state to the host user supervisor"),
+		"authority":          supervisorImplementation(state.Adapter, "the selected adapter delegates scheduling and native unit state to the selected native supervisor domain"),
 		"unit_identity":      supervisorImplementation(map[string]any{"unit": state.Run.Unit, "receipt_path": state.Run.ReceiptPath}, "the derived unit and hostctl receipt path are projected from the ready prescription and host path policy"),
 		"native_state":       supervisorProbe(map[string]any{"available": state.Available, "writable": state.Writable, "will_survive_reboot": state.WillSurviveReboot, "installed": state.Installed, "loaded": state.Loaded, "active": state.Active, "incumbent": state.Incumbent}, state.Available, state.Evidence),
 		"execution_receipt":  supervisorProbe(supervisorRunValue(state.Run), state.Run.Inspected, strings.Join(state.Run.Evidence, "; ")),

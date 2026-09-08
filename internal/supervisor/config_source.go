@@ -39,6 +39,13 @@ func DeriveConfigSource(adapter Adapter, p Paths) ([]Artifact, error) {
 		return deriveLaunchdConfigSource(p)
 	case "supervisor/systemd-user":
 		return deriveSystemdConfigSource(p)
+	case "supervisor/launchd-system", "supervisor/systemd-system":
+		if system, ok := adapter.(interface {
+			DeriveConfigSource(Paths) ([]Artifact, error)
+		}); ok {
+			return system.DeriveConfigSource(p)
+		}
+		return nil, fmt.Errorf("system adapter %s cannot derive a config-source unit", adapter.ID())
 	default:
 		return nil, fmt.Errorf("no supported user supervisor for adapter %s", adapter.ID())
 	}

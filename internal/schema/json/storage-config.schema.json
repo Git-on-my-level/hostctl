@@ -26,10 +26,18 @@
       "required": ["schedule", "previous_authority"],
       "properties": {
         "resource_priority": {"type": "string", "enum": ["background", "normal"]},
+        "scope": {"enum": ["user", "system"]},
+        "owner": {"type": "string", "minLength": 1, "pattern": "^[a-z_][a-z0-9_-]{0,31}$"},
         "schedule": {"type": "object", "additionalProperties": false, "required": ["hour", "minute"], "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23}, "minute": {"type": "integer", "minimum": 0, "maximum": 59}, "interval_minutes": {"type": "integer", "minimum": 5, "maximum": 1440}}},
         "previous_authority": {"type": "object", "additionalProperties": false, "required": ["unit", "path"], "properties": {"unit": {"type": "string", "minLength": 1}, "path": {"type": "string", "pattern": "^/"}}},
         "freshness": {"type": "object", "additionalProperties": false, "required": ["max_age_seconds"], "properties": {"max_age_seconds": {"type": "integer", "minimum": 1, "maximum": 9223372036}}}
-      }
+      },
+      "allOf": [
+        {"if": {"required": ["scope"], "properties": {"scope": {"const": "system"}}}, "then": {"required": ["owner"]}},
+        {"if": {"required": ["owner"]}, "then": {"required": ["scope"], "properties": {"scope": {"const": "system"}}}},
+        {"if": {"required": ["owner"], "properties": {"owner": {"const": "root"}}}, "then": false},
+        {"if": {"required": ["owner"], "properties": {"owner": {"pattern": "^[0-9]+$"}}}, "then": false}
+      ]
     },
     "classes": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/class"}}
   },

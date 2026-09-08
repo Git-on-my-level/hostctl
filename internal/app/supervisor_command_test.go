@@ -15,7 +15,8 @@ import (
 
 type commandSupervisor struct{ applied []string }
 
-func (f *commandSupervisor) ID() string { return "supervisor/test" }
+// This fixture models the user-domain adapter for the explicit plan/apply contract.
+func (f *commandSupervisor) ID() string { return "supervisor/launchd-user" }
 func (f *commandSupervisor) Derive(_ config.Supervisor, p supervisor.Paths) ([]supervisor.Artifact, error) {
 	return []supervisor.Artifact{{Name: "hostctl.test", Path: filepath.Join(p.Home, "unit"), Content: "hostctl-derived-v1\n"}}, nil
 }
@@ -163,5 +164,21 @@ func TestSupervisorUnavailableEvidenceDoesNotAssertNativeObservation(t *testing.
 	native := set["supervisor_state"].Constraints["native_state"]
 	if native.Basis != "unknown" || native.Value != nil {
 		t.Fatalf("failure explanation must not become direct native evidence: %+v", native)
+	}
+}
+
+func TestSupervisorLoadedHealthyReceiptCannotHideArtifactDrift(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	set := supervisorCapabilities(supervisor.State{Available: true, Loaded: true, Installed: false, Adapter: "supervisor/launchd-system", Evidence: "derived unit differs", Run: supervisor.RunState{Status: "healthy"}}, now)
+	if set["supervisor_state"].Status != "degraded" {
+		t.Fatal("historical receipt hid drift in the scheduled artifact")
+	}
+}
+
+func TestSupervisorNativeFailureCannotUseHistoricalHealthyReceipt(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	set := supervisorCapabilities(supervisor.State{Available: true, Loaded: true, Installed: true, Adapter: "supervisor/launchd-system", Drift: []supervisor.Drift{{Artifact: "job", Property: "last_exit_code", Expected: "0", Actual: "78"}}, Run: supervisor.RunState{Status: "healthy"}}, now)
+	if set["supervisor_state"].Status != "degraded" {
+		t.Fatal("native failure hidden by historical receipt")
 	}
 }

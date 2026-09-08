@@ -1661,6 +1661,36 @@ plist alone does not establish boot-time scheduling and `will_survive_reboot`
 remains false. A healthy hostctl execution receipt does not establish that the
 native unit is currently loaded.
 
+**Explicit system scope (observation and artifact derivation).** Optional
+`supervisor.scope` is `user` (the default) or `system`. System scope requires
+`supervisor.owner`, a nonroot native account name; user scope forbids it.
+The caller must be that account and use its native home. Scope never follows
+privilege, login availability, environment variables, or a failed user-domain
+probe. This selection also places the independently scheduled config-source
+update unit in the system domain. Existing config-source scheduling without a
+storage supervisor object retains its user scope. A ready host identity with
+no storage document also retains user scope. An enrolled malformed, unreadable,
+dirty or unapplied prescription refuses schedule planning and apply; the separate
+config-source update command remains available to repair that source.
+
+System artifacts have UID-specific identities and execute as the declared
+nonroot account, with an explicit HOME. Darwin derives LaunchDaemons; Linux
+derives system service/timer pairs. Owner resolution, exact artifact bytes,
+root ownership and mode 0644, native load state, and execution failures are
+reported separately. A historical successful maintenance receipt cannot mask
+missing, mismatched, unloaded or failed native units. Read-only observation is
+available without write access to the system directory.
+
+In this increment, system scope supports derivation and observation only.
+System `apply` refuses with exit 2 (`supervisor_apply_refused`); administrator installation
+remains an external, explicitly recorded deployment action. No administrator
+identity is inferred and no privilege acquisition is attempted. System
+`will_survive_reboot` remains false with an evidence constraint until persistence
+has been independently established. Config-source execution keeps its separate
+receipt; observing that unit does not reuse the storage execution receipt.
+System config-source scheduling requires the declared owner's standard,
+synchronized enrollment and refuses custom enrollment roots rather than guessing.
+
 **Command surface.** `capabilities supervisor` and the supervisor projection in
 `storage doctor` are read-only. Mutation is two-step: `supervisor plan
 --operation <install|enable|disable|remove|cutover|reverse>` emits the exact

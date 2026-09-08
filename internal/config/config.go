@@ -154,6 +154,8 @@ type ActiveClaim struct {
 // hostctl.
 type Supervisor struct {
 	ResourcePriority  *string           `json:"resource_priority,omitempty"`
+	Scope             *string           `json:"scope,omitempty"`
+	Owner             *string           `json:"owner,omitempty"`
 	Schedule          Schedule          `json:"schedule"`
 	PreviousAuthority PreviousAuthority `json:"previous_authority"`
 	Freshness         *Freshness        `json:"freshness,omitempty"`
@@ -625,7 +627,20 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			c.add("config_type_invalid", "supervisor must be an object", "/supervisor", safeValue(raw))
 		} else {
 			requireKeys(c, sup, "/supervisor", "schedule", "previous_authority")
-			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority", "freshness", "resource_priority")
+			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority", "freshness", "resource_priority", "scope", "owner")
+			if value, present := sup["scope"]; present {
+				if scope, ok := value.(string); !ok {
+					c.add("config_type_invalid", "supervisor scope must be a string", "/supervisor/scope", safeValue(value))
+				} else if scope != "user" && scope != "system" {
+					c.add("config_value_out_of_range", "supervisor scope must be user or system", "/supervisor/scope", scope)
+				}
+			}
+			if value, present := sup["owner"]; present {
+				if _, ok := value.(string); !ok {
+					c.add("config_type_invalid", "supervisor owner must be a string", "/supervisor/owner", safeValue(value))
+				}
+			}
+			validateSupervisorPlacement(c, sup, "/supervisor")
 			if value, present := sup["resource_priority"]; present {
 				if priority, ok := value.(string); !ok {
 					c.add("config_type_invalid", "resource priority must be a string", "/supervisor/resource_priority", safeValue(value))
@@ -1094,6 +1109,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(s.Supervisor.Freshness.MaxAgeSeconds <= 0, "config_value_out_of_range", "supervisor freshness max_age_seconds must be positive", "/supervisor/freshness/max_age_seconds", s.Supervisor.Freshness.MaxAgeSeconds)
 			check(s.Supervisor.Freshness.MaxAgeSeconds > math.MaxInt64/int64(time.Second), "config_value_out_of_range", "supervisor freshness max_age_seconds is too large", "/supervisor/freshness/max_age_seconds", s.Supervisor.Freshness.MaxAgeSeconds)
 		}
+		validateSupervisorPlacementStruct(check, s.Supervisor)
 	}
 	check(s.Headroom.WarnFreeGiB < 0, "config_value_out_of_range", "warn_free_gib must not be negative", "/headroom/warn_free_gib", s.Headroom.WarnFreeGiB)
 	check(s.Headroom.CriticalFreeGiB < 0, "config_value_out_of_range", "critical_free_gib must not be negative", "/headroom/critical_free_gib", s.Headroom.CriticalFreeGiB)
@@ -1532,6 +1548,95 @@ func pathComponentCount(path string) int {
 
 func safeName(name string) bool {
 	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
+}
+
+func supervisorEffectiveScope(scope *string) string {
+	if scope == nil {
+		return "user"
+	}
+	return *scope
+}
+
+func validateSupervisorPlacement(c *diagnosticCollector, sup map[string]any, path string) {
+	scope := supervisorEffectiveScope(nil)
+	if raw, present := sup["scope"]; present {
+		if typed, ok := raw.(string); ok {
+			scope = typed
+		}
+	}
+	ownerPresent := false
+	var owner string
+	if raw, present := sup["owner"]; present {
+		if typed, ok := raw.(string); ok {
+			ownerPresent = true
+			owner = typed
+		}
+	}
+	switch scope {
+	case "user":
+		if ownerPresent {
+			c.add("config_value_invalid", "supervisor owner must be absent when scope is user or omitted", path+"/owner", owner)
+		}
+	case "system":
+		if !ownerPresent {
+			c.add("config_value_required", "supervisor owner is required when scope is system", path+"/owner", nil)
+		} else if !posixAccountName(owner) {
+			c.add("config_name_invalid", "supervisor owner must be a non-root POSIX account name", path+"/owner", owner)
+		}
+	}
+}
+
+func validateSupervisorPlacementStruct(check func(bool, string, string, string, any), spec *Supervisor) {
+	if spec.Scope != nil {
+		scope := *spec.Scope
+		check(scope != "user" && scope != "system", "config_value_out_of_range", "supervisor scope must be user or system", "/supervisor/scope", scope)
+	}
+	scope := supervisorEffectiveScope(spec.Scope)
+	switch scope {
+	case "user":
+		check(spec.Owner != nil, "config_value_invalid", "supervisor owner must be absent when scope is user or omitted", "/supervisor/owner", pointerString(spec.Owner))
+	case "system":
+		if spec.Owner == nil {
+			check(true, "config_value_required", "supervisor owner is required when scope is system", "/supervisor/owner", nil)
+			return
+		}
+		check(!posixAccountName(*spec.Owner), "config_name_invalid", "supervisor owner must be a non-root POSIX account name", "/supervisor/owner", *spec.Owner)
+	}
+}
+
+// posixAccountName validates a portable POSIX login name shape. Account
+// existence, UID 0, and home resolution are runtime adapter concerns.
+func posixAccountName(name string) bool {
+	if name == "" || name == "root" {
+		return false
+	}
+	if strings.ContainsAny(name, "/\\ \t\r\n\x00;|$`&<>(){}[]!#*?'\"") || strings.Contains(name, "..") {
+		return false
+	}
+	if name[0] == '-' {
+		return false
+	}
+	if len(name) > 32 {
+		return false
+	}
+	allDigits := true
+	for i, r := range name {
+		switch {
+		case r >= '0' && r <= '9':
+		default:
+			allDigits = false
+		}
+		if i == 0 {
+			if r != '_' && (r < 'a' || r > 'z') {
+				return false
+			}
+			continue
+		}
+		if r != '_' && r != '-' && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return !allDigits
 }
 
 func hasDuplicates(values []string) bool {

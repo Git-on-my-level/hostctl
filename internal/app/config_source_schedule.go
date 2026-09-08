@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 
 	"hostctl/internal/config"
 	"hostctl/internal/configsource"
@@ -18,6 +19,38 @@ func (a *App) runConfigSourceSchedule(request Request, envelope contract.Envelop
 		return envelope, envelope.Fail(contract.ExitOperational, "supervisor_unavailable", "config source schedule host paths could not be resolved", map[string]any{"error": err.Error()})
 	}
 	adapter := a.supervisorAdapter()
+	source, sourceStatus := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+	// Prove optional storage absence; malformed storage cannot select user scope.
+	if sourceStatus.Configured && source.Storage == nil {
+		hostSource, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now(), "host")
+		if readyHostWithoutStorage(hostSource) {
+			source = hostSource
+		}
+	}
+	if err := requireConfigSourceSchedulePlacement(source, sourceStatus); err != nil {
+		return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", err.Error(), nil)
+	}
+	if source.Storage != nil && source.Storage.Supervisor != nil {
+		adapter, err = selectSupervisorForScope(*source.Storage.Supervisor, schedulePaths, adapter)
+		if err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "supervisor_unavailable", err.Error(), nil)
+		}
+		if source.Storage.Supervisor.Scope != nil && *source.Storage.Supervisor.Scope == "system" {
+			if source.Identity.Source == nil {
+				return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "system schedule prescription path is unavailable", nil)
+			}
+			ownerPaths, ownerErr := systemOwnerSourcePaths(runtime.GOOS, schedulePaths.Home)
+			if ownerErr == nil && paths != ownerPaths {
+				ownerErr = fmt.Errorf("system config source schedules require the owner's standard enrollment paths")
+			}
+			if ownerErr == nil {
+				ownerErr = requireSystemEnrollment(ownerPaths, *source.Identity.Source, envelope.Host.ID)
+			}
+			if source.Identity.State != "ready" || ownerErr != nil {
+				return envelope, envelope.Fail(contract.ExitConfig, "config_not_ready", "system schedule requires the owner's ready enrolled prescription", nil)
+			}
+		}
+	}
 	switch request.Command {
 	case "config.source.schedule.plan":
 		if request.Operation == "install" || request.Operation == "enable" {
@@ -93,4 +126,39 @@ func (a *App) configSourceSchedulePaths() (supervisor.Paths, error) {
 		return supervisor.Paths{}, fmt.Errorf("run schedule commands through the installed hostctl on PATH")
 	}
 	return supervisor.Paths{Home: home, Binary: launcher}, nil
+}
+
+// requireConfigSourceSchedulePlacement refuses schedule install/plan/apply when
+// an enrolled managed source cannot prove placement from a ready prescription.
+// A ready host with no storage document retains user scope; an unenrolled
+// orphan can still be retired in the existing user domain.
+func requireConfigSourceSchedulePlacement(source config.Source, status configsource.Status) error {
+	if !status.Configured {
+		return nil
+	}
+	if source.Identity.State != "ready" || (source.Storage == nil && !readyHostWithoutStorage(source)) {
+		return fmt.Errorf("config source schedule placement is unavailable while the enrolled prescription is not ready")
+	}
+	return nil
+}
+
+// readyHostWithoutStorage distinguishes an absent optional class from an
+// unreadable, malformed, or dangling-symlink document for that class.
+func readyHostWithoutStorage(source config.Source) bool {
+	if source.Identity.State != "ready" || source.Identity.Source == nil {
+		return false
+	}
+	root := *source.Identity.Source
+	dir := filepath.Join(root, "storage")
+	if info, err := os.Lstat(dir); err != nil {
+		return os.IsNotExist(err)
+	} else if !info.IsDir() {
+		return false
+	}
+	for _, name := range []string{"ephemeral.json", "ephemeral.yaml", "ephemeral.yml"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
 }

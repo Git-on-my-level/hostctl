@@ -64,6 +64,12 @@ An exact file/sealed reference can opt into absent-only unattended creation.
 workspace admission and retention use a durable ownership ledger under the same
 storage lock as cleanup; reservations are explicitly not hard quotas.
 
+System supervisor scope is available for artifact derivation and read-only
+observation as the declared nonroot owner. Administrative installation remains
+an external deployment step; system-scope `apply` currently refuses. Existing
+user scope is unchanged. See [scheduling and self-management](SPEC.md#12-scheduling-and-self-management)
+for ownership and persistence limits.
+
 See [Agent host lifecycle](docs/agent-host-lifecycle.md) for setup, new workflows,
 guarantees, and the required external-claims migration. The
 [implementation and verification report](docs/implementation-review-followup.md)

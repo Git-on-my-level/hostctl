@@ -1,0 +1,168 @@
+{
+  "schema_version": "1.0",
+  "milestone": "systemd-system-scope-native-assurance",
+  "host_id": "linux:5561a5e14cca43f6b72a2a2bc8fdfc2e",
+  "interval": {
+    "started_at": "2026-09-08T22:08:46Z",
+    "ended_at": "2026-09-08T22:08:46Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:fc15f253f73bb7f5b5081850d8ad9da2f884ca0b31ff6e8f54c70556463361c1"
+  },
+  "adapter": {
+    "id": "storage/linux-fs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/home/ubuntu/hostctl-system-scope-comparison/config",
+    "commit": "83b62355e8149ef73917802594bddcd7a6d47b9a",
+    "content_digest": "sha256:ec68207941390aac5d9ba04f12998e69712b45ffb1254435a26fdbbd945eea18",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/home/ubuntu/hostctl-system-scope-comparison/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:9330aebbbeb9845e3e0fd5544175ddd3e7438dd4d7bd4a1ebde346af2136a539",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T22:08:46Z",
+        "ended_at": "2026-09-08T22:08:46Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/home/ubuntu/hostctl-system-scope-comparison/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/home/ubuntu/hostctl-system-scope-comparison/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:4e4935b8f61f30d4b574878b986dab1b06558f846cc9c08a241f8f1a6c4e9d31",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T22:08:46Z",
+        "ended_at": "2026-09-08T22:08:46Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/home/ubuntu/hostctl-system-scope-comparison/hostctl",
+        "capabilities",
+        "supervisor",
+        "--config",
+        "/home/ubuntu/hostctl-system-scope-comparison/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:0c0c71e8dc77d53deaa22639724668bd0af80a745e68566bd787f3d26d2e3c80",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T22:08:46Z",
+        "ended_at": "2026-09-08T22:08:46Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/home/ubuntu/hostctl-system-scope-comparison/incumbent-systemd-system-scope.py"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:f5681f46b7690c662a28939ea674e1a8e6f4e4655edc975bfa29f791ca2b7f10",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T22:08:46Z",
+        "ended_at": "2026-09-08T22:08:46Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/home/ubuntu/hostctl-system-scope-comparison/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/home/ubuntu/hostctl-system-scope-comparison/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:cba4ced55714e71e082b4f74d9ceeb399f6b3d02563ae7ed1bd1ebb33efb4491",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T22:08:46Z",
+        "ended_at": "2026-09-08T22:08:46Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "available",
+      "finding": "equal",
+      "hostctl_value": true,
+      "incumbent_value": true,
+      "evidence": "hostctl's /state/available and the incumbent's /available decode to the same JSON value"
+    },
+    {
+      "field": "loaded",
+      "finding": "equal",
+      "hostctl_value": false,
+      "incumbent_value": false,
+      "evidence": "hostctl's /state/loaded and the incumbent's /loaded decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Native exact system timer and service observation with raw systemctl outputs",
+        "path": null,
+        "digest": "sha256:f5681f46b7690c662a28939ea674e1a8e6f4e4655edc975bfa29f791ca2b7f10",
+        "captured_at": "2026-09-08T22:08:46Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Native exact system timer and service observation with raw systemctl outputs",
+        "path": null,
+        "digest": "sha256:f5681f46b7690c662a28939ea674e1a8e6f4e4655edc975bfa29f791ca2b7f10",
+        "captured_at": "2026-09-08T22:08:46Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/home/ubuntu/hostctl-system-scope-comparison/hostctl\" resolved to /home/ubuntu/hostctl-system-scope-comparison/hostctl",
+    "structural quiescence basis: Read-only exact system timer and service observation as the nonroot owner. No unit installation, enablement, start or stop occurs. Storage inventory brackets stable host and filesystem identity.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:3497c9da864b36d88bbd1ce19e9e469debefa7323be1aac5dbb60e0ebb46a0f5 after=sha256:3497c9da864b36d88bbd1ce19e9e469debefa7323be1aac5dbb60e0ebb46a0f5",
+    "recipe /home/ubuntu/hostctl-system-scope-comparison/metrics-01-system-scope.recipe.json sha256=sha256:100ca72bb1eeac6a7c140668b6a38c9486b2deba46203a192b56072fd05d8957",
+    "recipe git state: NOT TRACKED by git, so its tolerances cannot be shown to have been fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in metrics-01-system-scope-20260908T2208.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,6 +70,9 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-same-class-overlapping-roots", accept: true},
 	{fixture: "valid-entry-types-and-prune", accept: true},
 	{fixture: "valid-enclosing-container", accept: true},
+	{fixture: "valid-supervisor-user-default", accept: true},
+	{fixture: "valid-supervisor-user-explicit", accept: true},
+	{fixture: "valid-supervisor-system-scope", accept: true},
 
 	{fixture: "invalid-unknown-top-level-field", code: "config_unknown_field"},
 	{fixture: "invalid-unknown-class-field", code: "config_unknown_field"},
@@ -110,6 +114,14 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-artifact-names-empty", code: "config_value_required"},
 	{fixture: "invalid-age-exclusions-without-recursive-excluding", code: "config_age_exclusions_invalid"},
 	{fixture: "invalid-enclosing-container-names-missing", code: "config_container_names_missing"},
+	{fixture: "invalid-supervisor-scope-unknown", code: "config_value_out_of_range"},
+	{fixture: "invalid-supervisor-system-owner-missing", code: "config_value_required"},
+	{fixture: "invalid-supervisor-system-owner-empty", code: "config_name_invalid"},
+	{fixture: "invalid-supervisor-user-owner-present", code: "config_value_invalid"},
+	{fixture: "invalid-supervisor-default-owner-present", code: "config_value_invalid"},
+	{fixture: "invalid-supervisor-owner-root", code: "config_name_invalid"},
+	{fixture: "invalid-supervisor-owner-numeric", code: "config_name_invalid"},
+	{fixture: "invalid-supervisor-owner-malformed", code: "config_name_invalid"},
 
 	{fixture: "divergent-valid-until-before-reviewed-at", code: "config_time_order_invalid"},
 	{fixture: "divergent-root-not-canonical", code: "config_root_not_canonical"},
@@ -396,5 +408,72 @@ func TestSupervisorResourcePriorityAgreement(t *testing.T) {
 				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, goVerdict(data))
 			}
 		})
+	}
+}
+
+func TestSupervisorScopeAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := `"supervisor":{"schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`
+	for _, tc := range []struct {
+		name  string
+		patch string
+		valid bool
+	}{
+		{name: "default-user", patch: base, valid: true},
+		{name: "explicit-user", patch: `"supervisor":{"scope":"user","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: true},
+		{name: "system-owner", patch: `"supervisor":{"scope":"system","owner":"omibot","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: true},
+		{name: "unknown-scope", patch: `"supervisor":{"scope":"daemon","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: false},
+		{name: "system-missing-owner", patch: `"supervisor":{"scope":"system","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: false},
+		{name: "system-empty-owner", patch: `"supervisor":{"scope":"system","owner":"","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: false},
+		{name: "user-with-owner", patch: `"supervisor":{"scope":"user","owner":"omibot","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: false},
+		{name: "default-with-owner", patch: `"supervisor":{"owner":"omibot","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: false},
+		{name: "owner-root", patch: `"supervisor":{"scope":"system","owner":"root","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: false},
+		{name: "owner-numeric", patch: `"supervisor":{"scope":"system","owner":"501","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: false},
+		{name: "owner-injection", patch: `"supervisor":{"scope":"system","owner":"omibot;rm","schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"old","path":"/old"}},"classes":`, valid: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := readAgreementFixture(t, "valid-bounded-tree")
+			data = []byte(strings.Replace(string(data), `"classes":`, tc.patch, 1))
+			ga := len(goVerdict(data)) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v schema=%v", ga, sa, tc.valid, goVerdict(data), validator.ValidateJSON(storageConfigSchemaID, data))
+			}
+		})
+	}
+}
+
+func TestSupervisorUserPrescriptionRoundTripPreservesBytes(t *testing.T) {
+	original := readAgreementFixture(t, "valid-supervisor-user-default")
+	storage, diagnostics := decodeStorage(original)
+	if len(diagnostics) != 0 {
+		t.Fatalf("decode failed: %s", formatDiagnostics(diagnostics))
+	}
+	if storage.Supervisor == nil {
+		t.Fatal("supervisor block missing")
+	}
+	if storage.Supervisor.Scope != nil || storage.Supervisor.Owner != nil {
+		t.Fatalf("optional placement fields should stay absent: scope=%v owner=%v", storage.Supervisor.Scope, storage.Supervisor.Owner)
+	}
+	roundTrip, err := json.Marshal(storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generic map[string]any
+	if err := json.Unmarshal(roundTrip, &generic); err != nil {
+		t.Fatal(err)
+	}
+	supervisor, ok := generic["supervisor"].(map[string]any)
+	if !ok {
+		t.Fatal("round-trip supervisor missing")
+	}
+	if _, present := supervisor["scope"]; present {
+		t.Fatalf("round-trip reintroduced scope: %v", supervisor)
+	}
+	if _, present := supervisor["owner"]; present {
+		t.Fatalf("round-trip reintroduced owner: %v", supervisor)
 	}
 }
