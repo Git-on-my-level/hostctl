@@ -267,3 +267,21 @@ allocated VM trees), Xcode DerivedData (about 53 GB), model/Hugging Face data
 (about 52 GB in the proposed review class), and scratch data (about 13 GB).
 Tart VM deletion and review-class cleanup remain exact-target, owner-approved
 operations; active claims and native runtime authorities stay protected.
+
+### 2026-09-08 installed health and symlink follow-through
+
+The corrected maintenance-health behavior was built and installed as native
+Darwin/arm64 `v0.5.11.1` (SHA-256
+`603e696cdfa3aa396e1477712fcb4f54ece6af835a8d899601b0b254a1f04e09`). The
+installed `storage doctor --class xcode-derived` reports the fresh bounded
+partial receipt as maintenance `healthy:true` with a zero no-progress streak;
+the remaining critical finding is the actual disk3 headroom.
+
+The next scoped UV archive batch exposed an apply bug: three planned symlinks
+were classified as ordinary files, so their enclosing directory actions failed
+with `directory not empty`. The apply re-check now preserves a planned symlink
+type and removes only that exact symlink, while still rejecting a symlink swapped
+in for a planned regular file. The regression is covered in
+`internal/storage/apply/recheck_test.go`; `go test ./...` and `make ci-darwin`
+pass. The new binary is installed with the previous artifact retained for
+rollback.

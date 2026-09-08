@@ -25,6 +25,14 @@ func plannedDirectory() storageplan.Action {
 	}
 }
 
+func plannedSymlink() storageplan.Action {
+	return storageplan.Action{
+		Class: "cache", CandidateRoot: "/var/tmp/hostctl-cache/cache-a", Path: "/var/tmp/hostctl-cache/cache-a/link", Operation: "remove_file",
+		FilesystemIdentity: "16777232", TargetIdentity: storageplan.Identity{Device: "16777232", Inode: "1002"},
+		Metadata: storageplan.Metadata{Mode: modeSymlink | 0o777, SizeBytes: 7, ModifiedAt: "2026-08-18T09:15:00Z"},
+	}
+}
+
 // TestRecheckClassification enumerates what can have happened to a path between
 // planning and acting. Every row that is not an exact identity match must
 // classify as already_absent or skipped_gate: SPEC section 6 says a target
@@ -44,6 +52,11 @@ func TestRecheckClassification(t *testing.T) {
 		"exact planned directory": {
 			plannedDirectory(),
 			Observed{Exists: true, Device: "16777232", Inode: "1000", Mode: modeDir | 0o755},
+			DecisionAct,
+		},
+		"exact planned symlink": {
+			plannedSymlink(),
+			Observed{Exists: true, Device: "16777232", Inode: "1002", Mode: modeSymlink | 0o777},
 			DecisionAct,
 		},
 		"target already absent": {
