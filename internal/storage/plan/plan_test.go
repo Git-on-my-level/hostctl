@@ -65,13 +65,17 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(artifact.Actions) != 2 || artifact.Actions[0].Path != filepath.Join(target, "leaf") || artifact.Actions[1].Path != target {
-		t.Fatalf("actions are not literal post-order: %+v", artifact.Actions)
+	if len(artifact.Actions) != 1 {
+		t.Fatalf("bounded_tree directory candidate must be one directory unit, got %+v", artifact.Actions)
 	}
-	if counts := artifact.ClassCounts["cache"]; counts.MatchedCandidates != 1 || counts.EligibleCandidates != 1 || counts.PlannedCandidates != 1 || counts.PlannedActions != 2 {
+	if action := artifact.Actions[0]; action.Operation != "remove_directory" || action.Path != target || action.CandidateRoot != target {
+		t.Fatalf("directory unit does not name the candidate root: %+v", action)
+	}
+	if action := artifact.Actions[0]; action.Metadata.SizeBytes != int64(len("payload")) {
+		t.Fatalf("directory unit size is not the tree's regular-file bytes: %+v", action.Metadata)
+	}
+	if counts := artifact.ClassCounts["cache"]; counts.MatchedCandidates != 1 || counts.EligibleCandidates != 1 || counts.PlannedCandidates != 1 || counts.PlannedActions != 1 {
 		t.Fatalf("class candidate/action counts are wrong: %+v", counts)
-	} else if counts.PlannedActions <= counts.PlannedCandidates {
-		t.Fatalf("recursive candidate did not expand: planned_candidates=%d planned_actions=%d", counts.PlannedCandidates, counts.PlannedActions)
 	}
 	if artifact.HostID != input.HostID || artifact.Prescription.Digest != sourceDigest || artifact.CapabilityDigest == "" || artifact.Digest == "" {
 		t.Fatalf("plan bindings incomplete: %+v", artifact)
@@ -80,24 +84,16 @@ func TestBuildFreezesPostOrderBindsInputsAndReportsLimits(t *testing.T) {
 	if err != nil || again.Digest != artifact.Digest {
 		t.Fatalf("digest not deterministic: %v %s != %s", err, again.Digest, artifact.Digest)
 	}
-	// The candidate expands to two actions, so a one-item budget cannot hold the
-	// expansion whole. Slicing is still forbidden; instead the whole directory
-	// collapses to a single directory-unit removal, the representation apply
-	// already executes candidate-atomically for worktree artifacts. The plan is
-	// not truncated: the candidate is admitted whole, as one action.
 	storage.Automatic.MaxItems = 1
-	collapsed, err := Build(input)
+	stillUnit, err := Build(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if collapsed.Limits.Truncated || len(collapsed.Actions) != 1 {
-		t.Fatalf("an item-overflow directory was not collapsed to a directory unit: %+v", collapsed.Limits)
+	if stillUnit.Limits.Truncated || len(stillUnit.Actions) != 1 {
+		t.Fatalf("a one-item budget must still admit the directory unit: %+v", stillUnit.Limits)
 	}
-	if action := collapsed.Actions[0]; action.Operation != "remove_directory" || action.Path != target || action.CandidateRoot != target {
+	if action := stillUnit.Actions[0]; action.Operation != "remove_directory" || action.Path != target || action.CandidateRoot != target {
 		t.Fatalf("directory unit does not name the candidate root: %+v", action)
-	}
-	if counts := collapsed.ClassCounts["cache"]; counts.PlannedCandidates != 1 || counts.PlannedActions != 1 {
-		t.Fatalf("collapsed candidate counts are wrong: %+v", counts)
 	}
 	storage.Automatic.MaxItems = 100
 	storage.Automatic.MaxBytesGiB = 1 / float64(uint64(1)<<30)
@@ -190,12 +186,12 @@ func TestRemainingBudgetNeverSlicesATargetExpansion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if artifact.Limits.Truncated {
-		t.Fatalf("second candidate was skipped instead of collapsed: %+v", artifact.Limits)
+		t.Fatalf("directory units should both fit: %+v", artifact.Limits)
 	}
-	if len(artifact.Actions) != 5 {
-		t.Fatalf("expected one expanded candidate and one directory unit, got %d actions", len(artifact.Actions))
+	if len(artifact.Actions) != 2 {
+		t.Fatalf("expected one directory unit per candidate, got %d actions", len(artifact.Actions))
 	}
-	if counts := artifact.ClassCounts["cache"]; counts.PlannedCandidates != 2 || counts.PlannedActions != 5 {
+	if counts := artifact.ClassCounts["cache"]; counts.PlannedCandidates != 2 || counts.PlannedActions != 2 {
 		t.Fatalf("counts do not describe both whole candidates: %+v", counts)
 	}
 	// The invariant itself: every path named in the plan has each of its planned
@@ -242,7 +238,7 @@ func TestRemainingItemCollapseDoesNotRelaxByteBudget(t *testing.T) {
 	if !artifact.Limits.Truncated || !reflect.DeepEqual(artifact.Limits.Reasons, []string{"max_action_bytes"}) {
 		t.Fatalf("byte pressure was relaxed by item compaction: %+v", artifact.Limits)
 	}
-	if counts := artifact.ClassCounts["cache"]; counts.PlannedCandidates != 1 || counts.PlannedActions != 2 {
+	if counts := artifact.ClassCounts["cache"]; counts.PlannedCandidates != 1 || counts.PlannedActions != 1 {
 		t.Fatalf("counts=%+v actions=%d", counts, len(artifact.Actions))
 	}
 }
