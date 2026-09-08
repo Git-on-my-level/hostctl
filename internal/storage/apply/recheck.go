@@ -128,7 +128,7 @@ func Recheck(action storageplan.Action, observed Observed) (Decision, string) {
 	if plannedType != observedType {
 		return DecisionSkipGate, fmt.Sprintf("object at %s is a %s, planned a %s", action.Path, observedType, plannedType)
 	}
-	if expected := expectedType(action.Operation); expected != "" && observedType != expected {
+	if expected := expectedType(action); expected != "" && observedType != expected {
 		return DecisionSkipGate, fmt.Sprintf("operation %s expects a %s and %s is a %s", action.Operation, expected, action.Path, observedType)
 	}
 	if observed.Mode != action.Metadata.Mode {
@@ -163,9 +163,16 @@ func fileType(mode uint32) string {
 	}
 }
 
-func expectedType(operation string) string {
-	switch operation {
+func expectedType(action storageplan.Action) string {
+	switch action.Operation {
 	case "remove_file":
+		// Symlinks are non-directory filesystem objects and are planned as
+		// remove_file actions. Preserve the type in the plan metadata so an
+		// originally planned symlink can be removed, while a symlink substituted
+		// for a regular file still fails the apply-time type gate.
+		if fs.FileMode(action.Metadata.Mode)&fs.ModeSymlink != 0 {
+			return "symlink"
+		}
 		return "file"
 	case "remove_directory":
 		return "directory"

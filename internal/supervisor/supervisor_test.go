@@ -247,6 +247,9 @@ func TestRunEvidenceDistinguishesReceiptStatesOnBothUserSupervisors(t *testing.T
 		{name: "no progress after partial", write: func(t *testing.T, path string) {
 			writeMaintenanceReceiptStreak(t, path, "partial", now.Add(-time.Hour), now.Add(-30*time.Minute), 3, 3)
 		}, want: "no_progress", freshness: "fresh"},
+		{name: "progressing partial", write: func(t *testing.T, path string) {
+			writeProgressingPartialReceipt(t, path, now.Add(-time.Hour), now.Add(-30*time.Minute))
+		}, want: "partial", freshness: "fresh"},
 		{name: "failed", write: func(t *testing.T, path string) {
 			writeMaintenanceReceipt(t, path, "failed", now.Add(-time.Hour), now.Add(-30*time.Minute), 4)
 		}, want: "failed", freshness: "fresh"},
@@ -342,6 +345,26 @@ func writeMaintenanceReceiptStreak(t *testing.T, path, outcome string, started, 
 	if outcome == "succeeded" {
 		state.LastSuccessAt = state.Last.CompletedAt
 	}
+	b, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeProgressingPartialReceipt(t *testing.T, path string, started, completed time.Time) {
+	t.Helper()
+	exitCode := 3
+	state := maintenance.State{SchemaVersion: maintenance.SchemaVersion, Last: maintenance.Run{
+		ID: "fixture-progress", ConfigDigest: "sha256:fixture", StartedAt: started.UTC().Format(time.RFC3339Nano),
+		CompletedAt: completed.UTC().Format(time.RFC3339Nano), Outcome: "partial", ExitCode: &exitCode,
+		BacklogKnown: true, BacklogRemaining: true, Applied: 1, ObservedBytes: 1,
+	}}
 	b, err := json.Marshal(state)
 	if err != nil {
 		t.Fatal(err)

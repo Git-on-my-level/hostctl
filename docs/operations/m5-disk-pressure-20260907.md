@@ -190,3 +190,250 @@ apparent, older than 72 hours) and exact recovery receipts are retained in the
 recovery directory. Approval and a fresh exact-target recheck remain required.
 The UV archive and QA-app prescription changes passed validation, but their
 final live apply outcomes and the large JavaScript class are not yet verified.
+
+### 2026-09-08 bounded-pressure canary
+
+The M5 canary adopted the published native Darwin/arm64 `v0.5.11` artifact
+(SHA-256 `334f8277f214c0e28b62c2f42a4aa8c29608a73c29ce14c1dbf0a947877cbf37`).
+`hostctl context` and `storage status` report the ready M5 prescription at
+config commit `35d3f1676bbabd51c6d68d80fd13567a386d9c2b`; the loaded
+`dev.hostctl.storage-auto` LaunchAgent points at the installed symlink, runs
+hourly, and retains its 04:15 calendar trigger.
+
+The bounded evaluator and candidate-local artifact repairs were exercised from
+the pressure branch (`8798a99`, `cbf8758`, `84d85ca`) and are included in the
+published release. A dependency batch applied 71 directories and held four
+real `.env` candidates. A subsequent cache batch applied 500 stale UV archive
+entries. The dependency batch measured 208.9 GB but the APFS container gained
+2.39 GB, confirming that worktree and package trees share APFS extents; the
+cache batch measured 52.4 MB and observed 47.6 MB. No whole worktree, model,
+Tart, or review-class path was removed.
+
+At the final checkpoint the shared disk3 APFS container had about 666 GB free,
+below the 1 TB objective. The remaining gap is physical storage in excluded
+model/Tart/package caches and Data-volume consumers; whole-worktree review is
+unplannable while Git state is dirty, detached, unregistered, or indeterminate.
+Those paths require an owner-approved, exact-target cleanup and are not made
+automatic by this canary.
+
+### 2026-09-08 bounded follow-through
+
+The published Darwin/arm64 `v0.5.11` artifact was independently exercised again
+through the exact configured command. The whole-host tick applied 672 actions,
+observed a 10,427,838,464-byte container-free-space increase, and ended with
+679,231,029,248 bytes free. It returned exit 3 because the bounded apply budget
+left work for the next tick; there were no failed or uncertain actions. A
+single slow directory removal was recorded as an apply-time skip, and 320
+additional actions were deferred by the same deadline.
+
+A subsequent scoped `worktree-node-dependencies` auto run applied 175
+directories and observed another 13,579,669,504 bytes free, ending at
+686,244,245,504 bytes. One directory removal exceeded its remaining apply
+deadline; 156 candidates remained deferred and seven credential-marked
+candidates stayed withheld. Scoped success did not overwrite the whole-host
+maintenance receipt, which remains a fresh partial bounded-progress record.
+
+The shared APFS container therefore remains about 313.8 GB short of the
+1,000,000,000,000-byte target. Read-only inventory measured approximately
+243.9 GB under excluded `/Volumes/Ephemeral/cache` children, 54.3 GB in
+`/Users/dazheng/.cache`, and 9.9 GB in `/Users/dazheng/.colima`; all remain
+outside automatic cleanup. Tart reports its local VMs stopped, and the model
+services are stopped, but these native-owned stores remain protected pending
+exact owner authorization and immediate handle rechecks. Review-only Xcode and
+scratch classes remain separately gated.
+
+### 2026-09-08 cache backlog and configuration follow-through
+
+Two additional scoped `ephemeral-cache` automatic batches completed through the
+installed `v0.5.11` binary. Each applied 500 bounded actions with no failed,
+uncertain, or gate-skipped targets; the batches measured 36,307,173 and
+91,990,782 bytes respectively, while both observed zero net APFS free-space
+increase. The second batch left 751 eligible candidates. This is expected
+copy-on-write accounting evidence, not permission to treat logical deletion as
+physical recovery.
+
+A separate `hostctl-config` branch, `codex/m5-cache-review-classes` at commit
+`367c3c1` (rebased onto the current config `main`), passed `hostctl config lint`
+with 13 classes. It keeps the user UV
+archive under the existing automatic bounded class and adds review-only
+`model-caches` and `toolchain-caches` prescriptions. The exact review sheets
+show 51,910,304,033 bytes of model/Hugging Face candidates and 1,405,507,513
+bytes of Node template candidates. The branch is pushed for review; the live
+config remains commit `35d3f16` until it is explicitly promoted.
+
+Current `disk3` free space is 689,747,222,528 bytes, leaving a
+310,252,777,472-byte gap to the 1,000,000,000,000-byte objective. The remaining
+large stores are native-owned Tart data (about 146 GB of cache and 108 GB of
+allocated VM trees), Xcode DerivedData (about 53 GB), model/Hugging Face data
+(about 52 GB in the proposed review class), and scratch data (about 13 GB).
+Tart VM deletion and review-class cleanup remain exact-target, owner-approved
+operations; active claims and native runtime authorities stay protected.
+
+### 2026-09-08 installed health and symlink follow-through
+
+The corrected maintenance-health behavior was built and installed as native
+Darwin/arm64 `v0.5.11.1` (SHA-256
+`603e696cdfa3aa396e1477712fcb4f54ece6af835a8d899601b0b254a1f04e09`). The
+installed `storage doctor --class xcode-derived` reports the fresh bounded
+partial receipt as maintenance `healthy:true` with a zero no-progress streak;
+the remaining critical finding is the actual disk3 headroom.
+
+The next scoped UV archive batch exposed an apply bug: three planned symlinks
+were classified as ordinary files, so their enclosing directory actions failed
+with `directory not empty`. The apply re-check now preserves a planned symlink
+type and removes only that exact symlink, while still rejecting a symlink swapped
+in for a planned regular file. The regression is covered in
+`internal/storage/apply/recheck_test.go`; `go test ./...` and `make ci-darwin`
+pass. The new binary is installed with the previous artifact retained for
+rollback.
+
+### 2026-09-08 installed v0.5.11.2 retry
+
+The symlink-aware fix was rebuilt and installed as native Darwin/arm64
+`v0.5.11.2` (SHA-256
+`ebdf72eeb5af001da9bcc161a1e7136bbf5e0c90daa93410b6c47d5a8e6a134b`). The
+installed artifact is code-signature valid and passes `hostctl install check`.
+
+A live scoped `ephemeral-cache` retry applied its full 500-action bound with no
+failed or uncertain actions, including the previously blocking UV symlinks. It
+was limited by the declared `max_action_items` bound and left further eligible
+cache candidates for later ticks; the apply recorded 59,928,576 observed bytes
+of free-space increase. Two subsequent bounded retries also completed with zero
+failures or uncertainties and observed 187,895,808 and 110,350,336 additional
+bytes. The latest plan still reports 581 eligible UV candidates, so the hourly
+unit will continue draining them under the same bound. Current disk3 free space
+is 844,156,911,616 bytes, leaving a 155,843,088,384-byte gap to the
+1,000,000,000,000-byte objective.
+
+### 2026-09-08 remaining automatic artifact batches
+
+After the observer released the storage lock, the installed binary completed
+the remaining eligible automatic artifact work. Node dependencies applied four
+directory units; seven additional candidates were withheld by the credential
+marker gate. Swift products applied three units and observed 5,623,119,872
+bytes, and the general worktree-artifact class applied two units. No action
+failed or became uncertain. The node batch returned partial because its seven
+credential-marked candidates remain intentionally protected; this is visible
+progress under the bounded health rule, not a successful deletion of those
+paths.
+
+The latest disk3 sample is 850,075,934,720 bytes free, leaving a
+149,924,065,280-byte gap to the objective. The Python-environment class remains
+indeterminate for one oversized virtual environment whose recursive measurement
+exceeds the fixed traversal bound, so it remains fail-closed.
+
+### 2026-09-08 final automatic artifact pass
+
+The next automatic pass applied one remaining node dependency directory and one
+remaining Swift product directory. Seven node directories remain withheld by
+the exact `.env` credential-marker gate; no failed or uncertain action was
+reported. The current live sample is 846,939,500,544 bytes free, with the
+remaining headroom supplied by review-gated and native-owned stores described
+above.
+
+### 2026-09-08 automatic backlog recheck
+
+The latest live recheck found no eligible labelled-trash, OS-temp, general
+artifact, or Swift product work. Seven node dependency trees remain withheld by
+the `.env` credential-marker gate, and the Python environment class remains
+indeterminate because one virtual environment exceeds the fixed recursive
+measurement bound. The UV archive still has 581 eligible candidates under its
+500-action batch limit. A contemporaneous disk3 sample measured 853,389,619,200
+bytes free; APFS headroom is sampled again immediately before every destructive
+step.
+
+### 2026-09-08 end-to-end LaunchAgent verification
+
+The installed `v0.5.11.3` LaunchAgent was kickstarted through launchd and
+completed at `2026-09-08T11:54:28Z`. It applied 501 automatic actions with no
+failed or uncertain actions, observed 374,140,928 bytes of reclaim, and recorded
+the remaining backlog as an explicit partial result. `hostctl capabilities
+supervisor` now reports that fresh partial receipt consistently, with the unit
+loaded and reboot-persistent. A subsequent disk3 sample measured
+853,682,835,456 bytes free.
+
+### 2026-09-08 supervisor status consistency
+
+The installed capability report previously labeled a progressing bounded
+`partial` receipt as `failed`, even though maintenance health had verified
+physical progress. The supervisor mapper now preserves `partial`, marks its
+freshness as fresh, and reports the remaining backlog as a constraint. The
+regression is covered in `internal/supervisor/supervisor_test.go`.
+
+Native Darwin/arm64 `v0.5.11.3` (SHA-256
+`b115c4ea5e9bbb85f53580f2b13f5d5256304e6119fa42442a56ae4ce688cd8c`) is
+installed, signed, and passes `hostctl install check`. The live capability
+probe now reports `run_status:partial`, `run_outcome:partial`, and a fresh
+receipt while the loaded LaunchAgent remains reboot-persistent.
+
+The pressure branch was then rebased onto hostctl `main` at `c4a3ec7` so the
+parallel Air worktree-detection fix is retained. Darwin CI passed again, and
+native Darwin/arm64 `v0.5.11.4` (SHA-256
+`2692e1a1988483483ecf599a16c7d04fa426b24d087835bf83790e3d6333636c`) is
+installed and code-signature valid. Its live supervisor probe preserves the
+fresh progressing-partial status.
+
+### 2026-09-08 v0.5.11.5 LaunchAgent dogfood
+
+The host-owned `dev.hostctl.storage-auto` unit was kickstarted after the
+install and executed `/Users/dazheng/.local/bin/hostctl` v0.5.11.5 end to end.
+The run completed at `2026-09-08T12:40:14.4369Z` with 500 applied actions, no
+failures, skipped gates, or uncertainties, and an explicit `partial` outcome
+because the bounded backlog remains. The receipt observed zero net free-space
+increase while the active build/model producers were writing concurrently. A
+fresh `capabilities supervisor` probe reports `run_status:partial`, the new
+receipt timestamp, `loaded:true`, and `will_survive_reboot:true`. The current
+disk3 sample is 857,201,139,712 bytes free, leaving a 142,798,860,288-byte gap.
+
+### 2026-09-08 isolated automatic-config promotion
+
+To separate unattended behavior from review approvals, a second config branch,
+`codex/m5-uv-auto-only` at `a3e0067`, adds only
+`/Users/dazheng/.cache/uv/archive-v0` to the existing automatic UV class. It
+passes `hostctl config lint` and is pushed from current config `main`; the live
+checkout remains unchanged until that branch is promoted. This change does not
+authorize model, Xcode, scratch, or native Tart cleanup.
+
+### 2026-09-08 critical largest-candidate automatic batches
+
+The bounded automatic prefix was previously ordered by candidate path. On this
+host that let the UV archive consume all 500 action slots on small files while
+multi-hundred-MB cache trees waited behind them. Hostctl now accepts the typed
+`automatic.selection_order: largest_candidate_bytes` policy. Under critical
+pressure it orders auto candidates by complete apparent bytes descending, with a
+path tie-break; normal pressure and review classes retain path order. The batch
+records the selected order in its digest and apply validates the same ordering.
+
+The config change is staged on `codex/m5-uv-auto-only` at `9a01584` and
+`codex/m5-cache-review-classes` at `829c6c5`; neither branch has been promoted
+to the live checkout. Dogfooding the isolated UV policy applied 500 candidates
+per run with no failures, skipped gates, or uncertainties. The first batch
+measured 5,495,347,318 bytes and observed a 2,041,188,352-byte APFS increase;
+the second measured 2,544,604,961 bytes while active producers consumed the
+observed gain during the run. A fresh sample is 857,221,267,456 bytes free,
+leaving a 142,778,732,544-byte gap to the 1,000,000,000,000-byte objective.
+
+The source branch includes the planner, plan-schema, apply-validation, config
+validation, and regression-test changes. `go test ./...` and `make ci-darwin`
+pass; the release was then installed and verified through the native supervisor
+path below.
+
+The isolated largest-first policy was exercised a third time after installation:
+500 actions applied with no failures, skipped gates, or uncertainties, measuring
+711,558,590 bytes. APFS free space fell from 857,197,117,440 to 851,252,207,616
+bytes during that run, demonstrating that active producers can outpace safe
+automatic reclaim. The latest authoritative `diskutil` sample is
+851,252,039,680 bytes free.
+
+### 2026-09-08 installed v0.5.11.5
+
+The source branch was released as native Darwin/arm64 `v0.5.11.5` with
+SHA-256
+`9fdcb51a62138ce587cfc32cf17415f2396c8dfc1e1f5f4dbca570e5f38ef9db`. The
+immutable artifact is installed at
+`/Users/dazheng/.local/lib/hostctl/hostctl-v0.5.11.5-9fdcb51a6213`; the
+candidate passes `install check`, the code-signature verification, and the
+installer's compatibility gate. The existing LaunchAgent remains loaded and
+reboot-persistent, so its next tick will execute this binary. Its current
+receipt is still the earlier bounded whole-host partial run until that tick;
+the capability probe reports that receipt and its known backlog explicitly.

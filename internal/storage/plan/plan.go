@@ -121,11 +121,15 @@ type BoundedBatch struct {
 }
 
 type BoundedBatchClass struct {
-	EligibleCandidates     int      `json:"eligible_candidates"`
-	SelectedCandidates     int      `json:"selected_candidates"`
-	DeferredCandidates     int      `json:"deferred_candidates"`
-	SelectedCandidateBytes int64    `json:"selected_candidate_bytes"`
-	DeferredCandidateBytes int64    `json:"deferred_candidate_bytes"`
+	EligibleCandidates     int   `json:"eligible_candidates"`
+	SelectedCandidates     int   `json:"selected_candidates"`
+	DeferredCandidates     int   `json:"deferred_candidates"`
+	SelectedCandidateBytes int64 `json:"selected_candidate_bytes"`
+	DeferredCandidateBytes int64 `json:"deferred_candidate_bytes"`
+	// SelectedCandidateOrder records the planner's digest-bound root order for
+	// largest-first batches. Apply validates this sequence rather than trying
+	// to reconstruct selection from mutable post-expansion filesystem sizes.
+	SelectedCandidateOrder []string `json:"selected_candidate_order,omitempty"`
 	StopReasons            []string `json:"stop_reasons"`
 }
 
@@ -170,6 +174,11 @@ type Artifact struct {
 	// contributed, so a plan that predates the mechanism digests identically.
 	ReviewAcknowledgements []ReviewAcknowledgement `json:"review_acknowledgements,omitempty"`
 	Digest                 string                  `json:"digest,omitempty"`
+	// selectionOrder is an implementation binding used while an in-process
+	// automatic run promotes a bounded batch. It is deliberately not serialized
+	// separately: the resulting batch carries the order in its digest-bound
+	// metadata, while ordinary plans retain their historical shape.
+	selectionOrder string
 }
 
 type BuildInput struct {
@@ -233,6 +242,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 		CapabilityDigest: capabilityDigest, StorageClasses: classNames, ClassSelectorDigests: map[string]string{}, ClassCounts: map[string]ClassCounts{}, Actions: []Action{}, Pressure: input.Pressure,
 		Limits: Limits{MaxActionItems: input.Storage.Automatic.MaxItems, MaxActionBytes: int64(input.Storage.Automatic.MaxBytesGiB * (1 << 30)), Reasons: []string{}},
 	}
+	artifact.selectionOrder = effectiveSelectionOrder(input.Storage, input.Pressure)
 	if input.Pressure != nil {
 		artifact.AgeSelections = make(map[string]eval.AgeSelection, len(classNames))
 	}
@@ -315,7 +325,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 				paths = append(paths, subPaths...)
 			}
 		}
-		sort.Strings(paths)
+		sortPaths(paths, candidatePaths, report.Candidates, class.Eligibility, artifact.selectionOrder)
 		classItems := 0
 		classBytes := int64(0)
 		for _, path := range unique(paths) {
@@ -479,6 +489,44 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 		return Artifact{}, fmt.Errorf("canonicalize plan: %w", err)
 	}
 	return artifact, nil
+}
+
+const (
+	selectionOrderLegacy  = "candidate_path_lexicographic"
+	selectionOrderLargest = "largest_candidate_bytes"
+)
+
+// effectiveSelectionOrder keeps ordinary and non-critical plans byte-for-byte
+// compatible. A reviewed config must explicitly opt in before a critical
+// automatic run changes the bounded prefix to reclaim the largest eligible
+// trees first.
+func effectiveSelectionOrder(storage *config.Storage, pressure *eval.PressureEvidence) string {
+	if storage == nil || storage.Automatic.SelectionOrder != selectionOrderLargest || pressure == nil || pressure.Tier != eval.PressureTierCritical {
+		return selectionOrderLegacy
+	}
+	return selectionOrderLargest
+}
+
+func sortPaths(paths []string, candidatePaths map[string]struct{}, candidates []eval.Candidate, eligibility, order string) {
+	if order != selectionOrderLargest || eligibility != "auto" {
+		sort.Strings(paths)
+		return
+	}
+	sizes := make(map[string]int64, len(candidates))
+	for _, candidate := range candidates {
+		sizes[candidate.Path] = candidate.SizeBytes
+	}
+	sort.SliceStable(paths, func(i, j int) bool {
+		_, leftCandidate := candidatePaths[paths[i]]
+		_, rightCandidate := candidatePaths[paths[j]]
+		if leftCandidate != rightCandidate {
+			return leftCandidate
+		}
+		if leftCandidate && sizes[paths[i]] != sizes[paths[j]] {
+			return sizes[paths[i]] > sizes[paths[j]]
+		}
+		return paths[i] < paths[j]
+	})
 }
 
 func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
