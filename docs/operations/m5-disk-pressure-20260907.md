@@ -285,3 +285,17 @@ in for a planned regular file. The regression is covered in
 `internal/storage/apply/recheck_test.go`; `go test ./...` and `make ci-darwin`
 pass. The new binary is installed with the previous artifact retained for
 rollback.
+
+### 2026-09-08 installed v0.5.11.2 retry
+
+The symlink-aware fix was rebuilt and installed as native Darwin/arm64
+`v0.5.11.2` (SHA-256
+`ebdf72eeb5af001da9bcc161a1e7136bbf5e0c90daa93410b6c47d5a8e6a134b`). The
+installed artifact is code-signature valid and passes `hostctl install check`.
+
+A live scoped `ephemeral-cache` retry applied its full 500-action bound with no
+failed or uncertain actions, including the previously blocking UV symlinks. It
+was limited by the declared `max_action_items` bound and left further eligible
+cache candidates for later ticks; the apply recorded 59,928,576 observed bytes
+of free-space increase. Current disk3 free space is 843,863,281,664 bytes,
+leaving a 156,136,718,336-byte gap to the 1,000,000,000,000-byte objective.
