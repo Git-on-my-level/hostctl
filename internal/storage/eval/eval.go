@@ -226,6 +226,68 @@ type candidateResult struct {
 	report    Report
 }
 
+// TrackedStateCache shares the immutable tracked-content result for a
+// worktree across storage classes in one planning pass. Artifact classes often
+// inspect the same worktree; repeating `git status` once per class made an
+// unattended run spend most of its budget in duplicate subprocesses. The
+// cache is per invocation, so a later run always rechecks live state. Probes
+// for different worktrees remain concurrent; a same-key probe is coalesced.
+// A cancelled or deadline-exhausted probe is not stored: that result is a
+// property of the caller, not of the worktree.
+type TrackedStateCache struct {
+	mu      sync.Mutex
+	states  map[string]vcs.TrackedState
+	pending map[string]*trackedStateProbe
+}
+
+type trackedStateProbe struct {
+	done chan struct{}
+}
+
+func NewTrackedStateCache() *TrackedStateCache {
+	return &TrackedStateCache{states: map[string]vcs.TrackedState{}, pending: map[string]*trackedStateProbe{}}
+}
+
+func (c *TrackedStateCache) inspect(ctx context.Context, path string) vcs.TrackedState {
+	if c == nil {
+		return vcs.InspectTrackedContext(ctx, path)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		c.mu.Lock()
+		if state, ok := c.states[path]; ok {
+			c.mu.Unlock()
+			return state
+		}
+		if probe, ok := c.pending[path]; ok {
+			c.mu.Unlock()
+			select {
+			case <-probe.done:
+				if ctx.Err() != nil {
+					return vcs.InspectTrackedContext(ctx, path)
+				}
+				continue
+			case <-ctx.Done():
+				return vcs.InspectTrackedContext(ctx, path)
+			}
+		}
+		probe := &trackedStateProbe{done: make(chan struct{})}
+		c.pending[path] = probe
+		c.mu.Unlock()
+		state := vcs.InspectTrackedContext(ctx, path)
+		c.mu.Lock()
+		delete(c.pending, path)
+		if ctx.Err() == nil {
+			c.states[path] = state
+		}
+		close(probe.done)
+		c.mu.Unlock()
+		return state
+	}
+}
+
 func Evaluate(name string, class config.Class, now time.Time) Report {
 	return EvaluateContext(context.Background(), name, class, now, nil)
 }
@@ -238,12 +300,18 @@ func EvaluateWithPressure(name string, class config.Class, now time.Time, pressu
 // authority calls and filesystem walks retain their own shorter bounds, so a
 // caller cannot accidentally reset the class deadline for every candidate.
 func EvaluateContext(parent context.Context, name string, class config.Class, now time.Time, pressures ...*PressureEvidence) Report {
-	if parent == nil {
-		parent = context.Background()
-	}
 	var pressure *PressureEvidence
 	if len(pressures) > 0 {
 		pressure = pressures[0]
+	}
+	return EvaluateContextWithCache(parent, name, class, now, pressure, nil)
+}
+
+// EvaluateContextWithCache is EvaluateContext with an invocation-scoped cache
+// for tracked-state probes shared by concurrently evaluated classes.
+func EvaluateContextWithCache(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache) Report {
+	if parent == nil {
+		parent = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(parent, evaluationTimeout(class))
 	defer cancel()
@@ -365,7 +433,7 @@ func EvaluateContext(parent context.Context, name string, class config.Class, no
 	// immutable while candidates are evaluated concurrently. Linked worktrees
 	// that are not destroy-scoped use the same cache and must be populated here
 	// too: evaluateCandidate never writes the shared map.
-	prefetchTrackedStates(ctx, class, selectable, &report)
+	prefetchTrackedStates(ctx, class, selectable, &report, trackedCache)
 
 	// Candidate gates are independent after the one class-wide claim probe. A
 	// bounded worker pool keeps large generated-directory classes from spending
@@ -912,7 +980,7 @@ func absorbEvaluatedCandidate(report *Report, path string, result candidateResul
 	return item, true
 }
 
-func prefetchTrackedStates(ctx context.Context, class config.Class, selectable []string, report *Report) {
+func prefetchTrackedStates(ctx context.Context, class config.Class, selectable []string, report *Report, cache *TrackedStateCache) {
 	if !usesTrackedStateCache(class) {
 		return
 	}
@@ -927,7 +995,7 @@ func prefetchTrackedStates(ctx context.Context, class config.Class, selectable [
 		}
 		seen[probePath] = struct{}{}
 		if _, ok := report.trackedStates[probePath]; !ok {
-			report.trackedStates[probePath] = vcs.InspectTrackedContext(ctx, probePath)
+			report.trackedStates[probePath] = cache.inspect(ctx, probePath)
 		}
 	}
 }
@@ -1019,7 +1087,14 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			state := cachedTrackedState(ctx, probePath, report)
 			clean, reason = state.Clean, state.Reason
 		}
-		if !clean {
+		// Generated-directory classes prove the candidate itself is ignored and
+		// contains no tracked paths. A tracked edit elsewhere in the parent
+		// worktree is therefore irrelevant to removing this generated tree; the
+		// old blanket clean-worktree gate made artifact reclaim permanently
+		// ineffective on active branches. Keep blocking operation-in-progress and
+		// indeterminate VCS states, and require both candidate-local sentinels
+		// before allowing this narrower exception.
+		if !clean && !(generatedCandidateMayIgnoreDirtyWorktree(class) && reason == "tracked_modifications") {
 			c.Reason = "vcs_clean:" + reason
 			return c, false, false, nil
 		}
@@ -1062,6 +1137,25 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 	c.AgeTime, c.AgeAt, c.SizeBytes = ageAt, ageAt.UTC().Format(time.RFC3339Nano), size
 	pinned := contains(class.ExactPins, c.Identifier)
 	return c, true, pinned, nil
+}
+
+func generatedCandidateMayIgnoreDirtyWorktree(class config.Class) bool {
+	if class.Handler != "worktree_artifacts" {
+		return false
+	}
+	if class.Destroy != nil && class.Destroy.Scope == "worktree" {
+		return false
+	}
+	ignored, trackedEmpty := false, false
+	for _, name := range class.RequireSentinels {
+		switch class.Sentinels[name].Type {
+		case "git_ignored":
+			ignored = true
+		case "git_tracked_empty":
+			trackedEmpty = true
+		}
+	}
+	return ignored && trackedEmpty
 }
 
 func unselectableReason(path string, class config.Class) string {

@@ -813,7 +813,7 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 		if strings.HasPrefix(lower, "service-account") || strings.HasPrefix(lower, "service_account") {
 			// A dependency may legitimately expose a source module with this
 			// conventional name, while a JSON document is credential material.
-			if !dependency || (!strings.HasSuffix(lower, ".py") && !strings.HasSuffix(lower, ".pyc")) {
+			if !dependency || !serviceAccountSourceModule(lower) {
 				return component
 			}
 		}
@@ -830,6 +830,17 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 		}
 	}
 	return ""
+}
+
+// Source modules in dependency trees are code, like the existing Python SDK
+// exception. Credential documents and names outside dependency trees still block.
+func serviceAccountSourceModule(name string) bool {
+	for _, suffix := range []string{".py", ".pyc", ".js", ".mjs", ".cjs", ".ts", ".js.map", ".mjs.map", ".cjs.map", ".ts.map"} {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func compiledApplicationBundlePath(path string) bool {

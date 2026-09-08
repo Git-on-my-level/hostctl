@@ -1222,6 +1222,14 @@ handling is prescription-declared. An adapter that cannot enumerate the version
 control system's worktree-private state MUST answer indeterminate: "I cannot
 list what removal would destroy" is not clean.
 
+A `worktree_artifacts` class that requires both `git_ignored` and
+`git_tracked_empty` MAY treat parent-worktree `tracked_modifications` as
+non-blocking for those generated candidates. The exception is candidate-local:
+required sentinels still run and MUST pass, and it MUST NOT apply to
+whole-worktree destroy, private operations, indeterminate VCS probes, or any
+`vcs_clean` reason other than `tracked_modifications`. Apply-time credential,
+open-handle, tracked-content, and private-operation probes are unchanged.
+
 Whether a stash is worktree-private is a fact about the version control system,
 not a general truth. Where stashes live in the shared repository they survive
 removal and need no gate; an adapter MUST report which is the case as an
@@ -1532,6 +1540,15 @@ per-walk entry/depth limits, plan byte/item limits, or apply-time safety probes.
 A planning deadline failure returns no actionable partial artifact. The setting
 has identical semantics on desktop and headless hosts. Automatic runs reuse their
 completed class evaluation for projection; exact-target apply gates remain fresh.
+
+Unattended class evaluation shares a 15-minute parent deadline across a
+two-worker pool so an hourly supervisor pass cannot hold the exclusive storage
+lock for the product of per-class timeouts. Exhaustion makes the evaluation
+incomplete and unplannable. `doctor`, `storage plan`, and `storage inventory`
+do not inherit this parent or `automatic.planning_timeout_seconds`; each class
+keeps its own `evaluation_timeout_seconds` (default 120 seconds). The two
+workers overlap independent read-only class walks; results merge in sorted
+class-name order.
 
 **Model: scheduled one-shot.** The storage unit invokes `hostctl <class> auto`
 (§5). The process starts, acquires its locks, does bounded work, journals it,

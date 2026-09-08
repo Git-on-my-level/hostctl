@@ -1156,3 +1156,31 @@ func TestReviewSheetIsIssuedSignedAndPlanned(t *testing.T) {
 		t.Fatal("storage auto accepted an acknowledgement")
 	}
 }
+
+func TestEvaluateClassesContextHonorsParentCancellation(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "keep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0}, Coverage: config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, ExactPins: []string{}}
+	storage := &config.Storage{Classes: map[string]config.Class{"keep": class}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	reports := evaluateClassesContext(ctx, storage, time.Now().Add(time.Second), nil)
+	report := reports["keep"]
+	if report.State != "indeterminate" {
+		t.Fatalf("cancelled parent left class plannable: %+v", report)
+	}
+	if assertionStatus(report.Assertions, "evaluation_complete") != "failed" {
+		t.Fatalf("assertions=%+v", report.Assertions)
+	}
+}
+
+func assertionStatus(assertions []storageeval.Assertion, name string) string {
+	for _, assertion := range assertions {
+		if assertion.Name == name {
+			return assertion.Status
+		}
+	}
+	return "missing"
+}

@@ -157,7 +157,16 @@ func TestApplySafetyRejectsTrackedContent(t *testing.T) {
 	requireDarwinProbeTools(t)
 	repo := newGitProbeFixture(t, "tracked/file.txt", "tracked\n", "")
 	gitRun(t, repo, "add", ".gitignore", "tracked/file.txt")
-	verdict := New().ProbeApplySafety(filepath.Join(repo, "tracked"))
+	// This test targets Git's tracked-content gate. External indexers can open
+	// a fresh fixture and make the independent handle gate run first.
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+		if name == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("fixture has no open handles")
+		}
+		return (ExecApplyProbeRunner{}).Run(ctx, name, args...)
+	})
+	verdict := a.ProbeApplySafety(filepath.Join(repo, "tracked"))
 	if verdict.Safe || verdict.Code != "tracked_content_present" {
 		t.Fatalf("tracked candidate verdict = %+v", verdict)
 	}
@@ -877,5 +886,23 @@ func TestGeneratedDirectoryRejectsUnignoredContent(t *testing.T) {
 	})
 	if v := a.ProbeApplySafety(filepath.Join(repo, ".build")); v.Safe || v.Code != "ignored_content_not_allowlisted" {
 		t.Fatalf("unignored content accepted: %+v", v)
+	}
+}
+
+func TestDependencyServiceAccountSourceModulesKeepCredentialDocumentsProtected(t *testing.T) {
+	for _, name := range []string{"service-accounts.mjs", "service-accounts.d.ts", "service-accounts.js.map", "service_account.cjs"} {
+		t.Run(name, func(t *testing.T) {
+			if marker := ignoredCredentialMarker("node_modules/sdk/resources/" + name); marker != "" {
+				t.Fatalf("SDK source module retained as credential: %q", marker)
+			}
+			if marker := ignoredCredentialMarker("private/" + name); marker == "" {
+				t.Fatal("source-name exception escaped the dependency tree")
+			}
+		})
+	}
+	for _, name := range []string{"service-account.json", "service-accounts.json", "service_account.yaml", "service-account", "service-account.key", "service-accounts.js.json", "credentials.json", ".env", ".npmrc"} {
+		if marker := ignoredCredentialMarker("node_modules/sdk/" + name); marker == "" {
+			t.Fatalf("credential document %q lost its protection", name)
+		}
 	}
 }

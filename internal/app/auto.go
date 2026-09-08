@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -135,7 +136,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	}
 
 	pressure := storageeval.SelectPressure(observation, storage)
-	reports := evaluateClassesWithPressure(storage, a.Now(), &pressure)
+	evalCtx, cancelEval := context.WithTimeout(context.Background(), automaticClassEvaluationTimeout)
+	defer cancelEval()
+	reports := evaluateClassesContext(evalCtx, storage, a.Now(), &pressure)
 	storage, skipped := autoPlannableStorage(storage, reports)
 	backlogCoverageComplete = len(skipped) == 0
 	if len(skipped) > 0 && storage == nil {

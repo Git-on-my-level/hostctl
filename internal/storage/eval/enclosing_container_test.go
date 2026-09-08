@@ -51,6 +51,19 @@ func TestCompilerOutputDiscoverySelectsInnerDirectories(t *testing.T) {
 	}
 }
 
+func TestCompilerOutputSurvivesParentTrackedModification(t *testing.T) {
+	root, worktree := compilerOutputTree(t, compilerOutputOptions{})
+	if err := os.WriteFile(filepath.Join(worktree, "README.md"), []byte("edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, worktree, "add", "README.md")
+	class := enclosingCompilerClass(root)
+	report := Evaluate("compiler-output", class, time.Now().Add(time.Second))
+	if report.State != "healthy" || report.EligibleCandidates != 2 {
+		t.Fatalf("parent tracked edit blocked compiler output: state=%s eligible=%d withheld=%+v evidence=%+v", report.State, report.EligibleCandidates, report.Withheld, report.EvidenceSample)
+	}
+}
+
 func TestEnclosingSentinelRejectsBareDebugAndMissingManifest(t *testing.T) {
 	root := t.TempDir()
 	worktree := filepath.Join(root, "worktree")

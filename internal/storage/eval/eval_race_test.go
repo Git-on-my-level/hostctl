@@ -62,6 +62,83 @@ func TestNonStagedTrackedStateCacheMissDoesNotRace(t *testing.T) {
 	}
 }
 
+func TestTrackedStateCacheDoesNotStoreCancelledState(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "wt")
+	initGitWorktree(t, worktree, "")
+	cache := NewTrackedStateCache()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelled := cache.inspect(ctx, worktree)
+	if cancelled.Clean {
+		t.Fatalf("cancelled probe reported clean: %+v", cancelled)
+	}
+	live := cache.inspect(context.Background(), worktree)
+	if !live.Clean || live.Reason != "clean" {
+		t.Fatalf("cancelled probe poisoned the shared cache: cancelled=%+v live=%+v", cancelled, live)
+	}
+}
+
+func TestTrackedStateCacheCoalescesConcurrentLookups(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "wt")
+	initGitWorktree(t, worktree, "")
+	cache := NewTrackedStateCache()
+	const n = 16
+	states := make([]vcs.TrackedState, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			states[i] = cache.inspect(context.Background(), worktree)
+		}()
+	}
+	wg.Wait()
+	for i, state := range states {
+		if !state.Clean || state.Reason != "clean" {
+			t.Fatalf("states[%d]=%+v", i, state)
+		}
+	}
+}
+
+func TestEvaluateContextWithCacheCancelledClassDoesNotPoisonSibling(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "wt")
+	initGitWorktree(t, worktree, "build/\n")
+	if err := os.Mkdir(filepath.Join(worktree, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Handler = "worktree_artifacts"
+	class.HandlerParameters.Discovery = config.Discovery{
+		Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1,
+		ArtifactNames: []string{"build"}, ArtifactMaxDepth: 1, PruneAtArtifactMatch: true,
+	}
+	class.Sentinels = map[string]config.Sentinel{
+		"ignored":   {Type: "git_ignored"},
+		"untracked": {Type: "git_tracked_empty"},
+	}
+	class.RequireSentinels = []string{"ignored", "untracked"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	cache := NewTrackedStateCache()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	poisoned := cache.inspect(cancelled, worktree)
+	if poisoned.Clean {
+		t.Fatalf("cancelled inspect reported clean: %+v", poisoned)
+	}
+	dead := EvaluateContextWithCache(cancelled, "dead", class, time.Now().Add(time.Second), nil, cache)
+	if dead.State != "indeterminate" {
+		t.Fatalf("cancelled class state=%s evidence=%+v", dead.State, dead.EvidenceSample)
+	}
+	live := EvaluateContextWithCache(context.Background(), "live", class, time.Now().Add(time.Second), nil, cache)
+	if live.State != "healthy" || live.EligibleCandidates != 1 {
+		t.Fatalf("cancelled class poisoned sibling evaluation: state=%s eligible=%d withheld=%+v evidence=%+v", live.State, live.EligibleCandidates, live.Withheld, live.EvidenceSample)
+	}
+}
+
 func TestEvaluateStagedArtifactsTrackedStateDoesNotRace(t *testing.T) {
 	root := t.TempDir()
 	worktree := filepath.Join(root, "wt")

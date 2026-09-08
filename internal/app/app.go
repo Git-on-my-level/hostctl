@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"hostctl/internal/config"
@@ -965,18 +967,80 @@ func intersectSortedStrings(left, right []string) []string {
 	return shared
 }
 
+// automaticClassEvaluationTimeout is the unattended parent deadline shared by
+// the two-worker class pool. It is independent of automatic.planning_timeout_seconds,
+// which still bounds plan projection only (SPEC default 120s). Doctor, plan,
+// and inventory do not inherit this parent: each class keeps its own evaluation
+// timeout. Exhaustion is reported as an incomplete evaluation, never as a partial plan.
+const automaticClassEvaluationTimeout = 15 * time.Minute
+
 func evaluateClasses(storage *config.Storage, now time.Time) map[string]storageeval.Report {
 	return evaluateClassesWithPressure(storage, now, nil)
 }
 
 func evaluateClassesWithPressure(storage *config.Storage, now time.Time, pressure *storageeval.PressureEvidence) map[string]storageeval.Report {
-	reports := make(map[string]storageeval.Report, len(storage.Classes))
-	for name, class := range storage.Classes {
-		if pressure == nil {
-			reports[name] = storageeval.Evaluate(name, class, now)
-		} else {
-			reports[name] = storageeval.EvaluateWithPressure(name, class, now, *pressure)
-		}
+	return evaluateClassesContext(context.Background(), storage, now, pressure)
+}
+
+func evaluateClassesContext(parent context.Context, storage *config.Storage, now time.Time, pressure *storageeval.PressureEvidence) map[string]storageeval.Report {
+	if storage == nil {
+		return map[string]storageeval.Report{}
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	// A class deadline is not a whole-run deadline. Automatic supplies a parent
+	// so eight classes at their permitted 10-minute evaluations cannot hold the
+	// storage lock for more than an hour. Read commands pass Background.
+	// Results are merged in sorted name order below, keeping evidence and plan
+	// ordering deterministic while allowing independent read-only class walks
+	// to overlap.
+	names := sortedNames(storage.Classes)
+	reports := make(map[string]storageeval.Report, len(names))
+	if len(names) == 0 {
+		return reports
+	}
+	workers := 2
+	if len(names) < workers {
+		workers = len(names)
+	}
+	trackedCache := storageeval.NewTrackedStateCache()
+	type result struct {
+		name   string
+		report storageeval.Report
+	}
+	jobs := make(chan string)
+	results := make(chan result, len(names))
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for name := range jobs {
+				class := storage.Classes[name]
+				var report storageeval.Report
+				if pressure == nil {
+					report = storageeval.EvaluateContextWithCache(parent, name, class, now, nil, trackedCache)
+				} else {
+					report = storageeval.EvaluateContextWithCache(parent, name, class, now, pressure, trackedCache)
+				}
+				results <- result{name: name, report: report}
+			}
+		}()
+	}
+	for _, name := range names {
+		jobs <- name
+	}
+	close(jobs)
+	wg.Wait()
+	close(results)
+	ordered := make([]result, 0, len(names))
+	for item := range results {
+		ordered = append(ordered, item)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].name < ordered[j].name })
+	for _, item := range ordered {
+		reports[item.name] = item.report
 	}
 	return reports
 }
