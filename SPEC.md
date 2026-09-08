@@ -1997,6 +1997,11 @@ maintenance success. Current freshness is 26 hours. Bounds on subprocess output,
 time and directory measurement fail closed, but no universal hard wall-clock or
 kernel-I/O-preemption guarantee is made.
 
+A bounded-progress `partial` run with at least one applied action and a positive
+observed free-space delta is healthy for maintenance scheduling while its known
+backlog remains. It stays visibly `partial` and retains the backlog evidence;
+only a partial run without observed progress reaches the no-progress health gate.
+
 ### Explicit headless file backing on Darwin
 
 Darwin supports an explicit `file` prescription through the same bounded POSIX
