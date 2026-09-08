@@ -321,3 +321,12 @@ The latest disk3 sample is 850,075,934,720 bytes free, leaving a
 149,924,065,280-byte gap to the objective. The Python-environment class remains
 indeterminate for one oversized virtual environment whose recursive measurement
 exceeds the fixed traversal bound, so it remains fail-closed.
+
+### 2026-09-08 final automatic artifact pass
+
+The next automatic pass applied one remaining node dependency directory and one
+remaining Swift product directory. Seven node directories remain withheld by
+the exact `.env` credential-marker gate; no failed or uncertain action was
+reported. The current live sample is 846,939,500,544 bytes free, with the
+remaining headroom supplied by review-gated and native-owned stores described
+above.
