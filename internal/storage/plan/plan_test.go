@@ -485,6 +485,51 @@ func TestWorktreeArtifactsPlanOneActionForAFatTree(t *testing.T) {
 	}
 }
 
+func TestWorktreeArtifactsInnerCompilerOutputKeepsExactDirectoryUnit(t *testing.T) {
+	root := t.TempDir()
+	debug := filepath.Join(root, ".build", "debug")
+	if err := os.MkdirAll(filepath.Join(debug, "objects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(debug, "a.o"), []byte("o"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	class := config.Class{
+		Eligibility: "auto", Handler: "worktree_artifacts",
+		HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "staged_worktrees"}, SubActions: []config.SubAction{}},
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"compiler-output": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 10
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	report := eval.Report{
+		State: "healthy", EligibleCandidates: 1, MatchedCandidates: 1,
+		Candidates: []eval.Candidate{{Path: debug}},
+	}
+	input := BuildInput{
+		HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "0.1.0",
+		HostctlVersion: "0.3.0-dev", Now: time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC),
+		Source:  contract.Config{Source: &sourcePath, Digest: &sourceDigest},
+		Storage: storage, Capabilities: contract.CapabilitySet{},
+		Reports: map[string]eval.Report{"compiler-output": report},
+	}
+	artifact, err := Build(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) != 1 {
+		t.Fatalf("inner compiler output must plan one directory unit, got %+v", artifact.Actions)
+	}
+	action := artifact.Actions[0]
+	if action.Path != debug || action.CandidateRoot != debug || action.Operation != "remove_directory" {
+		t.Fatalf("deletion target must be the inspected inner directory: %+v", action)
+	}
+	if strings.Contains(action.Path, "checkouts") || filepath.Base(action.Path) == ".build" {
+		t.Fatalf("plan selected a store or container: %+v", action)
+	}
+}
+
 // A review class is the prescription saying "safe by every rule I can state,
 // and a person still decides". These are the two halves of that sentence.
 func TestReviewClassPlansOnlyWhatAPersonApproved(t *testing.T) {

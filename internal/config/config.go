@@ -23,10 +23,10 @@ import (
 
 const DefaultPointer = "/etc/hostctl/config-source"
 const MaxDiagnostics = 50
-const StorageSchemaVersion = "2.3"
+const StorageSchemaVersion = "2.4"
 
 func AcceptedStorageSchemaVersions() []string {
-	return []string{"2.0", "2.1", "2.2", StorageSchemaVersion}
+	return []string{"2.0", "2.1", "2.2", "2.3", StorageSchemaVersion}
 }
 
 func acceptedStorageSchema(version string) bool {
@@ -80,6 +80,7 @@ type ParentFiles struct {
 type Sentinel struct {
 	Type                   string                 `json:"type"`
 	ParentFilesByCandidate map[string]ParentFiles `json:"parent_files_by_candidate,omitempty"`
+	ContainerNames         []string               `json:"container_names,omitempty"`
 }
 
 type Discovery struct {
@@ -783,8 +784,9 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		for _, sentinelName := range sortedKeys(sentinels) {
 			sentinelPath := joinPointer(classPath+"/sentinels", sentinelName)
 			if sentinel, ok := sentinels[sentinelName].(map[string]any); ok {
-				rejectUnknown(c, sentinel, sentinelPath, "type", "parent_files_by_candidate")
+				rejectUnknown(c, sentinel, sentinelPath, "type", "parent_files_by_candidate", "container_names")
 				checkStrings(c, sentinel, sentinelPath, "type")
+				checkStringArrays(c, sentinel, sentinelPath, "container_names")
 				if candidates, ok := sentinel["parent_files_by_candidate"].(map[string]any); ok {
 					for _, candidate := range sortedKeys(candidates) {
 						if files, ok := candidates[candidate].(map[string]any); ok {
@@ -1162,12 +1164,18 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		for i, required := range class.RequireSentinels {
 			sentinel, defined := class.Sentinels[required]
 			check(!defined, "config_sentinel_undefined", fmt.Sprintf("class %s requires undefined sentinel %s", name, required), fmt.Sprintf("%s/require_sentinels/%d", classPath, i), required)
-			if !defined || sentinel.Type != "parent_has_file" || discovery.Mode != "staged_worktrees" {
+			if !defined || discovery.Mode != "staged_worktrees" {
+				continue
+			}
+			if sentinel.Type != "parent_has_file" && sentinel.Type != "enclosing_container_has_file" {
 				continue
 			}
 			for j, artifact := range discovery.ArtifactNames {
 				_, mapped := sentinel.ParentFilesByCandidate[artifact]
 				check(!mapped, "config_artifact_sentinel_unmapped", fmt.Sprintf("class %s artifact name %s has no parent-file rule in required sentinel %s", name, artifact, required), fmt.Sprintf("%s/artifact_names/%d", discoveryPath, j), artifact)
+				if sentinel.Type == "enclosing_container_has_file" && stringSliceContains(sentinel.ContainerNames, artifact) {
+					check(true, "config_artifact_container_overlap", fmt.Sprintf("class %s artifact name %s is also a container name of required sentinel %s", name, artifact, required), fmt.Sprintf("%s/artifact_names/%d", discoveryPath, j), artifact)
+				}
 			}
 		}
 		sentinelNames := make([]string, 0, len(class.Sentinels))
@@ -1180,25 +1188,17 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			sentinelPath := joinPointer(classPath+"/sentinels", sentinelName)
 			switch sentinel.Type {
 			case "git_ignored", "git_tracked_empty":
+				check(len(sentinel.ContainerNames) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names is only valid on enclosing_container_has_file", name, sentinelName), sentinelPath+"/container_names", sentinel.ContainerNames)
 			case "parent_has_file":
-				check(len(sentinel.ParentFilesByCandidate) == 0, "config_candidate_mapping_missing", fmt.Sprintf("class %s sentinel %s requires a candidate mapping", name, sentinelName), sentinelPath+"/parent_files_by_candidate", nil)
-				candidates := make([]string, 0, len(sentinel.ParentFilesByCandidate))
-				for candidate := range sentinel.ParentFilesByCandidate {
-					candidates = append(candidates, candidate)
+				check(len(sentinel.ContainerNames) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names is only valid on enclosing_container_has_file", name, sentinelName), sentinelPath+"/container_names", sentinel.ContainerNames)
+				validateParentFilesByCandidate(check, name, sentinelName, sentinelPath, sentinel.ParentFilesByCandidate)
+			case "enclosing_container_has_file":
+				check(len(sentinel.ContainerNames) == 0, "config_container_names_missing", fmt.Sprintf("class %s sentinel %s requires container_names", name, sentinelName), sentinelPath+"/container_names", nil)
+				check(hasDuplicates(sentinel.ContainerNames), "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names entries must be unique", name, sentinelName), sentinelPath+"/container_names", nil)
+				for i, container := range sentinel.ContainerNames {
+					check(!safeName(container), "config_name_invalid", fmt.Sprintf("class %s sentinel %s container name must be a safe name", name, sentinelName), fmt.Sprintf("%s/container_names/%d", sentinelPath, i), container)
 				}
-				sort.Strings(candidates)
-				for _, candidate := range candidates {
-					files := sentinel.ParentFilesByCandidate[candidate]
-					candidatePath := joinPointer(sentinelPath+"/parent_files_by_candidate", candidate)
-					check(!safeName(candidate), "config_name_invalid", fmt.Sprintf("class %s sentinel %s candidate must be a safe name", name, sentinelName), candidatePath, candidate)
-					check(len(files.AllOf) == 0 && len(files.AnyOf) == 0, "config_candidate_mapping_empty", fmt.Sprintf("class %s sentinel %s candidate mapping must name at least one parent file", name, sentinelName), candidatePath, nil)
-					for i, file := range files.AllOf {
-						check(!safeName(file), "config_name_invalid", fmt.Sprintf("class %s sentinel %s parent file must be a safe name", name, sentinelName), fmt.Sprintf("%s/all_of/%d", candidatePath, i), file)
-					}
-					for i, file := range files.AnyOf {
-						check(!safeName(file), "config_name_invalid", fmt.Sprintf("class %s sentinel %s parent file must be a safe name", name, sentinelName), fmt.Sprintf("%s/any_of/%d", candidatePath, i), file)
-					}
-				}
+				validateParentFilesByCandidate(check, name, sentinelName, sentinelPath, sentinel.ParentFilesByCandidate)
 			default:
 				check(true, "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s type is not supported", name, sentinelName), sentinelPath+"/type", sentinel.Type)
 			}
@@ -1249,6 +1249,27 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		}
 	}
 	return c.finish()
+}
+
+func validateParentFilesByCandidate(check func(bool, string, string, string, any), className, sentinelName, sentinelPath string, files map[string]ParentFiles) {
+	check(len(files) == 0, "config_candidate_mapping_missing", fmt.Sprintf("class %s sentinel %s requires a candidate mapping", className, sentinelName), sentinelPath+"/parent_files_by_candidate", nil)
+	candidates := make([]string, 0, len(files))
+	for candidate := range files {
+		candidates = append(candidates, candidate)
+	}
+	sort.Strings(candidates)
+	for _, candidate := range candidates {
+		mapping := files[candidate]
+		candidatePath := joinPointer(sentinelPath+"/parent_files_by_candidate", candidate)
+		check(!safeName(candidate), "config_name_invalid", fmt.Sprintf("class %s sentinel %s candidate must be a safe name", className, sentinelName), candidatePath, candidate)
+		check(len(mapping.AllOf) == 0 && len(mapping.AnyOf) == 0, "config_candidate_mapping_empty", fmt.Sprintf("class %s sentinel %s candidate mapping must name at least one parent file", className, sentinelName), candidatePath, nil)
+		for i, file := range mapping.AllOf {
+			check(!safeName(file), "config_name_invalid", fmt.Sprintf("class %s sentinel %s parent file must be a safe name", className, sentinelName), fmt.Sprintf("%s/all_of/%d", candidatePath, i), file)
+		}
+		for i, file := range mapping.AnyOf {
+			check(!safeName(file), "config_name_invalid", fmt.Sprintf("class %s sentinel %s parent file must be a safe name", className, sentinelName), fmt.Sprintf("%s/any_of/%d", candidatePath, i), file)
+		}
+	}
 }
 
 func rootsProvablyOverlap(left Root, leftClass Class, right Root, rightClass Class) bool {

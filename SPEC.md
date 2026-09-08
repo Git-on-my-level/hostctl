@@ -491,10 +491,14 @@ per-class counts and the same limit/truncation projection. Candidate counts in
 both outputs come from the same class evaluation used to build that projection.
 
 A name listed in `artifact_names` that has no corresponding rule in a required
-`parent_has_file` sentinel is a prescription bug: config validation MUST reject
-it. The same basename, if it still reaches evaluation, is `unselectable`: it is
-visible in evidence and MUST NOT count toward `matched_candidates`. Matches that
-can never pass a required sentinel must not satisfy a coverage floor.
+`parent_has_file` or `enclosing_container_has_file` sentinel is a prescription
+bug: config validation MUST reject it. The same basename, if it still reaches
+evaluation, is `unselectable`: it is visible in evidence and MUST NOT count toward
+`matched_candidates`. Matches that can never pass a required sentinel must not
+satisfy a coverage floor. A required `enclosing_container_has_file` sentinel
+MUST also reject any `artifact_names` entry that equals one of its
+`container_names`, so an auto class cannot select both an enclosing build
+container and the compiler-output directories inside it.
 
 An expired exception, a missing root, discovery below its floor, or a selector
 that cannot be evaluated is direction-2 drift. Matches below their floor are
@@ -887,10 +891,23 @@ contract.
 
 Named sentinels are composed as a fail-closed conjunction by
 `require_sentinels`. `parent_has_file` rules are keyed by the candidate's exact
-basename and carry `all_of` and `any_of` file sets. Exact pins are equality-only
-identifiers. Retention ranks by the configured age source. Staged worktree
-walking remains a typed handler parameter because it defines an algorithm
-rather than deletion safety. `eligibility` is `auto` or `review`.
+basename and carry `all_of` and `any_of` file sets that must sit in the
+candidate's immediate parent. `enclosing_container_has_file` is the narrower
+inner-artifact predicate: it walks literal parents of the candidate, bounded by
+`artifact_max_depth` and stopping at the worktree marker, and passes only when
+exactly one ancestor basename is in the sentinel's closed `container_names`
+and that container's parent has the same `all_of` / `any_of` regular-file sets.
+The walk uses `lstat`, refuses a symlink, path-escape, or out-of-root parent,
+checks the evaluation deadline on each hop, treats a permission or walk-budget
+failure as indeterminate, and treats a missing, unknown, or ambiguous enclosing
+ancestor — or a walk that never reaches the worktree marker — as a failed
+sentinel, not a pass.
+Pass evidence names the candidate, the enclosing container, and the owner
+package directory that holds the sibling manifest. The deletion target remains
+the inspected inner directory: `Path` equals `CandidateRoot`. Exact pins are
+equality-only identifiers. Retention ranks by the configured age source. Staged
+worktree walking remains a typed handler parameter because it defines an
+algorithm rather than deletion safety. `eligibility` is `auto` or `review`.
 
 One recorded violation of §10.3's audit rule survives in v2:
 `sub_actions.relative_globs` names destroyable descendants of retained items
@@ -1032,8 +1049,9 @@ schema could not say. The evidence is in
 | `entry_types` | class | select only these filesystem entry kinds |
 | `prune_at_match` | discovery | do not descend into an entry already selected |
 
-The five scope/selection members above are implemented. Storage schema is 2.3, and 2.0 through 2.2 are still
-accepted.
+The five scope/selection members above are implemented. Storage schema is 2.4,
+which adds the `enclosing_container_has_file` sentinel; 2.0 through 2.3 are
+still accepted.
 
 `age.critical_min_age_hours` is an optional additive age-policy member. It is
 considered only for `eligibility:auto` classes that declare it, and only when

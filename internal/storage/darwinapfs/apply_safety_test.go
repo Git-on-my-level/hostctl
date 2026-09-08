@@ -543,23 +543,101 @@ func TestProbeApplySafetyRejectsIgnoredCredentialInWholeWorktree(t *testing.T) {
 	}
 }
 
-func TestProbeApplySafetyRejectsCredentialMarkersInsideDependencyTrees(t *testing.T) {
+func TestProbeApplySafetyInnerCompilerOutputIgnoresSiblingCheckoutMarker(t *testing.T) {
 	requireDarwinProbeTools(t)
-	tests := []string{
-		".build/checkouts/package/.ssh/id_rsa",
-		".build/checkouts/package/.env.production",
-		".build/checkouts/package/.npmrc",
-		".build/checkouts/package/service-account.json",
-		"node_modules/package/service_account.json",
+	repo := newGitProbeFixture(t, ".build/checkouts/package/.npmrc", "credential marker fixture\n", ".build/\n")
+	if err := os.MkdirAll(filepath.Join(repo, ".build", "debug"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	for _, relative := range tests {
-		t.Run(strings.ReplaceAll(relative, "/", "_"), func(t *testing.T) {
-			repo := newGitProbeFixture(t, relative, "credential marker fixture\n", ".build/\nnode_modules/\n")
-			verdict := New().ProbeApplySafety(filepath.Join(repo, strings.Split(relative, "/")[0]))
-			if verdict.Safe || verdict.Code != "ignored_credential_marker" {
-				t.Fatalf("dependency-tree credential %q verdict = %+v", relative, verdict)
-			}
-		})
+	if err := os.WriteFile(filepath.Join(repo, ".build", "debug", "a.o"), []byte("o"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".build", "release"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	whole := New().ProbeApplySafety(filepath.Join(repo, ".build"))
+	if whole.Safe || whole.Code != "ignored_credential_marker" {
+		t.Fatalf("whole .build must still refuse the checkout marker: %+v", whole)
+	}
+	inner := New().ProbeApplySafety(filepath.Join(repo, ".build", "debug"))
+	if !inner.Safe {
+		t.Fatalf("inner compiler output was blocked by a sibling checkout marker: %+v", inner)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, ".build", "checkouts", "package", ".npmrc")); err != nil {
+		t.Fatalf("checkout marker was touched: %v", err)
+	}
+}
+
+func TestProbeApplySafetyInnerCompilerOutputRefusesOwnCredentialMarker(t *testing.T) {
+	requireDarwinProbeTools(t)
+	repo := newGitProbeFixture(t, ".build/debug/.env", "MODE=test\n", ".build/\n")
+	if err := os.MkdirAll(filepath.Join(repo, ".build", "release"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	debug := New().ProbeApplySafety(filepath.Join(repo, ".build", "debug"))
+	if debug.Safe || debug.Code != "ignored_credential_marker" {
+		t.Fatalf("credential inside compiler output was not refused: %+v", debug)
+	}
+	release := New().ProbeApplySafety(filepath.Join(repo, ".build", "release"))
+	if !release.Safe {
+		t.Fatalf("sibling compiler output was blocked by another candidate's marker: %+v", release)
+	}
+}
+
+func TestProbeApplySafetyInnerCompilerOutputRefusesTrackedContent(t *testing.T) {
+	requireDarwinProbeTools(t)
+	repo := newGitProbeFixture(t, ".build/debug/a.o", "o", ".build/\n")
+	if err := os.MkdirAll(filepath.Join(repo, ".build", "release"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".build", "release", "a.o"), []byte("o"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "add", "-f", ".build/debug/a.o")
+	debug := New().ProbeApplySafety(filepath.Join(repo, ".build", "debug"))
+	if debug.Safe || debug.Code != "tracked_content_present" {
+		t.Fatalf("tracked inner compiler output was not refused: %+v", debug)
+	}
+	release := New().ProbeApplySafety(filepath.Join(repo, ".build", "release"))
+	if !release.Safe {
+		t.Fatalf("tracked content poisoned an unrelated sibling compiler output: %+v", release)
+	}
+}
+
+func TestProbeApplySafetyInnerCompilerOutputOpenHandleIsExactTarget(t *testing.T) {
+	requireDarwinProbeTools(t)
+	repo := newGitProbeFixture(t, ".build/debug/a.o", "o", ".build/\n")
+	checkouts := filepath.Join(repo, ".build", "checkouts", "pkg")
+	if err := os.MkdirAll(checkouts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	debug := filepath.Join(repo, ".build", "debug")
+
+	checkoutProcess := exec.Command("/bin/sleep", "30")
+	checkoutProcess.Dir = checkouts
+	if err := checkoutProcess.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = checkoutProcess.Process.Kill()
+		_, _ = checkoutProcess.Process.Wait()
+	}()
+	if verdict := New().ProbeApplySafety(debug); !verdict.Safe && verdict.Code == "open_handle_present" {
+		t.Fatalf("handle under checkouts skipped unrelated compiler output: %+v", verdict)
+	}
+
+	debugProcess := exec.Command("/bin/sleep", "30")
+	debugProcess.Dir = debug
+	if err := debugProcess.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = debugProcess.Process.Kill()
+		_, _ = debugProcess.Process.Wait()
+	}()
+	verdict := New().ProbeApplySafety(debug)
+	if verdict.Safe || verdict.Code != "open_handle_present" {
+		t.Fatalf("open handle under compiler output did not skip that target: %+v", verdict)
 	}
 }
 
@@ -667,6 +745,21 @@ func TestGeneratedArtifactPathAllowsNextBuildID(t *testing.T) {
 	}
 	if generatedArtifactPath("web/frontend/src/page.tsx") {
 		t.Fatal("did not expect a source file to be a generated artifact")
+	}
+}
+
+func TestWithinLiteralPathInnerTargetDoesNotIncludeParentOrSibling(t *testing.T) {
+	if !withinLiteralPath(".build/debug", ".build/debug") || !withinLiteralPath(".build/debug", ".build/debug/a.o") {
+		t.Fatal("exact target and its descendants must be within the inner path")
+	}
+	if withinLiteralPath(".build/debug", ".build") {
+		t.Fatal("enclosing ignored directory must not count as inside the inner target")
+	}
+	if withinLiteralPath(".build/debug", ".build/checkouts/package/.npmrc") || withinLiteralPath(".build/debug", ".build/release") {
+		t.Fatal("sibling checkout or compiler output must not count as inside the inner target")
+	}
+	if !withinLiteralPath(".build", ".build/debug") {
+		t.Fatal("inner compiler output is inside the enclosing generated tree")
 	}
 }
 

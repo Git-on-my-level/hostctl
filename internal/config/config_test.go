@@ -371,6 +371,112 @@ func TestUnmappedArtifactNamesAreRejected(t *testing.T) {
 	}
 }
 
+func TestEnclosingUnmappedArtifactNamesAreRejected(t *testing.T) {
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{
+		"compiler-output": {
+			Eligibility: "auto",
+			Handler:     "worktree_artifacts",
+			HandlerParameters: HandlerParameters{Discovery: Discovery{
+				Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1,
+				ArtifactNames: []string{"debug", "release"}, ArtifactMaxDepth: 8, PruneAtArtifactMatch: true,
+			}},
+			Roots:            []Root{{Path: "/tmp/worktrees", MaxDepth: 1}},
+			Age:              AgePolicy{Source: "self"},
+			RequireSentinels: []string{"enclosing"},
+			Sentinels: map[string]Sentinel{
+				"enclosing": {Type: "enclosing_container_has_file", ContainerNames: []string{".build"}, ParentFilesByCandidate: map[string]ParentFiles{
+					"debug": {AllOf: []string{"Package.swift"}},
+				}},
+			},
+			Coverage: Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		},
+	}
+	diagnostics := validateStorage(&s)
+	found := false
+	for _, item := range diagnostics {
+		if item.Code == "config_artifact_sentinel_unmapped" && item.Path == "/classes/compiler-output/handler_parameters/discovery/artifact_names/1" && item.Value == "release" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("unmapped enclosing artifact was accepted: %+v", diagnostics)
+	}
+}
+
+func TestEnclosingContainerOverlapIsRejected(t *testing.T) {
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{
+		"compiler-output": {
+			Eligibility: "auto",
+			Handler:     "worktree_artifacts",
+			HandlerParameters: HandlerParameters{Discovery: Discovery{
+				Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1,
+				ArtifactNames: []string{".build", "debug"}, ArtifactMaxDepth: 8, PruneAtArtifactMatch: true,
+			}},
+			Roots:            []Root{{Path: "/tmp/worktrees", MaxDepth: 1}},
+			Age:              AgePolicy{Source: "self"},
+			RequireSentinels: []string{"enclosing"},
+			Sentinels: map[string]Sentinel{
+				"enclosing": {Type: "enclosing_container_has_file", ContainerNames: []string{".build"}, ParentFilesByCandidate: map[string]ParentFiles{
+					".build": {AllOf: []string{"Package.swift"}},
+					"debug":  {AllOf: []string{"Package.swift"}},
+				}},
+			},
+			Coverage: Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		},
+	}
+	diagnostics := validateStorage(&s)
+	found := false
+	for _, item := range diagnostics {
+		if item.Code == "config_artifact_container_overlap" && item.Value == ".build" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("container/artifact overlap was accepted: %+v", diagnostics)
+	}
+}
+
+func TestParentHasFileRejectsContainerNames(t *testing.T) {
+	s := Storage{SchemaVersion: StorageSchemaVersion, HostID: "darwin:LIVE"}
+	s.Plans.MaxAgeMinutes = 1
+	s.Automatic.MaxItems = 1
+	s.Classes = map[string]Class{
+		"artifacts": {
+			Eligibility: "auto",
+			Handler:     "worktree_artifacts",
+			HandlerParameters: HandlerParameters{Discovery: Discovery{
+				Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1,
+				ArtifactNames: []string{".build"}, ArtifactMaxDepth: 1, PruneAtArtifactMatch: true,
+			}},
+			Roots:            []Root{{Path: "/tmp/worktrees", MaxDepth: 1}},
+			Age:              AgePolicy{Source: "self"},
+			RequireSentinels: []string{"manifest"},
+			Sentinels: map[string]Sentinel{
+				"manifest": {Type: "parent_has_file", ContainerNames: []string{".build"}, ParentFilesByCandidate: map[string]ParentFiles{
+					".build": {AllOf: []string{"Package.swift"}},
+				}},
+			},
+			Coverage: Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1},
+		},
+	}
+	diagnostics := validateStorage(&s)
+	found := false
+	for _, item := range diagnostics {
+		if item.Code == "config_value_invalid" && strings.Contains(item.Message, "container_names") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("parent_has_file with container_names was accepted: %+v", diagnostics)
+	}
+}
+
 func TestValidationReportsCompoundClassFailuresWithLocations(t *testing.T) {
 	s := Storage{SchemaVersion: "2.0", HostID: "darwin:LIVE"}
 	s.Plans.MaxAgeMinutes = 1

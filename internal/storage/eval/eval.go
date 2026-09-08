@@ -37,12 +37,13 @@ func evaluationTimeout(class config.Class) time.Duration {
 }
 
 type Candidate struct {
-	Path       string    `json:"path"`
-	Identifier string    `json:"identifier"`
-	AgeTime    time.Time `json:"-"`
-	AgeAt      string    `json:"age_at"`
-	SizeBytes  int64     `json:"size_bytes"`
-	Reason     string    `json:"reason"`
+	Path         string    `json:"path"`
+	Identifier   string    `json:"identifier"`
+	AgeTime      time.Time `json:"-"`
+	AgeAt        string    `json:"age_at"`
+	SizeBytes    int64     `json:"size_bytes"`
+	Reason       string    `json:"reason"`
+	gateEvidence []string  `json:"-"`
 }
 
 // CandidateRecheck is the apply-time answer for one frozen candidate. It
@@ -841,13 +842,16 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		}
 	}
 	for _, name := range class.RequireSentinels {
-		ok, detail, err := evaluateSentinel(ctx, path, class.Sentinels[name])
+		ok, detail, err := evaluateSentinel(ctx, path, class, class.Sentinels[name])
 		if err != nil {
 			return c, false, false, fmt.Errorf("sentinel %s: %w", name, err)
 		}
 		if !ok {
 			c.Reason = "sentinel_failed:" + name + ":" + detail
 			return c, false, false, nil
+		}
+		if class.Sentinels[name].Type == "enclosing_container_has_file" && detail != "" {
+			c.gateEvidence = append(c.gateEvidence, detail)
 		}
 	}
 	ageAt, size, err := ageAndSizeContext(ctx, path, class.Age, report)
@@ -863,7 +867,7 @@ func unselectableReason(path string, class config.Class) string {
 	base := filepath.Base(path)
 	for _, name := range class.RequireSentinels {
 		sentinel := class.Sentinels[name]
-		if sentinel.Type != "parent_has_file" {
+		if sentinel.Type != "parent_has_file" && sentinel.Type != "enclosing_container_has_file" {
 			continue
 		}
 		if _, ok := sentinel.ParentFilesByCandidate[base]; !ok {
@@ -873,7 +877,7 @@ func unselectableReason(path string, class config.Class) string {
 	return ""
 }
 
-func evaluateSentinel(ctx context.Context, path string, sentinel config.Sentinel) (bool, string, error) {
+func evaluateSentinel(ctx context.Context, path string, class config.Class, sentinel config.Sentinel) (bool, string, error) {
 	switch sentinel.Type {
 	case "git_ignored":
 		out, code, err := gitContext(ctx, path, "check-ignore", "--quiet", "--", filepath.Base(path))
@@ -889,37 +893,220 @@ func evaluateSentinel(ctx context.Context, path string, sentinel config.Sentinel
 		}
 		return len(strings.TrimSpace(string(out))) == 0, "tracked paths present", nil
 	case "parent_has_file":
-		requirements, ok := sentinel.ParentFilesByCandidate[filepath.Base(path)]
-		if !ok {
-			return false, "candidate has no parent-file rule", nil
+		return evaluateParentHasFile(path, sentinel)
+	case "enclosing_container_has_file":
+		return evaluateEnclosingContainerHasFile(ctx, path, class, sentinel)
+	default:
+		return false, "", fmt.Errorf("unknown sentinel type %q", sentinel.Type)
+	}
+}
+
+func evaluateParentHasFile(path string, sentinel config.Sentinel) (bool, string, error) {
+	requirements, ok := sentinel.ParentFilesByCandidate[filepath.Base(path)]
+	if !ok {
+		return false, "candidate has no parent-file rule", nil
+	}
+	parent := filepath.Dir(path)
+	for _, name := range requirements.AllOf {
+		present, err := regularFile(filepath.Join(parent, name))
+		if err != nil {
+			return false, "", err
 		}
-		parent := filepath.Dir(path)
-		for _, name := range requirements.AllOf {
+		if !present {
+			return false, "missing " + name, nil
+		}
+	}
+	if len(requirements.AnyOf) > 0 {
+		one := false
+		for _, name := range requirements.AnyOf {
 			present, err := regularFile(filepath.Join(parent, name))
 			if err != nil {
 				return false, "", err
 			}
-			if !present {
-				return false, "missing " + name, nil
-			}
+			one = one || present
 		}
-		if len(requirements.AnyOf) > 0 {
-			one := false
-			for _, name := range requirements.AnyOf {
-				present, err := regularFile(filepath.Join(parent, name))
-				if err != nil {
-					return false, "", err
-				}
-				one = one || present
-			}
-			if !one {
-				return false, "none of any_of exists", nil
-			}
+		if !one {
+			return false, "none of any_of exists", nil
 		}
-		return true, "parent files present", nil
-	default:
-		return false, "", fmt.Errorf("unknown sentinel type %q", sentinel.Type)
 	}
+	return true, "parent files present", nil
+}
+
+func evaluateEnclosingContainerHasFile(ctx context.Context, path string, class config.Class, sentinel config.Sentinel) (bool, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, "", err
+	}
+	requirements, ok := sentinel.ParentFilesByCandidate[filepath.Base(path)]
+	if !ok {
+		return false, "candidate has no enclosing-container rule", nil
+	}
+	if len(sentinel.ContainerNames) == 0 {
+		return false, "sentinel has no container names", nil
+	}
+	if filepath.Clean(path) != path {
+		return false, "candidate path is not canonical", nil
+	}
+	if !underDeclaredRoots(path, class) {
+		return false, "candidate is outside declared roots", nil
+	}
+	named := make(map[string]struct{}, len(sentinel.ContainerNames))
+	for _, name := range sentinel.ContainerNames {
+		named[name] = struct{}{}
+	}
+	maxHops := class.HandlerParameters.Discovery.ArtifactMaxDepth
+	if maxHops <= 0 {
+		maxHops = boundedfs.MaxDepth
+	}
+	if maxHops > boundedfs.MaxDepth {
+		return false, "", fmt.Errorf("enclosing walk budget %d exceeds boundedfs max depth", maxHops)
+	}
+	marker := strings.TrimSpace(class.HandlerParameters.Discovery.WorktreeMarker)
+	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" && marker == "" {
+		return false, "enclosing walk has no worktree bound", nil
+	}
+	var matches []string
+	current := path
+	stopped := false
+	sawMarker := false
+	for hops := 0; hops < maxHops; hops++ {
+		if err := ctx.Err(); err != nil {
+			return false, "", err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			stopped = true
+			break
+		}
+		if !literalParentPrefix(parent, current) {
+			return false, "enclosing walk escaped the candidate path", nil
+		}
+		if !underDeclaredRoots(parent, class) {
+			return false, "enclosing walk escaped declared roots", nil
+		}
+		info, err := os.Lstat(parent)
+		if err != nil {
+			return false, "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return false, "enclosing parent is a symlink", nil
+		}
+		if !info.IsDir() {
+			return false, "enclosing parent is not a directory", nil
+		}
+		if _, ok := named[filepath.Base(parent)]; ok {
+			matches = append(matches, parent)
+		}
+		if marker != "" {
+			_, err := os.Lstat(filepath.Join(parent, marker))
+			if err == nil {
+				sawMarker = true
+				stopped = true
+				break
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				return false, "", err
+			}
+		}
+		current = parent
+	}
+	if !stopped {
+		next := filepath.Dir(current)
+		if next != current && literalParentPrefix(next, current) {
+			return false, "", fmt.Errorf("enclosing walk budget exceeded")
+		}
+	}
+	if marker != "" && !sawMarker {
+		return false, "enclosing walk did not reach a worktree marker", nil
+	}
+	if len(matches) == 0 {
+		return false, "no enclosing container", nil
+	}
+	if len(matches) > 1 {
+		return false, "ambiguous enclosing container", nil
+	}
+	container := matches[0]
+	owner := filepath.Dir(container)
+	if !literalParentPrefix(owner, container) {
+		return false, "enclosing walk escaped the candidate path", nil
+	}
+	if !underDeclaredRoots(owner, class) {
+		return false, "enclosing walk escaped declared roots", nil
+	}
+	ownerInfo, err := os.Lstat(owner)
+	if err != nil {
+		return false, "", err
+	}
+	if ownerInfo.Mode()&os.ModeSymlink != 0 {
+		return false, "container parent is a symlink", nil
+	}
+	if !ownerInfo.IsDir() {
+		return false, "container parent is not a directory", nil
+	}
+	var presentFiles []string
+	for _, name := range requirements.AllOf {
+		present, err := regularFileLiteral(filepath.Join(owner, name))
+		if err != nil {
+			return false, "", err
+		}
+		if !present {
+			return false, "missing " + name + " beside enclosing container", nil
+		}
+		presentFiles = append(presentFiles, name)
+	}
+	if len(requirements.AnyOf) > 0 {
+		one := false
+		for _, name := range requirements.AnyOf {
+			present, err := regularFileLiteral(filepath.Join(owner, name))
+			if err != nil {
+				return false, "", err
+			}
+			if present {
+				one = true
+				presentFiles = append(presentFiles, name)
+			}
+		}
+		if !one {
+			return false, "none of any_of exists beside enclosing container", nil
+		}
+	}
+	return true, fmt.Sprintf("target=%s enclosing_container=%s owner_package=%s sibling_manifest=%s", path, container, owner, strings.Join(presentFiles, ",")), nil
+}
+
+func literalParentPrefix(parent, child string) bool {
+	if parent == string(filepath.Separator) {
+		return filepath.IsAbs(child) && child != parent
+	}
+	return strings.HasPrefix(child, parent+string(filepath.Separator))
+}
+
+func underDeclaredRoots(path string, class config.Class) bool {
+	if len(class.Roots) == 0 {
+		return true
+	}
+	for _, root := range class.Roots {
+		cleaned := filepath.Clean(root.Path)
+		if path == cleaned || literalParentPrefix(cleaned, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func regularFileLiteral(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return false, nil
+		}
+		return info.Mode().IsRegular(), nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 func git(path string, args ...string) ([]byte, int, error) {
@@ -1332,11 +1519,12 @@ func firstReason(condition bool, whenTrue, whenFalse string) string {
 }
 
 func candidateEvidence(candidate Candidate, class config.Class) []string {
-	return []string{
+	details := []string{
 		"safety_gates=passed",
 		"required_sentinels=" + strings.Join(class.RequireSentinels, ","),
 		"age_source=" + class.Age.Source,
 		"age_at=" + candidate.AgeAt,
 		fmt.Sprintf("size_bytes=%d", candidate.SizeBytes),
 	}
+	return append(details, candidate.gateEvidence...)
 }
