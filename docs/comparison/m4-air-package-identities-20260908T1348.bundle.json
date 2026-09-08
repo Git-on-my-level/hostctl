@@ -1,0 +1,191 @@
+{
+  "schema_version": "1.0",
+  "milestone": "packages-authority-identities",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "interval": {
+    "started_at": "2026-09-08T13:47:12Z",
+    "ended_at": "2026-09-08T13:47:14Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:3be0eafc9eed328970774501c0d426e6f5834e2faa368b8b9f2804a32580dd7e"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host",
+    "commit": "e85c3a1fcadc0405e2eaa7ffe641abe36cc7ce7d",
+    "content_digest": "sha256:998d62b55255020cadbcceaecf1f39c9d133a659de36b1cd4012dd0ec78d1995",
+    "state": "dirty"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:0fba5fee307fe858c1ce9f55249f4c8e71f5982cc24ef356b01c87fbc86963f9",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T13:47:13Z",
+        "ended_at": "2026-09-08T13:47:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:e1366bae9cb08df2f29e8a0dbbc9fe54af7b76fa0b61a291a474d754caf96526",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T13:47:13Z",
+        "ended_at": "2026-09-08T13:47:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "packages",
+        "status",
+        "--config",
+        "/Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host"
+      ],
+      "exit_code": 4,
+      "stdout_digest": "sha256:abff54bf3f4b6e97b5854128ab5ecce5416b0fbd8c640155d301fe276c28e12b",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T13:47:13Z",
+        "ended_at": "2026-09-08T13:47:14Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "./hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:1d750df50db16f7d169d8a2383bcef098a0287f14e714ede63ef69bb6248d567",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-08T13:47:14Z",
+        "ended_at": "2026-09-08T13:47:14Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "references",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /references from: ./hostctl packages status --config /Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host exited 4 (ok=false): config_not_ready: packages operations require a ready prescription source"
+    },
+    {
+      "field": "reference_total",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /counts/total from: ./hostctl packages status --config /Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host exited 4 (ok=false): config_not_ready: packages operations require a ready prescription source"
+    },
+    {
+      "field": "reference_present",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /counts/present from: ./hostctl packages status --config /Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host exited 4 (ok=false): config_not_ready: packages operations require a ready prescription source"
+    },
+    {
+      "field": "reference_absent",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /counts/absent from: ./hostctl packages status --config /Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host exited 4 (ok=false): config_not_ready: packages operations require a ready prescription source"
+    },
+    {
+      "field": "reference_current",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /counts/current from: ./hostctl packages status --config /Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host exited 4 (ok=false): config_not_ready: packages operations require a ready prescription source"
+    },
+    {
+      "field": "reference_outdated",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /counts/outdated from: ./hostctl packages status --config /Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host exited 4 (ok=false): config_not_ready: packages operations require a ready prescription source"
+    },
+    {
+      "field": "reference_not_requested",
+      "finding": "unavailable_hostctl",
+      "hostctl_value": null,
+      "incumbent_value": null,
+      "evidence": "hostctl produced no document to read /counts/not_requested from: ./hostctl packages status --config /Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host exited 4 (ok=false): config_not_ready: packages operations require a ready prescription source"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Exact installed formula rack identity and versions with no auto-update",
+        "path": null,
+        "digest": "sha256:d9be833c7d7b2ab30213c05a750f6a2e376cf162e68e857318f180313612471b",
+        "captured_at": "2026-09-08T13:47:12Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Exact installed formula rack identity and versions with no auto-update",
+        "path": null,
+        "digest": "sha256:d9be833c7d7b2ab30213c05a750f6a2e376cf162e68e857318f180313612471b",
+        "captured_at": "2026-09-08T13:47:14Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": false,
+  "notes": [
+    "hostctl_binary \"./hostctl\" resolved to /Users/dazheng/workspace/hostctl/hostctl",
+    "structural quiescence basis: Compare five predeclared package references with independent named Homebrew queries. No package mutation or refresh. Stable capacity identity brackets an active host; exact projected references must agree without numeric tolerance.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:290ef0533fb91a8581020d7718c5617224e32db0957d1734d8515506964cf5f4 after=sha256:290ef0533fb91a8581020d7718c5617224e32db0957d1734d8515506964cf5f4",
+    "recipe /Users/dazheng/workspace/hostctl/docs/comparison/m4-air-package-identities.recipe.json sha256=sha256:9ca9a218c66e6b175af511bd60583c4929843aecee02c5cf0c4642c700491d18",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m4-air-package-identities-20260908T1348.bundle.raw/, one file per digest",
+    "complete = false for 2 reason(s):",
+    "  - command \"./hostctl packages status --config /Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host\" exited 4",
+    "  - the hostctl status command failed, so no status field has a hostctl value: ./hostctl packages status --config /Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host exited 4 (ok=false): config_not_ready: packages operations require a ready prescription source"
+  ]
+}

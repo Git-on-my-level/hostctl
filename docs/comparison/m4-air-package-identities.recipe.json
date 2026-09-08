@@ -4,7 +4,7 @@
   "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
   "host_nick": "m4-air",
   "hostctl_binary": "./hostctl",
-  "config_path": "/Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host",
+  "config_path": "/Volumes/scratch/worktrees/hostctl-package-identities-e85c3a1/docs/comparison/fixtures/darwin-package-identities/host",
   "quiescence": {
     "basis": "Compare five predeclared package references with independent named Homebrew queries. No package mutation or refresh. Stable capacity identity brackets an active host; exact projected references must agree without numeric tolerance.",
     "volatile_pointers": [
@@ -23,7 +23,7 @@
     "incumbent_argv": [
       "/usr/bin/python3",
       "/Users/dazheng/workspace/hostctl/scripts/comparison/incumbent-package-reference-status.py",
-      "/Users/dazheng/workspace/hostctl/docs/comparison/fixtures/darwin-package-identities/host/packages/packages.json",
+      "/Volumes/scratch/worktrees/hostctl-package-identities-e85c3a1/docs/comparison/fixtures/darwin-package-identities/host/packages/packages.json",
       "/opt/homebrew/bin/brew"
     ],
     "incumbent_timeout_seconds": 120,
