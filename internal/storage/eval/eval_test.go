@@ -1256,7 +1256,7 @@ func TestLinkedWorktreeUnregisteredIsNotMatched(t *testing.T) {
 	if err := os.Mkdir(fake, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(fake, ".git"), []byte("gitdir: /tmp/does-not-exist\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(fake, ".git"), []byte("gitdir: "+filepath.Join(root, "missing-admin")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	class := basicClass(root)
@@ -1265,6 +1265,9 @@ func TestLinkedWorktreeUnregisteredIsNotMatched(t *testing.T) {
 	class.HandlerParameters.Discovery = config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}
 	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
 	report := Evaluate("trees", class, time.Now().Add(time.Second))
+	if report.State != "healthy" {
+		t.Fatalf("unregistered non-candidate poisoned confirmed sibling evaluation: state=%s evidence=%+v", report.State, report.EvidenceSample)
+	}
 	if report.DiscoveredCandidates != 2 {
 		t.Fatalf("discovered=%d want 2 (linked + fake): state=%s evidence=%+v", report.DiscoveredCandidates, report.State, report.EvidenceSample)
 	}

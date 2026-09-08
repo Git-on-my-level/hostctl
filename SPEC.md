@@ -1202,6 +1202,13 @@ two directions and each is a typed finding, never a merge:
   root. It is reported as the early-warning form of scope drift and is not
   acted on.
 
+Only confirmed registered candidates contribute repositories to the subsequent
+registry scope observation. An unregistered leftover remains a visible
+non-candidate; its missing administration directory must not make confirmed
+sibling repositories unevaluable. Errors reading a confirmed repository remain
+indeterminate. Bounded evidence samples preserve failure explanations ahead of
+ordinary retention or scope observations.
+
 **Gates.** Each is a typed, conjunctive vocabulary entry under §10.2.
 Composition is conjunction only; there is no `or` and no `not`.
 

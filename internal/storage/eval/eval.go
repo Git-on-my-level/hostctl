@@ -809,13 +809,6 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 			return nil
 		}
 		report.DiscoveredCandidates++
-		if gitDir, err := vcs.AdminDirContext(ctx, path); err == nil {
-			if common, err := vcs.CommonGitDirContext(ctx, gitDir); err == nil {
-				report.encounteredGitDirs[common] = struct{}{}
-			} else {
-				report.encounteredGitDirs[gitDir] = struct{}{}
-			}
-		}
 		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 		if err != nil {
 			report.State = "indeterminate"
@@ -825,6 +818,15 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 		if !registered {
 			addEvidence(report, path, "worktree_unregistered", "registry does not claim this path")
 			return filepath.SkipDir
+		}
+		// Only a confirmed candidate supplies a repository for scope observation.
+		// A stale .git pointer is already classified as unregistered above.
+		if gitDir, err := vcs.AdminDirContext(ctx, path); err == nil {
+			if common, err := vcs.CommonGitDirContext(ctx, gitDir); err == nil {
+				report.encounteredGitDirs[common] = struct{}{}
+			} else {
+				report.encounteredGitDirs[gitDir] = struct{}{}
+			}
 		}
 		matched = append(matched, path)
 		return filepath.SkipDir
@@ -838,7 +840,12 @@ func reportOutsideScope(ctx context.Context, class config.Class, report *Report)
 		roots = append(roots, root.Path)
 	}
 	seen := map[string]bool{}
+	gitDirs := make([]string, 0, len(report.encounteredGitDirs))
 	for gitDir := range report.encounteredGitDirs {
+		gitDirs = append(gitDirs, gitDir)
+	}
+	sort.Strings(gitDirs)
+	for _, gitDir := range gitDirs {
 		if err := ctx.Err(); err != nil {
 			markContextFailure(report, err)
 			return
@@ -1754,8 +1761,22 @@ func rootsHealthy(roots []RootReport) bool {
 }
 
 func addEvidence(report *Report, path, outcome string, details ...string) {
+	evidence := Evidence{path, outcome, details}
 	if len(report.EvidenceSample) < evidenceLimit {
-		report.EvidenceSample = append(report.EvidenceSample, Evidence{path, outcome, details})
+		report.EvidenceSample = append(report.EvidenceSample, evidence)
+		return
+	}
+	// A bounded sample must still explain why evaluation could not finish.
+	// Ordinary registry/retention facts must not crowd out failure evidence.
+	if outcome != "indeterminate" && outcome != "worktree_indeterminate" {
+		return
+	}
+	for i := len(report.EvidenceSample) - 1; i >= 0; i-- {
+		old := report.EvidenceSample[i].Outcome
+		if old != "indeterminate" && old != "worktree_indeterminate" {
+			report.EvidenceSample[i] = evidence
+			return
+		}
 	}
 }
 
