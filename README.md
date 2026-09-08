@@ -122,7 +122,10 @@ JSON files. A secrets-only host no longer requires a storage file. The managed c
 cache: edit and review in the private authoring repository, then run `config
 source update`. Status and context expose the applied/checkout commits,
 cleanliness, selected file, and content digests. Read-only commands never
-fetch. Update is explicit and fast-forward only. An already-enrolled host may
+fetch. Update is explicit and fast-forward only. A mutating update that holds the
+overlap lock writes `last-attempt.json` in the managed source base when the
+attempt closes, so the last outcome is a bounded owner-only file rather than
+`state.json` mtime or an append-only log. An already-enrolled host may
 install a separate native timer that invokes that same update; it does not
 fetch from storage auto or from read-only commands, and it does not init,
 change remotes, or pull a binary.

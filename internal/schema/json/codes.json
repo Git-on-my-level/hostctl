@@ -578,6 +578,11 @@
       "meaning": "The managed config-source data directory could not be resolved for this user and platform, so no managed source can be read or written.",
       "remediation": "Ensure the invoking user has a home directory (and an absolute XDG_DATA_HOME on Linux); pass --config to bypass the managed source for read-only commands."
     },
+    "config_source_receipt_write_failed": {
+      "kind": "error",
+      "meaning": "config source update closed an attempt but could not atomically write the owner-only last-attempt receipt, so observers must not treat this run as proven success.",
+      "remediation": "Repair ownership, mode, and free space of the managed source base, inspect last-attempt.json, then re-run `hostctl config source update`."
+    },
     "config_source_ref_invalid": {
       "kind": "error",
       "meaning": "config source init refused because the supplied ref is not a valid Git ref name.",

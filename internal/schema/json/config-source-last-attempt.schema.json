@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/config-source-last-attempt/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "started_at", "finished_at", "ok", "outcome", "codes"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "started_at": {"type": "string", "format": "date-time"},
+    "finished_at": {"type": "string", "format": "date-time"},
+    "ok": {"type": "boolean"},
+    "outcome": {"enum": ["succeeded", "refused", "failed"]},
+    "codes": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {"type": "string", "pattern": "^[a-z0-9_]{1,64}$"}
+    },
+    "applied_commit": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"}
+  }
+}
