@@ -1681,22 +1681,241 @@ func TestStorageApplyRotatesTheJournalForANewPlan(t *testing.T) {
 	}
 }
 
-func TestDirectoryUnitApplyWorktreeProbesUseOperationContext(t *testing.T) {
+func TestDirectoryUnitApplyWorktreeProbesUseBoundedContext(t *testing.T) {
 	source, err := os.ReadFile("apply.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(source)
-	for _, leftover := range []string{"vcs.IsLinkedWorktree(action.Path)", "vcs.IsRegisteredLinked(action.Path)"} {
+	for _, leftover := range []string{"vcs.IsLinkedWorktree(action.Path)", "vcs.IsRegisteredLinked(action.Path)", "vcs.IsLinkedWorktreeContext(operationContext, action.Path)", "vcs.IsRegisteredLinkedContext(operationContext, action.Path)"} {
 		if strings.Contains(text, leftover) {
-			t.Fatalf("directory-unit apply still probes worktrees outside operationContext: %s", leftover)
+			t.Fatalf("directory-unit apply still probes worktrees on an unbounded or shared operation context: %s", leftover)
 		}
 	}
-	for _, required := range []string{"vcs.IsLinkedWorktreeContext(operationContext, action.Path)", "vcs.IsRegisteredLinkedContext(operationContext, action.Path)"} {
+	for _, required := range []string{"vcs.IsLinkedWorktreeContext(probeCtx, action.Path)", "vcs.IsRegisteredLinkedContext(probeCtx, action.Path)"} {
 		if !strings.Contains(text, required) {
-			t.Fatalf("directory-unit apply must probe worktrees under operationContext: missing %s", required)
+			t.Fatalf("directory-unit apply must probe worktrees under a distinct probe window: missing %s", required)
 		}
 	}
+}
+
+func TestApplyStageTimeoutDirectoryUsesRemainingParentCap(t *testing.T) {
+	remaining := 90 * time.Second
+	if got := applyStageTimeout(false, remaining); got != applyPointOperationTimeout {
+		t.Fatalf("ordinary timeout=%s want %s", got, applyPointOperationTimeout)
+	}
+	if got := applyStageTimeout(true, remaining); got != remaining {
+		t.Fatalf("directory timeout=%s want remaining %s", got, remaining)
+	}
+	if got := applyStageTimeout(true, 5*time.Second); got != 5*time.Second {
+		t.Fatalf("directory must still cap at remaining overall, got %s", got)
+	}
+	if got := applyStageTimeout(false, 5*time.Second); got != 5*time.Second {
+		t.Fatalf("ordinary remaining below the 30s cap must stay remaining, got %s", got)
+	}
+	if got := applyStageTimeout(true, 0); got != 0 {
+		t.Fatalf("expired remaining must be zero, got %s", got)
+	}
+}
+
+func TestStorageApplyMeasurementDeadlineDoesNotStartMutation(t *testing.T) {
+	fixture := newDirectoryUnitApplyFixture(t)
+	app := fixture.mutatingApp()
+	artifact := fixture.planWithApp(t, app)
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Operation != "remove_directory" || artifact.Actions[0].Path != artifact.Actions[0].CandidateRoot {
+		t.Fatalf("fixture must plan one directory unit, got %+v", artifact.Actions)
+	}
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+	clock := fixture.now
+	deadline := clock.Add(time.Minute)
+	app.Now = func() time.Time { return clock }
+	app.ApplyBudget = &ApplyBudget{Deadline: deadline}
+	removed := 0
+	app.ApplyMeasure = func(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {
+		if !directoryUnit {
+			t.Fatal("measurement must see a directory unit")
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("measure context must inherit a parent deadline")
+		}
+		clock = deadline
+		return 42, nil
+	}
+	app.ApplyRemoveDirectory = func(ctx context.Context, path string) error {
+		removed++
+		return nil
+	}
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if removed != 0 {
+		t.Fatalf("measurement exhaustion started %d removals", removed)
+	}
+	if _, err := os.Lstat(artifact.Actions[0].Path); err != nil {
+		t.Fatalf("target was mutated after measurement exhausted the deadline: %v", err)
+	}
+	if exit != contract.ExitPartial || len(envelope.Errors) != 1 || envelope.Errors[0].Code != applyOperationTimeoutCode {
+		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	result := mutatingResultOf(t, envelope)
+	if result.Summary.Applied != 0 || result.Summary.Failed != 0 || result.Summary.SkippedGate != 1 || result.Summary.MeasuredBytes != 0 {
+		t.Fatalf("summary=%+v", result.Summary)
+	}
+	if len(result.Actions) != 1 {
+		t.Fatalf("actions=%+v", result.Actions)
+	}
+	code, _ := splitActionReason(result.Actions[0].Reason)
+	if result.Actions[0].Result != string(apply.ResultSkippedGate) || code != applyOperationTimeoutCode {
+		t.Fatalf("action=%+v", result.Actions[0])
+	}
+}
+
+func TestStorageApplyDirectoryAndPointTimeoutsPropagateParentDeadline(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		fixture := newDirectoryUnitApplyFixture(t)
+		app := fixture.mutatingApp()
+		artifact := fixture.planWithApp(t, app)
+		planPath := writePlanFile(t, artifact)
+		provisionApplyLock(t)
+		overall := 90 * time.Second
+		app.ApplyBudget = &ApplyBudget{Deadline: fixture.now.Add(overall)}
+		var measureRemaining, removeRemaining time.Duration
+		app.ApplyMeasure = func(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {
+			if !directoryUnit {
+				t.Fatal("directory plan measured as a point target")
+			}
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Fatal("measure context missing deadline")
+			}
+			measureRemaining = time.Until(deadline)
+			return 20, nil
+		}
+		app.ApplyRemoveDirectory = func(ctx context.Context, path string) error {
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Fatal("remove context missing deadline")
+			}
+			removeRemaining = time.Until(deadline)
+			return os.RemoveAll(path)
+		}
+		envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+		if exit != contract.ExitOK {
+			t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+		}
+		if measureRemaining < overall-5*time.Second || measureRemaining > overall+time.Second {
+			t.Fatalf("directory measure window %s want ~%s from parent", measureRemaining, overall)
+		}
+		if removeRemaining < overall-5*time.Second || removeRemaining > overall+time.Second {
+			t.Fatalf("directory remove window %s want ~%s from parent, distinct from the 30s point cap", removeRemaining, overall)
+		}
+		result := mutatingResultOf(t, envelope)
+		if result.Summary.Applied != 1 || result.Summary.MeasuredBytes != 20 {
+			t.Fatalf("summary=%+v", result.Summary)
+		}
+	})
+	t.Run("ordinary", func(t *testing.T) {
+		fixture := newApplyFixture(t)
+		app := fixture.mutatingApp()
+		planPath := writePlanFile(t, fixture.planWithApp(t, app))
+		provisionApplyLock(t)
+		overall := 90 * time.Second
+		app.ApplyBudget = &ApplyBudget{Deadline: fixture.now.Add(overall)}
+		var pointRemaining time.Duration
+		app.ApplyMeasure = func(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {
+			if directoryUnit {
+				t.Fatal("expanded plan measured as a directory unit")
+			}
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Fatal("point measure context missing deadline")
+			}
+			remaining := time.Until(deadline)
+			if pointRemaining == 0 || remaining < pointRemaining {
+				pointRemaining = remaining
+			}
+			return measureReclaimable(ctx, path, info, false)
+		}
+		app.ApplyRemove = func(path string) error { return os.Remove(path) }
+		envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+		if exit != contract.ExitOK {
+			t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+		}
+		if pointRemaining > applyPointOperationTimeout+time.Second || pointRemaining < applyPointOperationTimeout-5*time.Second {
+			t.Fatalf("ordinary window %s want the 30s cap, not the %s parent remainder", pointRemaining, overall)
+		}
+	})
+}
+
+func TestStorageApplyDirectoryRemovalTimeoutIsFailedNotReclaimed(t *testing.T) {
+	fixture := newDirectoryUnitApplyFixture(t)
+	app := fixture.mutatingApp()
+	artifact := fixture.planWithApp(t, app)
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+	app.ApplyMeasure = func(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {
+		return 99, nil
+	}
+	app.ApplyRemoveDirectory = func(ctx context.Context, path string) error {
+		return context.DeadlineExceeded
+	}
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if exit != contract.ExitPartial || len(envelope.Errors) != 1 || envelope.Errors[0].Code != applyOperationTimeoutCode {
+		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	result := mutatingResultOf(t, envelope)
+	if result.Summary.Applied != 0 || result.Summary.Failed != 1 || result.Summary.MeasuredBytes != 0 {
+		t.Fatalf("timed-out removal must not claim planned bytes: %+v", result.Summary)
+	}
+	code, _ := splitActionReason(result.Actions[0].Reason)
+	if result.Actions[0].Result != string(apply.ResultFailed) || code != applyOperationTimeoutCode {
+		t.Fatalf("action=%+v", result.Actions[0])
+	}
+	if _, err := os.Lstat(artifact.Actions[0].Path); err != nil {
+		t.Fatalf("injection must not mutate the target: %v", err)
+	}
+}
+
+func newDirectoryUnitApplyFixture(t *testing.T) *applyFixture {
+	t.Helper()
+	root := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = resolved
+	fixture := &applyFixture{
+		root:      root,
+		targets:   filepath.Join(root, "targets"),
+		configDir: filepath.Join(root, "config"),
+		hostID:    "darwin:LIVE",
+		now:       fixtureNow(),
+	}
+	venv := filepath.Join(fixture.targets, "venv")
+	if err := os.MkdirAll(filepath.Join(venv, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(venv, "lib", "mod.py"), []byte("xxxxxxxxxxxxxxxxxxxx"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(fixture.configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	class := fmt.Sprintf(`{"eligibility":"auto","handler":"bounded_tree","handler_parameters":{"discovery":{"mode":"bounded"},"sub_actions":[]},`+
+		`"roots":[{"path":%q,"max_depth":1,"all_children":true,"exclude_names":[]}],"name_globs":[],"protect_markers":[],"disposable_markers":[],`+
+		`"sentinels":{},"require_sentinels":[],"age":{"source":"self","min_age_hours":0,"exclude_globs":[]},"exact_pins":[],`+
+		`"coverage":{"min_discovered_items":1,"min_matched_items":1},"description":"directory-unit apply fixture"}`, fixture.targets)
+	contents := fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,`+
+		`"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},`+
+		`"plans":{"max_age_minutes":30},"automatic":{"max_items":1,"max_bytes_gib":200},"classes":{"targets":%s}}`,
+		fixture.hostID, fixture.now.Add(-time.Hour).Format(time.RFC3339), fixture.now.Add(time.Hour).Format(time.RFC3339), class)
+	appWriteConfig(t, fixture.configDir, contents)
+	appInitGit(t, fixture.configDir)
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	if err := os.MkdirAll(filepath.Join(root, "home"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "home", ".local", "state"))
+	return fixture
 }
 
 func TestReclaimableBytesCountsDirectoryTree(t *testing.T) {
@@ -1727,4 +1946,39 @@ func (clearLsofApplyRunner) Run(ctx context.Context, name string, args ...string
 		return darwinapfs.ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
 	}
 	return darwinapfs.ExecApplyProbeRunner{}.Run(ctx, name, args...)
+}
+
+func TestStorageApplyRechecksDirectoryIdentityAfterMeasurement(t *testing.T) {
+	fixture := newDirectoryUnitApplyFixture(t)
+	app := fixture.mutatingApp()
+	artifact := fixture.planWithApp(t, app)
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+	target := artifact.Actions[0].Path
+	app.ApplyMeasure = func(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {
+		if err := os.Rename(path, path+"-original"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "new-work"), []byte("preserve"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return 20, nil
+	}
+	removed := 0
+	app.ApplyRemoveDirectory = func(ctx context.Context, path string) error { removed++; return os.RemoveAll(path) }
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	if removed != 0 || exit != contract.ExitPartial {
+		t.Fatalf("removed=%d exit=%d envelope=%+v", removed, exit, envelope)
+	}
+	data, err := os.ReadFile(filepath.Join(target, "new-work"))
+	if err != nil || string(data) != "preserve" {
+		t.Fatalf("replacement mutated: data=%q err=%v", data, err)
+	}
+	result := mutatingResultOf(t, envelope)
+	if result.Summary.MeasuredBytes != 0 || result.Summary.SkippedGate != 1 {
+		t.Fatalf("summary=%+v", result.Summary)
+	}
 }

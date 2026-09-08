@@ -813,7 +813,9 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 		if strings.HasPrefix(lower, "service-account") || strings.HasPrefix(lower, "service_account") {
 			// A dependency may legitimately expose a source module with this
 			// conventional name, while a JSON document is credential material.
-			if !dependency || !serviceAccountSourceModule(lower) {
+			// Keep source modules from the common Python and JS/TS SDKs out of
+			// the false-positive path; credential documents still block.
+			if !dependency || !dependencySourceModule(lower) {
 				return component
 			}
 		}
@@ -832,10 +834,12 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 	return ""
 }
 
-// Source modules in dependency trees are code, like the existing Python SDK
-// exception. Credential documents and names outside dependency trees still block.
-func serviceAccountSourceModule(name string) bool {
-	for _, suffix := range []string{".py", ".pyc", ".js", ".mjs", ".cjs", ".ts", ".js.map", ".mjs.map", ".cjs.map", ".ts.map"} {
+func dependencySourceModule(name string) bool {
+	// Declaration and source maps retain the source extension at the end of
+	// their name (`.d.mts`, `.ts.map`), so strip one map suffix before the
+	// extension check. JSON and other data documents remain protected.
+	name = strings.TrimSuffix(name, ".map")
+	for _, suffix := range []string{".py", ".pyc", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".cts"} {
 		if strings.HasSuffix(name, suffix) {
 			return true
 		}

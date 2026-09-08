@@ -487,6 +487,12 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	if remove == nil {
 		remove = os.Remove
 	}
+	applyRemaining := budget.Deadline.Sub(a.Now())
+	if applyRemaining < 0 {
+		applyRemaining = 0
+	}
+	applyParent, cancelApply := context.WithTimeout(context.Background(), applyRemaining)
+	defer cancelApply()
 	// A directory unit is one remove_directory action whose path is the
 	// candidate root and which stands for the whole tree beneath it. Apply may
 	// execute it recursively only when no other action of the same candidate
@@ -560,6 +566,46 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 					report.Decision, report.Result, report.Reason = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate), reason
 					break
 				}
+				directoryUnit := action.Operation == "remove_directory" && action.Path == action.CandidateRoot &&
+					candidateDirectoryUnit[action.CandidateRoot] && !candidateOtherInTree[action.CandidateRoot]
+				measureTimeout := applyStageTimeout(directoryUnit, budget.Deadline.Sub(a.Now()))
+				measureCtx, cancelMeasure := applyDeadlineContext(applyParent, measureTimeout)
+				measuredBytes, measureErr := a.measureReclaimable(measureCtx, action.Path, info, directoryUnit)
+				cancelMeasure()
+				if measureErr != nil {
+					report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+					if isApplyTimeout(measureErr) {
+						report.Reason = applyTimeoutReason("bounded measurement", measureErr)
+					} else {
+						report.Reason = "bounded_measurement_failed: " + measureErr.Error()
+					}
+					break
+				}
+				if applyParent.Err() != nil || !a.Now().Before(budget.Deadline) {
+					report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+					report.Reason = applyTimeoutReason("bounded measurement", context.DeadlineExceeded)
+					break
+				}
+				// Recursive measurement may be slow. Re-read the target and prescription
+				// afterward, then run identity, claims and candidate safety checks below.
+				if directoryUnit {
+					current, _ = a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+					if configChanged(source, current) {
+						report.Decision, report.Result = decisionIndeterminate, string(apply.ResultSkippedGate)
+						report.Reason = "the prescription source changed during directory measurement"
+						break
+					}
+					info, lstatErr = os.Lstat(action.Path)
+					if lstatErr != nil {
+						report.Decision, report.Result = decisionIndeterminate, string(apply.ResultSkippedGate)
+						report.Reason = fmt.Sprintf("target could not be re-examined after directory measurement: %v", lstatErr)
+						break
+					}
+					if reason := symlinkParentReason(action.Path); reason != "" {
+						report.Decision, report.Result, report.Reason = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate), reason
+						break
+					}
+				}
 				stat, ok := info.Sys().(*syscall.Stat_t)
 				if !ok {
 					report.Decision, report.Result = decisionIndeterminate, string(apply.ResultSkippedGate)
@@ -626,11 +672,75 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								break
 							}
 						}
+						doRemove := remove
+						var cancelRemove context.CancelFunc
+						if directoryUnit {
+							removeTimeout := applyStageTimeout(true, budget.Deadline.Sub(a.Now()))
+							var removeCtx context.Context
+							removeCtx, cancelRemove = applyDeadlineContext(applyParent, removeTimeout)
+							if a.ApplyRemoveDirectory != nil {
+								doRemove = func(path string) error { return a.ApplyRemoveDirectory(removeCtx, path) }
+							} else if a.ApplyRemove == nil {
+								doRemove = func(path string) error {
+									_, err := boundedexec.Run(removeCtx, "", nil, removeTimeout, "/bin/rm", "-rf", "--", path)
+									return err
+								}
+							}
+							probeTimeout := applyStageTimeout(false, budget.Deadline.Sub(a.Now()))
+							probeCtx, cancelProbe := applyDeadlineContext(applyParent, probeTimeout)
+							linked, linkErr := vcs.IsLinkedWorktreeContext(probeCtx, action.Path)
+							if linkErr != nil {
+								cancelProbe()
+								cancelRemove()
+								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+								if isApplyTimeout(linkErr) {
+									report.Reason = applyTimeoutReason("linked-worktree probe", linkErr)
+								} else {
+									report.Reason = fmt.Sprintf("linked-worktree marker could not be examined: %v", linkErr)
+								}
+								break
+							}
+							if linked {
+								registered, regErr := vcs.IsRegisteredLinkedContext(probeCtx, action.Path)
+								if regErr != nil {
+									cancelProbe()
+									cancelRemove()
+									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+									if isApplyTimeout(regErr) {
+										report.Reason = applyTimeoutReason("linked-worktree registry probe", regErr)
+									} else {
+										report.Reason = fmt.Sprintf("git worktree registry could not be examined: %v", regErr)
+									}
+									break
+								}
+								if !registered {
+									cancelProbe()
+									cancelRemove()
+									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+									report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
+									break
+								}
+								doRemove = func(path string) error { return vcs.RemoveLinkedContext(removeCtx, path) }
+							}
+							cancelProbe()
+
+						}
+						if applyParent.Err() != nil || !a.Now().Before(budget.Deadline) {
+							if cancelRemove != nil {
+								cancelRemove()
+							}
+							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+							report.Reason = applyTimeoutReason("pre-mutation deadline", context.DeadlineExceeded)
+							break
+						}
 						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
 						if recordErr == nil {
 							recordErr = journal.Append(started)
 						}
 						if recordErr != nil {
+							if cancelRemove != nil {
+								cancelRemove()
+							}
 							report.Result = string(apply.ResultUncertain)
 							report.Reason = "journal start record was not durable; syscall was not attempted: " + recordErr.Error()
 							result.Actions = append(result.Actions, report)
@@ -638,55 +748,21 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
 							return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, contract.ExitOperational, "apply_journal_failed", report.Reason, "")
 						}
-						directoryUnit := a.ApplyRemove == nil && action.Operation == "remove_directory" && action.Path == action.CandidateRoot &&
-							candidateDirectoryUnit[action.CandidateRoot] && !candidateOtherInTree[action.CandidateRoot]
-						remaining := budget.Deadline.Sub(a.Now())
-						if remaining > 30*time.Second {
-							remaining = 30 * time.Second
+						removeErr := doRemove(action.Path)
+						if cancelRemove != nil {
+							cancelRemove()
 						}
-						operationContext, cancelOperation := context.WithTimeout(context.Background(), remaining)
-						defer cancelOperation()
-						measuredBytes, measureErr := measureReclaimable(operationContext, action.Path, info, directoryUnit)
-						if measureErr != nil {
-							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-							report.Reason = "bounded_measurement_failed: " + measureErr.Error()
-							cancelOperation()
-							break
-						}
-						doRemove := remove
-						if directoryUnit {
-							doRemove = func(path string) error {
-								_, err := boundedexec.Run(operationContext, "", nil, 30*time.Second, "/bin/rm", "-rf", "--", path)
-								return err
+						if removeErr != nil {
+							report.Result = string(apply.ResultFailed)
+							if isApplyTimeout(removeErr) {
+								report.Reason = applyTimeoutReason("directory removal", removeErr)
+							} else {
+								report.Reason = removeErr.Error()
 							}
-							linked, linkErr := vcs.IsLinkedWorktreeContext(operationContext, action.Path)
-							if linkErr != nil {
-								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-								report.Reason = fmt.Sprintf("linked-worktree marker could not be examined: %v", linkErr)
-								break
-							}
-							if linked {
-								registered, regErr := vcs.IsRegisteredLinkedContext(operationContext, action.Path)
-								if regErr != nil {
-									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-									report.Reason = fmt.Sprintf("git worktree registry could not be examined: %v", regErr)
-									break
-								}
-								if !registered {
-									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-									report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
-									break
-								}
-								doRemove = func(path string) error { return vcs.RemoveLinkedContext(operationContext, path) }
-							}
-						}
-						if removeErr := doRemove(action.Path); removeErr != nil {
-							report.Result, report.Reason = string(apply.ResultFailed), removeErr.Error()
 						} else {
 							report.MeasuredBytes = measuredBytes
 							report.Result = string(apply.ResultApplied)
 						}
-						cancelOperation()
 					} else {
 						report.Result = string(decision.Result())
 					}
@@ -724,6 +800,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		code, message = "apply_budget_limited", "an apply budget stopped the run before every planned action was processed"
 	} else if result.Summary.Failed+result.Summary.SkippedGate+result.Summary.Uncertain > 0 {
 		exit, code, message = contract.ExitPartial, "apply_partial", "one or more planned actions failed, were skipped, or remain uncertain"
+		if unappliedOnly(result, applyOperationTimeoutCode) {
+			code, message = "apply_operation_timeout", "a planned action exceeded its remaining apply deadline"
+		}
 	}
 	return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, exit, code, message, limitedReason)
 }
@@ -905,6 +984,62 @@ func applyBudgetReason(b ApplyBudget, items int, bytes int64, probes int, action
 	}
 }
 
+const applyOperationTimeoutCode = "apply_operation_timeout"
+const applyPointOperationTimeout = 30 * time.Second
+
+func applyStageTimeout(directoryUnit bool, remaining time.Duration) time.Duration {
+	if remaining <= 0 {
+		return 0
+	}
+	if directoryUnit {
+		return remaining
+	}
+	if remaining > applyPointOperationTimeout {
+		return applyPointOperationTimeout
+	}
+	return remaining
+}
+
+func applyDeadlineContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if timeout <= 0 {
+		ctx, cancel := context.WithCancel(parent)
+		cancel()
+		return ctx, cancel
+	}
+	return context.WithTimeout(parent, timeout)
+}
+
+func isApplyTimeout(err error) bool {
+	return err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled))
+}
+
+func applyTimeoutReason(stage string, err error) string {
+	detail := stage + " exceeded its remaining apply deadline"
+	if err != nil {
+		detail += ": " + err.Error()
+	}
+	return applyOperationTimeoutCode + ": " + detail
+}
+
+func unappliedOnly(result mutatingApplyResult, want string) bool {
+	found := false
+	for _, action := range result.Actions {
+		switch apply.Result(action.Result) {
+		case apply.ResultApplied, apply.ResultAlreadyAbsent:
+			continue
+		}
+		code, _ := splitActionReason(action.Reason)
+		if code != want {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 func appendBudgetResults(result *mutatingApplyResult, actions []storageplan.Action, start int, reason string) {
 	appendStoppedResults(result, actions, start, "not attempted because the "+reason+" budget bound the run")
 }
@@ -1031,6 +1166,8 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 		switch code {
 		case "apply_budget_limited":
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_budget_limited", Message: message, Details: map[string]any{}})
+		case "apply_operation_timeout":
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_operation_timeout", Message: message, Details: unappliedDetails(result)})
 		case "apply_journal_failed":
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_journal_failed", Message: message, Details: map[string]any{}})
 		case "apply_lock_unavailable":
@@ -1355,6 +1492,14 @@ func reclaimableBytes(path string, info os.FileInfo, directoryUnit bool) int64 {
 	value, _ := measureReclaimable(ctx, path, info, directoryUnit)
 	return value
 }
+
+func (a *App) measureReclaimable(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {
+	if a != nil && a.ApplyMeasure != nil {
+		return a.ApplyMeasure(ctx, path, info, directoryUnit)
+	}
+	return measureReclaimable(ctx, path, info, directoryUnit)
+}
+
 func measureReclaimable(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {
 	if info == nil {
 		return 0, nil

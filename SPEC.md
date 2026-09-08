@@ -333,6 +333,17 @@ inode pinning, are what authorise the subtree. The action's recorded size MUST
 be the tree's apparent regular-file bytes at plan time so budgets and the
 reclaim journal describe the tree, not the directory inode.
 
+Ordinary exact-target apply measurement uses a 30-second operation window.
+A directory unit's recursive measurement and recursive removal receive
+distinct windows, each independently capped by the remaining frozen-plan apply
+deadline (`expires_at`) rather than sharing one 30-second context. Ordinary
+point measurements remain at 30 seconds. Measurement that exhausts that overall
+deadline MUST NOT start the removal. After recursive measurement, apply re-reads
+the target identity and prescription, then evaluates claims and candidate safety
+before removal. A timeout is `apply_operation_timeout`;
+the run is partial, and measured reclaim bytes are recorded only for a
+completed removal, never the whole planned size of a timed-out tree.
+
 `apply` MUST reject the whole plan before acting when its digest is wrong; its
 host, class, adapter major version, or config digest differs; its timestamps are
 expired or implausibly in the future; it was truncated; required capabilities

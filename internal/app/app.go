@@ -85,6 +85,10 @@ type App struct {
 	// uses os.Remove with no callback.
 	ApplyRemove       func(string) error
 	ApplyBeforeAction func(int, storageplan.Action)
+	// ApplyMeasure and ApplyRemoveDirectory are test seams for directory-unit
+	// measurement and recursive removal. Production leaves them nil.
+	ApplyMeasure         func(context.Context, string, os.FileInfo, bool) (int64, error)
+	ApplyRemoveDirectory func(context.Context, string) error
 	// ApplyBudget is an optional invocation budget used by fault-injection tests.
 	// Production derives item, byte, time, and probe ceilings from the frozen
 	// plan; callers cannot weaken them through argv.
