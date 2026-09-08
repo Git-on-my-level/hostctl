@@ -190,3 +190,28 @@ apparent, older than 72 hours) and exact recovery receipts are retained in the
 recovery directory. Approval and a fresh exact-target recheck remain required.
 The UV archive and QA-app prescription changes passed validation, but their
 final live apply outcomes and the large JavaScript class are not yet verified.
+
+### 2026-09-08 bounded-pressure canary
+
+The M5 canary adopted the published native Darwin/arm64 `v0.5.11` artifact
+(SHA-256 `334f8277f214c0e28b62c2f42a4aa8c29608a73c29ce14c1dbf0a947877cbf37`).
+`hostctl context` and `storage status` report the ready M5 prescription at
+config commit `35d3f1676bbabd51c6d68d80fd13567a386d9c2b`; the loaded
+`dev.hostctl.storage-auto` LaunchAgent points at the installed symlink, runs
+hourly, and retains its 04:15 calendar trigger.
+
+The bounded evaluator and candidate-local artifact repairs were exercised from
+the pressure branch (`8798a99`, `cbf8758`, `84d85ca`) and are included in the
+published release. A dependency batch applied 71 directories and held four
+real `.env` candidates. A subsequent cache batch applied 500 stale UV archive
+entries. The dependency batch measured 208.9 GB but the APFS container gained
+2.39 GB, confirming that worktree and package trees share APFS extents; the
+cache batch measured 52.4 MB and observed 47.6 MB. No whole worktree, model,
+Tart, or review-class path was removed.
+
+At the final checkpoint the shared disk3 APFS container had about 666 GB free,
+below the 1 TB objective. The remaining gap is physical storage in excluded
+model/Tart/package caches and Data-volume consumers; whole-worktree review is
+unplannable while Git state is dirty, detached, unregistered, or indeterminate.
+Those paths require an owner-approved, exact-target cleanup and are not made
+automatic by this canary.
