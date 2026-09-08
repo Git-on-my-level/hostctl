@@ -342,8 +342,10 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 	if len(tracked) != 0 {
 		return unsafeApply("tracked_content_present", "git reported tracked content at or below the exact target")
 	}
-	// Compact only an exact generated tree. Broader parents still need Git's
+	// Compact only generated-tree candidates. Broader parents still need Git's
 	// leaf listing to distinguish allowlisted artifacts from unrelated data.
+	// Inner compiler-output paths such as `.build/debug` are generated trees
+	// too: `--directory` keeps their listings inside the authority output bound.
 	ignoredArgs := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard"}
 	if info.IsDir() && generatedArtifactPath(rel) {
 		ignoredArgs = append(ignoredArgs, "--directory")
@@ -353,13 +355,29 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 	if !verdict.Safe {
 		return verdict
 	}
+	inspectedExactTarget := false
 	for _, ignoredRel := range ignored {
-		if !withinLiteralPath(rel, ignoredRel) {
-			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the exact target")
+		if withinLiteralPath(rel, ignoredRel) {
+			if verdict := probeIgnoredEntryContext(ctx, repo, ignoredRel); !verdict.Safe {
+				return verdict
+			}
+			continue
 		}
-		if verdict := probeIgnoredEntryContext(ctx, repo, ignoredRel); !verdict.Safe {
-			return verdict
+		// Compact listings of an inner generated tree can name the enclosing
+		// ignored directory (`.build/` for a probe of `.build/debug`) rather
+		// than the pathspec. Walking that parent would inspect siblings such as
+		// checkouts. Inspect the exact target, never the parent or a cousin.
+		if generatedArtifactPath(rel) && withinLiteralPath(ignoredRel, rel) {
+			if inspectedExactTarget {
+				continue
+			}
+			if verdict := probeIgnoredDirectoryContext(ctx, repo, path); !verdict.Safe {
+				return verdict
+			}
+			inspectedExactTarget = true
+			continue
 		}
+		return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the exact target")
 	}
 	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open handles, tracked content, ignored allowlist, and credential probes completed for the exact target"}
 }

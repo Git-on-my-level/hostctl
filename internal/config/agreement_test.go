@@ -43,6 +43,9 @@ var knownDivergences = map[string]string{
 	"divergent-marker-both-polarities":            "go-stricter: disjointness of protect_markers and disposable_markers compares two arrays against each other",
 	"divergent-require-undefined-sentinel":        "go-stricter: require_sentinels entries must be keys of the sibling sentinels object; JSON Schema has no cross-member key reference",
 	"divergent-artifact-name-without-parent-rule": "go-stricter: every discovery.artifact_names entry must be a key of a required parent_has_file sentinel's parent_files_by_candidate, two levels away",
+	"divergent-enclosing-artifact-unmapped":       "go-stricter: every discovery.artifact_names entry must be a key of a required enclosing_container_has_file sentinel's parent_files_by_candidate, two levels away",
+	"divergent-artifact-container-overlap":        "go-stricter: a required enclosing_container_has_file sentinel's container_names must be disjoint from discovery.artifact_names",
+	"divergent-parent-has-file-container-names":   "go-stricter: container_names is only valid on enclosing_container_has_file; JSON Schema cannot forbid a sibling property by sibling type without the unsupported not keyword",
 	"divergent-cross-class-identical-roots":       "go-stricter: equality and bounded path ancestry compare roots across two class object members, which JSON Schema cannot express",
 	"divergent-cross-class-reachable-root":        "go-stricter: bounded path ancestry compares roots and depth windows across two class object members, which JSON Schema cannot express",
 }
@@ -63,6 +66,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-cross-class-exclude-markers", accept: true},
 	{fixture: "valid-same-class-overlapping-roots", accept: true},
 	{fixture: "valid-entry-types-and-prune", accept: true},
+	{fixture: "valid-enclosing-container", accept: true},
 
 	{fixture: "invalid-unknown-top-level-field", code: "config_unknown_field"},
 	{fixture: "invalid-unknown-class-field", code: "config_unknown_field"},
@@ -103,6 +107,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-worktree-marker-missing", code: "config_value_required"},
 	{fixture: "invalid-artifact-names-empty", code: "config_value_required"},
 	{fixture: "invalid-age-exclusions-without-recursive-excluding", code: "config_age_exclusions_invalid"},
+	{fixture: "invalid-enclosing-container-names-missing", code: "config_container_names_missing"},
 
 	{fixture: "divergent-valid-until-before-reviewed-at", code: "config_time_order_invalid"},
 	{fixture: "divergent-root-not-canonical", code: "config_root_not_canonical"},
@@ -112,6 +117,9 @@ var agreementCorpus = []agreementCase{
 	{fixture: "divergent-cross-class-identical-roots", code: "config_cross_class_root_overlap"},
 	{fixture: "divergent-cross-class-reachable-root", code: "config_cross_class_root_overlap"},
 	{fixture: "divergent-empty-candidate-parent-files", code: "config_candidate_mapping_empty"},
+	{fixture: "divergent-enclosing-artifact-unmapped", code: "config_artifact_sentinel_unmapped"},
+	{fixture: "divergent-artifact-container-overlap", code: "config_artifact_container_overlap"},
+	{fixture: "divergent-parent-has-file-container-names", code: "config_value_invalid"},
 	// Formerly schema-stricter divergences, closed by adding the matching
 	// fail-closed checks to validateStorage.
 	{fixture: "divergent-duplicate-exact-pins", code: "config_value_invalid"},

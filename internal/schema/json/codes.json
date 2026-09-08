@@ -277,19 +277,24 @@
       "meaning": "A class age source is not one of self, recursive, or recursive_excluding.",
       "remediation": "Set the class age.source in the prescription to self, recursive, or recursive_excluding."
     },
+    "config_artifact_container_overlap": {
+      "kind": "config_diagnostic",
+      "meaning": "A staged-worktree artifact name is also a container_names entry of a required enclosing_container_has_file sentinel, so the class would select both the enclosing build container and compiler-output directories inside it.",
+      "remediation": "Remove the container basename from discovery.artifact_names, or stop requiring the enclosing-container sentinel on that class."
+    },
     "config_artifact_sentinel_unmapped": {
       "kind": "config_diagnostic",
-      "meaning": "A staged-worktree artifact name has no parent-file rule in a required parent_has_file sentinel, so that artifact could never be proven disposable.",
+      "meaning": "A staged-worktree artifact name has no parent-file rule in a required parent_has_file or enclosing_container_has_file sentinel, so that artifact could never be proven disposable.",
       "remediation": "Add a parent_files_by_candidate entry for the artifact name to the required sentinel, or remove the artifact name from discovery.artifact_names."
     },
     "config_candidate_mapping_empty": {
       "kind": "config_diagnostic",
-      "meaning": "A parent_has_file sentinel candidate mapping names no parent file in either all_of or any_of.",
+      "meaning": "A parent_has_file or enclosing_container_has_file sentinel candidate mapping names no parent file in either all_of or any_of.",
       "remediation": "Give the candidate mapping at least one file under all_of or any_of in the prescription."
     },
     "config_candidate_mapping_missing": {
       "kind": "config_diagnostic",
-      "meaning": "A parent_has_file sentinel has no parent_files_by_candidate mapping at all.",
+      "meaning": "A parent_has_file or enclosing_container_has_file sentinel has no parent_files_by_candidate mapping at all.",
       "remediation": "Add a parent_files_by_candidate object to the sentinel, or change the sentinel type."
     },
     "config_changed_during_probe": {
@@ -306,6 +311,11 @@
       "kind": "config_diagnostic",
       "meaning": "The classes field is missing, is not an object, or is empty, so the prescription selects nothing.",
       "remediation": "Declare at least one storage class under /classes in the prescription."
+    },
+    "config_container_names_missing": {
+      "kind": "config_diagnostic",
+      "meaning": "An enclosing_container_has_file sentinel has no container_names list, so no ancestor basename can prove the candidate sits inside a named build container.",
+      "remediation": "Give the sentinel a non-empty container_names array of exact ancestor basenames, or change the sentinel type."
     },
     "config_auto_worktree_claim_required": {
       "kind": "config_diagnostic",
@@ -502,13 +512,13 @@
     },
     "config_schema_version_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "The prescription schema_version is not 2.0, 2.1, 2.2, or 2.3, the versions this build accepts.",
-      "remediation": "Set schema_version to \"2.0\", \"2.1\", \"2.2\", or \"2.3\" in the prescription, or use a hostctl build that accepts the version in use."
+      "meaning": "The prescription schema_version is not 2.0, 2.1, 2.2, 2.3, or 2.4, the versions this build accepts.",
+      "remediation": "Set schema_version to \"2.0\", \"2.1\", \"2.2\", \"2.3\", or \"2.4\" in the prescription, or use a hostctl build that accepts the version in use."
     },
     "config_sentinel_type_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "A sentinel type is not one of git_ignored, git_tracked_empty, or parent_has_file.",
-      "remediation": "Set the sentinel type to git_ignored, git_tracked_empty, or parent_has_file."
+      "meaning": "A sentinel type is not one of git_ignored, git_tracked_empty, parent_has_file, or enclosing_container_has_file.",
+      "remediation": "Set the sentinel type to git_ignored, git_tracked_empty, parent_has_file, or enclosing_container_has_file."
     },
     "config_sentinel_undefined": {
       "kind": "config_diagnostic",
