@@ -342,6 +342,16 @@ measurement bound. The UV archive still has 581 eligible candidates under its
 bytes free; APFS headroom is sampled again immediately before every destructive
 step.
 
+### 2026-09-08 end-to-end LaunchAgent verification
+
+The installed `v0.5.11.3` LaunchAgent was kickstarted through launchd and
+completed at `2026-09-08T11:54:28Z`. It applied 501 automatic actions with no
+failed or uncertain actions, observed 374,140,928 bytes of reclaim, and recorded
+the remaining backlog as an explicit partial result. `hostctl capabilities
+supervisor` now reports that fresh partial receipt consistently, with the unit
+loaded and reboot-persistent. A subsequent disk3 sample measured
+853,682,835,456 bytes free.
+
 ### 2026-09-08 supervisor status consistency
 
 The installed capability report previously labeled a progressing bounded
