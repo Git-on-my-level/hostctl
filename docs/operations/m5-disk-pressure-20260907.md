@@ -415,8 +415,15 @@ leaving a 142,778,732,544-byte gap to the 1,000,000,000,000-byte objective.
 
 The source branch includes the planner, plan-schema, apply-validation, config
 validation, and regression-test changes. `go test ./...` and `make ci-darwin`
-pass; the release still needs installation and live supervisor verification
-before the behavior is considered deployed.
+pass; the release was then installed and verified through the native supervisor
+path below.
+
+The isolated largest-first policy was exercised a third time after installation:
+500 actions applied with no failures, skipped gates, or uncertainties, measuring
+711,558,590 bytes. APFS free space fell from 857,197,117,440 to 851,252,207,616
+bytes during that run, demonstrating that active producers can outpace safe
+automatic reclaim. The latest authoritative `diskutil` sample is
+851,252,039,680 bytes free.
 
 ### 2026-09-08 installed v0.5.11.5
 
