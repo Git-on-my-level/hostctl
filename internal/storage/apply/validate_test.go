@@ -270,6 +270,21 @@ func TestValidateLargestBoundedBatchAllowsEqualActionBytes(t *testing.T) {
 	}
 }
 
+func TestValidateLargestBoundedBatchRequiresRecordedRootOrder(t *testing.T) {
+	artifact := storageplan.Artifact{
+		Actions: []storageplan.Action{
+			{Class: "cache", CandidateRoot: "/var/tmp/cache/b", Path: "/var/tmp/cache/b", Operation: "remove_file", Metadata: storageplan.Metadata{Mode: 0o600, SizeBytes: 10}},
+		},
+		Batch: &storageplan.BoundedBatch{
+			SelectionOrder: storageplan.BoundedBatchSelectionOrderLargest,
+			Classes:        map[string]storageplan.BoundedBatchClass{"cache": {SelectedCandidates: 1}},
+		},
+	}
+	if mismatches := boundedBatchActionStructureMismatches(artifact); len(mismatches) == 0 {
+		t.Fatal("largest-first batch without recorded root order was accepted")
+	}
+}
+
 func TestValidateAdministrativeActionsRequireWorktreeApplySupport(t *testing.T) {
 	artifact := fixtureArtifact(t)
 	admin := artifact.Actions[0]
