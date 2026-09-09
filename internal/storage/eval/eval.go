@@ -576,7 +576,7 @@ func excludedByRoot(root config.Root, path string, entry fs.DirEntry) (bool, err
 
 func discoverBounded(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
 	var matches []string
-	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, root.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path != root.Path && recordVanished(report, path, walkErr) {
 				return nil
@@ -631,7 +631,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 		report.candidateWorktrees = map[string]string{}
 	}
 	var worktrees []string
-	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, d.WorktreeMaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path != root.Path && recordVanished(report, path, walkErr) {
 				return nil
@@ -700,7 +700,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 				// merged in worktree order after Wait, never shared across workers.
 				local := Report{candidateWorktrees: map[string]string{}, vanishedPaths: map[string]struct{}{}}
 				var matches []string
-				err := boundedfs.Walk(ctx, worktree, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
+				err := boundedfs.Walk(ctx, worktree, maxTraversalEntries, d.ArtifactMaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 					if walkErr != nil {
 						if path != worktree && recordVanished(&local, path, walkErr) {
 							return nil
@@ -775,7 +775,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 func discoverLinked(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
 	maxDepth := class.HandlerParameters.Discovery.WorktreeMaxDepth
 	var matched []string
-	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := boundedfs.Walk(ctx, root.Path, maxTraversalEntries, maxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path != root.Path && recordVanished(report, path, walkErr) {
 				return nil
