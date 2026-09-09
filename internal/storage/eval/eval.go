@@ -31,8 +31,11 @@ const (
 	// Bound its recursive measurement independently so one pathological
 	// candidate cannot consume the whole class deadline and starve siblings.
 	candidateEvaluationTimeout = 45 * time.Second
-	maxTraversalEntries        = boundedfs.MaxEntries
 )
+
+// ponytail: production stays MaxEntries; tests lower this to prove entry-limit
+// overflow is incomplete accounting, not a withheld candidate.
+var maxTraversalEntries = boundedfs.MaxEntries
 
 // A host may budget more time for a large class without removing its deadline.
 // Apply-time rechecks retain their independent, shorter action budget.
@@ -1558,6 +1561,9 @@ func ageAndSizeContext(ctx context.Context, path string, policy config.AgePolicy
 	})
 	if policy.Source == "self" {
 		newest = selfAge
+	}
+	if boundedfs.EntryLimit(err) {
+		return newest, size, nil
 	}
 	return newest, size, err
 }

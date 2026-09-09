@@ -1510,7 +1510,18 @@ func measureReclaimable(ctx context.Context, path string, info os.FileInfo, dire
 	if !directoryUnit || !info.IsDir() {
 		return info.Size(), nil
 	}
+	empty, err := boundedfs.ImmediateEmpty(path)
+	if err != nil {
+		return 0, err
+	}
+	if empty {
+		return 0, nil
+	}
 	total, err := boundedfs.Measure(ctx, path, boundedfs.MaxEntries)
+	if boundedfs.EntryLimit(err) {
+		// Incomplete measure is a journal lower bound, not a destroy veto.
+		return total, nil
+	}
 	if err != nil {
 		return 0, err
 	}

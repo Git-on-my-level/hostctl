@@ -45,6 +45,26 @@ func TestOpenHandleProbeSelectsFileAndDirectoryLsofModes(t *testing.T) {
 	}
 }
 
+func TestOpenHandleProbeSkipsRecursiveLsofOnEmptyDirectory(t *testing.T) {
+	empty := t.TempDir()
+	var calls [][]string
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(_ context.Context, _ string, args ...string) (ApplyProbeOutput, error) {
+		calls = append(calls, append([]string(nil), args...))
+		return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
+	})
+	if verdict := a.probeOpenHandles(empty, true); !verdict.Safe {
+		t.Fatalf("empty directory verdict = %+v", verdict)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("calls=%d", len(calls))
+	}
+	got := strings.Join(calls[0], " ")
+	if strings.Contains(got, "+D") || !strings.Contains(got, "-- "+empty) {
+		t.Fatalf("empty directory lsof args = %q", got)
+	}
+}
+
 func TestLsofDirectoryFlagUsageErrorOnRegularFileIsNeverSafe(t *testing.T) {
 	requireDarwinProbeTools(t)
 	file := filepath.Join(t.TempDir(), "regular")

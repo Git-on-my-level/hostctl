@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -19,6 +20,27 @@ const MaxEntries = 100000
 const MaxDepth = 128
 
 var ErrLimit = errors.New("directory measurement exceeded traversal limit")
+
+// EntryLimit reports a descendant-count overflow. Depth overflow is still a
+// hard refusal: a 128-deep tree is a loop or a malformed layout, not landfill.
+func EntryLimit(err error) bool {
+	return errors.Is(err, ErrLimit) && strings.Contains(err.Error(), "max entries")
+}
+
+// ImmediateEmpty is a one-ReadDir emptiness check. It does not measure the
+// tree: a directory inode's st_blocks is not the reclaimable size.
+func ImmediateEmpty(path string) (bool, error) {
+	directory, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer directory.Close()
+	entries, err := directory.ReadDir(1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	return len(entries) == 0, nil
+}
 
 // WalkFunc is the callback used by Walk. It has the same control values as
 // fs.WalkDir: SkipDir prunes one directory and SkipAll stops the whole walk.

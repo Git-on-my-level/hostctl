@@ -1622,3 +1622,22 @@ func TestActiveClaimCountsOnlyCandidatesThatReachedTheGate(t *testing.T) {
 		t.Fatalf("the protect marker did not name itself: %+v", report.EvidenceSample)
 	}
 }
+
+func TestAgeAndSizeEntryLimitIsIncompleteNotError(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous := maxTraversalEntries
+	maxTraversalEntries = 1
+	t.Cleanup(func() { maxTraversalEntries = previous })
+	newest, size, err := ageAndSizeContext(context.Background(), root, config.AgePolicy{Source: "self", MinAgeHours: 0}, &Report{})
+	if err != nil {
+		t.Fatalf("entry limit must not withhold measurement: %v", err)
+	}
+	if newest.IsZero() || size < 0 {
+		t.Fatalf("newest=%v size=%d", newest, size)
+	}
+}
