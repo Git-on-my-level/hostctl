@@ -133,7 +133,44 @@ type Request struct {
 	Attended         bool
 }
 
+// Run dispatches the request and then enforces SPEC §7's rule that every
+// doctor envelope carries at least one next action. The rule is enforced here,
+// once, rather than at each doctor's return sites: a doctor refuses from its
+// verdict, from a missing class prescription, from an unavailable lock and from
+// an adapter error, and a rule honoured at only the paths someone remembered is
+// the rule that produced the empty next_actions array it exists to prevent.
 func (a *App) Run(request Request) (contract.Envelope, int) {
+	envelope, exit := a.run(request)
+	ensureDoctorNextAction(&envelope, request.Command)
+	return envelope, exit
+}
+
+// ensureDoctorNextAction enforces SPEC §7's floor: a doctor envelope that named
+// no action of its own gets that subsystem's own read-only status command,
+// which shows the detail behind the verdict. A doctor that already named an
+// action keeps it — the fallback is a floor, not a replacement, so storage
+// doctor's prescribed next_storage_plan survives unchanged.
+func ensureDoctorNextAction(envelope *contract.Envelope, command string) {
+	if len(envelope.NextActions) != 0 {
+		return
+	}
+	switch command {
+	case "doctor":
+		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_context", Message: "inspect the host identity, config source and runtime locks this fan-out judged", Details: map[string]any{"argv": []string{"hostctl", "context"}}})
+	case "storage.doctor":
+		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_status", Message: "inspect the storage classes and observed capacity behind this verdict", Details: map[string]any{"argv": []string{"hostctl", "storage", "status"}}})
+	case "services.doctor":
+		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_services_status", Message: "inspect the per-unit service references behind this verdict", Details: map[string]any{"argv": []string{"hostctl", "services", "status"}}})
+	case "packages.doctor":
+		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_packages_status", Message: "inspect the per-package references behind this verdict", Details: map[string]any{"argv": []string{"hostctl", "packages", "status"}}})
+	case "managed-files.doctor":
+		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_managed_files_status", Message: "inspect the managed-file references behind this verdict", Details: map[string]any{"argv": []string{"hostctl", "managed-files", "status"}}})
+	case "secrets.doctor":
+		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_secrets_status", Message: "inspect the secret references behind this verdict", Details: map[string]any{"argv": []string{"hostctl", "secrets", "status"}}})
+	}
+}
+
+func (a *App) run(request Request) (contract.Envelope, int) {
 	if a.Secrets == nil {
 		a.Secrets = defaultSecretsAdapter()
 	}

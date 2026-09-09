@@ -768,6 +768,31 @@
       "meaning": "Suggested next command after general help: inspect the current host identity, selected config source, adapter, and runtime lock before choosing an operation.",
       "remediation": "Run the argv in details.argv: `hostctl context`."
     },
+    "next_managed_files_status": {
+      "kind": "next_action",
+      "meaning": "Fallback next command for a `managed-files doctor` envelope that named no other action, including one that refused before reaching a verdict: read the managed-file references and their observed states.",
+      "remediation": "Run the argv in details.argv: `hostctl managed-files status`."
+    },
+    "next_packages_status": {
+      "kind": "next_action",
+      "meaning": "Fallback next command for a `packages doctor` envelope that named no other action, including one that refused before reaching a verdict: read the prescribed package references and their observed states.",
+      "remediation": "Run the argv in details.argv: `hostctl packages status`."
+    },
+    "next_secrets_status": {
+      "kind": "next_action",
+      "meaning": "Fallback next command for a `secrets doctor` envelope that named no other action: read the secret references and their backing store states without performing a verified read.",
+      "remediation": "Run the argv in details.argv: `hostctl secrets status`."
+    },
+    "next_services_status": {
+      "kind": "next_action",
+      "meaning": "Fallback next command for a `services doctor` envelope that named no other action, including one that refused before reaching a verdict: read the prescribed service references and their observed states.",
+      "remediation": "Run the argv in details.argv: `hostctl services status`."
+    },
+    "next_storage_status": {
+      "kind": "next_action",
+      "meaning": "Fallback next command for a `storage doctor` envelope that named no other action, including one that refused before reaching a verdict: read the storage classes and observed capacity.",
+      "remediation": "Run the argv in details.argv: `hostctl storage status`."
+    },
     "next_subsystem_doctor": {
       "kind": "next_action",
       "meaning": "Suggested next command after a top-level `hostctl doctor` row that was not healthy: run that subsystem's own doctor, which produced the verdict and carries its full findings.",
