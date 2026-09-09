@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -293,6 +294,57 @@ func TestDoctorMutatesNothing(t *testing.T) {
 	}
 	if after := appSnapshot(t, configRoot); after != before {
 		t.Fatalf("doctor mutated config\nbefore=%s\nafter=%s", before, after)
+	}
+}
+
+// TestDoctorUnhealthyEnrolledSourceDoesNotExitSuccess is the --config path
+// that other class doctors do not fail closed for: an explicit healthy
+// prescription still inspects the enrolled managed source, which exits 0 for
+// every condition. A dirty, malformed, or unsynchronised enrolled source is an
+// unhealthy verdict and must refuse, not fold that 0 into ok.
+func TestDoctorUnhealthyEnrolledSourceDoesNotExitSuccess(t *testing.T) {
+	now := fixtureNow()
+	hostID := "darwin:LIVE"
+	configRoot := t.TempDir()
+	appWriteConfig(t, configRoot, appConfig(hostID, now.Add(-time.Hour), now.Add(time.Hour), ""))
+	appInitGit(t, configRoot)
+
+	a := doctorTestApp(t, now, hostID)
+	paths, err := a.SourcePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(paths.Base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.State, []byte(`{"schema_version":"broken"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	envelope, exit := a.Run(Request{Command: "doctor", ConfigPath: configRoot})
+	if exit != contract.ExitRefusal || envelope.OK {
+		t.Fatalf("doctor exit=%d ok=%v want refusal for an unhealthy enrolled source", exit, envelope.OK)
+	}
+	if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "doctor_subsystem_not_healthy" {
+		t.Fatalf("errors=%+v", envelope.Errors)
+	}
+	unhealthy, _ := envelope.Errors[0].Details["unhealthy"].([]string)
+	if !reflect.DeepEqual(unhealthy, []string{"config-source"}) {
+		t.Fatalf("details.unhealthy=%v want [config-source]", unhealthy)
+	}
+	rows := doctorRows(t, envelope)
+	if rows["config-source"].State != "unhealthy" {
+		t.Fatalf("config-source=%+v", rows["config-source"])
+	}
+	if rows["config-source"].Exit == nil || *rows["config-source"].Exit != contract.ExitOK {
+		t.Fatalf("config-source must still report the subsystem's own exit 0: %+v", rows["config-source"])
+	}
+	if rows["storage"].State != "healthy" {
+		t.Fatalf("explicit --config storage=%+v want healthy", rows["storage"])
+	}
+	result := envelope.Result.(map[string]any)
+	if result["state"] != "unhealthy" {
+		t.Fatalf("state=%v want unhealthy", result["state"])
 	}
 }
 

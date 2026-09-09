@@ -229,6 +229,13 @@ func (a *App) runDoctor(request Request, envelope contract.Envelope) (contract.E
 		return envelope, contract.ExitConfig
 	}
 	exit := doctorFoldExits(contributing)
+	if overall != "healthy" && exit == contract.ExitOK {
+		// `config source status` exits 0 for every condition, including a
+		// configured source that cannot authorise a plan. Folding that 0 would
+		// report success for an unhealthy host; callers that key on ok or the
+		// exit must still see a refusal.
+		exit = contract.ExitRefusal
+	}
 	if exit == contract.ExitOK {
 		return envelope, exit
 	}
