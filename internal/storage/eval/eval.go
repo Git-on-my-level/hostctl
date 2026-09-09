@@ -101,7 +101,13 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 			return CandidateRecheck{Reason: "worktree_registration_indeterminate:" + err.Error()}
 		}
 		if !registered {
-			return CandidateRecheck{Reason: "worktree_not_registered"}
+			leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
+			if leftoverErr != nil {
+				return CandidateRecheck{Reason: "worktree_registration_indeterminate:" + leftoverErr.Error()}
+			}
+			if !leftover {
+				return CandidateRecheck{Reason: "worktree_not_registered"}
+			}
 		}
 	}
 	report := Report{Name: "apply-recheck", State: "healthy", EvidenceSample: []Evidence{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
@@ -821,6 +827,7 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 		}
 		if !registered {
 			addEvidence(report, path, "worktree_unregistered", "registry does not claim this path")
+			matched = append(matched, path)
 			return filepath.SkipDir
 		}
 		// Only a confirmed candidate supplies a repository for scope observation.
@@ -1083,6 +1090,15 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		}
 	}
 	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" || class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
+		leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
+		if leftoverErr != nil {
+			return c, false, false, leftoverErr
+		}
+		if leftover {
+			// Unregistered leftovers cannot be origin-synced or git-removed.
+			// Claims, age, and apply-time handle probes still apply.
+			goto afterVCS
+		}
 		var clean bool
 		var reason string
 		var untracked bool
@@ -1128,6 +1144,7 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			}
 		}
 	}
+afterVCS:
 	for _, name := range class.RequireSentinels {
 		ok, detail, err := evaluateSentinel(ctx, path, class, class.Sentinels[name])
 		if err != nil {

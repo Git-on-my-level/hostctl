@@ -286,6 +286,32 @@ func TestWorktreeApplySafetyRefusesOrdinaryDirectory(t *testing.T) {
 	}
 }
 
+func TestLeftoverWorktreeApplySafetyAcceptsGitdirFile(t *testing.T) {
+	leftover := t.TempDir()
+	if err := os.WriteFile(filepath.Join(leftover, ".git"), []byte("gitdir: /missing-admin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(context.Context, string, ...string) (ApplyProbeOutput, error) {
+		return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
+	})
+	verdict := a.ProbeLeftoverWorktreeApplySafety(leftover)
+	if !verdict.Safe || verdict.Code != "leftover_worktree_apply_safety_complete" {
+		t.Fatalf("leftover verdict = %+v", verdict)
+	}
+}
+
+func TestLeftoverWorktreeApplySafetyRefusesNestedClone(t *testing.T) {
+	clone := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	verdict := New().ProbeLeftoverWorktreeApplySafety(clone)
+	if verdict.Safe || verdict.Code != "worktree_not_leftover" {
+		t.Fatalf("nested clone leftover verdict = %+v", verdict)
+	}
+}
+
 func TestIgnoredDependencyDirectoryStillScansNestedCredentialNames(t *testing.T) {
 	repo := newGitProbeFixture(t, "node_modules/pkg/keep.txt", "generated", "node_modules/\n")
 	nestedRepo := filepath.Join(repo, "node_modules", "pkg", ".git")

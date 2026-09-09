@@ -377,6 +377,39 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open handles, tracked content, ignored allowlist, and credential probes completed for the exact target"}
 }
 
+// ProbeLeftoverWorktreeApplySafety is the unregistered leftover path: a
+// gitdir file the live registry does not claim, with no origin-sync and no
+// git worktree remove. Open handles still skip.
+func (a *Adapter) ProbeLeftoverWorktreeApplySafety(path string) model.ApplySafety {
+	return a.ProbeLeftoverWorktreeApplySafetyContext(context.Background(), path)
+}
+
+func (a *Adapter) ProbeLeftoverWorktreeApplySafetyContext(parent context.Context, path string) model.ApplySafety {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return unsafeApply("leftover_probe_timeout", "leftover safety evaluation did not start before its deadline")
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return unsafeApply("leftover_probe_lstat_failed", fmt.Sprintf("candidate is not an inspectable directory: %v", err))
+	}
+	leftover, err := vcs.UnregisteredLeftoverContext(ctx, path)
+	if err != nil {
+		return unsafeApply("worktree_registry_indeterminate", fmt.Sprintf("leftover registry probe failed: %v", err))
+	}
+	if !leftover {
+		return unsafeApply("worktree_not_leftover", "candidate is not an unregistered linked-worktree leftover")
+	}
+	if verdict := a.probeOpenHandlesContext(ctx, path, true); !verdict.Safe {
+		return verdict
+	}
+	return model.ApplySafety{Safe: true, Code: "leftover_worktree_apply_safety_complete", Detail: "unregistered gitdir leftover with no open handles"}
+}
+
 // ProbeWorktreeApplySafety runs the destroy-scope conjunction that differs
 // fundamentally from cache safety: tracked content is expected, but the
 // linked-worktree registry, private operation state, live remote containment,

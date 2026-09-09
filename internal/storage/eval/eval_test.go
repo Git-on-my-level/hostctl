@@ -1271,8 +1271,15 @@ func TestLinkedWorktreeUnregisteredIsNotMatched(t *testing.T) {
 	if report.DiscoveredCandidates != 2 {
 		t.Fatalf("discovered=%d want 2 (linked + fake): state=%s evidence=%+v", report.DiscoveredCandidates, report.State, report.EvidenceSample)
 	}
-	if report.MatchedCandidates != 1 || len(report.MatchedPaths) != 1 || report.MatchedPaths[0] != linked {
-		t.Fatalf("matched=%v want only %s", report.MatchedPaths, linked)
+	if report.MatchedCandidates != 2 {
+		t.Fatalf("matched=%v want linked leftover and registered linked", report.MatchedPaths)
+	}
+	got := map[string]bool{}
+	for _, path := range report.MatchedPaths {
+		got[path] = true
+	}
+	if !got[linked] || !got[fake] {
+		t.Fatalf("matched=%v want %s and leftover %s", report.MatchedPaths, linked, fake)
 	}
 	unregistered := 0
 	for _, ev := range report.EvidenceSample {
@@ -1282,6 +1289,15 @@ func TestLinkedWorktreeUnregisteredIsNotMatched(t *testing.T) {
 	}
 	if unregistered != 1 {
 		t.Fatalf("unregistered finding missing: %+v", report.EvidenceSample)
+	}
+	leftoverEligible := false
+	for _, candidate := range report.Candidates {
+		if candidate.Path == fake {
+			leftoverEligible = true
+		}
+	}
+	if !leftoverEligible {
+		t.Fatalf("unregistered leftover was not eligible: candidates=%+v withheld=%+v", report.Candidates, report.Withheld)
 	}
 }
 

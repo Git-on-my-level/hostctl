@@ -642,7 +642,17 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							}
 							if verdict.safe {
 								if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
-									if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
+									leftover, leftoverErr := vcs.UnregisteredLeftover(action.CandidateRoot)
+									if leftoverErr != nil {
+										verdict = applySafetyVerdict{reason: "worktree_registry_indeterminate: " + leftoverErr.Error()}
+									} else if leftover {
+										if prober, available := a.Storage.(StorageLeftoverWorktreeProber); !available {
+											verdict = applySafetyVerdict{reason: "leftover_worktree_probe_unavailable: the adapter has no leftover destroy probe"}
+										} else {
+											safety := prober.ProbeLeftoverWorktreeApplySafety(action.CandidateRoot)
+											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+										}
+									} else if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
 										verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
 									} else if prober, available := a.Storage.(StorageWorktreeApplySafetyProber); !available {
 										verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter has no destroy-scope safety probe"}
@@ -717,13 +727,39 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									break
 								}
 								if !registered {
-									cancelProbe()
-									cancelRemove()
-									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-									report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
-									break
+									reclaimDestroy := false
+									if current.Storage != nil {
+										if c, ok := current.Storage.Classes[action.Class]; ok {
+											reclaimDestroy = c.Handler == "worktree_reclaim" && c.Destroy != nil && c.Destroy.Scope == "worktree"
+										}
+									}
+									leftover := false
+									var leftoverErr error
+									if reclaimDestroy {
+										leftover, leftoverErr = vcs.UnregisteredLeftoverContext(probeCtx, action.Path)
+									}
+									if leftoverErr != nil {
+										cancelProbe()
+										cancelRemove()
+										report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+										if isApplyTimeout(leftoverErr) {
+											report.Reason = applyTimeoutReason("leftover-worktree probe", leftoverErr)
+										} else {
+											report.Reason = fmt.Sprintf("leftover worktree shape could not be examined: %v", leftoverErr)
+										}
+										break
+									}
+									if !leftover {
+										cancelProbe()
+										cancelRemove()
+										report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+										report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
+										break
+									}
+									// Leftover worktree_reclaim: keep directory-unit rm. Never git worktree remove.
+								} else {
+									doRemove = func(path string) error { return vcs.RemoveLinkedContext(removeCtx, path) }
 								}
-								doRemove = func(path string) error { return vcs.RemoveLinkedContext(removeCtx, path) }
 							}
 							cancelProbe()
 

@@ -65,6 +65,13 @@ type StorageWorktreeApplySafetyProber interface {
 	ProbeWorktreeApplySafety(path, remote string) model.ApplySafety
 }
 
+// StorageLeftoverWorktreeProber is the unregistered leftover destroy path:
+// a gitdir file the live registry does not claim. It must not use
+// git worktree remove or origin-sync.
+type StorageLeftoverWorktreeProber interface {
+	ProbeLeftoverWorktreeApplySafety(path string) model.ApplySafety
+}
+
 type App struct {
 	Now                       func() time.Time
 	Sleep                     func(time.Duration)
