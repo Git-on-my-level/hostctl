@@ -475,7 +475,12 @@ func (a *Adapter) probeOpenHandlesWithContext(ctx context.Context, path string, 
 	}
 	args := []string{"-nP", "-F0"}
 	if directory {
-		args = append(args, "+D", path)
+		empty, emptyErr := boundedfs.ImmediateEmpty(path)
+		if emptyErr == nil && empty {
+			args = append(args, "--", path)
+		} else {
+			args = append(args, "+D", path)
+		}
 	} else {
 		args = append(args, "--", path)
 	}

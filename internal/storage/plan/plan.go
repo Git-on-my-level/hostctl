@@ -500,12 +500,13 @@ const (
 	selectionOrderLargest = "largest_candidate_bytes"
 )
 
-// effectiveSelectionOrder keeps ordinary and non-critical plans byte-for-byte
-// compatible. A reviewed config must explicitly opt in before a critical
-// automatic run changes the bounded prefix to reclaim the largest eligible
-// trees first.
+// effectiveSelectionOrder uses largest-first for automatic runs unless the
+// prescription explicitly asks for lexicographic order. Review plans stay
+// path-ordered in sortPaths. Pressure tier does not change the order: a warn
+// or idle auto tick still has to spend its window on the largest complete
+// units.
 func effectiveSelectionOrder(storage *config.Storage, pressure *eval.PressureEvidence) string {
-	if storage == nil || storage.Automatic.SelectionOrder != selectionOrderLargest || pressure == nil || pressure.Tier != eval.PressureTierCritical {
+	if storage != nil && storage.Automatic.SelectionOrder == selectionOrderLegacy {
 		return selectionOrderLegacy
 	}
 	return selectionOrderLargest
@@ -580,9 +581,13 @@ func apparentTreeBytes(root string) (int64, error) {
 	return apparentTreeBytesContext(context.Background(), root)
 }
 
+// ponytail: production stays MaxEntries; tests lower this to prove a complete
+// directory unit can still be planned when the walk is incomplete.
+var directoryUnitMeasureLimit = boundedfs.MaxEntries
+
 func apparentTreeBytesContext(ctx context.Context, root string) (int64, error) {
 	var total int64
-	err := boundedfs.Walk(ctx, root, boundedfs.MaxEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, err error) error {
+	err := boundedfs.Walk(ctx, root, directoryUnitMeasureLimit, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -599,6 +604,9 @@ func apparentTreeBytesContext(ctx context.Context, root string) (int64, error) {
 		total += info.Size()
 		return nil
 	})
+	if boundedfs.EntryLimit(err) {
+		return total, nil
+	}
 	if err != nil {
 		if errors.Is(err, boundedfs.ErrLimit) {
 			return 0, fmt.Errorf("measure directory unit %s: traversal_limit_exceeded: %w", root, err)
