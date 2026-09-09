@@ -547,6 +547,39 @@ makes doctor fail closed. This makes the motivating 2-of-76 layout change
 expressible and testable as, for example, `min_discovered_items: 60` and
 `min_matched_items: 60`; merely checking that one root exists would not catch it.
 
+**Severity decides the verdict, and a warning is not a refusal.** Every doctor
+finding carries exactly one severity, and the severity — not the finding's
+identity — determines the outcome:
+
+- `critical`: the host does not satisfy its prescription. `doctor` refuses:
+  `ok: false`, exit `2`, and `result.healthy` false. The refusal MUST name the
+  critical findings that failed the verdict.
+- `warning`: a threshold the prescription itself declares as advisory was
+  crossed, or a condition worth reporting that has not invalidated the
+  prescription. `doctor` succeeds: `ok: true`, exit `0`, `result.healthy` true.
+  The finding stays in `result.findings` and MUST also be echoed in
+  `envelope.warnings`, so a consumer keying on codes sees it without reading the
+  result body.
+- `information`: an input that could not be judged. It has no effect on the
+  verdict in either direction.
+
+A prescription that declares both a warning and a critical floor for the same
+quantity has already said which of the two is a refusal; a tool that refuses at
+both has discarded the distinction the prescription drew. `warn_free_gib` is
+exactly this case: a host between its warning and critical free-space floors is
+in the state the warning floor exists to name, and reporting that state as a
+refusal — with every class healthy and nothing else wrong — trains every
+consumer to ignore exit `2` from `doctor`, including the critical one. A
+threshold whose only tier is named a warning (`growth_warn_gib_per_hour`) is
+advisory for the same reason. `result.healthy` therefore means "no critical
+finding", and `ok` continues to be true only for exit `0` (§8).
+
+Every `doctor` envelope MUST carry at least one `next_actions` entry, on the
+refusal path as much as the success path. A refusal that names no way forward
+is the failure this rule exists to prevent: the codes registry already records a
+remediation command for each finding, and an envelope that omits it forces every
+caller to re-derive it.
+
 An apply that reclaims nothing observable while headroom is below the
 prescribed reserve, or that cannot re-probe free space after successful
 removals, is a named `ineffective_reclaim` finding and a partial failure, not a

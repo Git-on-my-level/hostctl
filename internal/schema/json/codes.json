@@ -14,6 +14,15 @@
         "config_stale"
       ]
     },
+    "doctor_warning_echo": {
+      "site": "internal/app/app.go runStorage",
+      "match": "internal/app/app.go#runStorage#Warn",
+      "pattern": "contract.Warn(finding.Code, ...) echoing each warning-severity storage doctor finding into envelope.warnings",
+      "expansions": [
+        "storage_warn_free_space",
+        "storage_growth_rate_high"
+      ]
+    },
     "envelope_fail_parameter": {
       "site": "internal/contract/contract.go Envelope.Fail",
       "match": "internal/contract/contract.go#Fail#Message",
@@ -940,7 +949,7 @@
     },
     "storage_cross_class_path_overlap": {
       "kind": "finding",
-      "meaning": "Two distinct policy classes matched the same concrete filesystem path as a candidate. The overlap is not provable from the declared roots alone; it was observed during discovery.",
+      "meaning": "Two distinct policy classes matched the same concrete filesystem path as a candidate. The overlap is not provable from the declared roots alone; it was observed during discovery. Critical severity, and therefore a refusal: SPEC section 6 makes an overlap a prescription defect that validation must reject where it can state it, and two independent classes claiming one path would contend on apply.",
       "remediation": "Narrow one class's roots, globs, markers, or depth so each path is claimed by only one class, then re-run `hostctl storage doctor`."
     },
     "storage_critical_free_space": {
@@ -949,9 +958,12 @@
       "remediation": "Free space on this host now; `hostctl storage plan` shows the reclaim actions the prescription permits."
     },
     "storage_growth_rate_high": {
-      "kind": "finding",
+      "kind": [
+        "finding",
+        "warning"
+      ],
       "meaning": "Measured storage growth is at or above the prescription's warning rate over a window good enough to judge it.",
-      "remediation": "Identify the growing consumer before headroom is exhausted; `hostctl storage plan` shows the reclaim actions the prescription permits."
+      "remediation": "Identify the growing consumer before headroom is exhausted; `hostctl storage plan` shows the reclaim actions the prescription permits. This is a warning, not a refusal: the prescription declares one growth threshold and names it a warning, so doctor exits 0 and echoes the finding in envelope.warnings."
     },
     "storage_growth_rate_noisy_high": {
       "kind": "finding",
@@ -976,7 +988,7 @@
     "storage_prescription_drift": {
       "kind": "error",
       "meaning": "storage doctor found that host facts do not satisfy the storage prescription; at least one finding is not healthy.",
-      "remediation": "The error's details.findings lists the failing finding codes and severities; read the matching entries in result.findings for their evidence and act on each. The envelope's exit code 2 means refusal, not a probe failure."
+      "remediation": "The error's details.findings lists the critical finding codes that failed the verdict; read the matching entries in result.findings for their evidence and act on each. Warning-severity findings never appear there and never caused the refusal; they are reported in result.findings and echoed in envelope.warnings on a successful run. The envelope's exit code 2 means refusal, not a probe failure."
     },
     "storage_probe_failed": {
       "kind": "error",
@@ -989,9 +1001,12 @@
       "remediation": "Inspect the named error. Approval that is not bound to a device and inode would transfer to whatever later occupies the path, so hostctl issues no sheet rather than an unbindable one."
     },
     "storage_warn_free_space": {
-      "kind": "finding",
-      "meaning": "Measured free space on the capacity is at or below the prescription's warning threshold.",
-      "remediation": "Plan reclaim before the critical threshold is reached; `hostctl storage plan` shows the actions the prescription permits."
+      "kind": [
+        "finding",
+        "warning"
+      ],
+      "meaning": "Measured free space on the capacity is at or below the prescription's warning threshold, and above its critical threshold.",
+      "remediation": "Plan reclaim before the critical threshold is reached; `hostctl storage plan` shows the actions the prescription permits. This is a warning, not a refusal: doctor exits 0, reports the finding, and echoes it in envelope.warnings. The prescription's separate critical floor is the one that refuses."
     },
     "config_previous_authority_path_not_absolute": {
       "kind": "config_diagnostic",

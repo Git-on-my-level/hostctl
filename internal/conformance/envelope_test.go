@@ -349,6 +349,68 @@ func TestDoctorDriftFailureKeepsItsResult(t *testing.T) {
 	if envelope.Result == nil {
 		t.Error("drift refusal dropped its doctor result")
 	}
+	// A refusal that names no way forward is a dead end for an agent caller.
+	// codes.json already records a remediation command for each finding, so the
+	// envelope has no excuse to omit it.
+	if len(envelope.NextActions) == 0 {
+		t.Error("drift refusal carried no next_actions")
+	}
+	for _, action := range envelope.NextActions {
+		if argv, ok := action.Details["argv"].([]string); !ok || len(argv) == 0 || argv[0] != "hostctl" {
+			t.Errorf("next action %q has no executable argv: %+v", action.Code, action)
+		}
+	}
+	if _, err := contract.Marshal(envelope); err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+}
+
+// TestStorageDoctorWarningIsASuccessfulEnvelope is the conformance-side half of
+// the severity/verdict split (SPEC §7). The matrix cannot reach this cell: it
+// varies config state, not threshold placement, and the shared fixture's floors
+// sit below the fake adapter's free space by design.
+//
+// Only the warning floor is raised here, so free space lands between the two
+// floors with every class healthy — the exact live-host state that used to
+// produce ok:false, exit 2 and an empty next_actions array.
+func TestStorageDoctorWarningIsASuccessfulEnvelope(t *testing.T) {
+	table := harnessLoadContract(t)
+	command := table.Commands["storage.doctor"]
+	now := harnessNow()
+	root := t.TempDir()
+	// warn_free_gib above the fake adapter's 500 GiB free, critical below it.
+	harnessWriteConfig(t, root, strings.Replace(
+		harnessConfigJSON(harnessHostID, now.Add(-time.Hour), now.Add(time.Hour), ""),
+		`"warn_free_gib":300`, `"warn_free_gib":600`, 1))
+	harnessInitGit(t, root)
+
+	a := &app.App{
+		Now:     func() time.Time { return now },
+		Sleep:   func(time.Duration) {},
+		Storage: &harnessStorage{},
+		Host:    harnessHost,
+	}
+	request, err := a.Parse([]string{"storage", "doctor", "--config", root})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	envelope, exit := a.Run(request)
+	if exit != contract.ExitOK {
+		t.Fatalf("warning-only doctor exit=%d want %d errors=%+v", exit, contract.ExitOK, envelope.Errors)
+	}
+	harnessAssertEnvelope(t, command, envelope, exit, variantBase, command.ResultSchema != "")
+	found := false
+	for _, warning := range envelope.Warnings {
+		if warning.Code == "storage_warn_free_space" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("a successful doctor run swallowed its warning: warnings=%+v", envelope.Warnings)
+	}
+	if len(envelope.NextActions) == 0 {
+		t.Error("doctor carried no next_actions")
+	}
 	if _, err := contract.Marshal(envelope); err != nil {
 		t.Fatalf("marshal: %v", err)
 	}

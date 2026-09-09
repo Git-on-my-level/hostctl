@@ -343,6 +343,139 @@ func TestDoctorShortNoisyGrowthCannotRaiseWarning(t *testing.T) {
 	}
 }
 
+// TestDoctorVerdictIsDerivedFromSeverityAlone pins the rule itself, separately
+// from any finding that produces it: severity decides the verdict, so a finding
+// added later cannot quietly invent a third answer.
+func TestDoctorVerdictIsDerivedFromSeverityAlone(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		findings     []finding
+		wantCritical bool
+		wantWarned   []string
+	}{
+		{name: "no findings", wantWarned: nil},
+		{name: "information alone", findings: []finding{{Code: "a", Severity: "information"}}, wantWarned: nil},
+		{name: "warning alone", findings: []finding{{Code: "a", Severity: "warning"}}, wantWarned: []string{"a"}},
+		{name: "critical alone", findings: []finding{{Code: "a", Severity: "critical"}}, wantCritical: true, wantWarned: nil},
+		{
+			name:         "one critical among warnings still refuses, and the warnings are still reported",
+			findings:     []finding{{Code: "a", Severity: "warning"}, {Code: "b", Severity: "critical"}, {Code: "c", Severity: "warning"}, {Code: "d", Severity: "information"}},
+			wantCritical: true,
+			wantWarned:   []string{"a", "c"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			critical, warned := doctorVerdict(test.findings)
+			if critical != test.wantCritical {
+				t.Fatalf("critical=%v want %v", critical, test.wantCritical)
+			}
+			codes := []string{}
+			for _, item := range warned {
+				codes = append(codes, item.Code)
+			}
+			want := test.wantWarned
+			if want == nil {
+				want = []string{}
+			}
+			if !reflect.DeepEqual(codes, want) {
+				t.Fatalf("warned=%v want %v", codes, want)
+			}
+		})
+	}
+}
+
+// TestDoctorWarningIsNotARefusal is the regression this commit exists for.
+//
+// Observed on a real host: free space between the prescription's warning floor
+// and its critical floor, every policy class healthy, nothing else wrong, and
+// `storage doctor` exiting 2 with ok:false and an empty next_actions array. A
+// refusal that a caller has to learn to ignore is worse than no refusal, and it
+// had already forced a "do not page on exit 2" note into a downstream tool's
+// contract.
+func TestDoctorWarningIsNotARefusal(t *testing.T) {
+	now := fixtureNow()
+	hostID := "darwin:LIVE"
+	// The fake adapter reports 500 GiB free, so the floors are placed around it.
+	run := func(t *testing.T, warnGiB, criticalGiB int) (contract.Envelope, int) {
+		t.Helper()
+		configRoot := t.TempDir()
+		contents := appConfig(hostID, now.Add(-time.Hour), now.Add(time.Hour), "")
+		contents = strings.Replace(contents, `"warn_free_gib":300`, fmt.Sprintf(`"warn_free_gib":%d`, warnGiB), 1)
+		contents = strings.Replace(contents, `"critical_free_gib":150`, fmt.Sprintf(`"critical_free_gib":%d`, criticalGiB), 1)
+		appWriteConfig(t, configRoot, contents)
+		appInitGit(t, configRoot)
+		a := &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: &fakeStorage{}, Host: func() contract.Host {
+			evidence := "fixture"
+			return contract.Host{ID: &hostID, Basis: "probe", Evidence: &evidence}
+		}}
+		return a.Run(Request{Command: "storage.doctor", ConfigPath: configRoot})
+	}
+
+	t.Run("warning only succeeds and reports the finding", func(t *testing.T) {
+		envelope, exit := run(t, 600, 150)
+		if exit != contract.ExitOK || !envelope.OK {
+			t.Fatalf("warning-only doctor exit=%d ok=%v errors=%+v", exit, envelope.OK, envelope.Errors)
+		}
+		if len(envelope.Errors) != 0 {
+			t.Fatalf("a warning produced errors: %+v", envelope.Errors)
+		}
+		result := envelope.Result.(map[string]any)
+		if result["healthy"] != true {
+			t.Fatalf("healthy=%v want true (findings %+v)", result["healthy"], result["findings"])
+		}
+		item, ok := lookupFinding(result["findings"].([]finding), "storage_warn_free_space")
+		if !ok || item.Severity != "warning" {
+			t.Fatalf("findings=%+v want one warning storage_warn_free_space", result["findings"])
+		}
+		// The finding has to reach a consumer that reads only the envelope.
+		echoed := false
+		for _, warning := range envelope.Warnings {
+			if warning.Code == "storage_warn_free_space" {
+				echoed = true
+				if warning.Details["threshold_bytes"] != item.Evidence["threshold_bytes"] {
+					t.Fatalf("echoed warning dropped its evidence: %+v", warning)
+				}
+			}
+		}
+		if !echoed {
+			t.Fatalf("warning finding was not echoed in envelope.warnings: %+v", envelope.Warnings)
+		}
+	})
+
+	t.Run("critical still refuses and still says what to do next", func(t *testing.T) {
+		envelope, exit := run(t, 950, 900)
+		if exit != contract.ExitRefusal || envelope.OK {
+			t.Fatalf("critical doctor exit=%d ok=%v", exit, envelope.OK)
+		}
+		if len(envelope.Errors) != 1 || envelope.Errors[0].Code != "storage_prescription_drift" {
+			t.Fatalf("errors=%+v", envelope.Errors)
+		}
+		result := envelope.Result.(map[string]any)
+		if result["healthy"] != false {
+			t.Fatalf("healthy=%v want false", result["healthy"])
+		}
+		if _, ok := lookupFinding(result["findings"].([]finding), "storage_critical_free_space"); !ok {
+			t.Fatalf("findings=%+v", result["findings"])
+		}
+		assertRefusalNamesANextAction(t, envelope)
+	})
+}
+
+// assertRefusalNamesANextAction pins the second half of the contract: an
+// envelope a caller cannot act on is not a refusal, it is a dead end.
+func assertRefusalNamesANextAction(t *testing.T, envelope contract.Envelope) {
+	t.Helper()
+	if len(envelope.NextActions) == 0 {
+		t.Fatalf("refusal envelope carries no next_actions: %+v", envelope)
+	}
+	for _, action := range envelope.NextActions {
+		argv, ok := action.Details["argv"].([]string)
+		if !ok || len(argv) == 0 || argv[0] != "hostctl" {
+			t.Fatalf("next action %q has no executable argv: %+v", action.Code, action)
+		}
+	}
+}
+
 func TestDoctorReportsObservedCrossClassPathOverlap(t *testing.T) {
 	now := fixtureNow()
 	hostID := "darwin:LIVE"
@@ -358,8 +491,16 @@ func TestDoctorReportsObservedCrossClassPathOverlap(t *testing.T) {
 			t.Fatal("observed overlap left doctor healthy")
 		}
 		item := mustOverlapFinding(t, result["findings"].([]finding))
-		if item.Severity != "warning" {
-			t.Fatalf("severity=%s want warning", item.Severity)
+		// Critical, not warning. The verdict is now derived from severity
+		// alone, so the label has to mean what the finding does: SPEC §6 calls
+		// a cross-class overlap a prescription defect that validation MUST
+		// reject where it can state it, and this branch reports the remainder
+		// that only discovery can see. Reporting the observed form more quietly
+		// than validation rejects the stated form would be backwards. The
+		// verdict for this finding is unchanged by that relabelling: it refused
+		// before and it refuses now.
+		if item.Severity != "critical" {
+			t.Fatalf("severity=%s want critical", item.Severity)
 		}
 		classes, _ := item.Evidence["classes"].([]string)
 		if !reflect.DeepEqual(classes, []string{"broad", "nested"}) {
@@ -434,6 +575,7 @@ func TestDoctorObservedCrossClassOverlapMutatesNothing(t *testing.T) {
 	}
 	result := envelope.Result.(map[string]any)
 	_ = mustOverlapFinding(t, result["findings"].([]finding))
+	assertRefusalNamesANextAction(t, envelope)
 	if after := appSnapshot(t, target); after != beforeTarget {
 		t.Fatalf("doctor mutated targets\nbefore=%s\nafter=%s", beforeTarget, after)
 	}

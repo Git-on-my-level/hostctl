@@ -14,7 +14,11 @@ func maintenanceFreshness(spec *config.Supervisor) time.Duration {
 	return maintenance.FreshFor
 }
 
-func addMaintenanceHealth(result map[string]any, now time.Time, scheduled bool, freshFor time.Duration) bool {
+// addMaintenanceHealth appends the maintenance section and, when a scheduled
+// unit is prescribed and its last run is not healthy, the critical finding that
+// says so. It reports no verdict of its own: doctorVerdict derives the verdict
+// from the complete finding list once every contributor has appended.
+func addMaintenanceHealth(result map[string]any, now time.Time, scheduled bool, freshFor time.Duration) {
 	store, err := maintenance.DefaultStore()
 	health := maintenance.Health{Status: "indeterminate", Reason: "maintenance state path cannot be resolved"}
 	if err == nil {
@@ -29,8 +33,5 @@ func addMaintenanceHealth(result map[string]any, now time.Time, scheduled bool, 
 	if scheduled && !health.Healthy {
 		fs := result["findings"].([]finding)
 		result["findings"] = append(fs, finding{Code: "storage_maintenance_unhealthy", Severity: "critical", Message: "scheduled maintenance has no fresh successful completion or is not making progress", Evidence: map[string]any{"maintenance": health}})
-		result["healthy"] = false
-		return false
 	}
-	return true
 }

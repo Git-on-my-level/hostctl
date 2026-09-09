@@ -553,10 +553,8 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			}
 		}
 	}
-	result, healthy := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
-	if !addMaintenanceHealth(result, a.Now(), source.Storage.Supervisor != nil, maintenanceFreshness(source.Storage.Supervisor)) {
-		healthy = false
-	}
+	result, _ := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
+	addMaintenanceHealth(result, a.Now(), source.Storage.Supervisor != nil, maintenanceFreshness(source.Storage.Supervisor))
 	if source.Storage.Supervisor != nil {
 		state, observeErr := a.observeSupervisor(source)
 		if observeErr != nil {
@@ -566,22 +564,37 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		} else {
 			result["supervisor"] = state
 			if len(state.Drift) > 0 {
-				healthy = false
-				result["healthy"] = false
 				fs := result["findings"].([]finding)
 				result["findings"] = append(fs, finding{"supervisor_unit_drift", "critical", "derived supervisor artifacts differ from the installed artifacts", map[string]any{"drift": state.Drift}})
 			}
 		}
 	}
+	// The verdict is derived once, from the complete finding list, after every
+	// contributor has appended. Deriving it here rather than threading a bool
+	// through each contributor is what keeps result.healthy, envelope.ok and the
+	// exit code from disagreeing when a new finding is added later.
+	criticalFinding, warned := doctorVerdict(result["findings"].([]finding))
+	result["healthy"] = !criticalFinding
+	for _, item := range warned {
+		envelope.Warnings = append(envelope.Warnings, contract.Warn(item.Code, item.Message, item.Evidence))
+	}
 	envelope.Result = result
-	if !healthy {
+	// `hostctl storage plan` is the obvious next command on both sides of the
+	// branch: codes.json already prescribes it as the remediation for the
+	// headroom and growth findings, and it is what a caller acting on a
+	// refusal needs to run. Emitting it only on the OK path left every doctor
+	// refusal with an empty next_actions array — a refusal that names no way
+	// forward.
+	nextStoragePlan(&envelope)
+	if criticalFinding {
 		envelope.OK = false
 		// The findings that failed the verdict belong in the error itself: a
 		// caller acting on exit 2 should not have to diff result.findings
-		// against the severity rules to learn which facts drifted.
+		// against the severity rules to learn which facts drifted. Only
+		// critical findings are listed, because only they failed it.
 		unhealthy := []map[string]any{}
 		for _, f := range result["findings"].([]finding) {
-			if f.Severity == "information" {
+			if f.Severity != "critical" {
 				continue
 			}
 			unhealthy = append(unhealthy, map[string]any{"code": f.Code, "severity": f.Severity})
@@ -589,7 +602,6 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		envelope.Errors = append(envelope.Errors, contract.Message{Code: "storage_prescription_drift", Message: "host facts do not satisfy the storage prescription", Details: map[string]any{"findings": unhealthy}})
 		return envelope, contract.ExitRefusal
 	}
-	nextStoragePlan(&envelope)
 	return envelope, contract.ExitOK
 }
 
@@ -789,17 +801,49 @@ type finding struct {
 // is bounded, and a truncated sample says so.
 const overlapPathSampleLimit = 8
 
+// doctorVerdict is the single rule that turns doctor findings into a verdict,
+// and it is mechanical on severity so no finding added later can invent its own
+// answer (SPEC §7):
+//
+//	critical    the host does not satisfy its prescription. doctor refuses:
+//	            ok:false, exit 2.
+//	warning     a threshold the prescription itself declares as advisory was
+//	            crossed. doctor succeeds — ok:true, exit 0 — and the finding is
+//	            echoed in envelope.warnings so a consumer keying on codes still
+//	            sees it.
+//	information an input that could not be judged. No effect on the verdict.
+//
+// Before this rule, "warning" and "critical" were verdict-identical, so the
+// severity label was documentary and a host sitting between its warn and
+// critical free-space floors — precisely the state the warn floor exists to
+// name — exited 2 with every class healthy. A refusal that a caller must learn
+// to ignore is worse than no refusal: it trains the caller to ignore the real
+// one.
+func doctorVerdict(findings []finding) (critical bool, warnings []finding) {
+	warnings = []finding{}
+	for _, item := range findings {
+		switch item.Severity {
+		case "critical":
+			critical = true
+		case "warning":
+			warnings = append(warnings, item)
+		}
+	}
+	return critical, warnings
+}
+
+// doctorResult returns the doctor result object and whether the verdict passed.
+// The bool is exactly "no critical finding": warnings are reported, not refused.
 func doctorResult(o model.Observation, growth model.Growth, storage *config.Storage, classes map[string]storageeval.Report, planLimits *storageplan.Limits) (map[string]any, bool) {
 	findings := []finding{}
-	healthy := true
 	critical := gibBytes(storage.Headroom.CriticalFreeGiB)
 	warn := gibBytes(storage.Headroom.WarnFreeGiB)
 	if o.FreeBytes <= critical {
 		findings = append(findings, finding{"storage_critical_free_space", "critical", "measured capacity free space is at or below the critical threshold", map[string]any{"free_bytes": o.FreeBytes, "threshold_bytes": critical, "capacity_kind": o.CapacityKind}})
-		healthy = false
 	} else if o.FreeBytes <= warn {
+		// Warning, not critical, and therefore not a refusal: the prescription
+		// declares a separate critical floor for the state that is a refusal.
 		findings = append(findings, finding{"storage_warn_free_space", "warning", "measured capacity free space is at or below the warning threshold", map[string]any{"free_bytes": o.FreeBytes, "threshold_bytes": warn, "capacity_kind": o.CapacityKind}})
-		healthy = false
 	}
 	// A headroom verdict is about the capacity that was measured. Where an
 	// adapter reports a distinct pool behind that capacity and could not measure
@@ -828,12 +872,14 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 		}
 		findings = append(findings, finding{code, "information", message, map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds, "quality": growth.Quality}})
 	} else if growth.BytesPerHour >= growthWarn {
+		// The prescription names one growth threshold and names it a warning
+		// (`growth_warn_gib_per_hour`); there is no critical growth tier. A rate
+		// above it is a fact worth reporting on a successful run, not a refusal
+		// to answer.
 		findings = append(findings, finding{"storage_growth_rate_high", "warning", "measured storage growth is at or above the warning threshold", map[string]any{"bytes_per_hour": growth.BytesPerHour, "threshold_bytes_per_hour": growthWarn, "window_seconds": growth.WindowSeconds}})
-		healthy = false
 	}
 	for name, report := range classes {
 		if report.State != "healthy" {
-			healthy = false
 			code := "storage_class_coverage_drift"
 			if report.State == "indeterminate" {
 				code = "storage_class_indeterminate"
@@ -848,19 +894,22 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 	sort.Slice(classList, func(i, j int) bool { return classList[i].Name < classList[j].Name })
 	if claimFindings := activeClaimFindings(classList); len(claimFindings) > 0 {
 		findings = append(findings, claimFindings...)
-		healthy = false
 	}
 	// Two classes matching the same concrete path is a prescription defect, not
 	// a host-health measurement. Validation already rejects overlap the declared
 	// roots prove; this reports the remainder, which only exists once globs or
-	// markers have been observed on disk. Warning, not critical: the defect is
-	// real and independent-class apply would contend, but nothing has been
-	// destroyed yet. Information is reserved for inputs that could not be
-	// judged (short growth window, unmeasured pool).
+	// markers have been observed on disk. Critical, and therefore a refusal:
+	// SPEC §6 calls the overlap a prescription defect that validation MUST
+	// reject where it can state it, and two independent classes that both claim
+	// a path will contend on apply. Reporting the observed remainder more
+	// quietly than validation rejects the stated form would be the wrong
+	// direction. Information stays reserved for inputs that could not be judged
+	// (short growth window, unmeasured pool).
 	if overlap := crossClassPathOverlapFindings(classList); len(overlap) > 0 {
 		findings = append(findings, overlap...)
-		healthy = false
 	}
+	criticalFinding, _ := doctorVerdict(findings)
+	healthy := !criticalFinding
 	result := map[string]any{
 		"direction": "both", "prescription_checked": true, "healthy": healthy, "findings": findings, "classes": classList,
 		"doctor_state": map[string]any{"ineffective_reclaim_streak": map[string]any{"status": "unavailable", "consecutive": nil, "reason": "cross-run ineffective-reclaim streak persistence is not implemented"}},
@@ -938,7 +987,7 @@ func crossClassPathOverlapFinding(left, right string, shared []string) finding {
 	if truncated {
 		message += fmt.Sprintf("; sample truncated after %d", overlapPathSampleLimit)
 	}
-	return finding{"storage_cross_class_path_overlap", "warning", message, map[string]any{
+	return finding{"storage_cross_class_path_overlap", "critical", message, map[string]any{
 		"classes":          []string{left, right},
 		"path_count":       len(shared),
 		"sample_paths":     sample,
