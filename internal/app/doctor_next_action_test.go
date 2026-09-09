@@ -138,3 +138,30 @@ func TestServicesDoctorRefusalNamesANextAction(t *testing.T) {
 		t.Fatal("services doctor refused and named no next action, which SPEC §7 forbids")
 	}
 }
+
+// A storage-only host's fan-out is healthy with verdict_covers:[storage].
+// Relaying each not_configured class's status fallback would name commands
+// that refuse with the same *_config_missing error the fan-out already
+// classified — a named action that is not a way forward.
+func TestDoctorFanOutDoesNotRelayUnconfiguredStatusFallbacks(t *testing.T) {
+	now := fixtureNow()
+	hostID := "darwin:LIVE"
+	configRoot := t.TempDir()
+	appWriteConfig(t, configRoot, appConfig(hostID, now.Add(-time.Hour), now.Add(time.Hour), ""))
+	appInitGit(t, configRoot)
+
+	a := doctorTestApp(t, now, hostID)
+	envelope, exit := a.Run(Request{Command: "doctor", ConfigPath: configRoot})
+	if exit != contract.ExitOK || !envelope.OK {
+		t.Fatalf("doctor exit=%d ok=%v errors=%+v", exit, envelope.OK, envelope.Errors)
+	}
+	if len(envelope.NextActions) == 0 {
+		t.Fatal("healthy fan-out named no next action, which SPEC §7 forbids")
+	}
+	for _, action := range envelope.NextActions {
+		switch action.Code {
+		case "next_services_status", "next_packages_status", "next_managed_files_status":
+			t.Errorf("fan-out relayed unconfigured status fallback %q: %+v", action.Code, action)
+		}
+	}
+}

@@ -154,10 +154,14 @@ func (a *App) runDoctor(request Request, envelope contract.Envelope) (contract.E
 		rows = append(rows, row)
 		if doctorVerdictRank(row.State) >= 0 {
 			contributing = append(contributing, subExit)
+			// The subsystem's own next actions are the accurate ones; this
+			// command relays them rather than inventing its own remediation
+			// vocabulary. A not_configured class is coverage, not a verdict:
+			// relaying its status fallback would name a command that refuses
+			// with the same missing-prescription error this row already
+			// classified.
+			envelope.NextActions = append(envelope.NextActions, subEnvelope.NextActions...)
 		}
-		// The subsystem's own next actions are the accurate ones; this command
-		// relays them rather than inventing its own remediation vocabulary.
-		envelope.NextActions = append(envelope.NextActions, subEnvelope.NextActions...)
 		for _, warning := range subEnvelope.Warnings {
 			envelope.Warnings = append(envelope.Warnings, contract.Warn(warning.Code, warning.Message, warning.Details))
 		}
