@@ -79,6 +79,7 @@ Available commands are:
 
 ```text
 hostctl context
+hostctl doctor
 hostctl capabilities storage [--require capability.constraint=JSON]
 hostctl capabilities secrets [--require capability.constraint=JSON]
 hostctl capabilities packages [--require capability.constraint=JSON]

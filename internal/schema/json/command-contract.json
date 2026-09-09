@@ -29,6 +29,15 @@
       "flags": ["--config"],
       "result_schema": "context.schema.json"
     },
+    "doctor": {
+      "argv": ["doctor"],
+      "description": "Fan out to every subsystem's own read-only doctor on this host and report them side by side, with the worst per-subsystem state as the overall verdict. It owns no judgement of its own: each row is the verdict that subsystem's doctor produced. `not_configured` means the subsystem was looked up and this host has no prescription for it; `unavailable` means it could not be judged; `not_evaluated` means this command deliberately did not run it, with the reason stated. None of the three is healthy. `secrets doctor` is declared and not evaluated because it is local_operational_write: it performs a verified read and journals the access, and this command is read_only.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [0, 2, 4, 5],
+      "flags": ["--config"],
+      "result_schema": "doctor.schema.json"
+    },
     "help": {
       "argv": ["help"],
       "side_effect_class": "read_only",

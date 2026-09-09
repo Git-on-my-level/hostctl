@@ -23,6 +23,12 @@
         "storage_growth_rate_high"
       ]
     },
+    "doctor_subsystem_warning_relay": {
+      "site": "internal/app/doctor.go runDoctor",
+      "match": "internal/app/doctor.go#runDoctor#Warn",
+      "pattern": "contract.Warn(subsystemWarning.Code, ...) relaying a subsystem doctor's own envelope warning into the fan-out envelope",
+      "forwarded": true
+    },
     "envelope_fail_parameter": {
       "site": "internal/contract/contract.go Envelope.Fail",
       "match": "internal/contract/contract.go#Fail#Message",
@@ -484,6 +490,16 @@
       "meaning": "A command that needs a readable prescription, including install admission, was invoked while the config source was dirty, malformed, stale, or host-mismatched. A configured but unreadable source is never treated as unenrolled.",
       "remediation": "Read config.state and config.diagnostics in the same envelope, fix the source (often `hostctl config source update`), then re-run; `hostctl storage status` still returns facts meanwhile."
     },
+    "doctor_no_prescription": {
+      "kind": "error",
+      "meaning": "`hostctl doctor` looked up every subsystem and this host is prescribed for none of them, so there is nothing to assert. It is a config refusal (exit 4), never a healthy verdict: a green light for a host nobody has described is the silent-inaction shape doctor exists to prevent.",
+      "remediation": "Enrol a prescription source for this host (`hostctl config source status` reports the current one) or point the command at one with `--config DIR`. details.subsystems lists every subsystem that was looked up and found unprescribed."
+    },
+    "doctor_subsystem_not_healthy": {
+      "kind": "error",
+      "meaning": "At least one subsystem doctor did not return a healthy verdict. details.unhealthy lists the subsystems whose own doctor refused; details.unavailable lists those that could not be judged at all, which is a different answer and never healthy. The exit code is the most severe of the subsystem exits (SPEC section 8).",
+      "remediation": "Read result.subsystems for each row's state, exit, reason and codes, then run that subsystem's own doctor from its next_subsystem_doctor next action for the whole answer."
+    },
     "config_pointer_empty": {
       "kind": "config_diagnostic",
       "meaning": "The /etc/hostctl/config-source pointer file is empty.",
@@ -751,6 +767,11 @@
       "kind": "next_action",
       "meaning": "Suggested next command after general help: inspect the current host identity, selected config source, adapter, and runtime lock before choosing an operation.",
       "remediation": "Run the argv in details.argv: `hostctl context`."
+    },
+    "next_subsystem_doctor": {
+      "kind": "next_action",
+      "meaning": "Suggested next command after a top-level `hostctl doctor` row that was not healthy: run that subsystem's own doctor, which produced the verdict and carries its full findings.",
+      "remediation": "Run the argv in details.argv, for example `hostctl services doctor`. details.subsystem names the subsystem and details.state repeats the state that made it worth running."
     },
     "next_storage_apply_dry_run": {
       "kind": "next_action",
