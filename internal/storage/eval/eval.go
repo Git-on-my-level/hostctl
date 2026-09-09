@@ -21,6 +21,7 @@ import (
 	"hostctl/internal/claims"
 	"hostctl/internal/config"
 	"hostctl/internal/vcs"
+	"hostctl/internal/vcs/gittool"
 )
 
 const (
@@ -1420,7 +1421,7 @@ func gitContext(ctx context.Context, path string, args ...string) ([]byte, int, 
 		ctx = context.Background()
 	}
 	base := append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", filepath.Dir(path)}, args...)
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0"), 3*time.Second, "git", base...)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0"), 3*time.Second, gittool.Path, base...)
 	if err == nil {
 		return out, 0, nil
 	}
