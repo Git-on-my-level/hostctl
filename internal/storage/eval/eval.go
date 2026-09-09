@@ -1176,8 +1176,70 @@ func unselectableReason(path string, class config.Class) string {
 		if _, ok := sentinel.ParentFilesByCandidate[base]; !ok {
 			return "sentinel_unmapped:" + name
 		}
+		if sentinel.Type == "enclosing_container_has_file" {
+			if reason := missingRequiredEnclosingContainer(path, class, sentinel, name); reason != "" {
+				return reason
+			}
+		}
 	}
 	return ""
+}
+
+// missingRequiredEnclosingContainer is a lexical negative proof only: a
+// required enclosing_container_has_file sentinel can never pass when no
+// allowed container basename appears as an ancestor. A hit is not
+// eligibility — the original FS walk still decides true, ambiguous,
+// symlink, and unknown. Optional sentinels are ignored.
+func missingRequiredEnclosingContainer(path string, class config.Class, sentinel config.Sentinel, name string) string {
+	if len(sentinel.ContainerNames) == 0 || filepath.Clean(path) != path {
+		return ""
+	}
+	named := make(map[string]struct{}, len(sentinel.ContainerNames))
+	for _, container := range sentinel.ContainerNames {
+		if container == "" {
+			continue
+		}
+		named[container] = struct{}{}
+	}
+	if len(named) == 0 {
+		return ""
+	}
+	boundary := lexicalEnclosingBoundary(path, class)
+	current := path
+	for hops := 0; hops < boundedfs.MaxDepth; hops++ {
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "sentinel_failed:" + name + ":no enclosing container"
+		}
+		if !literalParentPrefix(parent, current) {
+			return ""
+		}
+		if _, ok := named[filepath.Base(parent)]; ok {
+			return ""
+		}
+		if boundary != "" && !literalParentPrefix(boundary, parent) {
+			return "sentinel_failed:" + name + ":no enclosing container"
+		}
+		current = parent
+	}
+	// The hop cap keeps the scan finite; a still-unresolved path
+	// stays unknown so the original enclosing walk can return true or
+	// indeterminate instead of a guessed reject.
+	return ""
+}
+
+func lexicalEnclosingBoundary(path string, class config.Class) string {
+	var boundary string
+	for _, root := range class.Roots {
+		cleaned := filepath.Clean(root.Path)
+		if path != cleaned && !literalParentPrefix(cleaned, path) {
+			continue
+		}
+		if boundary == "" || literalParentPrefix(cleaned, boundary) {
+			boundary = cleaned
+		}
+	}
+	return boundary
 }
 
 func evaluateSentinel(ctx context.Context, path string, class config.Class, sentinel config.Sentinel) (bool, string, error) {

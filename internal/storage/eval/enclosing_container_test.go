@@ -117,8 +117,18 @@ func TestEnclosingSentinelRefusesUnknownMissingAndAmbiguousAncestors(t *testing.
 		t.Fatalf("unknown or ambiguous ancestor became eligible: %+v", report.Candidates)
 	}
 	reasons := withheldReasons(report)
-	if !hasReasonContaining(reasons, "no enclosing container") {
-		t.Fatalf("unknown ancestor was not refused: %v", reasons)
+	foundUnselectable := false
+	for _, evidence := range report.EvidenceSample {
+		if evidence.Path == unknown && evidence.Outcome == "unselectable" {
+			foundUnselectable = true
+		}
+	}
+	if !foundUnselectable {
+		t.Fatalf("outside-container path was not reported as unselectable: %+v", report.EvidenceSample)
+	}
+	recheck := RecheckCandidate(unknown, class, time.Now().Add(time.Second))
+	if recheck.Passed || !strings.Contains(recheck.Reason, "no enclosing container") {
+		t.Fatalf("full recheck must still refuse the outside-container path: %+v", recheck)
 	}
 	if !hasReasonContaining(reasons, "ambiguous enclosing container") {
 		t.Fatalf("nested container was not ambiguous: %v", reasons)
