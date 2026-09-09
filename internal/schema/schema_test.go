@@ -14,8 +14,10 @@ func TestBundledSchemasAreJSONObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 52 {
-		t.Fatalf("bundled document count=%d want=52", len(paths))
+	// 53 after doctor.schema.json joined the bundle with the top-level
+	// `hostctl doctor` fan-out result.
+	if len(paths) != 53 {
+		t.Fatalf("bundled document count=%d want=53", len(paths))
 	}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {

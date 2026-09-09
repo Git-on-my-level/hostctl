@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/doctor/1.0",
+  "description": "Result of the top-level read-only `hostctl doctor` fan-out. It carries no judgement of its own: each row is the verdict a subsystem's own doctor produced, and `state` is the worst verdict among the subsystems listed in `verdict_covers`. A subsystem in `verdict_excludes` produced no verdict and never colours `state`: `not_configured` means it was looked up and this host has no prescription for it, and `not_evaluated` means this command deliberately did not run it, with the reason stated. Neither is `healthy`. `secrets doctor` is always excluded because it is local_operational_write - it performs a verified read and journals the access - while this command is read_only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "state",
+    "subsystems",
+    "counts",
+    "declared",
+    "verdict_covers",
+    "verdict_excludes",
+    "read_only"
+  ],
+  "properties": {
+    "state": {
+      "$ref": "#/$defs/state"
+    },
+    "subsystems": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/subsystem"
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "declared": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "verdict_covers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "verdict_excludes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "state",
+          "reason"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_configured",
+              "not_evaluated"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "read_only": {
+      "const": true
+    }
+  },
+  "$defs": {
+    "state": {
+      "enum": [
+        "healthy",
+        "unhealthy",
+        "unavailable",
+        "not_configured",
+        "not_evaluated"
+      ]
+    },
+    "subsystem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "command",
+        "state",
+        "exit",
+        "reason",
+        "error_codes",
+        "warning_codes",
+        "config_state",
+        "argv"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        },
+        "exit": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warning_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "config_state": {
+          "type": "string"
+        },
+        "argv": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

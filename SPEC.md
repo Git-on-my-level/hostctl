@@ -178,7 +178,8 @@ adapters cannot omit an inconvenient assurance and still report `supported`.
 
 Canonical grammar is `hostctl <class> <verb>`. Per class: `status`, `plan`,
 `apply`, `auto`, `doctor`, `inventory`.
-Global read-only commands: `context`, `capabilities`, `schema`, `version`.
+Global read-only commands: `context`, `capabilities`, `schema`, `version`,
+`doctor`.
 
 | Verb | Mutates | Meaning |
 |---|---|---|
@@ -189,6 +190,13 @@ Global read-only commands: `context`, `capabilities`, `schema`, `version`.
 | `doctor` | no | assert host and prescription agree (§7) |
 | `inventory` | no | reproducibility facts for this class |
 | `context` | no | paths, config repo state, host summary, human gates |
+| `doctor` (global) | no | fan out to every class's read-only `doctor` (§7.1) |
+
+**Bare `doctor` is a fan-out, not a class.** `hostctl doctor` runs each class's
+own read-only `doctor` and reports the results side by side. It MUST own no
+judgement of its own: a rule expressible only in the fan-out and not in a class's
+own doctor is a second desired-state store in all but name (§1). It MUST NOT
+invoke a verb that is not `read_only`, whatever that verb's name is.
 
 **Dry run is the default.** `plan` is what a bare class invocation does. `apply`
 MUST receive exactly one explicit `--plan <path>` reference to a complete plan
@@ -590,6 +598,37 @@ concurrent writers move the baseline for the whole apply window, so byte
 agreement is not a property an honest run can promise. A disagreement beyond
 tolerance MUST be reported, with both numbers, as the
 `reclaim_measurement_divergence` warning on an otherwise successful run.
+
+### 7.1 The whole-host fan-out
+
+`hostctl doctor` answers one question — does this host satisfy every
+prescription it has? — by asking each class's own read-only `doctor` and
+reporting each answer as its own row, with the class's exit code, registered
+codes and a reason.
+
+Each row carries exactly one state:
+
+- `healthy` / `unhealthy` / `unavailable` are **verdicts**. `unavailable` is the
+  fail-closed answer for a class whose doctor could not reach a judgement at
+  all — a held lock, an indeterminate probe, an unusable prescription source —
+  and MUST NOT be reported as healthy.
+- `not_configured` means the class was looked up and this host has no
+  prescription for it. It is an answer, not a verdict.
+- `not_evaluated` means the fan-out deliberately did not run that class's
+  doctor, and MUST state why. A class whose doctor is not `read_only` belongs
+  here: it is declared and skipped, never quietly run and never quietly
+  dropped.
+
+The overall state is the worst **verdict**. A row with no verdict never colours
+it, and the result MUST therefore state, per class, both what the verdict covers
+and what it excludes with the reason. This is §7's rule about "did not look"
+versus "looked and found nothing" applied to a whole host: a verdict that
+silently omitted the classes it never judged would be exactly the green run that
+did nothing.
+
+The exit code is the most severe of the exits of the classes that produced a
+verdict, in §8's order for multiple failures. A host where no class produced a
+verdict has nothing to assert and exits `4`; it is never `0`.
 
 ## 8. Output and failure contract
 

@@ -167,6 +167,8 @@ func (a *App) Run(request Request) (contract.Envelope, int) {
 		return runHelp(request, envelope)
 	case "explain":
 		return runExplain(request, envelope)
+	case "doctor":
+		return a.runDoctor(request, envelope)
 	case "install.check":
 		return a.runInstallCheck(request, source, envelope)
 	case "config.lint":
@@ -262,7 +264,9 @@ func defaultSupervisorPaths(source config.Source) (supervisor.Paths, error) {
 }
 
 func requestConfigClass(request Request) string {
-	if request.Command == "context" {
+	// `doctor` fans out to per-class commands that each resolve their own class;
+	// the top-level envelope reports the host-level source, not one class's.
+	if request.Command == "context" || request.Command == "doctor" {
 		return "host"
 	}
 	if request.Command == "install.check" {
@@ -1546,7 +1550,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		}
 	}
 	switch {
-	case len(positionals) == 1 && (positionals[0] == "context" || positionals[0] == "schema" || positionals[0] == "version" || positionals[0] == "help" || positionals[0] == "explain"):
+	case len(positionals) == 1 && (positionals[0] == "context" || positionals[0] == "schema" || positionals[0] == "version" || positionals[0] == "help" || positionals[0] == "explain" || positionals[0] == "doctor"):
 		request.Command = positionals[0]
 	case len(positionals) == 2 && positionals[0] == "install" && positionals[1] == "check":
 		request.Command = "install.check"
@@ -1587,7 +1591,25 @@ func (a *App) Parse(args []string) (Request, error) {
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
 		// documented no-envelope exception, and `hostctl help` is its structured
 		// counterpart.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] {help|explain|context|schema|version|install check|capabilities storage|supervisor|secrets|packages|managed-files|services|storage ...|secrets ...|packages status|inventory|doctor|managed-files status|inventory|doctor|plan|apply|reverse|services status|inventory|doctor|supervisor ...|config ...}")
+		// Bracketed subsystem groups: the flat single-line form read as though
+		// every verb after a subsystem name were a top-level verb of its own,
+		// which is how `hostctl doctor` came to look like a typo for something
+		// that did not exist. `doctor` really is a top-level verb now, and the
+		// per-subsystem verbs are grouped under the subsystem they belong to.
+		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--output json|text] <command>\n" +
+			"  global:        help | explain --code CODE | context | schema | version | doctor\n" +
+			"  install:       install check\n" +
+			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n" +
+			"  storage:       storage {status | inventory | doctor | plan | apply | auto | review}\n" +
+			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n" +
+			"  packages:      packages {status | inventory | doctor}\n" +
+			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n" +
+			"  services:      services {status | inventory | doctor}\n" +
+			"  workspace:     workspace {status | acquire | renew | release}\n" +
+			"  supervisor:    supervisor {plan | apply}\n" +
+			"  config:        config lint | config source {status | init | update | schedule {plan | apply}}\n" +
+			"\n" +
+			"`doctor` alone fans out to every subsystem's read-only doctor on this host.")
 	}
 	if strings.HasPrefix(request.Command, "workspace.") {
 		request.WorkspaceRef = request.Ref
