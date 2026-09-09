@@ -59,3 +59,26 @@ func TestRegisteredLinkedContextHonorsCallerDeadline(t *testing.T) {
 		t.Fatalf("cancelled marker probe error=%v", err)
 	}
 }
+
+func TestUnregisteredLeftoverIsGitdirFileNotNestedClone(t *testing.T) {
+	root := t.TempDir()
+	leftover := filepath.Join(root, "leftover")
+	if err := os.Mkdir(leftover, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leftover, ".git"), []byte("gitdir: "+filepath.Join(root, "missing-admin")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := UnregisteredLeftover(leftover)
+	if err != nil || !ok {
+		t.Fatalf("gitdir leftover ok=%v err=%v", ok, err)
+	}
+	clone := filepath.Join(root, "clone")
+	if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ok, err = UnregisteredLeftover(clone)
+	if err != nil || ok {
+		t.Fatalf("nested clone must not be leftover ok=%v err=%v", ok, err)
+	}
+}

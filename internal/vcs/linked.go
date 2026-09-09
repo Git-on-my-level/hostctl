@@ -93,6 +93,25 @@ func IsRegisteredLinkedContext(ctx context.Context, path string) (bool, error) {
 	return false, nil
 }
 
+// UnregisteredLeftover is a linked-worktree-shaped directory (`.git` is a
+// file) that the live registry does not claim. A nested clone whose `.git`
+// is a directory is not a leftover and must not be destroyed by this path.
+func UnregisteredLeftover(path string) (bool, error) {
+	return UnregisteredLeftoverContext(context.Background(), path)
+}
+
+func UnregisteredLeftoverContext(ctx context.Context, path string) (bool, error) {
+	linked, err := IsLinkedWorktreeContext(ctx, path)
+	if err != nil || !linked {
+		return false, err
+	}
+	registered, err := IsRegisteredLinkedContext(ctx, path)
+	if err != nil {
+		return false, err
+	}
+	return !registered, nil
+}
+
 // AdminDir is the worktree-private administrative directory named by path's
 // .git pointer. Plan expands it after the working tree.
 func AdminDir(path string) (string, error) {

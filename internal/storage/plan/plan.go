@@ -356,18 +356,27 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			// directory unit.
 			var adminActions []Action
 			if destroysWorktree {
-				admin, adminErr := vcs.AdminDirContext(ctx, path)
-				if adminErr != nil {
-					return Artifact{}, fmt.Errorf("class %s target %s admin dir: %w", className, path, adminErr)
+				leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
+				if leftoverErr != nil {
+					return Artifact{}, fmt.Errorf("class %s target %s leftover probe: %w", className, path, leftoverErr)
 				}
-				adminActions, adminErr = expandContext(ctx, className, admin, &report)
-				if adminErr != nil {
-					return Artifact{}, fmt.Errorf("class %s target %s admin expand: %w", className, path, adminErr)
+				if leftover {
+					// Vanished admin dirs are why leftovers exist. Do not
+					// fail the class plan trying to expand them.
+				} else {
+					admin, adminErr := vcs.AdminDirContext(ctx, path)
+					if adminErr != nil {
+						return Artifact{}, fmt.Errorf("class %s target %s admin dir: %w", className, path, adminErr)
+					}
+					adminActions, adminErr = expandContext(ctx, className, admin, &report)
+					if adminErr != nil {
+						return Artifact{}, fmt.Errorf("class %s target %s admin expand: %w", className, path, adminErr)
+					}
+					for i := range adminActions {
+						adminActions[i].CandidateRoot, adminActions[i].Scope = path, ScopeAdministrative
+					}
+					actions = append(actions, adminActions...)
 				}
-				for i := range adminActions {
-					adminActions[i].CandidateRoot, adminActions[i].Scope = path, ScopeAdministrative
-				}
-				actions = append(actions, adminActions...)
 			}
 			if len(actions) == 0 {
 				continue
