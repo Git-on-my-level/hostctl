@@ -1978,3 +1978,15 @@ func TestStorageApplyRechecksDirectoryIdentityAfterMeasurement(t *testing.T) {
 		t.Fatalf("summary=%+v", result.Summary)
 	}
 }
+
+func TestMeasureReclaimableSkipsEmptyDirectory(t *testing.T) {
+	empty := t.TempDir()
+	info, err := os.Lstat(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := measureReclaimable(context.Background(), empty, info, true)
+	if err != nil || n != 0 {
+		t.Fatalf("empty measure n=%d err=%v", n, err)
+	}
+}

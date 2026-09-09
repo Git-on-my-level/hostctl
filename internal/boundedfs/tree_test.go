@@ -54,6 +54,46 @@ func TestWalkReportsHardDepthLimit(t *testing.T) {
 	}
 }
 
+func TestEntryLimitDistinguishesCountFromDepth(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "one"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "two"), []byte("2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Measure(context.Background(), root, 1)
+	if !EntryLimit(err) {
+		t.Fatalf("entry overflow error=%v", err)
+	}
+	current := root
+	for i := 0; i <= MaxDepth; i++ {
+		current = filepath.Join(current, "x")
+		if err := os.Mkdir(current, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = Measure(context.Background(), root, MaxEntries)
+	if err == nil || EntryLimit(err) || !errors.Is(err, ErrLimit) {
+		t.Fatalf("depth overflow error=%v", err)
+	}
+}
+
+func TestImmediateEmpty(t *testing.T) {
+	empty := t.TempDir()
+	ok, err := ImmediateEmpty(empty)
+	if err != nil || !ok {
+		t.Fatalf("empty=%v err=%v", ok, err)
+	}
+	if err := os.WriteFile(filepath.Join(empty, "leaf"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ok, err = ImmediateEmpty(empty)
+	if err != nil || ok {
+		t.Fatalf("non-empty=%v err=%v", ok, err)
+	}
+}
+
 func TestWalkCancellationIsNeverComplete(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

@@ -150,6 +150,103 @@ func TestCriticalLargestSelectionPrefersLargestCandidate(t *testing.T) {
 	}
 }
 
+func TestIdleLargestSelectionPrefersLargestCandidate(t *testing.T) {
+	root := t.TempDir()
+	for _, candidate := range []struct {
+		name string
+		size int
+	}{
+		{name: "a-small", size: 1},
+		{name: "b-large", size: 64},
+	} {
+		path := filepath.Join(root, candidate.name)
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "payload"), bytes.Repeat([]byte{'x'}, candidate.size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 2, MinMatchedItems: 2}}
+	report := eval.Evaluate("cache", class, time.Now().Add(time.Second))
+	storage := &config.Storage{Classes: map[string]config.Class{"cache": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 1
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "2.1.0", HostctlVersion: "0.5.0", Now: time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Pressure: &eval.PressureEvidence{Tier: eval.PressureTierNormal}, Reports: map[string]eval.Report{"cache": report}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Path != filepath.Join(root, "b-large") {
+		t.Fatalf("idle auto largest selection did not choose the largest directory unit first: %+v", artifact.Actions)
+	}
+}
+
+func TestLexicographicSelectionRemainsAvailable(t *testing.T) {
+	root := t.TempDir()
+	for _, candidate := range []struct {
+		name string
+		size int
+	}{
+		{name: "a-small", size: 1},
+		{name: "b-large", size: 64},
+	} {
+		path := filepath.Join(root, candidate.name)
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "payload"), bytes.Repeat([]byte{'x'}, candidate.size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 2, MinMatchedItems: 2}}
+	report := eval.Evaluate("cache", class, time.Now().Add(time.Second))
+	storage := &config.Storage{Classes: map[string]config.Class{"cache": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 1
+	storage.Automatic.MaxBytesGiB = 1
+	storage.Automatic.SelectionOrder = "candidate_path_lexicographic"
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "2.1.0", HostctlVersion: "0.5.0", Now: time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Pressure: &eval.PressureEvidence{Tier: eval.PressureTierCritical}, Reports: map[string]eval.Report{"cache": report}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Path != filepath.Join(root, "a-small") {
+		t.Fatalf("explicit lexicographic order must still win: %+v", artifact.Actions)
+	}
+}
+
+func TestDirectoryUnitPlanSurvivesEntryLimit(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "fat")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(filepath.Join(target, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous := directoryUnitMeasureLimit
+	directoryUnitMeasureLimit = 1
+	t.Cleanup(func() { directoryUnitMeasureLimit = previous })
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}}
+	report := eval.Evaluate("cache", class, time.Now().Add(time.Second))
+	storage := &config.Storage{Classes: map[string]config.Class{"cache": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 10
+	storage.Automatic.MaxBytesGiB = 1
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "2.1.0", HostctlVersion: "0.5.0", Now: time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Reports: map[string]eval.Report{"cache": report}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Path != target || artifact.Actions[0].Operation != "remove_directory" {
+		t.Fatalf("incomplete measure must still plan the directory unit: %+v", artifact.Actions)
+	}
+}
+
 // TestRemainingBudgetNeverSlicesATargetExpansion is the regression for a plan
 // this repository actually produced: on m4-air the scratch-tmp budget ran out
 // part-way through a candidate holding several hundred descendants, so the plan
