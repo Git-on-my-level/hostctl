@@ -767,6 +767,51 @@ authentication remains owned by native Git/SSH. Source status compares against
 the last explicitly fetched reviewed ref and therefore reports network remote
 freshness as `unknown`.
 
+### 9.1 Prescription index and document lint
+
+`context` MUST include `result.prescriptions`, a fixed-order index of `host`,
+`storage`, `secrets`, `packages`, `managed-files`, `services`, and `workspace`
+documents in the selected host root. Each entry carries `class`, `paths`,
+`state`, and `inspect_argv`. This is presence evidence only: `present` never
+means valid, current, available, or healthy. `absent` means the known document
+paths were inspected and absent; multiple storage formats are `ambiguous`;
+inspection errors or non-document objects are `indeterminate`; an unresolved
+source is `not_inspected`. Inspection commands MUST preserve the selected root
+with `--config`; an unknown root produces an empty argv. Host metadata points
+to `config lint`; class documents point to their read-only `status`. The index
+MUST NOT run a class doctor, resolve an account, or read a secret value.
+Derived supervisor settings remain part of the storage prescription.
+
+`config lint --config DIR` MUST validate every supported document present in
+one explicit host root, including `host.json` and roots without storage. The
+class decoders MUST share syntax, semantic, duplicate-key, and ordered UTC
+validity checks with runtime loading. The validator does not bind to the live
+host, require clean Git state, resolve `current_user`, or inspect prescribed
+resources; the envelope retains the ordinary host/source provenance projection.
+All present documents MUST name the same host id. Elapsed validity is a warning,
+never authorization to use an expired prescription. Unsupported class documents
+remain outside the fixed layout; this command is not a repository-wide scan.
+
+Successful lint exits `0`; any invalid, ambiguous, inaccessible, or conflicting
+supported document, or a root with no supported documents, exits `4`. Failure
+keeps `result: null` and includes document coverage in `errors[].details.documents`.
+Success includes that coverage in `result.documents`. Entries are `valid`,
+`invalid`, `absent`, `ambiguous`, `indeterminate`, or `not_inspected` when
+the host root could not be resolved. The original summary fields
+continue to describe storage when present, otherwise the first valid document;
+`class_count` and `classes` remain the storage-policy summary and are `0`/`[]`
+without storage. `expired` means at least one document expired; each warning
+names its file. Native account resolution remains runtime-only.
+
+Lint reads at most 16 MiB per document, or the existing 64 KiB workspace bound,
+and reports at most 50 diagnostics. Exceeding a bound MUST be explicit in
+`limits` and MUST NOT succeed. Input must be a regular file; special-file races
+must not turn lint into a wait for a writer. Repeated reads create no artifacts,
+fetch nothing, and perform no repair. Current binaries always emit both indexes;
+their new fields remain optional in the bundled v1 result schemas so recorded
+older envelopes retain their meaning. Tests enforce their presence on current
+results on macOS and Linux.
+
 ## 10. Prescription expressiveness
 
 This section resolves what was the leading open question of this design, now

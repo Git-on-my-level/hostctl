@@ -232,6 +232,7 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 		executable, _ := os.Executable()
 		envelope.Result = map[string]any{
 			"config_pointer": config.DefaultPointer,
+			"prescriptions":  contextPrescriptions(configDirectory(request, source)),
 			"config_source":  sourceStatus,
 			"runtime_lock":   runtimeLockResult(executable),
 			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": a.Storage.AdapterID()},
@@ -1341,11 +1342,15 @@ func runExplain(request Request, envelope contract.Envelope) (contract.Envelope,
 // host to bind to.
 func runConfigLint(request Request, envelope contract.Envelope, now time.Time) (contract.Envelope, int) {
 	report := config.Lint(request.ConfigPath, now)
+	if report.Limited {
+		reason := "config lint exceeded its document byte or diagnostic count limit"
+		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
+	}
 	if len(report.Diagnostics) != 0 {
-		return envelope, envelope.Fail(contract.ExitConfig, "config_lint_failed", "storage prescription did not pass off-host validation", map[string]any{"directory": request.ConfigPath, "diagnostics": report.Diagnostics})
+		return envelope, envelope.Fail(contract.ExitConfig, "config_lint_failed", "host prescriptions did not pass off-host validation", map[string]any{"directory": request.ConfigPath, "diagnostics": report.Diagnostics, "documents": report.Documents})
 	}
 	if len(report.Warnings) != 0 {
-		envelope.Warnings = append(envelope.Warnings, contract.Message{Code: "config_lint_warnings", Message: "storage prescription is valid as a document but carries lint warnings", Details: map[string]any{"warnings": report.Warnings}})
+		envelope.Warnings = append(envelope.Warnings, contract.Message{Code: "config_lint_warnings", Message: "host prescriptions are valid as documents but carry lint warnings", Details: map[string]any{"warnings": report.Warnings}})
 	}
 	envelope.Result = report
 	return envelope, contract.ExitOK

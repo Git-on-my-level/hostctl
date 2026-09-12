@@ -478,6 +478,8 @@ type LintClass struct {
 // that are true only of this moment (an elapsed validity window) and therefore
 // never fail a document review.
 type LintReport struct {
+	Documents     []Prescription              `json:"documents"`
+	Limited       bool                        `json:"-"`
 	Directory     string                      `json:"directory"`
 	Prescription  string                      `json:"prescription_path"`
 	SchemaVersion string                      `json:"schema_version"`
@@ -491,46 +493,13 @@ type LintReport struct {
 	Diagnostics   []contract.ConfigDiagnostic `json:"-"`
 }
 
-// Lint runs the full document-level validation pipeline against an explicit
-// config directory without binding it to a live host: the same decodeStorage,
-// validateStorage and validityDiagnostics Resolve applies, with no host_id
-// comparison, no Git identity, and no wall-clock expiry failure. host_id must
-// still be present (validateStorage's config_value_required), because a
-// prescription that names no host is invalid in any repository. An elapsed
-// valid_until is reported as a config_expired warning: lint judges the document,
-// not the moment.
-func Lint(dir string, now time.Time) LintReport {
-	report := LintReport{Directory: dir, Classes: []LintClass{}, Warnings: []contract.ConfigDiagnostic{}}
+// lintStorageData shares the runtime's storage validation and preserves the
+// original lint storage summary fields.
+func lintStorageData(data []byte, now time.Time) LintReport {
+	report := LintReport{Classes: []LintClass{}, Warnings: []contract.ConfigDiagnostic{}}
 	fail := func(diagnostics ...contract.ConfigDiagnostic) LintReport {
 		report.Diagnostics = boundedDiagnostics(diagnostics)
 		return report
-	}
-	if strings.TrimSpace(dir) == "" {
-		return fail(diagnostic("config_value_required", "config lint requires an explicit config directory", "/source", nil))
-	}
-	canonical, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return fail(diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be resolved: %v", err), "/source", safeValue(dir)))
-	}
-	canonical, err = filepath.Abs(canonical)
-	if err != nil {
-		return fail(diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be made absolute: %v", err), "/source", safeValue(dir)))
-	}
-	info, err := os.Stat(canonical)
-	if err != nil {
-		return fail(diagnostic("config_source_unreadable", fmt.Sprintf("config source could not be inspected: %v", err), "/source", safeValue(canonical)))
-	}
-	if !info.IsDir() {
-		return fail(diagnostic("config_source_not_directory", "config source must be a directory", "/source", safeValue(canonical)))
-	}
-	configPath, prescriptionDiagnostics := prescriptionFile(canonical)
-	if len(prescriptionDiagnostics) != 0 {
-		return fail(prescriptionDiagnostics...)
-	}
-	report.Prescription = configPath
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		return fail(diagnostic("config_file_unreadable", fmt.Sprintf("storage prescription could not be read: %v", err), "/storage", nil))
 	}
 	storage, diagnostics := decodeStorage(data)
 	if len(diagnostics) == 0 {

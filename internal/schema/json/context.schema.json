@@ -5,6 +5,57 @@
   "additionalProperties": false,
   "required": ["config_pointer", "config_source", "runtime_lock", "host_summary", "human_gates"],
   "properties": {
+    "prescriptions": {
+      "description": "Fixed local document index, never a host-health or document-validity verdict. Always emitted by current binaries; optional for older recorded envelopes.",
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "class",
+          "state",
+          "paths",
+          "inspect_argv"
+        ],
+        "properties": {
+          "class": {
+            "enum": [
+              "host",
+              "storage",
+              "secrets",
+              "packages",
+              "managed-files",
+              "services",
+              "workspace"
+            ]
+          },
+          "state": {
+            "enum": [
+              "present",
+              "absent",
+              "ambiguous",
+              "indeterminate",
+              "not_inspected"
+            ]
+          },
+          "paths": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "string"
+            }
+          },
+          "inspect_argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "config_pointer": {"type": "string"},
     "config_source": {"$ref": "hostctl/config-source-status/1.0"},
     "runtime_lock": {
