@@ -92,16 +92,9 @@ type identityHeader struct {
 }
 
 func identityDocuments(root string) ([]string, error) {
-	paths := []string{
-		"host.json",
-		"storage/ephemeral.json",
-		"storage/ephemeral.yaml",
-		"storage/ephemeral.yml",
-		"secrets/secrets.json",
-		"packages/packages.json",
-		"managed-files/managed-files.json",
-		"services/services.json",
-		"workspace/workspace.json",
+	var paths []string
+	for _, spec := range prescriptionFiles {
+		paths = append(paths, spec.paths...)
 	}
 	var existing []string
 	for _, relative := range paths {

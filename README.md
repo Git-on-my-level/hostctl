@@ -121,6 +121,19 @@ hostctl version
 hostctl install check
 ```
 
+`context` includes a small table of contents under `result.prescriptions`: the
+host manifest and every supported class document, their paths and file-presence
+states, and an `inspect_argv` command that keeps the selected config root. This
+index does not assert document validity or host health. Use `config lint` to
+check the documents, and the class's inspection command to check the host.
+
+`config lint --config DIR` validates all supported documents in one host root,
+including roots with no storage prescription. It reports every class under
+`documents`, rejects malformed documents and conflicting host ids, and treats
+expired documents as warnings. It does not access native secrets or inspect
+prescribed workspace/source/target paths. Missing classes are explicitly absent;
+a root with no supported documents is an error.
+
 An explicit `--config DIR` always wins. Otherwise, a configured source selects
 this host's prescription by its probed `host_id` from
 `hosts/<name>/host.json` or a supported class prescription.

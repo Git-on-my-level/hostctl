@@ -97,6 +97,16 @@
     }
   },
   "codes": {
+    "config_document_unreadable": {
+      "kind": "config_diagnostic",
+      "meaning": "A prescription is unreadable, is not a regular file, or exceeds the lint byte limit.",
+      "remediation": "Provide a readable regular document of at most 16 MiB (64 KiB for workspace); an exceeded byte limit is also reported in envelope.limits."
+    },
+    "config_document_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A supported host prescription failed its document validator, has ambiguous paths, or cannot be inspected.",
+      "remediation": "Correct the named document using its bundled class schema. Keep exactly one supported prescription file per class, and rerun config lint."
+    },
     "active_claim_document_absent": {
       "kind": "finding",
       "meaning": "A storage class declares the active-claim gate but no claims-v1 document exists at the path its prescription names, so no authority is answering and every candidate that reaches the gate is retained indeterminate. The finding evidence carries the document path, the prescribed authority id, and how many candidates asked.",
@@ -447,12 +457,12 @@
     },
     "config_lint_failed": {
       "kind": "error",
-      "meaning": "`hostctl config lint` found the storage prescription document invalid on its own terms. The full document pipeline ran off-host -- shape validation, storage semantic validation, and the reviewed_at/valid_until ordering checks -- with no host_id binding and no expiry failure, so every diagnostic in details.diagnostics is a defect of the document itself, not of this host or this moment.",
+      "meaning": "The host-root lint failed. All supported documents were considered; errors may be document validation, conflicting host ids, ambiguous files, or unreadable input. No live-host binding or Git cleanliness is required by the validator. Inspect details.documents and details.diagnostics.",
       "remediation": "Read details.diagnostics: each carries the code, message, and JSON pointer path of one defect. Fix them in the config repository and re-run `hostctl config lint --config <dir>`; `hostctl explain --code <code>` describes any individual diagnostic code."
     },
     "config_lint_warnings": {
       "kind": "warning",
-      "meaning": "`hostctl config lint` accepted the document but recorded conditions that are true only of this moment rather than of the document, most commonly an elapsed valid_until (config_expired). Lint judges the document, so these never fail the run.",
+      "meaning": "Every present supported document passed validation, but at least one prescription has expired. Lint success never authorizes runtime use of expired prescriptions.",
       "remediation": "Read result.warnings. An expired valid_until means the prescription needs a fresh review before a host will treat it as ready; nothing needs to change for the document to remain structurally valid."
     },
     "config_malformed": {

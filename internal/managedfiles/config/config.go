@@ -1,17 +1,16 @@
 package config
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"hostctl/internal/strictjson"
 )
 
 const (
@@ -86,11 +85,7 @@ func Load(root string, liveHostID *string, now time.Time) (*Config, string, erro
 	if liveHostID == nil || config.HostID != *liveHostID {
 		return nil, path, &Error{Code: "managed_files_config_host_mismatch", Path: "/host_id", Err: errors.New("prescription does not match the live host")}
 	}
-	reviewed, reviewedErr := time.Parse(time.RFC3339, config.ReviewedAt)
-	validUntil, validErr := time.Parse(time.RFC3339, config.ValidUntil)
-	if reviewedErr != nil || validErr != nil || !strings.HasSuffix(config.ReviewedAt, "Z") || !strings.HasSuffix(config.ValidUntil, "Z") || !validUntil.After(reviewed) {
-		return nil, path, &Error{Code: "managed_files_config_time_invalid", Path: "/valid_until", Err: errors.New("reviewed_at and valid_until must be ordered UTC RFC 3339 timestamps")}
-	}
+	validUntil, _ := time.Parse(time.RFC3339, config.ValidUntil)
 	if !now.Before(validUntil) {
 		return nil, path, &Error{Code: "managed_files_config_expired", Path: "/valid_until", Err: errors.New("prescription validity has expired")}
 	}
@@ -98,14 +93,14 @@ func Load(root string, liveHostID *string, now time.Time) (*Config, string, erro
 }
 
 func Decode(data []byte) (*Config, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 	var out Config
-	if err := decoder.Decode(&out); err != nil {
+	if err := strictjson.Decode(data, &out); err != nil {
 		return nil, &Error{Code: "managed_files_config_invalid", Path: "$", Err: err}
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, &Error{Code: "managed_files_config_invalid", Path: "$", Err: errors.New("multiple JSON documents")}
+	reviewed, reviewedErr := time.Parse(time.RFC3339, out.ReviewedAt)
+	validUntil, validErr := time.Parse(time.RFC3339, out.ValidUntil)
+	if reviewedErr != nil || validErr != nil || !strings.HasSuffix(out.ReviewedAt, "Z") || !strings.HasSuffix(out.ValidUntil, "Z") || !validUntil.After(reviewed) {
+		return nil, &Error{Code: "managed_files_config_time_invalid", Path: "/valid_until", Err: errors.New("reviewed_at and valid_until must be ordered UTC RFC 3339 timestamps")}
 	}
 	if err := validate(&out); err != nil {
 		return nil, err

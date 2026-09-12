@@ -65,6 +65,7 @@
       "result_schema": "install-check.schema.json"
     },
     "config.lint": {
+      "description": "Validate all supported documents in one explicit host root without live-host binding. Reports document coverage, rejects conflicting identities and malformed documents, and warns on expiry. Read-only; no native secret access.",
       "argv": ["config", "lint"],
       "side_effect_class": "read_only",
       "requires_ready_config": false,

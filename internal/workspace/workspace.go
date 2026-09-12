@@ -51,12 +51,29 @@ func LoadPolicy(root string, hostID *string, now time.Time) (Policy, error) {
 	if len(data) > 64<<10 {
 		return p, errors.New("workspace prescription exceeds 64 KiB")
 	}
+	p, err = DecodePolicy(data)
+	if err != nil {
+		return p, err
+	}
+	valid, _ := time.Parse(time.RFC3339, p.ValidUntil)
+	if hostID == nil || p.HostID != *hostID || !now.Before(valid) {
+		return p, errors.New("workspace identity or validity window is invalid")
+	}
+	return p, nil
+}
+
+// DecodePolicy validates document bytes without inspecting a host or workspace.
+func DecodePolicy(data []byte) (Policy, error) {
+	var p Policy
+	if len(data) > 64<<10 {
+		return p, errors.New("workspace prescription exceeds 64 KiB")
+	}
 	if err := strictjson.Decode(data, &p); err != nil {
 		return p, err
 	}
 	reviewed, e1 := time.Parse(time.RFC3339, p.ReviewedAt)
 	valid, e2 := time.Parse(time.RFC3339, p.ValidUntil)
-	if p.SchemaVersion != SchemaVersion || hostID == nil || p.HostID != *hostID || e1 != nil || e2 != nil || !valid.After(reviewed) || !strings.HasSuffix(p.ReviewedAt, "Z") || !strings.HasSuffix(p.ValidUntil, "Z") || !now.Before(valid) {
+	if p.SchemaVersion != SchemaVersion || p.HostID == "" || e1 != nil || e2 != nil || !valid.After(reviewed) || !strings.HasSuffix(p.ReviewedAt, "Z") || !strings.HasSuffix(p.ValidUntil, "Z") {
 		return p, errors.New("workspace identity or validity window is invalid")
 	}
 	if !filepath.IsAbs(p.Root) || filepath.Clean(p.Root) != p.Root || p.Root == "/" || p.MinFreeBytes < 0 || p.MaxWorkspaceBytes < 1 || p.MaxReservedBytes < p.MaxWorkspaceBytes || p.MaxReservedBytes > 1<<60 || p.MaxWorkspaces < 1 || p.MaxWorkspaces > MaxRecords || p.LeaseSeconds < 30 || p.LeaseSeconds > 3600 || p.RetentionSeconds < 0 || p.RetentionSeconds > 365*24*3600 {
