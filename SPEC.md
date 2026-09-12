@@ -796,7 +796,8 @@ Successful lint exits `0`; any invalid, ambiguous, inaccessible, or conflicting
 supported document, or a root with no supported documents, exits `4`. Failure
 keeps `result: null` and includes document coverage in `errors[].details.documents`.
 Success includes that coverage in `result.documents`. Entries are `valid`,
-`invalid`, `absent`, `ambiguous`, or `indeterminate`. The original summary fields
+`invalid`, `absent`, `ambiguous`, `indeterminate`, or `not_inspected` when
+the host root could not be resolved. The original summary fields
 continue to describe storage when present, otherwise the first valid document;
 `class_count` and `classes` remain the storage-policy summary and are `0`/`[]`
 without storage. `expired` means at least one document expired; each warning

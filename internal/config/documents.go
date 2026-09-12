@@ -98,7 +98,7 @@ const maxLintDocumentBytes = 16 << 20
 // the class decoders, never live host identity, Git, accounts, or adapters.
 // Expiry is reported as a warning; malformed validity windows are errors.
 func Lint(dir string, now time.Time) LintReport {
-	report := LintReport{Directory: dir, Classes: []LintClass{}, Warnings: []contract.ConfigDiagnostic{}, Documents: []Prescription{}}
+	report := LintReport{Directory: dir, Classes: []LintClass{}, Warnings: []contract.ConfigDiagnostic{}, Documents: Prescriptions("")}
 	root, err := filepath.EvalSymlinks(dir)
 	if strings.TrimSpace(dir) == "" || err != nil {
 		report.Diagnostics = []contract.ConfigDiagnostic{{Code: "config_source_unresolvable", Message: "config lint requires a resolvable host root", Path: "/source"}}

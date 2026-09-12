@@ -203,3 +203,17 @@ func TestLintReportsAlreadyTruncatedStorageDiagnostics(t *testing.T) {
 		t.Fatalf("lost storage diagnostic bound: %+v", report)
 	}
 }
+
+func TestLintUnresolvedSourceStillReportsEveryDocument(t *testing.T) {
+	for _, root := range []string{"", filepath.Join(t.TempDir(), "missing")} {
+		report := Lint(root, lintNow())
+		if len(report.Diagnostics) == 0 || len(report.Documents) != 7 {
+			t.Fatalf("missing source lost coverage: %+v", report)
+		}
+		for _, doc := range report.Documents {
+			if doc.State != "not_inspected" || len(doc.Paths) != 0 {
+				t.Fatalf("unresolved source invented a document observation: %+v", doc)
+			}
+		}
+	}
+}
