@@ -6,6 +6,11 @@ to `hostctl`, and it does not graduate the class. Any future implementation must
 land the contract and its conformance tests before it is added to the command
 surface.
 
+**This file is not hostctl.** hostctl already mutates graduated classes
+(`storage`, `secrets`, `managed-files`, supervisor units). “The class is
+read-only” below means *this candidate class* must not install or shim. It is
+not a product-wide veto and must not be paraphrased as “hostctl is read-only.”
+
 The class is deliberately separate from `packages`. A package manager may be one
 of the authorities that supplies toolchain evidence, but the packages class
 answers package presence and local package-catalog state while this class answers
