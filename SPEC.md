@@ -1829,7 +1829,9 @@ The read commands prove source confinement, bounded exact SHA-256, and target
 `lstat` plus link text. Planning additionally binds the host, config digest and
 commit, adapter, capability digest, source digest, exact prior target state, and
 owner-controlled non-group/world-writable parent identity. A collision with any
-non-symlink refuses the whole plan.
+non-symlink refuses the whole plan. A `source_drift` or `source_missing`
+observation defers that reference and does not refuse planning of sibling
+`absent` or `wrong_link` references.
 
 Apply and reverse require one explicit unmodified plan artifact and the
 pre-provisioned `managed-files` class lock. Apply MUST revalidate source bytes,

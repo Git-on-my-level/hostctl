@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"hostctl/internal/vcs/gittool"
 )
 
 func TestInitPlanTouchesNothing(t *testing.T) {
@@ -33,6 +35,9 @@ func TestInitStatusUpdateAndDirtyRefusal(t *testing.T) {
 	}
 	if status.State != "ready" || !status.InSync || status.CheckoutClean == nil || !*status.CheckoutClean || status.CheckoutCommit == nil || status.AppliedCommit == nil || *status.CheckoutCommit != *status.AppliedCommit {
 		t.Fatalf("initial status=%+v", status)
+	}
+	if status.AppliedAt == nil || *status.AppliedAt != now.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("applied_at=%v want %s", status.AppliedAt, now.UTC().Format(time.RFC3339Nano))
 	}
 	withHost := Inspect(paths, ptr("darwin:ONE"))
 	if withHost.PrescriptionPath == nil || withHost.BundleSHA256 == nil || withHost.LiveConfigSHA256 == nil || *withHost.BundleSHA256 != *withHost.LiveConfigSHA256 {
@@ -196,7 +201,7 @@ func writePrescription(t *testing.T, root, hostID, marker string) {
 // from the environment, so no call site has to remember to pass one.
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.Command(gittool.Path, append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL=/dev/null",
@@ -207,5 +212,17 @@ func git(t *testing.T, dir string, args ...string) {
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+func TestValidRefIgnoresPATHGitShim(t *testing.T) {
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "git")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\necho shimmed >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if !validRef("main") {
+		t.Fatal("validRef rejected main because PATH git failed")
 	}
 }

@@ -63,6 +63,7 @@ type Artifact struct {
 	CapabilityDigest    string        `json:"capability_digest"`
 	ReferenceCount      int           `json:"reference_count"`
 	AlreadyCurrentCount int           `json:"already_current_count"`
+	DeferredCount       int           `json:"deferred_count"`
 	Actions             []Action      `json:"actions"`
 	Digest              string        `json:"digest"`
 }
@@ -100,6 +101,9 @@ func Build(input BuildInput) (Artifact, error) {
 		switch observation.State {
 		case "current":
 			artifact.AlreadyCurrentCount++
+			continue
+		case "source_drift", "source_missing":
+			artifact.DeferredCount++
 			continue
 		case "absent", "wrong_link":
 		case "collision":
@@ -179,7 +183,7 @@ func ValidateShape(artifact Artifact) error {
 	if err1 != nil || err2 != nil || !expires.After(created) || expires.Sub(created) > 15*time.Minute {
 		return errors.New("plan time window is invalid")
 	}
-	if !filepath.IsAbs(artifact.Prescription.Source) || !ValidDigest(artifact.Prescription.Digest) || !ValidDigest(artifact.CapabilityDigest) || artifact.ReferenceCount < 1 || artifact.AlreadyCurrentCount < 0 || artifact.AlreadyCurrentCount+len(artifact.Actions) != artifact.ReferenceCount {
+	if !filepath.IsAbs(artifact.Prescription.Source) || !ValidDigest(artifact.Prescription.Digest) || !ValidDigest(artifact.CapabilityDigest) || artifact.ReferenceCount < 1 || artifact.AlreadyCurrentCount < 0 || artifact.DeferredCount < 0 || artifact.AlreadyCurrentCount+artifact.DeferredCount+len(artifact.Actions) != artifact.ReferenceCount {
 		return errors.New("plan binding or counts are invalid")
 	}
 	seenNames, seenTargets := map[string]bool{}, map[string]bool{}

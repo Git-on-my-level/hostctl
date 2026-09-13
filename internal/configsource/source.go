@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hostctl/internal/boundedexec"
+	"hostctl/internal/vcs/gittool"
 )
 
 const (
@@ -46,6 +47,7 @@ type Status struct {
 	Remote              *string  `json:"remote"`
 	Ref                 *string  `json:"ref"`
 	AppliedCommit       *string  `json:"applied_commit"`
+	AppliedAt           *string  `json:"applied_at"`
 	CheckoutCommit      *string  `json:"checkout_commit"`
 	CheckoutClean       *bool    `json:"checkout_clean"`
 	CheckoutRefRelation string   `json:"checkout_ref_relation"`
@@ -276,7 +278,7 @@ func InspectContext(ctx context.Context, paths Paths, liveHostID *string) Status
 		return result
 	}
 	result.Configured = true
-	result.Remote, result.Ref, result.AppliedCommit = ptr(state.Remote), ptr(state.Ref), ptr(state.AppliedCommit)
+	result.Remote, result.Ref, result.AppliedCommit, result.AppliedAt = ptr(state.Remote), ptr(state.Ref), ptr(state.AppliedCommit), ptr(state.AppliedAt)
 	clean, commit, err := gitIdentity(ctx, paths.Checkout)
 	result.CheckoutClean, result.CheckoutCommit = clean, commit
 	if err != nil {
@@ -575,7 +577,7 @@ func execGit(ctx context.Context, dir string, args ...string) (string, error) {
 	if dir != "" {
 		base = append(base, "-C", dir)
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 30*time.Second, "git", append(base, args...)...)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 30*time.Second, gittool.Path, append(base, args...)...)
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
