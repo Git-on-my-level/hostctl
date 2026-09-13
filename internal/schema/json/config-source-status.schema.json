@@ -3,7 +3,7 @@
   "$id": "hostctl/config-source-status/1.0",
   "type": "object",
   "additionalProperties": false,
-  "required": ["configured", "in_sync", "state", "remote", "ref", "applied_commit", "checkout_commit", "checkout_clean", "checkout_ref_relation", "remote_freshness", "bundle_sha256", "live_config_sha256", "prescription_path", "host_id", "paths", "diagnostics"],
+  "required": ["configured", "in_sync", "state", "remote", "ref", "applied_commit", "applied_at", "checkout_commit", "checkout_clean", "checkout_ref_relation", "remote_freshness", "bundle_sha256", "live_config_sha256", "prescription_path", "host_id", "paths", "diagnostics"],
   "properties": {
     "configured": {"type": "boolean"},
     "in_sync": {"type": "boolean"},
@@ -11,6 +11,7 @@
     "remote": {"type": ["string", "null"]},
     "ref": {"type": ["string", "null"]},
     "applied_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
+    "applied_at": {"type": ["string", "null"]},
     "checkout_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
     "checkout_clean": {"type": ["boolean", "null"]},
     "checkout_ref_relation": {"enum": ["equal", "behind_reviewed_ref", "ahead_of_reviewed_ref", "diverged", "unknown"]},

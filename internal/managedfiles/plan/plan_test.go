@@ -60,3 +60,46 @@ func TestBuildRefusesCollisionAndUnsafeParent(t *testing.T) {
 		t.Fatal("world-writable parent was planned")
 	}
 }
+
+func TestBuildPlansWrongLinkWhenSiblingHasSourceDrift(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sourceRoot := t.TempDir()
+	source := filepath.Join(sourceRoot, "source")
+	if err := os.WriteFile(source, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTarget := filepath.Join(parent, "git")
+	if err := os.Symlink("/old/git", gitTarget); err != nil {
+		t.Fatal(err)
+	}
+	zshTarget := filepath.Join(parent, "zshrc")
+	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	configPath := "/config/host"
+	prescription := &managedconfig.Config{
+		Authorities: map[string]managedconfig.Authority{"docs": {Root: sourceRoot}},
+		References: map[string]managedconfig.Reference{
+			"git":   {Name: "git", Source: managedconfig.Source{Authority: "docs", Path: "source", SHA256: digest}, Target: managedconfig.Target{Path: gitTarget}},
+			"zshrc": {Name: "zshrc", Source: managedconfig.Source{Authority: "docs", Path: "source", SHA256: digest}, Target: managedconfig.Target{Path: zshTarget}},
+		},
+	}
+	old := "/old/git"
+	artifact, err := Build(BuildInput{
+		HostID: "linux:fixture", AdapterID: "adapter", Now: time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC),
+		Source:       contract.Config{Source: &configPath, Digest: &digest},
+		Prescription: prescription,
+		Capabilities: contract.CapabilitySet{"x": {Status: "supported", Constraints: map[string]contract.Constraint{}}},
+		Observations: map[string]managedfiles.Observation{
+			"git":   {State: "wrong_link", SourcePath: source, TargetPath: gitTarget, ObservedLink: &old},
+			"zshrc": {State: "source_drift", SourcePath: source, TargetPath: zshTarget},
+		},
+	})
+	if err != nil {
+		t.Fatalf("sibling source_drift refused the plan: %v", err)
+	}
+	if artifact.DeferredCount != 1 || len(artifact.Actions) != 1 || artifact.Actions[0].Name != "git" {
+		t.Fatalf("artifact=%+v", artifact)
+	}
+}

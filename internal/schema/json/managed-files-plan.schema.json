@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "hostctl/managed-files-plan/1.0",
   "type": "object", "additionalProperties": false,
-  "required": ["schema_version", "host_id", "class", "adapter_id", "created_at", "expires_at", "prescription", "capability_digest", "reference_count", "already_current_count", "actions", "digest"],
+  "required": ["schema_version", "host_id", "class", "adapter_id", "created_at", "expires_at", "prescription", "capability_digest", "reference_count", "already_current_count", "deferred_count", "actions", "digest"],
   "properties": {
     "schema_version": {"const": "1.0"}, "host_id": {"type": "string"}, "class": {"const": "managed-files"}, "adapter_id": {"type": "string"},
     "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"},
     "prescription": {"type": "object", "additionalProperties": false, "required": ["source", "digest", "commit", "clean"], "properties": {"source": {"type": "string", "pattern": "^/"}, "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "commit": {"type": ["string", "null"]}, "clean": {"type": ["boolean", "null"]}}},
     "capability_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-    "reference_count": {"type": "integer", "minimum": 1}, "already_current_count": {"type": "integer", "minimum": 0},
+    "reference_count": {"type": "integer", "minimum": 1}, "already_current_count": {"type": "integer", "minimum": 0}, "deferred_count": {"type": "integer", "minimum": 0},
     "actions": {"type": "array", "items": {"$ref": "#/$defs/action"}},
     "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
   },
