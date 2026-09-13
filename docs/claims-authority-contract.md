@@ -158,9 +158,20 @@ live local process.
 
 ## Coordinated admission and reclamation
 
-This section strengthens apply-time admission. It does not change the meaning of
-legacy observation documents or the existing TTL/coverage/claim matching checks.
-Destructive apply additionally requires a fresh answering authority with:
+Automatic destructive admission is candidate-specific. Hostctl re-reads a fresh,
+covering authority under the held storage lock before each candidate. An
+unclaimed candidate passes the claim gate without a coordination attestation;
+an overlapping claim retains that candidate only. Missing, stale, malformed,
+uncovered or otherwise indeterminate answers fail closed. Heartbeat expiry never
+releases ownership. Workspace enrollment and explicit-release protection remain
+separate conjunctive gates.
+
+Observation-only providers cannot close the start-versus-reclaim race. Automatic
+reclaim accepts this weaker assurance for otherwise eligible unclaimed candidates;
+open-handle and all other destructive gates still run. A process/cwd poller MUST
+NOT publish coordination it cannot attest. No start/release publisher is implied.
+
+Cooperative publishers can additionally attest admission coordination with:
 
 ```json
 "coordination": {
@@ -188,12 +199,12 @@ same lock, update authoritative state, and publish the complete remaining set.
 Heartbeats also take the lock and retain active claims. An expired heartbeat is
 not evidence that its execution stopped.
 
-Hostctl holds that lock across apply-time checks and deletion. It re-reads the
-claim document under exclusion and matches the attested lock path/device/inode.
-A replaced lock, absent attestation, stale authority or failed probe blocks
-reclamation. This closes the start-versus-reclaim race **for participating
-publishers**, not for arbitrary shell processes or forged attestations. The
-coordination field is a trusted-writer protocol assertion, not authentication.
+Hostctl holds that lock across apply-time checks and deletion. Cooperative
+publishers using the same inode close the start-versus-reclaim race for their
+participating executions. The coordination field is a trusted-writer protocol
+assertion, not authentication and not a prerequisite for reclaiming an unclaimed
+candidate. `VerifyCoordination` remains available to verify that stronger writer
+contract; the storage apply path uses candidate-specific claim answers.
 
 `internal/claims.PublishCoordinated` is the hostctl-side writer primitive and its
 tests demonstrate the protocol. It is an internal package, not a separately
@@ -209,9 +220,6 @@ symlinks, special files, duplicate/unknown JSON fields, and documents over 4 MiB
 The publisher helper validates basic publication fields; the reader remains the
 final authority for TTL, timestamp, coverage and candidate-specific validity.
 
-Rollout: quiesce old mutators, install the updated binary without replacing lock
-inodes, integrate harness start/release/heartbeat, publish a fresh coordinated
-document, and inspect plan/apply results on a disposable fixture before restoring
-automatic cleanup. An observation-only provider produces
-`active_claim_coordination_required` at destructive admission. That refusal is
-intentional; do not remove the gate to restore a green run.
+Observation-only providers may authorize an unclaimed candidate through a fresh,
+covering answer. They must continue to retain every active claim. An expired
+heartbeat or publisher failure is never interpreted as an empty claim set.

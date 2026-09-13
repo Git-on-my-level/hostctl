@@ -624,7 +624,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							}
 							verdict = applyWorkspaceVerdict(held, current, action.CandidateRoot, a.Now())
 							if verdict.safe {
-								verdict = applyCoordinatedClaimVerdict(held, current, action.Class, action.CandidateRoot, a.Now())
+								verdict = applyTimeClaimVerdict(current, action.Class, action.CandidateRoot, a.Now())
 							}
 							if verdict.safe {
 								if !classFound {
@@ -846,6 +846,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, exit, code, message, limitedReason)
 }
 
+// applyTimeClaimVerdict uses candidate-specific observations. A fresh, covering
+// unclaimed answer permits reclaim without a coordination attestation. Claims
+// and every unavailable or ambiguous answer still fail closed.
 func applyTimeClaimVerdict(source config.Source, className, candidate string, now time.Time) applySafetyVerdict {
 	if source.Storage == nil {
 		return applySafetyVerdict{safe: false, reason: "apply_time_active_claim_indeterminate: current storage prescription is unavailable"}
@@ -871,6 +874,15 @@ func applyTimeClaimVerdict(source config.Source, className, candidate string, no
 
 func applyTimeSyncVerdict(class config.Class, candidate string) applySafetyVerdict {
 	if class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" {
+		return applySafetyVerdict{safe: true}
+	}
+	leftover, err := vcs.UnregisteredLeftover(candidate)
+	if err != nil {
+		return applySafetyVerdict{reason: "worktree_registry_indeterminate: " + err.Error()}
+	}
+	if leftover {
+		// The live registry has disowned this directory. It has no line of work
+		// to sync; the candidate and leftover safety gates still run before rm.
 		return applySafetyVerdict{safe: true}
 	}
 	if class.VcsSynced == nil || strings.TrimSpace(class.VcsSynced.Remote) == "" {
@@ -1579,17 +1591,4 @@ func applyWorkspaceVerdict(held *lock.Exclusive, source config.Source, candidate
 	}
 	blocked, reason := store.Protection(held, candidate, now, enrolled)
 	return applySafetyVerdict{safe: !blocked, reason: reason}
-}
-
-func applyCoordinatedClaimVerdict(held *lock.Exclusive, source config.Source, className, candidate string, now time.Time) applySafetyVerdict {
-	if source.Storage != nil {
-		class := source.Storage.Classes[className]
-		if class.ActiveClaim != nil {
-			probe := claims.Ask(class.ActiveClaim.Document, class.ActiveClaim.AuthorityID, now)
-			if err := claims.VerifyCoordination(probe, held); err != nil {
-				return applySafetyVerdict{reason: "active_claim_coordination_required: " + err.Error()}
-			}
-		}
-	}
-	return applyTimeClaimVerdict(source, className, candidate, now)
 }

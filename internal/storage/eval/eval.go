@@ -1158,9 +1158,18 @@ afterVCS:
 			c.gateEvidence = append(c.gateEvidence, detail)
 		}
 	}
-	ageAt, size, err := ageAndSizeContext(ctx, path, class.Age, report)
-	if err != nil {
-		return c, false, false, err
+	var ageAt time.Time
+	var size int64
+	if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" && class.Age.Source == "self" {
+		// A whole-worktree age gate reads only its own directory mtime. Do not
+		// turn size estimation into a recursive admission probe. This inode's
+		// apparent size is a lower bound; plan/apply retain bounded accounting.
+		ageAt, size = pathInfo.ModTime(), pathInfo.Size()
+	} else {
+		ageAt, size, err = ageAndSizeContext(ctx, path, class.Age, report)
+		if err != nil {
+			return c, false, false, err
+		}
 	}
 	c.AgeTime, c.AgeAt, c.SizeBytes = ageAt, ageAt.UTC().Format(time.RFC3339Nano), size
 	pinned := contains(class.ExactPins, c.Identifier)

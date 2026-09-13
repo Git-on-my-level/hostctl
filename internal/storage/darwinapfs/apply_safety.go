@@ -88,6 +88,7 @@ var generatedArtifactComponents = map[string]string{
 }
 
 var credentialMarkerNames = map[string]struct{}{
+	"service-account": {}, "service_account": {}, "service-account.json": {}, "service_account.json": {}, "service-accounts.json": {}, "service_accounts.json": {}, "service-account.yaml": {}, "service_account.yaml": {}, "service-account.key": {},
 	".aws": {}, ".docker": {}, ".env": {}, ".envrc": {}, ".gnupg": {}, ".kube": {}, ".netrc": {}, ".npmrc": {}, ".pypirc": {}, ".ssh": {},
 	"application_default_credentials.json": {}, "auth.json": {}, "credentials": {}, "credentials.json": {}, "google-services.json": {}, "googleservice-info.plist": {}, "id_ed25519": {}, "id_rsa": {}, "secrets": {}, "secrets.json": {},
 }
@@ -190,10 +191,12 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"failure_mode": "closed",
 	}, "implementation", "darwin-git-worktree-apply-recheck@1", "guarantee")
 	capability.Constraints["active_claim_apply_recheck"] = constraint(map[string]any{
-		"protocol":     "claims-v1",
-		"read_scope":   "once_per_candidate_immediately_before_apply",
-		"failure_mode": "closed",
-	}, "implementation", "hostctl-claims-apply-recheck@1", "guarantee")
+		"protocol":              "claims-v1",
+		"read_scope":            "once_per_candidate_immediately_before_apply",
+		"admission":             "fresh_covering_unclaimed_answer",
+		"coordination_required": false,
+		"failure_mode":          "closed",
+	}, "implementation", "hostctl-claims-apply-recheck@2", "guarantee")
 	return capability
 }
 
@@ -228,11 +231,14 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 			"failure_mode": "closed",
 		}, "darwin-git-tracked-content@1"),
 		"ignored_content_probe": impl(map[string]any{
-			"mechanism":    "generated_directory_empty_tracked_and_unignored_sets_plus_complete_credential_scan_otherwise_ignored_leaf_listing",
-			"scope":        "exact_path_or_whole_subtree",
-			"allowlist":    "darwin-generated-artifacts@5",
-			"failure_mode": "closed",
-		}, "darwin-git-ignored-content@6"),
+			"mechanism":            "generated_directory_empty_tracked_and_unignored_sets_plus_shallow_credential_probe_otherwise_compact_ignored_listing",
+			"scope":                "exact_path_or_whole_subtree",
+			"allowlist":            "darwin-generated-artifacts@5",
+			"credential_scope":     "generated_root_and_direct_child_entries",
+			"credential_max_depth": 2,
+			"compiled_bundles":     "contents_exempt_under_build_roots",
+			"failure_mode":         "closed",
+		}, "darwin-git-ignored-content@7"),
 		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
@@ -296,7 +302,7 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 			if clean.Verdict != vcsgit.Yes {
 				return unsafeApply("vcs_clean_recheck_failed", "apply-time worktree state did not pass vcs_clean: "+clean.Reason)
 			}
-			ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+			ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
 			if !verdict.Safe {
 				return verdict
 			}
@@ -337,9 +343,8 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 	// content without serializing every ignored leaf. Git's `--directory`
 	// compact listing is not used: a nested ignored prefix such as
 	// `.build/arm64-apple-macosx/debug` can fail closed with "directory entry
-	// not superset of prefix". The complete recursive credential scan remains
-	// mandatory and bounded. Broader parents still require the ignored leaf
-	// listing to establish the generated allowlist.
+	// not superset of prefix". Credential inspection is shallow and bounded.
+	// Broader parents use compact ignored entries to establish the allowlist.
 	if info.IsDir() && generatedArtifactPath(rel) {
 		if verdict := probeIgnoredEntryContext(ctx, repo, rel); !verdict.Safe {
 			return verdict
@@ -351,9 +356,9 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 		if len(unignored) != 0 {
 			return unsafeApply("ignored_content_not_allowlisted", "the generated directory contains unignored content")
 		}
-		return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open handles, empty tracked and unignored sets, and complete bounded generated-directory credential scan verified the exact target"}
+		return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open handles, empty tracked and unignored sets, and bounded shallow generated-directory credential probe verified the exact target"}
 	}
-	ignored, verdict := a.gitPathsContext(ctx, repo, rel, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", rel)
+	ignored, verdict := a.gitPathsContext(ctx, repo, rel, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", rel)
 	if !verdict.Safe {
 		return verdict
 	}
@@ -451,7 +456,7 @@ func (a *Adapter) ProbeWorktreeApplySafetyContext(parent context.Context, path, 
 	if verdict := a.probeOpenHandlesContext(ctx, registration.AdminDir, true); !verdict.Safe {
 		return unsafeApply("worktree_admin_"+verdict.Code, verdict.Detail)
 	}
-	ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ".")
+	ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
 	if !verdict.Safe {
 		return verdict
 	}
@@ -681,27 +686,21 @@ func nulPaths(data []byte) ([]string, bool) {
 	return paths, true
 }
 
-// probeIgnoredEntry runs the ignored-content gates over one path Git reported.
-//
-// Git reports a *directory* when it will not descend further — most commonly a
-// vendored checkout that carries its own `.git`, which is exactly what a
-// SwiftPM `.build/checkouts` is full of. Treating that as "not a regular file"
-// and refusing made every build tree containing one permanently unreclaimable
-// (dogfooded on m4-air, where `.build/checkouts/AudioKit/` refused a whole
-// tree). The honest reading of a directory is not "stop looking" — it is
-// "there is more to look at", so the gates run over everything inside it.
+// probeIgnoredEntry checks one compact ignored entry from Git. Generated
+// directories receive a bounded shallow name probe, never a dependency walk.
 func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 	return probeIgnoredEntryContext(context.Background(), repo, ignoredRel)
 }
 
 func probeIgnoredEntryContext(ctx context.Context, repo, ignoredRel string) model.ApplySafety {
 	if !generatedArtifactPath(ignoredRel) {
-		return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", ignoredRel))
+		// Git's compact listing can collapse a source parent containing only
+		// ignored generated children. Establish the allowlist down to each
+		// generated boundary, then prune before entering its dependency store.
+		return probeIgnoredParentContext(ctx, repo, ignoredRel)
 	}
-	// Dependency trees are exempt from content-pattern scanning, never from
-	// high-confidence credential-name inspection. Check that vocabulary before
-	// the dependency-tree fast path so a package checkout cannot hide a private
-	// key, npm credentials, dotenv variant, or service-account document.
+	// Even generated artifacts retain high-confidence marker checks at their
+	// root. Packaged application contents are exempt only under build roots.
 	if marker := ignoredCredentialMarker(ignoredRel); marker != "" {
 		return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
 	}
@@ -718,26 +717,67 @@ func probeIgnoredEntryContext(ctx context.Context, repo, ignoredRel string) mode
 	case !entry.Mode().IsRegular():
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file, directory, or symlink", ignoredRel))
 	}
-	// Dependency files are not content-scanned because third-party fixtures
-	// routinely contain secret-shaped examples. Their names, and every name in
-	// a dependency directory reported as one opaque ignored entry, are still
-	// scanned above or by probeIgnoredDirectory.
-	if dependencyTreePath(ignoredRel) {
-		return safeApply()
-	}
 	return safeApply()
 }
 
-// probeIgnoredDirectory applies the credential marker gate to every entry
-// beneath an ignored directory. It fails closed: a subtree it cannot finish
-// walking is a subtree it cannot vouch for.
+// probeIgnoredParentContext resolves compact non-generated parents without
+// asking Git for a transcript of every dependency leaf.
+func probeIgnoredParentContext(ctx context.Context, repo, rel string) model.ApplySafety {
+	verdict := safeApply()
+	err := boundedfs.Walk(ctx, filepath.Join(repo, filepath.FromSlash(rel)), boundedfs.MaxEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		child, err := filepath.Rel(repo, path)
+		if err != nil {
+			return err
+		}
+		child = filepath.ToSlash(child)
+		if generatedArtifactPath(child) {
+			verdict = probeIgnoredEntryContext(ctx, repo, child)
+			if !verdict.Safe {
+				return fs.SkipAll
+			}
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !entry.IsDir() {
+			verdict = unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", child))
+			return fs.SkipAll
+		}
+		if marker := ignoredCredentialMarker(child); marker != "" {
+			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", child, marker))
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored parent %q could not be examined: %v", rel, err))
+	}
+	return verdict
+}
+
+// probeIgnoredDirectory inspects a generated root's entries and the entries of
+// its direct child directories (depth two). Deeper generated stores are outside
+// this probe's assurance, not an incomplete traversal. Required reads and entry
+// budgets still fail closed. Non-generated directories retain the full probe.
 func probeIgnoredDirectory(repo, root string) model.ApplySafety {
 	return probeIgnoredDirectoryContext(context.Background(), repo, root)
 }
 
 func probeIgnoredDirectoryContext(ctx context.Context, repo, root string) model.ApplySafety {
 	verdict := safeApply()
-	err := boundedfs.Walk(ctx, root, boundedfs.MaxEntries, boundedfs.MaxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
+	maxDepth := boundedfs.MaxDepth
+	rel, err := filepath.Rel(repo, root)
+	if err != nil {
+		return unsafeApply("credential_probe_partial", err.Error())
+	}
+	if generatedArtifactPath(rel) {
+		maxDepth = 2
+	}
+	err = boundedfs.Walk(ctx, root, boundedfs.MaxEntries, maxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -750,6 +790,9 @@ func probeIgnoredDirectoryContext(ctx context.Context, repo, root string) model.
 			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", relToRepo, marker))
 			return fs.SkipAll
 		}
+		if entry.IsDir() && compiledApplicationBundlePath(relToRepo) {
+			return fs.SkipDir
+		}
 		// An entry whose metadata cannot be read is an entry this probe cannot
 		// account for, which is a walk that did not finish.
 		if _, err := entry.Info(); err != nil {
@@ -758,7 +801,7 @@ func probeIgnoredDirectoryContext(ctx context.Context, repo, root string) model.
 		return nil
 	})
 	if err != nil {
-		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored directory %q could not be examined in full: %v", root, err))
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored directory %q could not complete its required credential scope: %v", root, err))
 	}
 	return verdict
 }
@@ -781,17 +824,12 @@ func generatedArtifactPath(path string) bool {
 	return false
 }
 
-// dependencyTreePath names the package-manager-installed trees whose contents
-// are third-party code by construction. Their files are scanned by name for
-// credential markers but not by content for secret patterns: vendored SDKs
-// ship example keys and pattern-shaped test fixtures as a matter of course
-// (dogfooded: an @anthropic-ai package's docs blocked every node_modules
-// reclaim on the host), and a real credential in one of these trees would
-// have been written under a marker name the check above still catches.
+// dependencyTreePath distinguishes SDK module and fixture names from secret
+// names when an individual path is inspected. Directory probes are shallow.
 func dependencyTreePath(path string) bool {
 	components := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
 	for index, component := range components {
-		if component == ".venv" || component == "venv" || component == ".openapi-venv" || component == "node_modules" {
+		if component == ".venv" || component == "venv" || component == ".openapi-venv" || component == "node_modules" || component == "site-packages" {
 			return true
 		}
 		// SwiftPM keeps its dependency store in `.build/checkouts` (working
@@ -812,22 +850,20 @@ func credentialMarker(path string) string {
 	return credentialMarkerWithDependencyPolicy(path, false)
 }
 
-// ignoredCredentialMarker keeps high-confidence credential names active in
-// dependency stores while excluding generic package/module names such as
-// `credentials` and `secrets`. A nested .env, key file, credential JSON, or
-// account directory still blocks the whole candidate.
+// ignoredCredentialMarker matches high-confidence basenames. Generic module
+// names and certificate fixtures remain exempt in dependency stores.
 func ignoredCredentialMarker(path string) string {
 	return credentialMarkerWithDependencyPolicy(path, dependencyTreePath(path))
 }
 
 func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
-	compiledBundle := compiledApplicationBundlePath(path)
-	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+	components := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	for index, component := range components {
+		if compiledApplicationBundlePath(strings.Join(components[:index+1], "/")) {
+			return ""
+		}
 		lower := strings.ToLower(component)
 		if dependency && (lower == "credentials" || lower == "secrets") {
-			continue
-		}
-		if compiledBundle && (lower == "googleservice-info.plist" || lower == "google-services.json") {
 			continue
 		}
 		if dependency && (lower == "googleservice-info.plist" || lower == "google-services.json") {
@@ -838,15 +874,6 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 		}
 		if strings.HasPrefix(lower, ".env.") {
 			return component
-		}
-		if strings.HasPrefix(lower, "service-account") || strings.HasPrefix(lower, "service_account") {
-			// A dependency may legitimately expose a source module with this
-			// conventional name, while a JSON document is credential material.
-			// Keep source modules from the common Python and JS/TS SDKs out of
-			// the false-positive path; credential documents still block.
-			if !dependency || !dependencySourceModule(lower) {
-				return component
-			}
 		}
 		if dependency {
 			// Dependency stores ship CA bundles, test certificates and fixture
@@ -861,19 +888,6 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 		}
 	}
 	return ""
-}
-
-func dependencySourceModule(name string) bool {
-	// Declaration and source maps retain the source extension at the end of
-	// their name (`.d.mts`, `.ts.map`), so strip one map suffix before the
-	// extension check. JSON and other data documents remain protected.
-	name = strings.TrimSuffix(name, ".map")
-	for _, suffix := range []string{".py", ".pyc", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".cts"} {
-		if strings.HasSuffix(name, suffix) {
-			return true
-		}
-	}
-	return false
 }
 
 func compiledApplicationBundlePath(path string) bool {

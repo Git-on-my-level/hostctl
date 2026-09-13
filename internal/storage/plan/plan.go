@@ -325,7 +325,11 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 				paths = append(paths, subPaths...)
 			}
 		}
-		sortPaths(paths, candidatePaths, report.Candidates, class.Eligibility, artifact.selectionOrder)
+		sizes, err := selectionSizes(ctx, report.Candidates, class, class.Eligibility, artifact.selectionOrder)
+		if err != nil {
+			return Artifact{}, fmt.Errorf("class %s selection sizes: %w", className, err)
+		}
+		sortPaths(paths, candidatePaths, sizes, class.Eligibility, artifact.selectionOrder)
 		classItems := 0
 		classBytes := int64(0)
 		for _, path := range unique(paths) {
@@ -521,14 +525,10 @@ func effectiveSelectionOrder(storage *config.Storage, pressure *eval.PressureEvi
 	return selectionOrderLargest
 }
 
-func sortPaths(paths []string, candidatePaths map[string]struct{}, candidates []eval.Candidate, eligibility, order string) {
+func sortPaths(paths []string, candidatePaths map[string]struct{}, sizes map[string]int64, eligibility, order string) {
 	if order != selectionOrderLargest || eligibility != "auto" {
 		sort.Strings(paths)
 		return
-	}
-	sizes := make(map[string]int64, len(candidates))
-	for _, candidate := range candidates {
-		sizes[candidate.Path] = candidate.SizeBytes
 	}
 	sort.SliceStable(paths, func(i, j int) bool {
 		_, leftCandidate := candidatePaths[paths[i]]
@@ -541,6 +541,27 @@ func sortPaths(paths []string, candidatePaths map[string]struct{}, candidates []
 		}
 		return paths[i] < paths[j]
 	})
+}
+
+// selectionSizes is the ranking key for largest_candidate_bytes. Admission
+// for whole-worktree self-age stores the directory inode's size, a lower
+// bound; ranking by that field ties siblings and falls back to path order.
+func selectionSizes(ctx context.Context, candidates []eval.Candidate, class config.Class, eligibility, order string) (map[string]int64, error) {
+	sizes := make(map[string]int64, len(candidates))
+	measureTree := order == selectionOrderLargest && eligibility == "auto" &&
+		class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" && class.Age.Source == "self"
+	for _, candidate := range candidates {
+		size := candidate.SizeBytes
+		if measureTree {
+			measured, err := apparentTreeBytesContext(ctx, candidate.Path)
+			if err != nil {
+				return nil, fmt.Errorf("measure %s: %w", candidate.Path, err)
+			}
+			size = measured
+		}
+		sizes[candidate.Path] = size
+	}
+	return sizes, nil
 }
 
 func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
