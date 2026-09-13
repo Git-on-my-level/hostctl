@@ -148,21 +148,12 @@ func (a *Adapter) probeApplyTools() applyToolState {
 	if a.ApplyRunner == nil || a.ApplyToolProbe == nil {
 		return applyToolState{status: "unavailable", probeState: "failed", reason: "apply_probe_runner_unavailable", evidence: "darwin-apply-tool-path-probe@1:runner-missing"}
 	}
-	resolvedGit, err := exec.LookPath("git")
-	if err != nil {
-		return applyToolState{status: "unavailable", probeState: "failed", reason: "git_missing", evidence: "darwin-apply-tool-path-probe@2:git-missing"}
-	}
-	resolvedGit, err = filepath.EvalSymlinks(resolvedGit)
-	if err != nil {
-		return applyToolState{status: "unavailable", probeState: "failed", reason: "git_path_unresolvable", evidence: "darwin-apply-tool-path-probe@2:git-path-unresolvable"}
-	}
 	checks := []struct {
 		name string
 		path string
 	}{
 		{name: "lsof", path: lsofPath},
 		{name: "system_git", path: gitPath},
-		{name: "path_git", path: resolvedGit},
 	}
 	for _, check := range checks {
 		ctx, cancel := a.probeContext()
@@ -211,7 +202,7 @@ func (a *Adapter) applyCapability(now time.Time) contract.Capability {
 	valid := now.Add(30 * time.Second).UTC().Format(time.RFC3339)
 	state := a.probeApplyTools()
 	constraints := applyBaselineConstraints()
-	constraints["apply_probe_tools"] = constraint([]string{"/usr/sbin/lsof", "/usr/bin/git", "PATH-resolved git"}, "probe", state.evidence, "direct")
+	constraints["apply_probe_tools"] = constraint([]string{"/usr/sbin/lsof", "/usr/bin/git"}, "probe", state.evidence, "direct")
 	if state.status != "supported" {
 		constraints["availability_reason"] = constraint(state.reason, "probe", state.evidence, "direct")
 	}
