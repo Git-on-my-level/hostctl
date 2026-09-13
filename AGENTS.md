@@ -155,6 +155,10 @@ Recorded because each has already cost time or nearly shipped a defect.
   with an empty worktree and a process that no longer existed.
 - **Never weaken a gate or a test to make a suite pass.** If behaviour
   legitimately changed, say so and justify the new expectation explicitly.
+- **An unshipped `docs/design-*-class.md` is not the product.** Graduated
+  mutating classes are listed in SPEC (`storage`, `secrets`, `managed-files`,
+  supervisor). A candidate class that says it is read-only does not make
+  hostctl read-only and is not a veto against those classes.
 
 
 ## Lifecycle invariants added in this change
