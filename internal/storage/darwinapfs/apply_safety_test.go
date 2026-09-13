@@ -512,6 +512,16 @@ func TestDarwinHostApplyToolsProduceSupportedCapability(t *testing.T) {
 	}
 }
 
+func TestProbeApplyToolsDoesNotRequirePATHGit(t *testing.T) {
+	requireDarwinProbeTools(t)
+	t.Setenv("PATH", t.TempDir())
+	now := time.Now().UTC()
+	capability := New().applyCapability(now)
+	if capability.Status != "supported" || !capability.Executable || capability.ProbeState != "complete" {
+		t.Fatalf("PATH without git made apply unavailable: %+v", capability)
+	}
+}
+
 func TestProbeApplySafetyAllowsRegisteredLinkedWorktree(t *testing.T) {
 	requireDarwinProbeTools(t)
 	main, linked := linkedWorktreeFixture(t)
