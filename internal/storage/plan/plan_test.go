@@ -217,6 +217,44 @@ func TestLexicographicSelectionRemainsAvailable(t *testing.T) {
 	}
 }
 
+func TestWorktreeSelfAgeLargestSelectionUsesTreeBytes(t *testing.T) {
+	root := t.TempDir()
+	wide := filepath.Join(root, "a-wide")
+	large := filepath.Join(root, "b-large")
+	for _, path := range []string{wide, large} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, ".git"), []byte("gitdir: "+filepath.Join(t.TempDir(), "missing")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(wide, "payload"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(large, "payload"), bytes.Repeat([]byte{'x'}, 64), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	class := config.Class{Eligibility: "auto", Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree"}, VcsSynced: &config.VcsSynced{Remote: "origin"}, HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", MinAgeHours: 0, ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 2, MinMatchedItems: 2}}
+	report := eval.Report{Name: "trees", State: "healthy", MatchedCandidates: 2, EligibleCandidates: 2, Candidates: []eval.Candidate{
+		{Path: wide, SizeBytes: 4096},
+		{Path: large, SizeBytes: 4096},
+	}}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 1
+	storage.Automatic.MaxBytesGiB = 1
+	storage.Automatic.SelectionOrder = "largest_candidate_bytes"
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{HostID: "linux:LIVE", AdapterID: "storage/linux-fs", AdapterVersion: "2.1.0", HostctlVersion: "0.5.0", Now: time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Reports: map[string]eval.Report{"trees": report}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Path != large {
+		t.Fatalf("worktree self-age auto order ranked inode size instead of tree bytes: %+v", artifact.Actions)
+	}
+}
+
 func TestDirectoryUnitPlanSurvivesEntryLimit(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "fat")
