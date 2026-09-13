@@ -1657,3 +1657,32 @@ func TestAgeAndSizeEntryLimitIsIncompleteNotError(t *testing.T) {
 		t.Fatalf("newest=%v size=%d", newest, size)
 	}
 }
+
+func TestWorktreeSelfAgeDoesNotInspectDescendants(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: "+filepath.Join(t.TempDir(), "missing")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A self-age check must not hit even the hard recursive depth limit.
+	deep := root
+	for i := 0; i < 130; i++ {
+		deep = filepath.Join(deep, "g")
+	}
+	if err := os.MkdirAll(deep, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	if err := os.Chtimes(root, old, old); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(filepath.Dir(root))
+	class.Handler = "worktree_reclaim"
+	class.Destroy = &config.Destroy{Scope: "worktree"}
+	class.VcsSynced = &config.VcsSynced{Remote: "origin"}
+	class.HandlerParameters.Discovery = config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}
+	class.Age = config.AgePolicy{Source: "self", MinAgeHours: 24}
+	if gate := RecheckCandidate(root, class, now); !gate.Passed {
+		t.Fatalf("self age walked descendants or used ctime: %+v", gate)
+	}
+}

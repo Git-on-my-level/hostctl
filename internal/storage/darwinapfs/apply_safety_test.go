@@ -352,11 +352,11 @@ func TestIgnoredDependencyPackageNamesDoNotMasqueradeAsCredentials(t *testing.T)
 			t.Fatalf("dependency %s module verdict = %+v", source, verdict)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".venv", "lib", "site-packages", "sdk", ".env"), []byte("TOKEN=test"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".venv", "lib", ".env"), []byte("TOKEN=test"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if verdict := probeIgnoredEntry(repo, ".venv/"); verdict.Safe || verdict.Code != "ignored_credential_marker" {
-		t.Fatalf("nested dependency credential verdict = %+v", verdict)
+		t.Fatalf("direct-child dependency credential verdict = %+v", verdict)
 	}
 }
 
@@ -618,7 +618,7 @@ func TestProbeApplySafetyRejectsIgnoredCredentialInWholeWorktree(t *testing.T) {
 
 func TestProbeApplySafetyInnerCompilerOutputIgnoresSiblingCheckoutMarker(t *testing.T) {
 	requireDarwinProbeTools(t)
-	repo := newGitProbeFixture(t, ".build/checkouts/package/.npmrc", "credential marker fixture\n", ".build/\n")
+	repo := newGitProbeFixture(t, ".build/checkouts/.npmrc", "credential marker fixture\n", ".build/\n")
 	if err := os.MkdirAll(filepath.Join(repo, ".build", "debug"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +636,7 @@ func TestProbeApplySafetyInnerCompilerOutputIgnoresSiblingCheckoutMarker(t *test
 	if !inner.Safe {
 		t.Fatalf("inner compiler output was blocked by a sibling checkout marker: %+v", inner)
 	}
-	if _, err := os.Lstat(filepath.Join(repo, ".build", "checkouts", "package", ".npmrc")); err != nil {
+	if _, err := os.Lstat(filepath.Join(repo, ".build", "checkouts", ".npmrc")); err != nil {
 		t.Fatalf("checkout marker was touched: %v", err)
 	}
 }
@@ -837,8 +837,8 @@ func TestWithinLiteralPathInnerTargetDoesNotIncludeParentOrSibling(t *testing.T)
 }
 
 // Large ignored trees must not require a filename transcript larger than the
-// authority output bound. The directory proof still performs a complete walk.
-func TestLargeIgnoredTreeUsesCompleteDirectoryProofAndKeepsCredentialGate(t *testing.T) {
+// authority output bound. The directory proof completes its shallow scope.
+func TestLargeIgnoredTreeUsesShallowDirectoryProofAndKeepsCredentialGate(t *testing.T) {
 	repo := newGitProbeFixture(t, ".build/keep.txt", "generated", ".build/\n")
 	nested := filepath.Join(".build", strings.Repeat("x", 220))
 	if err := os.MkdirAll(filepath.Join(repo, nested), 0700); err != nil {
@@ -959,12 +959,12 @@ func TestDependencyServiceAccountSourceModulesKeepCredentialDocumentsProtected(t
 			if marker := ignoredCredentialMarker("node_modules/sdk/resources/" + name); marker != "" {
 				t.Fatalf("SDK source module retained as credential: %q", marker)
 			}
-			if marker := ignoredCredentialMarker("private/" + name); marker == "" {
-				t.Fatal("source-name exception escaped the dependency tree")
+			if marker := ignoredCredentialMarker("private/" + name); marker != "" {
+				t.Fatal("source module prefix masqueraded as a credential basename")
 			}
 		})
 	}
-	for _, name := range []string{"service-account.json", "service-accounts.json", "service_account.yaml", "service-account", "service-account.key", "service-accounts.js.json", "credentials.json", ".env", ".npmrc"} {
+	for _, name := range []string{"service-account.json", "service-accounts.json", "service_account.yaml", "service-account", "service-account.key", "credentials.json", ".env", ".npmrc"} {
 		if marker := ignoredCredentialMarker("node_modules/sdk/" + name); marker == "" {
 			t.Fatalf("credential document %q lost its protection", name)
 		}

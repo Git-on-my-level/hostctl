@@ -1,0 +1,234 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"hostctl/internal/contract"
+	"hostctl/internal/storage/darwinapfs"
+	storageeval "hostctl/internal/storage/eval"
+	"hostctl/internal/storage/model"
+	storageplan "hostctl/internal/storage/plan"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"hostctl/internal/config"
+	"hostctl/internal/vcs/gittool"
+)
+
+func TestAutomaticClaimAdmissionIsCandidateSpecific(t *testing.T) {
+	now := fixtureNow()
+	root := t.TempDir()
+	document := filepath.Join(root, "claims.json")
+	source := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{
+		"trees": {ActiveClaim: &config.ActiveClaim{AuthorityID: "process-cwd", Document: document}},
+	}}}
+	for _, tc := range []struct {
+		name, claims string
+		age          time.Duration
+		safe         bool
+		reason       string
+	}{
+		{name: "unclaimed observation", claims: "[]", safe: true},
+		{name: "unrelated claim", claims: fmt.Sprintf(`[{"path":%q,"holder":"busy","state":"running"}]`, filepath.Join(root, "other")), safe: true},
+		{name: "claimed", claims: fmt.Sprintf(`[{"path":%q,"holder":"busy","state":"running"}]`, filepath.Join(root, "target")), reason: "active_claim_claimed"},
+		{name: "expired heartbeat retains claim", claims: fmt.Sprintf(`[{"path":%q,"holder":"busy","state":"running"}]`, filepath.Join(root, "target")), age: -time.Hour, reason: "active_claim_document_stale"},
+		{name: "stale empty authority", claims: "[]", age: -time.Hour, reason: "active_claim_document_stale"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"protocol":"claims-v1","authority_id":"process-cwd","generated_at":%q,"ttl_seconds":300,"coverage_roots":[%q],"claims":%s}`, now.Add(tc.age).Format(time.RFC3339), root, tc.claims)
+			if err := os.WriteFile(document, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			v := applyTimeClaimVerdict(source, "trees", filepath.Join(root, "target"), now)
+			if v.safe != tc.safe || !strings.Contains(v.reason, tc.reason) {
+				t.Fatalf("verdict=%+v", v)
+			}
+		})
+	}
+}
+
+func TestApplyTimeSyncAcceptsOnlyVerifiedUnregisteredLeftover(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: "+filepath.Join(t.TempDir(), "gone", "worktrees", "task")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	class := config.Class{Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree"}, VcsSynced: &config.VcsSynced{Remote: "origin"}}
+	if v := applyTimeSyncVerdict(class, root); !v.safe {
+		t.Fatalf("leftover required origin sync: %+v", v)
+	}
+	if err := os.Remove(filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if v := applyTimeSyncVerdict(class, root); v.safe {
+		t.Fatalf("ordinary directory accepted as leftover: %+v", v)
+	}
+}
+
+// Exercise real planning, claims, VCS, and removal; only host storage accounting
+// and open handles use the fixture adapter. No origin exists for the leftover.
+func TestStorageAutoReclaimsUnclaimedRegisteredAndLeftoverUnits(t *testing.T) {
+	f := newApplyFixture(t)
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(gittool.Path, append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	origin := filepath.Join(f.root, "origin.git")
+	main := filepath.Join(f.root, "main")
+	trees := filepath.Join(f.root, "trees")
+	if err := os.Mkdir(trees, 0700); err != nil {
+		t.Fatal(err)
+	}
+	run(f.root, "init", "--bare", "-q", "-b", "main", origin)
+	run(f.root, "clone", "-q", origin, main)
+	run(main, "commit", "--allow-empty", "-qm", "initial")
+	run(main, "push", "-q", "origin", "main")
+	linked := filepath.Join(trees, "linked")
+	run(main, "worktree", "add", "-q", "-b", "task", linked)
+	run(linked, "push", "-q", "-u", "origin", "task")
+	leftover := filepath.Join(trees, "leftover")
+	claimed := filepath.Join(trees, "claimed")
+	for _, path := range []string{leftover, claimed} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, ".git"), []byte("gitdir: "+filepath.Join(f.root, "missing-admin")+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// A fresh descendant must not override the old directory's self age.
+		if err := os.WriteFile(filepath.Join(path, "debris"), []byte("generated"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{linked, leftover, claimed} {
+		if err := os.Chtimes(path, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	document := filepath.Join(f.root, "claims.json")
+	body := fmt.Sprintf(`{"protocol":"claims-v1","authority_id":"process-cwd","generated_at":%q,"ttl_seconds":300,"coverage_roots":[%q],"claims":[{"path":%q,"holder":"busy","state":"running"}]}`, f.now.Format(time.RFC3339), trees, claimed)
+	if err := os.WriteFile(document, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(f.configDir, "storage", "ephemeral.yaml")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	class := cfg["classes"].(map[string]any)["targets"].(map[string]any)
+	class["handler"] = "worktree_reclaim"
+	class["handler_parameters"] = map[string]any{"discovery": map[string]any{"mode": "linked_worktrees", "worktree_max_depth": 1}, "sub_actions": []any{}}
+	class["roots"] = []any{map[string]any{"path": trees, "max_depth": 1, "all_children": true, "exclude_names": []any{}}}
+	class["destroy"] = map[string]any{"scope": "worktree"}
+	class["vcs_synced"] = map[string]any{"remote": "origin"}
+	class["active_claim"] = map[string]any{"authority_id": "process-cwd", "document": document}
+	class["protect_markers"] = []string{"DISK_SPACE_KEEP"}
+	class["age"].(map[string]any)["min_age_hours"] = 24
+	class["coverage"] = map[string]any{"min_discovered_items": 3, "min_matched_items": 3}
+	raw, err = json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	appInitGit(t, f.configDir)
+	a := f.mutatingApp()
+	a.Storage = &autoReclaimStorage{}
+	provisionApplyLock(t)
+	var units []string
+	a.ApplyRemoveDirectory = func(ctx context.Context, path string) error {
+		if path != leftover {
+			t.Fatalf("registered worktree reached rm: %s", path)
+		}
+		units = append(units, path)
+		return os.RemoveAll(path)
+	}
+	envelope, exit := a.Run(Request{Command: "storage.auto", ConfigPath: f.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("exit=%d envelope=%+v result=%+v", exit, envelope, envelope.Result)
+	}
+	result := autoResultOf(t, envelope)
+	var treeActions []storageplan.Action
+	for _, action := range result.Plan.Actions {
+		if action.Scope != storageplan.ScopeAdministrative {
+			treeActions = append(treeActions, action)
+		}
+	}
+	if len(treeActions) != 2 {
+		typed := config.Class{}
+		classJSON, _ := json.Marshal(class)
+		if err := json.Unmarshal(classJSON, &typed); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatalf("expected two directory units: %+v; evaluation=%+v", result.Plan, storageeval.Evaluate("targets", typed, f.now))
+	}
+	for _, action := range treeActions {
+		if action.Operation != "remove_directory" || action.Path != action.CandidateRoot {
+			t.Fatalf("expanded unit: %+v", action)
+		}
+	}
+	for _, path := range []string{linked, leftover} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("not reclaimed %s: %v", path, err)
+		}
+	}
+	if len(units) != 1 {
+		t.Fatalf("leftover rm calls=%v", units)
+	}
+	if _, err := os.Lstat(claimed); err != nil {
+		t.Fatalf("claimed candidate lost: %v", err)
+	}
+	if registry := run(main, "worktree", "list", "--porcelain"); strings.Contains(registry, linked) {
+		t.Fatalf("registered removal did not deregister: %s", registry)
+	}
+}
+
+type autoReclaimStorage struct{ supportedApplyStorage }
+
+func (s *autoReclaimStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
+	set := s.supportedApplyStorage.Capabilities(o, err, now)
+	capability := set["class_apply"]
+	capability.Constraints = map[string]contract.Constraint{}
+	for key, value := range set["class_apply"].Constraints {
+		capability.Constraints[key] = value
+	}
+	for _, key := range []string{"registered_worktree_probe", "worktree_state_apply_recheck", "active_claim_apply_recheck"} {
+		capability.Constraints[key] = capability.Constraints["ignored_content_probe"]
+	}
+	set["worktree_reclaim"] = capability
+	return set
+}
+func (s *autoReclaimStorage) ProbeWorktreeApplySafety(path, remote string) model.ApplySafety {
+	a := darwinapfs.New()
+	a.ApplyRunner = autoReclaimRunner{}
+	return a.ProbeWorktreeApplySafety(path, remote)
+}
+func (s *autoReclaimStorage) ProbeLeftoverWorktreeApplySafety(path string) model.ApplySafety {
+	a := darwinapfs.New()
+	a.ApplyRunner = autoReclaimRunner{}
+	return a.ProbeLeftoverWorktreeApplySafety(path)
+}
+
+type autoReclaimRunner struct{}
+
+func (autoReclaimRunner) Run(ctx context.Context, name string, args ...string) (darwinapfs.ApplyProbeOutput, error) {
+	if name == "/usr/sbin/lsof" {
+		return darwinapfs.ApplyProbeOutput{ExitCode: 1}, fmt.Errorf("fixture has no open handles")
+	}
+	return (darwinapfs.ExecApplyProbeRunner{}).Run(ctx, name, args...)
+}

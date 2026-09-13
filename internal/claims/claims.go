@@ -299,8 +299,8 @@ func contains(ancestor, descendant string) bool {
 	return strings.HasPrefix(descendant, strings.TrimSuffix(ancestor, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// Old observation-only publishers remain readable, but cannot authorize mutation
-// when an active-claim policy is in use. See VerifyCoordination.
+// Observation-only documents can answer candidate-specific admission. Optional
+// coordination attests a stronger writer protocol; see VerifyCoordination.
 func readDocument(path string) ([]byte, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {

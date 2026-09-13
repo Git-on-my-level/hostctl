@@ -1154,8 +1154,8 @@ Adapter constraints that MUST be reported rather than assumed:
   an adapter that reads that as "in use" will silently do nothing.
 
 Non-negotiable gates for any storage handler: never remove tracked files, never
-force-remove a registered worktree, never tolerate ignored content that could be
-a credential, and re-verify open handles immediately before deletion. In v1,
+force-remove a registered worktree, never tolerate credential markers within the declared ignored-content probe
+scope, and re-verify open handles immediately before deletion. In v1,
 ignored content blocks deletion unless every ignored path matches a closed,
 adapter-versioned allowlist of known generated artifacts and no credential
 marker or secret-pattern probe matches. The allowlist is executable behavior,
@@ -1163,25 +1163,31 @@ not per-host desired state. An unavailable, partial, timed-out, or
 permission-denied Git, credential, or open-handle probe rejects the target.
 
 Credential detection inside an allowlisted tree is **by name, not by content**.
-Secret-shaped *content* is not a refusal there. The allowlist has already
-established what the tree is — gitignored, no tracked content, an allowlisted
-artifact name, the manifest its handler requires in the parent — and a content
-pattern run over machine output matches the symbol tables of compiled binaries,
-compiler-generated headers, minified bundles, vendored SDK fixtures, and Git's
-own sample hooks. On this fleet that is everything it ever matched: six false
-refusals and no true finds, each one blocking a whole reclaim, while the single
-real credential encountered — a `.env` inside a built application bundle — was
-caught by its name. An adapter MUST apply the credential marker names and
-suffixes to every ignored path it is shown, and MUST descend into a reported
-directory to do so, because Git reports a directory rather than its files
-wherever it will not descend — a vendored checkout carrying its own `.git` is
-the common case, and reading that as "not a regular file" refuses every build
-tree containing one, permanently. A subtree an adapter cannot finish walking is
-one it cannot vouch for, and it MUST refuse.
+The generated-directory probe inspects the root, its entries, and the entries of
+its direct child directories (maximum depth two). It MUST NOT recursively
+inspect dependency or generated stores merely to hunt credential names. Deeper
+contents of virtualenvs, installed packages, checkouts and compiler output are
+outside this probe's assurance. This explicitly broadens the destroyable set:
+a credential-shaped name deep inside generated output is no longer a veto.
+Root and direct-child `.env`, `.npmrc`, private-key and credential-document
+basenames still block. Service-account markers are exact basenames, never a
+component prefix that also matches SDK directories named `service_accounts`.
+Dotenv variants and the existing non-dependency certificate suffix policy remain.
 
-An adapter MAY still scan content, but MUST NOT let a content match alone
-refuse an allowlisted tree, and MUST version the change: the darwin adapter
-declares `darwin-git-ignored-content@2` with `darwin-generated-artifacts@2`.
+Built application and resource bundle contents beneath `.build`, `build` or
+`DerivedData` are rebuildable output; packaged `.env` and `.npmrc` do not veto
+removing the generated artifact. This exemption does not apply to source bundles
+outside those build roots or to secret markers in ancestor directories.
+
+Git may report compact ignored directories. The adapter MUST establish the
+allowlist through non-generated parents, pruning at generated boundaries and
+applying the shallow probe there. Non-generated ignored files still refuse;
+source-tree credential markers remain protected. Any timeout, unreadable required
+directory, ambiguous result or entry-budget overflow in the required probe scope
+MUST refuse. Intentional depth pruning is declared assurance, not a claim to have
+inspected deeper entries. No content scan may veto an allowlisted artifact.
+The Darwin capability versions this rule as `darwin-git-ignored-content@7`,
+reports its depth and bundle exemption, and retains `darwin-generated-artifacts@5`.
 
 Protection remains an existing on-disk authority. Adapters recognize configured
 protect and disposable marker polarities, report their evidence, and refuse
@@ -2199,9 +2205,18 @@ Invalid types, null and unknown values are configuration errors (exit 4).
 
 For an exact generated directory, the apply adapter may prove its whole contents
 without emitting an ignored-filename transcript: the tracked set and the
-unignored/untracked set must both be empty, and the complete bounded recursive
-credential inspection must pass. This is a conjunction, not an inference from an
-empty ignored listing. Non-generated parent targets retain the ignored-leaf
-allowlist check. Output overflow, incomplete traversal, ambiguous Git results,
-and any credential marker still refuse mutation. The capability reports the
-proof mechanism; this optimization changes no traversal or output budget.
+unignored/untracked set must both be empty, and the bounded shallow
+credential inspection defined above must pass. This is a conjunction, not an inference from an
+empty ignored listing. Non-generated parent targets establish the allowlist from
+compact ignored entries. Output overflow, incomplete required inspection,
+ambiguous Git results, and credential markers within the declared probe scope
+still refuse mutation. The capability reports the depth and bundle exemption.
+
+Whole-worktree `worktree_reclaim` with `age.source: self` evaluates age from the
+candidate directory's own mtime, without inspecting descendant mtimes or ctime.
+Candidate size at this admission stage is the directory inode's apparent size,
+a lower bound, not a recursively measured reclaim estimate. Plan and apply retain
+their bounded directory-unit accounting; entry-count overflow remains accounting
+incompleteness and does not veto deletion. Registered linked worktrees still use
+`git worktree remove --` without force. Verified unregistered leftovers bypass
+origin containment and use one directory-unit removal; all other gates remain.
