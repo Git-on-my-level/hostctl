@@ -49,15 +49,13 @@ func TestWorktreeRegistrationAndRemovalUsePinnedGit(t *testing.T) {
 	}
 }
 
-func TestRemoveLinkedJudgedForcesUntrackedOnly(t *testing.T) {
+func TestRemoveLinkedDoesNotForceUntracked(t *testing.T) {
 	if _, err := os.Stat(gittool.Path); err != nil {
 		t.Skipf("pinned Git is unavailable: %v", err)
 	}
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
-	clean := filepath.Join(root, "clean")
 	untracked := filepath.Join(root, "untracked")
-	dirty := filepath.Join(root, "dirty")
 	if err := os.Mkdir(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -70,37 +68,16 @@ func TestRemoveLinkedJudgedForcesUntrackedOnly(t *testing.T) {
 		}
 	}
 	run("-C", repo, "init", "-q", "-b", "main")
-	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("base\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	run("-C", repo, "add", "tracked.txt")
-	run("-C", repo, "commit", "-qm", "initial")
-	run("-C", repo, "worktree", "add", "-q", clean, "-b", "clean")
+	run("-C", repo, "commit", "--allow-empty", "-qm", "initial")
 	run("-C", repo, "worktree", "add", "-q", untracked, "-b", "untracked")
-	run("-C", repo, "worktree", "add", "-q", dirty, "-b", "dirty")
 	if err := os.WriteFile(filepath.Join(untracked, "scratch.txt"), []byte("agent leftover"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("local\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := RemoveLinked(untracked); err == nil {
 		t.Fatal("no-force remove deleted an untracked leftover")
 	}
-	if err := RemoveLinkedJudgedContext(context.Background(), untracked); err != nil {
-		t.Fatalf("judged remove should force untracked leftover: %v", err)
-	}
-	if _, err := os.Lstat(untracked); !os.IsNotExist(err) {
-		t.Fatalf("untracked leftover still exists: %v", err)
-	}
-	if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
-		t.Fatal("judged remove forced a tracked dirty tree")
-	}
-	if _, err := os.Stat(filepath.Join(dirty, "tracked.txt")); err != nil {
-		t.Fatal("tracked dirty content lost")
-	}
-	if err := RemoveLinkedJudgedContext(context.Background(), clean); err != nil {
-		t.Fatalf("judged remove of a clean tree: %v", err)
+	if _, err := os.Stat(filepath.Join(untracked, "scratch.txt")); err != nil {
+		t.Fatal("untracked leftover was destroyed")
 	}
 }
 

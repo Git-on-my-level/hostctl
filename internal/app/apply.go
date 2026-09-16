@@ -772,19 +772,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									}
 									// Leftover worktree_reclaim: keep directory-unit rm. Never git worktree remove.
 								} else {
-									judged := false
-									if current.Storage != nil {
-										if c, ok := current.Storage.Classes[action.Class]; ok {
-											judged = c.Judgment != nil
-										}
-									}
-									if judged {
-										doRemove = func(path string) error {
-											return vcs.RemoveLinkedJudgedContext(removeCtx, path)
-										}
-									} else {
-										doRemove = func(path string) error { return vcs.RemoveLinkedContext(removeCtx, path) }
-									}
+									doRemove = func(path string) error { return vcs.RemoveLinkedContext(removeCtx, path) }
 								}
 							}
 							cancelProbe()
