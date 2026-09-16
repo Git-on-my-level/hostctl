@@ -66,7 +66,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	if !judgment.Available() {
 		return envelope, envelope.Fail(contract.ExitRefusal, "judgment_publisher_unavailable", "the installed publisher omp must be on PATH or in ~/.bun/bin or ~/.local/bin", nil)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	fetched := map[string]error{}
 	for _, name := range names {
