@@ -365,7 +365,7 @@
  6493 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
  6494 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
  6495 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
- 6507 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer omi_mcp_a50dfb97a791f74eea49421ee4cdc756
+ 6507 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer <REDACTED>
  6644     1 /System/Library/PrivateFrameworks/DeviceCheckInternal.framework/devicecheckd
  6680  6507 node
  7002  2901 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/152.0.7977.83/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
@@ -405,7 +405,7 @@
 16225     1 /usr/libexec/inputanalyticsd
 16246  2913 /Applications/Grok Bot.app/Contents/MacOS/Grok Bot
 16250     1 /System/Library/PrivateFrameworks/MobileAssetDaemon.framework/Versions/A/XPCServices/com.apple.MobileAsset.DownloadService.Builtin.xpc/Contents/MacOS/com.apple.MobileAsset.DownloadService.Builtin
-16662  5452 npm exec mcp-remote https://api.omiapi.com/v1/mcp/sse --header Authorization: Bearer omi_mcp_e4a740a7e08392a086e57efa61548753
+16662  5452 npm exec mcp-remote https://api.omiapi.com/v1/mcp/sse --header Authorization: Bearer <REDACTED>
 16663  5452 /Users/dazheng/.hermes/hermes-agent/venv/bin/python
 16680 16662 node
 16761 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
@@ -417,8 +417,8 @@
 16804 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
 16805 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
 16810 51231 /Users/dazheng/.codex/computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient
-16822 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer omi_mcp_a50dfb97a791f74eea49421ee4cdc756
-16834 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer omi_mcp_a50dfb97a791f74eea49421ee4cdc756
+16822 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer <REDACTED>
+16834 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer <REDACTED>
 17312     1 /usr/libexec/seputil
 17313     1 /usr/libexec/online-auth-agent
 17379 16834 node
@@ -551,7 +551,7 @@
 29399  2901 /System/Cryptexes/App/System/Library/CoreServices/PasswordManagerBrowserExtensionHelper.app/Contents/MacOS/PasswordManagerBrowserExtensionHelper
 29475 29388 /Volumes/scratch/worktrees/anx-pr223/node_modules/.pnpm/@esbuild+darwin-arm64@0.21.5/node_modules/@esbuild/darwin-arm64/bin/esbuild
 30145 26033 /Users/dazheng/.codex/plugins/.plugin-appserver/codex
-30257 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer omi_mcp_a50dfb97a791f74eea49421ee4cdc756
+30257 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer <REDACTED>
 30594  2901 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/152.0.7977.83/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
 31187 30257 node
 31838 17719 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
@@ -577,12 +577,12 @@
 33338 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
 33344 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
 33362 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
-33368 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer omi_mcp_a50dfb97a791f74eea49421ee4cdc756
+33368 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer <REDACTED>
 33369 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
 33370 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
 33372 51231 /Users/dazheng/.codex/computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient
 33374 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
-33384 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer omi_mcp_a50dfb97a791f74eea49421ee4cdc756
+33384 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer <REDACTED>
 34077     1 /System/Library/CoreServices/appplaceholdersyncd
 35050 33368 node
 35123 33384 node
@@ -611,8 +611,8 @@
 39876     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
 39951 39704 /Users/dazheng/Library/Caches/go-build/77/778e031bc2c45437b8dec888e8fac221ab9a58c3d9e58f5687adc0abbbb09a99-d/bundle
 39952     1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
-40123  5042 /Users/dazheng/.local/bin/multica
-40157 39951 /bin/ps
+39958  5042 /Users/dazheng/.local/bin/multica
+39979 39951 /bin/ps
 41979  2901 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/152.0.7977.83/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
 43931     1 /System/Library/ExtensionKit/Extensions/PCCAgentClientExtension.appex/Contents/MacOS/PCCAgentClientExtension
 44129     1 /System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService
@@ -671,7 +671,7 @@
 54323     1 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService
 54338 50869 /Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/152.0.7977.83/Helpers/Codex (Service).app/Contents/MacOS/Codex (Service)
 55471     1 /System/Library/PrivateFrameworks/IntelligencePlatformCompute.framework/Versions/A/XPCServices/IntelligencePlatformComputeService.xpc/Contents/MacOS/IntelligencePlatformComputeService
-56396 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer omi_mcp_a50dfb97a791f74eea49421ee4cdc756
+56396 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer <REDACTED>
 57242 56396 node
 57577 51231 /Applications/ChatGPT.app/Contents/Resources/codex-code-mode-host
 58381     1 /System/Library/PrivateFrameworks/CoreRoutine.framework/Versions/A/XPCServices/CoreRoutineHelperService.xpc/Contents/MacOS/CoreRoutineHelperService
@@ -831,7 +831,7 @@
 94885 51231 /Users/dazheng/.codex/computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient
 94886 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl
 94888 51231 /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
-94901 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer omi_mcp_a50dfb97a791f74eea49421ee4cdc756
+94901 51231 npm exec mcp-remote https://api.omi.me/v1/mcp/sse --header Authorization: Bearer <REDACTED>
 94986     1 /System/Library/PrivateFrameworks/PowerLog.framework/Versions/A/XPCServices/PerfPowerTelemetryClientRegistrationService.xpc/Contents/MacOS/PerfPowerTelemetryClientRegistrationService
 95684 94901 node
 95699     1 /System/Library/PrivateFrameworks/XprotectFramework.framework/Versions/A/XPCServices/XprotectService.xpc/Contents/MacOS/XprotectService

@@ -411,7 +411,7 @@
         "kind": "process_snapshot",
         "description": "The process table during exact native service observation",
         "path": null,
-        "digest": "sha256:159f800f97ed2742c5b75352f915262ff17c5fbe5face26d16e91ffb0dc6fbee",
+        "digest": "sha256:a811dfac8b9fcd49758f77d0d99ac69b16e6596f7188e580f43b76314b280efb",
         "captured_at": "2026-09-16T16:05:43Z"
       }
     ],
@@ -441,7 +441,7 @@
         "kind": "process_snapshot",
         "description": "The process table during exact native service observation",
         "path": null,
-        "digest": "sha256:4f9763144381d857365e5164d5825e2b7938e3f9f0735aa22007dc3ef1a9e40d",
+        "digest": "sha256:7e9594460cfb57250147c433f8f57a37a050a1b1aaebaa2bcc49bc8d4c0ece97",
         "captured_at": "2026-09-16T16:05:44Z"
       }
     ]
@@ -461,6 +461,11 @@
       "field": "evidence.before[].content, evidence.after[].content",
       "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
       "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "Authorization Bearer tokens present on process command lines were replaced with a reviewed placeholder before committing the digest sidecar",
+      "method": "masked"
     }
   ],
   "complete": true,
