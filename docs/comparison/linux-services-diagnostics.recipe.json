@@ -43,7 +43,7 @@
   },
   "evidence": [
     {"kind": "command_output", "description": "Typed diagnostics capability assurance from the Linux candidate", "method": "command", "argv": ["/tmp/hostctl-linux-diagnostics-wrapper", "capabilities", "services"], "timeout_seconds": 30},
-    {"kind": "command_output", "description": "Native systemd user-manager version from the disposable fixture", "method": "command", "argv": ["/usr/bin/docker", "exec", "hostctl-services-diagnostics-fixture", "/usr/bin/systemctl", "--version"], "timeout_seconds": 30},
-    {"kind": "process_snapshot", "description": "The fixture process table during exact systemd observation", "method": "command", "argv": ["/usr/bin/docker", "exec", "hostctl-services-diagnostics-fixture", "/bin/ps", "-eo", "pid,ppid,comm"], "timeout_seconds": 30}
+    {"kind": "command_output", "description": "Native systemd user-manager version from the disposable fixture", "method": "command", "argv": ["/usr/local/bin/docker", "exec", "hostctl-services-diagnostics-fixture", "/usr/bin/systemctl", "--version"], "timeout_seconds": 30},
+    {"kind": "process_snapshot", "description": "The fixture process table during exact systemd observation", "method": "command", "argv": ["/usr/local/bin/docker", "exec", "hostctl-services-diagnostics-fixture", "/bin/ps", "-eo", "pid,ppid,comm"], "timeout_seconds": 30}
   ]
 }
