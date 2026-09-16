@@ -230,7 +230,7 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "grpc credentials module", ignore: ".build/\n", path: ".build/artifacts/grpc-binary/grpc/src/core/credentials/alts_credentials.h", content: "generated", safe: true},
 		{name: "build product client plist", ignore: ".build/\n", path: ".build/GoogleService-Info.plist", content: "public client metadata", safe: true},
 		{name: "compiled client configuration", ignore: ".build/\n", path: ".build/debug/Product.app/GoogleService-Info.plist", content: "public client metadata", safe: true},
-		{name: "ignored source client configuration", ignore: "GoogleService-Info.plist\n", path: "GoogleService-Info.plist", content: "local source", wantCode: "ignored_content_not_allowlisted"},
+		{name: "ignored source client configuration", ignore: "GoogleService-Info.plist\n", path: "GoogleService-Info.plist", content: "local source", wantCode: "ignored_credential_marker"},
 		{name: "test capture scratch", ignore: "backend/_temp/\n", path: "backend/_temp/161cbc49-d8ec-4fe1-8d70-72cd6cc1ad84_exact.wav", content: "RIFF", safe: true},
 		{name: "local harness output", ignore: ".harness/\n", path: "desktop/macos/.harness/run.log", content: "ok", safe: true},
 		{name: "generated pr body", ignore: "PR_BODY.md\n", path: "PR_BODY.md", content: "body", safe: true},
@@ -259,6 +259,34 @@ func TestWorktreeApplySafetyRequiresLiveCleanRegisteredRemoteContainedState(t *t
 	}
 	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe || verdict.Code != "worktree_not_clean" {
 		t.Fatalf("untracked linked worktree verdict = %+v", verdict)
+	}
+}
+
+func TestJudgedWorktreeApplySafetyAllowsIgnoredNonArtifactAndKeepsCredentialGate(t *testing.T) {
+	requireDarwinProbeTools(t)
+	worktree := newLinkedWorktreeProbeFixture(t)
+	if err := os.WriteFile(filepath.Join(worktree, ".gitignore"), []byte(".issue-drafts/\n.env\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, worktree, "add", ".gitignore")
+	gitRun(t, worktree, "commit", "-qm", "ignore drafts")
+	if err := os.Mkdir(filepath.Join(worktree, ".issue-drafts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, ".issue-drafts", "pr.md"), []byte("draft"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe {
+		t.Fatalf("mechanical probe should still refuse this leftover: %+v", verdict)
+	}
+	if verdict := New().ProbeJudgedWorktreeApplySafety(worktree); !verdict.Safe {
+		t.Fatalf("judged probe refused agent leftover drafts: %+v", verdict)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, ".env"), []byte("TOKEN=x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := New().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("judged probe dropped credential gate: %+v", verdict)
 	}
 }
 
