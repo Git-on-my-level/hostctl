@@ -3,12 +3,12 @@
   "milestone": "services-diagnostics-native-assurance",
   "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
   "interval": {
-    "started_at": "2026-09-16T16:05:42Z",
-    "ended_at": "2026-09-16T16:05:44Z"
+    "started_at": "2026-09-16T16:17:33Z",
+    "ended_at": "2026-09-16T16:17:35Z"
   },
   "hostctl": {
     "version": "0.4.0-dev",
-    "binary_digest": "sha256:7ca15489b92f7414356c3f3935681b3ee9e15cb107ed1ece3fb19e881ed9359f"
+    "binary_digest": "sha256:25673ab269deabf16079b010e5f617c6875c32015fc7499b620a8bfbabd7937d"
   },
   "adapter": {
     "id": "storage/darwin-apfs",
@@ -28,11 +28,11 @@
         "version"
       ],
       "exit_code": 0,
-      "stdout_digest": "sha256:26b603fe39e9e91044bf52d7a128a0d3afdc2d1859d753c3a53676358f5e8cce",
+      "stdout_digest": "sha256:20a8eb470a0886fd320ea8b891cb63db3720a2ebfc22f3e57fbf6d893b755972",
       "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "interval": {
-        "started_at": "2026-09-16T16:05:43Z",
-        "ended_at": "2026-09-16T16:05:43Z"
+        "started_at": "2026-09-16T16:17:33Z",
+        "ended_at": "2026-09-16T16:17:33Z"
       }
     },
     {
@@ -45,11 +45,11 @@
         "/tmp/hostctl-live-diagnostics"
       ],
       "exit_code": 0,
-      "stdout_digest": "sha256:765f7d4b168f83e77b7dc6595a108fabeffa6707009cb60d0bd964c69af6d4a6",
+      "stdout_digest": "sha256:28bc4d1284a3f649f7e7abb2438dc05d002aa9c3c16c2cc0723aedec9bacdbe6",
       "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "interval": {
-        "started_at": "2026-09-16T16:05:43Z",
-        "ended_at": "2026-09-16T16:05:43Z"
+        "started_at": "2026-09-16T16:17:33Z",
+        "ended_at": "2026-09-16T16:17:34Z"
       }
     },
     {
@@ -62,11 +62,11 @@
         "/tmp/hostctl-live-diagnostics"
       ],
       "exit_code": 0,
-      "stdout_digest": "sha256:9bc2f463f8f90e15f27b53e7798d9cefdb8aa6a063413b8a0fd6fcabd954a351",
+      "stdout_digest": "sha256:9aab8b3b90018a070660ac6615f6d3e1371ce9442a11e8c57cbc0736759a89b2",
       "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "interval": {
-        "started_at": "2026-09-16T16:05:43Z",
-        "ended_at": "2026-09-16T16:05:43Z"
+        "started_at": "2026-09-16T16:17:34Z",
+        "ended_at": "2026-09-16T16:17:34Z"
       }
     },
     {
@@ -80,8 +80,8 @@
       "stdout_digest": "sha256:96646c0315c1e2b5af5db85e0e0469d6f4347decf4cbf12b20daa2234cca97d7",
       "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "interval": {
-        "started_at": "2026-09-16T16:05:43Z",
-        "ended_at": "2026-09-16T16:05:43Z"
+        "started_at": "2026-09-16T16:17:34Z",
+        "ended_at": "2026-09-16T16:17:34Z"
       }
     },
     {
@@ -94,11 +94,11 @@
         "/tmp/hostctl-live-diagnostics"
       ],
       "exit_code": 0,
-      "stdout_digest": "sha256:3fac313b02ffb28ae26edec8d5352a14a3d51dc78241ff0c169235ff7ce85c74",
+      "stdout_digest": "sha256:813c71b9e8d25fbaffbcba069633a18424ef1f6254ace27e10d7b590217556a6",
       "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "interval": {
-        "started_at": "2026-09-16T16:05:43Z",
-        "ended_at": "2026-09-16T16:05:44Z"
+        "started_at": "2026-09-16T16:17:34Z",
+        "ended_at": "2026-09-16T16:17:34Z"
       }
     }
   ],
@@ -390,29 +390,29 @@
         "kind": "command_output",
         "description": "Candidate services status including the optional diagnostics projection",
         "path": null,
-        "digest": "sha256:96494a996ce48303a10b4be4f6f0b21b90542f84680501fa95d7867aa8556212",
-        "captured_at": "2026-09-16T16:05:42Z"
+        "digest": "sha256:00774f53c378896069d5ef1e5e15f41498da2609196f40fc42b6fecd4a9c9bf4",
+        "captured_at": "2026-09-16T16:17:33Z"
       },
       {
         "kind": "filesystem_snapshot",
         "description": "The reviewed native service prescription used for this run",
         "path": "/tmp/hostctl-live-diagnostics/services",
         "digest": "sha256:b51e069dbcd7df71693849b67c51234190ae24742f1101a9a260473e3fed197a",
-        "captured_at": "2026-09-16T16:05:43Z"
+        "captured_at": "2026-09-16T16:17:33Z"
       },
       {
         "kind": "filesystem_snapshot",
         "description": "The native headed macOS LaunchAgents authority consulted for scheduling evidence",
         "path": "/Users/dazheng/Library/LaunchAgents",
         "digest": "sha256:1ee96abdcdd001a53bee1d958be2694d9a02f7402d2123a7bcd29a80234e1472",
-        "captured_at": "2026-09-16T16:05:43Z"
+        "captured_at": "2026-09-16T16:17:33Z"
       },
       {
         "kind": "process_snapshot",
-        "description": "The process table during exact native service observation",
+        "description": "The process table during exact native service observation, with command arguments omitted",
         "path": null,
-        "digest": "sha256:159f800f97ed2742c5b75352f915262ff17c5fbe5face26d16e91ffb0dc6fbee",
-        "captured_at": "2026-09-16T16:05:43Z"
+        "digest": "sha256:2e3af8595eccac4a99cbf0eb6f36681dff31dc805a06442758c901dfc6f9458d",
+        "captured_at": "2026-09-16T16:17:33Z"
       }
     ],
     "after": [
@@ -420,29 +420,29 @@
         "kind": "command_output",
         "description": "Candidate services status including the optional diagnostics projection",
         "path": null,
-        "digest": "sha256:dbafc8026ef7fc1956e7bc68c7015ca90a64d7d55cacdc65e32b71b4b293f2d9",
-        "captured_at": "2026-09-16T16:05:44Z"
+        "digest": "sha256:70582727a636f14c7950bee126cb3b0a29ca783b8b03a6661aaf41ae16fd639b",
+        "captured_at": "2026-09-16T16:17:34Z"
       },
       {
         "kind": "filesystem_snapshot",
         "description": "The reviewed native service prescription used for this run",
         "path": "/tmp/hostctl-live-diagnostics/services",
         "digest": "sha256:b51e069dbcd7df71693849b67c51234190ae24742f1101a9a260473e3fed197a",
-        "captured_at": "2026-09-16T16:05:44Z"
+        "captured_at": "2026-09-16T16:17:35Z"
       },
       {
         "kind": "filesystem_snapshot",
         "description": "The native headed macOS LaunchAgents authority consulted for scheduling evidence",
         "path": "/Users/dazheng/Library/LaunchAgents",
         "digest": "sha256:1ee96abdcdd001a53bee1d958be2694d9a02f7402d2123a7bcd29a80234e1472",
-        "captured_at": "2026-09-16T16:05:44Z"
+        "captured_at": "2026-09-16T16:17:35Z"
       },
       {
         "kind": "process_snapshot",
-        "description": "The process table during exact native service observation",
+        "description": "The process table during exact native service observation, with command arguments omitted",
         "path": null,
-        "digest": "sha256:4f9763144381d857365e5164d5825e2b7938e3f9f0735aa22007dc3ef1a9e40d",
-        "captured_at": "2026-09-16T16:05:44Z"
+        "digest": "sha256:1df131b3c69fc006a4fc350e36481d92c815d44817b244d00537bf24be3dd331",
+        "captured_at": "2026-09-16T16:17:35Z"
       }
     ]
   },
@@ -469,9 +469,9 @@
     "structural quiescence basis: Read-only exact launchd service observations on the current headed Darwin host. Storage inventory brackets structural host identity; observation time and capacity counters remain volatile.",
     "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
     "structural inventory digest before=sha256:478ad85c6b807b463dcfd1675bd302223a40755904b87c579f23873d5abf7ea0 after=sha256:478ad85c6b807b463dcfd1675bd302223a40755904b87c579f23873d5abf7ea0",
-    "recipe /Volumes/scratch/worktrees/hostctl-service-diagnostics/docs/comparison/m4-air-services-diagnostics.recipe.json sha256=sha256:0280fc5437de0b27a0819f79438fe138d7412b41572de0eba398eb947c518fd2",
+    "recipe /Volumes/scratch/worktrees/hostctl-service-diagnostics/docs/comparison/m4-air-services-diagnostics.recipe.json sha256=sha256:07d4081a71903bf60de349aa381425ffb8caeb0e645cf8213580ff5b720c9b8c",
     "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
-    "raw stdout, stderr, and evidence payloads are written next to this bundle in m4-air-services-diagnostics-20260916T1600.bundle.raw/, one file per digest",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m4-air-services-diagnostics-20260916T161724Z.bundle.raw/, one file per digest",
     "complete = true: every recipe observation was recorded and the window held."
   ]
 }
