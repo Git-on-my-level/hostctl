@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/services-diagnostics.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["identity", "version", "scheduling", "health"],
+  "properties": {
+    "identity": {"$ref": "#/$defs/comparison"},
+    "version": {"$ref": "#/$defs/comparison"},
+    "scheduling": {"$ref": "#/$defs/scheduling"},
+    "health": {"$ref": "#/$defs/health"}
+  },
+  "$defs": {
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expected", "observed", "state", "evidence"],
+      "properties": {
+        "expected": {"type": ["string", "null"]},
+        "observed": {"type": ["string", "null"]},
+        "state": {"enum": ["match", "mismatch", "unavailable", "not_configured"]},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    },
+    "scheduling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expected", "configured", "loaded", "state", "source", "evidence"],
+      "properties": {
+        "expected": {"type": ["string", "null"]},
+        "configured": {"type": ["string", "null"]},
+        "loaded": {"type": ["string", "null"]},
+        "state": {"enum": ["match", "mismatch", "unavailable", "not_configured"]},
+        "source": {"type": "string", "minLength": 1},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["configured", "url", "state", "status_code", "evidence"],
+      "properties": {
+        "configured": {"type": "boolean"},
+        "url": {"type": ["string", "null"]},
+        "state": {"enum": ["healthy", "unhealthy", "unavailable", "not_configured"]},
+        "status_code": {"type": ["integer", "null"], "minimum": 100, "maximum": 599},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

@@ -24,8 +24,9 @@ func (*fakeServicesAdapter) Capabilities(now time.Time) contract.CapabilitySet {
 		return contract.Capability{Status: "supported", Executable: true, Constraints: constraints, ProbedAt: now.UTC().Format(time.RFC3339), ValidUntil: now.Add(time.Minute).UTC().Format(time.RFC3339), ProbeState: "complete"}
 	}
 	return contract.CapabilitySet{
-		"service_list":  capability(map[string]contract.Constraint{"authority": services.Probe("launchd_user", "test"), "enumeration_scope": services.Implementation("prescription_exact_units", "test"), "network_access": services.Implementation(false, "test"), "mutation": services.Implementation(false, "test")}),
-		"service_state": capability(map[string]contract.Constraint{"attribute_source": services.Implementation("test", "test"), "activity_semantics": services.Implementation("test", "test"), "absence_semantics": services.Implementation("test", "test"), "prompt_risk": services.Implementation(false, "test"), "network_access": services.Implementation(false, "test"), "mutation": services.Implementation(false, "test")}),
+		"service_list":        capability(map[string]contract.Constraint{"authority": services.Probe("launchd_user", "test"), "enumeration_scope": services.Implementation("prescription_exact_units", "test"), "network_access": services.Implementation(false, "test"), "mutation": services.Implementation(false, "test")}),
+		"service_state":       capability(map[string]contract.Constraint{"attribute_source": services.Implementation("test", "test"), "activity_semantics": services.Implementation("test", "test"), "absence_semantics": services.Implementation("test", "test"), "prompt_risk": services.Implementation(false, "test"), "network_access": services.Implementation(false, "test"), "mutation": services.Implementation(false, "test")}),
+		"service_diagnostics": capability(map[string]contract.Constraint{"identity_source": services.Implementation("test", "test"), "version_source": services.Implementation("test", "test"), "scheduling_source": services.Implementation("test", "test"), "health_scope": services.Implementation("test", "test"), "network_access": services.Implementation("test", "test"), "mutation": services.Implementation(false, "test")}),
 	}
 }
 func (f *fakeServicesAdapter) Observe(_ []services.Target) (services.Snapshot, error) {
@@ -68,6 +69,51 @@ func TestProjectServicesDoesNotTreatLoadedFailureAsSatisfied(t *testing.T) {
 	results, err := projectServices(serviceconfig.SortedReferences(config), services.Snapshot{Services: map[string]services.Observation{(services.Target{Name: "com.example.unit", Domain: "gui"}).Key(): {Name: "com.example.unit", State: "loaded", Activity: "failed"}}})
 	if err != nil || len(results) != 1 || results[0].Satisfied {
 		t.Fatalf("results=%#v err=%v", results, err)
+	}
+}
+
+func TestProjectDiagnosticSchedulingRequiresLoadedAuthorityCorroboration(t *testing.T) {
+	configured := "Background"
+	tests := []struct {
+		name        string
+		observation services.Observation
+		wantState   string
+	}{
+		{name: "match", observation: services.Observation{ProcessType: "Background", SpawnType: "background (5)"}, wantState: "match"},
+		{name: "disk-only-is-unavailable", observation: services.Observation{ProcessType: "Background"}, wantState: "unavailable"},
+		{name: "configured-mismatch", observation: services.Observation{ProcessType: "Interactive", SpawnType: "interactive (4)"}, wantState: "mismatch"},
+		{name: "loaded-correlation-unknown", observation: services.Observation{ProcessType: "Background", SpawnType: "custom (9)"}, wantState: "unavailable"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := projectDiagnosticScheduling(configured, test.observation)
+			if got.State != test.wantState {
+				t.Fatalf("scheduling=%#v", got)
+			}
+			if got.Source != "launchd_exact_plist_and_loaded_authority" {
+				t.Fatalf("source=%q", got.Source)
+			}
+		})
+	}
+}
+
+func TestDiagnosticFindingsDoNotCallUnavailableEvidenceDrift(t *testing.T) {
+	findings := []finding{}
+	appendServiceDiagnosticFindings(&findings, serviceReferenceResult{
+		Name: "gateway",
+		Diagnostics: &serviceDiagnosticsResult{
+			Identity:   diagnosticComparison{Expected: services.StringPointer("gateway"), State: "unavailable", Evidence: "health document omitted daemon_id"},
+			Version:    diagnosticComparison{Expected: services.StringPointer("1.2.3"), Observed: services.StringPointer("1.2.2"), State: "mismatch", Evidence: "version differed"},
+			Scheduling: diagnosticScheduling{State: "not_configured", Source: "native_supervisor_scheduling", Evidence: "not configured"},
+			Health:     diagnosticHealth{State: "not_configured", Evidence: "not configured"},
+		},
+	})
+	got := make(map[string]bool, len(findings))
+	for _, finding := range findings {
+		got[finding.Code] = true
+	}
+	if !got["service_identity_unavailable"] || got["service_identity_drift"] || !got["service_version_drift"] {
+		t.Fatalf("findings=%#v", findings)
 	}
 }
 

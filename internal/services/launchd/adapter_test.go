@@ -82,6 +82,16 @@ func TestParseLoadedStates(t *testing.T) {
 	}
 }
 
+func TestParseProjectsPlistPathAndLoadedSpawnType(t *testing.T) {
+	got, err := parse("example", []byte("gui/501/example = {\n\tpath = /Users/test/Library/LaunchAgents/com.example.plist\n\tstate = running\n\tspawn type = background (5)\n}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PlistPath != "/Users/test/Library/LaunchAgents/com.example.plist" || got.SpawnType != "background (5)" {
+		t.Fatalf("observation=%#v", got)
+	}
+}
+
 func TestParseRefusesMissingState(t *testing.T) {
 	if _, err := parse("example", []byte("gui/501/example = {}")); err == nil {
 		t.Fatal("expected error")

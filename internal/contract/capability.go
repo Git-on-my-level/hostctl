@@ -99,8 +99,9 @@ var ManagedFileBaselines = map[string][]string{
 }
 
 var ServiceBaselines = map[string][]string{
-	"service_list":  {"authority", "enumeration_scope", "network_access", "mutation"},
-	"service_state": {"attribute_source", "activity_semantics", "absence_semantics", "prompt_risk", "network_access", "mutation"},
+	"service_list":        {"authority", "enumeration_scope", "network_access", "mutation"},
+	"service_state":       {"attribute_source", "activity_semantics", "absence_semantics", "prompt_risk", "network_access", "mutation"},
+	"service_diagnostics": {"identity_source", "version_source", "scheduling_source", "health_scope", "network_access", "mutation"},
 }
 
 var SupervisorBaselines = map[string][]string{

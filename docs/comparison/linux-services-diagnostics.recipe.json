@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.0",
+  "milestone": "services-diagnostics-headless-linux-assurance",
+  "host_id": "linux:0123456789abcdef0123456789abcdef",
+  "host_nick": "headless-linux-systemd-user-fixture",
+  "hostctl_binary": "/tmp/hostctl-linux-diagnostics-wrapper",
+  "config_path": "/config/host",
+  "quiescence": {
+    "basis": "Read-only exact systemd user service observations inside the disposable Debian fixture. Storage inventory brackets structural container identity; observation time and capacity counters remain volatile.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": [
+      "services",
+      "status"
+    ],
+    "incumbent_argv": [
+      "/tmp/incumbent-systemd-linux-diagnostics-wrapper",
+      "/config/host/services/services.json"
+    ],
+    "incumbent_timeout_seconds": 30,
+    "fields": [
+      {"field": "count_total", "kind": "numeric", "hostctl_pointer": "/counts/total", "incumbent_pointer": "/counts/total", "tolerance": 0},
+      {"field": "count_loaded", "kind": "numeric", "hostctl_pointer": "/counts/loaded", "incumbent_pointer": "/counts/loaded", "tolerance": 0},
+      {"field": "count_absent", "kind": "numeric", "hostctl_pointer": "/counts/absent", "incumbent_pointer": "/counts/absent", "tolerance": 0},
+      {"field": "count_satisfied", "kind": "numeric", "hostctl_pointer": "/counts/satisfied", "incumbent_pointer": "/counts/satisfied", "tolerance": 0},
+      {"field": "reference_0_name", "kind": "exact", "hostctl_pointer": "/references/0/name", "incumbent_pointer": "/references/0/name"},
+      {"field": "reference_0_state", "kind": "exact", "hostctl_pointer": "/references/0/state", "incumbent_pointer": "/references/0/state"},
+      {"field": "reference_0_activity", "kind": "exact", "hostctl_pointer": "/references/0/activity", "incumbent_pointer": "/references/0/activity"},
+      {"field": "reference_1_name", "kind": "exact", "hostctl_pointer": "/references/1/name", "incumbent_pointer": "/references/1/name"},
+      {"field": "reference_1_state", "kind": "exact", "hostctl_pointer": "/references/1/state", "incumbent_pointer": "/references/1/state"},
+      {"field": "reference_1_activity", "kind": "exact", "hostctl_pointer": "/references/1/activity", "incumbent_pointer": "/references/1/activity"},
+      {"field": "reference_2_name", "kind": "exact", "hostctl_pointer": "/references/2/name", "incumbent_pointer": "/references/2/name"},
+      {"field": "reference_2_state", "kind": "exact", "hostctl_pointer": "/references/2/state", "incumbent_pointer": "/references/2/state"},
+      {"field": "reference_2_activity", "kind": "exact", "hostctl_pointer": "/references/2/activity", "incumbent_pointer": "/references/2/activity"}
+    ]
+  },
+  "evidence": [
+    {"kind": "command_output", "description": "Typed diagnostics capability assurance from the Linux candidate", "method": "command", "argv": ["/tmp/hostctl-linux-diagnostics-wrapper", "capabilities", "services"], "timeout_seconds": 30},
+    {"kind": "command_output", "description": "Native systemd user-manager version from the disposable fixture", "method": "command", "argv": ["/usr/local/bin/docker", "exec", "hostctl-services-diagnostics-fixture", "/usr/bin/systemctl", "--version"], "timeout_seconds": 30},
+    {"kind": "process_snapshot", "description": "The fixture process table during exact systemd observation", "method": "command", "argv": ["/usr/local/bin/docker", "exec", "hostctl-services-diagnostics-fixture", "/bin/ps", "-eo", "pid,ppid,comm"], "timeout_seconds": 30}
+  ]
+}

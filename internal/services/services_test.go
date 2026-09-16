@@ -1,7 +1,12 @@
 package services
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"hostctl/internal/contract"
 )
@@ -22,4 +27,64 @@ func TestSupervisorStateBoundaryDoesNotImplyWorkloadEffects(t *testing.T) {
 			t.Fatalf("%s=%#v", name, constraint)
 		}
 	}
+}
+
+func TestProbeHealthProjectsStatusAndConfiguredTopLevelFields(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet {
+			t.Errorf("method=%s", request.Method)
+		}
+		response.Header().Set("Content-Type", "application/json")
+		_, _ = response.Write([]byte(`{"daemon_id":"gateway","cli_version":"1.2.3"}`))
+	}))
+	defer server.Close()
+
+	observation := ProbeHealth(nil, DiagnosticSpec{
+		HealthURL:           server.URL,
+		HealthIdentityField: "daemon_id",
+		HealthVersionField:  "cli_version",
+	}, true)
+	if observation == nil || observation.State != "healthy" || observation.StatusCode == nil || *observation.StatusCode != http.StatusOK {
+		t.Fatalf("observation=%#v", observation)
+	}
+	if observation.Identity == nil || *observation.Identity != "gateway" || observation.Version == nil || *observation.Version != "1.2.3" {
+		t.Fatalf("endpoint fields=%#v", observation)
+	}
+}
+
+func TestProbeHealthBoundsBodyAndRejectsNonLoopback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		_, _ = response.Write([]byte(strings.Repeat("x", MaxHealthBodyBytes+1)))
+	}))
+	defer server.Close()
+
+	tooLarge := ProbeHealth(nil, DiagnosticSpec{HealthURL: server.URL}, true)
+	if tooLarge == nil || tooLarge.State != "unavailable" || tooLarge.StatusCode == nil {
+		t.Fatalf("tooLarge=%#v", tooLarge)
+	}
+	remote := ProbeHealth(nil, DiagnosticSpec{HealthURL: "http://example.com/health"}, true)
+	if remote == nil || remote.State != "unavailable" {
+		t.Fatalf("remote=%#v", remote)
+	}
+}
+
+func TestProbeHealthDoesNotRequestStoppedService(t *testing.T) {
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		called = true
+		response.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	observation := ProbeHealth(contextWithTimeout(t), DiagnosticSpec{HealthURL: server.URL}, false)
+	if observation == nil || observation.State != "unavailable" || called {
+		t.Fatalf("observation=%#v called=%v", observation, called)
+	}
+}
+
+func contextWithTimeout(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }
