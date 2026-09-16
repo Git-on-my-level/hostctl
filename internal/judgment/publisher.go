@@ -164,7 +164,7 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 	if err = promptFile.Close(); err != nil {
 		return d, "judgment_publisher_unavailable", err
 	}
-	out, err := boundedexec.RunWithInput(ctx, "", os.Environ(), 5*time.Minute, MaxDocument, strings.NewReader(""), ompPath(), "-p", "--mode", "json", "--model", "zai/glm-5.3-flash", "--auto-approve", "--no-tools", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--no-prewalk", "--thinking=off", "@"+promptPath)
+	out, err := boundedexec.RunWithInput(ctx, "", os.Environ(), 12*time.Minute, MaxDocument, strings.NewReader(""), ompPath(), "-p", "--mode", "json", "--model", "zai/glm-5.3-flash", "--auto-approve", "--no-tools", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--no-prewalk", "--thinking=off", "@"+promptPath)
 	if err != nil {
 		return d, "judgment_publisher_unavailable", errors.New("publisher failed or exceeded its time/output budget")
 	}
