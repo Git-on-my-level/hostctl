@@ -1,0 +1,70 @@
+# Judgment-v1 enrollment and operation
+
+Add this data-only member to an existing auto `worktree_reclaim` class whose
+`destroy.scope` is `worktree` and `age.source` is `self`:
+
+```json
+"judgment": {
+  "authority_id": "reclaim-judgment-v1",
+  "document": "/var/lib/hostctl/reclaim-judgment.json",
+  "policy": "policies/reclaim.md",
+  "max_items": 20,
+  "max_age_seconds": 21600
+}
+```
+
+Use a document location writable by the enrolled operator, outside candidate
+roots and the config checkout. Its parent directory must already exist. Give
+each class a distinct document. Policy paths are relative to the config-source
+Git checkout, not a selected host subdirectory. The policy must be a bounded
+regular Markdown file without symlink traversal. Commit policy and prescription
+through the host's normal config authority. Policy prose is never gate syntax.
+Existing `active_claim` remains mandatory for auto worktrees; a process-cwd
+publisher does not acquire coordination semantics.
+
+Run `hostctl storage judge --config /path/to/config-source`, or add `--class`
+to select one auto class. The publisher is the existing `omp` executable on PATH,
+invoked with `-p --mode json --model zai/glm-5.3-flash --auto-approve`.
+Tools, session persistence, extensions, skills, rules and repository prewalk are
+disabled for this one-shot. Hostctl has no model client or agent loop. Only the
+process environment supplies `ZAI_API_KEY`; no private auth file is read. The
+publisher's assistant `message_end` JSON metadata must attest provider `zai`,
+model `glm-5.3-flash`, and normal completion. Prompt echoes do not attest a model.
+Model mismatch invalidates previous admissions with an empty failure document.
+
+The prompt includes bounded local evidence and the policy bytes and digest.
+One origin fetch per unique common Git directory precedes remote-ref containment
+checks. Reclaim citations must exactly match observations collected by hostctl;
+the model cannot invent a remote ref. This implementation uses origin containment
+and does not yet query merged PRs, so squashed work whose original HEAD is absent
+from origin stays retained. No raw file contents or recursive build sizes enter
+the evidence. HEAD, status, directory inode and mtime bind admission; this binding
+is not a content hash or a proof that dirty file bytes were uploaded. That is why
+non-force Git removal is retained and dirty trees can remain eligible but fail
+removal. Never interpret the model's reason as proof of uploaded dirty content.
+
+The default batch is at most 20 candidates per class. Result and envelope report
+limits, and a cursor rotates the next fresh tick past the previous batch. Each
+successful batch replaces its document, so omitted paths are unevaluated and old
+verdicts never gain renewed lifetime. The document expires after six hours or the
+shorter configured `max_age_seconds`. Read errors, expiry, policy changes and
+model mismatch withhold admission. A failed publisher never writes reclaim;
+some refusals preserve a still-fresh prior document until its original expiry.
+
+Use `hostctl supervisor plan --operation install`, save its plan through the
+normal operator workflow, then `hostctl supervisor apply --plan PATH`. Repeat
+for `--operation enable`. The derived judge unit invokes only hostctl and runs
+every twenty minutes. Supply PATH and `ZAI_API_KEY` through the native supervisor's
+environment; they are not read from the enrolling shell and embedded into unit
+files. On systemd, use the host's environment/service-manager facilities; on
+launchd, use the enrolled user domain's environment. This change installs no
+units by itself. System-domain administrative installation remains unavailable
+where the existing adapter reports that limitation; headless Linux also retains
+its current worktree-apply capability limits rather than claiming Darwin parity.
+
+`hostctl storage doctor` reports missing/stale/invalid documents, publisher/model
+failures, absent or unloaded units, and waiting candidates with no fresh verdicts.
+A fresh successful document is the runtime proof of model usability; merely
+finding `omp` and an environment variable is insufficient. Follow the returned
+judge and supervisor actions. Provider credentials never appear in documents,
+plans, envelopes, or logs produced by hostctl.

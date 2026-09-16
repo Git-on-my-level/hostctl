@@ -20,6 +20,7 @@ import (
 	"hostctl/internal/boundedfs"
 	"hostctl/internal/claims"
 	"hostctl/internal/config"
+	"hostctl/internal/judgment"
 	"hostctl/internal/vcs"
 	"hostctl/internal/vcs/gittool"
 )
@@ -112,6 +113,10 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 	}
 	report := Report{Name: "apply-recheck", State: "healthy", EvidenceSample: []Evidence{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
 	probe := askClaimAuthority(class, now, &report)
+	if class.Judgment != nil {
+		p := JudgmentProbe(class, now)
+		report.judgment = &p
+	}
 	candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &report)
 	if err != nil {
 		return CandidateRecheck{Reason: "candidate_gate_indeterminate:" + err.Error()}
@@ -182,6 +187,7 @@ func (c *ClaimProbeReport) Saturated() bool {
 }
 
 type Report struct {
+	judgment             *judgment.Probe
 	Name                 string            `json:"name"`
 	State                string            `json:"state"`
 	DiscoveredCandidates int               `json:"discovered_candidates"`
@@ -443,6 +449,10 @@ func EvaluateContextWithCache(parent context.Context, name string, class config.
 	// immutable while candidates are evaluated concurrently. Linked worktrees
 	// that are not destroy-scoped use the same cache and must be populated here
 	// too: evaluateCandidate never writes the shared map.
+	if class.Judgment != nil {
+		p := JudgmentProbe(class, now)
+		report.judgment = &p
+	}
 	prefetchTrackedStates(ctx, class, selectable, &report, trackedCache)
 
 	// Candidate gates are independent after the one class-wide claim probe. A
@@ -471,7 +481,7 @@ func EvaluateContextWithCache(parent context.Context, name string, class config.
 				path := selectable[index]
 				// candidateWorktrees and trackedStates are read-only after
 				// prefetch; vanishedPaths and ActiveClaim outcomes stay worker-local.
-				local := Report{ActiveClaim: cloneClaimProbeReport(report.ActiveClaim), candidateWorktrees: report.candidateWorktrees, trackedStates: report.trackedStates, vanishedPaths: map[string]struct{}{}}
+				local := Report{judgment: report.judgment, ActiveClaim: cloneClaimProbeReport(report.ActiveClaim), candidateWorktrees: report.candidateWorktrees, trackedStates: report.trackedStates, vanishedPaths: map[string]struct{}{}}
 				candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &local)
 				results[index] = candidateResult{candidate: evaluatedCandidate{candidate, safe, pinned}, err: err, report: local}
 			}
@@ -990,7 +1000,7 @@ func absorbEvaluatedCandidate(report *Report, path string, result candidateResul
 	if !safe {
 		addEvidence(report, path, "ineligible", candidate.Reason)
 		report.Withheld = append(report.Withheld, candidate)
-		if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "vcs_synced:") || strings.HasPrefix(candidate.Reason, "active_claim:") {
+		if strings.HasPrefix(candidate.Reason, "vcs_clean:") || strings.HasPrefix(candidate.Reason, "vcs_synced:") || strings.HasPrefix(candidate.Reason, "active_claim:") || strings.HasPrefix(candidate.Reason, "needs_judgment:") || strings.HasPrefix(candidate.Reason, "judgment_state_changed:") {
 			report.Retained = append(report.Retained, candidate)
 			addEvidence(report, path, "retained", candidate.Reason)
 		}
@@ -1062,7 +1072,11 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 	// The protect marker is the operator's explicit pin: it is judged first so
 	// its reason is never masked by derived state, and so a pinned candidate
 	// never costs a subprocess or a remote query.
-	for _, marker := range class.ProtectMarkers {
+	markers := class.ProtectMarkers
+	if class.Judgment != nil {
+		markers = append(append([]string{}, markers...), "DISK_SPACE_KEEP")
+	}
+	for _, marker := range markers {
 		if !pathInfo.IsDir() {
 			break
 		}
@@ -1089,7 +1103,22 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			return c, false, false, nil
 		}
 	}
+	if class.Judgment != nil && contains(class.ExactPins, c.Identifier) {
+		c.Reason = "exact_pin"
+		return c, false, false, nil
+	}
 	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" || class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
+		if class.Judgment != nil {
+			if report == nil || report.judgment == nil {
+				c.Reason = "needs_judgment:document not inspected"
+				return c, false, false, nil
+			}
+			if ok, reason := judgmentGate(ctx, path, *report.judgment); !ok {
+				c.Reason = reason
+				return c, false, false, nil
+			}
+			goto afterVCS
+		}
 		leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
 		if leftoverErr != nil {
 			return c, false, false, leftoverErr
@@ -1099,6 +1128,7 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			// Claims, age, and apply-time handle probes still apply.
 			goto afterVCS
 		}
+
 		var clean bool
 		var reason string
 		var untracked bool

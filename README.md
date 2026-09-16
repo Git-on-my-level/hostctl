@@ -210,3 +210,12 @@ Aggregate Darwin capability discovery describes the file backing scope;
 selectors. Hostctl writes and doctor reads are audited. External native file
 reads bypass hostctl's journal and must enforce permissions before consuming
 bytes in process. No CLI envelope contains a credential.
+
+Whole-worktree auto classes may opt into a document-based judgment admission
+policy. `hostctl storage judge` publishes bounded remote evidence verdicts;
+`storage auto` and `storage apply` consume the document deterministically. This
+widens admission for dirty/unsynced worktrees without bypassing claims or local
+safety, and non-force Git removal may still refuse dirty trees. Use
+`hostctl storage doctor` for publication and supervisor health. See
+[the judgment-v1 operator guide](docs/judgment-v1.md) for enrollment, publisher
+environment, failure semantics, and the exact assurance limits.

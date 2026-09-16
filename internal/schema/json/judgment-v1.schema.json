@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/judgment-v1/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "authority_id",
+    "generated_at",
+    "ttl_seconds",
+    "policy_digest",
+    "publisher",
+    "verdicts"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "judgment-v1"
+    },
+    "authority_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ttl_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 21600
+    },
+    "policy_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "publisher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model"
+      ],
+      "properties": {
+        "provider": {
+          "const": "zai"
+        },
+        "model": {
+          "const": "glm-5.3-flash"
+        }
+      }
+    },
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "decision",
+          "remote_evidence",
+          "reason",
+          "state_digest"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "decision": {
+            "enum": [
+              "reclaim",
+              "retain",
+              "uncertain"
+            ]
+          },
+          "remote_evidence": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state_digest": {
+            "type": "string"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "decision": {
+                  "const": "reclaim"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "remote_evidence": {
+                  "minItems": 1
+                },
+                "state_digest": {
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "last_path": {
+      "type": "string"
+    }
+  }
+}

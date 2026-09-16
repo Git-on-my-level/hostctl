@@ -1,0 +1,159 @@
+// Package judgment reads an external admission document. It never invokes a publisher.
+package judgment
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"hostctl/internal/strictjson"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const Protocol = "judgment-v1"
+const DefaultTTL = 21600
+const MaxDocument = 4 << 20
+
+type Publisher struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+type Verdict struct {
+	Path           string   `json:"path"`
+	Decision       string   `json:"decision"`
+	RemoteEvidence []string `json:"remote_evidence"`
+	Reason         string   `json:"reason"`
+	// StateDigest binds admission to the exact local HEAD/status observed by judge.
+	StateDigest string `json:"state_digest"`
+}
+type Document struct {
+	Protocol     string    `json:"protocol"`
+	AuthorityID  string    `json:"authority_id"`
+	GeneratedAt  string    `json:"generated_at"`
+	TTLSeconds   int64     `json:"ttl_seconds"`
+	PolicyDigest string    `json:"policy_digest"`
+	Publisher    Publisher `json:"publisher"`
+	Verdicts     []Verdict `json:"verdicts"`
+	LastPath     string    `json:"last_path,omitempty"`
+}
+type Answer struct {
+	Decision    string
+	Code        string
+	Reason      string
+	StateDigest string
+}
+type Probe struct {
+	Document  Document
+	Code      string
+	Reason    string
+	Answering bool
+}
+
+func Digest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Probe {
+	fail := func(code, reason string) Probe { return Probe{Code: code, Reason: reason} }
+	data, err := readFile(path, true, MaxDocument)
+	if os.IsNotExist(err) {
+		return fail("judgment_document_missing", "the judgment authority has not published a document")
+	}
+	if err != nil {
+		return fail("judgment_document_invalid", "judgment must be an owned, bounded, mode-0600 regular file")
+	}
+	var d Document
+	if err = strictjson.Decode(data, &d); err != nil {
+		return fail("judgment_document_invalid", "judgment JSON is malformed or has duplicate/unknown fields")
+	}
+	if d.Protocol != Protocol || d.AuthorityID != authority || authority == "" || d.Verdicts == nil || len(d.PolicyDigest) != 64 || d.PolicyDigest != policyDigest || d.TTLSeconds <= 0 || d.TTLSeconds > DefaultTTL {
+		return fail("judgment_document_invalid", "judgment protocol, authority, policy digest, verdicts, or TTL differs from its contract")
+	}
+	if d.Publisher.Provider != "zai" || d.Publisher.Model != "glm-5.3-flash" {
+		return fail("judgment_publisher_model_mismatch", "publisher did not attest the required provider and model")
+	}
+	at, err := time.Parse(time.RFC3339Nano, d.GeneratedAt)
+	if maxAge <= 0 {
+		maxAge = DefaultTTL
+	}
+	if err != nil || at.After(now.Add(5*time.Minute)) || !now.Before(at.Add(time.Duration(d.TTLSeconds)*time.Second)) || !now.Before(at.Add(time.Duration(maxAge)*time.Second)) {
+		return fail("judgment_document_stale", "judgment heartbeat expired or its timestamp is invalid")
+	}
+	seen := map[string]bool{}
+	for _, v := range d.Verdicts {
+		if !filepath.IsAbs(v.Path) || filepath.Clean(v.Path) != v.Path || seen[v.Path] || strings.TrimSpace(v.Reason) == "" || (v.Decision != "reclaim" && v.Decision != "retain" && v.Decision != "uncertain") || v.RemoteEvidence == nil {
+			return fail("judgment_document_invalid", "invalid or duplicate candidate verdict")
+		}
+		seen[v.Path] = true
+		if v.Decision == "reclaim" && (len(v.RemoteEvidence) == 0 || len(v.StateDigest) != 64) {
+			return fail("judgment_document_invalid", "reclaim lacks remote evidence or local state binding")
+		}
+		for _, e := range v.RemoteEvidence {
+			if strings.TrimSpace(e) == "" {
+				return fail("judgment_document_invalid", "empty remote evidence citation")
+			}
+		}
+	}
+	return Probe{Document: d, Answering: true}
+}
+func (p Probe) Evaluate(path string) Answer {
+	if !p.Answering {
+		return Answer{Decision: "indeterminate", Code: p.Code, Reason: p.Reason}
+	}
+	for _, v := range p.Document.Verdicts {
+		if v.Path == path {
+			code := "judgment_retain"
+			if v.Decision == "reclaim" {
+				code = "judgment_reclaim"
+			}
+			if v.Decision == "uncertain" {
+				code = "judgment_uncertain"
+			}
+			return Answer{v.Decision, code, v.Reason, v.StateDigest}
+		}
+	}
+	return Answer{Decision: "indeterminate", Code: "needs_judgment", Reason: "the authority did not evaluate this exact candidate"}
+}
+func readFile(path string, private bool, limit int64) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	owner, ok := st.Sys().(*syscall.Stat_t)
+	if !st.Mode().IsRegular() || st.Size() > limit || (private && (st.Mode() != 0600 || !ok || int(owner.Uid) != os.Geteuid())) {
+		return nil, errors.New("unsafe file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if int64(len(b)) > limit {
+		return nil, errors.New("file exceeds bound")
+	}
+	return b, err
+}
+
+// Policy reads bytes only, rooted in the config checkout; no prose is executable.
+func Policy(root, relative string) ([]byte, error) {
+	if root == "" || !filepath.IsLocal(relative) {
+		return nil, errors.New("policy must be relative to a config checkout")
+	}
+	path := filepath.Join(root, relative)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(canonical, resolved)
+	if err != nil || !filepath.IsLocal(rel) || resolved != path {
+		return nil, errors.New("policy may not escape checkout or traverse symlinks")
+	}
+	return readFile(path, false, 256<<10)
+}

@@ -25,7 +25,7 @@ test-scripts:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"
 
 test-race:
-	$(GO_RUN) test -race ./internal/app/ ./internal/lock/ ./internal/configsource/ ./internal/workspace/ ./internal/claims/ ./internal/maintenance/ ./internal/localstate/ ./internal/boundedexec/ ./internal/storage/eval/
+	$(GO_RUN) test -race ./internal/app/ ./internal/lock/ ./internal/configsource/ ./internal/workspace/ ./internal/claims/ ./internal/judgment/ ./internal/maintenance/ ./internal/localstate/ ./internal/boundedexec/ ./internal/storage/eval/
 
 conformance:
 	$(GO_RUN) test ./internal/conformance/

@@ -184,6 +184,10 @@ func (s *systemAdapter) matchDerived(spec config.Supervisor, paths Paths, artifa
 	if err == nil && artifactsIdentityEqual(artifacts, storage) {
 		return true, ""
 	}
+	judge, err := DeriveSystemStorage(s.goos, judgmentSpec(spec), paths, s.owner)
+	if err == nil && artifactsIdentityEqual(artifacts, judgmentArtifacts(judge)) {
+		return true, ""
+	}
 	source, err := DeriveSystemConfigSource(s.goos, paths, s.owner)
 	if err == nil && artifactsIdentityEqual(artifacts, source) {
 		return true, ""

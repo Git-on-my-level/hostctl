@@ -59,6 +59,16 @@ type agreementCase struct {
 }
 
 var agreementCorpus = []agreementCase{
+	{fixture: "valid-judgment-valid", accept: true},
+	{fixture: "invalid-judgment-unknown", code: "config_unknown_field"},
+	{fixture: "invalid-judgment-max-zero", code: "config_value_out_of_range"},
+	{fixture: "invalid-judgment-max-large", code: "config_value_out_of_range"},
+	{fixture: "invalid-judgment-ttl-large", code: "config_value_out_of_range"},
+	{fixture: "invalid-judgment-policy-escape", code: "config_value_invalid"},
+	{fixture: "invalid-judgment-missing-policy", code: "config_required_field_missing"},
+	{fixture: "invalid-judgment-wrong-handler", code: "config_value_invalid"},
+	{fixture: "invalid-judgment-recursive-age", code: "config_value_invalid"},
+	{fixture: "invalid-judgment-wrong-type", code: "config_type_invalid"},
 	{fixture: "valid-bounded-tree", accept: true},
 	{fixture: "valid-worktree-artifacts", accept: true},
 	{fixture: "valid-review-retention-exception", accept: true},

@@ -333,6 +333,25 @@
       "result_schema": "storage-apply-result.schema.json",
       "dry_run_flag_result_schema": "storage-apply.schema.json"
     },
+    "storage.judge": {
+      "argv": [
+        "storage",
+        "judge"
+      ],
+      "description": "Publish judgment-v1 admissions with bounded remote evidence and the installed publisher. Never invoked by apply or auto.",
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [
+        0,
+        2,
+        4
+      ],
+      "flags": [
+        "--config",
+        "--class"
+      ],
+      "result_schema": "storage-judge.schema.json"
+    },
     "storage.auto": {
       "argv": ["storage", "auto"],
       "description": "Unattended plan-and-apply in one process while holding one exclusive class lock. Considers only eligibility:auto classes, skips an unplannable auto class and continues with the others, refuses a truncated plan, never prompts, and emits the plan artifact plus per-action outcomes. Not a shortcut around apply's gates (SPEC section 5).",

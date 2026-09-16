@@ -197,6 +197,7 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"coordination_required": false,
 		"failure_mode":          "closed",
 	}, "implementation", "hostctl-claims-apply-recheck@2", "guarantee")
+	capability.Constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
 	return capability
 }
 
@@ -414,7 +415,15 @@ func (a *Adapter) ProbeWorktreeApplySafety(path, remote string) model.ApplySafet
 	return a.ProbeWorktreeApplySafetyContext(context.Background(), path, remote)
 }
 
+// ProbeJudgedWorktreeApplySafety retains all local safety checks. The caller
+// must separately re-read and verify admission under the storage lock.
+func (a *Adapter) ProbeJudgedWorktreeApplySafety(path string) model.ApplySafety {
+	return a.probeWorktreeSafety(context.Background(), path, "", true)
+}
 func (a *Adapter) ProbeWorktreeApplySafetyContext(parent context.Context, path, remote string) model.ApplySafety {
+	return a.probeWorktreeSafety(parent, path, remote, false)
+}
+func (a *Adapter) probeWorktreeSafety(parent context.Context, path, remote string, judged bool) model.ApplySafety {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -438,13 +447,20 @@ func (a *Adapter) ProbeWorktreeApplySafetyContext(parent context.Context, path, 
 	if registrationAnswer.Verdict != vcsgit.Yes {
 		return unsafeApply("worktree_registration_indeterminate", registrationAnswer.Reason)
 	}
-	clean := vcsgit.CleanContext(ctx, path, registration, true)
-	if clean.Verdict != vcsgit.Yes {
-		return unsafeApply("worktree_not_clean", clean.Reason)
-	}
-	synced := vcs.SyncedContext(ctx, path, remote)
-	if synced.Status != vcs.SyncPassed {
-		return unsafeApply("worktree_not_synced", synced.Reason)
+	if judged {
+		private := vcsgit.JudgedPrivateStateContext(ctx, registration)
+		if private.Verdict != vcsgit.Yes {
+			return unsafeApply("worktree_not_clean", private.Reason)
+		}
+	} else {
+		clean := vcsgit.CleanContext(ctx, path, registration, true)
+		if clean.Verdict != vcsgit.Yes {
+			return unsafeApply("worktree_not_clean", clean.Reason)
+		}
+		synced := vcs.SyncedContext(ctx, path, remote)
+		if synced.Status != vcs.SyncPassed {
+			return unsafeApply("worktree_not_synced", synced.Reason)
+		}
 	}
 	if verdict := a.probeOpenHandlesContext(ctx, path, true); !verdict.Safe {
 		return verdict
