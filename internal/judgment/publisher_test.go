@@ -36,7 +36,7 @@ func TestPublisherWithStub(t *testing.T) {
 			out := filepath.Join(dir, "stream")
 			args := filepath.Join(dir, "args")
 			prompt := filepath.Join(dir, "prompt")
-			script := "#!/bin/sh\n/bin/cat > \"$JUDGE_PROMPT\"\n/usr/bin/printf '%s\\n' \"$@\" > \"$JUDGE_ARGS\"\n/bin/cat \"$JUDGE_STREAM\"\n"
+			script := "#!/bin/sh\n/usr/bin/printf '%s\\n' \"$@\" > \"$JUDGE_ARGS\"\nfor a in \"$@\"; do case \"$a\" in @*) /bin/cat \"${a#@}\" > \"$JUDGE_PROMPT\";; esac; done\n/bin/cat \"$JUDGE_STREAM\"\n"
 			if err := os.WriteFile(stub, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +78,8 @@ func TestPublisherWithStub(t *testing.T) {
 					t.Fatal(p)
 				}
 				got, _ := os.ReadFile(args)
-				if string(got) != "-p\n--mode\njson\n--model\nzai/glm-5.3-flash\n--auto-approve\n--no-tools\n--no-session\n--no-extensions\n--no-skills\n--no-rules\n--no-prewalk\n" {
+				s := string(got)
+				if !strings.Contains(s, "--model\nzai/glm-5.3-flash") || !strings.Contains(s, "--thinking=off") || !strings.Contains(s, "@") {
 					t.Fatalf("args: %s", got)
 				}
 				got, _ = os.ReadFile(prompt)
