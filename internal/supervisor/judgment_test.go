@@ -21,6 +21,9 @@ func TestJudgmentUnitsInvokeOnlyHostctl(t *testing.T) {
 					if strings.Contains(artifact.Content, "omp") || strings.Contains(artifact.Content, "ZAI_API_KEY") {
 						t.Fatalf("publisher leaked into unit: %+v", artifact)
 					}
+					if strings.Contains(artifact.Content, "<key>PATH</key>") && (!strings.Contains(artifact.Content, "/.bun/bin:") || !strings.Contains(artifact.Content, "/.local/bin:")) {
+						t.Fatalf("judge PATH missing omp locations: %s", artifact.Content)
+					}
 					if strings.HasSuffix(artifact.Name, ".timer") {
 						if !strings.Contains(artifact.Content, "1200s") {
 							t.Fatal("no interval")

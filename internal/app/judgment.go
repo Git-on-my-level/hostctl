@@ -64,7 +64,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	result := judgeResult{Classes: []judgeClassResult{}}
 	envelope.Result = result
 	if !judgment.Available() {
-		return envelope, envelope.Fail(contract.ExitRefusal, "judgment_publisher_unavailable", "the installed publisher and ZAI_API_KEY must be available in the judge process environment", nil)
+		return envelope, envelope.Fail(contract.ExitRefusal, "judgment_publisher_unavailable", "the installed publisher omp must be on PATH or in ~/.bun/bin or ~/.local/bin", nil)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -186,7 +186,7 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 		// PATH and environment are necessary but insufficient proof of usable model
 		// access: require a fresh successful publisher document as runtime evidence.
 		if !judgment.Available() || !p.Answering {
-			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", "publisher readiness needs PATH, ZAI_API_KEY, and a fresh verified judge run", details})
+			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", "publisher readiness needs omp on PATH and a fresh verified judge run", details})
 		}
 	}
 	if !has {

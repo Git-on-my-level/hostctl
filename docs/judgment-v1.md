@@ -26,10 +26,12 @@ Run `hostctl storage judge --config /path/to/config-source`, or add `--class`
 to select one auto class. The publisher is the existing `omp` executable on PATH,
 invoked with `-p --mode json --model zai/glm-5.3-flash --auto-approve`.
 Tools, session persistence, extensions, skills, rules and repository prewalk are
-disabled for this one-shot. Hostctl has no model client or agent loop. Only the
-process environment supplies `ZAI_API_KEY`; no private auth file is read. The
-publisher's assistant `message_end` JSON metadata must attest provider `zai`,
-model `glm-5.3-flash`, and normal completion. Prompt echoes do not attest a model.
+disabled for this one-shot. Hostctl has no model client, agent loop, or API key.
+`omp` must already be authenticated for `zai` on the host (auth-broker / omp
+config). Hostctl never reads `~/.hermes/auth.json` and never writes credentials
+into units. The publisher's assistant `message_start` JSON metadata must attest
+provider `zai`, model `glm-5.3-flash`, and normal completion. Prompt echoes do
+not attest a model.
 Model mismatch invalidates previous admissions with an empty failure document.
 
 The prompt includes bounded local evidence and the policy bytes and digest.
@@ -54,10 +56,10 @@ some refusals preserve a still-fresh prior document until its original expiry.
 Use `hostctl supervisor plan --operation install`, save its plan through the
 normal operator workflow, then `hostctl supervisor apply --plan PATH`. Repeat
 for `--operation enable`. The derived judge unit invokes only hostctl and runs
-every twenty minutes. Supply PATH and `ZAI_API_KEY` through the native supervisor's
-environment; they are not read from the enrolling shell and embedded into unit
-files. On systemd, use the host's environment/service-manager facilities; on
-launchd, use the enrolled user domain's environment. This change installs no
+every twenty minutes. The judge unit PATH includes `~/.bun/bin` and `~/.local/bin`
+so `omp` resolves without extra env. Do not put API keys in unit files. On
+systemd, use the host's environment/service-manager facilities; on
+launchd, use the enrolled user domain. This change installs no
 units by itself. System-domain administrative installation remains unavailable
 where the existing adapter reports that limitation; headless Linux also retains
 its current worktree-apply capability limits rather than claiming Darwin parity.
