@@ -102,8 +102,8 @@ func TestDiagnosticFindingsDoNotCallUnavailableEvidenceDrift(t *testing.T) {
 	appendServiceDiagnosticFindings(&findings, serviceReferenceResult{
 		Name: "gateway",
 		Diagnostics: &serviceDiagnosticsResult{
-			Identity: diagnosticComparison{Expected: services.StringPointer("gateway"), State: "unavailable", Evidence: "health document omitted daemon_id"},
-			Version:  diagnosticComparison{Expected: services.StringPointer("1.2.3"), Observed: services.StringPointer("1.2.2"), State: "mismatch", Evidence: "version differed"},
+			Identity:   diagnosticComparison{Expected: services.StringPointer("gateway"), State: "unavailable", Evidence: "health document omitted daemon_id"},
+			Version:    diagnosticComparison{Expected: services.StringPointer("1.2.3"), Observed: services.StringPointer("1.2.2"), State: "mismatch", Evidence: "version differed"},
 			Scheduling: diagnosticScheduling{State: "not_configured", Source: "native_supervisor_scheduling", Evidence: "not configured"},
 			Health:     diagnosticHealth{State: "not_configured", Evidence: "not configured"},
 		},

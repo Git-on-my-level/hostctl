@@ -1,0 +1,477 @@
+{
+  "schema_version": "1.0",
+  "milestone": "services-diagnostics-native-assurance",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "interval": {
+    "started_at": "2026-09-16T16:05:42Z",
+    "ended_at": "2026-09-16T16:05:44Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:7ca15489b92f7414356c3f3935681b3ee9e15cb107ed1ece3fb19e881ed9359f"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/private/tmp/hostctl-live-diagnostics",
+    "commit": null,
+    "content_digest": "sha256:eea423a6b961719d6ea86fd476b714cd262cbaf471fe94f0eb964ac567b8ae91",
+    "state": "malformed"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-service-diagnostics/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:26b603fe39e9e91044bf52d7a128a0d3afdc2d1859d753c3a53676358f5e8cce",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-16T16:05:43Z",
+        "ended_at": "2026-09-16T16:05:43Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-service-diagnostics/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/tmp/hostctl-live-diagnostics"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:765f7d4b168f83e77b7dc6595a108fabeffa6707009cb60d0bd964c69af6d4a6",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-16T16:05:43Z",
+        "ended_at": "2026-09-16T16:05:43Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-service-diagnostics/hostctl",
+        "services",
+        "status",
+        "--config",
+        "/tmp/hostctl-live-diagnostics"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:9bc2f463f8f90e15f27b53e7798d9cefdb8aa6a063413b8a0fd6fcabd954a351",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-16T16:05:43Z",
+        "ended_at": "2026-09-16T16:05:43Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/bin/zsh",
+        "/Volumes/scratch/worktrees/hostctl-service-diagnostics/scripts/comparison/incumbent-launchd-services.zsh",
+        "/tmp/hostctl-live-diagnostics/services/services.json"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:96646c0315c1e2b5af5db85e0e0469d6f4347decf4cbf12b20daa2234cca97d7",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-16T16:05:43Z",
+        "ended_at": "2026-09-16T16:05:43Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-service-diagnostics/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/tmp/hostctl-live-diagnostics"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:3fac313b02ffb28ae26edec8d5352a14a3d51dc78241ff0c169235ff7ce85c74",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-16T16:05:43Z",
+        "ended_at": "2026-09-16T16:05:44Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "count_total",
+      "finding": "equal",
+      "hostctl_value": 12,
+      "incumbent_value": 12,
+      "evidence": "both implementations report 12."
+    },
+    {
+      "field": "count_loaded",
+      "finding": "equal",
+      "hostctl_value": 12,
+      "incumbent_value": 12,
+      "evidence": "both implementations report 12."
+    },
+    {
+      "field": "count_absent",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "count_satisfied",
+      "finding": "equal",
+      "hostctl_value": 10,
+      "incumbent_value": 10,
+      "evidence": "both implementations report 10."
+    },
+    {
+      "field": "reference_0_name",
+      "finding": "equal",
+      "hostctl_value": "ai.hermes.coordination-health",
+      "incumbent_value": "ai.hermes.coordination-health",
+      "evidence": "hostctl's /references/0/name and the incumbent's /references/0/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_0_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/0/state and the incumbent's /references/0/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_0_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/0/activity and the incumbent's /references/0/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_name",
+      "finding": "equal",
+      "hostctl_value": "ai.hermes.gateway",
+      "incumbent_value": "ai.hermes.gateway",
+      "evidence": "hostctl's /references/1/name and the incumbent's /references/1/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/1/state and the incumbent's /references/1/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_activity",
+      "finding": "equal",
+      "hostctl_value": "running",
+      "incumbent_value": "running",
+      "evidence": "hostctl's /references/1/activity and the incumbent's /references/1/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_name",
+      "finding": "equal",
+      "hostctl_value": "com.dazheng.obsidian-personal-sync",
+      "incumbent_value": "com.dazheng.obsidian-personal-sync",
+      "evidence": "hostctl's /references/2/name and the incumbent's /references/2/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/2/state and the incumbent's /references/2/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/2/activity and the incumbent's /references/2/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_3_name",
+      "finding": "equal",
+      "hostctl_value": "com.fleet.hostctl-observe",
+      "incumbent_value": "com.fleet.hostctl-observe",
+      "evidence": "hostctl's /references/3/name and the incumbent's /references/3/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_3_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/3/state and the incumbent's /references/3/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_3_activity",
+      "finding": "equal",
+      "hostctl_value": "failed",
+      "incumbent_value": "failed",
+      "evidence": "hostctl's /references/3/activity and the incumbent's /references/3/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_4_name",
+      "finding": "equal",
+      "hostctl_value": "com.fleet.npm-cache-verify",
+      "incumbent_value": "com.fleet.npm-cache-verify",
+      "evidence": "hostctl's /references/4/name and the incumbent's /references/4/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_4_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/4/state and the incumbent's /references/4/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_4_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/4/activity and the incumbent's /references/4/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_5_name",
+      "finding": "equal",
+      "hostctl_value": "com.user.disk-headroom-guard",
+      "incumbent_value": "com.user.disk-headroom-guard",
+      "evidence": "hostctl's /references/5/name and the incumbent's /references/5/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_5_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/5/state and the incumbent's /references/5/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_5_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/5/activity and the incumbent's /references/5/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_6_name",
+      "finding": "equal",
+      "hostctl_value": "com.user.omi-artifact-reaper",
+      "incumbent_value": "com.user.omi-artifact-reaper",
+      "evidence": "hostctl's /references/6/name and the incumbent's /references/6/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_6_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/6/state and the incumbent's /references/6/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_6_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/6/activity and the incumbent's /references/6/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_7_name",
+      "finding": "equal",
+      "hostctl_value": "com.user.omi-worktree-reaper",
+      "incumbent_value": "com.user.omi-worktree-reaper",
+      "evidence": "hostctl's /references/7/name and the incumbent's /references/7/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_7_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/7/state and the incumbent's /references/7/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_7_activity",
+      "finding": "equal",
+      "hostctl_value": "failed",
+      "incumbent_value": "failed",
+      "evidence": "hostctl's /references/7/activity and the incumbent's /references/7/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_8_name",
+      "finding": "equal",
+      "hostctl_value": "com.user.scratch-env",
+      "incumbent_value": "com.user.scratch-env",
+      "evidence": "hostctl's /references/8/name and the incumbent's /references/8/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_8_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/8/state and the incumbent's /references/8/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_8_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/8/activity and the incumbent's /references/8/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_9_name",
+      "finding": "equal",
+      "hostctl_value": "dev.hostctl.config-source-update",
+      "incumbent_value": "dev.hostctl.config-source-update",
+      "evidence": "hostctl's /references/9/name and the incumbent's /references/9/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_9_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/9/state and the incumbent's /references/9/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_9_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/9/activity and the incumbent's /references/9/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_10_name",
+      "finding": "equal",
+      "hostctl_value": "homebrew.mxcl.redis",
+      "incumbent_value": "homebrew.mxcl.redis",
+      "evidence": "hostctl's /references/10/name and the incumbent's /references/10/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_10_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/10/state and the incumbent's /references/10/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_10_activity",
+      "finding": "equal",
+      "hostctl_value": "running",
+      "incumbent_value": "running",
+      "evidence": "hostctl's /references/10/activity and the incumbent's /references/10/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_11_name",
+      "finding": "equal",
+      "hostctl_value": "io.agentctl.supervisor",
+      "incumbent_value": "io.agentctl.supervisor",
+      "evidence": "hostctl's /references/11/name and the incumbent's /references/11/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_11_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/11/state and the incumbent's /references/11/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_11_activity",
+      "finding": "equal",
+      "hostctl_value": "running",
+      "incumbent_value": "running",
+      "evidence": "hostctl's /references/11/activity and the incumbent's /references/11/activity decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Candidate services status including the optional diagnostics projection",
+        "path": null,
+        "digest": "sha256:96494a996ce48303a10b4be4f6f0b21b90542f84680501fa95d7867aa8556212",
+        "captured_at": "2026-09-16T16:05:42Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "The reviewed native service prescription used for this run",
+        "path": "/tmp/hostctl-live-diagnostics/services",
+        "digest": "sha256:b51e069dbcd7df71693849b67c51234190ae24742f1101a9a260473e3fed197a",
+        "captured_at": "2026-09-16T16:05:43Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "The native headed macOS LaunchAgents authority consulted for scheduling evidence",
+        "path": "/Users/dazheng/Library/LaunchAgents",
+        "digest": "sha256:1ee96abdcdd001a53bee1d958be2694d9a02f7402d2123a7bcd29a80234e1472",
+        "captured_at": "2026-09-16T16:05:43Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "The process table during exact native service observation",
+        "path": null,
+        "digest": "sha256:159f800f97ed2742c5b75352f915262ff17c5fbe5face26d16e91ffb0dc6fbee",
+        "captured_at": "2026-09-16T16:05:43Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Candidate services status including the optional diagnostics projection",
+        "path": null,
+        "digest": "sha256:dbafc8026ef7fc1956e7bc68c7015ca90a64d7d55cacdc65e32b71b4b293f2d9",
+        "captured_at": "2026-09-16T16:05:44Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "The reviewed native service prescription used for this run",
+        "path": "/tmp/hostctl-live-diagnostics/services",
+        "digest": "sha256:b51e069dbcd7df71693849b67c51234190ae24742f1101a9a260473e3fed197a",
+        "captured_at": "2026-09-16T16:05:44Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "The native headed macOS LaunchAgents authority consulted for scheduling evidence",
+        "path": "/Users/dazheng/Library/LaunchAgents",
+        "digest": "sha256:1ee96abdcdd001a53bee1d958be2694d9a02f7402d2123a7bcd29a80234e1472",
+        "captured_at": "2026-09-16T16:05:44Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "The process table during exact native service observation",
+        "path": null,
+        "digest": "sha256:4f9763144381d857365e5164d5825e2b7938e3f9f0735aa22007dc3ef1a9e40d",
+        "captured_at": "2026-09-16T16:05:44Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/Volumes/scratch/worktrees/hostctl-service-diagnostics/hostctl\" resolved to /Volumes/scratch/worktrees/hostctl-service-diagnostics/hostctl",
+    "structural quiescence basis: Read-only exact launchd service observations on the current headed Darwin host. Storage inventory brackets structural host identity; observation time and capacity counters remain volatile.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:478ad85c6b807b463dcfd1675bd302223a40755904b87c579f23873d5abf7ea0 after=sha256:478ad85c6b807b463dcfd1675bd302223a40755904b87c579f23873d5abf7ea0",
+    "recipe /Volumes/scratch/worktrees/hostctl-service-diagnostics/docs/comparison/m4-air-services-diagnostics.recipe.json sha256=sha256:0280fc5437de0b27a0819f79438fe138d7412b41572de0eba398eb947c518fd2",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m4-air-services-diagnostics-20260916T1600.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}
