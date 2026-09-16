@@ -200,18 +200,17 @@ func parseStream(data []byte) ([]Verdict, Publisher, error) {
 	text := ""
 	completed := false
 	for scanner.Scan() {
-		var unique map[string]json.RawMessage
-		if err := strictjson.Decode(scanner.Bytes(), &unique); err != nil {
-			return nil, observed, errors.New("duplicate or malformed publisher stream fields")
-		}
 		var event struct {
 			Type    string          `json:"type"`
 			Message json.RawMessage `json:"message"`
 		}
-		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
-			return nil, observed, errors.New("invalid publisher JSON stream")
+		if json.Unmarshal(scanner.Bytes(), &event) != nil {
+			continue
 		}
-		if event.Type != "message_end" {
+		// omp 17 puts provider/model/text on assistant message_start, then
+		// floods message_update thinking deltas. User message_end has no
+		// provenance. Skip updates; accept start or end.
+		if event.Type != "message_start" && event.Type != "message_end" {
 			continue
 		}
 		var m struct {
@@ -224,10 +223,10 @@ func parseStream(data []byte) ([]Verdict, Publisher, error) {
 				Text string `json:"text"`
 			} `json:"content"`
 		}
-		if err := json.Unmarshal(event.Message, &m); err != nil {
-			return nil, observed, err
+		if json.Unmarshal(event.Message, &m) != nil || m.Role != "assistant" {
+			continue
 		}
-		if m.Role != "assistant" {
+		if m.Provider == "" || m.Model == "" {
 			continue
 		}
 		observed = Publisher{m.Provider, m.Model}
@@ -235,18 +234,23 @@ func parseStream(data []byte) ([]Verdict, Publisher, error) {
 			return nil, observed, errors.New("publisher substituted provider or model")
 		}
 		if m.StopReason != "stop" {
-			return nil, observed, errors.New("publisher did not finish normally")
+			continue
 		}
-		observed = Publisher{m.Provider, m.Model}
-		text = ""
 		for _, c := range m.Content {
-			if c.Type == "text" {
-				text += c.Text
-			} else if c.Type == "toolCall" {
+			if c.Type == "toolCall" {
 				return nil, observed, errors.New("publisher attempted a tool call")
 			}
 		}
-		completed = true
+		next := ""
+		for _, c := range m.Content {
+			if c.Type == "text" {
+				next += c.Text
+			}
+		}
+		if next != "" {
+			text = next
+			completed = true
+		}
 	}
 	if scanner.Err() != nil || !completed {
 		return nil, observed, errors.New("publisher model provenance or completion missing")
