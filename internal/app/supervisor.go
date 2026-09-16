@@ -26,6 +26,12 @@ func (a *App) supervisorPaths(source config.Source) (supervisor.Paths, error) {
 }
 
 func (a *App) supervisorInputs(source config.Source) (supervisor.Adapter, config.Supervisor, supervisor.Paths, []supervisor.Artifact, error) {
+	judgeOnly := source.Storage != nil && source.Storage.Supervisor == nil && hasAutoJudgment(source.Storage)
+	if judgeOnly {
+		copyStorage := *source.Storage
+		copyStorage.Supervisor = &config.Supervisor{}
+		source.Storage = &copyStorage
+	}
 	if source.Storage == nil || source.Storage.Supervisor == nil {
 		return nil, config.Supervisor{}, supervisor.Paths{}, nil, errors.New("no supervisor schedule is prescribed")
 	}
@@ -36,6 +42,9 @@ func (a *App) supervisorInputs(source config.Source) (supervisor.Adapter, config
 	adapter, err := selectSupervisorForScope(*source.Storage.Supervisor, paths, a.supervisorAdapter())
 	if err != nil {
 		return nil, config.Supervisor{}, paths, nil, err
+	}
+	if hasAutoJudgment(source.Storage) {
+		adapter = supervisor.WithJudgment(adapter, judgeOnly)
 	}
 	artifacts, err := adapter.Derive(*source.Storage.Supervisor, paths)
 	return adapter, *source.Storage.Supervisor, paths, artifacts, err

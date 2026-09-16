@@ -104,7 +104,17 @@ type HandlerParameters struct {
 	SubActions []SubAction `json:"sub_actions"`
 }
 
+type Judgment struct {
+	AuthorityID   string `json:"authority_id"`
+	Document      string `json:"document"`
+	Policy        string `json:"policy"`
+	MaxItems      int    `json:"max_items,omitempty"`
+	MaxAgeSeconds int64  `json:"max_age_seconds,omitempty"`
+	PolicyRoot    string `json:"-"`
+}
+
 type Class struct {
+	Judgment                 *Judgment           `json:"judgment,omitempty"`
 	EvaluationTimeoutSeconds *int                `json:"evaluation_timeout_seconds,omitempty"`
 	Eligibility              string              `json:"eligibility"`
 	Handler                  string              `json:"handler"`
@@ -288,6 +298,15 @@ func ResolveClass(explicit string, liveHostID *string, now time.Time, class stri
 	if len(diagnostics) != 0 {
 		identity.Diagnostics = boundedDiagnostics(diagnostics)
 		return Source{Identity: identity}
+	}
+	for _, cl := range storage.Classes {
+		if cl.Judgment != nil {
+			// A selected host directory may be nested below the source checkout.
+			out, err := boundedexec.Run(context.Background(), "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0"), 10*time.Second, gittool.Path, "-C", canonical, "rev-parse", "--show-toplevel")
+			if err == nil {
+				cl.Judgment.PolicyRoot = strings.TrimSpace(string(out))
+			}
+		}
 	}
 	timeDiagnostics := validityDiagnostics(&storage)
 	if len(timeDiagnostics) != 0 {
@@ -663,7 +682,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			continue
 		}
 		requireKeys(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description")
-		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description", "active_claim", "destroy", "vcs_synced", "evaluation_timeout_seconds")
+		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description", "active_claim", "destroy", "vcs_synced", "evaluation_timeout_seconds", "judgment")
 		checkStrings(c, class, classPath, "eligibility", "handler", "description")
 		checkStringArrays(c, class, classPath, "name_globs", "protect_markers", "disposable_markers", "require_sentinels", "exact_pins", "entry_types")
 		checkIntegers(c, class, classPath, "min_size_bytes", "evaluation_timeout_seconds")
@@ -738,6 +757,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"destroy", []string{"scope", "artifact_names"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote"}},
+		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds"}},
 	}
 	for _, item := range objects {
 		raw, exists := class[item.key]
@@ -752,6 +772,15 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		}
 		rejectUnknown(c, object, path, item.allowed...)
 		switch item.key {
+		case "judgment":
+			requireKeys(c, object, path, "authority_id", "document", "policy")
+			checkStrings(c, object, path, "authority_id", "document", "policy")
+			checkIntegers(c, object, path, "max_items", "max_age_seconds")
+			for _, key := range []string{"max_items", "max_age_seconds"} {
+				if n, ok := object[key].(float64); ok && n <= 0 {
+					c.add("config_value_out_of_range", "judgment limits must be positive", path+"/"+key, n)
+				}
+			}
 		case "age":
 			checkStrings(c, object, path, "source")
 			checkNumbers(c, object, path, "min_age_hours", "critical_min_age_hours")
@@ -1091,6 +1120,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		classNames = append(classNames, name)
 	}
 	sort.Strings(classNames)
+	judgmentDocuments := map[string]bool{}
 	for _, name := range classNames {
 		class := s.Classes[name]
 		classPath := joinPointer("/classes", name)
@@ -1119,6 +1149,13 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		check(hasDuplicates(class.ProtectMarkers), "config_value_invalid", fmt.Sprintf("class %s protect_markers entries must be unique", name), classPath+"/protect_markers", nil)
 		check(hasDuplicates(class.DisposableMarkers), "config_value_invalid", fmt.Sprintf("class %s disposable_markers entries must be unique", name), classPath+"/disposable_markers", nil)
 
+		if j := class.Judgment; j != nil {
+			check(judgmentDocuments[j.Document], "config_value_invalid", "judgment documents must be distinct per class", classPath+"/judgment/document", nil)
+			judgmentDocuments[j.Document] = true
+			check(class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" || class.Age.Source != "self", "config_value_invalid", "judgment requires whole-worktree reclaim with self age", classPath+"/judgment", nil)
+			check(strings.TrimSpace(j.AuthorityID) == "" || !filepath.IsAbs(j.Document) || filepath.Clean(j.Document) != j.Document || !filepath.IsLocal(j.Policy) || j.Policy == "." || filepath.Clean(j.Policy) != j.Policy, "config_value_invalid", "judgment requires an authority, canonical absolute document and checkout-relative policy", classPath+"/judgment", nil)
+			check(j.MaxItems < 0 || j.MaxItems > 20 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600, "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
+		}
 		discovery := class.HandlerParameters.Discovery
 		discoveryPath := classPath + "/handler_parameters/discovery"
 		check(discovery.Mode != "bounded" && discovery.Mode != "staged_worktrees" && discovery.Mode != "linked_worktrees", "config_discovery_mode_invalid", fmt.Sprintf("class %s discovery mode is not supported", name), discoveryPath+"/mode", discovery.Mode)

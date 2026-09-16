@@ -1663,6 +1663,78 @@ would otherwise have been discovered, not because it is blocked on it.
 Migration is the existing §10.5 machinery. Recorded plan digests are unaffected:
 plans bind their own schema version.
 
+### 11.5 Judgment admission (judgment-v1)
+
+A whole-worktree class MAY opt into `judgment` with an `authority_id`, an
+absolute `document` path, and a canonical checkout-relative Markdown `policy`
+path. The policy is bytes for the external publisher, never interpreted gate
+syntax. Its SHA-256 digest binds each document to the current policy. Each class
+has a distinct output document. `max_items` defaults to 20 and MUST be 1–20;
+`max_age_seconds` defaults to 21600 and MUST be 1–21600. Judgment requires
+`age.source: self`. Existing classes without judgment retain their behavior.
+
+This deliberately widens the destroyable set: for a registered linked worktree,
+a fresh exact-path reclaim judgment replaces the clean/synced admission
+requirement, including dirty or locally unsynced trees. It does not add a gate
+composition operator. Claims, pins (including `DISK_SPACE_KEEP`), age,
+registration, private operations/refs, locks, open handles, required sentinels,
+and adapter safety remain conjunctive. Primary checkouts are never admitted.
+The document binds the local HEAD, status, directory inode and mtime; a changed
+binding needs another judgment. Unregistered leftovers cannot obtain judgment admission without registered
+remote evidence. Classes without judgment retain their separate directory-unit
+leftover path; no judgment invents a remote-containment assertion for them.
+
+`storage judge [--class NAME] [--config PATH]` selects the named auto class or all
+auto classes with judgment. It is `local_operational_write`; only this explicit
+publisher command may fetch remote evidence or invoke the installed publisher.
+The new judgment path in evaluation, apply and auto reads documents and local
+state only. It holds no destructive storage lock during publication. One fetch
+per owning common Git directory establishes origin containment; uncertain or
+missing remote evidence cannot produce reclaim. Evidence uses directory mtime
+and inode apparent size, bounded Git status, HEAD and ahead/behind; it never
+recursively measures a worktree or its build directories. Policy bytes and their
+digest accompany the evidence. A cap sets envelope `limits.limited` and result
+`limited`; the next run rotates past the last published batch. A batch replaces
+rather than renews older verdicts. The complete successful observed provider and
+model must match the publisher contract; substitutions fail closed.
+
+`judgment-v1.schema.json` defines the document. It is an owned mode-0600 regular
+file, atomically replaced and bounded to 4 MiB. Unknown/duplicate members,
+duplicate paths, symlinks, invalid mode, mismatched policy/authority/model, future
+timestamps beyond five minutes, and expired TTL fail closed. TTL is positive and
+at most six hours, further narrowed by `max_age_seconds`. Exact-path decisions
+are `reclaim`, `retain`, or `uncertain`; reclaim requires nonempty cited remote
+evidence and a local state digest. Absent entries mean not evaluated. Expiry
+never converts retain or uncertainty to reclaim.
+
+Apply re-reads judgment under the storage lock immediately before the candidate
+safety decision; stale or changed evidence produces `skip_gate`. Explicit apply
+may consume judged worktree plans, subject to the same adapter assurances as
+auto. Registered removal still uses `git worktree remove --` without force.
+Git refusing a dirty tree leaves both the tree and administrative state intact;
+judged administrative paths are never separately unlinked. Thus eligible is an
+admission decision, not a promise that non-force Git removal will succeed.
+
+Supervisor desired state adds one hostctl-owned unscoped judge unit every twenty
+minutes when any auto class declares judgment, including a judge-only schedule
+when maintenance has no schedule. The unit invokes only hostctl. Native
+supervisor environment must supply publisher PATH and credentials; hostctl does
+not copy keys into plans or units, or consult a private secret store. Existing
+platform installation and session constraints remain explicit, including
+unavailable administrative installation. Headless user service managers need a
+usable persistent user domain; no GUI approval is part of publication.
+
+Storage doctor distinguishes missing, invalid, stale and model-mismatched
+documents; unavailable publishers; missing/unloaded derived units; and waiting
+candidates without fresh verdicts. Executable/key presence alone does not prove
+publisher usability: a fresh verified run is required. Remediation names
+`storage judge` and the supervisor plan/apply install and enable flow. Judge
+exits 0 after verified publication (possibly capped), 2 on publication/selection
+refusal, and 4 for a non-ready config. A failed run never publishes reclaim.
+This is a new admission protocol, not a claim of parity with another tool; real
+host comparison evidence remains governed by §3.
+
+
 ## 12. Scheduling and self-management
 
 `hostctl` owns the supervisor units that invoke `hostctl`, and nothing else.

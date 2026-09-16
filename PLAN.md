@@ -911,3 +911,15 @@ Remaining graduation evidence: bounded external installer and reversal, exact
 incumbent retirement, native owner execution, independent execution freshness,
 and an actual post-boot comparison. Templates and an enabled unit alone do not
 satisfy those criteria.
+
+### Judgment-v1 admission increment
+
+Opt-in storage classes consume externally published remote-evidence judgments.
+The explicit judge command owns bounded evidence collection and publication;
+evaluation and destructive execution remain deterministic readers. This widens
+the destroyable set for judged registered worktrees while retaining active
+claims and every local safety gate. Supervisor derives a separate hostctl-only
+publisher schedule. Verification covers strict documents, model substitution,
+caps, apply-time expiry, non-force removal refusal, configuration/schema
+agreement, doctor remediation and both native supervisor derivations. It does
+not establish real-host parity or authorize fleet installation.

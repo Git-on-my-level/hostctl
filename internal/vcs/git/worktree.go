@@ -179,6 +179,15 @@ func CleanContext(ctx context.Context, path string, registration Registration, b
 		return Answer{Verdict: No, Reason: fmt.Sprintf("%d untracked path(s) are present and this class blocks on untracked content", untracked), Evidence: "git-worktree-probe@1"}
 	}
 
+	answer := PrivateStateContext(ctx, registration)
+	if answer.Verdict == Yes {
+		answer.Reason = "no tracked modifications, no paused operation, and no worktree-private refs"
+	}
+	return answer
+}
+
+// PrivateStateContext never relaxes locks, paused operations, or private refs.
+func PrivateStateContext(ctx context.Context, registration Registration) Answer {
 	if registration.AdminDir == "" {
 		return indeterminate("the worktree's administrative directory is unknown, so what removal would destroy cannot be enumerated")
 	}
@@ -239,7 +248,23 @@ func CleanContext(ctx context.Context, path string, registration Registration, b
 		}
 	}
 
-	return Answer{Verdict: Yes, Reason: "no tracked modifications, no paused operation, and no worktree-private refs", Evidence: "git-worktree-probe@1"}
+	return Answer{Verdict: Yes, Reason: "no paused operation, lock, or worktree-private refs", Evidence: "git-worktree-probe@1"}
+}
+
+// JudgedPrivateStateContext adds explicit administrative lock checks for the
+// admission path that is allowed to bypass clean/synced predicates.
+func JudgedPrivateStateContext(ctx context.Context, registration Registration) Answer {
+	if registration.AdminDir == "" {
+		return indeterminate("worktree administrative directory is unknown")
+	}
+	for _, name := range []string{"locked", "index.lock", "HEAD.lock"} {
+		if _, err := os.Lstat(filepath.Join(registration.AdminDir, name)); err == nil {
+			return Answer{Verdict: No, Reason: "worktree administrative lock is present", Evidence: "git-worktree-probe@1"}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return indeterminate("worktree administrative lock cannot be inspected")
+		}
+	}
+	return PrivateStateContext(ctx, registration)
 }
 
 // StashesAreShared reports whether this VCS keeps stashes in the shared

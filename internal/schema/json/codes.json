@@ -2,6 +2,27 @@
   "schema_version": "1.0",
   "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics; 'next_action' appears in envelope next_actions; 'refusal' codes are apply-substrate plan refusals (internal/storage/apply Codes()), checked against that enumerator rather than the AST walker, where each message's details.argv carries the exact argv the caller should run next. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
   "dynamic_codes": {
+    "judgment_publish_failures": {
+      "site": "internal/app/judgment.go runStorageJudge",
+      "match": "internal/app/judgment.go#runStorageJudge#Fail",
+      "pattern": "closed publisher failure vocabulary",
+      "expansions": [
+        "judgment_publisher_unavailable",
+        "judgment_document_invalid",
+        "judgment_publisher_model_mismatch"
+      ]
+    },
+    "judgment_doctor_failures": {
+      "site": "internal/app/judgment.go addJudgmentHealth",
+      "match": "internal/app/judgment.go#addJudgmentHealth#finding",
+      "pattern": "closed reader failure vocabulary",
+      "expansions": [
+        "judgment_document_missing",
+        "judgment_document_invalid",
+        "judgment_document_stale",
+        "judgment_publisher_model_mismatch"
+      ]
+    },
     "config_warning_state": {
       "site": "internal/contract/contract.go ConfigWarning",
       "match": "internal/contract/contract.go#ConfigWarning#Warn",
@@ -97,6 +118,65 @@
     }
   },
   "codes": {
+    "judgment_document_invalid": {
+      "kind": [
+        "finding",
+        "error"
+      ],
+      "meaning": "judgment document invalid",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "judgment_document_missing": {
+      "kind": "finding",
+      "meaning": "judgment document missing",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "judgment_document_stale": {
+      "kind": "finding",
+      "meaning": "judgment document stale",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "judgment_not_configured": {
+      "kind": "error",
+      "meaning": "judgment not configured",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "judgment_publisher_model_mismatch": {
+      "kind": [
+        "finding",
+        "error"
+      ],
+      "meaning": "judgment publisher model mismatch",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "judgment_publisher_unavailable": {
+      "kind": [
+        "finding",
+        "error"
+      ],
+      "meaning": "judgment publisher unavailable",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "judgment_unit_not_loaded": {
+      "kind": "finding",
+      "meaning": "judgment unit not loaded",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "needs_judgment_without_fresh_verdicts": {
+      "kind": "finding",
+      "meaning": "needs judgment without fresh verdicts",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "next_judgment_supervisor": {
+      "kind": "next_action",
+      "meaning": "next judgment supervisor",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "next_storage_judge": {
+      "kind": "next_action",
+      "meaning": "next storage judge",
+      "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
     "config_document_unreadable": {
       "kind": "config_diagnostic",
       "meaning": "A prescription is unreadable, is not a regular file, or exceeds the lint byte limit.",

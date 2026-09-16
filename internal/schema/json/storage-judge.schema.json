@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-judge/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "classes",
+    "limited"
+  ],
+  "properties": {
+    "limited": {
+      "type": "boolean"
+    },
+    "classes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "class",
+          "document",
+          "candidates",
+          "published",
+          "limited"
+        ],
+        "properties": {
+          "class": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string"
+          },
+          "candidates": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "published": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limited": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

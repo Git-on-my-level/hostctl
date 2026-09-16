@@ -400,8 +400,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		ConfigDigest: pointerValue(source.Identity.Digest), Capabilities: capabilities,
 		RequiredCapabilities: requiredCapabilities,
 		AllowBoundedBatch:    automatic,
-		AllowWorktreeDestroy: automatic && supportsWorktreeApply(a.Storage),
-		WorktreeClasses:      destroyScopedWorktreeClasses(source.Storage),
+		AllowWorktreeDestroy: supportsWorktreeApply(a.Storage),
+		WorktreeClasses:      applyWorktreeClasses(source.Storage, automatic),
 		Now:                  a.Now(),
 	})
 	result.Validation = applyValidation{Passed: len(refusals) == 0, Refusals: renderRefusals(artifact, refusals)}
@@ -606,6 +606,11 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						break
 					}
 				}
+				if action.Scope == storageplan.ScopeAdministrative && current.Storage != nil && current.Storage.Classes[action.Class].Judgment != nil {
+					report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+					report.Reason = "judged worktree administrative state is owned by non-force git worktree remove; it is never unlinked separately"
+					break
+				}
 				stat, ok := info.Sys().(*syscall.Stat_t)
 				if !ok {
 					report.Decision, report.Result = decisionIndeterminate, string(apply.ResultSkippedGate)
@@ -651,6 +656,15 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 										} else {
 											safety := prober.ProbeLeftoverWorktreeApplySafety(action.CandidateRoot)
 											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+										}
+									} else if class.Judgment != nil {
+										if prober, available := a.Storage.(interface {
+											ProbeJudgedWorktreeApplySafety(string) model.ApplySafety
+										}); available {
+											safety := prober.ProbeJudgedWorktreeApplySafety(action.CandidateRoot)
+											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
+										} else {
+											verdict = applySafetyVerdict{reason: "judgment safety adapter unavailable"}
 										}
 									} else if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
 										verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
@@ -772,6 +786,18 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							report.Reason = applyTimeoutReason("pre-mutation deadline", context.DeadlineExceeded)
 							break
 						}
+						if current.Storage != nil {
+							if class := current.Storage.Classes[action.Class]; class.Judgment != nil && action.Path == action.CandidateRoot {
+								gate := storageeval.RecheckCandidate(action.Path, class, a.Now())
+								if !gate.Passed {
+									if cancelRemove != nil {
+										cancelRemove()
+									}
+									report.Decision, report.Result, report.Reason = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate), gate.Reason
+									break
+								}
+							}
+						}
 						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
 						if recordErr == nil {
 							recordErr = journal.Append(started)
@@ -858,12 +884,12 @@ func applyTimeClaimVerdict(source config.Source, className, candidate string, no
 		return applySafetyVerdict{safe: false, reason: fmt.Sprintf("apply_time_active_claim_indeterminate: class %s is absent from the current prescription", className)}
 	}
 	if class.ActiveClaim == nil || class.ActiveClaim.Document == "" {
-		return applyTimeSyncVerdict(class, candidate)
+		return applyTimeSyncVerdictAt(class, candidate, now)
 	}
 	probe := claims.Ask(class.ActiveClaim.Document, class.ActiveClaim.AuthorityID, now)
 	answer := probe.Evaluate(candidate)
 	if answer.Verdict == claims.Passed {
-		return applyTimeSyncVerdict(class, candidate)
+		return applyTimeSyncVerdictAt(class, candidate, now)
 	}
 	code := answer.Code
 	if code == "" {
@@ -873,8 +899,16 @@ func applyTimeClaimVerdict(source config.Source, className, candidate string, no
 }
 
 func applyTimeSyncVerdict(class config.Class, candidate string) applySafetyVerdict {
+	return applyTimeSyncVerdictAt(class, candidate, time.Now())
+}
+
+func applyTimeSyncVerdictAt(class config.Class, candidate string, now time.Time) applySafetyVerdict {
 	if class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" {
 		return applySafetyVerdict{safe: true}
+	}
+	if class.Judgment != nil {
+		gate := storageeval.RecheckCandidate(candidate, class, now)
+		return applySafetyVerdict{safe: gate.Passed, reason: gate.Reason}
 	}
 	leftover, err := vcs.UnregisteredLeftover(candidate)
 	if err != nil {
@@ -885,6 +919,7 @@ func applyTimeSyncVerdict(class config.Class, candidate string) applySafetyVerdi
 		// to sync; the candidate and leftover safety gates still run before rm.
 		return applySafetyVerdict{safe: true}
 	}
+
 	if class.VcsSynced == nil || strings.TrimSpace(class.VcsSynced.Remote) == "" {
 		return applySafetyVerdict{safe: false, reason: "apply_time_vcs_synced_indeterminate: worktree destroy class names no remote"}
 	}
@@ -986,6 +1021,18 @@ func deriveApplyBudget(override *ApplyBudget, artifact storageplan.Artifact) App
 func supportsWorktreeApply(adapter StorageAdapter) bool {
 	_, ok := adapter.(StorageWorktreeApplySafetyProber)
 	return ok
+}
+
+func applyWorktreeClasses(storage *config.Storage, automatic bool) map[string]bool {
+	classes := destroyScopedWorktreeClasses(storage)
+	if !automatic {
+		for name := range classes {
+			if storage.Classes[name].Judgment == nil {
+				delete(classes, name)
+			}
+		}
+	}
+	return classes
 }
 
 func destroyScopedWorktreeClasses(storage *config.Storage) map[string]bool {

@@ -63,6 +63,43 @@
         "exact_pins": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}},
         "coverage": {"$ref": "#/$defs/coverage"},
         "description": {"type": "string"},
+        "judgment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "authority_id",
+            "document",
+            "policy"
+          ],
+          "properties": {
+            "authority_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": ".*\\S.*"
+            },
+            "document": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "policy": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^([^./][^/]*|\\.[^./][^/]*|\\.\\.[^/]+)(/([^./][^/]*|\\.[^./][^/]*|\\.\\.[^/]+))*$"
+            },
+            "max_items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 20
+            },
+            "max_age_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 21600,
+              "default": 21600
+            }
+          }
+        },
         "active_claim": {
           "type": "object", "additionalProperties": false,
           "required": ["authority_id", "document"],
@@ -88,6 +125,7 @@
         }
       },
       "allOf": [
+        {"if": {"required": ["judgment"]}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"properties": {"scope": {"const": "worktree"}}}, "age": {"properties": {"source": {"const": "self"}}}}}},
         {"if": {"properties": {"handler": {"const": "bounded_tree"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "bounded"}}}}}}}},
         {"if": {"properties": {"handler": {"const": "worktree_artifacts"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "staged_worktrees"}}}}}}}},
         {"if": {"properties": {"handler": {"const": "worktree_reclaim"}}}, "then": {"required": ["destroy"], "properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "linked_worktrees"}}}}}}}},

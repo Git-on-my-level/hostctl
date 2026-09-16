@@ -1,0 +1,110 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"hostctl/internal/config"
+	"hostctl/internal/judgment"
+	"hostctl/internal/vcs/gittool"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func judgmentFixture(t *testing.T) (string, config.Class, time.Time) {
+	t.Helper()
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	trees := filepath.Join(root, "trees")
+	path := filepath.Join(trees, "task")
+	os.Mkdir(trees, 0700)
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(gittool.Path, append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
+		if b, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("git: %v %s", e, b)
+		}
+	}
+	run(root, "init", "-q", main)
+	run(main, "commit", "--allow-empty", "-qm", "base")
+	run(main, "worktree", "add", "-qb", "task", path)
+	os.WriteFile(filepath.Join(path, "dirty"), []byte("local"), 0600)
+	now := time.Now().UTC()
+	os.Chtimes(path, now.Add(-48*time.Hour), now.Add(-48*time.Hour))
+	policy := []byte("retain unless origin contains work")
+	os.WriteFile(filepath.Join(root, "policy.md"), policy, 0600)
+	claim := filepath.Join(root, "claims.json")
+	writeJudgmentClaims(t, claim, trees, now, "")
+	class := config.Class{Eligibility: "auto", Handler: "worktree_reclaim", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}}, Roots: []config.Root{{Path: trees, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{"*"}, ProtectMarkers: []string{"DISK_SPACE_KEEP"}, Destroy: &config.Destroy{Scope: "worktree"}, VcsSynced: &config.VcsSynced{Remote: "unreachable-never-contact"}, Age: config.AgePolicy{Source: "self", MinAgeHours: 24}, Coverage: config.Coverage{MinDiscoveredItems: 1}, ActiveClaim: &config.ActiveClaim{AuthorityID: "claims", Document: claim}, Judgment: &config.Judgment{AuthorityID: "reclaim", Document: filepath.Join(root, "judgment.json"), PolicyRoot: root, Policy: "policy.md"}}
+	e, err := judgment.Snapshot(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := judgment.Document{Protocol: judgment.Protocol, AuthorityID: "reclaim", GeneratedAt: now.Format(time.RFC3339Nano), TTLSeconds: 3600, PolicyDigest: judgment.Digest(policy), Publisher: judgment.Publisher{Provider: "zai", Model: "glm-5.3-flash"}, Verdicts: []judgment.Verdict{{Path: path, Decision: "reclaim", RemoteEvidence: []string{"origin contains fixture HEAD"}, StateDigest: e.StateDigest, Reason: "already remote"}}}
+	if err := judgment.Write(class.Judgment.Document, d); err != nil {
+		t.Fatal(err)
+	}
+	return path, class, now
+}
+func writeJudgmentClaims(t *testing.T, document, root string, now time.Time, held string) {
+	t.Helper()
+	claims := []any{}
+	if held != "" {
+		claims = append(claims, map[string]string{"path": held, "holder": "live", "state": "working"})
+	}
+	b, _ := json.Marshal(map[string]any{"protocol": "claims-v1", "authority_id": "claims", "generated_at": now.Format(time.RFC3339Nano), "ttl_seconds": 3600, "coverage_roots": []string{root}, "claims": claims})
+	if err := os.WriteFile(document, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestJudgmentAdmissionAndMechanicalGates(t *testing.T) {
+	for _, kind := range []string{"dirty_reclaim", "no_verdict", "claimed", "pin", "marker", "rebase", "lock", "new_commit", "stale", "no_judgment"} {
+		t.Run(kind, func(t *testing.T) {
+			path, cl, now := judgmentFixture(t)
+			switch kind {
+			case "no_verdict":
+				os.Remove(cl.Judgment.Document)
+			case "claimed":
+				writeJudgmentClaims(t, cl.ActiveClaim.Document, filepath.Dir(path), now, path)
+			case "pin":
+				cl.ExactPins = []string{filepath.Base(path)}
+			case "marker":
+				os.WriteFile(filepath.Join(path, "DISK_SPACE_KEEP"), nil, 0600)
+			case "rebase", "lock":
+				cmd := exec.Command(gittool.Path, "-C", path, "rev-parse", "--absolute-git-dir")
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				name := "rebase-merge"
+				if kind == "lock" {
+					name = "locked"
+				}
+				os.WriteFile(filepath.Join(strings.TrimSpace(string(out)), name), nil, 0600)
+			case "new_commit":
+				cmd := exec.Command(gittool.Path, "-C", path, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "unique")
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%v %s", err, out)
+				}
+			case "stale":
+				now = now.Add(2 * time.Hour)
+				writeJudgmentClaims(t, cl.ActiveClaim.Document, filepath.Dir(path), now, "")
+			case "no_judgment":
+				cl.Judgment = nil
+			}
+			r := Evaluate("worktrees", cl, now)
+			gate := RecheckCandidate(path, cl, now)
+			if kind == "dirty_reclaim" {
+				if len(r.Candidates) != 1 || !gate.Passed {
+					t.Fatalf("report=%+v recheck=%+v", r, gate)
+				}
+			} else if len(r.Candidates) != 0 || gate.Passed {
+				t.Fatalf("unsafe admission: %+v %+v", r, gate)
+			}
+		})
+	}
+}
