@@ -29,7 +29,7 @@ func stream(t *testing.T, provider, model string, verdicts []Verdict) []byte {
 	return append(append(append(append(append(user, '\n'), start...), '\n'), delta...), append(append([]byte{'\n'}, end...), '\n')...)
 }
 func TestPublisherWithStub(t *testing.T) {
-	for _, kind := range []string{"reclaim", "wrong_model", "invented_evidence", "missing_key", "echoed_model", "truncated"} {
+	for _, kind := range []string{"reclaim", "wrong_model", "invented_evidence", "missing_omp", "echoed_model", "truncated"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			stub := filepath.Join(dir, "omp")
@@ -41,7 +41,6 @@ func TestPublisherWithStub(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir)
-			t.Setenv("ZAI_API_KEY", "test-placeholder")
 			t.Setenv("JUDGE_STREAM", out)
 			t.Setenv("JUDGE_ARGS", args)
 			t.Setenv("JUDGE_PROMPT", prompt)
@@ -54,8 +53,8 @@ func TestPublisherWithStub(t *testing.T) {
 			if kind == "invented_evidence" {
 				v.RemoteEvidence = []string{"fabricated origin ref"}
 			}
-			if kind == "missing_key" {
-				t.Setenv("ZAI_API_KEY", "")
+			if kind == "missing_omp" {
+				t.Setenv("PATH", t.TempDir())
 			}
 			b := stream(t, "zai", model, []Verdict{v})
 			if kind == "echoed_model" {

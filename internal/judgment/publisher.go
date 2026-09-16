@@ -119,10 +119,23 @@ func Collect(ctx context.Context, path string, fetched map[string]error) Evidenc
 	}
 	return e
 }
-func Available() bool {
-	_, err := exec.LookPath("omp")
-	return err == nil && strings.TrimSpace(os.Getenv("ZAI_API_KEY")) != ""
+func ompPath() string {
+	if p, err := exec.LookPath("omp"); err == nil {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	for _, dir := range []string{filepath.Join(home, ".bun", "bin"), filepath.Join(home, ".local", "bin")} {
+		p := filepath.Join(dir, "omp")
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
 }
+func Available() bool { return ompPath() != "" }
 
 // Publish uses the installed publisher only here, outside the destructive lock.
 // Model output cannot invent evidence: reclaim citations must be copied exactly
@@ -130,7 +143,7 @@ func Available() bool {
 func Publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, last string, now time.Time) (Document, string, error) {
 	d := Document{Protocol: Protocol, AuthorityID: authority, GeneratedAt: now.UTC().Format(time.RFC3339Nano), TTLSeconds: DefaultTTL, PolicyDigest: Digest(policy), Verdicts: []Verdict{}, LastPath: last}
 	if !Available() {
-		return d, "judgment_publisher_unavailable", errors.New("publisher executable and ZAI_API_KEY environment are required")
+		return d, "judgment_publisher_unavailable", errors.New("publisher executable omp must be on PATH or in ~/.bun/bin or ~/.local/bin")
 	}
 	pack, _ := json.Marshal(struct {
 		PolicyDigest string     `json:"policy_digest"`
@@ -151,7 +164,7 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 	if err = promptFile.Close(); err != nil {
 		return d, "judgment_publisher_unavailable", err
 	}
-	out, err := boundedexec.RunWithInput(ctx, "", os.Environ(), 5*time.Minute, MaxDocument, strings.NewReader(""), "omp", "-p", "--mode", "json", "--model", "zai/glm-5.3-flash", "--auto-approve", "--no-tools", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--no-prewalk", "--thinking=off", "@"+promptPath)
+	out, err := boundedexec.RunWithInput(ctx, "", os.Environ(), 5*time.Minute, MaxDocument, strings.NewReader(""), ompPath(), "-p", "--mode", "json", "--model", "zai/glm-5.3-flash", "--auto-approve", "--no-tools", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--no-prewalk", "--thinking=off", "@"+promptPath)
 	if err != nil {
 		return d, "judgment_publisher_unavailable", errors.New("publisher failed or exceeded its time/output budget")
 	}

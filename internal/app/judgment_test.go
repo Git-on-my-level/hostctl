@@ -95,7 +95,6 @@ func TestJudgmentDoctorFindings(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			f, a, path, cl, d := appJudgmentFixture(t)
 			t.Setenv("PATH", t.TempDir())
-			t.Setenv("ZAI_API_KEY", "")
 			switch kind {
 			case "missing":
 				os.Remove(cl.Judgment.Document)
@@ -179,14 +178,18 @@ func TestJudgeCapsRotatesAndDoesNotHoldApplyLock(t *testing.T) {
 	stubDir := t.TempDir()
 	stub := `#!/usr/bin/python3
 import json,sys
-prompt=sys.stdin.read()
+prompt=""
+for a in sys.argv[1:]:
+    if a.startswith("@"):
+        prompt=open(a[1:]).read()
 pack=json.loads(prompt.split("\nEvidence JSON:\n",1)[1])
 verdicts=[dict(path=e["path"], decision="retain", remote_evidence=[], reason="No origin evidence", state_digest=e["state_digest"]) for e in pack["candidates"]]
-print(json.dumps(dict(type="message_end", message=dict(role="assistant",provider="zai",model="glm-5.3-flash",stopReason="stop",content=[dict(type="text",text=json.dumps(dict(verdicts=verdicts)))]))))
+msg=dict(role="assistant",provider="zai",model="glm-5.3-flash",stopReason="stop",content=[dict(type="text",text=json.dumps(dict(verdicts=verdicts)))])
+print(json.dumps(dict(type="message_start", message=msg)))
+print(json.dumps(dict(type="message_end", message=msg)))
 `
 	os.WriteFile(filepath.Join(stubDir, "omp"), []byte(stub), 0700)
 	t.Setenv("PATH", stubDir)
-	t.Setenv("ZAI_API_KEY", "test-placeholder")
 	provisionApplyLock(t)
 	held, err := lock.AcquireExclusive("storage")
 	if err != nil {

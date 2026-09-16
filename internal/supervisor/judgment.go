@@ -47,9 +47,19 @@ func judgmentArtifacts(judge []Artifact) []Artifact {
 		a.Content = strings.ReplaceAll(a.Content, "storage-auto", "storage-judge")
 		a.Content = strings.ReplaceAll(a.Content, "storage auto", "storage judge")
 		a.Content = strings.ReplaceAll(a.Content, "<string>auto</string>", "<string>judge</string>")
-		// Inherit the native supervisor environment (including PATH and ZAI_API_KEY).
-		// Never copy an ambient key into an artifact or a plan.
-		a.Content = strings.ReplaceAll(a.Content, "<key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string>", "")
+		// Judge needs omp (usually ~/.bun/bin) and hostctl (~/.local/bin). Never embed API keys.
+		home := ""
+		if i := strings.Index(a.Content, "<key>WorkingDirectory</key><string>"); i >= 0 {
+			rest := a.Content[i+len("<key>WorkingDirectory</key><string>"):]
+			if j := strings.Index(rest, "</string>"); j >= 0 {
+				home = rest[:j]
+			}
+		}
+		if home != "" {
+			from := "<key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string>"
+			to := "<key>PATH</key><string>" + home + "/.bun/bin:" + home + "/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>"
+			a.Content = strings.ReplaceAll(a.Content, from, to)
+		}
 		a.Content = strings.ReplaceAll(a.Content, "OnCalendar=*-*-* 00:00:00\n", "OnBootSec=60s\n")
 		// An interval judge has no extra midnight calendar tick.
 		a.Content = strings.ReplaceAll(a.Content, "<key>StartCalendarInterval</key><dict><key>Hour</key><integer>0</integer><key>Minute</key><integer>0</integer></dict>", "")
