@@ -1,6 +1,7 @@
 package vcs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -152,6 +153,17 @@ func commonGitDirContext(ctx context.Context, gitDir string) (string, error) {
 // Git. It never uses --force: dirty, locked, or in-use trees must fail closed.
 func RemoveLinked(path string) error { return RemoveLinkedContext(context.Background(), path) }
 func RemoveLinkedContext(ctx context.Context, path string) error {
+	return removeLinked(ctx, path, false)
+}
+
+// RemoveLinkedJudgedContext is the judged-admission remover. --force is used
+// only when Git reports no tracked modifications, so untracked/ignored agent
+// leftovers can leave. Tracked dirty trees still fail closed without --force.
+func RemoveLinkedJudgedContext(ctx context.Context, path string) error {
+	return removeLinked(ctx, path, true)
+}
+
+func removeLinked(ctx context.Context, path string, judged bool) error {
 	gitDir, err := resolveGitDirContext(ctx, path)
 	if err != nil {
 		return fmt.Errorf("worktree gitdir: %w", err)
@@ -160,11 +172,30 @@ func RemoveLinkedContext(ctx context.Context, path string) error {
 	if err != nil {
 		return fmt.Errorf("worktree common gitdir: %w", err)
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, gittool.Path, "--git-dir", common, "worktree", "remove", "--", path)
+	args := []string{"--git-dir", common, "worktree", "remove"}
+	if judged {
+		tracked, err := trackedModifications(ctx, path)
+		if err != nil {
+			return err
+		}
+		if !tracked {
+			args = append(args, "--force")
+		}
+	}
+	args = append(args, "--", path)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, gittool.Path, args...)
 	if err != nil {
 		return fmt.Errorf("git worktree remove -- %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+func trackedModifications(ctx context.Context, path string) (bool, error) {
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, gittool.Path, "-C", path, "status", "--porcelain=v1", "--untracked-files=no")
+	if err != nil {
+		return false, fmt.Errorf("git status -- %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
+	}
+	return len(bytes.TrimSpace(out)) > 0, nil
 }
 
 // ListRegistered returns every worktree path the repository currently claims.

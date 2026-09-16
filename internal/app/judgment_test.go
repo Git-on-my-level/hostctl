@@ -36,9 +36,15 @@ func appJudgmentFixture(t *testing.T) (*applyFixture, *App, string, config.Class
 		}
 	}
 	run(f.root, "init", "-q", main)
-	run(main, "commit", "--allow-empty", "-qm", "base")
+	if err := os.WriteFile(filepath.Join(main, "tracked.txt"), []byte("base\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(main, "add", "tracked.txt")
+	run(main, "commit", "-qm", "base")
 	run(main, "worktree", "add", "-qb", "task", path)
-	os.WriteFile(filepath.Join(path, "dirty"), []byte("local"), 0600)
+	if err := os.WriteFile(filepath.Join(path, "tracked.txt"), []byte("local\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	os.Chtimes(path, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour))
 	claimsPath := filepath.Join(f.root, "claims.json")
 	b, _ := json.Marshal(map[string]any{"protocol": "claims-v1", "authority_id": "claims", "generated_at": f.now.Format(time.RFC3339Nano), "ttl_seconds": 3600, "coverage_roots": []string{trees}, "claims": []any{}})
@@ -146,7 +152,7 @@ func TestJudgmentDirtyApplyPreservesGitAdministration(t *testing.T) {
 	if registered, err := vcs.IsRegisteredLinked(path); err != nil || !registered {
 		t.Fatalf("failed Git removal damaged registration: %v %v", registered, err)
 	}
-	if _, err := os.Stat(filepath.Join(path, "dirty")); err != nil {
+	if _, err := os.Stat(filepath.Join(path, "tracked.txt")); err != nil {
 		t.Fatal("dirty content lost")
 	}
 }
