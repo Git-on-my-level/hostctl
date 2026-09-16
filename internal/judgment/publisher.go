@@ -269,6 +269,9 @@ func parseStream(data []byte) ([]Verdict, Publisher, error) {
 	if scanner.Err() != nil || !completed {
 		return nil, observed, errors.New("publisher model provenance or completion missing")
 	}
+	if i, j := strings.Index(text, "{"), strings.LastIndex(text, "}"); i >= 0 && j > i {
+		text = text[i : j+1]
+	}
 	var result struct {
 		Verdicts []Verdict `json:"verdicts"`
 	}
