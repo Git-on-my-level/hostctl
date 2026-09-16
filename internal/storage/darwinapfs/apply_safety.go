@@ -482,6 +482,12 @@ func (a *Adapter) probeWorktreeSafety(parent context.Context, path, remote strin
 			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the worktree")
 		}
 		if verdict := probeIgnoredEntryContext(ctx, path, cleaned); !verdict.Safe {
+			// Agent leftovers are gitignored drafts, not generated artifacts. A
+			// reclaim admission already required remote evidence; do not immortalize
+			// the tree for that junk. Credential-named ignored paths still refuse.
+			if judged && verdict.Code == "ignored_content_not_allowlisted" {
+				continue
+			}
 			return verdict
 		}
 	}
@@ -760,6 +766,10 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string) model.Appl
 			return nil
 		}
 		if !entry.IsDir() {
+			if marker := ignoredCredentialMarker(child); marker != "" {
+				verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", child, marker))
+				return fs.SkipAll
+			}
 			verdict = unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", child))
 			return fs.SkipAll
 		}
