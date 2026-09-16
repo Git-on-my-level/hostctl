@@ -15,11 +15,18 @@ import (
 func stream(t *testing.T, provider, model string, verdicts []Verdict) []byte {
 	t.Helper()
 	content, _ := json.Marshal(map[string]any{"verdicts": verdicts})
-	b, err := json.Marshal(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "provider": provider, "model": model, "stopReason": "stop", "content": []any{map[string]any{"type": "text", "text": string(content)}}}})
+	msg := map[string]any{"role": "assistant", "provider": provider, "model": model, "stopReason": "stop", "content": []any{map[string]any{"type": "text", "text": string(content)}}}
+	start, err := json.Marshal(map[string]any{"type": "message_start", "message": msg})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return append(b, '\n')
+	user, _ := json.Marshal(map[string]any{"type": "message_end", "message": map[string]any{"role": "user", "content": []any{}}})
+	delta, _ := json.Marshal(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "thinking_delta", "delta": "noise"}})
+	end, err := json.Marshal(map[string]any{"type": "message_end", "message": msg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(append(append(append(append(user, '\n'), start...), '\n'), delta...), append(append([]byte{'\n'}, end...), '\n')...)
 }
 func TestPublisherWithStub(t *testing.T) {
 	for _, kind := range []string{"reclaim", "wrong_model", "invented_evidence", "missing_key", "echoed_model", "truncated"} {
@@ -55,7 +62,7 @@ func TestPublisherWithStub(t *testing.T) {
 				b = []byte(`{"type":"tool_result","provider":"zai","model":"glm-5.3-flash"}` + "\n")
 			}
 			if kind == "truncated" {
-				b = b[:len(b)/2]
+				b = []byte(`{"type":"message_start","message":{"role":"assistant"`)
 			}
 			os.WriteFile(out, b, 0600)
 			path := filepath.Join(dir, "verdicts.json")
