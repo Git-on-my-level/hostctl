@@ -8,10 +8,17 @@ This class never writes a unit file, loads, unloads, starts, stops, enables, or
 disables a unit, and the existing `supervisor` class continues to own only units
 that invoke hostctl itself.
 
-This boundary is intentionally narrower than an application health checker. It
-does not make network requests, consume credentials, inspect response bodies, or
-infer application readiness from process presence. A later authenticated health
-capability must be designed separately around in-process secret references.
+This boundary is intentionally narrower than an application health checker. The
+base service-state capability does not make network requests, consume
+credentials, inspect response bodies, or infer application readiness from
+process presence. The optional `service_diagnostics` capability adds one
+bounded exception: a per-host prescription may name a literal loopback HTTP
+health URL, an expected status, and at most one top-level JSON key each for
+identity and version. The probe is a credential-free GET with a two-second
+deadline, no redirects, and a 64 KiB body cap. It reports endpoint evidence;
+the response is not correlated to a native service PID. A later authenticated
+health capability must be designed separately around in-process secret
+references.
 The `service_state` capability exposes that boundary directly as
 `observation_scope=native_supervisor_state_only`, with both workload readiness
 and external-effect verification set to false. Fleet consumers therefore do not
@@ -61,6 +68,17 @@ The exact domain is exposed as `authority_domain` in the services status and
 doctor 1.1 result schemas (`null` for systemd-user). That additive member is a
 versioned result-shape change on the 0.4 development line rather than an
 unannounced reinterpretation of the earlier services result schema.
+
+When diagnostics are configured, each reference includes an additive
+`diagnostics` projection. Identity and version comparisons are explicitly
+endpoint-reported. On launchd, scheduling reports `configured` from the exact
+plist's `ProcessType` and `loaded` from the exact `launchctl print` result's
+`spawn type`; only corroborated values are a `match`. A plist value without
+loaded authority evidence is `unavailable`, since disk configuration alone
+does not establish effective scheduling. Unknown evidence is never reported as
+drift. Health and scheduling findings are diagnostic observations only;
+hostctl never starts, stops, reloads, installs, updates, or rewrites a
+third-party unit.
 
 ## Cutover
 

@@ -49,6 +49,14 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":     services.Implementation(false, "systemctl-local-read@1"),
 			"mutation":           services.Implementation(false, "systemctl-show-read-only@1"),
 		}))),
+		"service_diagnostics": capability(bounded(map[string]contract.Constraint{
+			"identity_source":   services.Implementation("per_host_local_health_document", "service-health-contract@1"),
+			"version_source":    services.Implementation("per_host_local_health_document", "service-health-contract@1"),
+			"scheduling_source": services.Implementation("not_supported_for_systemd_user", "service-scheduling-platform-scope@1"),
+			"health_scope":      services.Implementation("literal_loopback_http_status_and_top_level_fields", "service-health-contract@1"),
+			"network_access":    services.Implementation("literal_loopback_only", "service-health-loopback@1"),
+			"mutation":          services.Implementation(false, "service-diagnostics-read-only@1"),
+		})),
 	}
 }
 
@@ -92,6 +100,16 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 		observation, parseErr := parse(name, data)
 		if parseErr != nil {
 			return services.Snapshot{}, parseErr
+		}
+		if target.Diagnostics != nil {
+			observation.Diagnostics = &services.DiagnosticObservation{}
+			if target.Diagnostics.HealthURL != "" {
+				observation.Diagnostics.Health = services.ProbeHealth(classCtx, *target.Diagnostics, observation.Activity == "running")
+				if observation.Diagnostics.Health != nil {
+					observation.Diagnostics.Identity = observation.Diagnostics.Health.Identity
+					observation.Diagnostics.Version = observation.Diagnostics.Health.Version
+				}
+			}
 		}
 		out[target.Key()] = observation
 	}

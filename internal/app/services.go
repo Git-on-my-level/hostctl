@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"sort"
+	"strings"
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
@@ -12,15 +13,51 @@ import (
 )
 
 type serviceReferenceResult struct {
-	Name            string  `json:"name"`
-	AuthorityName   string  `json:"authority_name"`
-	AuthorityKind   string  `json:"authority_kind"`
-	AuthorityDomain *string `json:"authority_domain"`
-	Expect          string  `json:"expect"`
-	State           string  `json:"state"`
-	Activity        string  `json:"activity"`
-	LastExitCode    *int    `json:"last_exit_code"`
-	Satisfied       bool    `json:"satisfied"`
+	Name            string                    `json:"name"`
+	AuthorityName   string                    `json:"authority_name"`
+	AuthorityKind   string                    `json:"authority_kind"`
+	AuthorityDomain *string                   `json:"authority_domain"`
+	Expect          string                    `json:"expect"`
+	State           string                    `json:"state"`
+	Activity        string                    `json:"activity"`
+	LastExitCode    *int                      `json:"last_exit_code"`
+	Satisfied       bool                      `json:"satisfied"`
+	Diagnostics     *serviceDiagnosticsResult `json:"diagnostics,omitempty"`
+}
+
+type serviceDiagnosticsResult struct {
+	Identity   diagnosticComparison `json:"identity"`
+	Version    diagnosticComparison `json:"version"`
+	Scheduling diagnosticScheduling `json:"scheduling"`
+	Health     diagnosticHealth     `json:"health"`
+}
+
+type diagnosticComparison struct {
+	Expected *string `json:"expected"`
+	Observed *string `json:"observed"`
+	State    string  `json:"state"`
+	Evidence string  `json:"evidence"`
+}
+
+// diagnosticScheduling keeps the two scheduling authorities separate. On
+// launchd, ProcessType comes from the plist on disk while SpawnType comes from
+// the loaded launchctl unit. The plist alone is not proof of effective loaded
+// scheduling, so a missing or uncorrelated loaded value remains unavailable.
+type diagnosticScheduling struct {
+	Expected   *string `json:"expected"`
+	Configured *string `json:"configured"`
+	Loaded     *string `json:"loaded"`
+	State      string  `json:"state"`
+	Source     string  `json:"source"`
+	Evidence   string  `json:"evidence"`
+}
+
+type diagnosticHealth struct {
+	Configured bool    `json:"configured"`
+	URL        *string `json:"url"`
+	State      string  `json:"state"`
+	StatusCode *int    `json:"status_code"`
+	Evidence   string  `json:"evidence"`
 }
 
 func (a *App) runServicesCapabilities(request Request, envelope contract.Envelope) (contract.Envelope, int) {
@@ -66,7 +103,21 @@ func (a *App) runServices(request Request, source config.Source, envelope contra
 	references := serviceconfig.SortedReferences(prescription)
 	targets := make([]services.Target, 0, len(references))
 	for _, reference := range references {
-		targets = append(targets, services.Target{Name: reference.Authority.Name, Domain: reference.Authority.Domain})
+		target := services.Target{Name: reference.Authority.Name, Domain: reference.Authority.Domain}
+		if reference.Diagnostics != nil {
+			target.Diagnostics = &services.DiagnosticSpec{
+				ExpectedIdentity:    reference.Diagnostics.ExpectedIdentity,
+				ExpectedVersion:     reference.Diagnostics.ExpectedVersion,
+				ExpectedProcessType: reference.Diagnostics.ExpectedProcessType,
+			}
+			if reference.Diagnostics.Health != nil {
+				target.Diagnostics.HealthURL = reference.Diagnostics.Health.URL
+				target.Diagnostics.HealthStatus = reference.Diagnostics.Health.ExpectedStatus
+				target.Diagnostics.HealthIdentityField = reference.Diagnostics.Health.IdentityField
+				target.Diagnostics.HealthVersionField = reference.Diagnostics.Health.VersionField
+			}
+		}
+		targets = append(targets, target)
 	}
 	snapshot, snapshotErr := a.Services.Observe(targets)
 	if snapshotErr != nil {
@@ -99,6 +150,9 @@ func (a *App) runServices(request Request, source config.Source, envelope contra
 			findings = append(findings, finding{Code: "service_absent", Severity: "critical", Message: "prescribed native service unit is absent", Evidence: map[string]any{"reference": result.Name, "authority_name": result.AuthorityName}})
 		} else if !result.Satisfied {
 			findings = append(findings, finding{Code: "service_expectation_unmet", Severity: "critical", Message: "prescribed native service state is not satisfied", Evidence: map[string]any{"reference": result.Name, "expect": result.Expect, "state": result.State, "activity": result.Activity}})
+		}
+		if result.Diagnostics != nil {
+			appendServiceDiagnosticFindings(&findings, result)
 		}
 	}
 	if counts["satisfied"] < prescription.Coverage.MinSatisfied {
@@ -137,10 +191,149 @@ func projectServices(references []serviceconfig.Reference, snapshot services.Sna
 			value := reference.Authority.Domain
 			domain = &value
 		}
-		results = append(results, serviceReferenceResult{Name: reference.Name, AuthorityName: reference.Authority.Name, AuthorityKind: reference.Authority.Kind, AuthorityDomain: domain, Expect: reference.Expect, State: observed.State, Activity: observed.Activity, LastExitCode: observed.LastExitCode, Satisfied: satisfied})
+		result := serviceReferenceResult{Name: reference.Name, AuthorityName: reference.Authority.Name, AuthorityKind: reference.Authority.Kind, AuthorityDomain: domain, Expect: reference.Expect, State: observed.State, Activity: observed.Activity, LastExitCode: observed.LastExitCode, Satisfied: satisfied}
+		if reference.Diagnostics != nil {
+			result.Diagnostics = projectServiceDiagnostics(reference.Diagnostics, observed)
+		}
+		results = append(results, result)
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].Name < results[j].Name })
 	return results, nil
+}
+
+func projectServiceDiagnostics(spec *serviceconfig.Diagnostics, observed services.Observation) *serviceDiagnosticsResult {
+	return &serviceDiagnosticsResult{
+		Identity:   compareDiagnostic("identity", spec.ExpectedIdentity, diagnosticObservationValue(observed.Diagnostics, func(d *services.DiagnosticObservation) *string { return d.Identity })),
+		Version:    compareDiagnostic("version", spec.ExpectedVersion, diagnosticObservationValue(observed.Diagnostics, func(d *services.DiagnosticObservation) *string { return d.Version })),
+		Scheduling: projectDiagnosticScheduling(spec.ExpectedProcessType, observed),
+		Health:     projectDiagnosticHealth(spec.Health, observed.Diagnostics),
+	}
+}
+
+func diagnosticObservationValue(observation *services.DiagnosticObservation, selectValue func(*services.DiagnosticObservation) *string) *string {
+	if observation == nil {
+		return nil
+	}
+	return selectValue(observation)
+}
+
+func projectDiagnosticScheduling(expected string, observed services.Observation) diagnosticScheduling {
+	result := diagnosticScheduling{Source: "native_supervisor_scheduling"}
+	if observed.ProcessType != "" || observed.SpawnType != "" || observed.PlistPath != "" {
+		result.Source = "launchd_exact_plist_and_loaded_authority"
+	}
+	if observed.ProcessType != "" {
+		result.Configured = services.StringPointer(observed.ProcessType)
+	}
+	if observed.SpawnType != "" {
+		result.Loaded = services.StringPointer(observed.SpawnType)
+	}
+	if expected == "" {
+		result.State = "not_configured"
+		result.Evidence = "service scheduling expectation was not configured"
+		return result
+	}
+	result.Expected = services.StringPointer(expected)
+	if result.Configured == nil {
+		result.State = "unavailable"
+		result.Evidence = "launchd ProcessType was unavailable from the exact native plist path; plist configuration alone cannot prove effective loaded scheduling"
+		return result
+	}
+	if *result.Configured != expected {
+		result.State = "mismatch"
+		result.Evidence = "configured launchd ProcessType did not match the per-host expectation"
+		return result
+	}
+	if result.Loaded == nil {
+		result.State = "unavailable"
+		result.Evidence = "loaded launchctl spawn type was unavailable; plist configuration alone cannot prove effective loaded scheduling"
+		return result
+	}
+	if launchdSpawnMatches(expected, *result.Loaded) {
+		result.State = "match"
+		result.Evidence = "configured plist ProcessType and loaded launchctl spawn type corroborated the per-host expectation"
+		return result
+	}
+	result.State = "unavailable"
+	result.Evidence = "loaded launchctl spawn type could not be correlated safely with the configured ProcessType; effective scheduling remains unavailable"
+	return result
+}
+
+func launchdSpawnMatches(expected, loaded string) bool {
+	fields := strings.Fields(strings.ToLower(loaded))
+	return len(fields) > 0 && fields[0] == strings.ToLower(expected)
+}
+
+func compareDiagnostic(kind, expected string, observed *string) diagnosticComparison {
+	result := diagnosticComparison{Observed: observed}
+	if expected == "" {
+		result.State = "not_configured"
+		result.Evidence = "endpoint-reported " + kind + " expectation was not configured"
+		return result
+	}
+	result.Expected = services.StringPointer(expected)
+	if observed == nil {
+		result.State = "unavailable"
+		result.Evidence = "endpoint-reported " + kind + " evidence was unavailable from the configured local health document"
+	} else if *observed == expected {
+		result.State = "match"
+		result.Evidence = "endpoint-reported " + kind + " matched the per-host expectation"
+	} else {
+		result.State = "mismatch"
+		result.Evidence = "endpoint-reported " + kind + " did not match the per-host expectation"
+	}
+	return result
+}
+
+func projectDiagnosticHealth(spec *serviceconfig.Health, observed *services.DiagnosticObservation) diagnosticHealth {
+	if spec == nil {
+		return diagnosticHealth{State: "not_configured", Evidence: "local HTTP health was not configured"}
+	}
+	url := spec.URL
+	result := diagnosticHealth{Configured: true, URL: &url}
+	if observed == nil || observed.Health == nil {
+		result.State = "unavailable"
+		result.Evidence = "local HTTP health evidence was unavailable"
+		return result
+	}
+	result.State = observed.Health.State
+	result.StatusCode = observed.Health.StatusCode
+	result.Evidence = observed.Health.Evidence
+	return result
+}
+
+func appendServiceDiagnosticFindings(findings *[]finding, result serviceReferenceResult) {
+	diagnostics := result.Diagnostics
+	if diagnostics.Identity.Expected != nil {
+		if diagnostics.Identity.State == "mismatch" {
+			*findings = append(*findings, finding{Code: "service_identity_drift", Severity: "critical", Message: "endpoint-reported service identity does not match its per-host expectation", Evidence: map[string]any{"reference": result.Name, "expected": diagnostics.Identity.Expected, "observed": diagnostics.Identity.Observed, "state": diagnostics.Identity.State, "evidence": diagnostics.Identity.Evidence}})
+		} else if diagnostics.Identity.State == "unavailable" {
+			*findings = append(*findings, finding{Code: "service_identity_unavailable", Severity: "critical", Message: "endpoint-reported service identity could not be established", Evidence: map[string]any{"reference": result.Name, "expected": diagnostics.Identity.Expected, "observed": diagnostics.Identity.Observed, "state": diagnostics.Identity.State, "evidence": diagnostics.Identity.Evidence}})
+		}
+	}
+	if diagnostics.Version.Expected != nil {
+		if diagnostics.Version.State == "mismatch" {
+			*findings = append(*findings, finding{Code: "service_version_drift", Severity: "critical", Message: "endpoint-reported service version does not match its per-host expectation", Evidence: map[string]any{"reference": result.Name, "expected": diagnostics.Version.Expected, "observed": diagnostics.Version.Observed, "state": diagnostics.Version.State, "evidence": diagnostics.Version.Evidence}})
+		} else if diagnostics.Version.State == "unavailable" {
+			*findings = append(*findings, finding{Code: "service_version_unavailable", Severity: "critical", Message: "endpoint-reported service version could not be established", Evidence: map[string]any{"reference": result.Name, "expected": diagnostics.Version.Expected, "observed": diagnostics.Version.Observed, "state": diagnostics.Version.State, "evidence": diagnostics.Version.Evidence}})
+		}
+	}
+	if diagnostics.Scheduling.Expected != nil {
+		if diagnostics.Scheduling.State == "mismatch" {
+			*findings = append(*findings, finding{Code: "service_schedule_drift", Severity: "critical", Message: "configured service scheduling does not match its per-host expectation", Evidence: map[string]any{"reference": result.Name, "expected": diagnostics.Scheduling.Expected, "configured": diagnostics.Scheduling.Configured, "loaded": diagnostics.Scheduling.Loaded, "state": diagnostics.Scheduling.State, "source": diagnostics.Scheduling.Source, "evidence": diagnostics.Scheduling.Evidence}})
+		} else if diagnostics.Scheduling.State == "unavailable" {
+			*findings = append(*findings, finding{Code: "service_schedule_unavailable", Severity: "critical", Message: "effective service scheduling could not be established from both plist configuration and loaded supervisor evidence", Evidence: map[string]any{"reference": result.Name, "expected": diagnostics.Scheduling.Expected, "configured": diagnostics.Scheduling.Configured, "loaded": diagnostics.Scheduling.Loaded, "state": diagnostics.Scheduling.State, "source": diagnostics.Scheduling.Source, "evidence": diagnostics.Scheduling.Evidence}})
+		}
+	}
+	if diagnostics.Health.Configured && diagnostics.Health.State != "healthy" {
+		code := "service_health_unavailable"
+		message := "configured local service health evidence was unavailable"
+		if diagnostics.Health.State == "unhealthy" {
+			code = "service_health_unhealthy"
+			message = "configured local service health endpoint did not satisfy its expected status"
+		}
+		*findings = append(*findings, finding{Code: code, Severity: "critical", Message: message, Evidence: map[string]any{"reference": result.Name, "url": diagnostics.Health.URL, "status_code": diagnostics.Health.StatusCode, "state": diagnostics.Health.State}})
+	}
 }
 func serviceCounts(results []serviceReferenceResult) map[string]int {
 	counts := map[string]int{"total": len(results), "loaded": 0, "absent": 0, "running": 0, "waiting": 0, "failed": 0, "other": 0, "not_loaded": 0, "satisfied": 0, "unsatisfied": 0}

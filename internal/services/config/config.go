@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,10 +24,29 @@ type Authority struct {
 }
 
 type Reference struct {
-	Name        string    `json:"-"`
-	Authority   Authority `json:"authority"`
-	Expect      string    `json:"expect"`
-	Description string    `json:"description"`
+	Name        string       `json:"-"`
+	Authority   Authority    `json:"authority"`
+	Expect      string       `json:"expect"`
+	Description string       `json:"description"`
+	Diagnostics *Diagnostics `json:"diagnostics,omitempty"`
+}
+
+// Diagnostics is an optional, read-only assertion against evidence exposed by
+// the retained service authority. Identity and version are values returned by
+// the service's local health document; hostctl never executes the service or
+// sends credentials to it. ProcessType is a macOS launchd plist expectation.
+type Diagnostics struct {
+	ExpectedIdentity    string  `json:"expected_identity,omitempty"`
+	ExpectedVersion     string  `json:"expected_version,omitempty"`
+	ExpectedProcessType string  `json:"expected_process_type,omitempty"`
+	Health              *Health `json:"health,omitempty"`
+}
+
+type Health struct {
+	URL            string `json:"url"`
+	ExpectedStatus int    `json:"expected_status,omitempty"`
+	IdentityField  string `json:"identity_field,omitempty"`
+	VersionField   string `json:"version_field,omitempty"`
 }
 
 type Coverage struct {
@@ -173,6 +194,9 @@ func validate(config *Config) error {
 		if strings.TrimSpace(reference.Description) == "" {
 			return &Error{Code: "services_config_description_invalid", Path: path + "/description", Err: errors.New("description is required")}
 		}
+		if err := validateDiagnostics(reference.Diagnostics, config.Manager, path+"/diagnostics"); err != nil {
+			return err
+		}
 		authorityIdentity := reference.Authority.Name
 		if config.Manager == "launchd_user" {
 			domain := reference.Authority.Domain
@@ -185,6 +209,99 @@ func validate(config *Config) error {
 			return &Error{Code: "services_config_authority_duplicate", Path: path + "/authority", Err: fmt.Errorf("authority identity duplicates reference %s", prior)}
 		}
 		units[authorityIdentity] = name
+	}
+	return nil
+}
+
+func validateDiagnostics(diagnostics *Diagnostics, manager, path string) error {
+	if diagnostics == nil {
+		return nil
+	}
+	if diagnostics.ExpectedIdentity == "" && diagnostics.ExpectedVersion == "" && diagnostics.ExpectedProcessType == "" && diagnostics.Health == nil {
+		return &Error{Code: "services_config_diagnostics_empty", Path: path, Err: errors.New("diagnostics must contain an expectation or health URL")}
+	}
+	for field, value := range map[string]string{
+		"expected_identity": diagnostics.ExpectedIdentity,
+		"expected_version":  diagnostics.ExpectedVersion,
+	} {
+		if value != "" && !diagnosticToken(value) {
+			return &Error{Code: "services_config_diagnostic_value_invalid", Path: path + "/" + field, Err: errors.New("diagnostic value must be non-empty, at most 128 characters, and contain no control characters")}
+		}
+	}
+	if diagnostics.ExpectedProcessType != "" {
+		if manager != "launchd_user" {
+			return &Error{Code: "services_config_diagnostic_scheduler_invalid", Path: path + "/expected_process_type", Err: errors.New("expected_process_type is supported only for launchd_user")}
+		}
+		switch diagnostics.ExpectedProcessType {
+		case "Background", "Interactive", "Adaptive", "Standard":
+		default:
+			return &Error{Code: "services_config_diagnostic_scheduler_invalid", Path: path + "/expected_process_type", Err: errors.New("expected_process_type must be Background, Interactive, Adaptive, or Standard")}
+		}
+	}
+	if diagnostics.Health != nil {
+		if err := validateHealthURL(diagnostics.Health.URL); err != nil {
+			return &Error{Code: "services_config_health_url_invalid", Path: path + "/health/url", Err: err}
+		}
+		if diagnostics.Health.ExpectedStatus == 0 {
+			diagnostics.Health.ExpectedStatus = 200
+		} else if diagnostics.Health.ExpectedStatus < 100 || diagnostics.Health.ExpectedStatus > 599 {
+			return &Error{Code: "services_config_health_status_invalid", Path: path + "/health/expected_status", Err: errors.New("expected_status must be an HTTP status from 100 through 599")}
+		}
+		for field, value := range map[string]string{"identity_field": diagnostics.Health.IdentityField, "version_field": diagnostics.Health.VersionField} {
+			if value != "" && !healthFieldName(value) {
+				return &Error{Code: "services_config_health_field_invalid", Path: path + "/health/" + field, Err: errors.New("health field must be a top-level JSON object key of at most 64 ASCII letters, digits, hyphens, or underscores")}
+			}
+		}
+	}
+	if (diagnostics.ExpectedIdentity != "" || diagnostics.ExpectedVersion != "") && diagnostics.Health == nil {
+		return &Error{Code: "services_config_diagnostic_source_missing", Path: path, Err: errors.New("identity and version expectations require a local health document")}
+	}
+	return nil
+}
+
+func healthFieldName(value string) bool {
+	if value == "" || len(value) > 64 || (value[0] < 'A' || value[0] > 'Z') && (value[0] < 'a' || value[0] > 'z') {
+		return false
+	}
+	for _, r := range value[1:] {
+		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func diagnosticToken(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || len(trimmed) > 128 || trimmed != value {
+		return false
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validateHealthURL(raw string) error {
+	if raw == "" || len(raw) > 2048 {
+		return errors.New("health URL must be a non-empty URL of at most 2048 characters")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return errors.New("health URL must be an http URL with no credentials, query, fragment, or opaque component")
+	}
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil || !ip.IsLoopback() {
+		return errors.New("health URL host must be a literal loopback IP address")
+	}
+	if port := u.Port(); port != "" {
+		for _, r := range port {
+			if r < '0' || r > '9' {
+				return errors.New("health URL port must be numeric")
+			}
+		}
 	}
 	return nil
 }

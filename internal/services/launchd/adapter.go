@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/user"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,6 +67,14 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":     services.Implementation(false, "launchctl-local-read@1"),
 			"mutation":           services.Implementation(false, "launchctl-print-read-only@1"),
 		}))),
+		"service_diagnostics": capability(bounded(map[string]contract.Constraint{
+			"identity_source":   services.Implementation("per_host_local_health_document", "service-health-contract@1"),
+			"version_source":    services.Implementation("per_host_local_health_document", "service-health-contract@1"),
+			"scheduling_source": services.Implementation("launchd_plist_plus_loaded_spawn_type", "launchd-scheduling-contract@1"),
+			"health_scope":      services.Implementation("literal_loopback_http_status_and_top_level_fields", "service-health-contract@1"),
+			"network_access":    services.Implementation("literal_loopback_only", "service-health-loopback@1"),
+			"mutation":          services.Implementation(false, "service-diagnostics-read-only@1"),
+		})),
 	}
 }
 
@@ -112,6 +123,25 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 		if err != nil {
 			return services.Snapshot{}, err
 		}
+		if target.Diagnostics != nil {
+			observation.Diagnostics = &services.DiagnosticObservation{}
+			if target.Diagnostics.HealthURL != "" {
+				observation.Diagnostics.Health = services.ProbeHealth(classCtx, *target.Diagnostics, observation.Activity == "running")
+				if observation.Diagnostics.Health != nil {
+					observation.Diagnostics.Identity = observation.Diagnostics.Health.Identity
+					observation.Diagnostics.Version = observation.Diagnostics.Health.Version
+				}
+			}
+			if target.Diagnostics.ExpectedProcessType != "" {
+				observation.ProcessType = processType(observation.PlistPath)
+				if observation.ProcessType != "" {
+					observation.Diagnostics.ProcessType = services.StringPointer(observation.ProcessType)
+					observation.Diagnostics.ProcessProof = "launchd ProcessType read from the exact native plist path"
+				} else {
+					observation.Diagnostics.ProcessProof = "launchd ProcessType was unavailable from the exact native plist path"
+				}
+			}
+		}
 		out[target.Key()] = observation
 	}
 	return services.Snapshot{ObservedAt: a.now().UTC(), Services: out}, nil
@@ -119,6 +149,9 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 
 var statePattern = regexp.MustCompile(`(?m)^\s*state = ([^\r\n]+)\s*$`)
 var exitPattern = regexp.MustCompile(`(?m)^\s*last exit code = (-?[0-9]+)\s*$`)
+var pathPattern = regexp.MustCompile(`(?m)^\s*path = ([^\r\n]+)\s*$`)
+var spawnTypePattern = regexp.MustCompile(`(?m)^\s*spawn type = ([^\r\n]+)\s*$`)
+var processTypePattern = regexp.MustCompile(`(?s)<key>\s*ProcessType\s*</key>\s*<string>\s*([^<\r\n]{1,64})\s*</string>`)
 
 func parse(name string, output []byte) (services.Observation, error) {
 	if len(output) == 0 || bytes.IndexByte(output, 0) >= 0 {
@@ -136,6 +169,12 @@ func parse(name string, output []byte) (services.Observation, error) {
 		return services.Observation{}, fmt.Errorf("launchd unit %s reported unknown state: %w", name, services.ErrObservationIncomplete)
 	}
 	observation := services.Observation{Name: name, State: "loaded", Activity: activity}
+	if match := pathPattern.FindSubmatch(output); len(match) == 2 {
+		observation.PlistPath = strings.TrimSpace(string(match[1]))
+	}
+	if match := spawnTypePattern.FindSubmatch(output); len(match) == 2 {
+		observation.SpawnType = strings.TrimSpace(string(match[1]))
+	}
 	if match := exitPattern.FindSubmatch(output); len(match) == 2 {
 		value, err := strconv.Atoi(string(match[1]))
 		if err != nil {
@@ -147,6 +186,35 @@ func parse(name string, output []byte) (services.Observation, error) {
 		}
 	}
 	return observation, nil
+}
+
+func processType(path string) string {
+	if path == "" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	root := filepath.Join(home, "Library", "LaunchAgents")
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return ""
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, services.MaxOutputBytes+1))
+	if err != nil || len(data) == 0 || len(data) > services.MaxOutputBytes || bytes.IndexByte(data, 0) >= 0 {
+		return ""
+	}
+	match := processTypePattern.FindSubmatch(data)
+	if len(match) != 2 {
+		return ""
+	}
+	return strings.TrimSpace(string(match[1]))
 }
 
 func (a *Adapter) uid() (string, error) {
