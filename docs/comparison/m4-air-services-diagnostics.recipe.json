@@ -303,12 +303,12 @@
     },
     {
       "kind": "process_snapshot",
-      "description": "The process table during exact native service observation",
+      "description": "The process table during exact native service observation, with command arguments omitted",
       "method": "command",
       "argv": [
-        "/bin/ps",
-        "-Ao",
-        "pid,ppid,comm"
+        "/bin/sh",
+        "-c",
+        "/bin/ps -Ao pid=,ppid=,comm= | /usr/bin/awk '{print $1, $2, $3}'"
       ],
       "timeout_seconds": 30
     }
