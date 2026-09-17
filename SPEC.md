@@ -1170,7 +1170,10 @@ contents of virtualenvs, installed packages, checkouts and compiler output are
 outside this probe's assurance. This explicitly broadens the destroyable set:
 a credential-shaped name deep inside generated output is no longer a veto.
 Root and direct-child `.env`, `.npmrc`, private-key and credential-document
-basenames still block. Service-account markers are exact basenames, never a
+basenames still block, except a packaged `.env` / `.env.*` under
+`node_modules/<pkg>/` (npm packages such as `dotenv-cli` ship one). A secret at
+the `node_modules` store root still vetoes. `.venv` store-root and direct-child
+`.env` files still block. Service-account markers are exact basenames, never a
 component prefix that also matches SDK directories named `service_accounts`.
 Dotenv variants and the existing non-dependency certificate suffix policy remain.
 
