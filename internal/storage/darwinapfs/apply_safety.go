@@ -876,6 +876,23 @@ func credentialMarker(path string) string {
 	return credentialMarkerWithDependencyPolicy(path, false)
 }
 
+// packagedNodeModulesDotenv is node_modules/<pkg>/.env (dotenv-cli ships one),
+// not a secret dropped at the node_modules root. Store-root .env / .npmrc still veto.
+func packagedNodeModulesDotenv(components []string, index int, lower string) bool {
+	if lower != ".env" && !strings.HasPrefix(lower, ".env.") {
+		return false
+	}
+	if index == 0 {
+		return false
+	}
+	for i := 0; i < index; i++ {
+		if components[i] == "node_modules" {
+			return components[index-1] != "node_modules"
+		}
+	}
+	return false
+}
+
 // ignoredCredentialMarker matches high-confidence basenames. Generic module
 // names and certificate fixtures remain exempt in dependency stores.
 func ignoredCredentialMarker(path string) string {
@@ -896,9 +913,15 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 			continue
 		}
 		if _, ok := credentialMarkerNames[lower]; ok {
+			if packagedNodeModulesDotenv(components, index, lower) {
+				continue
+			}
 			return component
 		}
 		if strings.HasPrefix(lower, ".env.") {
+			if packagedNodeModulesDotenv(components, index, lower) {
+				continue
+			}
 			return component
 		}
 		if dependency {

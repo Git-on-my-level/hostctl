@@ -350,8 +350,19 @@ func TestIgnoredDependencyDirectoryStillScansNestedCredentialNames(t *testing.T)
 		t.Fatal(err)
 	}
 	verdict := probeIgnoredEntry(repo, "node_modules/")
+	if !verdict.Safe {
+		t.Fatalf("packaged node_modules pkg .env verdict = %+v", verdict)
+	}
+}
+
+func TestIgnoredNodeModulesStoreRootDotenvStillBlocks(t *testing.T) {
+	repo := newGitProbeFixture(t, "node_modules/pkg/keep.txt", "generated", "node_modules/\n")
+	if err := os.WriteFile(filepath.Join(repo, "node_modules", ".env"), []byte("TOKEN=test"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verdict := probeIgnoredEntry(repo, "node_modules/")
 	if verdict.Safe || verdict.Code != "ignored_credential_marker" {
-		t.Fatalf("opaque dependency directory verdict = %+v", verdict)
+		t.Fatalf("store-root node_modules .env verdict = %+v", verdict)
 	}
 }
 
@@ -992,9 +1003,15 @@ func TestDependencyServiceAccountSourceModulesKeepCredentialDocumentsProtected(t
 			}
 		})
 	}
-	for _, name := range []string{"service-account.json", "service-accounts.json", "service_account.yaml", "service-account", "service-account.key", "credentials.json", ".env", ".npmrc"} {
+	for _, name := range []string{"service-account.json", "service-accounts.json", "service_account.yaml", "service-account", "service-account.key", "credentials.json", ".npmrc"} {
 		if marker := ignoredCredentialMarker("node_modules/sdk/" + name); marker == "" {
 			t.Fatalf("credential document %q lost its protection", name)
 		}
+	}
+	if marker := ignoredCredentialMarker("node_modules/sdk/.env"); marker != "" {
+		t.Fatalf("packaged node_modules dotenv still vetoes: %q", marker)
+	}
+	if marker := ignoredCredentialMarker("node_modules/.env"); marker == "" {
+		t.Fatal("store-root node_modules dotenv lost its protection")
 	}
 }
