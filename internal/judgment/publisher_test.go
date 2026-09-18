@@ -65,7 +65,7 @@ func TestPublisherWithStub(t *testing.T) {
 			}
 			os.WriteFile(out, b, 0600)
 			path := filepath.Join(dir, "verdicts.json")
-			d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, e.Path, time.Now())
+			d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, e.Path, time.Now(), nil)
 			if kind == "reclaim" {
 				if err != nil {
 					t.Fatalf("%s %v", code, err)
@@ -94,6 +94,61 @@ func TestPublisherWithStub(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// One stale digest row must not fail the batch: the retry covers only the
+// offending candidates and the accepted rows are published.
+func TestPublishRetriesStaleDigestRow(t *testing.T) {
+	dir := t.TempDir()
+	stale := Evidence{Path: "/work/stale", StateDigest: Digest([]byte("stale-now"))}
+	fresh := Evidence{Path: "/work/fresh", StateDigest: Digest([]byte("fresh"))}
+	good := func(e Evidence) Verdict {
+		return Verdict{Path: e.Path, StateDigest: e.StateDigest, Decision: "retain", Reason: "keep", RemoteEvidence: []string{}}
+	}
+	first := append(stream(t, "zai", "glm-5.3-flash", []Verdict{good(fresh), {Path: stale.Path, StateDigest: "digest-from-an-earlier-tick", Decision: "retain", Reason: "stale", RemoteEvidence: []string{}}}), '\n')
+	second := append(stream(t, "zai", "glm-5.3-flash", []Verdict{good(stale)}), '\n')
+	packs := [][]Evidence{}
+	readStream := func(evidence []Evidence) []byte {
+		packs = append(packs, evidence)
+		b := first
+		first = second
+		return b
+	}
+	d, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{stale, fresh}, "", time.Now(), readStream)
+	if err != nil || code != "" {
+		t.Fatalf("%s %v", code, err)
+	}
+	if len(d.Verdicts) != 2 {
+		t.Fatalf("verdicts: %+v", d.Verdicts)
+	}
+	if len(packs) != 2 {
+		t.Fatalf("expected one retry, got %d packs", len(packs))
+	}
+	if len(packs[0]) != 2 || len(packs[1]) != 1 || packs[1][0].Path != stale.Path {
+		t.Fatalf("retry must cover only the stale candidate: %+v", packs)
+	}
+}
+
+// One stale digest row without a retry path must still fail closed.
+func TestPublishFailsClosedWhenRetryAlsoStale(t *testing.T) {
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "omp")
+	out := filepath.Join(dir, "stream")
+	script := "#!/bin/sh\n/bin/cat \"$JUDGE_STREAM\"\n"
+	if err := os.WriteFile(stub, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("JUDGE_STREAM", out)
+	e := Evidence{Path: "/work/stale", StateDigest: Digest([]byte("current"))}
+	bad := Verdict{Path: e.Path, StateDigest: "digest-from-an-earlier-tick", Decision: "retain", Reason: "stale", RemoteEvidence: []string{}}
+	b := append(stream(t, "zai", "glm-5.3-flash", []Verdict{bad}), '\n')
+	os.WriteFile(out, b, 0600)
+	if _, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{e}, "", time.Now(), nil); err == nil {
+		t.Fatal("retry also stale must fail closed")
+	} else if code != "judgment_document_invalid" {
+		t.Fatal(code)
 	}
 }
 
