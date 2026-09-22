@@ -1,0 +1,178 @@
+{
+  "schema_version": "1.0",
+  "milestone": "explicit-bounded-census",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "interval": {
+    "started_at": "2026-09-22T09:57:03Z",
+    "ended_at": "2026-09-22T09:57:05Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:95794a0c33ea2fe5d51ade7998868156dbdd151433413ec8e1984d131b38705a"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Volumes/scratch/hostctl-usage-study-20260922/census-fixture/config",
+    "commit": "6fb56a5631bc6c054bf1f2dc6e761dda8aabf233",
+    "content_digest": "sha256:be3e8f62cc92a7bd9bd5d5a9ee133ca5d35e196e335200d243f07f0b01be427b",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:0044e67bb291ff7f5a3a4456f7a8886343be5ae23e6f27510b7690d337a07276",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:57:03Z",
+        "ended_at": "2026-09-22T09:57:04Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/scratch/hostctl-usage-study-20260922/census-fixture/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:51c4bb493d6b8573a3be9d6e0e830ee8ce833949b05eb0d06040afd40bb72e02",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:57:04Z",
+        "ended_at": "2026-09-22T09:57:04Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+        "storage",
+        "census",
+        "--class",
+        "census-fixture",
+        "--config",
+        "/Volumes/scratch/hostctl-usage-study-20260922/census-fixture/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:3f5bca85c15adddb1b27d00a41f9d462ccb5465cac2950814ceb641c361c30cf",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:57:04Z",
+        "ended_at": "2026-09-22T09:57:04Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/scripts/comparison/census-authority.py",
+        "/Volumes/scratch/hostctl-usage-study-20260922/census-fixture/tree"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:f89ac1eee369cda1e939db654365fcca34f3278f0e3241911ac0bc9e65f6f8f0",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:57:04Z",
+        "ended_at": "2026-09-22T09:57:04Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/scratch/hostctl-usage-study-20260922/census-fixture/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:3a49d841e8f3b7dafdc719f1a0f7a5e7e30e939094f479751d2e1c5eb75b44d9",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:57:04Z",
+        "ended_at": "2026-09-22T09:57:05Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "complete",
+      "finding": "equal",
+      "hostctl_value": true,
+      "incumbent_value": true,
+      "evidence": "hostctl's /roots/0/complete and the incumbent's /complete decode to the same JSON value"
+    },
+    {
+      "field": "visited_entries",
+      "finding": "equal",
+      "hostctl_value": 3,
+      "incumbent_value": 3,
+      "evidence": "hostctl's /roots/0/visited_entries and the incumbent's /visited_entries decode to the same JSON value"
+    },
+    {
+      "field": "excluded_entries",
+      "finding": "equal",
+      "hostctl_value": 1,
+      "incumbent_value": 1,
+      "evidence": "hostctl's /roots/0/excluded_entries and the incumbent's /excluded_entries decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Disposable native fixture directory",
+        "path": null,
+        "digest": "sha256:88132fe45ed5419ae4b11f92aea56ef48e735885d2a9ead093e4b8f81db772f2",
+        "captured_at": "2026-09-22T09:57:03Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Disposable native fixture directory",
+        "path": null,
+        "digest": "sha256:88132fe45ed5419ae4b11f92aea56ef48e735885d2a9ead093e4b8f81db772f2",
+        "captured_at": "2026-09-22T09:57:05Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl\" resolved to /Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+    "structural quiescence basis: Read-only receipt comparison with platform filesystem; capacity counters volatile, structural inventory unchanged.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:478ad85c6b807b463dcfd1675bd302223a40755904b87c579f23873d5abf7ea0 after=sha256:478ad85c6b807b463dcfd1675bd302223a40755904b87c579f23873d5abf7ea0",
+    "recipe /Volumes/scratch/worktrees/hostctl-usage-improvements/docs/comparison/m4-air-census.recipe.json sha256=sha256:28de82e235e4637c5f38c1c38fbeda5a5fefc632505fa47b745ff0156b7be742",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m4-air-census-20260922.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}
