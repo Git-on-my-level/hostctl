@@ -1,6 +1,7 @@
 package maintenance
 
 import (
+	"encoding/json"
 	"hostctl/internal/contract"
 	"testing"
 	"time"
@@ -48,5 +49,32 @@ func TestPartialHealthRequiresCompleteFaultEvidence(t *testing.T) {
 				t.Fatal("wrong failure streak", state)
 			}
 		})
+	}
+}
+
+func TestMissingOutcomeEvidenceCannotBecomeZero(t *testing.T) {
+	complete := `{"summary_known":true,"failed":0,"uncertain":0,"skipped":0,"gate_reasons":{},"error_codes":[]}`
+	for _, field := range []string{"summary_known", "failed", "uncertain", "skipped", "gate_reasons", "error_codes"} {
+		var values map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(complete), &values); err != nil {
+			t.Fatal(err)
+		}
+		delete(values, field)
+		data, _ := json.Marshal(values)
+		var got OutcomeDetails
+		if err := json.Unmarshal(data, &got); err == nil {
+			t.Fatalf("accepted missing %s", field)
+		}
+	}
+}
+
+func TestBudgetDeferralIsNotAnExecutionFailure(t *testing.T) {
+	r := Run{Outcome: "partial", BacklogKnown: true, Applied: 1, ObservedBytes: 1, Details: &OutcomeDetails{SummaryKnown: true, Skipped: 2, GateReasons: map[string]int{"apply_budget_limited": 2}, ErrorCodes: []string{"apply_budget_limited"}}}
+	if !r.ProgressingPartial() || r.Assess().Retention != "budget_deferred" {
+		t.Fatal(r.Assess())
+	}
+	r.Details.GateReasons = map[string]int{"apply_budget_limited": 1, "open_handle_present": 1}
+	if !r.ProgressingPartial() || r.Assess().Retention != "safety_and_budget" {
+		t.Fatal(r.Assess())
 	}
 }

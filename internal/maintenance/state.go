@@ -210,6 +210,14 @@ func (s Store) Finish(held *lock.Exclusive, id string, c Completion, now time.Ti
 	state.Last.Applied = c.Applied
 	state.Last.ObservedBytes = c.ObservedBytes
 	state.Last.Details = c.Details
+	if d := state.Last.Details; d != nil {
+		if d.GateReasons == nil {
+			d.GateReasons = map[string]int{}
+		}
+		if d.ErrorCodes == nil {
+			d.ErrorCodes = []string{}
+		}
+	}
 	switch c.ExitCode {
 	case contract.ExitOK:
 		state.Last.Outcome = "succeeded"

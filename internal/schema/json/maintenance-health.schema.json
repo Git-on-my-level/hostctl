@@ -75,7 +75,9 @@
             "unknown",
             "none",
             "safety_retained",
-            "unclassified"
+            "unclassified",
+            "budget_deferred",
+            "safety_and_budget"
           ]
         }
       }

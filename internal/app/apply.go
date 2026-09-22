@@ -1151,7 +1151,7 @@ func unappliedOnly(result mutatingApplyResult, want string) bool {
 }
 
 func appendBudgetResults(result *mutatingApplyResult, actions []storageplan.Action, start int, reason string) {
-	appendStoppedResults(result, actions, start, "not attempted because the "+reason+" budget bound the run")
+	appendStoppedResults(result, actions, start, "apply_budget_limited: not attempted because the "+reason+" budget bound the run")
 }
 
 func appendStoppedResults(result *mutatingApplyResult, actions []storageplan.Action, start int, reason string) {
