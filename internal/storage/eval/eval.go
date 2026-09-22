@@ -146,7 +146,17 @@ type Evidence struct {
 	Details []string `json:"details"`
 }
 
+type TraversalEvidence struct {
+	Phase string `json:"phase"`
+	*boundedfs.LimitError
+}
+
 type RootReport struct {
+	DiscoveryComplete bool               `json:"discovery_complete"`
+	ExcludedEntries   int                `json:"excluded_entries"`
+	ExclusionCoverage string             `json:"exclusion_coverage"`
+	Budget            *TraversalEvidence `json:"budget,omitempty"`
+
 	Path   string `json:"path"`
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
@@ -187,6 +197,8 @@ func (c *ClaimProbeReport) Saturated() bool {
 }
 
 type Report struct {
+	excludedEntries int
+
 	judgment             *judgment.Probe
 	Name                 string            `json:"name"`
 	State                string            `json:"state"`
@@ -352,7 +364,8 @@ func EvaluateContextWithCache(parent context.Context, name string, class config.
 			markContextFailure(&report, err)
 			break
 		}
-		rr := RootReport{Path: root.Path, Status: "present"}
+		rr := RootReport{Path: root.Path, Status: "present", ExclusionCoverage: "not_observed"}
+		excludedBefore := report.excludedEntries
 		info, err := os.Stat(root.Path)
 		if err != nil {
 			rr.Error = err.Error()
@@ -377,7 +390,14 @@ func EvaluateContextWithCache(parent context.Context, name string, class config.
 		} else {
 			found, err = discoverBounded(ctx, root, class, &report)
 		}
+		rr.DiscoveryComplete = err == nil
+		rr.ExcludedEntries = report.excludedEntries - excludedBefore
+		rr.ExclusionCoverage = "visited_entries_only"
 		if err != nil {
+			var limit *boundedfs.LimitError
+			if errors.As(err, &limit) {
+				rr.Budget = &TraversalEvidence{Phase: "discovery", LimitError: limit}
+			}
 			err = explainBoundError("discovery", err)
 			rr.Status, rr.Error, report.State = "indeterminate", err.Error(), "indeterminate"
 		}
@@ -580,7 +600,13 @@ func markContextFailure(report *Report, err error) {
 
 // excludedByRoot applies the same scope exclusions before every discovery mode
 // inspects a candidate or traverses its descendants.
-func excludedByRoot(root config.Root, path string, entry fs.DirEntry) (bool, error) {
+func excludedByRoot(root config.Root, path string, entry fs.DirEntry, report *Report) (excluded bool, err error) {
+	defer func() {
+		if excluded && err == nil && report != nil {
+			report.excludedEntries++
+		}
+	}()
+
 	if contains(root.ExcludeNames, entry.Name()) {
 		return true, nil
 	}
@@ -611,7 +637,7 @@ func discoverBounded(ctx context.Context, root config.Root, class config.Class, 
 			return err
 		}
 		depth := pathDepth(rel)
-		if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
+		if excluded, err := excludedByRoot(root, path, entry, report); err != nil || excluded {
 			if err != nil {
 				return err
 			}
@@ -661,7 +687,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 		if path == root.Path {
 			return nil
 		}
-		if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
+		if excluded, err := excludedByRoot(root, path, entry, report); err != nil || excluded {
 			if err != nil {
 				return err
 			}
@@ -730,7 +756,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 					if path == worktree {
 						return nil
 					}
-					if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
+					if excluded, err := excludedByRoot(root, path, entry, report); err != nil || excluded {
 						if err != nil {
 							return err
 						}
@@ -805,7 +831,7 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 		if path == root.Path {
 			return nil
 		}
-		if excluded, err := excludedByRoot(root, path, entry); err != nil || excluded {
+		if excluded, err := excludedByRoot(root, path, entry, report); err != nil || excluded {
 			if err != nil {
 				return err
 			}

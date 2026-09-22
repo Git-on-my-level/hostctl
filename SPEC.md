@@ -2326,3 +2326,12 @@ only recognized safety retention or bounded-apply codes. Unknown evidence,
 unknown gates and other errors remain non-healthy. Historical receipts without
 these details cannot prove fault-free partial progress. Exit 3 remains partial;
 partial progress never updates the last-success timestamp.
+
+Discovery budget failures identify phase, limit kind, configured limit,
+consumed count, traversal unit and exact stopped path, with `complete:false`.
+An entry count includes the first entry refused beyond the limit. The stopped
+path is a cumulative traversal boundary, not a measurement of that subtree.
+Root reports distinguish completed discovery from partial or absent observation.
+Excluded-entry counts cover only visited entries; pruned descendants are not
+measured and cannot be represented as zero bytes or complete exclusion coverage.
+These diagnostics perform no second walk and do not change eligibility or caps.

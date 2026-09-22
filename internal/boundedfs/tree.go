@@ -12,7 +12,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
@@ -21,10 +20,27 @@ const MaxDepth = 128
 
 var ErrLimit = errors.New("directory measurement exceeded traversal limit")
 
+// LimitError identifies the unit whose cumulative walk exhausted its budget.
+// StoppedPath is an observation boundary, not a claim that this subtree is large.
+type LimitError struct {
+	Kind          string `json:"kind"`
+	Limit         int    `json:"limit"`
+	Consumed      int    `json:"consumed"`
+	TraversalUnit string `json:"traversal_unit"`
+	StoppedPath   string `json:"stopped_path"`
+	Complete      bool   `json:"complete"`
+}
+
+func (e *LimitError) Error() string {
+	return fmt.Sprintf("path %q exceeded max %s %d (consumed %d in traversal unit %q): %v", e.StoppedPath, e.Kind, e.Limit, e.Consumed, e.TraversalUnit, ErrLimit)
+}
+func (e *LimitError) Unwrap() error { return ErrLimit }
+
 // EntryLimit reports a descendant-count overflow. Depth overflow is still a
 // hard refusal: a 128-deep tree is a loop or a malformed layout, not landfill.
 func EntryLimit(err error) bool {
-	return errors.Is(err, ErrLimit) && strings.Contains(err.Error(), "max entries")
+	var limit *LimitError
+	return errors.As(err, &limit) && limit.Kind == "entries"
 }
 
 // ImmediateEmpty is a one-ReadDir emptiness check. It does not measure the
@@ -83,7 +99,7 @@ func Walk(ctx context.Context, path string, maxEntries, maxDepth int, fn WalkFun
 			return err
 		}
 		if depth > MaxDepth {
-			return fmt.Errorf("path %q exceeded max depth %d: %w", current, MaxDepth, ErrLimit)
+			return &LimitError{Kind: "depth", Limit: MaxDepth, Consumed: depth, TraversalUnit: path, StoppedPath: current}
 		}
 		callbackErr := fn(current, entry, nil)
 		if callbackErr != nil {
@@ -124,12 +140,12 @@ func Walk(ctx context.Context, path string, maxEntries, maxDepth int, fn WalkFun
 			}
 			entries, readErr := dir.ReadDir(128)
 			if depth == MaxDepth && len(entries) > 0 {
-				return fmt.Errorf("path %q exceeded max depth %d: %w", current, MaxDepth, ErrLimit)
+				return &LimitError{Kind: "depth", Limit: MaxDepth, Consumed: depth + 1, TraversalUnit: path, StoppedPath: filepath.Join(current, entries[0].Name())}
 			}
 			for _, child := range entries {
 				count++
 				if count > maxEntries {
-					return fmt.Errorf("path %q exceeded max entries %d: %w", current, maxEntries, ErrLimit)
+					return &LimitError{Kind: "entries", Limit: maxEntries, Consumed: count, TraversalUnit: path, StoppedPath: filepath.Join(current, child.Name())}
 				}
 				if err := ctx.Err(); err != nil {
 					return err

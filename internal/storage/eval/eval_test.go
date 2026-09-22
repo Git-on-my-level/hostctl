@@ -1686,3 +1686,28 @@ func TestWorktreeSelfAgeDoesNotInspectDescendants(t *testing.T) {
 		t.Fatalf("self age walked descendants or used ctime: %+v", gate)
 	}
 }
+
+func TestDiscoveryBudgetAndExclusionCoverage(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "excluded", "hidden"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Roots[0].ExcludeNames = []string{"excluded"}
+	report := Evaluate("coverage", class, time.Now())
+	rr := report.Roots[0]
+	if !rr.DiscoveryComplete || rr.ExcludedEntries != 1 || rr.ExclusionCoverage != "visited_entries_only" {
+		t.Fatalf("%+v", rr)
+	}
+	old := maxTraversalEntries
+	maxTraversalEntries = 1
+	t.Cleanup(func() { maxTraversalEntries = old })
+	if err := os.WriteFile(filepath.Join(root, "other"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	report = Evaluate("bounded", class, time.Now())
+	rr = report.Roots[0]
+	if rr.DiscoveryComplete || rr.Status != "indeterminate" || rr.Budget == nil || rr.Budget.Phase != "discovery" || rr.Budget.TraversalUnit != root || rr.Budget.Limit != 1 || rr.Budget.Consumed != 2 {
+		t.Fatalf("%+v", rr)
+	}
+}
