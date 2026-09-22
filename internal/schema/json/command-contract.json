@@ -1580,7 +1580,7 @@
         3,
         4
       ],
-      "result_schema": "hostctl/storage-census/1.0"
+      "result_schema": "storage-census.schema.json"
     }
   }
 }

@@ -36,7 +36,13 @@ func (a *App) runStorageCensus(request Request, source config.Source, envelope c
 	if !complete {
 		reason := "census stopped incompletely; per-root counts cover visited entries only"
 		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
-		return envelope, envelope.Fail(contract.ExitPartial, "storage_census_incomplete", reason, nil)
+		envelope.OK = false
+		envelope.Errors = append(envelope.Errors, contract.Message{
+			Code:    "storage_census_incomplete",
+			Message: reason,
+			Details: map[string]any{},
+		})
+		return envelope, contract.ExitPartial
 	}
 	return envelope, contract.ExitOK
 }
