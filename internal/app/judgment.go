@@ -139,7 +139,12 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		_, code, err := judgment.Publish(ctx, j.Document, j.AuthorityID, policy, evidence, last, a.Now(), nil)
 		if err != nil {
 			envelope.Result = result
-			return envelope, envelope.Fail(contract.ExitRefusal, code, "judgment publication failed closed", map[string]any{"class": name, "reason": err.Error()})
+			details := map[string]any{"class": name, "reason": err.Error()}
+			var failure *judgment.PublisherFailure
+			if errors.As(err, &failure) {
+				details["publisher_failure"] = failure
+			}
+			return envelope, envelope.Fail(contract.ExitRefusal, code, "judgment publication failed closed", details)
 		}
 		result.Classes = append(result.Classes, judgeClassResult{name, j.Document, total, len(evidence), limited})
 		result.Limited = result.Limited || limited

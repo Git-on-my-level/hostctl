@@ -251,7 +251,7 @@ func runPublisher(ctx context.Context, policy []byte, evidence []Evidence, readS
 	}
 	out, err := boundedexec.RunWithInput(ctx, "", os.Environ(), 12*time.Minute, MaxDocument, strings.NewReader(""), ompPath(), "-p", "--mode", "json", "--model", "zai/glm-5.3-flash", "--auto-approve", "--no-tools", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--no-prewalk", "--thinking=off", "@"+promptPath)
 	if err != nil {
-		return nil, Publisher{}, "judgment_publisher_unavailable", errors.New("publisher failed or exceeded its time/output budget")
+		return nil, Publisher{}, "judgment_publisher_unavailable", publisherFailure(err)
 	}
 	verdicts, observed, err := parseStream(out)
 	if err != nil {
