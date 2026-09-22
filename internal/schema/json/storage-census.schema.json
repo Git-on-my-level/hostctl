@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-census/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "class",
+    "purpose",
+    "complete",
+    "roots",
+    "omitted_roots"
+  ],
+  "properties": {
+    "class": {
+      "type": "string"
+    },
+    "purpose": {
+      "const": "diagnostic_counts_not_reclaim_estimates"
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "omitted_roots": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "roots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "complete",
+          "visited_entries",
+          "excluded_entries",
+          "coverage",
+          "buckets",
+          "unbucketed_entries"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "visited_entries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "excluded_entries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "coverage": {
+            "const": "prescribed_depth_and_exclusions"
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "visited_entries"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "visited_entries": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "unbucketed_entries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": "string"
+          },
+          "budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "phase",
+              "kind",
+              "limit",
+              "consumed",
+              "traversal_unit",
+              "stopped_path",
+              "complete"
+            ],
+            "properties": {
+              "phase": {
+                "const": "census"
+              },
+              "kind": {
+                "enum": [
+                  "entries",
+                  "depth"
+                ]
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "consumed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "traversal_unit": {
+                "type": "string"
+              },
+              "stopped_path": {
+                "type": "string"
+              },
+              "complete": {
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

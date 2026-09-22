@@ -14,10 +14,10 @@ func TestBundledSchemasAreJSONObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 56 includes the judgment-v1 document, storage judge result, and services
+	// 58 includes the judgment-v1 document, storage judge result, and services
 	// diagnostics schemas.
-	if len(paths) != 57 {
-		t.Fatalf("bundled document count=%d want=57", len(paths))
+	if len(paths) != 58 {
+		t.Fatalf("bundled document count=%d want=58", len(paths))
 	}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {

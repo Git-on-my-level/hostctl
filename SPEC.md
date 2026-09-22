@@ -2352,3 +2352,19 @@ not attest loaded memory, signature validity or trust. The envelope separately
 identifies the effective prescription. The existing installer's `--check` mode
 runs the candidate's metadata-only admission and emits its structured result
 before provisioning or activation. It preserves native installation authority.
+
+`storage census --class NAME` is an explicit read-only diagnostic walk, never a
+status prerequisite. It counts visited descendants by first-level subtree under
+the prescribed root depth and exclusions, with no candidate safety verdict or
+reclaim estimate. Each root has the existing entry budget; the command has a
+30-second cooperative deadline and 128-root limit. Up to 64 named buckets are
+reported per root; excess entries are counted explicitly as unbucketed. Missing
+or partial observations return exit 3 with incomplete coverage and error/budget
+evidence. Pruned descendants are not counted. Neither a partial count nor an
+exclusion grants cleanup permission. No class lock or storage-adapter probe is
+needed; native filesystem changes can still invalidate this diagnostic snapshot.
+
+Deferred actions caused solely by a known apply budget carry the existing
+`apply_budget_limited` reason. Receipt retention distinguishes budget deferral,
+safety retention and their combination. Missing or null outcome-detail members
+are invalid evidence; they cannot be decoded as zero failures.

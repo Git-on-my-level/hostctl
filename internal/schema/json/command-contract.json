@@ -602,6 +602,14 @@
             "status"
           ],
           "topic": "workspace.status"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "census"
+          ],
+          "topic": "storage.census"
         }
       ]
     },
@@ -1552,6 +1560,27 @@
       "required_flags": [
         "--ref"
       ]
+    },
+    "storage.census": {
+      "argv": [
+        "storage",
+        "census"
+      ],
+      "flags": [
+        "--config",
+        "--class"
+      ],
+      "required_flags": [
+        "--class"
+      ],
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [
+        0,
+        3,
+        4
+      ],
+      "result_schema": "hostctl/storage-census/1.0"
     }
   }
 }
