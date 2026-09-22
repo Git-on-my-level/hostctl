@@ -267,4 +267,30 @@ class ReceiptMonitoring(unittest.TestCase):
                 monitor.main()
             self.assertEqual(json.loads(state.read_text()), before)
 
-if __name__=="__main__": unittest.main()
+
+class ObserveOnlyImportMutation(unittest.TestCase):
+    def test_config_refusal_does_not_write_module_bytecode(self):
+        import os
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = Path(__file__).parent
+            for name in ("maintenance_monitor.py", "maintenance_sources.py"):
+                shutil.copyfile(source / name, root / name)
+            config = root / "config.json"
+            config.write_text('{"hosts": []}')
+            env = os.environ.copy()
+            env.pop("PYTHONDONTWRITEBYTECODE", None)
+            result = subprocess.run([sys.executable, str(root / "maintenance_monitor.py"),
+                "--config", str(config), "--observe-only", "--json"],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((root / "__pycache__").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

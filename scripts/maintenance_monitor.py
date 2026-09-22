@@ -16,9 +16,13 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
+
+# Observation imports must not create __pycache__ beside the installed reader.
+sys.dont_write_bytecode = True
 
 MAX_CAPTURE_BYTES = 2**20
 COMMAND_TIMEOUT_SECONDS = 25
