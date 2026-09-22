@@ -91,6 +91,8 @@ def policy(records, state, now):
         bad = rec["state"] in ("FAILING", "UNREACHABLE")
         if rec["state"] == "PENDING":
             # Unfinished is not verified recovery and must not clear an alert.
+            # It still breaks a streak of consecutive failing observations.
+            old["bad_streak"] = 0
             continue
         if not bad:
             if old.get("alerting"):

@@ -29,6 +29,14 @@ class ReceiptMonitoring(unittest.TestCase):
         self.assertEqual(monitor.policy([rec],state,self.now),[])
         self.assertTrue(state["hosts"]["test-host"]["alerting"])
         self.assertEqual(monitor.classify(self.env,self.host,self.now+601)["state"],"FAILING")
+    def test_pending_breaks_failure_confirmation_streak(self):
+        bad=dict(host="test-host",state="FAILING",faults=["one:failed"])
+        pending=dict(host="test-host",state="PENDING",faults=[])
+        state={}
+        self.assertEqual(monitor.policy([bad],state,self.now),[])
+        self.assertEqual(monitor.policy([pending],state,self.now+60),[])
+        self.assertEqual(monitor.policy([bad],state,self.now+120),[])
+        self.assertIn("ALERT",monitor.policy([bad],state,self.now+180)[0])
     def test_paging_confirmation_dedupe_and_recovery(self):
         rec=dict(host="test-host",state="FAILING",faults=["one:failed"]);state={}
         self.assertEqual(monitor.policy([rec],state,self.now),[])
