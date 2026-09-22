@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"hostctl/internal/app"
 	"hostctl/internal/configsource"
 	"hostctl/internal/contract"
+	"hostctl/internal/schema"
 )
 
 // TestParsedGrammarMatchesContractTable proves the accepted grammar and the
@@ -189,6 +191,10 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 	if table.SchemaVersion != contract.SchemaVersion {
 		t.Fatalf("contract table schema_version=%q want %q", table.SchemaVersion, contract.SchemaVersion)
 	}
+	resultValidator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatalf("load bundled result schemas: %v", err)
+	}
 
 	// Fixtures are expensive (git); build one per state and share them, which is
 	// safe because every command under test is read-only against --config.
@@ -259,6 +265,7 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 
 			resultRequired := command.effectiveResultSchema(invocation.variant) != ""
 			harnessAssertEnvelope(t, command, envelope, exit, invocation.variant, resultRequired)
+			harnessAssertDeclaredResultSchema(t, resultValidator, command, envelope, invocation.variant)
 
 			// requires_ready_config is a fail-closed promise: outside the ready
 			// state the command must refuse with the config exit and no result.
@@ -295,6 +302,71 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 			}
 			requestIDs[envelope.RequestID] = invocation.label()
 		})
+	}
+}
+
+// TestDeclaredResultSchemasResolveToIDs ensures every schema filename named by
+// the command table has a corresponding bundled document and $id. The matrix
+// validates emitted instances; this structural check also covers a declared
+// schema whose invocation currently emits only null results on refusals.
+func TestDeclaredResultSchemasResolveToIDs(t *testing.T) {
+	table := harnessLoadContract(t)
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatalf("load bundled result schemas: %v", err)
+	}
+	seen := map[string]string{}
+	for _, name := range harnessCommandNames(table) {
+		command := table.Commands[name]
+		for _, variant := range command.variants() {
+			filename := command.effectiveResultSchema(variant)
+			if filename == "" {
+				continue
+			}
+			id := harnessSchemaIDForFile(t, validator, filename)
+			if previous, ok := seen[filename]; ok && previous != id {
+				t.Errorf("schema file %q resolves inconsistently: %q and %q", filename, previous, id)
+			}
+			seen[filename] = id
+		}
+	}
+}
+
+// TestStorageCensusPartialResultMatchesDeclaredSchema exercises a non-success
+// result branch through the command dispatcher. It protects the regression in
+// which an incomplete census lost its root evidence before being marshalled.
+func TestStorageCensusPartialResultMatchesDeclaredSchema(t *testing.T) {
+	table := harnessLoadContract(t)
+	command := table.Commands["storage.census"]
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatalf("load bundled result schemas: %v", err)
+	}
+	configPath := harnessCensusPartialFixture(t)
+	a := &app.App{
+		Now:   func() time.Time { return harnessNow() },
+		Sleep: func(time.Duration) {},
+		Host:  harnessHost,
+		SourcePaths: func() (configsource.Paths, error) {
+			return configsource.Paths{}, fmt.Errorf("managed source unused by explicit config")
+		},
+	}
+	request, err := a.Parse([]string{"storage", "census", "--class", "cache", "--config", configPath})
+	if err != nil {
+		t.Fatalf("parse census argv: %v", err)
+	}
+	envelope, exit := a.Run(request)
+	if exit != contract.ExitPartial || envelope.OK || envelope.Result == nil {
+		t.Fatalf("partial census exit=%d ok=%v result=%T errors=%+v", exit, envelope.OK, envelope.Result, envelope.Errors)
+	}
+	harnessAssertEnvelope(t, command, envelope, exit, variantBase, true)
+	harnessAssertDeclaredResultSchema(t, validator, command, envelope, variantBase)
+	data, err := json.Marshal(envelope.Result)
+	if err != nil {
+		t.Fatalf("marshal census result: %v", err)
+	}
+	if len(data) == 0 {
+		t.Fatal("partial census result marshalled empty")
 	}
 }
 
@@ -340,6 +412,10 @@ func harnessExpectedConfigState(fixture string) string { return fixture }
 func TestDoctorDriftFailureKeepsItsResult(t *testing.T) {
 	table := harnessLoadContract(t)
 	command := table.Commands["storage.doctor"]
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatalf("load bundled result schemas: %v", err)
+	}
 	now := harnessNow()
 	root := t.TempDir()
 	// critical_free_gib above the fake adapter's 500 GiB free forces drift.
@@ -363,6 +439,7 @@ func TestDoctorDriftFailureKeepsItsResult(t *testing.T) {
 		t.Fatalf("drift exit=%d want %d errors=%+v", exit, contract.ExitRefusal, envelope.Errors)
 	}
 	harnessAssertEnvelope(t, command, envelope, exit, variantBase, false)
+	harnessAssertDeclaredResultSchema(t, validator, command, envelope, variantBase)
 	if envelope.Result == nil {
 		t.Error("drift refusal dropped its doctor result")
 	}

@@ -17,7 +17,7 @@
         "storage",
         "activity"
       ],
-      "description": "Bounded lock-free read of durable auto receipts; no storage probes. Rows are not an atomic cross-scope snapshot and do not establish liveness.",
+      "description": "Bounded lock-free read of durable auto receipts and latest eligible admission attempts; no storage probes or lock acquisition. Rows are not an atomic cross-scope snapshot and do not establish liveness.",
       "side_effect_class": "read_only",
       "requires_ready_config": false,
       "allowed_exits": [
@@ -729,7 +729,7 @@
         "--config",
         "--require"
       ],
-      "result_schema": "capabilities.schema.json"
+      "result_schema": "capabilities-nonstorage.schema.json"
     },
     "capabilities.packages": {
       "argv": [
@@ -749,7 +749,7 @@
         "--config",
         "--require"
       ],
-      "result_schema": "capabilities.schema.json"
+      "result_schema": "capabilities-nonstorage.schema.json"
     },
     "capabilities.managed-files": {
       "argv": [
@@ -769,7 +769,7 @@
         "--config",
         "--require"
       ],
-      "result_schema": "capabilities.schema.json"
+      "result_schema": "capabilities-nonstorage.schema.json"
     },
     "capabilities.services": {
       "argv": [
@@ -789,7 +789,7 @@
         "--config",
         "--require"
       ],
-      "result_schema": "capabilities.schema.json"
+      "result_schema": "capabilities-nonstorage.schema.json"
     },
     "secrets.status": {
       "argv": [
@@ -1289,7 +1289,7 @@
         "supervisor",
         "plan"
       ],
-      "description": "Derive a frozen supervisor plan for install, enable, disable, remove, cutover, or reverse. Produces no host mutation.",
+      "description": "Derive a frozen supervisor plan for install, enable, disable, remove, cutover, reverse, or native run submission. Produces no host mutation.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [

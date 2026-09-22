@@ -69,7 +69,7 @@ func (a *App) runSupervisorCapabilities(request Request, source config.Source, e
 	now := a.Now()
 	state, err := a.observeSupervisorAt(source, now)
 	if err != nil {
-		state = supervisor.State{Available: false, Adapter: "unavailable", Evidence: err.Error(), Run: supervisor.RunState{Status: "never_inspected", Command: "storage auto", Freshness: supervisor.FreshnessState{Expected: true, Status: "unknown", MaxAgeSeconds: 26 * 60 * 60}, Evidence: []string{err.Error()}, Constraints: []string{"hostctl execution outcome was not inspected"}}}
+		state = supervisor.State{Drift: []supervisor.Drift{}, Available: false, Adapter: "unavailable", Evidence: err.Error(), Run: supervisor.RunState{Status: "never_inspected", Command: "storage auto", Freshness: supervisor.FreshnessState{Expected: true, Status: "unknown", MaxAgeSeconds: 26 * 60 * 60}, Evidence: []string{err.Error()}, Constraints: []string{"hostctl execution outcome was not inspected"}}}
 	}
 	set := supervisorCapabilities(state, now)
 	if validationErr := contract.ValidateCapabilities(set, contract.SupervisorBaselines, now); validationErr != nil {
@@ -181,5 +181,9 @@ func (a *App) runSupervisorApply(request Request, source config.Source, envelope
 	}
 	state := adapter.Observe(spec, paths, artifacts)
 	envelope.Result = map[string]any{"operation": plan.Operation, "mutated": true, "state": state, "plan_digest": plan.Digest}
+	if plan.Operation == "run" {
+		envelope.Result.(map[string]any)["execution"] = "native_request_accepted_completion_unverified"
+		envelope.Result.(map[string]any)["observation_command"] = []string{"hostctl", "storage", "activity"}
+	}
 	return envelope, contract.ExitOK
 }

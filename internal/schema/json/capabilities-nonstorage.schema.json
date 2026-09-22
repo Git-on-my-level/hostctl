@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/capabilities-nonstorage-result/1.0",
+  "oneOf": [
+    {"$ref": "#/$defs/secrets_result"},
+    {"$ref": "#/$defs/packages_result"},
+    {"$ref": "#/$defs/managed_files_result"},
+    {"$ref": "#/$defs/services_result"}
+  ],
+  "$defs": {
+    "constraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "basis", "evidence", "evidence_kind"],
+      "properties": {
+        "value": {},
+        "basis": {"enum": ["probe", "implementation", "config", "inferred", "unknown"]},
+        "evidence": {"type": ["string", "null"]},
+        "evidence_kind": {"enum": ["direct", "guarantee", "config", "inferred", "unknown"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"basis": {"const": "probe"}}}, "then": {"properties": {"evidence": {"type": "string", "minLength": 1}, "evidence_kind": {"const": "direct"}}}},
+        {"if": {"properties": {"basis": {"const": "implementation"}}}, "then": {"properties": {"evidence": {"type": "string", "minLength": 1}, "evidence_kind": {"const": "guarantee"}}}},
+        {"if": {"properties": {"basis": {"const": "config"}}}, "then": {"properties": {"evidence": {"type": "string", "minLength": 1}, "evidence_kind": {"const": "config"}}}},
+        {"if": {"properties": {"basis": {"const": "inferred"}}}, "then": {"properties": {"evidence_kind": {"const": "inferred"}}}},
+        {"if": {"properties": {"basis": {"const": "unknown"}}}, "then": {"properties": {"evidence": {"type": "null"}, "evidence_kind": {"const": "unknown"}}}}
+      ]
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "executable", "constraints", "probed_at", "valid_until", "probe_state"],
+      "properties": {
+        "status": {"enum": ["supported", "degraded", "unavailable"]},
+        "executable": {"type": "boolean"},
+        "constraints": {"type": "object", "additionalProperties": {"$ref": "#/$defs/constraint"}},
+        "probed_at": {"type": "string", "format": "date-time"},
+        "valid_until": {"type": "string", "format": "date-time"},
+        "probe_state": {"enum": ["complete", "partial", "failed", "timeout"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"status": {"const": "supported"}}}, "then": {"properties": {"executable": {"const": true}, "probe_state": {"const": "complete"}}}}
+      ]
+    },
+    "requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requirement", "matched", "actual", "basis"],
+      "properties": {
+        "requirement": {"type": "string"},
+        "matched": {"type": "boolean"},
+        "actual": {},
+        "basis": {"type": ["string", "null"]}
+      }
+    },
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class", "adapter", "capabilities", "requirements"],
+      "properties": {
+        "class": {"type": "string"},
+        "adapter": {"type": "string"},
+        "capabilities": {"type": "object", "additionalProperties": {"$ref": "#/$defs/capability"}},
+        "requirements": {"type": "array", "items": {"$ref": "#/$defs/requirement"}}
+      }
+    },
+    "secrets_result": {
+      "allOf": [
+        {"$ref": "#/$defs/base"},
+        {"type": "object", "properties": {
+          "class": {"const": "secrets"},
+          "capabilities": {"type": "object", "additionalProperties": false, "required": ["secret_list", "secret_presence", "secret_verify", "secret_get", "secret_set"], "properties": {
+            "secret_list": {"$ref": "#/$defs/capability"},
+            "secret_presence": {"$ref": "#/$defs/capability"},
+            "secret_verify": {"$ref": "#/$defs/capability"},
+            "secret_get": {"$ref": "#/$defs/capability"},
+            "secret_set": {"$ref": "#/$defs/capability"}
+          }}
+        }}
+      ]
+    },
+    "packages_result": {
+      "allOf": [
+        {"$ref": "#/$defs/base"},
+        {"type": "object", "properties": {
+          "class": {"const": "packages"},
+          "capabilities": {"type": "object", "additionalProperties": false, "required": ["package_list", "package_presence", "package_catalog_state"], "properties": {
+            "package_list": {"$ref": "#/$defs/capability"},
+            "package_presence": {"$ref": "#/$defs/capability"},
+            "package_catalog_state": {"$ref": "#/$defs/capability"}
+          }}
+        }}
+      ]
+    },
+    "managed_files_result": {
+      "allOf": [
+        {"$ref": "#/$defs/base"},
+        {"type": "object", "properties": {
+          "class": {"const": "managed-files"},
+          "capabilities": {"type": "object", "additionalProperties": false, "required": ["managed_file_list", "managed_file_status", "managed_file_plan", "managed_file_apply", "managed_file_reverse"], "properties": {
+            "managed_file_list": {"$ref": "#/$defs/capability"},
+            "managed_file_status": {"$ref": "#/$defs/capability"},
+            "managed_file_plan": {"$ref": "#/$defs/capability"},
+            "managed_file_apply": {"$ref": "#/$defs/capability"},
+            "managed_file_reverse": {"$ref": "#/$defs/capability"}
+          }}
+        }}
+      ]
+    },
+    "services_result": {
+      "allOf": [
+        {"$ref": "#/$defs/base"},
+        {"type": "object", "properties": {
+          "class": {"const": "services"},
+          "capabilities": {"type": "object", "additionalProperties": false, "required": ["service_list", "service_state", "service_diagnostics"], "properties": {
+            "service_list": {"$ref": "#/$defs/capability"},
+            "service_state": {"$ref": "#/$defs/capability"},
+            "service_diagnostics": {"$ref": "#/$defs/capability"}
+          }}
+        }}
+      ]
+    }
+  }
+}

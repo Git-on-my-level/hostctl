@@ -114,6 +114,12 @@ func (j *judgmentAdapter) Apply(op string, s config.Supervisor, p Paths, a []Art
 	if !artifactsIdentityEqual(a, expected) {
 		return fmt.Errorf("judgment supervisor artifacts differ from derivation")
 	}
+	if op == "run" {
+		if j.only {
+			return fmt.Errorf("no storage-auto unit is prescribed")
+		}
+		return j.Adapter.Apply(op, s, p, auto)
+	}
 	if !j.only {
 		if err = j.Adapter.Apply(op, s, p, auto); err != nil {
 			return err

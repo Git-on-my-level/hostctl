@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Receipt consumer for an existing scheduler; fleet facts live in --config.
+"""Receipt consumer for existing schedulers; fleet facts live in --config.
 
 No discovery walk, cleanup, supervisor changes, or outbound notifications.
+Configured wrapper receipts and optional hostctl supervisor capability probes
+are read-only observations; transport and maintenance health stay separate.
 Stdout contains deduplicated alert/recovery lines for the incumbent scheduler.
 --observe-only --json performs no monitor-state writes or alert delivery.
 """
@@ -12,8 +14,14 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import tempfile
+import time
+
+
+MAX_CAPTURE_BYTES = 2**20
+COMMAND_TIMEOUT_SECONDS = 25
 
 
 def stamp(value):
@@ -24,24 +32,235 @@ def stamp(value):
         return None
 
 
+def iso_at(now):
+    return datetime.fromtimestamp(now, timezone.utc).isoformat()
+
+
+def _verified_record(host, state, faults, now):
+    """Create a record for a completed, parseable hostctl observation.
+
+    ``state`` remains the historical top-level field used by the alert policy.
+    ``availability`` and ``maintenance_state`` make its two meanings explicit
+    to JSON consumers without changing the existing alert text contract.
+    """
+    return {
+        "host": host["name"],
+        "state": state,
+        "maintenance_state": state,
+        "availability": "available",
+        "availability_fault": None,
+        "observation_status": "verified",
+        "observed_at": iso_at(now),
+        "faults": sorted(set(faults)),
+        "pending": [],
+    }
+
+
+def _age(seconds_at, now):
+    parsed = stamp(seconds_at)
+    if parsed is None or now < parsed:
+        return None
+    return int(now - parsed)
+
+
+def _scope_evidence(rows, now):
+    """Keep bounded, receipt-age evidence without retaining full result rows."""
+    evidence = []
+    for row in rows[:128]:
+        if not isinstance(row, dict):
+            continue
+        receipt_verified = row.get("receipt_verified") is True
+        health = row.get("health") if isinstance(row.get("health"), dict) else {}
+        state = health.get("state") if isinstance(health.get("state"), dict) else {}
+        last = state.get("last") if isinstance(state.get("last"), dict) else {}
+        completed_at = (row.get("completed_at") or last.get("completed_at")) if receipt_verified else None
+        outcome = (row.get("outcome") or last.get("outcome")) if receipt_verified else None
+        evidence.append({
+            "scope": row.get("scope"),
+            "receipt_verified": receipt_verified,
+            "outcome": outcome,
+            "completed_at": completed_at,
+            "age_seconds": _age(completed_at, now),
+        })
+    return evidence
+
+
+def _safe_admission_code(value):
+    if isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,127}", value):
+        return value
+    return "unknown"
+
+
+def _admission_observation(label, row, completed_at, now, enabled):
+    """Inspect admission independently of execution receipt health."""
+    if not enabled:
+        return [], None
+    admission = row.get("admission")
+    if row.get("admission_verified") is not True or not isinstance(admission, dict):
+        return [label + ":admission_unavailable"], {
+            "scope": label, "verified": False, "outcome": None, "code": None,
+        }
+    outcome = admission.get("outcome")
+    code = _safe_admission_code(admission.get("code"))
+    evidence = {
+        "scope": label, "verified": True, "outcome": outcome,
+        "code": code if outcome == "refused" else None,
+        "started_at": admission.get("started_at"),
+        "completed_at": admission.get("completed_at"),
+    }
+    faults = []
+    started = stamp(admission.get("started_at"))
+    if started is None:
+        return [label + ":admission_invalid_time"], evidence
+    if outcome in ("admitted", "refused"):
+        completed = stamp(admission.get("completed_at"))
+        if completed is None or completed < started or completed > now:
+            faults.append(label + ":admission_invalid_time")
+        else:
+            if outcome == "refused":
+                faults.append(label + ":admission_refused:" + code)
+            receipt_completed = stamp(completed_at)
+            if receipt_completed is not None and started > receipt_completed:
+                faults.append(label + ":admission_newer_than_receipt")
+    elif outcome == "attempted":
+        if admission.get("completed_at") not in (None, ""):
+            faults.append(label + ":admission_invalid_time")
+        receipt_completed = stamp(completed_at)
+        if receipt_completed is not None and started > receipt_completed:
+            faults.append(label + ":admission_newer_than_receipt")
+    else:
+        faults.append(label + ":admission_invalid_outcome")
+    return faults, evidence
+
+
+def _unverified_record(host, fault, *, availability, availability_fault=None,
+                       returncode=None):
+    """Create a bounded diagnostic for an unavailable/unverified observation."""
+    record = {
+        "host": host["name"],
+        # Preserve the pre-existing state vocabulary for the Hermes policy.
+        # Consumers must use maintenance_state to avoid treating this as health.
+        "state": "UNREACHABLE",
+        "maintenance_state": "UNKNOWN",
+        "availability": availability,
+        "availability_fault": availability_fault or fault,
+        "observation_status": "unverified",
+        "observed_at": None,
+        "faults": [fault],
+        "pending": [],
+    }
+    if returncode is not None:
+        record["command_exit_code"] = returncode
+    return record
+
+
+def _terminate(proc):
+    """Stop a bounded probe and reap it, including an SSH child process."""
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except (OSError, ProcessLookupError):
+        pass
+    try:
+        proc.wait(timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        proc.kill()
+        proc.wait()
+
+
+def run_bounded(command, *, timeout=COMMAND_TIMEOUT_SECONDS,
+                max_bytes=MAX_CAPTURE_BYTES):
+    """Run a probe with bounded disk capture and no diagnostic output capture.
+
+    The caller receives either a completed ``(returncode, bytes)`` tuple or a
+    small failure reason. Stderr is intentionally discarded because host
+    output can contain paths, provider details, or credentials.
+    """
+    try:
+        with tempfile.TemporaryFile() as output:
+            kwargs = {"stdout": output, "stderr": subprocess.DEVNULL}
+            if os.name == "posix":
+                kwargs["start_new_session"] = True
+            proc = subprocess.Popen(command, **kwargs)
+            deadline = time.monotonic() + timeout
+            failure = None
+            while proc.poll() is None:
+                size = os.fstat(output.fileno()).st_size
+                if size > max_bytes:
+                    failure = "activity_output_limit"
+                    _terminate(proc)
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    failure = "ssh_timeout" if command and command[0] == "ssh" else "hostctl_timeout"
+                    _terminate(proc)
+                    break
+                time.sleep(min(0.05, remaining))
+            returncode = proc.returncode
+            if failure is not None:
+                return None, failure
+            size = os.fstat(output.fileno()).st_size
+            if size > max_bytes:
+                return None, "activity_output_limit"
+            output.seek(0)
+            return returncode, output.read(max_bytes + 1)
+    except OSError:
+        return None, "ssh_unavailable" if command and command[0] == "ssh" else "hostctl_unavailable"
+
+
 def classify(envelope, host, now):
+    if not isinstance(envelope, dict):
+        return _unverified_record(host, "activity_invalid_envelope", availability="available")
+    limits = envelope.get("limits")
+    result = envelope.get("result")
     if (envelope.get("command") != "storage.activity" or envelope.get("ok") is not True
-            or envelope.get("limits", {}).get("limited") is not False):
-        return {"host": host["name"], "state": "FAILING", "faults": ["activity_incomplete"]}
-    result = envelope.get("result", {})
+            or not isinstance(limits, dict) or limits.get("limited") is not False
+            or not isinstance(result, dict) or not isinstance(result.get("rows"), list)
+            or any(not isinstance(row, dict) for row in result.get("rows", []))):
+        return _unverified_record(host, "activity_invalid_envelope", availability="available")
     rows = result.get("rows", [])
     faults, pending = [], []
+    all_receipts_verified = True
+    admission_evidence = []
+    admission_coverage = result.get("admission_coverage")
+    admission_ready = admission_coverage == "eligible_auto_attempts_after_ready_and_claim_gates"
     if result.get("coverage") != "prescribed_auto_classes":
         faults.append("coverage_unknown")
     for scope in host["scopes"]:
         label = scope or "whole_host"
         matches = [r for r in rows if r.get("scope") == scope]
-        if len(matches) != 1 or matches[0].get("receipt_verified") is not True:
+        if len(matches) != 1:
             faults.append(label + ":receipt_unavailable")
+            all_receipts_verified = False
             continue
         row = matches[0]
         health = row.get("health", {})
-        last = health.get("state", {}).get("last", {})
+        completed_at = None
+        if isinstance(health, dict):
+            health_state = health.get("state", {})
+            if isinstance(health_state, dict):
+                last = health_state.get("last", {})
+                if isinstance(last, dict):
+                    completed_at = last.get("completed_at")
+        admission_faults, admission_record = _admission_observation(
+            label, row, completed_at, now, admission_ready)
+        faults.extend(admission_faults)
+        if admission_record is not None:
+            admission_evidence.append(admission_record)
+        if row.get("receipt_verified") is not True:
+            faults.append(label + ":receipt_unavailable")
+            all_receipts_verified = False
+            continue
+        if not isinstance(health, dict):
+            return _unverified_record(host, "activity_invalid_envelope", availability="available")
+        health_state = health.get("state", {})
+        if not isinstance(health_state, dict):
+            return _unverified_record(host, "activity_invalid_envelope", availability="available")
+        last = health_state.get("last", {})
+        if not isinstance(last, dict):
+            return _unverified_record(host, "activity_invalid_envelope", availability="available")
         # A config update is explicit drift, not permission to certify old work.
         if row.get("prescription_match") != "same":
             faults.append(label + ":prescription_not_current")
@@ -57,30 +276,149 @@ def classify(envelope, host, now):
             faults.append(label + ":stale_or_invalid_time")
         elif health.get("healthy") is not True:
             assessment = health.get("assessment", {})
+            if not isinstance(assessment, dict):
+                return _unverified_record(host, "activity_invalid_envelope", availability="available")
             faults.append(label + ":" + health.get("status", "unknown") + ":" + assessment.get("execution", "unknown"))
-    return {"host": host["name"], "state": "FAILING" if faults else "PENDING" if pending else "GREEN",
-            "faults": sorted(set(faults)), "pending": pending}
+    state = "FAILING" if faults else "PENDING" if pending else "GREEN"
+    record = _verified_record(host, state, faults, now)
+    if not all_receipts_verified:
+        # The alert state is failing, but execution health is unknown until
+        # every expected receipt is observed. Do not fabricate health from a
+        # stale or missing sibling receipt.
+        record["maintenance_state"] = "UNKNOWN"
+    record["pending"] = pending
+    record["scope_evidence"] = _scope_evidence(rows, now)
+    if admission_coverage is not None:
+        record["admission_coverage"] = admission_coverage
+        record["admission_evidence"] = admission_evidence[:128]
+    return record
+
+
+def _supervisor_command(host):
+    if host["mode"] == "local":
+        return [str(Path.home()/".local/bin/hostctl"), "capabilities", "supervisor"]
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+            "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
+            host["name"], '"$HOME/.local/bin/hostctl" capabilities supervisor']
+
+
+def observe_supervisor(host):
+    """Read optional hostctl-owned scheduling evidence without mutating it."""
+    command = _supervisor_command(host)
+    returncode, payload_or_fault = run_bounded(command)
+    if returncode is None:
+        fault = payload_or_fault
+        return {
+            "status": "unverified",
+            "availability": "unavailable" if fault in ("ssh_timeout", "ssh_unavailable") else "available",
+            "faults": ["scheduler:" + fault],
+        }
+    if returncode != 0:
+        availability = "available" if host["mode"] == "local" else "unknown"
+        fault = "scheduler_command_failed" if host["mode"] == "local" else "scheduler_ssh_or_command_failed"
+        return {"status": "unverified", "availability": availability,
+                "faults": ["scheduler:" + fault], "command_exit_code": returncode}
+    try:
+        envelope = json.loads(payload_or_fault)
+        limits = envelope.get("limits")
+        result = envelope.get("result")
+        state = result.get("state") if isinstance(result, dict) else None
+        if (not isinstance(envelope, dict) or envelope.get("command") != "capabilities.supervisor"
+                or envelope.get("ok") is not True or not isinstance(limits, dict)
+                or limits.get("limited") is not False or not isinstance(state, dict)
+                or type(state.get("available")) is not bool
+                or type(state.get("installed")) is not bool
+                or type(state.get("loaded")) is not bool
+                or not isinstance(state.get("drift"), list)):
+            raise ValueError("scheduler_invalid_envelope")
+    except (TypeError, ValueError, AttributeError):
+        return {"status": "unverified", "availability": "available",
+                "faults": ["scheduler:invalid_envelope"]}
+    faults = []
+    if state["available"] is not True:
+        faults.append("scheduler:unavailable")
+    if state["installed"] is not True:
+        faults.append("scheduler:not_installed")
+    if state["loaded"] is not True:
+        faults.append("scheduler:not_loaded")
+    if state["drift"]:
+        faults.append("scheduler:drift")
+    return {"status": "verified", "availability": "available",
+            "state": "GREEN" if not faults else "FAILING", "faults": faults,
+            "available": state["available"], "installed": state["installed"],
+            "loaded": state["loaded"], "drift": state["drift"],
+            "evidence": str(state.get("evidence", ""))[:1024],
+            "evidence_truncated": len(str(state.get("evidence", ""))) > 1024}
+
+
+def _attach_supervisor(record, host):
+    scheduler = observe_supervisor(host)
+    record["scheduler"] = scheduler
+    faults = list(record.get("faults", []))
+    faults.extend(scheduler.get("faults", []))
+    if scheduler.get("faults"):
+        record["faults"] = sorted(set(faults))
+        # Scheduler evidence is an independent gate. A pending receipt cannot
+        # mask an unloaded or drifting hostctl unit. Keep the maintenance
+        # dimension intact so callers can see that the receipt itself was
+        # green/pending while the scheduler gate failed.
+        record["state"] = "FAILING"
+    return record
 
 
 def gather(host, now):
+    if host.get("receipt_source", "activity") == "wrapper_v1":
+        try:
+            from maintenance_sources import observe_local
+            source_record = observe_local(host, now)
+            state = source_record["state"]
+            if state not in ("GREEN", "FAILING", "PENDING"):
+                raise ValueError("wrapper_invalid_state")
+            record = _verified_record(host, state, source_record.get("faults", []), now)
+            record["pending"] = source_record.get("pending", [])
+            for key in ("rows", "receipt_source", "assurance"):
+                if key in source_record:
+                    record[key] = source_record[key]
+            record["scope_evidence"] = _scope_evidence(source_record.get("rows", []), now)
+            if any(item.get("receipt_verified") is not True
+                   for item in source_record.get("rows", []) if isinstance(item, dict)):
+                record["maintenance_state"] = "UNKNOWN"
+            return record
+        except (ImportError, OSError, TypeError, ValueError, KeyError, AttributeError):
+            return _unverified_record(host, "wrapper_observation_failed", availability="available")
     if host["mode"] == "local":
         command = [str(Path.home()/".local/bin/hostctl"), "storage", "activity"]
     else:
         command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
                    "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
                    host["name"], '"$HOME/.local/bin/hostctl" storage activity']
+    returncode, payload_or_fault = run_bounded(command)
+    if returncode is None:
+        fault = payload_or_fault
+        return _unverified_record(
+            host,
+            fault,
+            availability="unavailable" if fault in ("ssh_timeout", "ssh_unavailable") else "available",
+        )
+    if returncode != 0:
+        # A completed local process proves local availability. SSH's 255 is
+        # deliberately reported as unknown: it can mean transport refusal or
+        # a remote command that chose the same exit code.
+        availability = "available" if host["mode"] == "local" else "unknown"
+        fault = "activity_command_failed" if host["mode"] == "local" else "ssh_or_command_failed"
+        return _unverified_record(host, fault, availability=availability,
+                                  returncode=returncode)
     try:
-        # Keep memory bounded even if a transport emits unexpected diagnostics.
-        with tempfile.TemporaryFile() as output:
-            proc = subprocess.run(command, stdout=output, stderr=subprocess.DEVNULL, timeout=25)
-            size = output.tell()
-            if proc.returncode != 0 or size > 2**20:
-                raise ValueError("command_failed_or_output_limit")
-            output.seek(0)
-            envelope = json.load(output)
-        return classify(envelope, host, now)
-    except (OSError, ValueError, subprocess.TimeoutExpired, TypeError, KeyError, AttributeError):
-        return {"host": host["name"], "state": "UNREACHABLE", "faults": ["activity_unavailable"]}
+        envelope = json.loads(payload_or_fault)
+    except (TypeError, ValueError):
+        return _unverified_record(host, "activity_invalid_envelope", availability="available")
+    try:
+        record = classify(envelope, host, now)
+        if host.get("supervisor_source") == "hostctl":
+            return _attach_supervisor(record, host)
+        return record
+    except (TypeError, KeyError, AttributeError):
+        return _unverified_record(host, "activity_invalid_envelope", availability="available")
 
 
 def policy(records, state, now):
@@ -88,13 +426,51 @@ def policy(records, state, now):
     hosts = state.setdefault("hosts", {})
     for rec in records:
         old = hosts.setdefault(rec["host"], {})
-        bad = rec["state"] in ("FAILING", "UNREACHABLE")
-        if rec["state"] == "PENDING":
+        # Keep the last parseable receipt separate from the current probe.
+        # A transport failure can show this historical observation for
+        # diagnosis, but it can never turn the current record green.
+        if (rec.get("observation_status") == "verified"
+                and rec.get("maintenance_state") in ("GREEN", "FAILING", "PENDING")):
+            snapshot = {
+                "state": rec["maintenance_state"],
+                "monitor_state": rec["state"],
+                "maintenance_state": rec["maintenance_state"],
+                "faults": list(rec.get("faults", [])),
+                "observed_at": rec.get("observed_at"),
+                "scope_evidence": rec.get("scope_evidence", []),
+            }
+            old["last_verified_observation"] = snapshot
+            rec["last_verified_observation"] = dict(snapshot, age_seconds=0,
+                                                      historical=False)
+        else:
+            snapshot = old.get("last_verified_observation")
+            if isinstance(snapshot, dict) and stamp(snapshot.get("observed_at")) is not None:
+                age = max(0, int(now - stamp(snapshot["observed_at"])))
+                historical = dict(snapshot, age_seconds=age, historical=True)
+                evidence = []
+                for item in snapshot.get("scope_evidence", []):
+                    if isinstance(item, dict):
+                        current = dict(item)
+                        current["age_seconds"] = _age(current.get("completed_at"), now)
+                        evidence.append(current)
+                historical["scope_evidence"] = evidence
+                rec["last_verified_observation"] = historical
+        availability = rec.get("availability", "available")
+        maintenance_state = rec.get("maintenance_state", rec.get("state"))
+        # A record can only recover when both transport and maintenance are
+        # current and verified. Keep the old state field in the fallback so
+        # records produced by the previous monitor remain valid.
+        bad = (rec.get("state") in ("FAILING", "UNREACHABLE")
+               or maintenance_state in ("FAILING", "UNKNOWN")
+               or availability in ("unavailable", "unknown"))
+        scheduler_faults = rec.get("scheduler", {}).get("faults", [])
+        if (maintenance_state == "PENDING" and availability == "available"
+                and not scheduler_faults):
             # Unfinished is not verified recovery and must not clear an alert.
             # It still breaks a streak of consecutive failing observations.
             old["bad_streak"] = 0
             continue
-        if not bad:
+        if not bad and maintenance_state == "GREEN" and availability == "available":
             if old.get("alerting"):
                 lines.append(f"[hostctl] RECOVERY {rec['host']} -> GREEN")
             old.update(alerting=False, bad_streak=0, failure_signature=None)
@@ -113,6 +489,10 @@ def policy(records, state, now):
 
 
 def load_config(path):
+    try:
+        from maintenance_sources import validate_host
+    except ImportError:
+        validate_host = None
     value = json.loads(Path(path).read_text())
     hosts = value["hosts"]
     if not isinstance(hosts, list) or not 1 <= len(hosts) <= 32:
@@ -132,6 +512,10 @@ def load_config(path):
         for key in ("stale_after_seconds", "max_run_seconds"):
             if type(host[key]) is not int or host[key] <= 0:
                 raise ValueError("expected positive cadence/run budget")
+        if validate_host is not None:
+            validate_host(host)
+        elif host.get("receipt_source", "activity") == "wrapper_v1":
+            raise ValueError("wrapper receipt reader unavailable")
     return hosts
 
 
@@ -163,13 +547,19 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         records = list(pool.map(lambda h: gather(h, now), hosts))
     lines = []
-    if not args.observe_only:
+    state = {"hosts": {}}
+    if args.state is not None:
         try:
             state = json.loads(args.state.read_text())
             if not isinstance(state.get("hosts"), dict):
                 raise ValueError("invalid monitor state")
         except FileNotFoundError:
             state = {"hosts": {}}
+    if args.observe_only:
+        # policy only decorates records from a read-only snapshot here. It is
+        # intentionally not allowed to mutate or persist that snapshot.
+        policy(records, state, now)
+    else:
         lines = policy(records, state, now)
         save_state(args.state, state)
     if args.json:

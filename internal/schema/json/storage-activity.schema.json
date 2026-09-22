@@ -6,6 +6,7 @@
   "required": [
     "observation",
     "coverage",
+    "admission_coverage",
     "class_count",
     "rows",
     "liveness",
@@ -20,6 +21,9 @@
         "not_configured",
         "prescribed_auto_classes"
       ]
+    },
+    "admission_coverage": {
+      "const": "eligible_auto_attempts_after_ready_and_claim_gates"
     },
     "class_count": {
       "type": "integer",
@@ -63,8 +67,34 @@
           },
           "receipt_verified": {
             "type": "boolean"
+          },
+          "admission_path": {
+            "type": "string"
+          },
+          "admission": {
+            "anyOf": [
+              {"$ref": "hostctl/maintenance-admission/1.0"},
+              {"type": "null"}
+            ]
+          },
+          "admission_verified": {
+            "type": "boolean"
+          },
+          "admission_error": {
+            "type": "string",
+            "minLength": 1
           }
-        }
+        },
+        "required": [
+          "scope",
+          "receipt_path",
+          "health",
+          "prescription_match",
+          "receipt_verified",
+          "admission_path",
+          "admission",
+          "admission_verified"
+        ]
       }
     }
   }

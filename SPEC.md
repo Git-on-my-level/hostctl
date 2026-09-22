@@ -1893,11 +1893,22 @@ synchronized enrollment and refuses custom enrollment roots rather than guessing
 
 **Command surface.** `capabilities supervisor` and the supervisor projection in
 `storage doctor` are read-only. Mutation is two-step: `supervisor plan
---operation <install|enable|disable|remove|cutover|reverse>` emits the exact
+--operation <install|enable|disable|remove|cutover|reverse|run>` emits the exact
 derived artifacts and previous-authority identity, and `supervisor apply --plan
 <path>` re-derives and verifies that artifact before acting. Cutover and reverse
 are therefore individually reviewable operations rather than modes hidden in
 installation or doctor.
+
+The `run` operation submits the installed, unchanged derived storage one-shot
+through the native user supervisor, so execution can outlive an agent tool call.
+It never creates a new unit, starts an incumbent, restarts an active invocation,
+or runs the judgment publisher. Native acceptance is not completion: apply
+reports `native_request_accepted_completion_unverified`; callers must observe
+`storage activity` for a newer matching execution receipt. Launchd uses
+`kickstart` without the restart flag; systemd uses `start --no-block` and requires
+an active timer. Unsupported or unavailable supervisor domains refuse, including
+system-scope mutation, rather than falling back to a detached shell. Existing
+incumbent wrappers remain under their native owner's execution interface.
 
 ## 12A. Class: managed-files (v1 mutation graduation)
 
@@ -2297,6 +2308,21 @@ incompleteness and does not veto deletion. Registered linked worktrees still use
 origin containment and use one directory-unit removal; all other gates remain.
 
 ### Storage operational receipt reads
+
+Eligible `storage auto` invocations publish a separate latest-attempt admission
+receipt after ready-config and required-claim gates, before attempting the
+storage lock. This bounded evidence distinguishes a lock refusal from no
+observed invocation; it is not execution health or a history of every attempt.
+Writers serialize only the short admission transaction under a distinct bounded
+receipt lock and release it before acquiring the unchanged storage lock. They
+never replace or synthesize the storage lock. Newer attempts supersede older
+ones; an older completion cannot overwrite a newer attempt. Until terminal
+publication, `attempted` does not establish whether storage admission succeeded;
+correlate the execution receipt by request identity. Recording failure refuses
+cleanup before mutation, or reports incomplete evidence after mutation.
+Read-only activity neither acquires this lock nor creates receipt directories.
+Invalid config, ineligible classes and missing claim gates remain outside this
+admission receipt's explicitly reported coverage. Dry-run does not publish it.
 
 `hostctl storage activity [--class NAME]` is a read-only, bounded inspection of
 atomically published automatic-maintenance receipts. It does not acquire the

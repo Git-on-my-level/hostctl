@@ -281,6 +281,30 @@ func harnessFixture(t *testing.T, state string) string {
 	return root
 }
 
+// harnessCensusPartialFixture is a ready config whose census class has one
+// existing root and one absent root. The absent root gives the real command a
+// deterministic partial result while preserving the result body for schema
+// validation; a config-state refusal would correctly have no result to check.
+func harnessCensusPartialFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	now := harnessNow()
+	contents := harnessConfigJSON(harnessHostID, now.Add(-time.Hour), now.Add(time.Hour), "")
+	missing, err := json.Marshal(filepath.Join(root, "missing-census-root"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRoots := `"roots":[{"path":"/tmp","max_depth":1,"all_children":false,"exclude_names":[]}]`
+	newRoots := `"roots":[{"path":"/tmp","max_depth":1,"all_children":false,"exclude_names":[]},{"path":` + string(missing) + `,"max_depth":1,"all_children":false,"exclude_names":[]}]`
+	if !strings.Contains(contents, oldRoots) {
+		t.Fatalf("census fixture roots changed unexpectedly")
+	}
+	contents = strings.Replace(contents, oldRoots, newRoots, 1)
+	harnessWriteConfig(t, root, contents)
+	harnessInitGit(t, root)
+	return root
+}
+
 func harnessWriteConfig(t *testing.T, root, contents string) {
 	t.Helper()
 	cache := filepath.Join(root, "fixture-cache")
@@ -379,6 +403,48 @@ func harnessAssertEnvelope(t *testing.T, command harnessCommand, envelope contra
 	if envelope.Limits.Limited && envelope.Limits.Reason == nil {
 		t.Errorf("%s: limits.limited without a reason", command.name)
 	}
+}
+
+// harnessAssertDeclaredResultSchema validates every result that an invocation
+// actually emits, including results carried by refusal and partial envelopes.
+// A declared schema is optional on failure (Envelope.Fail commonly clears the
+// result), but a non-null result must always satisfy the schema for this exact
+// command variant. Keeping this check here, beside the envelope matrix, makes
+// it cover all branches the matrix can reach rather than only happy-path unit
+// tests for individual result types.
+func harnessAssertDeclaredResultSchema(t *testing.T, validator *schema.Validator, command harnessCommand, envelope contract.Envelope, variant harnessVariant) {
+	t.Helper()
+	if envelope.Result == nil {
+		return
+	}
+	filename := command.effectiveResultSchema(variant)
+	if filename == "" {
+		t.Errorf("%s (variant=%q): emitted a result but declares no result schema: %T", command.name, variant, envelope.Result)
+		return
+	}
+	id := harnessSchemaIDForFile(t, validator, filename)
+	data, err := json.Marshal(envelope.Result)
+	if err != nil {
+		t.Errorf("%s (variant=%q): marshal result for %s: %v", command.name, variant, filename, err)
+		return
+	}
+	if violations := validator.ValidateJSON(id, data); len(violations) != 0 {
+		t.Errorf("%s (variant=%q): result violates %s (%s):\n  %s\n  result=%s", command.name, variant, filename, id, strings.Join(violations, "\n  "), harnessTrim(data))
+	}
+}
+
+// harnessSchemaIDForFile resolves the command table's filename to the schema
+// document's $id. The command contract names files so the embedded bundle can
+// be inspected by callers; the validator indexes documents by $id.
+func harnessSchemaIDForFile(t *testing.T, validator *schema.Validator, filename string) string {
+	t.Helper()
+	for _, id := range validator.IDs() {
+		if validator.File(id) == filename {
+			return id
+		}
+	}
+	t.Fatalf("result schema file %q is not indexed by any bundled schema $id", filename)
+	return ""
 }
 
 // harnessAssertSingleJSONObject proves the bytes are exactly one JSON object and

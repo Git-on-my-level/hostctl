@@ -69,7 +69,7 @@ test-linux:
 	@# Stream the tree instead of bind-mounting it: Docker Desktop cannot mount
 	@# worktrees on volumes outside its file-sharing allowlist.
 	COPYFILE_DISABLE=1 tar --no-xattrs -cf - . | $(CONTAINER) run --rm -i -e GOCACHE=/tmp/gocache -e HOME=/tmp $(LINUX_IMAGE) \
-		sh -c 'mkdir /work && tar -xf - -C /work && cd /work && go vet ./... && go test ./...'
+		sh -c 'mkdir /work && tar -xf - -C /work && cd /work && go vet ./... && go test ./... && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"'
 
 # ci-darwin is every gate this machine can check by itself. ci adds the Linux
 # run, because a tool that claims to work on a fleet has to be tested on more

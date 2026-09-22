@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/maintenance-admission/1.0",
+  "title": "hostctl storage-auto admission receipt",
+  "description": "The bounded latest eligible storage-auto attempt for one scope. An attempted outcome means the terminal admission update has not yet been recorded and may be active or interrupted; correlate its id with the execution receipt. This is admission evidence, not a liveness or maintenance-health claim.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "started_at", "outcome", "storage_lock_path"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "id": {"type": "string", "minLength": 1},
+    "scope": {"type": "string"},
+    "config_digest": {"type": "string"},
+    "started_at": {"type": "string", "format": "date-time"},
+    "completed_at": {"type": "string", "format": "date-time"},
+    "outcome": {"enum": ["attempted", "admitted", "refused"]},
+    "exit_code": {"type": "integer"},
+    "code": {"type": "string", "minLength": 1},
+    "storage_lock_path": {"type": "string", "pattern": "^/"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"outcome": {"enum": ["admitted", "refused"]}}},
+      "then": {"required": ["completed_at", "exit_code"]}
+    }
+  ]
+}
