@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-  echo "usage: install.sh --binary PATH [--prefix DIR] [--runtime-dir DIR] [--plan]" >&2
+  echo "usage: install.sh --binary PATH [--prefix DIR] [--runtime-dir DIR] [--plan | --check]" >&2
   exit 1
 }
 
@@ -10,6 +10,7 @@ binary=
 prefix=
 runtime_dir=
 plan=false
+check=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --binary)
@@ -27,6 +28,10 @@ while [ "$#" -gt 0 ]; do
       runtime_dir=$2
       shift 2
       ;;
+    --check)
+      check=true
+      shift
+      ;;
     --plan)
       plan=true
       shift
@@ -35,6 +40,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+[ "$plan" = false ] || [ "$check" = false ] || usage
 [ -n "$binary" ] || usage
 [ -f "$binary" ] || { echo "install: binary is not a regular file: $binary" >&2; exit 2; }
 case "$binary" in
@@ -178,6 +184,14 @@ admit_candidate() {
   printf '%s\n' "$check_out" >&2
   return 2
 }
+
+# Explicit candidate preflight emits the candidate's structured, metadata-only
+# result. This branch runs before any installer provisioning or activation.
+if [ "$check" = true ]; then
+  admit_candidate "$binary" || exit $?
+  printf '%s\n' "$check_out"
+  exit 0
+fi
 
 if [ -f "$sentinel" ] && [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ] && [ -f "$target" ]; then
   if [ "$plan" = false ]; then

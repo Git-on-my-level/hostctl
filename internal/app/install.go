@@ -56,7 +56,7 @@ func installCompatible(envelope contract.Envelope, adapter string, references []
 	if references == nil {
 		references = []map[string]any{}
 	}
-	envelope.Result = map[string]any{"compatible": true, "adapter": adapter, "references": references}
+	envelope.Result = map[string]any{"provenance": provenance(), "compatible": true, "adapter": adapter, "references": references}
 	return envelope, contract.ExitOK
 }
 

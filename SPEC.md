@@ -2342,3 +2342,13 @@ command contract, including command families such as `help config source`.
 against the canonical command and exact topic. Conflicting topic forms fail
 parsing. Invalid commands remain usage errors with empty stdout; stderr may
 include a targeted discovery hint. Help never performs the command it describes.
+
+Version and install-admission results expose build revision and tracked-source
+modification state when stamped by the release build or Go build information.
+Unknown provenance stays unknown; the current checkout is never substituted for
+compiled identity. The artifact digest observes the regular file at the reported
+executable path, with a 64 MiB limit and explicit unavailability reasons. It does
+not attest loaded memory, signature validity or trust. The envelope separately
+identifies the effective prescription. The existing installer's `--check` mode
+runs the candidate's metadata-only admission and emits its structured result
+before provisioning or activation. It preserves native installation authority.

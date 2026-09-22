@@ -373,3 +373,27 @@ func TestInstallerPlanOfIncompatibleCandidateWritesNothing(t *testing.T) {
 		t.Fatalf("incompatible plan mutated runtime dir: %v", err)
 	}
 }
+
+func TestExplicitCandidateCheckDoesNotProvision(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "scripts", "install.sh")
+	binary := fakeBinary(t, t.TempDir(), "hostctl", "v1.0.0")
+	base := t.TempDir()
+	prefix := filepath.Join(base, "prefix")
+	runtimeDir := filepath.Join(base, "runtime")
+	out := run(t, script, "--binary", binary, "--prefix", prefix, "--runtime-dir", runtimeDir, "--check")
+	if !strings.Contains(out, `"command":"install.check"`) || !strings.Contains(out, `"ok":true`) {
+		t.Fatal(out)
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("preflight created state: %v %v", entries, err)
+	}
+	cmd := exec.Command("sh", script, "--binary", binary, "--prefix", prefix, "--runtime-dir", runtimeDir, "--check", "--plan")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("accepted conflicting modes")
+	}
+}
