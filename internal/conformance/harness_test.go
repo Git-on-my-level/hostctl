@@ -45,6 +45,10 @@ const (
 
 // harnessCommand mirrors one entry of the normative command table.
 type harnessCommand struct {
+	Aliases []struct {
+		Argv  []string `json:"argv"`
+		Topic string   `json:"topic"`
+	} `json:"aliases"`
 	Argv                  []string `json:"argv"`
 	SideEffectClass       string   `json:"side_effect_class"`
 	PlanSideEffectClass   string   `json:"plan_flag_side_effect_class"`

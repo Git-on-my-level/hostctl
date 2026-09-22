@@ -1,16 +1,510 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "hostctl/storage-doctor-result/2.0",
-  "type": "object", "additionalProperties": false,
-  "required": ["direction", "prescription_checked", "healthy", "findings", "classes", "doctor_state", "observation"],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "direction",
+    "prescription_checked",
+    "healthy",
+    "findings",
+    "classes",
+    "doctor_state",
+    "observation"
+  ],
   "properties": {
-    "direction": {"const": "both"}, "prescription_checked": {"const": true}, "healthy": {"type": "boolean"},
-    "findings": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["code", "severity", "message", "evidence"], "properties": {"code": {"enum": ["storage_critical_free_space", "storage_warn_free_space", "storage_growth_rate_high", "storage_growth_rate_noisy_high", "storage_growth_short_window", "storage_class_coverage_drift", "storage_class_indeterminate", "storage_cross_class_path_overlap", "active_claim_document_absent", "active_claim_document_unreadable", "active_claim_document_malformed", "active_claim_authority_mismatch", "active_claim_document_stale", "gate_indeterminate_saturation", "supervisor_unavailable", "supervisor_unit_drift", "storage_maintenance_unhealthy"]}, "severity": {"enum": ["critical", "warning", "information"]}, "message": {"type": "string"}, "evidence": {"type": "object"}}}},
-    "classes": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name", "state", "discovered_candidates", "matched_candidates", "eligible_candidates", "planned_candidates", "planned_actions", "vanished_candidates", "truncated", "roots", "selector_digest", "assertions", "evidence_sample"], "properties": {"name": {"type": "string"}, "state": {"enum": ["healthy", "drift", "indeterminate"]}, "discovered_candidates": {"type": "integer"}, "matched_candidates": {"type": "integer"}, "eligible_candidates": {"type": "integer"}, "planned_candidates": {"type": "integer"}, "planned_actions": {"type": "integer"}, "vanished_candidates": {"type": "integer", "minimum": 0}, "truncated": {"type": "boolean"}, "roots": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["path", "status"], "properties": {"path": {"type": "string"}, "status": {"enum": ["present", "missing", "invalid", "indeterminate"]}, "error": {"type": "string"}}}}, "selector_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "assertions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name", "expected", "actual", "status"], "properties": {"name": {"type": "string"}, "expected": {}, "actual": {}, "status": {"enum": ["passed", "failed"]}}}}, "active_claim": {"type": "object", "additionalProperties": false, "description": "What the class's prescribed claims-v1 authority answered (SPEC section 11.3), read once per class evaluation. outcomes counts only candidates that reached the gate; a candidate blocked earlier never asked.", "required": ["authority_id", "document", "answering", "protocol", "reason", "outcomes"], "properties": {"authority_id": {"type": "string", "minLength": 1}, "document": {"type": "string", "minLength": 1}, "answering": {"type": "boolean"}, "protocol": {"const": "claims-v1"}, "reason": {"type": "string", "minLength": 1}, "code": {"enum": ["active_claim_document_absent", "active_claim_document_unreadable", "active_claim_document_malformed", "active_claim_authority_mismatch", "active_claim_document_stale"]}, "details": {"type": "object"}, "generated_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "fresh_for_seconds": {"type": "integer"}, "outcomes": {"type": "object", "additionalProperties": false, "required": ["passed", "claimed", "indeterminate"], "properties": {"passed": {"type": "integer", "minimum": 0}, "claimed": {"type": "integer", "minimum": 0}, "indeterminate": {"type": "integer", "minimum": 0}}}, "coverage_roots": {"type": "array", "items": {"type": "string"}}}}, "pressure": {"type": "object", "additionalProperties": false, "required": ["tier", "observed_at", "capacity_kind", "capacity_reference", "free_bytes", "critical_free_gib", "critical_free_bytes"], "properties": {"tier": {"enum": ["normal", "critical"]}, "observed_at": {"type": "string", "format": "date-time"}, "capacity_kind": {"type": "string", "minLength": 1}, "capacity_reference": {"type": "string", "minLength": 1}, "free_bytes": {"type": "integer", "minimum": 0}, "critical_free_gib": {"type": "number", "minimum": 0}, "critical_free_bytes": {"type": "integer", "minimum": 0}}}, "age_selection": {"type": "object", "additionalProperties": false, "required": ["idle_min_age_hours", "selected_min_age_hours", "source"], "properties": {"idle_min_age_hours": {"type": "number", "minimum": 0}, "critical_min_age_hours": {"type": "number", "minimum": 0}, "selected_min_age_hours": {"type": "number", "minimum": 0}, "source": {"enum": ["idle", "critical_pressure"]}}}, "evidence_sample": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["path", "outcome", "details"], "properties": {"path": {"type": "string"}, "outcome": {"type": "string"}, "details": {"type": "array", "items": {"type": "string"}}}}}}}},
-    "doctor_state": {"type": "object", "additionalProperties": false, "required": ["ineffective_reclaim_streak"], "properties": {"ineffective_reclaim_streak": {"type": "object", "additionalProperties": false, "required": ["status", "consecutive", "reason"], "properties": {"status": {"enum": ["available", "unavailable", "indeterminate"]}, "consecutive": {"type": ["integer", "null"], "minimum": 0}, "reason": {"type": "string"}}}}},
-    "observation": {"$ref": "hostctl/storage-status-result/1.0"},
-    "supervisor": {"type": "object"},
-    "plan_limits": {"type": "object", "additionalProperties": false, "required": ["max_action_items", "max_action_bytes", "planned_action_items", "planned_action_bytes", "truncated", "reasons"], "properties": {"max_action_items": {"type": "integer"}, "max_action_bytes": {"type": "integer"}, "planned_action_items": {"type": "integer"}, "planned_action_bytes": {"type": "integer"}, "truncated": {"type": "boolean"}, "reasons": {"type": "array", "items": {"enum": ["max_action_items", "max_action_bytes", "candidate_exceeds_limit"]}}}},
+    "direction": {
+      "const": "both"
+    },
+    "prescription_checked": {
+      "const": true
+    },
+    "healthy": {
+      "type": "boolean"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "severity",
+          "message",
+          "evidence"
+        ],
+        "properties": {
+          "code": {
+            "enum": [
+              "storage_critical_free_space",
+              "storage_warn_free_space",
+              "storage_growth_rate_high",
+              "storage_growth_rate_noisy_high",
+              "storage_growth_short_window",
+              "storage_class_coverage_drift",
+              "storage_class_indeterminate",
+              "storage_cross_class_path_overlap",
+              "active_claim_document_absent",
+              "active_claim_document_unreadable",
+              "active_claim_document_malformed",
+              "active_claim_authority_mismatch",
+              "active_claim_document_stale",
+              "gate_indeterminate_saturation",
+              "supervisor_unavailable",
+              "supervisor_unit_drift",
+              "storage_maintenance_unhealthy"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "warning",
+              "information"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "classes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "state",
+          "discovered_candidates",
+          "matched_candidates",
+          "eligible_candidates",
+          "planned_candidates",
+          "planned_actions",
+          "vanished_candidates",
+          "truncated",
+          "roots",
+          "selector_digest",
+          "assertions",
+          "evidence_sample"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "healthy",
+              "drift",
+              "indeterminate"
+            ]
+          },
+          "discovered_candidates": {
+            "type": "integer"
+          },
+          "matched_candidates": {
+            "type": "integer"
+          },
+          "eligible_candidates": {
+            "type": "integer"
+          },
+          "planned_candidates": {
+            "type": "integer"
+          },
+          "planned_actions": {
+            "type": "integer"
+          },
+          "vanished_candidates": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "status"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "present",
+                    "missing",
+                    "invalid",
+                    "indeterminate"
+                  ]
+                },
+                "error": {
+                  "type": "string"
+                },
+                "discovery_complete": {
+                  "type": "boolean"
+                },
+                "excluded_entries": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "exclusion_coverage": {
+                  "enum": [
+                    "not_observed",
+                    "visited_entries_only"
+                  ]
+                },
+                "budget": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "phase",
+                    "kind",
+                    "limit",
+                    "consumed",
+                    "traversal_unit",
+                    "stopped_path",
+                    "complete"
+                  ],
+                  "properties": {
+                    "phase": {
+                      "const": "discovery"
+                    },
+                    "kind": {
+                      "enum": [
+                        "entries",
+                        "depth"
+                      ]
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "consumed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "traversal_unit": {
+                      "type": "string"
+                    },
+                    "stopped_path": {
+                      "type": "string"
+                    },
+                    "complete": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "selector_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "expected",
+                "actual",
+                "status"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "expected": {},
+                "actual": {},
+                "status": {
+                  "enum": [
+                    "passed",
+                    "failed"
+                  ]
+                }
+              }
+            }
+          },
+          "active_claim": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "What the class's prescribed claims-v1 authority answered (SPEC section 11.3), read once per class evaluation. outcomes counts only candidates that reached the gate; a candidate blocked earlier never asked.",
+            "required": [
+              "authority_id",
+              "document",
+              "answering",
+              "protocol",
+              "reason",
+              "outcomes"
+            ],
+            "properties": {
+              "authority_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "document": {
+                "type": "string",
+                "minLength": 1
+              },
+              "answering": {
+                "type": "boolean"
+              },
+              "protocol": {
+                "const": "claims-v1"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "enum": [
+                  "active_claim_document_absent",
+                  "active_claim_document_unreadable",
+                  "active_claim_document_malformed",
+                  "active_claim_authority_mismatch",
+                  "active_claim_document_stale"
+                ]
+              },
+              "details": {
+                "type": "object"
+              },
+              "generated_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "fresh_for_seconds": {
+                "type": "integer"
+              },
+              "outcomes": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "passed",
+                  "claimed",
+                  "indeterminate"
+                ],
+                "properties": {
+                  "passed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "claimed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "indeterminate": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "coverage_roots": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "pressure": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tier",
+              "observed_at",
+              "capacity_kind",
+              "capacity_reference",
+              "free_bytes",
+              "critical_free_gib",
+              "critical_free_bytes"
+            ],
+            "properties": {
+              "tier": {
+                "enum": [
+                  "normal",
+                  "critical"
+                ]
+              },
+              "observed_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "capacity_kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "capacity_reference": {
+                "type": "string",
+                "minLength": 1
+              },
+              "free_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "critical_free_gib": {
+                "type": "number",
+                "minimum": 0
+              },
+              "critical_free_bytes": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "age_selection": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "idle_min_age_hours",
+              "selected_min_age_hours",
+              "source"
+            ],
+            "properties": {
+              "idle_min_age_hours": {
+                "type": "number",
+                "minimum": 0
+              },
+              "critical_min_age_hours": {
+                "type": "number",
+                "minimum": 0
+              },
+              "selected_min_age_hours": {
+                "type": "number",
+                "minimum": 0
+              },
+              "source": {
+                "enum": [
+                  "idle",
+                  "critical_pressure"
+                ]
+              }
+            }
+          },
+          "evidence_sample": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "outcome",
+                "details"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "doctor_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ineffective_reclaim_streak"
+      ],
+      "properties": {
+        "ineffective_reclaim_streak": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "consecutive",
+            "reason"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "available",
+                "unavailable",
+                "indeterminate"
+              ]
+            },
+            "consecutive": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "observation": {
+      "$ref": "hostctl/storage-status-result/1.0"
+    },
+    "supervisor": {
+      "type": "object"
+    },
+    "plan_limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_action_items",
+        "max_action_bytes",
+        "planned_action_items",
+        "planned_action_bytes",
+        "truncated",
+        "reasons"
+      ],
+      "properties": {
+        "max_action_items": {
+          "type": "integer"
+        },
+        "max_action_bytes": {
+          "type": "integer"
+        },
+        "planned_action_items": {
+          "type": "integer"
+        },
+        "planned_action_bytes": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "max_action_items",
+              "max_action_bytes",
+              "candidate_exceeds_limit"
+            ]
+          }
+        }
+      }
+    },
     "maintenance": {
       "$ref": "hostctl/maintenance-health/1.0"
     }

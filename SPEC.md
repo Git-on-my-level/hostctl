@@ -2316,3 +2316,55 @@ observations, not heartbeats. Scoped runs write separate class-hashed receipts
 and cannot refresh the whole-host receipt. All receipt reads use the same bounded
 owner-only file validation on native macOS and headless Linux. Existing locked
 storage status, inventory and deep doctor retain their consistency contract.
+
+Maintenance receipts retain execution counts, skipped-gate reason counts and
+error codes independently of the numeric exit. Health reports completion,
+observed physical progress, execution faults and safety retention separately.
+A fresh partial run can reset its failure streak only with known backlog,
+observed reclaim, a verified summary with no failed or uncertain actions, and
+only recognized safety retention or bounded-apply codes. Unknown evidence,
+unknown gates and other errors remain non-healthy. Historical receipts without
+these details cannot prove fault-free partial progress. Exit 3 remains partial;
+partial progress never updates the last-success timestamp.
+
+Discovery budget failures identify phase, limit kind, configured limit,
+consumed count, traversal unit and exact stopped path, with `complete:false`.
+An entry count includes the first entry refused beyond the limit. The stopped
+path is a cumulative traversal boundary, not a measurement of that subtree.
+Root reports distinguish completed discovery from partial or absent observation.
+Excluded-entry counts cover only visited entries; pruned descendants are not
+measured and cannot be represented as zero bytes or complete exclusion coverage.
+These diagnostics perform no second walk and do not change eligibility or caps.
+
+`help` accepts the positional topics explicitly declared as aliases in the
+command contract, including command families such as `help config source`.
+`help --topic config.source` selects the same family. Each alias is tested
+against the canonical command and exact topic. Conflicting topic forms fail
+parsing. Invalid commands remain usage errors with empty stdout; stderr may
+include a targeted discovery hint. Help never performs the command it describes.
+
+Version and install-admission results expose build revision and tracked-source
+modification state when stamped by the release build or Go build information.
+Unknown provenance stays unknown; the current checkout is never substituted for
+compiled identity. The artifact digest observes the regular file at the reported
+executable path, with a 64 MiB limit and explicit unavailability reasons. It does
+not attest loaded memory, signature validity or trust. The envelope separately
+identifies the effective prescription. The existing installer's `--check` mode
+runs the candidate's metadata-only admission and emits its structured result
+before provisioning or activation. It preserves native installation authority.
+
+`storage census --class NAME` is an explicit read-only diagnostic walk, never a
+status prerequisite. It counts visited descendants by first-level subtree under
+the prescribed root depth and exclusions, with no candidate safety verdict or
+reclaim estimate. Each root has the existing entry budget; the command has a
+30-second cooperative deadline and 128-root limit. Up to 64 named buckets are
+reported per root; excess entries are counted explicitly as unbucketed. Missing
+or partial observations return exit 3 with incomplete coverage and error/budget
+evidence. Pruned descendants are not counted. Neither a partial count nor an
+exclusion grants cleanup permission. No class lock or storage-adapter probe is
+needed; native filesystem changes can still invalidate this diagnostic snapshot.
+
+Deferred actions caused solely by a known apply budget carry the existing
+`apply_budget_limited` reason. Receipt retention distinguishes budget deferral,
+safety retention and their combination. Missing or null outcome-detail members
+are invalid evidence; they cannot be decoded as zero failures.

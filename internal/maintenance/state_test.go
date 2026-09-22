@@ -96,6 +96,7 @@ func TestProgressingPartialRunRemainsHealthy(t *testing.T) {
 		BacklogRemaining: true,
 		Applied:          4,
 		ObservedBytes:    1 << 20,
+		Details:          &OutcomeDetails{SummaryKnown: true, GateReasons: map[string]int{}, ErrorCodes: []string{}},
 	}, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}

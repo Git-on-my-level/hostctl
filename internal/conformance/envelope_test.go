@@ -37,6 +37,18 @@ func TestParsedGrammarMatchesContractTable(t *testing.T) {
 		if request.Command != name {
 			t.Errorf("table argv %v parsed to %q, filed under %q", argv, request.Command, name)
 		}
+
+		for _, alias := range command.Aliases {
+			request, err := a.Parse(alias.Argv)
+			if err != nil || request.Command != name || request.Topic != alias.Topic {
+				t.Errorf("alias %v: request=%+v err=%v", alias.Argv, request, err)
+			}
+			key := strings.Join(alias.Argv, " ")
+			if _, exists := accepted[key]; exists {
+				t.Errorf("duplicate alias %q", key)
+			}
+			accepted[key] = name
+		}
 		if len(command.RequiredFlags) == 0 {
 			accepted[strings.Join(command.Argv, " ")] = name
 		}
@@ -46,6 +58,11 @@ func TestParsedGrammarMatchesContractTable(t *testing.T) {
 	for _, command := range table.Commands {
 		for _, token := range command.Argv {
 			vocabulary[token] = true
+		}
+		for _, alias := range command.Aliases {
+			for _, token := range alias.Argv {
+				vocabulary[token] = true
+			}
 		}
 	}
 	tokens := make([]string, 0, len(vocabulary))

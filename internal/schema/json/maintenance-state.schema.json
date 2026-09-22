@@ -85,6 +85,48 @@
         "phase_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "summary_known",
+            "failed",
+            "uncertain",
+            "skipped",
+            "gate_reasons",
+            "error_codes"
+          ],
+          "properties": {
+            "summary_known": {
+              "type": "boolean"
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uncertain": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skipped": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "gate_reasons": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "error_codes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },

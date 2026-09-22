@@ -2,6 +2,8 @@
 
 GO ?= go
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
+BUILD_REVISION := $(shell git rev-parse HEAD)
+BUILD_MODIFIED := $(shell test -z "$$(git status --porcelain --untracked-files=no)" && echo false || echo true)
 VERSION ?= $(shell git describe --tags --always --dirty)
 DIST_DIR ?= dist
 DARWIN_ARCH ?= arm64
@@ -83,10 +85,10 @@ release: release-darwin release-linux
 release-darwin:
 	@test "$$(uname -s)" = Darwin || { echo "release-darwin requires macOS with Xcode command-line tools and CGO; refusing a reduced Keychain build"; exit 2; }
 	mkdir -p "$(DIST_DIR)"
-	CGO_ENABLED=1 GOOS=darwin GOARCH=$(DARWIN_ARCH) $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION)" -o "$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" ./cmd/hostctl
+	CGO_ENABLED=1 GOOS=darwin GOARCH=$(DARWIN_ARCH) $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION) -X hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" ./cmd/hostctl
 	codesign --force --sign - "$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)"
 	"$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" version | python3 scripts/check_native_release.py
 
 release-linux:
 	mkdir -p "$(DIST_DIR)"
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION)" -o "$(DIST_DIR)/hostctl_$(VERSION)_linux_amd64" ./cmd/hostctl
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION) -X hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$(DIST_DIR)/hostctl_$(VERSION)_linux_amd64" ./cmd/hostctl

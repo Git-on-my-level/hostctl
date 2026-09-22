@@ -35,6 +35,52 @@
     },
     "state": {
       "$ref": "hostctl/maintenance-state/1.0"
+    },
+    "assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "completion",
+        "progress",
+        "execution",
+        "retention"
+      ],
+      "properties": {
+        "completion": {
+          "enum": [
+            "unfinished",
+            "complete",
+            "partial",
+            "blocked",
+            "failed"
+          ]
+        },
+        "progress": {
+          "enum": [
+            "observed",
+            "none_observed"
+          ]
+        },
+        "execution": {
+          "enum": [
+            "unknown",
+            "failed",
+            "uncertain",
+            "blocked",
+            "clear"
+          ]
+        },
+        "retention": {
+          "enum": [
+            "unknown",
+            "none",
+            "safety_retained",
+            "unclassified",
+            "budget_deferred",
+            "safety_and_budget"
+          ]
+        }
+      }
     }
   }
 }

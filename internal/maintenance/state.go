@@ -19,19 +19,20 @@ const SchemaVersion = "1.0"
 const FreshFor = 26 * time.Hour
 
 type Run struct {
-	ID               string `json:"id"`
-	Scope            string `json:"scope,omitempty"`
-	Phase            string `json:"phase,omitempty"`
-	PhaseAt          string `json:"phase_at,omitempty"`
-	ConfigDigest     string `json:"config_digest"`
-	StartedAt        string `json:"started_at"`
-	CompletedAt      string `json:"completed_at,omitempty"`
-	Outcome          string `json:"outcome"`
-	ExitCode         *int   `json:"exit_code,omitempty"`
-	BacklogKnown     bool   `json:"backlog_known"`
-	BacklogRemaining bool   `json:"backlog_remaining"`
-	Applied          int    `json:"applied"`
-	ObservedBytes    int64  `json:"observed_bytes"`
+	ID               string          `json:"id"`
+	Scope            string          `json:"scope,omitempty"`
+	Phase            string          `json:"phase,omitempty"`
+	PhaseAt          string          `json:"phase_at,omitempty"`
+	ConfigDigest     string          `json:"config_digest"`
+	StartedAt        string          `json:"started_at"`
+	CompletedAt      string          `json:"completed_at,omitempty"`
+	Outcome          string          `json:"outcome"`
+	ExitCode         *int            `json:"exit_code,omitempty"`
+	BacklogKnown     bool            `json:"backlog_known"`
+	BacklogRemaining bool            `json:"backlog_remaining"`
+	Applied          int             `json:"applied"`
+	ObservedBytes    int64           `json:"observed_bytes"`
+	Details          *OutcomeDetails `json:"details,omitempty"`
 }
 type State struct {
 	SchemaVersion         string `json:"schema_version"`
@@ -47,6 +48,7 @@ type Completion struct {
 	BacklogKnown, BacklogRemaining bool
 	Applied                        int
 	ObservedBytes                  int64
+	Details                        *OutcomeDetails
 }
 type Store struct{ Path, LockPath string }
 
@@ -105,6 +107,34 @@ func (s Store) Read() (State, error) {
 	}
 	if state.SchemaVersion != SchemaVersion || state.Last.ID == "" || state.ConsecutiveFailures < 0 || state.ConsecutiveNoProgress < 0 || state.InterruptedRuns < 0 {
 		return state, errors.New("invalid maintenance state")
+	}
+	if state.Last.Applied < 0 {
+		return state, errors.New("negative applied count")
+	}
+	if d := state.Last.Details; d != nil {
+		if d.Failed < 0 || d.Uncertain < 0 || d.Skipped < 0 {
+			return state, errors.New("negative outcome count")
+		}
+		count := 0
+		for _, n := range d.GateReasons {
+			if n < 0 || n > d.Skipped-count {
+				return state, errors.New("negative gate count")
+			}
+			count += n
+		}
+		if count != d.Skipped {
+			return state, errors.New("gate counts do not cover skipped actions")
+		}
+	}
+	if state.Last.Phase != "" {
+		switch state.Last.Phase {
+		case "observe", "evaluate", "plan", "apply", "completed":
+		default:
+			return state, errors.New("unknown maintenance phase")
+		}
+		if _, err := time.Parse(time.RFC3339Nano, state.Last.PhaseAt); err != nil {
+			return state, errors.New("invalid phase time")
+		}
 	}
 	started, err := time.Parse(time.RFC3339Nano, state.Last.StartedAt)
 	if err != nil {
@@ -179,6 +209,15 @@ func (s Store) Finish(held *lock.Exclusive, id string, c Completion, now time.Ti
 	state.Last.BacklogRemaining = c.BacklogRemaining
 	state.Last.Applied = c.Applied
 	state.Last.ObservedBytes = c.ObservedBytes
+	state.Last.Details = c.Details
+	if d := state.Last.Details; d != nil {
+		if d.GateReasons == nil {
+			d.GateReasons = map[string]int{}
+		}
+		if d.ErrorCodes == nil {
+			d.ErrorCodes = []string{}
+		}
+	}
 	switch c.ExitCode {
 	case contract.ExitOK:
 		state.Last.Outcome = "succeeded"
@@ -189,7 +228,11 @@ func (s Store) Finish(held *lock.Exclusive, id string, c Completion, now time.Ti
 		state.ConsecutiveFailures = 0
 	case contract.ExitPartial:
 		state.Last.Outcome = "partial"
-		state.ConsecutiveFailures++
+		if state.Last.ProgressingPartial() {
+			state.ConsecutiveFailures = 0
+		} else {
+			state.ConsecutiveFailures++
+		}
 	case contract.ExitRefusal:
 		state.Last.Outcome = "blocked"
 		state.ConsecutiveFailures++
@@ -209,11 +252,12 @@ func (s Store) Finish(held *lock.Exclusive, id string, c Completion, now time.Ti
 }
 
 type Health struct {
-	Status          string `json:"status"`
-	Reason          string `json:"reason"`
-	Healthy         bool   `json:"healthy"`
-	FreshForSeconds int64  `json:"fresh_for_seconds"`
-	State           *State `json:"state,omitempty"`
+	Status          string      `json:"status"`
+	Reason          string      `json:"reason"`
+	Healthy         bool        `json:"healthy"`
+	FreshForSeconds int64       `json:"fresh_for_seconds"`
+	State           *State      `json:"state,omitempty"`
+	Assessment      *Assessment `json:"assessment,omitempty"`
 }
 
 func (s Store) Health(now time.Time) Health {
@@ -227,7 +271,7 @@ func (s Store) HealthAt(now time.Time, freshFor time.Duration) Health {
 	if freshFor <= 0 {
 		freshFor = FreshFor
 	}
-	h := Health{Status: "unavailable", Reason: "no completed unscoped storage auto run has been recorded", FreshForSeconds: int64(freshFor / time.Second)}
+	h := Health{Status: "unavailable", Reason: "no completed storage auto run has been recorded for this scope", FreshForSeconds: int64(freshFor / time.Second)}
 	state, err := s.Read()
 	if os.IsNotExist(err) {
 		return h
@@ -238,6 +282,7 @@ func (s Store) HealthAt(now time.Time, freshFor time.Duration) Health {
 		return h
 	}
 	h.State = &state
+	h.Assessment = state.Last.Assess()
 	if state.Last.Outcome == "running" {
 		h.Status = "unfinished"
 		h.Reason = "the last invocation has no durable completion; it may be running or interrupted"
@@ -260,7 +305,7 @@ func (s Store) HealthAt(now time.Time, freshFor time.Duration) Health {
 	// healthy bounded batch would raise the same critical maintenance finding as
 	// a run that is actually stuck. The explicit no-progress streak above still
 	// fails closed after three such runs.
-	if state.Last.Outcome == "partial" && state.Last.Applied > 0 && state.Last.ObservedBytes > 0 {
+	if state.Last.ProgressingPartial() {
 		h.Status = "partial"
 		h.Healthy = true
 		h.Reason = "the last bounded invocation made observed reclaim progress while backlog remains"
@@ -273,6 +318,6 @@ func (s Store) HealthAt(now time.Time, freshFor time.Duration) Health {
 	}
 	h.Status = "healthy"
 	h.Healthy = true
-	h.Reason = "the last unscoped invocation completed within the freshness window"
+	h.Reason = "the last invocation for this scope completed within the freshness window"
 	return h
 }

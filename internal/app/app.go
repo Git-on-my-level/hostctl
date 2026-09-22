@@ -247,6 +247,8 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 		return envelope, contract.ExitOK
 	case "capabilities.storage", "storage.status", "storage.inventory", "storage.doctor", "storage.plan", "storage.review":
 		return a.runStorage(request, source, envelope)
+	case "storage.census":
+		return a.runStorageCensus(request, source, envelope)
 	case "storage.activity":
 		return a.runStorageActivity(request, source, envelope)
 	case "storage.apply":
@@ -1176,7 +1178,7 @@ func exitTable() map[string]int {
 	return map[string]int{"success": 0, "usage": 1, "refusal": 2, "partial": 3, "config": 4, "operational": 5}
 }
 func versionResult() map[string]any {
-	return map[string]any{"version": Version, "schema_version": contract.SchemaVersion, "go_version": runtime.Version(), "native_keychain": darwinkeychain.NativeAvailable, "target": runtime.GOOS + "/" + runtime.GOARCH, "exit_codes": exitTable()}
+	return map[string]any{"provenance": provenance(), "version": Version, "schema_version": contract.SchemaVersion, "go_version": runtime.Version(), "native_keychain": darwinkeychain.NativeAvailable, "target": runtime.GOOS + "/" + runtime.GOARCH, "exit_codes": exitTable()}
 }
 
 // ----------------------------------------------------------- self-description
@@ -1194,12 +1196,18 @@ type contractTable struct {
 	Commands         map[string]tableCommand `json:"commands"`
 }
 
+type helpAlias struct {
+	Argv  []string `json:"argv"`
+	Topic string   `json:"topic"`
+}
+
 type tableCommand struct {
-	Argv                []string `json:"argv"`
-	Flags               []string `json:"flags"`
-	RequiredFlags       []string `json:"required_flags"`
-	SideEffectClass     string   `json:"side_effect_class"`
-	PlanSideEffectClass *string  `json:"plan_flag_side_effect_class"`
+	Aliases             []helpAlias `json:"aliases,omitempty"`
+	Argv                []string    `json:"argv"`
+	Flags               []string    `json:"flags"`
+	RequiredFlags       []string    `json:"required_flags"`
+	SideEffectClass     string      `json:"side_effect_class"`
+	PlanSideEffectClass *string     `json:"plan_flag_side_effect_class"`
 	// DryRunSideEffectClass and DryRunResultSchema are the `--dry-run` variant of
 	// the same declaration: `storage apply` is a local operational write, and its
 	// dry run is read-only and has its own result schema.
@@ -1238,11 +1246,18 @@ func runHelp(request Request, envelope contract.Envelope) (contract.Envelope, in
 	}
 	names := sortedNames(table.Commands)
 	if request.Topic != "" {
-		if _, ok := table.Commands[request.Topic]; !ok {
+		selected := []string{}
+		for _, name := range names {
+			if name == request.Topic || strings.HasPrefix(name, request.Topic+".") {
+				selected = append(selected, name)
+			}
+		}
+		if len(selected) == 0 {
 			return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "unknown help topic", map[string]any{"topic": request.Topic, "known_topics": names})
 		}
-		names = []string{request.Topic}
+		names = selected
 	}
+
 	commands := make([]helpCommand, 0, len(names))
 	for _, name := range names {
 		entry := table.Commands[name]
@@ -1603,6 +1618,14 @@ func (a *App) Parse(args []string) (Request, error) {
 			positionals = append(positionals, args[i])
 		}
 	}
+	if topic, ok := positionalHelpTopic(positionals); ok {
+		if request.Topic != "" {
+			return Request{}, fmt.Errorf("help accepts one positional topic or --topic, not both")
+		}
+		request.Topic = topic
+		positionals = []string{"help"}
+	}
+
 	switch {
 	case len(positionals) == 1 && (positionals[0] == "context" || positionals[0] == "schema" || positionals[0] == "version" || positionals[0] == "help" || positionals[0] == "explain" || positionals[0] == "doctor"):
 		request.Command = positionals[0]
@@ -1634,7 +1657,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "services." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
 		request.Command = "supervisor." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "activity" || positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "judge" || positionals[1] == "review"):
+	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "census" || positionals[1] == "activity" || positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "judge" || positionals[1] == "review"):
 		request.Command = "storage." + positionals[1]
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
 		request.Command = "config.source." + positionals[2]
@@ -1650,20 +1673,20 @@ func (a *App) Parse(args []string) (Request, error) {
 		// which is how `hostctl doctor` came to look like a typo for something
 		// that did not exist. `doctor` really is a top-level verb now, and the
 		// per-subsystem verbs are grouped under the subsystem they belong to.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--output json|text] <command>\n" +
-			"  global:        help | explain --code CODE | context | schema | version | doctor\n" +
-			"  install:       install check\n" +
-			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n" +
-			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | review | activity}\n" +
-			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n" +
-			"  packages:      packages {status | inventory | doctor}\n" +
-			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n" +
-			"  services:      services {status | inventory | doctor}\n" +
-			"  workspace:     workspace {status | acquire | renew | release}\n" +
-			"  supervisor:    supervisor {plan | apply}\n" +
-			"  config:        config lint | config source {status | init | update | schedule {plan | apply}}\n" +
-			"\n" +
-			"`doctor` alone fans out to every subsystem's read-only doctor on this host.")
+		return Request{}, fmt.Errorf("%s", "usage: hostctl [--config DIR] [--output json|text] <command>\n"+
+			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
+			"  install:       install check\n"+
+			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n"+
+			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | review | activity | census}\n"+
+			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n"+
+			"  packages:      packages {status | inventory | doctor}\n"+
+			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n"+
+			"  services:      services {status | inventory | doctor}\n"+
+			"  workspace:     workspace {status | acquire | renew | release}\n"+
+			"  supervisor:    supervisor {plan | apply}\n"+
+			"  config:        config lint | config source {status | init | update | schedule {plan | apply}}\n"+
+			"\n"+
+			"`doctor` alone fans out to every subsystem's read-only doctor on this host."+grammarHint(positionals))
 	}
 	if strings.HasPrefix(request.Command, "workspace.") {
 		request.WorkspaceRef = request.Ref
@@ -1688,7 +1711,10 @@ func (a *App) Parse(args []string) (Request, error) {
 	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" && request.Command != "capabilities.supervisor" && request.Command != "capabilities.secrets" && request.Command != "capabilities.packages" && request.Command != "capabilities.managed-files" && request.Command != "capabilities.services" {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage, capabilities supervisor, capabilities secrets, capabilities packages, capabilities managed-files, or capabilities services")
 	}
-	if request.Class != "" && request.Command != "storage.activity" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.judge" && request.Command != "storage.inventory" && request.Command != "storage.review" {
+	if request.Command == "storage.census" && request.Class == "" {
+		return Request{}, fmt.Errorf("storage census requires --class NAME")
+	}
+	if request.Class != "" && request.Command != "storage.census" && request.Command != "storage.activity" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.judge" && request.Command != "storage.inventory" && request.Command != "storage.review" {
 		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, storage inventory, and storage review")
 	}
 	// A review sheet is issued for one named class. Issuing one document

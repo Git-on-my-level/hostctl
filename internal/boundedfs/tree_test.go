@@ -101,3 +101,20 @@ func TestWalkCancellationIsNeverComplete(t *testing.T) {
 		t.Fatalf("walk error=%v", err)
 	}
 }
+
+func TestEntryBudgetNamesCumulativeUnit(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"one", "two", "three"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := Walk(context.Background(), root, 2, MaxDepth, func(string, fs.DirEntry, error) error { return nil })
+	var limit *LimitError
+	if !errors.As(err, &limit) || !EntryLimit(err) {
+		t.Fatalf("missing typed error: %v", err)
+	}
+	if limit.Limit != 2 || limit.Consumed != 3 || limit.TraversalUnit != root || filepath.Dir(limit.StoppedPath) != root || limit.Complete {
+		t.Fatalf("%+v", limit)
+	}
+}

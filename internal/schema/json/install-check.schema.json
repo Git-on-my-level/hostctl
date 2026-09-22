@@ -3,20 +3,93 @@
   "$id": "hostctl/install-check-result/1.0",
   "type": "object",
   "additionalProperties": false,
-  "required": ["compatible", "adapter", "references"],
+  "required": [
+    "compatible",
+    "adapter",
+    "references"
+  ],
   "properties": {
-    "compatible": {"const": true},
-    "adapter": {"type": "string", "minLength": 1},
+    "compatible": {
+      "const": true
+    },
+    "adapter": {
+      "type": "string",
+      "minLength": 1
+    },
     "references": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "backing", "supported"],
+        "required": [
+          "name",
+          "backing",
+          "supported"
+        ],
         "properties": {
-          "name": {"type": "string", "minLength": 1},
-          "backing": {"type": "string", "minLength": 1},
-          "supported": {"const": true}
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "backing": {
+            "type": "string",
+            "minLength": 1
+          },
+          "supported": {
+            "const": true
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "modified",
+        "source",
+        "artifact_path",
+        "artifact_sha256",
+        "artifact_assurance",
+        "artifact_constraint"
+      ],
+      "properties": {
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modified": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "source": {
+          "enum": [
+            "unknown",
+            "release_linker",
+            "go_build_info"
+          ]
+        },
+        "artifact_path": {
+          "type": "string"
+        },
+        "artifact_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artifact_assurance": {
+          "enum": [
+            "unavailable",
+            "file_at_executable_path"
+          ]
+        },
+        "artifact_constraint": {
+          "type": "string"
         }
       }
     }

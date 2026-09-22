@@ -104,7 +104,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance start could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error()})
 		}
 		defer func() {
-			completion := maintenance.Completion{ExitCode: returnExit}
+			completion := maintenance.Completion{ExitCode: returnExit, Details: autoOutcomeDetails(returned)}
 			if result, ok := returned.Result.(autoResult); ok {
 				completion.Applied = result.Summary.Applied
 				completion.ObservedBytes = result.Summary.ObservedBytes
