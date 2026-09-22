@@ -94,10 +94,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	}()
 	// A valid plan for a subset cannot establish whole-host backlog coverage.
 	backlogCoverageComplete := false
-	// Only unscoped runs establish whole-host scheduled-maintenance freshness.
-	// A successful manually selected class must not mask a broken daily run.
-	if request.Class == "" {
-		store, err := maintenance.DefaultStore()
+	// Scoped runs use separate receipts; only unscoped runs establish whole-host freshness.
+	{
+		store, err := maintenance.ScopedStore(request.Class)
 		if err == nil {
 			err = store.Begin(held, envelope.RequestID, pointerValue(source.Identity.Digest), a.Now())
 		}
@@ -126,6 +125,17 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		}()
 	}
 
+	phase := func(name string) error {
+		store, err := maintenance.ScopedStore(request.Class)
+		if err != nil {
+			return err
+		}
+		return store.Phase(held, envelope.RequestID, request.Class, name, a.Now())
+	}
+	if err := phase("observe"); err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
+	}
+
 	observation, probeErr := a.Storage.Observe()
 	if probeErr != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "storage capacity facts could not be verified", map[string]any{"adapter": a.Storage.AdapterID(), "error": probeErr.Error()})
@@ -138,6 +148,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	pressure := storageeval.SelectPressure(observation, storage)
 	evalCtx, cancelEval := context.WithTimeout(context.Background(), automaticClassEvaluationTimeout)
 	defer cancelEval()
+	if err := phase("evaluate"); err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
+	}
 	reports := evaluateClassesContext(evalCtx, storage, a.Now(), &pressure)
 	storage, skipped := autoPlannableStorage(storage, reports)
 	backlogCoverageComplete = len(skipped) == 0
@@ -153,6 +166,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, exit
 	}
 
+	if err := phase("plan"); err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
+	}
 	planning := projectStoragePlan(storageplan.BuildInput{
 		HostID: pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
 		HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure, Reports: reports,
@@ -184,6 +200,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
 	}
 
+	if err := phase("apply"); err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
+	}
 	envelope, exit := a.applyStorageArtifact(request, source, envelope, planning.Artifact, inProcessPlanOrigin, true, held)
 	envelope.Result = autoResultFrom(planning.Artifact, envelope.Result, capabilities)
 	enrichAutoCapabilityRefusal(&envelope, capabilities)
@@ -198,16 +217,6 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		envelope.OK = false
 		if exit == contract.ExitOK {
 			exit = contract.ExitPartial
-		}
-	}
-	if request.Class != "" {
-		if err := held.Close(); err != nil {
-			return envelope, envelope.Fail(contract.ExitOperational, "apply_lock_unavailable", "storage lock release failed", nil)
-		}
-		if result, ok := envelope.Result.(autoResult); ok {
-			result.Lock.Acquired = false
-			result.Lock.Detail = "exclusive class lock released after scoped auto"
-			envelope.Result = result
 		}
 	}
 	return envelope, exit

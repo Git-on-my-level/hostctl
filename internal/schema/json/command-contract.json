@@ -5,6 +5,24 @@
   "global_flags": ["--output"],
   "output_text": "--output text is presentation only: it renders the same envelope as one 'field: value' line per top-level envelope field, in a fixed order, with each value JSON-encoded. It never adds, removes, or reshapes a field, so a consumer that keys on codes reads the same contract in either mode. --output json remains the default and the machine-readable form.",
   "commands": {
+    "storage.activity": {
+      "argv": [
+        "storage",
+        "activity"
+      ],
+      "description": "Bounded lock-free read of durable auto receipts; no storage probes. Rows are not an atomic cross-scope snapshot and do not establish liveness.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [
+        0,
+        4
+      ],
+      "flags": [
+        "--config",
+        "--class"
+      ],
+      "result_schema": "storage-activity.schema.json"
+    },
     "version": {
       "argv": ["version"],
       "side_effect_class": "read_only",
