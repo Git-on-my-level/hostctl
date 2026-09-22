@@ -1,8 +1,15 @@
 {
   "schema_version": "1.0",
   "description": "Normative command contract. Single source for the conformance suite, hostctl schema, and consumers. Every command hostctl accepts appears here; a command absent from this table is a parse failure. Argv parse failures emit no envelope: usage text on stderr, empty stdout, exit 1. Every other outcome emits exactly one JSON envelope on stdout with an empty stderr.",
-  "argv_parse_failure": {"exit": 1, "stdout": "empty", "stderr": "usage", "note": "An argv that does not match a command in this table is the one outcome that produces no envelope: hostctl writes a single usage line to stderr, nothing to stdout, and exits 1. Bare `hostctl`, `hostctl --help` and `hostctl -h` are all argv parse failures and take this path; the structured, machine-readable form of this table is `hostctl help`."},
-  "global_flags": ["--output"],
+  "argv_parse_failure": {
+    "exit": 1,
+    "stdout": "empty",
+    "stderr": "usage",
+    "note": "An argv that does not match a command in this table is the one outcome that produces no envelope: hostctl writes a single usage line to stderr, nothing to stdout, and exits 1. Bare `hostctl`, `hostctl --help` and `hostctl -h` are all argv parse failures and take this path; the structured, machine-readable form of this table is `hostctl help`."
+  },
+  "global_flags": [
+    "--output"
+  ],
   "output_text": "--output text is presentation only: it renders the same envelope as one 'field: value' line per top-level envelope field, in a fixed order, with each value JSON-encoded. It never adds, removes, or reshapes a field, so a consumer that keys on codes reads the same contract in either mode. --output json remains the default and the machine-readable form.",
   "commands": {
     "storage.activity": {
@@ -24,330 +31,1208 @@
       "result_schema": "storage-activity.schema.json"
     },
     "version": {
-      "argv": ["version"],
+      "argv": [
+        "version"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "version.schema.json"
     },
     "schema": {
-      "argv": ["schema"],
+      "argv": [
+        "schema"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "schema-list.schema.json"
     },
     "context": {
-      "argv": ["context"],
+      "argv": [
+        "context"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "context.schema.json"
     },
     "doctor": {
-      "argv": ["doctor"],
+      "argv": [
+        "doctor"
+      ],
       "description": "Fan out to every subsystem's own read-only doctor on this host and report them side by side, with the worst per-subsystem state as the overall verdict. It owns no judgement of its own: each row is the verdict that subsystem's doctor produced. `not_configured` means the subsystem was looked up and this host has no prescription for it; `unavailable` means it could not be judged; `not_evaluated` means this command deliberately did not run it, with the reason stated. None of the three is healthy. `secrets doctor` is declared and not evaluated because it is local_operational_write: it performs a verified read and journals the access, and this command is read_only.",
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "doctor.schema.json"
     },
     "help": {
-      "argv": ["help"],
+      "argv": [
+        "help"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 1, 5],
-      "flags": ["--topic"],
-      "result_schema": "help.schema.json"
+      "allowed_exits": [
+        0,
+        1,
+        5
+      ],
+      "flags": [
+        "--topic"
+      ],
+      "result_schema": "help.schema.json",
+      "aliases": [
+        {
+          "argv": [
+            "help",
+            "capabilities"
+          ],
+          "topic": "capabilities"
+        },
+        {
+          "argv": [
+            "help",
+            "capabilities",
+            "managed-files"
+          ],
+          "topic": "capabilities.managed-files"
+        },
+        {
+          "argv": [
+            "help",
+            "capabilities",
+            "packages"
+          ],
+          "topic": "capabilities.packages"
+        },
+        {
+          "argv": [
+            "help",
+            "capabilities",
+            "secrets"
+          ],
+          "topic": "capabilities.secrets"
+        },
+        {
+          "argv": [
+            "help",
+            "capabilities",
+            "services"
+          ],
+          "topic": "capabilities.services"
+        },
+        {
+          "argv": [
+            "help",
+            "capabilities",
+            "storage"
+          ],
+          "topic": "capabilities.storage"
+        },
+        {
+          "argv": [
+            "help",
+            "capabilities",
+            "supervisor"
+          ],
+          "topic": "capabilities.supervisor"
+        },
+        {
+          "argv": [
+            "help",
+            "config"
+          ],
+          "topic": "config"
+        },
+        {
+          "argv": [
+            "help",
+            "config",
+            "lint"
+          ],
+          "topic": "config.lint"
+        },
+        {
+          "argv": [
+            "help",
+            "config",
+            "source"
+          ],
+          "topic": "config.source"
+        },
+        {
+          "argv": [
+            "help",
+            "config",
+            "source",
+            "init"
+          ],
+          "topic": "config.source.init"
+        },
+        {
+          "argv": [
+            "help",
+            "config",
+            "source",
+            "schedule"
+          ],
+          "topic": "config.source.schedule"
+        },
+        {
+          "argv": [
+            "help",
+            "config",
+            "source",
+            "schedule",
+            "apply"
+          ],
+          "topic": "config.source.schedule.apply"
+        },
+        {
+          "argv": [
+            "help",
+            "config",
+            "source",
+            "schedule",
+            "plan"
+          ],
+          "topic": "config.source.schedule.plan"
+        },
+        {
+          "argv": [
+            "help",
+            "config",
+            "source",
+            "status"
+          ],
+          "topic": "config.source.status"
+        },
+        {
+          "argv": [
+            "help",
+            "config",
+            "source",
+            "update"
+          ],
+          "topic": "config.source.update"
+        },
+        {
+          "argv": [
+            "help",
+            "context"
+          ],
+          "topic": "context"
+        },
+        {
+          "argv": [
+            "help",
+            "doctor"
+          ],
+          "topic": "doctor"
+        },
+        {
+          "argv": [
+            "help",
+            "explain"
+          ],
+          "topic": "explain"
+        },
+        {
+          "argv": [
+            "help",
+            "help"
+          ],
+          "topic": "help"
+        },
+        {
+          "argv": [
+            "help",
+            "install"
+          ],
+          "topic": "install"
+        },
+        {
+          "argv": [
+            "help",
+            "install",
+            "check"
+          ],
+          "topic": "install.check"
+        },
+        {
+          "argv": [
+            "help",
+            "managed-files"
+          ],
+          "topic": "managed-files"
+        },
+        {
+          "argv": [
+            "help",
+            "managed-files",
+            "apply"
+          ],
+          "topic": "managed-files.apply"
+        },
+        {
+          "argv": [
+            "help",
+            "managed-files",
+            "doctor"
+          ],
+          "topic": "managed-files.doctor"
+        },
+        {
+          "argv": [
+            "help",
+            "managed-files",
+            "inventory"
+          ],
+          "topic": "managed-files.inventory"
+        },
+        {
+          "argv": [
+            "help",
+            "managed-files",
+            "plan"
+          ],
+          "topic": "managed-files.plan"
+        },
+        {
+          "argv": [
+            "help",
+            "managed-files",
+            "reverse"
+          ],
+          "topic": "managed-files.reverse"
+        },
+        {
+          "argv": [
+            "help",
+            "managed-files",
+            "status"
+          ],
+          "topic": "managed-files.status"
+        },
+        {
+          "argv": [
+            "help",
+            "packages"
+          ],
+          "topic": "packages"
+        },
+        {
+          "argv": [
+            "help",
+            "packages",
+            "doctor"
+          ],
+          "topic": "packages.doctor"
+        },
+        {
+          "argv": [
+            "help",
+            "packages",
+            "inventory"
+          ],
+          "topic": "packages.inventory"
+        },
+        {
+          "argv": [
+            "help",
+            "packages",
+            "status"
+          ],
+          "topic": "packages.status"
+        },
+        {
+          "argv": [
+            "help",
+            "schema"
+          ],
+          "topic": "schema"
+        },
+        {
+          "argv": [
+            "help",
+            "secrets"
+          ],
+          "topic": "secrets"
+        },
+        {
+          "argv": [
+            "help",
+            "secrets",
+            "doctor"
+          ],
+          "topic": "secrets.doctor"
+        },
+        {
+          "argv": [
+            "help",
+            "secrets",
+            "inventory"
+          ],
+          "topic": "secrets.inventory"
+        },
+        {
+          "argv": [
+            "help",
+            "secrets",
+            "resolve"
+          ],
+          "topic": "secrets.resolve"
+        },
+        {
+          "argv": [
+            "help",
+            "secrets",
+            "set"
+          ],
+          "topic": "secrets.set"
+        },
+        {
+          "argv": [
+            "help",
+            "secrets",
+            "status"
+          ],
+          "topic": "secrets.status"
+        },
+        {
+          "argv": [
+            "help",
+            "services"
+          ],
+          "topic": "services"
+        },
+        {
+          "argv": [
+            "help",
+            "services",
+            "doctor"
+          ],
+          "topic": "services.doctor"
+        },
+        {
+          "argv": [
+            "help",
+            "services",
+            "inventory"
+          ],
+          "topic": "services.inventory"
+        },
+        {
+          "argv": [
+            "help",
+            "services",
+            "status"
+          ],
+          "topic": "services.status"
+        },
+        {
+          "argv": [
+            "help",
+            "storage"
+          ],
+          "topic": "storage"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "activity"
+          ],
+          "topic": "storage.activity"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "apply"
+          ],
+          "topic": "storage.apply"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "auto"
+          ],
+          "topic": "storage.auto"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "doctor"
+          ],
+          "topic": "storage.doctor"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "inventory"
+          ],
+          "topic": "storage.inventory"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "judge"
+          ],
+          "topic": "storage.judge"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "plan"
+          ],
+          "topic": "storage.plan"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "review"
+          ],
+          "topic": "storage.review"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
+            "status"
+          ],
+          "topic": "storage.status"
+        },
+        {
+          "argv": [
+            "help",
+            "supervisor"
+          ],
+          "topic": "supervisor"
+        },
+        {
+          "argv": [
+            "help",
+            "supervisor",
+            "apply"
+          ],
+          "topic": "supervisor.apply"
+        },
+        {
+          "argv": [
+            "help",
+            "supervisor",
+            "plan"
+          ],
+          "topic": "supervisor.plan"
+        },
+        {
+          "argv": [
+            "help",
+            "version"
+          ],
+          "topic": "version"
+        },
+        {
+          "argv": [
+            "help",
+            "workspace"
+          ],
+          "topic": "workspace"
+        },
+        {
+          "argv": [
+            "help",
+            "workspace",
+            "acquire"
+          ],
+          "topic": "workspace.acquire"
+        },
+        {
+          "argv": [
+            "help",
+            "workspace",
+            "release"
+          ],
+          "topic": "workspace.release"
+        },
+        {
+          "argv": [
+            "help",
+            "workspace",
+            "renew"
+          ],
+          "topic": "workspace.renew"
+        },
+        {
+          "argv": [
+            "help",
+            "workspace",
+            "status"
+          ],
+          "topic": "workspace.status"
+        }
+      ]
     },
     "explain": {
-      "argv": ["explain"],
+      "argv": [
+        "explain"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 1, 5],
-      "flags": ["--code"],
-      "required_flags": ["--code"],
+      "allowed_exits": [
+        0,
+        1,
+        5
+      ],
+      "flags": [
+        "--code"
+      ],
+      "required_flags": [
+        "--code"
+      ],
       "result_schema": "explain.schema.json"
     },
     "install.check": {
-      "argv": ["install", "check"],
+      "argv": [
+        "install",
+        "check"
+      ],
       "description": "Report whether this binary's per-reference secret capabilities can support each prescribed backing. Metadata only: no secret bytes, presence, get, doctor, journal, lock, prompt, or config mutation. An unenrolled host or a host with no secrets prescription is compatible. A configured but unreadable source is a refusal, not an unenrolled host. Absent or locked credentials do not fail this check.",
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "install-check.schema.json"
     },
     "config.lint": {
       "description": "Validate all supported documents in one explicit host root without live-host binding. Reports document coverage, rejects conflicting identities and malformed documents, and warns on expiry. Read-only; no native secret access.",
-      "argv": ["config", "lint"],
+      "argv": [
+        "config",
+        "lint"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 4],
-      "flags": ["--config"],
-      "required_flags": ["--config"],
+      "allowed_exits": [
+        0,
+        4
+      ],
+      "flags": [
+        "--config"
+      ],
+      "required_flags": [
+        "--config"
+      ],
       "result_schema": "config-lint.schema.json"
     },
     "capabilities.storage": {
-      "argv": ["capabilities", "storage"],
+      "argv": [
+        "capabilities",
+        "storage"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 1, 2, 4, 5],
-      "flags": ["--config", "--require"],
+      "allowed_exits": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--require"
+      ],
       "result_schema": "capabilities.schema.json"
     },
     "capabilities.supervisor": {
-      "argv": ["capabilities", "supervisor"],
+      "argv": [
+        "capabilities",
+        "supervisor"
+      ],
       "description": "Report the common user-supervisor capability, native derived-unit state, and hostctl-owned last-run receipt evidence. This command is read-only.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config", "--require"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--require"
+      ],
       "result_schema": "supervisor-capabilities.schema.json"
     },
     "capabilities.secrets": {
-      "argv": ["capabilities", "secrets"],
+      "argv": [
+        "capabilities",
+        "secrets"
+      ],
       "description": "Report headed or headless secrets capabilities and typed assurance without reading a secret value.",
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 1, 2, 5],
-      "flags": ["--config", "--require"],
+      "allowed_exits": [
+        0,
+        1,
+        2,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--require"
+      ],
       "result_schema": "capabilities.schema.json"
     },
     "capabilities.packages": {
-      "argv": ["capabilities", "packages"],
+      "argv": [
+        "capabilities",
+        "packages"
+      ],
       "description": "Report package authority enumeration and presence capabilities with typed assurance. This command performs no network access or mutation.",
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 1, 2, 5],
-      "flags": ["--config", "--require"],
+      "allowed_exits": [
+        0,
+        1,
+        2,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--require"
+      ],
       "result_schema": "capabilities.schema.json"
     },
     "capabilities.managed-files": {
-      "argv": ["capabilities", "managed-files"],
+      "argv": [
+        "capabilities",
+        "managed-files"
+      ],
       "description": "Report managed source-document and exact-link inspection capabilities with typed assurance.",
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 1, 2, 5],
-      "flags": ["--config", "--require"],
+      "allowed_exits": [
+        0,
+        1,
+        2,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--require"
+      ],
       "result_schema": "capabilities.schema.json"
     },
     "capabilities.services": {
-      "argv": ["capabilities", "services"],
+      "argv": [
+        "capabilities",
+        "services"
+      ],
       "description": "Report exact-unit native service observation capabilities without loading, unloading, starting, or stopping any unit.",
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 1, 2, 5],
-      "flags": ["--config", "--require"],
+      "allowed_exits": [
+        0,
+        1,
+        2,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--require"
+      ],
       "result_schema": "capabilities.schema.json"
     },
     "secrets.status": {
-      "argv": ["secrets", "status"],
+      "argv": [
+        "secrets",
+        "status"
+      ],
       "description": "Report promptless attribute-only presence for prescribed references. It never reads or journals a value.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "secrets-status.schema.json"
     },
     "secrets.inventory": {
-      "argv": ["secrets", "inventory"],
+      "argv": [
+        "secrets",
+        "inventory"
+      ],
       "description": "List prescribed references, attributes, assurance, and receipt existence without reading values.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "secrets-status.schema.json"
     },
     "secrets.doctor": {
-      "argv": ["secrets", "doctor"],
+      "argv": [
+        "secrets",
+        "doctor"
+      ],
       "description": "Check presence and configured non-interactive retrievability. Verified reads are audited before access, so the command is an operational write.",
       "side_effect_class": "local_operational_write",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "secrets-doctor.schema.json"
     },
     "secrets.set": {
-      "argv": ["secrets", "set"],
+      "argv": [
+        "secrets",
+        "set"
+      ],
       "description": "Read one value from an inherited pipe or descriptor, write it through the platform authority, and byte-verify it in the same invocation. Existing values require --overwrite and every write requires --attended.",
       "side_effect_class": "local_operational_write",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config", "--ref", "--overwrite", "--attended"],
-      "required_flags": ["--ref"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--ref",
+        "--overwrite",
+        "--attended"
+      ],
+      "required_flags": [
+        "--ref"
+      ],
       "result_schema": "secrets-set.schema.json"
     },
     "packages.status": {
-      "argv": ["packages", "status"],
+      "argv": [
+        "packages",
+        "status"
+      ],
       "description": "Project prescribed package references against one complete local package-authority snapshot without network access or mutation.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "packages-status.schema.json"
     },
     "packages.inventory": {
-      "argv": ["packages", "inventory"],
+      "argv": [
+        "packages",
+        "inventory"
+      ],
       "description": "Report the prescribed package projection plus local authority snapshot count and capability assurance.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "packages-status.schema.json"
     },
     "packages.doctor": {
-      "argv": ["packages", "doctor"],
+      "argv": [
+        "packages",
+        "doctor"
+      ],
       "description": "Fail closed on absent prescribed packages or an unmet explicit coverage floor using one complete local authority snapshot.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "packages-doctor.schema.json"
     },
     "managed-files.status": {
-      "argv": ["managed-files", "status"],
+      "argv": [
+        "managed-files",
+        "status"
+      ],
       "description": "Inspect prescribed regular source documents and exact symlink text without following target links or emitting content.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "managed-files-status.schema.json"
     },
     "managed-files.inventory": {
-      "argv": ["managed-files", "inventory"],
+      "argv": [
+        "managed-files",
+        "inventory"
+      ],
       "description": "Report managed-file states, bounded source metadata, and capability assurance without file content.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "managed-files-status.schema.json"
     },
     "managed-files.doctor": {
-      "argv": ["managed-files", "doctor"],
+      "argv": [
+        "managed-files",
+        "doctor"
+      ],
       "description": "Fail closed on source drift, missing or wrong links, collisions, indeterminacy, or an unmet current-reference floor.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "managed-files-doctor.schema.json"
     },
     "managed-files.plan": {
-      "argv": ["managed-files", "plan"],
+      "argv": [
+        "managed-files",
+        "plan"
+      ],
       "description": "Freeze source, target, parent, prescription, host, adapter, and capability preconditions for exact symlink convergence. The command writes nothing.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "managed-files-plan.schema.json"
     },
     "managed-files.apply": {
-      "argv": ["managed-files", "apply"],
+      "argv": [
+        "managed-files",
+        "apply"
+      ],
       "description": "Apply one explicit frozen managed-files plan under the pre-provisioned class lock with source revalidation, atomic same-parent symlink replacement, and durable receipts.",
       "side_effect_class": "local_operational_write",
       "dry_run_flag_side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config", "--plan", "--dry-run"],
-      "required_flags": ["--plan"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--plan",
+        "--dry-run"
+      ],
+      "required_flags": [
+        "--plan"
+      ],
       "result_schema": "managed-files-mutation.schema.json",
       "dry_run_flag_result_schema": "managed-files-mutation.schema.json"
     },
     "managed-files.reverse": {
-      "argv": ["managed-files", "reverse"],
+      "argv": [
+        "managed-files",
+        "reverse"
+      ],
       "description": "Reverse an applied managed-files plan in reverse order to exact prior absence or link text, gated by the durable receipt and current desired link state.",
       "side_effect_class": "local_operational_write",
       "dry_run_flag_side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config", "--plan", "--dry-run"],
-      "required_flags": ["--plan"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--plan",
+        "--dry-run"
+      ],
+      "required_flags": [
+        "--plan"
+      ],
       "result_schema": "managed-files-mutation.schema.json",
       "dry_run_flag_result_schema": "managed-files-mutation.schema.json"
     },
     "services.status": {
-      "argv": ["services", "status"],
+      "argv": [
+        "services",
+        "status"
+      ],
       "description": "Project exact reviewed service references against direct native supervisor observations without mutation.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "services-status.schema.json"
     },
     "services.inventory": {
-      "argv": ["services", "inventory"],
+      "argv": [
+        "services",
+        "inventory"
+      ],
       "description": "Report exact reviewed unit state and service capability assurance from the retained native supervisor.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "services-status.schema.json"
     },
     "services.doctor": {
-      "argv": ["services", "doctor"],
+      "argv": [
+        "services",
+        "doctor"
+      ],
       "description": "Fail closed when an exact reviewed native unit is absent, does not satisfy its expected activity, or misses the coverage floor.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "services-doctor.schema.json"
     },
     "storage.status": {
-      "argv": ["storage", "status"],
+      "argv": [
+        "storage",
+        "status"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
       "result_schema": "storage-status.schema.json"
     },
     "storage.inventory": {
-      "argv": ["storage", "inventory"],
+      "argv": [
+        "storage",
+        "inventory"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config", "--matched-set", "--class"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--matched-set",
+        "--class"
+      ],
       "result_schema": "storage-inventory.schema.json"
     },
     "storage.doctor": {
-      "argv": ["storage", "doctor"],
+      "argv": [
+        "storage",
+        "doctor"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config", "--class"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--class"
+      ],
       "result_schema": "storage-doctor.schema.json"
     },
     "storage.review": {
-      "argv": ["storage", "review"],
+      "argv": [
+        "storage",
+        "review"
+      ],
       "description": "Issue the review-acknowledgement-v1 sheet for one eligibility:review policy class: the candidates that passed every gate the class declares and wait only on a person. Read-only, and writes no file. The caller saves the result, a person sets acknowledged:true on what they approve and acknowledged_by to who they are, and `storage plan --acknowledgement PATH` plans exactly those candidates. Issuing a sheet approves nothing.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config", "--class"],
-      "required_flags": ["--class"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--class"
+      ],
+      "required_flags": [
+        "--class"
+      ],
       "result_schema": "storage-review.schema.json"
     },
     "storage.plan": {
-      "argv": ["storage", "plan"],
+      "argv": [
+        "storage",
+        "plan"
+      ],
       "description": "Freeze a bounded plan artifact from the current prescription. --acknowledgement takes the path of one review-acknowledgement-v1 document issued by `storage review` and signed by a person; it may repeat, one document per eligibility:review class. An acknowledgement is not a gate override: a review class's gates are evaluated exactly as an auto class's are, and the document supplies only the fact the host cannot derive, which is that a person approved these specific candidates. The approval is recorded in the frozen artifact and is therefore inside its digest.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config", "--class", "--acknowledgement"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--class",
+        "--acknowledgement"
+      ],
       "result_schema": "storage-plan.schema.json"
     },
     "storage.apply": {
-      "argv": ["storage", "apply"],
+      "argv": [
+        "storage",
+        "apply"
+      ],
       "description": "Execute one explicit frozen plan. --plan takes exactly one path to a complete plan artifact: never a digest alone, never 'latest', never an implicit cached plan (SPEC section 5). Without --dry-run it validates the whole plan, takes the pre-provisioned exclusive class lock, journals each action, re-checks its exact identity, and uses only non-recursive removal. With --dry-run it remains read-only and reports what apply would do. --class asserts that the named policy class is one of the plan's storage_classes; it never selects a subset.",
       "side_effect_class": "local_operational_write",
       "dry_run_flag_side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 3, 4, 5],
-      "flags": ["--config", "--class", "--plan", "--dry-run"],
-      "required_flags": ["--plan"],
+      "allowed_exits": [
+        0,
+        2,
+        3,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--class",
+        "--plan",
+        "--dry-run"
+      ],
+      "required_flags": [
+        "--plan"
+      ],
       "result_schema": "storage-apply-result.schema.json",
       "dry_run_flag_result_schema": "storage-apply.schema.json"
     },
@@ -371,78 +1256,177 @@
       "result_schema": "storage-judge.schema.json"
     },
     "storage.auto": {
-      "argv": ["storage", "auto"],
+      "argv": [
+        "storage",
+        "auto"
+      ],
       "description": "Unattended plan-and-apply in one process while holding one exclusive class lock. Considers only eligibility:auto classes, skips an unplannable auto class and continues with the others, refuses a truncated plan, never prompts, and emits the plan artifact plus per-action outcomes. Not a shortcut around apply's gates (SPEC section 5).",
       "side_effect_class": "local_operational_write",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 3, 4, 5],
-      "flags": ["--config", "--class"],
+      "allowed_exits": [
+        0,
+        2,
+        3,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--class"
+      ],
       "result_schema": "storage-auto-result.schema.json"
     },
     "supervisor.plan": {
-      "argv": ["supervisor", "plan"],
+      "argv": [
+        "supervisor",
+        "plan"
+      ],
       "description": "Derive a frozen supervisor plan for install, enable, disable, remove, cutover, or reverse. Produces no host mutation.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
-      "allowed_exits": [0, 1, 4, 5],
-      "flags": ["--config", "--operation"],
-      "required_flags": ["--operation"]
+      "allowed_exits": [
+        0,
+        1,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--operation"
+      ],
+      "required_flags": [
+        "--operation"
+      ]
     },
     "supervisor.apply": {
-      "argv": ["supervisor", "apply"],
+      "argv": [
+        "supervisor",
+        "apply"
+      ],
       "description": "Validate and execute one frozen supervisor plan. Ownership and single-authority gates are re-checked immediately before mutation.",
       "side_effect_class": "local_operational_write",
       "requires_ready_config": true,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--config", "--plan"],
-      "required_flags": ["--plan"]
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--plan"
+      ],
+      "required_flags": [
+        "--plan"
+      ]
     },
     "config.source.status": {
-      "argv": ["config", "source", "status"],
+      "argv": [
+        "config",
+        "source",
+        "status"
+      ],
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 5],
+      "allowed_exits": [
+        0,
+        5
+      ],
       "flags": [],
       "result_schema": "config-source-status.schema.json"
     },
     "config.source.init": {
-      "argv": ["config", "source", "init"],
+      "argv": [
+        "config",
+        "source",
+        "init"
+      ],
       "side_effect_class": "local_operational_write",
       "plan_flag_side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 2, 5],
-      "flags": ["--remote", "--ref", "--plan"],
-      "required_flags": ["--remote", "--ref"],
+      "allowed_exits": [
+        0,
+        2,
+        5
+      ],
+      "flags": [
+        "--remote",
+        "--ref",
+        "--plan"
+      ],
+      "required_flags": [
+        "--remote",
+        "--ref"
+      ],
       "result_schema": "config-source-status.schema.json",
       "plan_flag_result_schema": "config-source-plan.schema.json"
     },
     "config.source.update": {
-      "argv": ["config", "source", "update"],
+      "argv": [
+        "config",
+        "source",
+        "update"
+      ],
       "side_effect_class": "local_operational_write",
       "plan_flag_side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--plan"],
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--plan"
+      ],
       "result_schema": "config-source-status.schema.json",
       "plan_flag_result_schema": "config-source-plan.schema.json"
     },
     "config.source.schedule.plan": {
-      "argv": ["config", "source", "schedule", "plan"],
+      "argv": [
+        "config",
+        "source",
+        "schedule",
+        "plan"
+      ],
       "description": "Derive a frozen native unit for unattended config source update. Produces no host mutation.",
       "side_effect_class": "read_only",
       "requires_ready_config": false,
-      "allowed_exits": [0, 1, 4, 5],
-      "flags": ["--operation"],
-      "required_flags": ["--operation"]
+      "allowed_exits": [
+        0,
+        1,
+        4,
+        5
+      ],
+      "flags": [
+        "--operation"
+      ],
+      "required_flags": [
+        "--operation"
+      ]
     },
     "config.source.schedule.apply": {
-      "argv": ["config", "source", "schedule", "apply"],
+      "argv": [
+        "config",
+        "source",
+        "schedule",
+        "apply"
+      ],
       "description": "Validate and execute one frozen config source schedule plan. Ownership gates are re-checked immediately before mutation.",
       "side_effect_class": "local_operational_write",
       "requires_ready_config": false,
-      "allowed_exits": [0, 2, 4, 5],
-      "flags": ["--plan"],
-      "required_flags": ["--plan"]
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--plan"
+      ],
+      "required_flags": [
+        "--plan"
+      ]
     },
     "workspace.status": {
       "argv": [

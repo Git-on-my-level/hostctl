@@ -35,6 +35,11 @@ func TestParseComparisonLiteralsAreDeclaredInContractTable(t *testing.T) {
 		for _, token := range command.Argv {
 			declared[token] = true
 		}
+		for _, alias := range command.Aliases {
+			for _, token := range alias.Argv {
+				declared[token] = true
+			}
+		}
 		for _, flag := range command.Flags {
 			declared[flag] = true
 		}

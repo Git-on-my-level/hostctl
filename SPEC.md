@@ -2335,3 +2335,10 @@ Root reports distinguish completed discovery from partial or absent observation.
 Excluded-entry counts cover only visited entries; pruned descendants are not
 measured and cannot be represented as zero bytes or complete exclusion coverage.
 These diagnostics perform no second walk and do not change eligibility or caps.
+
+`help` accepts the positional topics explicitly declared as aliases in the
+command contract, including command families such as `help config source`.
+`help --topic config.source` selects the same family. Each alias is tested
+against the canonical command and exact topic. Conflicting topic forms fail
+parsing. Invalid commands remain usage errors with empty stdout; stderr may
+include a targeted discovery hint. Help never performs the command it describes.

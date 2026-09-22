@@ -1194,12 +1194,18 @@ type contractTable struct {
 	Commands         map[string]tableCommand `json:"commands"`
 }
 
+type helpAlias struct {
+	Argv  []string `json:"argv"`
+	Topic string   `json:"topic"`
+}
+
 type tableCommand struct {
-	Argv                []string `json:"argv"`
-	Flags               []string `json:"flags"`
-	RequiredFlags       []string `json:"required_flags"`
-	SideEffectClass     string   `json:"side_effect_class"`
-	PlanSideEffectClass *string  `json:"plan_flag_side_effect_class"`
+	Aliases             []helpAlias `json:"aliases,omitempty"`
+	Argv                []string    `json:"argv"`
+	Flags               []string    `json:"flags"`
+	RequiredFlags       []string    `json:"required_flags"`
+	SideEffectClass     string      `json:"side_effect_class"`
+	PlanSideEffectClass *string     `json:"plan_flag_side_effect_class"`
 	// DryRunSideEffectClass and DryRunResultSchema are the `--dry-run` variant of
 	// the same declaration: `storage apply` is a local operational write, and its
 	// dry run is read-only and has its own result schema.
@@ -1238,11 +1244,18 @@ func runHelp(request Request, envelope contract.Envelope) (contract.Envelope, in
 	}
 	names := sortedNames(table.Commands)
 	if request.Topic != "" {
-		if _, ok := table.Commands[request.Topic]; !ok {
+		selected := []string{}
+		for _, name := range names {
+			if name == request.Topic || strings.HasPrefix(name, request.Topic+".") {
+				selected = append(selected, name)
+			}
+		}
+		if len(selected) == 0 {
 			return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "unknown help topic", map[string]any{"topic": request.Topic, "known_topics": names})
 		}
-		names = []string{request.Topic}
+		names = selected
 	}
+
 	commands := make([]helpCommand, 0, len(names))
 	for _, name := range names {
 		entry := table.Commands[name]
@@ -1603,6 +1616,14 @@ func (a *App) Parse(args []string) (Request, error) {
 			positionals = append(positionals, args[i])
 		}
 	}
+	if topic, ok := positionalHelpTopic(positionals); ok {
+		if request.Topic != "" {
+			return Request{}, fmt.Errorf("help accepts one positional topic or --topic, not both")
+		}
+		request.Topic = topic
+		positionals = []string{"help"}
+	}
+
 	switch {
 	case len(positionals) == 1 && (positionals[0] == "context" || positionals[0] == "schema" || positionals[0] == "version" || positionals[0] == "help" || positionals[0] == "explain" || positionals[0] == "doctor"):
 		request.Command = positionals[0]
@@ -1650,20 +1671,20 @@ func (a *App) Parse(args []string) (Request, error) {
 		// which is how `hostctl doctor` came to look like a typo for something
 		// that did not exist. `doctor` really is a top-level verb now, and the
 		// per-subsystem verbs are grouped under the subsystem they belong to.
-		return Request{}, fmt.Errorf("usage: hostctl [--config DIR] [--output json|text] <command>\n" +
-			"  global:        help | explain --code CODE | context | schema | version | doctor\n" +
-			"  install:       install check\n" +
-			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n" +
-			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | review | activity}\n" +
-			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n" +
-			"  packages:      packages {status | inventory | doctor}\n" +
-			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n" +
-			"  services:      services {status | inventory | doctor}\n" +
-			"  workspace:     workspace {status | acquire | renew | release}\n" +
-			"  supervisor:    supervisor {plan | apply}\n" +
-			"  config:        config lint | config source {status | init | update | schedule {plan | apply}}\n" +
-			"\n" +
-			"`doctor` alone fans out to every subsystem's read-only doctor on this host.")
+		return Request{}, fmt.Errorf("%s", "usage: hostctl [--config DIR] [--output json|text] <command>\n"+
+			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
+			"  install:       install check\n"+
+			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n"+
+			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | review | activity}\n"+
+			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n"+
+			"  packages:      packages {status | inventory | doctor}\n"+
+			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n"+
+			"  services:      services {status | inventory | doctor}\n"+
+			"  workspace:     workspace {status | acquire | renew | release}\n"+
+			"  supervisor:    supervisor {plan | apply}\n"+
+			"  config:        config lint | config source {status | init | update | schedule {plan | apply}}\n"+
+			"\n"+
+			"`doctor` alone fans out to every subsystem's read-only doctor on this host."+grammarHint(positionals))
 	}
 	if strings.HasPrefix(request.Command, "workspace.") {
 		request.WorkspaceRef = request.Ref
