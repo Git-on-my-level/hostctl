@@ -2316,3 +2316,13 @@ observations, not heartbeats. Scoped runs write separate class-hashed receipts
 and cannot refresh the whole-host receipt. All receipt reads use the same bounded
 owner-only file validation on native macOS and headless Linux. Existing locked
 storage status, inventory and deep doctor retain their consistency contract.
+
+Maintenance receipts retain execution counts, skipped-gate reason counts and
+error codes independently of the numeric exit. Health reports completion,
+observed physical progress, execution faults and safety retention separately.
+A fresh partial run can reset its failure streak only with known backlog,
+observed reclaim, a verified summary with no failed or uncertain actions, and
+only recognized safety retention or bounded-apply codes. Unknown evidence,
+unknown gates and other errors remain non-healthy. Historical receipts without
+these details cannot prove fault-free partial progress. Exit 3 remains partial;
+partial progress never updates the last-success timestamp.
