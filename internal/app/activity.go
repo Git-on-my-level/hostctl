@@ -52,7 +52,7 @@ func (a *App) runStorageActivity(request Request, source config.Source, envelope
 				freshFor = maintenanceFreshness(source.Storage.Supervisor)
 			}
 			h = store.HealthAt(a.Now(), freshFor)
-			if h.State != nil && h.State.Last.Scope != scope {
+			if h.State != nil && h.State.Last.Scope != "" && h.State.Last.Scope != scope {
 				h = maintenance.Health{Status: "indeterminate", Reason: "receipt scope does not match selected class", FreshForSeconds: int64(freshFor.Seconds())}
 			}
 		}

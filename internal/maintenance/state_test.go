@@ -118,6 +118,43 @@ func TestOutcomeUsesContractExitCodes(t *testing.T) {
 	}
 }
 
+func TestHealthAtReasonsFollowStoreScope(t *testing.T) {
+	s, h, now := fixture(t)
+	if health := s.Health(now); health.Reason != "no completed unscoped storage auto run has been recorded" {
+		t.Fatal(health)
+	}
+	scoped, err := ScopedStore("targets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if health := scoped.Health(now); health.Reason != "no completed storage auto run for the selected class has been recorded" {
+		t.Fatal(health)
+	}
+	if err := scoped.Begin(h, "scoped", "digest", now); err != nil {
+		t.Fatal(err)
+	}
+	state, err := scoped.Read()
+	if err != nil || state.Last.Scope != "targets" || state.Last.Outcome != "running" {
+		t.Fatal(state, err)
+	}
+	if _, err := scoped.Finish(h, "scoped", Completion{BacklogKnown: true}, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	health := scoped.Health(now.Add(time.Hour))
+	if !health.Healthy || health.Reason != "the last invocation for the selected class completed within the freshness window" {
+		t.Fatal(health)
+	}
+	if err := s.Begin(h, "whole", "digest", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Finish(h, "whole", Completion{BacklogKnown: true}, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if health := s.Health(now.Add(time.Hour)); !health.Healthy || health.Reason != "the last unscoped invocation completed within the freshness window" {
+		t.Fatal(health)
+	}
+}
+
 func TestPhaseRequiresOwnershipAndHashedScopePath(t *testing.T) {
 	s, h, now := fixture(t)
 	if err := s.Begin(h, "one", "digest", now); err != nil {

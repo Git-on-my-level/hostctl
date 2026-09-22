@@ -48,7 +48,7 @@ type Completion struct {
 	Applied                        int
 	ObservedBytes                  int64
 }
-type Store struct{ Path, LockPath string }
+type Store struct{ Path, LockPath, Scope string }
 
 func DefaultStore() (Store, error) {
 	dir, err := lock.RuntimeDir()
@@ -56,7 +56,7 @@ func DefaultStore() (Store, error) {
 		return Store{}, err
 	}
 	lp, err := lock.LockPath("storage")
-	return Store{filepath.Join(dir, "storage-auto.json"), lp}, err
+	return Store{Path: filepath.Join(dir, "storage-auto.json"), LockPath: lp}, err
 }
 
 // ScopedStore records a selected class without refreshing the whole-host receipt.
@@ -65,6 +65,7 @@ func ScopedStore(class string) (Store, error) {
 	s, err := DefaultStore()
 	if err == nil && class != "" {
 		s.Path = filepath.Join(filepath.Dir(s.Path), fmt.Sprintf("storage-auto-class-%x.json", sha256.Sum256([]byte(class))))
+		s.Scope = class
 	}
 	return s, err
 }
@@ -153,7 +154,7 @@ func (s Store) Begin(held *lock.Exclusive, id, digest string, now time.Time) err
 		state.InterruptedRuns++
 		state.ConsecutiveFailures++
 	}
-	state.Last = Run{ID: id, ConfigDigest: digest, StartedAt: now.UTC().Format(time.RFC3339Nano), Outcome: "running"}
+	state.Last = Run{ID: id, Scope: s.Scope, ConfigDigest: digest, StartedAt: now.UTC().Format(time.RFC3339Nano), Outcome: "running"}
 	return localstate.Write(s.Path, state)
 }
 func (s Store) Finish(held *lock.Exclusive, id string, c Completion, now time.Time) (State, error) {
@@ -227,7 +228,7 @@ func (s Store) HealthAt(now time.Time, freshFor time.Duration) Health {
 	if freshFor <= 0 {
 		freshFor = FreshFor
 	}
-	h := Health{Status: "unavailable", Reason: "no completed unscoped storage auto run has been recorded", FreshForSeconds: int64(freshFor / time.Second)}
+	h := Health{Status: "unavailable", Reason: missingRunReason(s.Scope), FreshForSeconds: int64(freshFor / time.Second)}
 	state, err := s.Read()
 	if os.IsNotExist(err) {
 		return h
@@ -273,6 +274,20 @@ func (s Store) HealthAt(now time.Time, freshFor time.Duration) Health {
 	}
 	h.Status = "healthy"
 	h.Healthy = true
-	h.Reason = "the last unscoped invocation completed within the freshness window"
+	h.Reason = healthyRunReason(s.Scope)
 	return h
+}
+
+func missingRunReason(scope string) string {
+	if scope != "" {
+		return "no completed storage auto run for the selected class has been recorded"
+	}
+	return "no completed unscoped storage auto run has been recorded"
+}
+
+func healthyRunReason(scope string) string {
+	if scope != "" {
+		return "the last invocation for the selected class completed within the freshness window"
+	}
+	return "the last unscoped invocation completed within the freshness window"
 }
