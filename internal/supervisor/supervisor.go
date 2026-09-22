@@ -995,21 +995,21 @@ func requireSystemdLoadedAssociation(r Runner, artifacts []Artifact, paths Paths
 		return errors.New("derived storage unit set is incomplete")
 	}
 	timerName := systemdTimerName(artifacts)
-	timerOut, err := r.Run("systemctl", "--user", "show", timerName, "--property=LoadState,ActiveState,FragmentPath,NeedDaemonReload", "--no-pager")
+	timerOut, err := r.Run("systemctl", "--user", "show", timerName, "--property=LoadState,ActiveState,FragmentPath,NeedDaemonReload,DropInPaths", "--no-pager")
 	if err != nil {
 		return errors.New("derived storage timer is not verifiably active")
 	}
 	timer, ok := parseSystemdUnitStatesWithPath(string(timerOut))
-	if !ok || timer["LoadState"] != "loaded" || timer["ActiveState"] != "active" || timer["FragmentPath"] != artifacts[1].Path || timer["NeedDaemonReload"] != "no" {
+	if !ok || timer["LoadState"] != "loaded" || timer["ActiveState"] != "active" || timer["FragmentPath"] != artifacts[1].Path || timer["NeedDaemonReload"] != "no" || !emptyNativeDropIns(timer) {
 		return errors.New("derived storage timer is not an active exact loaded unit")
 	}
 	serviceName := systemdServiceName(artifacts)
-	serviceOut, err := r.Run("systemctl", "--user", "show", serviceName, "--property=LoadState,FragmentPath,ExecStart,NeedDaemonReload", "--no-pager")
+	serviceOut, err := r.Run("systemctl", "--user", "show", serviceName, "--property=LoadState,FragmentPath,ExecStart,NeedDaemonReload,DropInPaths", "--no-pager")
 	if err != nil {
 		return errors.New("derived storage service is not verifiably loaded")
 	}
 	service, ok := parseSystemdUnitStatesWithPath(string(serviceOut))
-	if !ok || service["LoadState"] != "loaded" || service["FragmentPath"] != artifacts[0].Path || service["NeedDaemonReload"] != "no" {
+	if !ok || service["LoadState"] != "loaded" || service["FragmentPath"] != artifacts[0].Path || service["NeedDaemonReload"] != "no" || !emptyNativeDropIns(service) {
 		return errors.New("derived storage service is not an exact loaded unit")
 	}
 	execStart := service["ExecStart"]
@@ -1126,4 +1126,9 @@ func parseSystemdFields(out string) map[string]string {
 		fields[key] = value
 	}
 	return fields
+}
+
+func emptyNativeDropIns(fields map[string]string) bool {
+	value, inspected := fields["DropInPaths"]
+	return inspected && value == ""
 }

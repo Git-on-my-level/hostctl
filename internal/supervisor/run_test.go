@@ -73,7 +73,7 @@ func TestRunRefusesUnavailableNativeAdmission(t *testing.T) {
 			replies := runNativeReplies(platform, spec, paths, artifacts)
 			key := fmt.Sprintf("launchctl print gui/%d/dev.hostctl.storage-auto", os.Getuid())
 			if platform == "linux" {
-				key = "systemctl --user show hostctl-storage-auto.timer --property=LoadState,ActiveState,FragmentPath,NeedDaemonReload --no-pager"
+				key = "systemctl --user show hostctl-storage-auto.timer --property=LoadState,ActiveState,FragmentPath,NeedDaemonReload,DropInPaths --no-pager"
 			}
 			replies[key] = struct {
 				out string
@@ -192,7 +192,7 @@ func TestRunRefusesMismatchedLoadedAssociation(t *testing.T) {
 					err error
 				}{out: fmt.Sprintf("gui/%d/dev.hostctl.storage-auto = {\n\tpath = /wrong/unit.plist\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t\t--config\n\t\t%s\n\t\tstorage\n\t\tauto\n\t}\n}\n", os.Getuid(), paths.Binary, paths.Binary, paths.Config)}
 			} else {
-				key := "systemctl --user show hostctl-storage-auto.timer --property=LoadState,ActiveState,FragmentPath,NeedDaemonReload --no-pager"
+				key := "systemctl --user show hostctl-storage-auto.timer --property=LoadState,ActiveState,FragmentPath,NeedDaemonReload,DropInPaths --no-pager"
 				replies[key] = struct {
 					out string
 					err error
@@ -261,11 +261,11 @@ func TestRunRefusesWrongNativeArgumentVector(t *testing.T) {
 					err error
 				}{out: fmt.Sprintf("gui/%d/dev.hostctl.storage-auto = {\n\tpath = %s\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t\tstorage\n\t\t--config\n\t\t%s\n\t\tauto\n\t}\n}\n", os.Getuid(), artifacts[0].Path, paths.Binary, paths.Binary, paths.Config)}
 			} else {
-				key := "systemctl --user show hostctl-storage-auto.service --property=LoadState,FragmentPath,ExecStart,NeedDaemonReload --no-pager"
+				key := "systemctl --user show hostctl-storage-auto.service --property=LoadState,FragmentPath,ExecStart,NeedDaemonReload,DropInPaths --no-pager"
 				replies[key] = struct {
 					out string
 					err error
-				}{out: "LoadState=loaded\nFragmentPath=" + artifacts[0].Path + "\nNeedDaemonReload=no\nExecStart={ path=" + paths.Binary + " ; argv[]=" + paths.Binary + " --config " + paths.Config + " storage auto ; argv[]=" + paths.Binary + " extra ; }\n"}
+				}{out: "LoadState=loaded\nFragmentPath=" + artifacts[0].Path + "\nNeedDaemonReload=no\nDropInPaths=\nExecStart={ path=" + paths.Binary + " ; argv[]=" + paths.Binary + " --config " + paths.Config + " storage auto ; argv[]=" + paths.Binary + " extra ; }\n"}
 			}
 			runner := &fakeRunner{replies: replies}
 			if err = New(platform, runner).Apply("run", spec, paths, artifacts); err == nil {
@@ -341,14 +341,14 @@ func runNativeReplies(platform string, spec config.Supervisor, paths Paths, arti
 		out string
 		err error
 	}{out: "LoadState=not-found\nActiveState=inactive\nUnitFileState=not-found\n"}
-	replies["systemctl --user show hostctl-storage-auto.timer --property=LoadState,ActiveState,FragmentPath,NeedDaemonReload --no-pager"] = struct {
+	replies["systemctl --user show hostctl-storage-auto.timer --property=LoadState,ActiveState,FragmentPath,NeedDaemonReload,DropInPaths --no-pager"] = struct {
 		out string
 		err error
-	}{out: "LoadState=loaded\nActiveState=active\nFragmentPath=" + artifacts[1].Path + "\nNeedDaemonReload=no\n"}
-	replies["systemctl --user show hostctl-storage-auto.service --property=LoadState,FragmentPath,ExecStart,NeedDaemonReload --no-pager"] = struct {
+	}{out: "LoadState=loaded\nActiveState=active\nFragmentPath=" + artifacts[1].Path + "\nNeedDaemonReload=no\nDropInPaths=\n"}
+	replies["systemctl --user show hostctl-storage-auto.service --property=LoadState,FragmentPath,ExecStart,NeedDaemonReload,DropInPaths --no-pager"] = struct {
 		out string
 		err error
-	}{out: "LoadState=loaded\nFragmentPath=" + artifacts[0].Path + "\nNeedDaemonReload=no\nExecStart={ path=" + paths.Binary + " ; argv[]=" + paths.Binary + " --config " + paths.Config + " storage auto ; }\n"}
+	}{out: "LoadState=loaded\nFragmentPath=" + artifacts[0].Path + "\nNeedDaemonReload=no\nDropInPaths=\nExecStart={ path=" + paths.Binary + " ; argv[]=" + paths.Binary + " --config " + paths.Config + " storage auto ; }\n"}
 	return replies
 }
 
@@ -359,5 +359,16 @@ func TestRunRejectsSystemdExecutableWithSpoofedArgvZero(t *testing.T) {
 	}
 	if !systemdExecStartMatches("{ path=/bin/hostctl ; argv[]=/bin/hostctl --config /config storage auto ; }", want) {
 		t.Fatal("exact native executable rejected")
+	}
+}
+
+func TestRunRejectsNativeDropInsOrMissingObservation(t *testing.T) {
+	for _, fields := range []map[string]string{{}, {"DropInPaths": "/foreign/override.conf"}} {
+		if emptyNativeDropIns(fields) {
+			t.Fatal("unreviewed native overlay accepted")
+		}
+	}
+	if !emptyNativeDropIns(map[string]string{"DropInPaths": ""}) {
+		t.Fatal("verified absence rejected")
 	}
 }
