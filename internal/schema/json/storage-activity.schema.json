@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-activity/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "observation",
+    "coverage",
+    "class_count",
+    "rows",
+    "liveness",
+    "snapshot"
+  ],
+  "properties": {
+    "observation": {
+      "const": "durable_receipts_only"
+    },
+    "coverage": {
+      "enum": [
+        "not_configured",
+        "prescribed_auto_classes"
+      ]
+    },
+    "class_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "liveness": {
+      "const": "not_verified"
+    },
+    "snapshot": {
+      "const": "independent_atomic_receipts"
+    },
+    "rows": {
+      "type": "array",
+      "maxItems": 129,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "receipt_path",
+          "health",
+          "prescription_match",
+          "receipt_verified"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string"
+          },
+          "receipt_path": {
+            "type": "string"
+          },
+          "health": {
+            "$ref": "hostctl/maintenance-health/1.0"
+          },
+          "prescription_match": {
+            "enum": [
+              "same",
+              "different",
+              "unknown"
+            ]
+          },
+          "receipt_verified": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

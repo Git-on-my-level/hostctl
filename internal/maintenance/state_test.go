@@ -117,3 +117,23 @@ func TestOutcomeUsesContractExitCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestPhaseRequiresOwnershipAndHashedScopePath(t *testing.T) {
+	s, h, now := fixture(t)
+	if err := s.Begin(h, "one", "digest", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Phase(h, "other", "", "apply", now); err == nil {
+		t.Fatal("accepted wrong owner")
+	}
+	if err := s.Phase(nil, "one", "", "apply", now); err == nil {
+		t.Fatal("accepted unlocked phase")
+	}
+	if err := s.Phase(h, "one", "", "invented", now); err == nil {
+		t.Fatal("accepted unknown phase")
+	}
+	scoped, err := ScopedStore("../../escape")
+	if err != nil || filepath.Dir(scoped.Path) != filepath.Dir(s.Path) {
+		t.Fatal(scoped, err)
+	}
+}

@@ -69,6 +69,22 @@
         },
         "observed_bytes": {
           "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "observe",
+            "evaluate",
+            "plan",
+            "apply",
+            "completed"
+          ]
+        },
+        "phase_at": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     },

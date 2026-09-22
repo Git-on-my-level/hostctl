@@ -2295,3 +2295,24 @@ their bounded directory-unit accounting; entry-count overflow remains accounting
 incompleteness and does not veto deletion. Registered linked worktrees still use
 `git worktree remove --` without force. Verified unregistered leftovers bypass
 origin containment and use one directory-unit removal; all other gates remain.
+
+### Storage operational receipt reads
+
+`hostctl storage activity [--class NAME]` is a read-only, bounded inspection of
+atomically published automatic-maintenance receipts. It does not acquire the
+storage lock, probe capacity, traverse candidates, or verify process liveness.
+An unfinished receipt means running **or** interrupted; it never authorizes a
+retry or reclamation. Each row is read independently and the response is not a
+cross-scope transaction. Missing or corrupt receipts remain unavailable or
+indeterminate. Exit 0 means inspection returned, not that maintenance is healthy.
+Unknown explicitly selected classes exit 4. At most 128 auto-class rows plus
+the whole-host row are returned; omitted classes set the envelope limit and
+remain selectable explicitly. Config digest correspondence is reported separately
+from historical health; a different digest does not prove policy incompatibility.
+
+Automatic runs publish observe/evaluate/plan/apply phase boundaries and a final
+completion under their existing storage lock. Phase timestamps are durable
+observations, not heartbeats. Scoped runs write separate class-hashed receipts
+and cannot refresh the whole-host receipt. All receipt reads use the same bounded
+owner-only file validation on native macOS and headless Linux. Existing locked
+storage status, inventory and deep doctor retain their consistency contract.

@@ -1,0 +1,162 @@
+{
+  "schema_version": "1.0",
+  "milestone": "storage-activity-receipt-observation",
+  "host_id": "darwin:584C39C3-B791-5F16-BA64-6DA142294194",
+  "interval": {
+    "started_at": "2026-09-22T09:14:46Z",
+    "ended_at": "2026-09-22T09:14:48Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:c2be720fe7f9860947f9f4774881e378f5c2d836b2f3f04d071ec31d449920a8"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m4-air",
+    "commit": "10d8c14da6161d089b9fa0991a8fea808b9a487f",
+    "content_digest": "sha256:46b42ff3e6db23d6160b5f6b435fbde71b7fc860f75007f597c49cae6dc3af34",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:72b773b7bcddb14baf8c47c28e25e71555338c1300b1f4c556f89a6dc5334f83",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:14:46Z",
+        "ended_at": "2026-09-22T09:14:47Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m4-air"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:87241f36e3ff83a2b321c2a2db3cbc4cc6bf628d3d74170e5f8893d1895d1c42",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:14:47Z",
+        "ended_at": "2026-09-22T09:14:47Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+        "storage",
+        "activity",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m4-air"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:37df685390689d934e5afb4829e9afeeceee1033aeb2e60f8649a3f1eb4c91e1",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:14:47Z",
+        "ended_at": "2026-09-22T09:14:48Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/scripts/comparison/receipt-authority.py",
+        "/Users/dazheng/Library/Application Support/hostctl/runtime/storage-auto.json"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:5383c0237bceb10d8add5d9cadf35b0e0b0fee7af3b9edfcc1bda6444d80f024",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:14:48Z",
+        "ended_at": "2026-09-22T09:14:48Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m4-air"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:784a7279eee11d8300b28481cbc40152d0940b5fac8594bdbcf84406a37249bb",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-09-22T09:14:48Z",
+        "ended_at": "2026-09-22T09:14:48Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "receipt_verified",
+      "finding": "equal",
+      "hostctl_value": false,
+      "incumbent_value": false,
+      "evidence": "hostctl's /rows/0/receipt_verified and the incumbent's /receipt_verified decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Native receipt directory metadata only",
+        "path": null,
+        "digest": "sha256:72a0677894ccc87eda5ec64af795ddb96bd082f72cc06dd359310180554f2160",
+        "captured_at": "2026-09-22T09:14:46Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Native receipt directory metadata only",
+        "path": null,
+        "digest": "sha256:72a0677894ccc87eda5ec64af795ddb96bd082f72cc06dd359310180554f2160",
+        "captured_at": "2026-09-22T09:14:48Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl\" resolved to /Volumes/scratch/worktrees/hostctl-usage-improvements/hostctl",
+    "structural quiescence basis: Read-only receipt comparison with platform filesystem; capacity counters volatile, structural inventory unchanged.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:478ad85c6b807b463dcfd1675bd302223a40755904b87c579f23873d5abf7ea0 after=sha256:478ad85c6b807b463dcfd1675bd302223a40755904b87c579f23873d5abf7ea0",
+    "recipe /Volumes/scratch/worktrees/hostctl-usage-improvements/docs/comparison/m4-air-storage-activity.recipe.json sha256=sha256:67bd749f722568de00b93ae81035a12a1a154fc4865503cf482faaa64f3d430e",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m4-air-storage-activity-20260922.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

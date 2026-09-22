@@ -3,7 +3,9 @@
 package maintenance
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -18,6 +20,9 @@ const FreshFor = 26 * time.Hour
 
 type Run struct {
 	ID               string `json:"id"`
+	Scope            string `json:"scope,omitempty"`
+	Phase            string `json:"phase,omitempty"`
+	PhaseAt          string `json:"phase_at,omitempty"`
 	ConfigDigest     string `json:"config_digest"`
 	StartedAt        string `json:"started_at"`
 	CompletedAt      string `json:"completed_at,omitempty"`
@@ -53,6 +58,40 @@ func DefaultStore() (Store, error) {
 	lp, err := lock.LockPath("storage")
 	return Store{filepath.Join(dir, "storage-auto.json"), lp}, err
 }
+
+// ScopedStore records a selected class without refreshing the whole-host receipt.
+// Names are hashed so prescription data never becomes a path component.
+func ScopedStore(class string) (Store, error) {
+	s, err := DefaultStore()
+	if err == nil && class != "" {
+		s.Path = filepath.Join(filepath.Dir(s.Path), fmt.Sprintf("storage-auto-class-%x.json", sha256.Sum256([]byte(class))))
+	}
+	return s, err
+}
+
+// Phase records only a durable phase boundary, never an inferred heartbeat.
+func (s Store) Phase(held *lock.Exclusive, id, scope, phase string, now time.Time) error {
+	if err := s.guard(held); err != nil {
+		return err
+	}
+	state, err := s.Read()
+	if err != nil {
+		return err
+	}
+	if state.Last.ID != id || state.Last.Outcome != "running" {
+		return errors.New("phase does not own running maintenance")
+	}
+	switch phase {
+	case "observe", "evaluate", "plan", "apply":
+	default:
+		return errors.New("unknown maintenance phase")
+	}
+	state.Last.Scope = scope
+	state.Last.Phase = phase
+	state.Last.PhaseAt = now.UTC().Format(time.RFC3339Nano)
+	return localstate.Write(s.Path, state)
+}
+
 func (s Store) guard(held *lock.Exclusive) error {
 	if held == nil || held.Path() != s.LockPath {
 		return errors.New("maintenance requires the storage class lock")
@@ -133,6 +172,8 @@ func (s Store) Finish(held *lock.Exclusive, id string, c Completion, now time.Ti
 	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	state.Last.CompletedAt = stamp
+	state.Last.Phase = "completed"
+	state.Last.PhaseAt = stamp
 	state.Last.ExitCode = &c.ExitCode
 	state.Last.BacklogKnown = c.BacklogKnown
 	state.Last.BacklogRemaining = c.BacklogRemaining
