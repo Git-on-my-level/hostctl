@@ -164,6 +164,16 @@ func harnessLoadContract(t *testing.T) harnessContract {
 		}
 		parsed.Commands[name] = command
 	}
+	for name, command := range parsed.Commands {
+		for _, filename := range []string{command.ResultSchema, command.PlanResultSchema, command.DryRunResultSchema} {
+			if filename != "" {
+				if _, err := schema.Read(filename); err != nil {
+					t.Fatalf("%s declares unavailable schema file %q: %v", name, filename, err)
+				}
+			}
+		}
+	}
+
 	return parsed
 }
 
