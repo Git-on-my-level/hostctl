@@ -72,8 +72,42 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, envelope.Fail(contract.ExitRefusal, "auto_worktree_claim_required", "a worktree_reclaim class cannot run unattended without active_claim; absence of a human is not approval", map[string]any{"class": name, "handler": class.Handler})
 	}
 
+	// Publish the bounded attempt before taking the storage lock. This is the
+	// only way an observer can distinguish a lock refusal from a supervisor that
+	// never invoked us. The admission lock is independent and short-lived; its
+	// write failure is a hard refusal so cleanup never runs without evidence.
+	admissionStore, err := maintenance.ScopedAdmissionStore(request.Class)
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "storage-auto admission state could not be resolved; no cleanup was attempted", map[string]any{"error": err.Error()})
+	}
+	admissionAttempt, err := admissionStore.Begin(envelope.RequestID, request.Class, pointerValue(source.Identity.Digest), a.Now())
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "storage-auto admission could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error()})
+	}
+	admissionOutcome := "attempted"
+	admissionCode := ""
+	// Registered before the storage-lock defers, so it runs after the lock is
+	// released and never takes the admission lock while storage is held.
+	defer func() {
+		if err := admissionStore.Complete(admissionAttempt, admissionOutcome, returnExit, admissionCode, a.Now()); err != nil {
+			details := map[string]any{"error": err.Error()}
+			if result, ok := returned.Result.(autoResult); ok && (result.Mutated || result.Summary.Applied > 0 || returnExit == contract.ExitPartial) {
+				// Preserve the completed result and report partial because the
+				// cleanup may already have changed the host, even though its
+				// terminal admission receipt could not be published.
+				returned.OK = false
+				returned.Errors = append(returned.Errors, contract.Message{Code: "maintenance_state_unavailable", Message: "storage-auto admission completion could not be recorded; inspect the operational journal before retrying", Details: details})
+				returnExit = contract.ExitPartial
+				return
+			}
+			returnExit = returned.Fail(contract.ExitOperational, "maintenance_state_unavailable", "storage-auto admission completion could not be recorded; inspect the operational journal before retrying", details)
+		}
+	}()
+
 	held, err := lock.AcquireExclusive("storage")
 	if err != nil {
+		admissionOutcome = "refused"
+		admissionCode = "apply_lock_unavailable"
 		lockMessage := "the exclusive storage class lock could not be acquired"
 		if errors.Is(err, lock.ErrLockHeld) {
 			lockMessage = "another process holds the storage class lock; auto refuses rather than waits"
@@ -81,6 +115,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		path, _ := lock.LockPath("storage")
 		return envelope, envelope.Fail(contract.ExitRefusal, "apply_lock_unavailable", lockMessage, map[string]any{"error": err.Error(), "path": path})
 	}
+	admissionOutcome = "admitted"
 	defer func() {
 		// This is registered before the completion recorder, so completion is
 		// durable first. Scoped runs also report the actual released lock state.

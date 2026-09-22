@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hostctl/internal/contract"
+	"hostctl/internal/schema"
 )
 
 var (
@@ -83,6 +84,10 @@ func harnessRun(t *testing.T, binary, home, tmp string, argv []string) (string, 
 func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 	binary := harnessBuild(t)
 	table := harnessLoadContract(t)
+	resultValidator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatalf("load bundled result schemas: %v", err)
+	}
 
 	type realCase struct {
 		command harnessCommand
@@ -154,6 +159,7 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 				t.Fatalf("decode envelope: %v", err)
 			}
 			harnessAssertEnvelope(t, testCase.command, envelope, exit, testCase.variant, testCase.command.effectiveResultSchema(testCase.variant) != "")
+			harnessAssertDeclaredResultSchema(t, resultValidator, testCase.command, envelope, testCase.variant)
 			if object["side_effect_class"] != "read_only" {
 				t.Errorf("read_only invocation declared side_effect_class=%v", object["side_effect_class"])
 			}

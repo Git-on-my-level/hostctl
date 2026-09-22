@@ -1,20 +1,26 @@
 package app
 
 import (
+	"os"
+	"sort"
+
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/maintenance"
-	"sort"
 )
 
 const activityClassLimit = 128
 
 type activityRow struct {
-	Scope             string             `json:"scope"`
-	ReceiptVerified   bool               `json:"receipt_verified"`
-	ReceiptPath       string             `json:"receipt_path"`
-	Health            maintenance.Health `json:"health"`
-	PrescriptionMatch string             `json:"prescription_match"`
+	Scope             string                 `json:"scope"`
+	ReceiptVerified   bool                   `json:"receipt_verified"`
+	ReceiptPath       string                 `json:"receipt_path"`
+	Health            maintenance.Health     `json:"health"`
+	PrescriptionMatch string                 `json:"prescription_match"`
+	AdmissionPath     string                 `json:"admission_path"`
+	Admission         *maintenance.Admission `json:"admission"`
+	AdmissionVerified bool                   `json:"admission_verified"`
+	AdmissionError    string                 `json:"admission_error,omitempty"`
 }
 
 // Reads atomically published receipts, never storage inventory or the class lock.
@@ -56,6 +62,24 @@ func (a *App) runStorageActivity(request Request, source config.Source, envelope
 				h = maintenance.Health{Status: "indeterminate", Reason: "receipt scope does not match selected class", FreshForSeconds: int64(freshFor.Seconds())}
 			}
 		}
+		admissionPath := ""
+		var admission *maintenance.Admission
+		admissionVerified := false
+		admissionError := ""
+		admissionStore, admissionStoreErr := maintenance.ScopedAdmissionStore(scope)
+		if admissionStoreErr == nil {
+			admissionPath = admissionStore.Path
+			observed, readErr := admissionStore.ReadForScope(scope)
+			switch {
+			case readErr == nil:
+				admission = &observed
+				admissionVerified = true
+			case !os.IsNotExist(readErr):
+				admissionError = readErr.Error()
+			}
+		} else {
+			admissionError = admissionStoreErr.Error()
+		}
 		match := "unknown"
 		if h.State != nil && source.Identity.State == "ready" && source.Identity.Digest != nil {
 			match = "different"
@@ -63,12 +87,12 @@ func (a *App) runStorageActivity(request Request, source config.Source, envelope
 				match = "same"
 			}
 		}
-		rows = append(rows, activityRow{Scope: scope, ReceiptVerified: h.State != nil, ReceiptPath: store.Path, Health: h, PrescriptionMatch: match})
+		rows = append(rows, activityRow{Scope: scope, ReceiptVerified: h.State != nil, ReceiptPath: store.Path, Health: h, PrescriptionMatch: match, AdmissionPath: admissionPath, Admission: admission, AdmissionVerified: admissionVerified, AdmissionError: admissionError})
 	}
 	coverage := "not_configured"
 	if source.Identity.State == "ready" && source.Storage != nil {
 		coverage = "prescribed_auto_classes"
 	}
-	envelope.Result = map[string]any{"observation": "durable_receipts_only", "coverage": coverage, "class_count": total, "rows": rows, "liveness": "not_verified", "snapshot": "independent_atomic_receipts"}
+	envelope.Result = map[string]any{"observation": "durable_receipts_only", "coverage": coverage, "admission_coverage": "eligible_auto_attempts_after_ready_and_claim_gates", "class_count": total, "rows": rows, "liveness": "not_verified", "snapshot": "independent_atomic_receipts"}
 	return envelope, contract.ExitOK
 }

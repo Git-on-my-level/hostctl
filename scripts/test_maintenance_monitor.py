@@ -1,19 +1,93 @@
 import copy
+import contextlib
+from datetime import datetime, timezone
+import io
+import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
+import sys
 import maintenance_monitor as monitor
 
 class ReceiptMonitoring(unittest.TestCase):
     def setUp(self):
         self.host = dict(name="test-host", mode="local", scopes=["one", "two"], stale_after_seconds=3600, max_run_seconds=600)
         self.now = 1800000000
-        from datetime import datetime, timezone
         self.at = datetime.fromtimestamp(self.now-10, timezone.utc).isoformat()
         self.row = dict(scope="one", receipt_verified=True, prescription_match="same", health=dict(healthy=True, status="healthy", state=dict(last=dict(outcome="succeeded", completed_at=self.at))))
         self.env = dict(command="storage.activity", ok=True, limits=dict(limited=False), result=dict(coverage="prescribed_auto_classes", rows=[self.row, dict(self.row, scope="two")]))
     def test_each_expected_scope_must_answer(self):
-        self.assertEqual(monitor.classify(self.env, self.host, self.now)["state"], "GREEN")
+        classified = monitor.classify(self.env, self.host, self.now)
+        self.assertEqual(classified["state"], "GREEN")
+        self.assertEqual([item["age_seconds"] for item in classified["scope_evidence"]], [10, 10])
         self.env["result"]["rows"].pop()
         self.assertIn("two:receipt_unavailable", monitor.classify(self.env, self.host, self.now)["faults"])
+
+    def test_newer_or_refused_admission_cannot_hide_old_success(self):
+        env = copy.deepcopy(self.env)
+        env["result"]["admission_coverage"] = "eligible_auto_attempts_after_ready_and_claim_gates"
+        for row in env["result"]["rows"]:
+            row.update(admission_verified=True, admission={
+                "outcome": "admitted", "started_at": self.at,
+                "completed_at": self.at,
+            })
+        self.assertEqual(monitor.classify(env, self.host, self.now)["state"], "GREEN")
+
+        refused = copy.deepcopy(env)
+        refused["result"]["rows"][0]["admission"] = {
+            "outcome": "refused", "started_at":
+            datetime.fromtimestamp(self.now - 1, timezone.utc).isoformat(),
+            "completed_at": datetime.fromtimestamp(self.now, timezone.utc).isoformat(),
+        }
+        result = monitor.classify(refused, self.host, self.now)
+        self.assertIn("one:admission_refused:unknown", result["faults"])
+
+        newer = copy.deepcopy(env)
+        newer["result"]["rows"][0]["admission"] = {
+            "outcome": "admitted", "started_at":
+            datetime.fromtimestamp(self.now - 1, timezone.utc).isoformat(),
+            "completed_at": datetime.fromtimestamp(self.now, timezone.utc).isoformat(),
+        }
+        result = monitor.classify(newer, self.host, self.now)
+        self.assertIn("one:admission_newer_than_receipt", result["faults"])
+
+    def test_admission_refusal_survives_missing_execution_receipt(self):
+        env = copy.deepcopy(self.env)
+        env["result"]["admission_coverage"] = "eligible_auto_attempts_after_ready_and_claim_gates"
+        row = env["result"]["rows"][0]
+        row.update(
+            receipt_verified=False,
+            health={"healthy": False, "status": "indeterminate", "state": {"last": {}}},
+            admission_verified=True,
+            admission={
+                "outcome": "refused",
+                "code": "storage_lock_busy",
+                "started_at": datetime.fromtimestamp(self.now - 1, timezone.utc).isoformat(),
+                "completed_at": datetime.fromtimestamp(self.now, timezone.utc).isoformat(),
+            },
+        )
+        result = monitor.classify(env, self.host, self.now)
+        self.assertIn("one:receipt_unavailable", result["faults"])
+        self.assertIn("one:admission_refused:storage_lock_busy", result["faults"])
+        self.assertEqual(result["maintenance_state"], "UNKNOWN")
+        self.assertEqual(result["admission_evidence"][0]["code"], "storage_lock_busy")
+        self.assertFalse(result["scope_evidence"][0]["receipt_verified"])
+        self.assertIsNone(result["scope_evidence"][0]["outcome"])
+
+    def test_wrapper_source_is_normalized_with_scope_age_evidence(self):
+        wrapper_host = dict(self.host, receipt_source="wrapper_v1")
+        source_record = {
+            "state": "GREEN", "faults": [], "pending": [],
+            "rows": [{"scope": "one", "receipt_verified": True,
+                       "outcome": "succeeded", "completed_at": self.at}],
+            "receipt_source": "wrapper_v1",
+        }
+        with mock.patch("maintenance_sources.observe_local", return_value=source_record):
+            record = monitor.gather(wrapper_host, self.now)
+        self.assertEqual(record["observation_status"], "verified")
+        self.assertEqual(record["maintenance_state"], "GREEN")
+        self.assertEqual(record["scope_evidence"][0]["age_seconds"], 10)
     def test_unobserved_is_not_healthy(self):
         for replacement in [dict(receipt_verified=False), dict(prescription_match="different")]:
             env=copy.deepcopy(self.env);env["result"]["rows"][0].update(replacement)
@@ -46,4 +120,177 @@ class ReceiptMonitoring(unittest.TestCase):
         rec.update(state="GREEN",faults=[])
         self.assertIn("RECOVERY",monitor.policy([rec],state,self.now+86600)[0])
 
-if __name__=="__main__": unittest.main()
+    def test_verified_observation_is_retained_and_transport_failure_is_historical(self):
+        green = monitor.classify(self.env, self.host, self.now)
+        state = {"hosts": {}}
+        self.assertEqual(monitor.policy([green], state, self.now), [])
+        old = state["hosts"]["test-host"]["last_verified_observation"]
+        self.assertEqual(old["state"], "GREEN")
+        self.assertEqual(old["observed_at"], green["observed_at"])
+
+        with mock.patch.object(monitor, "run_bounded", return_value=(None, "ssh_timeout")):
+            unavailable = monitor.gather(dict(self.host, mode="ssh"), self.now + 120)
+        self.assertEqual(unavailable["state"], "UNREACHABLE")
+        self.assertEqual(unavailable["maintenance_state"], "UNKNOWN")
+        self.assertEqual(unavailable["availability"], "unavailable")
+        self.assertEqual(unavailable["availability_fault"], "ssh_timeout")
+        self.assertEqual(monitor.policy([unavailable], state, self.now + 120), [])
+        historical = unavailable["last_verified_observation"]
+        self.assertTrue(historical["historical"])
+        self.assertEqual(historical["state"], "GREEN")
+        self.assertEqual(historical["age_seconds"], 120)
+        self.assertEqual([item["age_seconds"] for item in historical["scope_evidence"]], [130, 130])
+        # An unavailable host must not be mistaken for a recovery.
+        self.assertNotIn("RECOVERY", " ".join(monitor.policy([unavailable], state, self.now + 180)))
+        # Two confirmed transport failures alert; a fresh verified GREEN
+        # observation is the only recovery.
+        self.assertTrue(state["hosts"]["test-host"]["alerting"])
+        green_again = monitor.classify(self.env, self.host, self.now + 240)
+        self.assertIn("RECOVERY", monitor.policy([green_again], state, self.now + 240)[0])
+
+    def test_legacy_alert_state_survives_unverified_observation(self):
+        state = {"hosts": {"test-host": {
+            "alerting": True,
+            "bad_streak": 2,
+            "failure_signature": "UNREACHABLE:activity_unavailable",
+            "last_alerted_at": self.at,
+        }}}
+        rec = {"host": "test-host", "state": "UNREACHABLE",
+               "faults": ["ssh_timeout"], "availability": "unavailable",
+               "maintenance_state": "UNKNOWN"}
+        self.assertIn("ALERT", monitor.policy([rec], state, self.now + 60)[0])
+        self.assertTrue(state["hosts"]["test-host"]["alerting"])
+        self.assertEqual(state["hosts"]["test-host"]["bad_streak"], 3)
+
+    def test_transport_and_command_failures_are_distinct(self):
+        with mock.patch.object(monitor, "run_bounded", return_value=(None, "ssh_timeout")):
+            timeout = monitor.gather(dict(self.host, mode="ssh"), self.now)
+        with mock.patch.object(monitor, "run_bounded", return_value=(23, b"")):
+            failed = monitor.gather(self.host, self.now)
+        with mock.patch.object(monitor, "run_bounded", return_value=(0, b"not json")):
+            invalid = monitor.gather(self.host, self.now)
+        self.assertEqual(timeout["availability"], "unavailable")
+        self.assertEqual(timeout["faults"], ["ssh_timeout"])
+        self.assertEqual(failed["availability"], "available")
+        self.assertEqual(failed["faults"], ["activity_command_failed"])
+        self.assertEqual(invalid["availability"], "available")
+        self.assertEqual(invalid["faults"], ["activity_invalid_envelope"])
+
+    def test_optional_scheduler_observation_is_separate_but_actionable(self):
+        scheduler = {
+            "command": "capabilities.supervisor", "ok": True,
+            "limits": {"limited": False}, "result": {"state": {
+                "available": True, "installed": True, "loaded": False,
+                "drift": [{"property": "content"}],
+            }},
+        }
+        host = dict(self.host, supervisor_source="hostctl")
+        with mock.patch.object(monitor, "run_bounded", side_effect=[
+                (0, json.dumps(self.env).encode()),
+                (0, json.dumps(scheduler).encode()),
+        ]):
+            record = monitor.gather(host, self.now)
+        self.assertEqual(record["observation_status"], "verified")
+        self.assertEqual(record["state"], "FAILING")
+        self.assertEqual(record["maintenance_state"], "GREEN")
+        self.assertEqual(record["scheduler"]["status"], "verified")
+        self.assertIn("scheduler:not_loaded", record["faults"])
+        self.assertIn("scheduler:drift", record["faults"])
+
+    def test_scheduler_probe_transport_failure_does_not_erase_activity_observation(self):
+        host = dict(self.host, supervisor_source="hostctl")
+        with mock.patch.object(monitor, "run_bounded", side_effect=[
+                (0, json.dumps(self.env).encode()),
+                (None, "ssh_timeout"),
+        ]):
+            record = monitor.gather(dict(host, mode="ssh"), self.now)
+        self.assertEqual(record["observation_status"], "verified")
+        self.assertEqual(record["state"], "FAILING")
+        self.assertEqual(record["maintenance_state"], "GREEN")
+        self.assertEqual(record["scheduler"]["availability"], "unavailable")
+        self.assertIn("scheduler:ssh_timeout", record["faults"])
+        state = {"hosts": {}}
+        monitor.policy([record], state, self.now)
+        with mock.patch.object(monitor, "run_bounded", return_value=(None, "ssh_timeout")):
+            unavailable = monitor.gather(dict(host, mode="ssh"), self.now + 60)
+        monitor.policy([unavailable], state, self.now + 60)
+        historical = unavailable["last_verified_observation"]
+        self.assertEqual(historical["state"], "GREEN")
+        self.assertEqual(historical["maintenance_state"], "GREEN")
+        self.assertEqual(historical["monitor_state"], "FAILING")
+
+    def test_scheduler_fault_cannot_be_masked_by_pending_activity(self):
+        pending_env = copy.deepcopy(self.env)
+        pending_env["result"]["rows"][0]["health"]["state"]["last"] = {
+            "outcome": "running", "started_at": self.at,
+        }
+        scheduler = {
+            "command": "capabilities.supervisor", "ok": True,
+            "limits": {"limited": False}, "result": {"state": {
+                "available": True, "installed": True, "loaded": False, "drift": [],
+            }},
+        }
+        with mock.patch.object(monitor, "run_bounded", side_effect=[
+                (0, json.dumps(pending_env).encode()),
+                (0, json.dumps(scheduler).encode()),
+        ]):
+            record = monitor.gather(dict(self.host, supervisor_source="hostctl"), self.now)
+        self.assertEqual(record["state"], "FAILING")
+        self.assertEqual(record["maintenance_state"], "PENDING")
+        state = {"hosts": {}}
+        self.assertEqual(monitor.policy([record], state, self.now), [])
+        self.assertIn("ALERT", monitor.policy([record], state, self.now + 1)[0])
+
+    def test_bounded_probe_stops_output_and_timeout(self):
+        code = "import sys; sys.stdout.write('x' * 4097); sys.stdout.flush()"
+        result, reason = monitor.run_bounded([sys.executable, "-c", code], timeout=2,
+                                             max_bytes=4096)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "activity_output_limit")
+
+        code = "import time; time.sleep(2)"
+        result, reason = monitor.run_bounded([sys.executable, "-c", code], timeout=0.05)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "hostctl_timeout")
+
+    def test_observe_only_does_not_write_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "fleet.json"
+            state = root / "state.json"
+            config.write_text(json.dumps({"hosts": [self.host]}))
+            before = {"hosts": {"test-host": {"alerting": True}}}
+            state.write_text(json.dumps(before))
+            with mock.patch.object(monitor, "gather", return_value=monitor.classify(self.env, self.host, self.now)), \
+                    mock.patch.object(sys, "argv", ["monitor", "--config", str(config), "--state", str(state), "--observe-only", "--json"]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                monitor.main()
+            self.assertEqual(json.loads(state.read_text()), before)
+
+
+class ObserveOnlyImportMutation(unittest.TestCase):
+    def test_config_refusal_does_not_write_module_bytecode(self):
+        import os
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = Path(__file__).parent
+            for name in ("maintenance_monitor.py", "maintenance_sources.py"):
+                shutil.copyfile(source / name, root / name)
+            config = root / "config.json"
+            config.write_text('{"hosts": []}')
+            env = os.environ.copy()
+            env.pop("PYTHONDONTWRITEBYTECODE", None)
+            result = subprocess.run([sys.executable, str(root / "maintenance_monitor.py"),
+                "--config", str(config), "--observe-only", "--json"],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((root / "__pycache__").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

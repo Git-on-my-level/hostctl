@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -151,7 +152,7 @@ type Plan struct {
 
 func BuildPlan(operation string, adapter Adapter, spec config.Supervisor, paths Paths) (Plan, error) {
 	switch operation {
-	case "install", "enable", "disable", "remove", "cutover", "reverse":
+	case "install", "enable", "disable", "remove", "cutover", "reverse", "run":
 	default:
 		return Plan{}, fmt.Errorf("unknown operation %q", operation)
 	}
@@ -321,6 +322,9 @@ func ObserveAt(adapter Adapter, spec config.Supervisor, paths Paths, artifacts [
 // NormalizeRunState keeps third-party or test adapters from silently omitting
 // the hostctl execution boundary while preserving their native observation.
 func NormalizeRunState(spec config.Supervisor, paths Paths, artifacts []Artifact, state State) State {
+	if state.Drift == nil {
+		state.Drift = []Drift{}
+	}
 	if state.Run.Status == "" {
 		state.Run = neverInspectedRun(spec, paths.ReceiptPath, "supervisor adapter did not provide hostctl execution evidence")
 		state.Run.Unit = executionUnit(artifacts)
@@ -503,7 +507,17 @@ func (l *launchd) ObserveAt(s config.Supervisor, p Paths, a []Artifact, now time
 			st.Evidence = domain + " derived unit state could not be observed; GUI LaunchAgents require login"
 		}
 	}
-	st.Active = st.Loaded && !bytes.Contains(out, []byte("state = not running")) && !bytes.Contains(out, []byte("active count = 0"))
+	if st.Loaded {
+		observation := parseLaunchdUnitObservation(out)
+		st.Active = observation.Active()
+		if observation.SpawnFailed() {
+			st.Available = false
+			st.Evidence += "; derived unit reports job state = spawn failed"
+		}
+		if observation.LastExit != "" {
+			st.Evidence += "; derived unit reports last exit reason = " + observation.LastExit
+		}
+	}
 	st.Incumbent = l.observeIncumbent(s)
 	return st
 }
@@ -524,6 +538,22 @@ func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	own := domain + "/" + launchdLabel(a)
 	switch op {
+	case "run":
+		if err := requireStorageRunArtifacts(l, s, p, a); err != nil {
+			return err
+		}
+		if len(a) != 1 {
+			return errors.New("derived storage unit set is incomplete")
+		}
+		if err := requireLaunchdPreviousAuthorityAbsent(l.run, s); err != nil {
+			return err
+		}
+		if err := requireLaunchdLoadedAssociation(l.run, own, a[0], p); err != nil {
+			return err
+		}
+		// No -k: an active native invocation must never be killed or restarted.
+		_, err := l.run.Run("launchctl", "kickstart", own)
+		return err
 	case "install":
 		for _, x := range a {
 			if err := ownedOrAbsent(x); err != nil {
@@ -652,6 +682,19 @@ func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) e
 		return errors.New("systemctl absent or systemd user domain is not writable")
 	}
 	switch op {
+	case "run":
+		if err := requireStorageRunArtifacts(s, c, p, a); err != nil {
+			return err
+		}
+		if err := requireSystemdPreviousAuthorityAbsent(s.run, c); err != nil {
+			return err
+		}
+		if err := requireSystemdLoadedAssociation(s.run, a, p); err != nil {
+			return err
+		}
+		// Queue under systemd ownership; never wait for cleanup in the caller.
+		_, err := s.run.Run("systemctl", "--user", "start", "--no-block", systemdServiceName(a))
+		return err
 	case "install":
 		for _, x := range a {
 			if err := ownedOrAbsent(x); err != nil {
@@ -764,3 +807,328 @@ func ignoreNotLoaded(err error) error {
 	return err
 }
 func SortArtifacts(a []Artifact) { sort.Slice(a, func(i, j int) bool { return a[i].Name < a[j].Name }) }
+
+// A run request may target only the exact derived storage unit. It cannot start
+// an incumbent, a judgment publisher, or a config-source update service.
+func requireStorageRunArtifacts(adapter Adapter, spec config.Supervisor, paths Paths, artifacts []Artifact) error {
+	expected, err := adapter.Derive(spec, paths)
+	if err != nil {
+		return err
+	}
+	if !artifactsIdentityEqual(expected, artifacts) {
+		return errors.New("run requires exact derived storage artifacts")
+	}
+	return requireDerivedInstalled(artifacts)
+}
+
+// requireLaunchdPreviousAuthorityAbsent proves that an incumbent cannot run
+// beside the hostctl-owned storage unit. A successful native lookup means the
+// incumbent is still loaded, even when its current process is idle. A native
+// lookup failure is treated as absence only for the supervisor's explicit
+// not-found result; permission, transport, and malformed-output failures are
+// ambiguous and fail closed.
+func requireLaunchdPreviousAuthorityAbsent(r Runner, spec config.Supervisor) error {
+	unit := strings.TrimSpace(spec.PreviousAuthority.Unit)
+	if unit == "" {
+		return nil
+	}
+	_, err := r.Run("launchctl", "print", unit)
+	if err == nil {
+		return errors.New("previous authority remains loaded")
+	}
+	var exit interface{ ExitCode() int }
+	if errors.As(err, &exit) && exit.ExitCode() == 113 {
+		return nil
+	}
+	return fmt.Errorf("previous authority state could not be verified: %w", err)
+}
+
+func requireSystemdPreviousAuthorityAbsent(r Runner, spec config.Supervisor) error {
+	unit := strings.TrimSpace(spec.PreviousAuthority.Unit)
+	if unit == "" {
+		return nil
+	}
+	out, err := r.Run("systemctl", "--user", "show", unit, "--property=LoadState,ActiveState,UnitFileState", "--no-pager")
+	if err != nil {
+		return fmt.Errorf("previous authority state could not be verified: %w", err)
+	}
+	fields := parseSystemdFields(string(out))
+	loadState, activeState := fields["LoadState"], fields["ActiveState"]
+	unitFileState := fields["UnitFileState"]
+	ok := loadState != "" && activeState != "" && unitFileState != ""
+	if !ok {
+		return errors.New("previous authority state was incomplete")
+	}
+	if activeState != "inactive" || (loadState != "not-found" && !(loadState == "loaded" && (unitFileState == "disabled" || unitFileState == "masked"))) {
+		return errors.New("previous authority remains loaded or its state is ambiguous")
+	}
+	return nil
+}
+
+func requireLaunchdLoadedAssociation(r Runner, unit string, artifact Artifact, paths Paths) error {
+	out, err := r.Run("launchctl", "print", unit)
+	if err != nil {
+		return errors.New("derived storage unit is not verifiably loaded")
+	}
+	association, ok := parseLaunchdAssociation(out)
+	if !ok {
+		return errors.New("loaded storage unit association is malformed")
+	}
+	if association.SpawnFailed {
+		return errors.New("derived storage unit reports spawn failure")
+	}
+	if association.Path != artifact.Path || association.Program != paths.Binary {
+		return errors.New("loaded storage unit does not match the derived path or program")
+	}
+	want := []string{paths.Binary, "--config", paths.Config, "storage", "auto"}
+	if len(association.Arguments) != len(want) {
+		return errors.New("loaded storage unit arguments differ from the derived invocation")
+	}
+	for i := range want {
+		if association.Arguments[i] != want[i] {
+			return errors.New("loaded storage unit arguments differ from the derived invocation")
+		}
+	}
+	return nil
+}
+
+type launchdAssociation struct {
+	Path        string
+	Program     string
+	Arguments   []string
+	SpawnFailed bool
+}
+
+// parseLaunchdAssociation reads only the unit's first-level fields. launchctl
+// nests event-trigger state below those fields, so treating every matching line
+// as authoritative can associate a healthy unit with a child event.
+func parseLaunchdAssociation(out []byte) (launchdAssociation, bool) {
+	var association launchdAssociation
+	lines := strings.Split(string(out), "\n")
+	firstNonEmpty := true
+	topLevel := 0
+	headered := false
+	inArguments := false
+	var arguments []string
+	seen := map[string]bool{}
+	for _, raw := range lines {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		indent := leadingTabs(raw)
+		line := strings.TrimSpace(raw)
+		if firstNonEmpty {
+			firstNonEmpty = false
+			if indent == 0 && strings.HasSuffix(line, "= {") {
+				headered = true
+				topLevel = 1
+				continue
+			}
+		}
+		if !headered && !inArguments && (raw[0] == ' ' || raw[0] == '\t') {
+			continue
+		}
+		if headered && !inArguments && indent != topLevel {
+			continue
+		}
+		if inArguments {
+			if headered && indent == topLevel && line == "}" {
+				inArguments = false
+				continue
+			}
+			if !headered && line == "}" {
+				inArguments = false
+				continue
+			}
+			if headered && indent <= topLevel {
+				return launchdAssociation{}, false
+			}
+			arguments = append(arguments, launchdPrintValue(line))
+			continue
+		}
+		if strings.HasPrefix(line, "arguments = {") {
+			inArguments = true
+			continue
+		}
+		key, value, ok := strings.Cut(line, " = ")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "path":
+			if seen[key] {
+				return launchdAssociation{}, false
+			}
+			seen[key] = true
+			association.Path = launchdPrintValue(value)
+		case "program":
+			if seen[key] {
+				return launchdAssociation{}, false
+			}
+			seen[key] = true
+			association.Program = launchdPrintValue(value)
+		case "job state":
+			if seen[key] {
+				return launchdAssociation{}, false
+			}
+			seen[key] = true
+			association.SpawnFailed = strings.EqualFold(strings.TrimSpace(value), "spawn failed")
+		}
+	}
+	if inArguments || association.Path == "" || association.Program == "" || arguments == nil {
+		return launchdAssociation{}, false
+	}
+	association.Arguments = arguments
+	return association, true
+}
+
+func launchdPrintValue(value string) string {
+	value = strings.TrimSpace(strings.TrimSuffix(value, ","))
+	if unquoted, err := strconv.Unquote(value); err == nil {
+		return unquoted
+	}
+	return value
+}
+
+func requireSystemdLoadedAssociation(r Runner, artifacts []Artifact, paths Paths) error {
+	if len(artifacts) != 2 {
+		return errors.New("derived storage unit set is incomplete")
+	}
+	timerName := systemdTimerName(artifacts)
+	timerOut, err := r.Run("systemctl", "--user", "show", timerName, "--property=LoadState,ActiveState,FragmentPath,NeedDaemonReload,DropInPaths", "--no-pager")
+	if err != nil {
+		return errors.New("derived storage timer is not verifiably active")
+	}
+	timer, ok := parseSystemdUnitStatesWithPath(string(timerOut))
+	if !ok || timer["LoadState"] != "loaded" || timer["ActiveState"] != "active" || timer["FragmentPath"] != artifacts[1].Path || timer["NeedDaemonReload"] != "no" || !emptyNativeDropIns(timer) {
+		return errors.New("derived storage timer is not an active exact loaded unit")
+	}
+	serviceName := systemdServiceName(artifacts)
+	serviceOut, err := r.Run("systemctl", "--user", "show", serviceName, "--property=LoadState,FragmentPath,ExecStart,NeedDaemonReload,DropInPaths", "--no-pager")
+	if err != nil {
+		return errors.New("derived storage service is not verifiably loaded")
+	}
+	service, ok := parseSystemdUnitStatesWithPath(string(serviceOut))
+	if !ok || service["LoadState"] != "loaded" || service["FragmentPath"] != artifacts[0].Path || service["NeedDaemonReload"] != "no" || !emptyNativeDropIns(service) {
+		return errors.New("derived storage service is not an exact loaded unit")
+	}
+	execStart := service["ExecStart"]
+	want := []string{paths.Binary, "--config", paths.Config, "storage", "auto"}
+	if !systemdExecStartMatches(execStart, want) {
+		return errors.New("loaded storage service arguments differ from the derived invocation")
+	}
+	return nil
+}
+
+func systemdExecStartMatches(execStart string, want []string) bool {
+	const marker = "argv[]="
+	if strings.Count(execStart, marker) != 1 {
+		return false
+	}
+	start := strings.Index(execStart, marker)
+	if start < 0 {
+		return false
+	}
+	// systemd can set argv[0] independently of the executable (the @ prefix).
+	// Verify the executable path as well as the ordered argument vector.
+	prefix := strings.TrimSpace(execStart[:start])
+	if len(want) == 0 || !strings.HasPrefix(prefix, "{ path=") || !strings.HasSuffix(prefix, ";") {
+		return false
+	}
+	executable, valid := splitSupervisorWords(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(prefix, "{ path="), ";")))
+	if !valid || len(executable) != 1 || executable[0] != want[0] {
+		return false
+	}
+	argv := execStart[start+len(marker):]
+	if end := strings.Index(argv, " ;"); end >= 0 {
+		argv = argv[:end]
+	}
+	got, ok := splitSupervisorWords(strings.TrimSpace(argv))
+	if !ok || len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func splitSupervisorWords(value string) ([]string, bool) {
+	var words []string
+	var word strings.Builder
+	inQuote := false
+	escaped := false
+	started := false
+	flush := func() {
+		if started {
+			words = append(words, word.String())
+			word.Reset()
+			started = false
+		}
+	}
+	for _, r := range value {
+		if escaped {
+			word.WriteRune(r)
+			escaped = false
+			started = true
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			started = true
+			continue
+		}
+		if r == '"' {
+			inQuote = !inQuote
+			started = true
+			continue
+		}
+		if !inQuote && (r == ' ' || r == '\t') {
+			flush()
+			continue
+		}
+		word.WriteRune(r)
+		started = true
+	}
+	if escaped || inQuote {
+		return nil, false
+	}
+	flush()
+	return words, len(words) > 0
+}
+
+func parseSystemdUnitStates(out string) (loadState, activeState string, ok bool) {
+	fields := parseSystemdFields(out)
+	loadState, loadOK := fields["LoadState"]
+	activeState, activeOK := fields["ActiveState"]
+	return loadState, activeState, loadOK && activeOK
+}
+
+func parseSystemdUnitStatesWithPath(out string) (map[string]string, bool) {
+	fields := parseSystemdFields(out)
+	_, loadOK := fields["LoadState"]
+	_, pathOK := fields["FragmentPath"]
+	return fields, loadOK && pathOK
+}
+
+func parseSystemdFields(out string) map[string]string {
+	fields := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || key == "" || strings.Contains(key, " ") {
+			return map[string]string{}
+		}
+		if _, exists := fields[key]; exists {
+			return map[string]string{}
+		}
+		fields[key] = value
+	}
+	return fields
+}
+
+func emptyNativeDropIns(fields map[string]string) bool {
+	value, inspected := fields["DropInPaths"]
+	return inspected && value == ""
+}

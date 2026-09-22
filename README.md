@@ -182,7 +182,7 @@ of complete candidates and reports the exact remaining candidate and byte
 backlog. Saved plan files never receive that auto-only authority, and a
 candidate that cannot fit the ceiling is never split. Nothing installs a
 supervisor unit implicitly. `supervisor plan --operation` derives an explicit
-frozen install, enable, disable, remove, cutover, or reverse action for the
+frozen install, enable, disable, remove, cutover, reverse, or run action for the
 storage-auto unit; `config source schedule plan --operation` derives the separate
 config-source update unit. `supervisor apply --plan` and `config source schedule
 apply --plan` are the only mutation paths for those derived units. `capabilities supervisor`
@@ -219,3 +219,11 @@ safety, and non-force Git removal may still refuse dirty trees. Use
 `hostctl storage doctor` for publication and supervisor health. See
 [the judgment-v1 operator guide](docs/judgment-v1.md) for enrollment, publisher
 environment, failure semantics, and the exact assurance limits.
+
+For cleanup that may outlive the caller's tool timeout, use a reviewed
+`supervisor plan --operation run` followed by `supervisor apply --plan PATH`
+when the derived user storage unit is already installed and scheduled. The
+native supervisor owns execution; apply only acknowledges submission. Observe
+`storage activity` for a new receipt instead of keeping a terminal attached or
+interpreting submission as success. Existing incumbent wrappers use their
+owner's native execution interface. System-scope mutation remains unavailable.

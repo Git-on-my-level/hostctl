@@ -1,0 +1,150 @@
+import json
+from pathlib import Path
+import plistlib
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import maintenance_sources as sources
+
+
+class SourcesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.receipt = self.root/'receipt.json'
+        self.plist = self.root/'job.plist'
+        self.plist.write_bytes(plistlib.dumps({'Label': 'example.cleanup', 'StartInterval': 3600}))
+        self.job = {'manager': 'launchd', 'unit': 'example.cleanup', 'domain': 'gui', 'plist_path': str(self.plist)}
+        self.host = {'name': 'test', 'mode': 'local', 'scopes': ['cache'], 'receipt_source': 'wrapper_v1',
+                     'receipt_paths': {'cache': str(self.receipt)}, 'native_jobs': {'cache': self.job},
+                     'stale_after_seconds': 7200, 'max_run_seconds': 1800}
+        self.payload = {'schema_version': 1, 'class': 'cache', 'attempt_at': '2026-09-22T00:00:00Z',
+                        'completed_at': '2026-09-22T00:01:00Z', 'outcome': 'no_work', 'ok': True,
+                        'applied': 0, 'failed': 0, 'uncertain': 0, 'skipped_gate': 0, 'native_exit_code': 0}
+        self.now = sources.timestamp('2026-09-22T01:00:00Z')
+
+    def observe(self):
+        self.receipt.write_text(json.dumps(self.payload))
+        with patch.object(sources, 'native_job', return_value={'state': 'loaded', 'schedule': 'configured'}):
+            return sources.observe_local(self.host, self.now)
+
+    def test_actual_wrapper_receipt_without_auto_receipt(self):
+        result = self.observe()
+        self.assertEqual(result['state'], 'GREEN')
+        self.assertEqual(result['rows'][0]['prescription_match'], 'not_attested')
+        self.assertEqual(list(self.root.glob('*.json')), [self.receipt])
+
+    def test_fail_closed_on_inconsistent_or_stale_receipts(self):
+        for change in ({'native_exit_code': True}, {'failed': 1}, {'outcome': 'partial'},
+                       {'class': 'other'}, {'completed_at': '2026-09-21T00:00:00Z'},
+                       {'applied': None}, {'ok': 'true'}):
+            with self.subTest(change=change):
+                old = self.payload.copy()
+                self.payload.update(change)
+                self.assertEqual(self.observe()['state'], 'FAILING')
+                self.payload = old
+        self.now += 10000
+        self.assertIn('cache:stale_receipt', self.observe()['faults'])
+
+    def test_unfinished_not_recovery(self):
+        self.payload.update(outcome='running', completed_at=None, native_exit_code=None, ok=False)
+        self.now = sources.timestamp('2026-09-22T00:10:00Z')
+        self.assertEqual(self.observe()['state'], 'PENDING')
+        self.now += 2000
+        self.assertEqual(self.observe()['state'], 'FAILING')
+
+    def test_missing_job_not_healthy_receipt(self):
+        self.receipt.write_text(json.dumps(self.payload))
+        with patch.object(sources, 'native_job', return_value={'state': 'not_loaded', 'schedule': 'unknown'}):
+            self.assertEqual(sources.observe_local(self.host, self.now)['state'], 'FAILING')
+
+    def test_launchd_reports_direct_state_and_bounded_assurance(self):
+        calls = []
+        def run(argv):
+            calls.append(argv)
+            return 0, '\tstate = not running\n\truns = 8\n\tlast exit code = 75\n\tlast exit reason = OS_REASON_CODESIGNING\n\t\tstate = active\n'
+        result = sources.native_job(self.job, run)
+        self.assertEqual(result['last_exit_code'], 75)
+        self.assertEqual(result['activity'], 'not running')
+        self.assertEqual(result['last_exit_reason'], 'OS_REASON_CODESIGNING')
+        self.assertEqual(result['native_reason'], 'OS_REASON_CODESIGNING')
+        self.assertEqual(result['schedule'], 'configured')
+        self.assertEqual(calls[0][1], 'print')
+        self.assertEqual(sources.native_job(self.job, lambda _: (113, ''))['state'], 'not_loaded')
+        self.assertEqual(sources.native_job(self.job, lambda _: (1, ''))['state'], 'unknown')
+
+    def test_launchd_spawn_failure_is_top_level_and_numeric_exit_is_required(self):
+        nested = '\tstate = running\n\tlast exit code = (null)\n\t\tstate = spawn failed\n'
+        result = sources.native_job(self.job, lambda _: (0, nested))
+        self.assertEqual(result['state'], 'loaded')
+        self.assertEqual(result['activity'], 'running')
+        self.assertIsNone(result['last_exit_code'])
+        failed = sources.native_job(self.job, lambda _: (0, '\tjob state = spawn failed\n\t\tstate = active\n'))
+        self.assertEqual(failed['state'], 'spawn_failed')
+        self.assertEqual(failed['activity'], 'unknown')
+
+    def test_spawn_failure_and_codesigning_reason_fail_fresh_receipt(self):
+        self.receipt.write_text(json.dumps(self.payload))
+        with patch.object(sources, 'native_job', return_value={
+                'state': 'spawn_failed', 'activity': 'not running',
+                'schedule': 'configured', 'native_reason': 'OS_REASON_CODESIGNING'}):
+            result = sources.observe_local(self.host, self.now)
+        self.assertEqual(result['state'], 'FAILING')
+        self.assertIn('cache:native_spawn_failed', result['faults'])
+        self.assertIn('cache:native_reason:OS_REASON_CODESIGNING', result['faults'])
+
+    def test_native_observer_budget_is_explicit_and_still_reads_receipt(self):
+        self.receipt.write_text(json.dumps(self.payload))
+        self.host['scopes'] = ['cache', 'other']
+        self.host['receipt_paths']['other'] = str(self.root/'other.json')
+        (self.root/'other.json').write_text(json.dumps(self.payload | {'class': 'other'}))
+        self.host['native_jobs']['other'] = dict(self.job, unit='other.cleanup', plist_path=str(self.plist))
+        calls = []
+        with patch.object(sources, 'native_job', side_effect=lambda spec: calls.append(spec['unit']) or {
+                'state': 'loaded', 'schedule': 'configured'}):
+            ticks = iter((100, 101, 126))
+            result = sources.observe_local(self.host, self.now, monotonic=lambda: next(ticks))
+        self.assertEqual(calls, ['example.cleanup'])
+        self.assertEqual(result['state'], 'FAILING')
+        self.assertEqual(result['rows'][1]['native_job']['observation_error'], 'native_observer_budget_exhausted')
+        self.assertIn('other:schedule_unknown:unknown', result['faults'])
+
+    def test_systemd_headless_observation(self):
+        calls = []
+        def run(argv):
+            calls.append(argv)
+            return (0, 'LoadState=loaded\nActiveState=active\nLastTriggerUSec=yesterday\n') if 'cleanup.timer' in argv else (0, 'LoadState=loaded\nActiveState=inactive\nExecMainStatus=2\nResult=exit-code\n')
+        result = sources.native_job({'manager': 'systemd', 'domain': 'system', 'unit': 'cleanup.service', 'timer': 'cleanup.timer'}, run)
+        self.assertEqual(result['state'], 'loaded')
+        self.assertEqual(result['last_exit_code'], 2)
+        self.assertEqual(result['schedule'], 'configured')
+        self.assertTrue(all('--user' not in c for c in calls))
+
+    def test_native_command_streams_and_bounds_output(self):
+        with self.assertRaises(ValueError):
+            sources.native_command([sys.executable, '-c', 'print("x" * 300000)'])
+
+    def test_scope_coverage_and_no_symlink_receipts(self):
+        sources.validate_host(self.host)
+        self.host['scopes'].append('missing')
+        with self.assertRaises(ValueError):
+            sources.validate_host(self.host)
+        with self.assertRaises(ValueError):
+            sources.validate_host({'receipt_source': 'wrapper_v1', 'mode': 'local', 'scopes': ['cache'],
+                                   'receipt_paths': {'cache': str(self.receipt)}, 'native_jobs': {}})
+        with self.assertRaises(ValueError):
+            sources.validate_host({'receipt_source': 'wrapper_v1', 'mode': 'local', 'scopes': ['cache'],
+                                   'receipt_paths': {'cache': str(self.receipt)},
+                                   'native_jobs': {'cache': {'manager': 'launchd'}}})
+        target = self.root/'target'
+        target.write_text('{}')
+        self.receipt.symlink_to(target)
+        with self.assertRaises(OSError):
+            sources.read_document(self.receipt)
+
+
+if __name__ == '__main__':
+    unittest.main()
