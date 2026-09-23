@@ -105,24 +105,34 @@ func (j *judgmentAdapter) ObserveJudgment(s config.Supervisor, p Paths, now time
 }
 
 func (j *judgmentAdapter) Apply(op string, s config.Supervisor, p Paths, a []Artifact) error {
+	_, err := j.ApplyReport(op, s, p, a)
+	return err
+}
+
+// ApplyReport applies op to each composed unit in order and returns the
+// outcomes of every unit that completed, including when a later unit fails.
+func (j *judgmentAdapter) ApplyReport(op string, s config.Supervisor, p Paths, a []Artifact) ([]UnitOutcome, error) {
 	auto, judge, err := j.parts(s, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// All artifacts must match the same reviewed derivation before any mutation.
 	expected := append(append([]Artifact{}, auto...), judge...)
 	if !artifactsIdentityEqual(a, expected) {
-		return fmt.Errorf("judgment supervisor artifacts differ from derivation")
+		return nil, fmt.Errorf("judgment supervisor artifacts differ from derivation")
 	}
 	if op == "run" {
 		if j.only {
-			return fmt.Errorf("no storage-auto unit is prescribed")
+			return nil, fmt.Errorf("no storage-auto unit is prescribed")
 		}
-		return j.Adapter.Apply(op, s, p, auto)
+		return ApplyReport(j.Adapter, op, s, p, auto)
 	}
+	outcomes := []UnitOutcome{}
 	if !j.only {
-		if err = j.Adapter.Apply(op, s, p, auto); err != nil {
-			return err
+		done, err := ApplyReport(j.Adapter, op, s, p, auto)
+		outcomes = append(outcomes, done...)
+		if err != nil {
+			return outcomes, err
 		}
 	}
 	judgeOp := op
@@ -132,5 +142,6 @@ func (j *judgmentAdapter) Apply(op string, s config.Supervisor, p Paths, a []Art
 	if op == "reverse" {
 		judgeOp = "disable"
 	}
-	return j.Adapter.Apply(judgeOp, judgmentSpec(s), p, judge)
+	done, err := ApplyReport(j.Adapter, judgeOp, judgmentSpec(s), p, judge)
+	return append(outcomes, done...), err
 }

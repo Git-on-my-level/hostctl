@@ -120,10 +120,7 @@ func TestConfigSourceDisableTargetsDerivedUnitNotStorageAuto(t *testing.T) {
 func TestConfigSourceEnableSkipsIncumbentGate(t *testing.T) {
 	home := t.TempDir()
 	paths := Paths{Home: home, Binary: "/bin/hostctl"}
-	r := &fakeRunner{replies: map[string]struct {
-		out string
-		err error
-	}{}}
+	r := newLaunchdSim()
 	adapter := New("darwin", r)
 	artifacts, err := DeriveConfigSource(adapter, paths)
 	if err != nil {
@@ -135,8 +132,12 @@ func TestConfigSourceEnableSkipsIncumbentGate(t *testing.T) {
 	if err := adapter.Apply("install", config.Supervisor{}, paths, artifacts); err != nil {
 		t.Fatal(err)
 	}
-	if err := adapter.Apply("enable", config.Supervisor{}, paths, artifacts); err != nil {
+	outcomes, err := ApplyReport(adapter, "enable", config.Supervisor{}, paths, artifacts)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(outcomes) != 1 || outcomes[0].Unit != ConfigSourceLabel || outcomes[0].Outcome != UnitBootstrapped {
+		t.Fatalf("outcomes=%+v", outcomes)
 	}
 	for _, call := range r.calls {
 		if strings.Contains(call, "launchctl print") && !strings.Contains(call, ConfigSourceLabel) {

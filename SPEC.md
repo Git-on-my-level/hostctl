@@ -2012,6 +2012,23 @@ derived artifacts and previous-authority identity, and `supervisor apply --plan
 are therefore individually reviewable operations rather than modes hidden in
 installation or doctor.
 
+`enable` is idempotent per derived unit, so adding a unit to desired state
+beside one that is already enabled needs no disable step. Each unit's installed
+artifact must first match the derivation byte for byte. A unit counts as
+`already_enabled`, and is not mutated, only when the native supervisor
+positively reports it loaded from the derived path with the derived program
+arguments (launchd) or loaded from the derived path, enabled, active, and not
+awaiting a daemon reload (systemd). On launchd, only the supervisor's explicit
+not-found result permits `bootstrap`; a probe error, malformed output, or a
+loaded unit with any other association refuses without bootstrapping or booting
+out anything. On systemd, an unverifiable state runs the natively idempotent
+`enable --now`, and it is never reported as enabled. Every newly enabled unit is
+re-observed and must reach that same positive state. Apply results carry a
+`units` array of `{unit, outcome, evidence}` records, where `outcome` is
+`already_enabled`, `bootstrapped` (launchd), or `enabled` (systemd). A refusal
+carries in its details the units that completed before it. `mutated` is false
+only when every reported unit was already enabled.
+
 The `run` operation submits the installed, unchanged derived storage one-shot
 through the native user supervisor, so execution can outlive an agent tool call.
 It never creates a new unit, starts an incumbent, restarts an active invocation,
