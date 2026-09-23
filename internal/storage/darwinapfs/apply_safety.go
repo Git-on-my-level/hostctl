@@ -93,7 +93,9 @@ var credentialMarkerNames = map[string]struct{}{
 	"application_default_credentials.json": {}, "auth.json": {}, "credentials": {}, "credentials.json": {}, "google-services.json": {}, "googleservice-info.plist": {}, "id_ed25519": {}, "id_rsa": {}, "secrets": {}, "secrets.json": {},
 }
 
-var credentialMarkerSuffixes = []string{".jks", ".key", ".keystore", ".p12", ".pem", ".pfx"}
+// ".env" as a suffix names environment files spelled "<profile>.env" (for
+// example ".dev.env" or "prod.env"), which carry the same secrets as ".env.<profile>".
+var credentialMarkerSuffixes = []string{".env", ".jks", ".key", ".keystore", ".p12", ".pem", ".pfx"}
 
 func (a *Adapter) probeContext() (context.Context, context.CancelFunc) {
 	timeout := a.Timeout
@@ -197,6 +199,15 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"coordination_required": false,
 		"failure_mode":          "closed",
 	}, "implementation", "hostctl-claims-apply-recheck@2", "guarantee")
+	capability.Constraints["ignored_copies_of_primary"] = constraint(map[string]any{
+		"opt_in":          "destroy.ignored_copies_of: primary_worktree",
+		"reference":       "non_bare_primary_checkout_of_the_shared_repository",
+		"regular_files":   "sha256_equal_at_same_relative_path_max_1_MiB",
+		"symlinks":        "waived_only_when_target_resolves_outside_candidate",
+		"directories":     "never_waived",
+		"missing_primary": "worktree_primary_indeterminate",
+		"failure_mode":    "closed",
+	}, "implementation", "darwin-ignored-copies-of-primary@1", "guarantee")
 	capability.Constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
 	return capability
 }
@@ -239,7 +250,7 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 			"credential_max_depth": 2,
 			"compiled_bundles":     "contents_exempt_under_build_roots",
 			"failure_mode":         "closed",
-		}, "darwin-git-ignored-content@7"),
+		}, "darwin-git-ignored-content@8"),
 		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
@@ -424,6 +435,10 @@ func (a *Adapter) ProbeWorktreeApplySafetyContext(parent context.Context, path, 
 	return a.probeWorktreeSafety(parent, path, remote, false)
 }
 func (a *Adapter) probeWorktreeSafety(parent context.Context, path, remote string, judged bool) model.ApplySafety {
+	return a.probeWorktreeSafetyWith(parent, path, remote, judged, false)
+}
+
+func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote string, judged, ignoredCopies bool) model.ApplySafety {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -472,6 +487,13 @@ func (a *Adapter) probeWorktreeSafety(parent context.Context, path, remote strin
 	if verdict := a.probeOpenHandlesContext(ctx, registration.AdminDir, true); !verdict.Safe {
 		return unsafeApply("worktree_admin_"+verdict.Code, verdict.Detail)
 	}
+	var allow ignoredCopyAllowance
+	if ignoredCopies {
+		var verdict model.ApplySafety
+		if allow, verdict = primaryCopyAllowance(ctx, path, registration); !verdict.Safe {
+			return verdict
+		}
+	}
 	ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
 	if !verdict.Safe {
 		return verdict
@@ -481,7 +503,7 @@ func (a *Adapter) probeWorktreeSafety(parent context.Context, path, remote strin
 		if filepath.IsAbs(ignoredRel) || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the worktree")
 		}
-		if verdict := probeIgnoredEntryContext(ctx, path, cleaned); !verdict.Safe {
+		if verdict := probeIgnoredEntryAllowing(ctx, path, cleaned, allow); !verdict.Safe {
 			// Agent leftovers are gitignored drafts, not generated artifacts. A
 			// reclaim admission already required remote evidence; do not immortalize
 			// the tree for that junk. Credential-named ignored paths still refuse.
@@ -715,15 +737,21 @@ func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 }
 
 func probeIgnoredEntryContext(ctx context.Context, repo, ignoredRel string) model.ApplySafety {
+	return probeIgnoredEntryAllowing(ctx, repo, ignoredRel, nil)
+}
+
+// probeIgnoredEntryAllowing is probeIgnoredEntryContext with an allowance for
+// individual files that hold nothing unique. Directories are never waived.
+func probeIgnoredEntryAllowing(ctx context.Context, repo, ignoredRel string, allow ignoredCopyAllowance) model.ApplySafety {
 	if !generatedArtifactPath(ignoredRel) {
 		// Git's compact listing can collapse a source parent containing only
 		// ignored generated children. Establish the allowlist down to each
 		// generated boundary, then prune before entering its dependency store.
-		return probeIgnoredParentContext(ctx, repo, ignoredRel)
+		return probeIgnoredParentContext(ctx, repo, ignoredRel, allow)
 	}
 	// Even generated artifacts retain high-confidence marker checks at their
 	// root. Packaged application contents are exempt only under build roots.
-	if marker := ignoredCredentialMarker(ignoredRel); marker != "" {
+	if marker := ignoredCredentialMarker(ignoredRel); marker != "" && !allow.covers(ignoredRel) {
 		return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
 	}
 	full := filepath.Join(repo, filepath.FromSlash(ignoredRel))
@@ -735,7 +763,7 @@ func probeIgnoredEntryContext(ctx context.Context, repo, ignoredRel string) mode
 	case entry.Mode()&fs.ModeSymlink != 0:
 		return safeApply()
 	case entry.IsDir():
-		return probeIgnoredDirectoryContext(ctx, repo, full)
+		return probeIgnoredDirectoryAllowing(ctx, repo, full, allow)
 	case !entry.Mode().IsRegular():
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file, directory, or symlink", ignoredRel))
 	}
@@ -744,7 +772,7 @@ func probeIgnoredEntryContext(ctx context.Context, repo, ignoredRel string) mode
 
 // probeIgnoredParentContext resolves compact non-generated parents without
 // asking Git for a transcript of every dependency leaf.
-func probeIgnoredParentContext(ctx context.Context, repo, rel string) model.ApplySafety {
+func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow ignoredCopyAllowance) model.ApplySafety {
 	verdict := safeApply()
 	err := boundedfs.Walk(ctx, filepath.Join(repo, filepath.FromSlash(rel)), boundedfs.MaxEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -756,7 +784,7 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string) model.Appl
 		}
 		child = filepath.ToSlash(child)
 		if generatedArtifactPath(child) {
-			verdict = probeIgnoredEntryContext(ctx, repo, child)
+			verdict = probeIgnoredEntryAllowing(ctx, repo, child, allow)
 			if !verdict.Safe {
 				return fs.SkipAll
 			}
@@ -766,6 +794,9 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string) model.Appl
 			return nil
 		}
 		if !entry.IsDir() {
+			if allow.covers(child) {
+				return nil
+			}
 			if marker := ignoredCredentialMarker(child); marker != "" {
 				verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", child, marker))
 				return fs.SkipAll
@@ -794,6 +825,10 @@ func probeIgnoredDirectory(repo, root string) model.ApplySafety {
 }
 
 func probeIgnoredDirectoryContext(ctx context.Context, repo, root string) model.ApplySafety {
+	return probeIgnoredDirectoryAllowing(ctx, repo, root, nil)
+}
+
+func probeIgnoredDirectoryAllowing(ctx context.Context, repo, root string, allow ignoredCopyAllowance) model.ApplySafety {
 	verdict := safeApply()
 	maxDepth := boundedfs.MaxDepth
 	rel, err := filepath.Rel(repo, root)
@@ -812,7 +847,7 @@ func probeIgnoredDirectoryContext(ctx context.Context, repo, root string) model.
 			return err
 		}
 		relToRepo = filepath.ToSlash(relToRepo)
-		if marker := ignoredCredentialMarker(relToRepo); marker != "" {
+		if marker := ignoredCredentialMarker(relToRepo); marker != "" && (entry.IsDir() || !allow.covers(relToRepo)) {
 			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", relToRepo, marker))
 			return fs.SkipAll
 		}

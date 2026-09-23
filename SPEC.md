@@ -1438,6 +1438,24 @@ execution claim, an unavailable claims authority, or a remote-containment
 failure is `skipped_gate`. The ordinary tree-reclaim tracked-content rule is
 not relaxed; whole-worktree removal uses this different, stricter conjunction.
 
+That reason — content that exists nowhere else — is also the credential veto's
+boundary. A whole-worktree class MAY declare `destroy.ignored_copies_of:
+primary_worktree`. Apply then waives an ignored-content or credential verdict
+for one entry only when the entry demonstrably holds nothing unique: a regular
+file of at most 1 MiB whose SHA-256 equals the regular file at the same relative
+path in the non-bare primary checkout of the same shared repository, or a
+symlink whose target resolves outside the candidate (removal unlinks the link,
+never its target). Directories are never waived. The primary checkout must be
+the `.git` parent of the shared repository and must resolve back to it; a bare
+repository or any unconfirmed round trip refuses the candidate as
+`worktree_primary_indeterminate` rather than falling back to the unwaived probe.
+The comparison runs at the same apply boundary as every other worktree gate, on
+the exact bytes about to be removed. Omission keeps every veto unchanged. The
+darwin adapter reports this as `darwin-ignored-copies-of-primary@1`, and its
+credential-marker set also names `<profile>.env` spellings (`.dev.env`), which
+a judged reclaim would otherwise have treated as unknown drafts
+(`darwin-git-ignored-content@8`).
+
 The live registration probe MUST return the exact administrative root. Apply
 MUST require the terminal planned administrative root to equal it and every
 administrative action to remain beneath it; a digest-valid action elsewhere is
