@@ -28,9 +28,22 @@ MAX_CAPTURE_BYTES = 2**20
 COMMAND_TIMEOUT_SECONDS = 25
 
 
+def _iso_text(value):
+    """Normalize RFC3339Nano so Python 3.9 fromisoformat can parse it.
+
+    3.9 accepts only 3 or 6 fractional digits. hostctl emits variable width
+    (for example 5), and a parse failure is classified as a stale receipt.
+    """
+    text = value.replace("Z", "+00:00")
+    match = re.fullmatch(r"(.*)\.(\d+)([+-].*)", text)
+    if match:
+        text = match.group(1) + "." + match.group(2)[:6].ljust(6, "0") + match.group(3)
+    return text
+
+
 def stamp(value):
     try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(_iso_text(value))
         return dt.timestamp() if dt.tzinfo is not None else None
     except (ValueError, AttributeError):
         return None
@@ -355,12 +368,32 @@ def observe_supervisor(host):
             "evidence_truncated": len(str(state.get("evidence", ""))) > 1024}
 
 
+def _actionable_scheduler_faults(record, scheduler):
+    """Drop the known system-adapter false fault.
+
+    launchctl print emits nested ``state =`` lines for calendar intervals.
+    The system adapter treats a second line as ambiguous execution state and
+    sets available=false even when the unit is loaded and the receipt is
+    green. A real not-loaded, drift, or non-green receipt still pages.
+    Remove this filter once every enrolled host runs a binary that ignores
+    nested calendar state.
+    """
+    faults = list(scheduler.get("faults") or [])
+    evidence = str(scheduler.get("evidence") or "")
+    if (faults == ["scheduler:unavailable"]
+            and "ambiguous native execution state" in evidence
+            and record.get("maintenance_state") == "GREEN"):
+        return []
+    return faults
+
+
 def _attach_supervisor(record, host):
     scheduler = observe_supervisor(host)
     record["scheduler"] = scheduler
     faults = list(record.get("faults", []))
-    faults.extend(scheduler.get("faults", []))
-    if scheduler.get("faults"):
+    scheduler_faults = _actionable_scheduler_faults(record, scheduler)
+    faults.extend(scheduler_faults)
+    if scheduler_faults:
         record["faults"] = sorted(set(faults))
         # Scheduler evidence is an independent gate. A pending receipt cannot
         # mask an unloaded or drifting hostctl unit. Keep the maintenance

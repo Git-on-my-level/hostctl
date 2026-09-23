@@ -583,6 +583,29 @@ func TestSystemEmptyDriftRemainsJSONArray(t *testing.T) {
 	}
 }
 
+func TestSystemDarwinNestedCalendarStateIsTheJobState(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	spec, paths, owner := systemFixture("/Users/alice", 501)
+	paths.ReceiptPath = filepath.Join(t.TempDir(), "runtime", "storage-auto.json")
+	writeMaintenanceReceipt(t, paths.ReceiptPath, "succeeded", now.Add(-time.Hour), now.Add(-30*time.Minute), 0)
+	artifacts, err := DeriveSystemStorage("darwin", spec, paths, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := "\tstate = not running\n\truns = 109\n\tlast exit code = 0\n\tevent triggers = {\n\t\tstate = active\n\t}\n"
+	runner := &fakeRunner{replies: map[string]struct {
+		out string
+		err error
+	}{"launchctl print system/dev.hostctl.storage-auto.501": {out: out}}}
+	state := ObserveAt(systemAdapterFor(t, "darwin", runner, owner, installedFiles(artifacts)), spec, paths, artifacts, now)
+	if !state.Available || !state.Loaded || state.Active {
+		t.Fatalf("nested calendar state treated as ambiguous: %+v", state)
+	}
+	if strings.Contains(state.Evidence, "ambiguous native execution state") {
+		t.Fatalf("evidence=%q", state.Evidence)
+	}
+}
+
 func TestSystemDarwinUnknownNativeStateIsUnavailable(t *testing.T) {
 	spec, paths, owner := systemFixture("/Users/alice", 501)
 	artifacts, err := DeriveSystemStorage("darwin", spec, paths, owner)

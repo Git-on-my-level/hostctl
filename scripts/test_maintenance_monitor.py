@@ -268,6 +268,24 @@ class ReceiptMonitoring(unittest.TestCase):
             self.assertEqual(json.loads(state.read_text()), before)
 
 
+class TimestampAndSchedulerFalseFaults(unittest.TestCase):
+    def test_python39_fractional_seconds_are_not_stale(self):
+        parsed = monitor.stamp("2026-09-23T00:13:07.44358Z")
+        six = monitor.stamp("2026-09-23T00:13:07.443580Z")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed, six)
+
+    def test_ambiguous_scheduler_does_not_page_a_green_receipt(self):
+        record = {"maintenance_state": "GREEN", "faults": []}
+        scheduler = {
+            "faults": ["scheduler:unavailable"],
+            "evidence": "system/dev.hostctl.storage-auto.501 reported ambiguous native execution state",
+        }
+        self.assertEqual(monitor._actionable_scheduler_faults(record, scheduler), [])
+        record["maintenance_state"] = "FAILING"
+        self.assertEqual(monitor._actionable_scheduler_faults(record, scheduler), ["scheduler:unavailable"])
+
+
 class ObserveOnlyImportMutation(unittest.TestCase):
     def test_config_refusal_does_not_write_module_bytecode(self):
         import os
