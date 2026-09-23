@@ -158,6 +158,12 @@ type Destroy struct {
 	// pointing outside the candidate, is not unique content and does not keep
 	// the whole worktree. Omission keeps every ignored-content veto.
 	IgnoredCopiesOf string `json:"ignored_copies_of,omitempty"`
+	// Salvage, when "patch", preserves a judged worktree's unique local
+	// content before removal: its tracked diff against HEAD and its untracked,
+	// non-ignored files, written and verified under SalvageRoot. Only then may
+	// a tree with tracked modifications be removed. Omission keeps such trees.
+	Salvage     string `json:"salvage,omitempty"`
+	SalvageRoot string `json:"salvage_root,omitempty"`
 }
 
 type ActiveClaim struct {
@@ -760,7 +766,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
-		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of"}},
+		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "salvage", "salvage_root"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote"}},
 		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds"}},
@@ -1181,6 +1187,15 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		if class.Destroy != nil && class.Destroy.IgnoredCopiesOf != "" {
 			check(class.Destroy.IgnoredCopiesOf != "primary_worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignored_copies_of must be primary_worktree", name), classPath+"/destroy/ignored_copies_of", class.Destroy.IgnoredCopiesOf)
 			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignored_copies_of applies only to whole-worktree reclaim", name), classPath+"/destroy/ignored_copies_of", nil)
+		}
+		if class.Destroy != nil && (class.Destroy.Salvage != "" || class.Destroy.SalvageRoot != "") {
+			d := class.Destroy
+			check(d.Salvage != "patch", "config_value_invalid", fmt.Sprintf("class %s destroy.salvage must be patch", name), classPath+"/destroy/salvage", d.Salvage)
+			check(!filepath.IsAbs(d.SalvageRoot) || filepath.Clean(d.SalvageRoot) != d.SalvageRoot || d.SalvageRoot == "/", "config_value_invalid", fmt.Sprintf("class %s destroy.salvage_root must be a canonical absolute directory", name), classPath+"/destroy/salvage_root", d.SalvageRoot)
+			check(class.Handler != "worktree_reclaim" || d.Scope != "worktree" || class.Judgment == nil, "config_value_invalid", fmt.Sprintf("class %s destroy.salvage applies only to judged whole-worktree reclaim", name), classPath+"/destroy/salvage", nil)
+			for _, root := range class.Roots {
+				check(root.Path == d.SalvageRoot || strings.HasPrefix(d.SalvageRoot, strings.TrimSuffix(root.Path, "/")+"/"), "config_value_invalid", fmt.Sprintf("class %s destroy.salvage_root must not lie inside a root it reclaims", name), classPath+"/destroy/salvage_root", d.SalvageRoot)
+			}
 		}
 		if class.VcsSynced != nil && (class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree") {
 			check(true, "config_value_invalid", fmt.Sprintf("class %s declares vcs_synced but only destroy-scope worktree_reclaim evaluates it", name), classPath+"/vcs_synced", nil)

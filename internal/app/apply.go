@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hostctl/internal/judgment"
 	"io"
 	"io/fs"
 	"os"
@@ -712,6 +713,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							}
 						}
 						doRemove := remove
+						judgedRemoval := false
+						salvageBundle := ""
 						var cancelRemove context.CancelFunc
 						if directoryUnit {
 							removeTimeout := applyStageTimeout(true, budget.Deadline.Sub(a.Now()))
@@ -794,8 +797,21 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 										}
 									}
 									if judged {
-										doRemove = func(path string) error {
-											return vcs.RemoveLinkedJudgedContext(removeCtx, path)
+										judgedRemoval = true
+										salvageRoot := ""
+										if c := current.Storage.Classes[action.Class]; c.Destroy != nil && c.Destroy.Salvage == "patch" {
+											salvageRoot = c.Destroy.SalvageRoot
+										}
+										if salvageRoot != "" {
+											doRemove = func(path string) error {
+												salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now())
+												salvageBundle = salvaged.Bundle
+												return err
+											}
+										} else {
+											doRemove = func(path string) error {
+												return vcs.RemoveLinkedJudgedContext(removeCtx, path)
+											}
 										}
 									} else {
 										doRemove = func(path string) error { return vcs.RemoveLinkedContext(removeCtx, path) }
@@ -840,6 +856,13 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
 							return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, contract.ExitOperational, "apply_journal_failed", report.Reason, "")
 						}
+						var refusalDigest string
+						if judgedRemoval {
+							// Bind any refusal to the state removal actually saw.
+							if snap, err := judgment.Snapshot(context.Background(), action.Path); err == nil {
+								refusalDigest = snap.StateDigest
+							}
+						}
 						removeErr := doRemove(action.Path)
 						if cancelRemove != nil {
 							cancelRemove()
@@ -851,9 +874,20 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							} else {
 								report.Reason = removeErr.Error()
 							}
+							if judgedRemoval && refusalDigest != "" && !isApplyTimeout(removeErr) {
+								if err := judgment.UpdateRefusal(action.Path, &judgment.Refusal{StateDigest: refusalDigest, Code: "git_worktree_remove_refused", Detail: truncateReason(removeErr.Error()), At: a.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+									report.Reason += "; the refusal could not be recorded: " + err.Error()
+								}
+							}
 						} else {
 							report.MeasuredBytes = measuredBytes
 							report.Result = string(apply.ResultApplied)
+							if salvageBundle != "" {
+								report.Reason = "unique local content salvaged to " + salvageBundle
+							}
+							if judgedRemoval {
+								_ = judgment.UpdateRefusal(action.Path, nil)
+							}
 						}
 					} else {
 						report.Result = string(decision.Result())
@@ -1665,4 +1699,13 @@ func applyWorkspaceVerdict(held *lock.Exclusive, source config.Source, candidate
 	}
 	blocked, reason := store.Protection(held, candidate, now, enrolled)
 	return applySafetyVerdict{safe: !blocked, reason: reason}
+}
+
+// truncateReason bounds an error recorded in operational state.
+func truncateReason(s string) string {
+	const max = 512
+	if len(s) > max {
+		return s[:max]
+	}
+	return s
 }

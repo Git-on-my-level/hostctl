@@ -1467,6 +1467,30 @@ credential-marker set also names dotted `.<profile>.env` spellings (`.dev.env`),
 a judged reclaim would otherwise have treated as unknown drafts
 (`darwin-git-ignored-content@8`).
 
+A judged whole-worktree class MAY declare `destroy.salvage: patch` with an
+absolute `destroy.salvage_root` that lies outside every root the class reclaims.
+Salvage preserves content before removing a judged tree whose `git status` is
+not empty. The worktree's unique local content is written into a new bundle
+under the salvage root:
+- the tracked diff against HEAD (`git diff --binary HEAD`, staged and unstaged,
+  at most 4 MiB);
+- every untracked, non-ignored regular file (the whole bundle at most 64 MiB);
+- a `hostctl-salvage/1` manifest naming the worktree, branch, HEAD, and every
+  file's size and SHA-256.
+
+The bundle is assembled in a private temporary directory, and every file is read
+back and matched against its written digest before an atomic rename publishes
+it. The worktree's local content is then captured again. Only if it is
+byte-identical to what was bundled is the tree removed with
+`git worktree remove --force`. An oversized bundle, a symlink or special file
+among the untracked entries, a write or verification failure, or a tree that
+changed after capture keeps the worktree, and the action is a failure. Ignored
+content is never bundled; the ignored-allowlist and credential probes still
+gate it. Private operation state, locks and private refs still refuse before
+salvage. Retention of the salvage root belongs to an ordinary class over it.
+Omission keeps today's behaviour: a tree with tracked modifications is never
+removed.
+
 The live registration probe MUST return the exact administrative root. Apply
 MUST require the terminal planned administrative root to equal it and every
 administrative action to remain beneath it; a digest-valid action elsewhere is
@@ -1768,6 +1792,17 @@ It never publishes a new model verdict, and doctor reports
 `model_failure`. An observed model substitution also drops every carried model
 verdict. Thus a publisher outage stops only the candidates that genuinely need
 judgment. Results report `host_decided`, `model_judged` and `model_deferred`.
+
+A judged removal that fails is recorded in a local removal-refusal ledger
+(`storage-removal-refusals.json` in the storage runtime directory, owner-only,
+at most 2000 entries, written only by apply under the storage lock) with the
+candidate's state digest at the moment of removal. Evaluation, and the recheck
+at apply time, withhold a candidate whose current state digest equals its
+recorded refusal as `removal_refused:<code>`, and the judge does not re-judge
+it. The tree is therefore not planned, and does not fail, on every run until
+its HEAD, status or identity changes. A successful removal clears its entry.
+An unreadable ledger withholds every judged candidate
+(`removal_refusals_unreadable`); it is never read as empty.
 
 `judgment-v1.schema.json` defines the document. It is an owned mode-0600 regular
 file, atomically replaced and bounded to 4 MiB. Unknown/duplicate members,

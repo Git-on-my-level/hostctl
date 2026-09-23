@@ -74,6 +74,11 @@ type Probe struct {
 	Code      string
 	Reason    string
 	Answering bool
+	// Refusals is the removal-refusal ledger read with this probe; a ledger
+	// that could not be read sets RefusalsUnreadable and withholds every
+	// judged candidate.
+	Refusals           map[string]Refusal
+	RefusalsUnreadable string
 	// now and lifetime let Evaluate expire individual carried verdicts.
 	now      time.Time
 	lifetime time.Duration
