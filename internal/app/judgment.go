@@ -34,6 +34,11 @@ type judgeClassResult struct {
 	Candidates int    `json:"candidates"`
 	Published  int    `json:"published"`
 	Limited    bool   `json:"limited"`
+	// Carried counts unexpired reclaim verdicts kept from earlier batches.
+	Carried int `json:"carried"`
+	// DeferredYoung counts candidates skipped because no verdict issued now
+	// would outlive the time they need to pass the age gate.
+	DeferredYoung int `json:"deferred_young"`
 }
 
 func (a *App) runStorageJudge(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
@@ -94,19 +99,34 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 			}
 		}
 		// Discovery and gates are bounded; candidate evidence never recursively sizes trees.
+		previous := storageeval.JudgmentProbe(cl, a.Now())
+		carry, held := carriedReclaims(previous)
+		horizon := judgmentAgeHorizon(cl, report, a.Now())
 		paths := []string{}
 		seen := map[string]bool{}
+		deferred := 0
 		all := append(append(append([]storageeval.Candidate{}, report.Candidates...), report.Retained...), report.Withheld...)
 		for _, c := range all {
 			if !seen[c.Path] && (c.Reason == "" || strings.HasPrefix(c.Reason, "needs_judgment:") || strings.HasPrefix(c.Reason, "judgment_state_changed:") || c.Reason == "eligible") {
 				seen[c.Path] = true
+				// A fresh reclaim verdict is carried, not re-judged: re-judging
+				// spends a slot and can only replace an admission with another.
+				if held[c.Path] && !strings.HasPrefix(c.Reason, "judgment_state_changed:") {
+					continue
+				}
+				// A verdict expires before a tree this young can pass the age
+				// gate, so judging it now spends a slot on an admission that
+				// can never be used.
+				if !c.AgeTime.IsZero() && c.AgeTime.After(horizon) {
+					deferred++
+					continue
+				}
 				paths = append(paths, c.Path)
 			}
 		}
 		sort.Strings(paths)
 		// Rotate past the previous batch even after TTL expiry: this is scheduling
 		// evidence only, never admission. A fresh readable batch supplies the cursor.
-		previous := storageeval.JudgmentProbe(cl, a.Now())
 		last := previous.Document.LastPath
 		if last != "" {
 			i := sort.SearchStrings(paths, last)
@@ -136,7 +156,17 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if len(paths) > 0 {
 			last = paths[len(paths)-1]
 		}
-		_, code, err := judgment.Publish(ctx, j.Document, j.AuthorityID, policy, evidence, last, a.Now(), nil)
+		live := map[string]bool{}
+		for _, c := range all {
+			live[c.Path] = true
+		}
+		kept := carry[:0]
+		for _, v := range carry {
+			if live[v.Path] {
+				kept = append(kept, v)
+			}
+		}
+		_, code, err := judgment.Publish(ctx, j.Document, j.AuthorityID, policy, evidence, kept, last, a.Now(), nil)
 		if err != nil {
 			envelope.Result = result
 			details := map[string]any{"class": name, "reason": err.Error()}
@@ -146,7 +176,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 			}
 			return envelope, envelope.Fail(contract.ExitRefusal, code, "judgment publication failed closed", details)
 		}
-		result.Classes = append(result.Classes, judgeClassResult{name, j.Document, total, len(evidence), limited})
+		result.Classes = append(result.Classes, judgeClassResult{name, j.Document, total, len(evidence), limited, len(kept), deferred})
 		result.Limited = result.Limited || limited
 	}
 	envelope.Result = result
@@ -157,6 +187,45 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	}
 	return envelope, contract.ExitOK
 }
+
+// carriedReclaims returns the previous document's unexpired reclaim verdicts,
+// stamped with their original judgment time, and the set of their paths. An
+// unreadable or stale document carries nothing.
+func carriedReclaims(previous judgment.Probe) ([]judgment.Verdict, map[string]bool) {
+	held := map[string]bool{}
+	// Publish always writes DefaultTTL. A verdict issued under a shorter TTL
+	// would outlive it once carried, so such a document carries nothing.
+	if !previous.Answering || previous.Document.TTLSeconds < judgment.DefaultTTL {
+		return nil, held
+	}
+	carry := []judgment.Verdict{}
+	for _, v := range previous.Document.Verdicts {
+		if v.Decision != "reclaim" || previous.Expired(v) {
+			continue
+		}
+		if v.JudgedAt == "" {
+			v.JudgedAt = previous.Document.GeneratedAt
+		}
+		carry = append(carry, v)
+		held[v.Path] = true
+	}
+	return carry, held
+}
+
+// judgmentAgeHorizon is the newest age a candidate may have and still pass
+// the class's age gate before a verdict issued now expires.
+func judgmentAgeHorizon(class config.Class, report storageeval.Report, now time.Time) time.Time {
+	minAge := class.Age.MinAgeHours
+	if report.AgeSelection != nil {
+		minAge = report.AgeSelection.SelectedMinAgeHours
+	}
+	lifetime := time.Duration(judgment.DefaultTTL) * time.Second
+	if class.Judgment != nil && class.Judgment.MaxAgeSeconds > 0 && time.Duration(class.Judgment.MaxAgeSeconds)*time.Second < lifetime {
+		lifetime = time.Duration(class.Judgment.MaxAgeSeconds) * time.Second
+	}
+	return now.Add(lifetime).Add(-time.Duration(minAge * float64(time.Hour)))
+}
+
 func (a *App) addJudgmentHealth(result map[string]any, source config.Source, reports map[string]storageeval.Report, envelope *contract.Envelope) {
 	findings := result["findings"].([]finding)
 	has := false

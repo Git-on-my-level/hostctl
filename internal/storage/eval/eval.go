@@ -1135,6 +1135,11 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 	}
 	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" || class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
 		if class.Judgment != nil {
+			// Judgment requires self age, so the directory mtime already read
+			// is the age. Carrying it on a withheld candidate lets the judge
+			// skip trees no verdict could outlive; admission still re-derives
+			// age below and output is unchanged (AgeTime is not serialised).
+			c.AgeTime = pathInfo.ModTime()
 			if report == nil || report.judgment == nil {
 				c.Reason = "needs_judgment:document not inspected"
 				return c, false, false, nil

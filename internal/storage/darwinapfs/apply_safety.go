@@ -62,35 +62,72 @@ func (ExecApplyProbeRunner) Run(ctx context.Context, name string, args ...string
 }
 
 var generatedArtifactComponents = map[string]string{
-	".build":                         "SwiftPM build products",
-	".dart_tool":                     "Dart tool state and build products",
-	"DerivedData":                    "Xcode derived build products",
-	"Pods":                           "CocoaPods installed dependencies",
-	"build":                          "language and application build products",
-	"node_modules":                   "package-manager installed dependencies",
-	"target":                         "Cargo and Maven build products",
-	".venv":                          "Python virtualenv",
-	"venv":                           "Python virtualenv",
-	".openapi-venv":                  "Python OpenAPI virtualenv",
-	"__pycache__":                    "Python bytecode cache",
-	".pytest_cache":                  "pytest cache",
-	".ruff_cache":                    "Ruff cache",
-	"fast-dev-bundles":               "local fast-development bundle stamps",
-	"local-signing":                  "local development signing metadata",
-	".flutter-plugins-dependencies":  "Flutter generated plugin metadata",
-	"GeneratedPluginRegistrant.java": "Flutter generated plugin registrant",
-	"_temp":                          "test capture and fixture scratch",
-	".harness":                       "local test-harness output",
-	"PR_BODY.md":                     "generated pull-request body",
-	"pr-body.md":                     "generated pull-request body",
-	".next":                          "Next.js build output",
-	"BUILD_ID":                       "Next.js build identity stamp",
+	".build":                          "SwiftPM build products",
+	".dart_tool":                      "Dart tool state and build products",
+	"DerivedData":                     "Xcode derived build products",
+	"Pods":                            "CocoaPods installed dependencies",
+	"build":                           "language and application build products",
+	"node_modules":                    "package-manager installed dependencies",
+	"target":                          "Cargo and Maven build products",
+	".venv":                           "Python virtualenv",
+	"venv":                            "Python virtualenv",
+	".openapi-venv":                   "Python OpenAPI virtualenv",
+	"__pycache__":                     "Python bytecode cache",
+	".pytest_cache":                   "pytest cache",
+	".ruff_cache":                     "Ruff cache",
+	"fast-dev-bundles":                "local fast-development bundle stamps",
+	"local-signing":                   "local development signing metadata",
+	".flutter-plugins-dependencies":   "Flutter generated plugin metadata",
+	"GeneratedPluginRegistrant.java":  "Flutter generated plugin registrant",
+	"_temp":                           "test capture and fixture scratch",
+	".harness":                        "local test-harness output",
+	"PR_BODY.md":                      "generated pull-request body",
+	"pr-body.md":                      "generated pull-request body",
+	".next":                           "Next.js build output",
+	"BUILD_ID":                        "Next.js build identity stamp",
+	"dist":                            "JavaScript and Python distribution build output",
+	"Generated.xcconfig":              "Flutter generated Xcode configuration",
+	"flutter_export_environment.sh":   "Flutter generated build environment",
+	"GeneratedPluginRegistrant.h":     "Flutter generated plugin registrant",
+	"GeneratedPluginRegistrant.m":     "Flutter generated plugin registrant",
+	"GeneratedPluginRegistrant.swift": "Flutter generated plugin registrant",
+	"generated_plugin_registrant.cc":  "Flutter generated plugin registrant",
+	"generated_plugin_registrant.h":   "Flutter generated plugin registrant",
+	"generated_plugins.cmake":         "Flutter generated plugin build list",
+	".pr-body.md":                     "generated pull-request body",
+	"firebase-debug.log":              "Firebase CLI log",
+	"firestore-debug.log":             "Firebase emulator log",
+	"database-debug.log":              "Firebase emulator log",
+	"pubsub-debug.log":                "Firebase emulator log",
+	"ui-debug.log":                    "Firebase emulator log",
+}
+
+// generatedArtifactSuffixes name generated files by extension.
+var generatedArtifactSuffixes = map[string]string{
+	".tsbuildinfo": "TypeScript incremental build state",
+}
+
+// generatedArtifactChildren are names that are generated only beneath a
+// specific parent: Flutter's per-platform ephemeral trees and the iOS/macOS
+// plugin symlink farm. Elsewhere the same name proves nothing.
+var generatedArtifactChildren = map[string]map[string]string{
+	"ephemeral": {"Flutter": "Flutter ephemeral platform build state", "flutter": "Flutter ephemeral platform build state"},
+	".symlinks": {"ios": "Flutter iOS plugin symlinks", "macos": "Flutter macOS plugin symlinks"},
+}
+
+// androidLocalPropertyKeys are the keys Android Studio and Flutter write into
+// local.properties. The file is also where projects keep API keys, so it is
+// accepted as generated only when every key is one of these.
+var androidLocalPropertyKeys = map[string]struct{}{
+	"sdk.dir": {}, "ndk.dir": {}, "cmake.dir": {}, "flutter.sdk": {}, "flutter.buildMode": {},
+	"flutter.versionName": {}, "flutter.versionCode": {}, "flutter.minSdkVersion": {},
+	"flutter.targetSdkVersion": {}, "flutter.compileSdkVersion": {},
 }
 
 var credentialMarkerNames = map[string]struct{}{
 	"service-account": {}, "service_account": {}, "service-account.json": {}, "service_account.json": {}, "service-accounts.json": {}, "service_accounts.json": {}, "service-account.yaml": {}, "service_account.yaml": {}, "service-account.key": {},
 	".aws": {}, ".docker": {}, ".env": {}, ".envrc": {}, ".gnupg": {}, ".kube": {}, ".netrc": {}, ".npmrc": {}, ".pypirc": {}, ".ssh": {},
-	"application_default_credentials.json": {}, "auth.json": {}, "credentials": {}, "credentials.json": {}, "google-services.json": {}, "googleservice-info.plist": {}, "id_ed25519": {}, "id_rsa": {}, "secrets": {}, "secrets.json": {},
+	"application_default_credentials.json": {}, "auth.json": {}, "key.properties": {}, "credentials": {}, "credentials.json": {}, "google-services.json": {}, "googleservice-info.plist": {}, "id_ed25519": {}, "id_rsa": {}, "secrets": {}, "secrets.json": {},
 }
 
 var credentialMarkerSuffixes = []string{".jks", ".key", ".keystore", ".p12", ".pem", ".pfx"}
@@ -197,6 +234,15 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"coordination_required": false,
 		"failure_mode":          "closed",
 	}, "implementation", "hostctl-claims-apply-recheck@2", "guarantee")
+	capability.Constraints["ignored_copies_of_primary"] = constraint(map[string]any{
+		"opt_in":          "destroy.ignored_copies_of: primary_worktree",
+		"reference":       "non_bare_primary_checkout_of_the_shared_repository",
+		"regular_files":   "sha256_equal_at_same_relative_path_max_1_MiB",
+		"symlinks":        "waived_only_when_target_resolves_outside_candidate",
+		"directories":     "never_waived",
+		"missing_primary": "waives_nothing",
+		"failure_mode":    "closed",
+	}, "implementation", "darwin-ignored-copies-of-primary@1", "guarantee")
 	capability.Constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
 	return capability
 }
@@ -234,12 +280,12 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 		"ignored_content_probe": impl(map[string]any{
 			"mechanism":            "generated_directory_empty_tracked_and_unignored_sets_plus_shallow_credential_probe_otherwise_compact_ignored_listing",
 			"scope":                "exact_path_or_whole_subtree",
-			"allowlist":            "darwin-generated-artifacts@5",
+			"allowlist":            "darwin-generated-artifacts@6",
 			"credential_scope":     "generated_root_and_direct_child_entries",
 			"credential_max_depth": 2,
 			"compiled_bundles":     "contents_exempt_under_build_roots",
 			"failure_mode":         "closed",
-		}, "darwin-git-ignored-content@7"),
+		}, "darwin-git-ignored-content@8"),
 		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
@@ -424,6 +470,10 @@ func (a *Adapter) ProbeWorktreeApplySafetyContext(parent context.Context, path, 
 	return a.probeWorktreeSafety(parent, path, remote, false)
 }
 func (a *Adapter) probeWorktreeSafety(parent context.Context, path, remote string, judged bool) model.ApplySafety {
+	return a.probeWorktreeSafetyWith(parent, path, remote, judged, false)
+}
+
+func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote string, judged, ignoredCopies bool) model.ApplySafety {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -472,6 +522,10 @@ func (a *Adapter) probeWorktreeSafety(parent context.Context, path, remote strin
 	if verdict := a.probeOpenHandlesContext(ctx, registration.AdminDir, true); !verdict.Safe {
 		return unsafeApply("worktree_admin_"+verdict.Code, verdict.Detail)
 	}
+	var allow ignoredCopyAllowance
+	if ignoredCopies {
+		allow = primaryCopyAllowance(ctx, path, registration)
+	}
 	ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
 	if !verdict.Safe {
 		return verdict
@@ -481,7 +535,7 @@ func (a *Adapter) probeWorktreeSafety(parent context.Context, path, remote strin
 		if filepath.IsAbs(ignoredRel) || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the worktree")
 		}
-		if verdict := probeIgnoredEntryContext(ctx, path, cleaned); !verdict.Safe {
+		if verdict := probeIgnoredEntryAllowing(ctx, path, cleaned, allow); !verdict.Safe {
 			// Agent leftovers are gitignored drafts, not generated artifacts. A
 			// reclaim admission already required remote evidence; do not immortalize
 			// the tree for that junk. Credential-named ignored paths still refuse.
@@ -715,15 +769,21 @@ func probeIgnoredEntry(repo, ignoredRel string) model.ApplySafety {
 }
 
 func probeIgnoredEntryContext(ctx context.Context, repo, ignoredRel string) model.ApplySafety {
+	return probeIgnoredEntryAllowing(ctx, repo, ignoredRel, nil)
+}
+
+// probeIgnoredEntryAllowing is probeIgnoredEntryContext with an allowance for
+// individual files that hold nothing unique. Directories are never waived.
+func probeIgnoredEntryAllowing(ctx context.Context, repo, ignoredRel string, allow ignoredCopyAllowance) model.ApplySafety {
 	if !generatedArtifactPath(ignoredRel) {
 		// Git's compact listing can collapse a source parent containing only
 		// ignored generated children. Establish the allowlist down to each
 		// generated boundary, then prune before entering its dependency store.
-		return probeIgnoredParentContext(ctx, repo, ignoredRel)
+		return probeIgnoredParentContext(ctx, repo, ignoredRel, allow)
 	}
 	// Even generated artifacts retain high-confidence marker checks at their
 	// root. Packaged application contents are exempt only under build roots.
-	if marker := ignoredCredentialMarker(ignoredRel); marker != "" {
+	if marker := ignoredCredentialMarker(ignoredRel); marker != "" && !allow.covers(ignoredRel) {
 		return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
 	}
 	full := filepath.Join(repo, filepath.FromSlash(ignoredRel))
@@ -735,7 +795,7 @@ func probeIgnoredEntryContext(ctx context.Context, repo, ignoredRel string) mode
 	case entry.Mode()&fs.ModeSymlink != 0:
 		return safeApply()
 	case entry.IsDir():
-		return probeIgnoredDirectoryContext(ctx, repo, full)
+		return probeIgnoredDirectoryAllowing(ctx, repo, full, allow)
 	case !entry.Mode().IsRegular():
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file, directory, or symlink", ignoredRel))
 	}
@@ -744,7 +804,7 @@ func probeIgnoredEntryContext(ctx context.Context, repo, ignoredRel string) mode
 
 // probeIgnoredParentContext resolves compact non-generated parents without
 // asking Git for a transcript of every dependency leaf.
-func probeIgnoredParentContext(ctx context.Context, repo, rel string) model.ApplySafety {
+func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow ignoredCopyAllowance) model.ApplySafety {
 	verdict := safeApply()
 	err := boundedfs.Walk(ctx, filepath.Join(repo, filepath.FromSlash(rel)), boundedfs.MaxEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -756,7 +816,7 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string) model.Appl
 		}
 		child = filepath.ToSlash(child)
 		if generatedArtifactPath(child) {
-			verdict = probeIgnoredEntryContext(ctx, repo, child)
+			verdict = probeIgnoredEntryAllowing(ctx, repo, child, allow)
 			if !verdict.Safe {
 				return fs.SkipAll
 			}
@@ -766,6 +826,9 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string) model.Appl
 			return nil
 		}
 		if !entry.IsDir() {
+			if allow.covers(child) || generatedLocalProperties(path) {
+				return nil
+			}
 			if marker := ignoredCredentialMarker(child); marker != "" {
 				verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", child, marker))
 				return fs.SkipAll
@@ -794,6 +857,10 @@ func probeIgnoredDirectory(repo, root string) model.ApplySafety {
 }
 
 func probeIgnoredDirectoryContext(ctx context.Context, repo, root string) model.ApplySafety {
+	return probeIgnoredDirectoryAllowing(ctx, repo, root, nil)
+}
+
+func probeIgnoredDirectoryAllowing(ctx context.Context, repo, root string, allow ignoredCopyAllowance) model.ApplySafety {
 	verdict := safeApply()
 	maxDepth := boundedfs.MaxDepth
 	rel, err := filepath.Rel(repo, root)
@@ -812,7 +879,7 @@ func probeIgnoredDirectoryContext(ctx context.Context, repo, root string) model.
 			return err
 		}
 		relToRepo = filepath.ToSlash(relToRepo)
-		if marker := ignoredCredentialMarker(relToRepo); marker != "" {
+		if marker := ignoredCredentialMarker(relToRepo); marker != "" && (entry.IsDir() || !allow.covers(relToRepo)) {
 			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", relToRepo, marker))
 			return fs.SkipAll
 		}
@@ -842,12 +909,54 @@ func withinLiteralPath(candidate, path string) bool {
 }
 
 func generatedArtifactPath(path string) bool {
-	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+	components := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	for index, component := range components {
 		if _, ok := generatedArtifactComponents[component]; ok {
 			return true
 		}
+		for suffix := range generatedArtifactSuffixes {
+			if len(component) > len(suffix) && strings.HasSuffix(component, suffix) {
+				return true
+			}
+		}
+		if parents, ok := generatedArtifactChildren[component]; ok && index > 0 {
+			if _, ok := parents[components[index-1]]; ok {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+// generatedLocalProperties proves an ignored Android local.properties holds
+// only tool-written SDK locations. Any other key, an unreadable file, or one
+// larger than a local.properties can plausibly be refuses.
+func generatedLocalProperties(full string) bool {
+	if filepath.Base(full) != "local.properties" {
+		return false
+	}
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
+		return false
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+			continue
+		}
+		key, _, found := strings.Cut(line, "=")
+		if !found {
+			return false
+		}
+		if _, ok := androidLocalPropertyKeys[strings.TrimSpace(key)]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // dependencyTreePath distinguishes SDK module and fixture names from secret
@@ -918,7 +1027,10 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 			}
 			return component
 		}
-		if strings.HasPrefix(lower, ".env.") {
+		// ".<profile>.env" (for example ".dev.env") carries the same secrets as
+		// ".env.<profile>". Undotted "*.env" names are left to other rules:
+		// Flutter writes ephemeral/flutter_native_integration.env on every build.
+		if strings.HasPrefix(lower, ".env.") || (len(lower) > len(".env")+1 && strings.HasPrefix(lower, ".") && strings.HasSuffix(lower, ".env")) {
 			if packagedNodeModulesDotenv(components, index, lower) {
 				continue
 			}

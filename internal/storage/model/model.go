@@ -5,6 +5,17 @@ package model
 // only when every probe completed and found no blocker. Code and Detail are
 // deliberately diagnostic rather than policy inputs: callers may report them,
 // but may never turn a false verdict into permission to act.
+// WorktreeSafetyOptions selects the destroy-scope gate set for one class.
+// Remote is the containment remote for mechanical admission; Judged selects the
+// judgment-admission conjunction instead. IgnoredCopiesOfPrimary waives an
+// ignored file only when it holds nothing unique: byte-identical to the same
+// path in the primary checkout, or a symlink pointing outside the candidate.
+type WorktreeSafetyOptions struct {
+	Remote                 string
+	Judged                 bool
+	IgnoredCopiesOfPrimary bool
+}
+
 type ApplySafety struct {
 	Safe               bool
 	Code               string

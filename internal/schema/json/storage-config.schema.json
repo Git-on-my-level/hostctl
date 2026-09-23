@@ -113,7 +113,8 @@
           "required": ["scope"],
           "properties": {
             "scope": {"enum": ["worktree", "artifacts"]},
-            "artifact_names": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[^/]+$"}}
+            "artifact_names": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[^/]+$"}},
+            "ignored_copies_of": {"enum": ["primary_worktree"]}
           }
         },
         "vcs_synced": {
@@ -129,7 +130,8 @@
         {"if": {"properties": {"handler": {"const": "bounded_tree"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "bounded"}}}}}}}},
         {"if": {"properties": {"handler": {"const": "worktree_artifacts"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "staged_worktrees"}}}}}}}},
         {"if": {"properties": {"handler": {"const": "worktree_reclaim"}}}, "then": {"required": ["destroy"], "properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "linked_worktrees"}}}}}}}},
-        {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["scope"], "properties": {"scope": {"const": "worktree"}}}}}, "then": {"required": ["vcs_synced"]}}
+        {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["scope"], "properties": {"scope": {"const": "worktree"}}}}}, "then": {"required": ["vcs_synced"]}},
+        {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["ignored_copies_of"]}}}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"properties": {"scope": {"const": "worktree"}}}}}}
       ]
     },
     "root": {

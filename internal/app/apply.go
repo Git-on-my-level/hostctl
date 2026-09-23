@@ -657,6 +657,21 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 											safety := prober.ProbeLeftoverWorktreeApplySafety(action.CandidateRoot)
 											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
 										}
+									} else if class.Destroy.IgnoredCopiesOf != "" {
+										options := model.WorktreeSafetyOptions{Judged: class.Judgment != nil, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree"}
+										if class.VcsSynced != nil {
+											options.Remote = class.VcsSynced.Remote
+										}
+										if prober, available := a.Storage.(StorageWorktreeSafetyOptionsProber); !available {
+											verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter cannot apply destroy.ignored_copies_of"}
+										} else if !options.IgnoredCopiesOfPrimary {
+											verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: destroy.ignored_copies_of names an unsupported reference"}
+										} else if !options.Judged && options.Remote == "" {
+											verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
+										} else {
+											safety := prober.ProbeWorktreeApplySafetyOptions(context.Background(), action.CandidateRoot, options)
+											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
+										}
 									} else if class.Judgment != nil {
 										if prober, available := a.Storage.(interface {
 											ProbeJudgedWorktreeApplySafety(string) model.ApplySafety

@@ -65,6 +65,14 @@ type StorageWorktreeApplySafetyProber interface {
 	ProbeWorktreeApplySafety(path, remote string) model.ApplySafety
 }
 
+// StorageWorktreeSafetyOptionsProber is the destroy-scope gate set with a
+// class's opt-in members applied. A class that declares one of those members
+// requires this hook; without it the candidate is refused, never probed with
+// the member silently dropped.
+type StorageWorktreeSafetyOptionsProber interface {
+	ProbeWorktreeApplySafetyOptions(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety
+}
+
 // StorageLeftoverWorktreeProber is the unregistered leftover destroy path:
 // a gitdir file the live registry does not claim. It must not use
 // git worktree remove or origin-sync.

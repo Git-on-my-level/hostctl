@@ -1189,8 +1189,17 @@ source-tree credential markers remain protected. Any timeout, unreadable require
 directory, ambiguous result or entry-budget overflow in the required probe scope
 MUST refuse. Intentional depth pruning is declared assurance, not a claim to have
 inspected deeper entries. No content scan may veto an allowlisted artifact.
-The Darwin capability versions this rule as `darwin-git-ignored-content@7`,
-reports its depth and bundle exemption, and retains `darwin-generated-artifacts@5`.
+The Darwin capability versions this rule as `darwin-git-ignored-content@8`,
+reports its depth and bundle exemption, and uses `darwin-generated-artifacts@6`.
+
+An allowlist entry names a generated artifact by basename, by extension, or by
+basename beneath one specific parent where the bare name proves nothing
+(Flutter's `ephemeral` under `Flutter/`, the plugin `.symlinks` farm under
+`ios/` or `macos/`). One file is admitted by structure rather than name:
+Android's `local.properties` counts as generated only while every key is a
+tool-written SDK location, because it is also where projects keep API keys; any
+other key refuses. `key.properties`, the Android signing configuration, is a
+credential marker.
 
 Protection remains an existing on-disk authority. Adapters recognize configured
 protect and disposable marker polarities, report their evidence, and refuse
@@ -1437,6 +1446,26 @@ the content that exists nowhere else. A paused operation, a live CWD, a new
 execution claim, an unavailable claims authority, or a remote-containment
 failure is `skipped_gate`. The ordinary tree-reclaim tracked-content rule is
 not relaxed; whole-worktree removal uses this different, stricter conjunction.
+
+That reason — content that exists nowhere else — is also the credential veto's
+boundary. A whole-worktree class MAY declare `destroy.ignored_copies_of:
+primary_worktree`. Apply then waives an ignored-content or credential verdict
+for one entry only when the entry demonstrably holds nothing unique: a regular
+file of at most 1 MiB whose SHA-256 equals the regular file at the same relative
+path in the primary checkout of the same shared repository, or a
+symlink whose target resolves outside the candidate (removal unlinks the link,
+never its target). Directories are never waived. The primary checkout is the
+directory whose `.git` directory is the shared repository, whether or not its
+config sets `core.bare`: the reference only has to be durable and outside the
+candidate. A `name.git` bare repository, a separated git dir, or any
+unconfirmed round trip waives nothing, so every entry keeps its ordinary
+verdict. Opting in never refuses a candidate that needs no waiver.
+The comparison runs at the same apply boundary as every other worktree gate, on
+the exact bytes about to be removed. Omission keeps every veto unchanged. The
+darwin adapter reports this as `darwin-ignored-copies-of-primary@1`, and its
+credential-marker set also names dotted `.<profile>.env` spellings (`.dev.env`), which
+a judged reclaim would otherwise have treated as unknown drafts
+(`darwin-git-ignored-content@8`).
 
 The live registration probe MUST return the exact administrative root. Apply
 MUST require the terminal planned administrative root to equal it and every
@@ -1697,9 +1726,22 @@ missing remote evidence cannot produce reclaim. Evidence uses directory mtime
 and inode apparent size, bounded Git status, HEAD and ahead/behind; it never
 recursively measures a worktree or its build directories. Policy bytes and their
 digest accompany the evidence. A cap sets envelope `limits.limited` and result
-`limited`; the next run rotates past the last published batch. A batch replaces
-rather than renews older verdicts. The complete successful observed provider and
-model must match the publisher contract; substitutions fail closed.
+`limited`; the next run rotates past the last published batch. The complete
+successful observed provider and model must match the publisher contract;
+substitutions fail closed.
+
+Slots are spent only where a verdict can be used. A candidate whose self age
+cannot reach the class's age floor before a verdict issued now expires is not
+judged and is counted in result `deferred_young`. A candidate that already holds
+an unexpired reclaim verdict whose state binding still matches is not re-judged.
+Instead, each publication carries such verdicts, for candidates still
+discovered, into the new document unchanged, with their original per-verdict
+`judged_at`; the result counts them in `carried`. A verdict expires at its own
+`judged_at` plus the lesser of the document TTL and `max_age_seconds`, even
+inside a fresh document, so carrying never renews admission; a document whose
+TTL is shorter than the one being written carries nothing. Only reclaim is
+carried. A failed or model-mismatched run still publishes no reclaim, carried or
+new. A `judged_at` later than its document is invalid.
 
 `judgment-v1.schema.json` defines the document. It is an owned mode-0600 regular
 file, atomically replaced and bounded to 4 MiB. Unknown/duplicate members,

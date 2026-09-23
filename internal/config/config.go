@@ -152,6 +152,12 @@ type VcsSynced struct {
 type Destroy struct {
 	Scope         string   `json:"scope"`
 	ArtifactNames []string `json:"artifact_names,omitempty"`
+	// IgnoredCopiesOf names the reference an ignored file is compared with at
+	// apply time. The only value is "primary_worktree": an ignored file that is
+	// byte-identical to the same path in the primary checkout, or a symlink
+	// pointing outside the candidate, is not unique content and does not keep
+	// the whole worktree. Omission keeps every ignored-content veto.
+	IgnoredCopiesOf string `json:"ignored_copies_of,omitempty"`
 }
 
 type ActiveClaim struct {
@@ -754,7 +760,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
-		{"destroy", []string{"scope", "artifact_names"}},
+		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote"}},
 		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds"}},
@@ -1171,6 +1177,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			if class.Destroy != nil && class.Destroy.Scope == "worktree" && (class.VcsSynced == nil || strings.TrimSpace(class.VcsSynced.Remote) == "") {
 				check(true, "config_vcs_synced_required", fmt.Sprintf("class %s destroys whole worktrees and must name the remote whose advertised refs prove the head is recoverable", name), classPath+"/vcs_synced", nil)
 			}
+		}
+		if class.Destroy != nil && class.Destroy.IgnoredCopiesOf != "" {
+			check(class.Destroy.IgnoredCopiesOf != "primary_worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignored_copies_of must be primary_worktree", name), classPath+"/destroy/ignored_copies_of", class.Destroy.IgnoredCopiesOf)
+			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignored_copies_of applies only to whole-worktree reclaim", name), classPath+"/destroy/ignored_copies_of", nil)
 		}
 		if class.VcsSynced != nil && (class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree") {
 			check(true, "config_value_invalid", fmt.Sprintf("class %s declares vcs_synced but only destroy-scope worktree_reclaim evaluates it", name), classPath+"/vcs_synced", nil)

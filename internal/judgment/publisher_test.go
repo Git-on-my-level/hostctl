@@ -65,7 +65,7 @@ func TestPublisherWithStub(t *testing.T) {
 			}
 			os.WriteFile(out, b, 0600)
 			path := filepath.Join(dir, "verdicts.json")
-			d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, e.Path, time.Now(), nil)
+			d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, e.Path, time.Now(), nil)
 			if kind == "reclaim" {
 				if err != nil {
 					t.Fatalf("%s %v", code, err)
@@ -115,7 +115,7 @@ func TestPublishRetriesStaleDigestRow(t *testing.T) {
 		first = second
 		return b
 	}
-	d, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{stale, fresh}, "", time.Now(), readStream)
+	d, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{stale, fresh}, nil, "", time.Now(), readStream)
 	if err != nil || code != "" {
 		t.Fatalf("%s %v", code, err)
 	}
@@ -145,7 +145,7 @@ func TestPublishFailsClosedWhenRetryAlsoStale(t *testing.T) {
 	bad := Verdict{Path: e.Path, StateDigest: "digest-from-an-earlier-tick", Decision: "retain", Reason: "stale", RemoteEvidence: []string{}}
 	b := append(stream(t, "zai", "glm-5.3-flash", []Verdict{bad}), '\n')
 	os.WriteFile(out, b, 0600)
-	if _, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{e}, "", time.Now(), nil); err == nil {
+	if _, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), nil); err == nil {
 		t.Fatal("retry also stale must fail closed")
 	} else if code != "judgment_document_invalid" {
 		t.Fatal(code)
@@ -199,5 +199,42 @@ func TestCollectFetchesOnceAndRejectsUniqueLocalCommits(t *testing.T) {
 	failed := Collect(ctx, first, map[string]error{})
 	if failed.Problem == "" || len(failed.RemoteEvidence) > 0 {
 		t.Fatal("stale refs proved remote containment after fetch failure")
+	}
+}
+
+// A correctly attributed answer followed by trailing text must not fail the
+// batch or wipe the previous document; unusable text is retried once and, if
+// still unusable, fails closed without invalidating older verdicts.
+func TestPublishTakesFirstObjectAndRetriesMalformedOutput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "verdicts.json")
+	e := Evidence{Path: "/work/a", StateDigest: Digest([]byte("a"))}
+	v := Verdict{Path: e.Path, StateDigest: e.StateDigest, Decision: "retain", Reason: "keep", RemoteEvidence: []string{}}
+	answer, _ := json.Marshal(map[string]any{"verdicts": []Verdict{v}})
+	withText := func(text string) []byte {
+		msg := map[string]any{"role": "assistant", "provider": "zai", "model": "glm-5.3-flash", "stopReason": "stop", "content": []any{map[string]any{"type": "text", "text": text}}}
+		b, _ := json.Marshal(map[string]any{"type": "message_end", "message": msg})
+		return append(b, '\n')
+	}
+	trailing := withText(string(answer) + "\n{\"note\": \"done\"}")
+	d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), func([]Evidence) []byte { return trailing })
+	if err != nil || len(d.Verdicts) != 1 {
+		t.Fatalf("trailing object failed the batch: %s %v", code, err)
+	}
+
+	calls := 0
+	outputs := [][]byte{withText("I cannot comply"), trailing}
+	d, code, err = Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), func([]Evidence) []byte { calls++; return outputs[calls-1] })
+	if err != nil || calls != 2 || len(d.Verdicts) != 1 {
+		t.Fatalf("malformed output was not retried once: calls=%d %s %v", calls, code, err)
+	}
+
+	before, _ := os.ReadFile(path)
+	_, code, err = Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), func([]Evidence) []byte { return withText("no json here") })
+	if err == nil || code != "judgment_document_invalid" {
+		t.Fatalf("persistently malformed output = %s %v", code, err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatal("malformed output rewrote the previous document")
 	}
 }
