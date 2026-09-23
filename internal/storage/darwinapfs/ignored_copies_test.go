@@ -75,6 +75,26 @@ func TestIgnoredCredentialAbsentFromPrimaryStillKeepsWorktree(t *testing.T) {
 	}
 }
 
+func TestIgnoredCopyOfPrimaryRefusesPrimarySymlinkToCandidate(t *testing.T) {
+	root := t.TempDir()
+	candidate := filepath.Join(root, "worktree")
+	primary := filepath.Join(root, "main")
+	if err := os.MkdirAll(filepath.Join(candidate, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(primary, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(candidate, "app", ".env")
+	writeFixtureFile(t, secret, "TOKEN=only-copy\n")
+	if err := os.Symlink(secret, filepath.Join(primary, "app", ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if ignoredCopyOfPrimary(context.Background(), candidate, primary, "app/.env") {
+		t.Fatal("a primary symlink onto the candidate must not waive the credential")
+	}
+}
+
 func TestIgnoredCredentialSymlinkOutsideTreeHoldsNothingUnique(t *testing.T) {
 	requireDarwinProbeTools(t)
 	primary, worktree := ignoredCopiesFixture(t)

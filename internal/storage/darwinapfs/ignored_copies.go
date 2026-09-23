@@ -74,7 +74,7 @@ func ignoredCopyOfPrimary(ctx context.Context, candidate, primary, rel string) b
 		return false
 	}
 	reference := filepath.Join(primary, filepath.FromSlash(rel))
-	referenceInfo, err := os.Stat(reference)
+	referenceInfo, err := os.Lstat(reference)
 	if err != nil || !referenceInfo.Mode().IsRegular() || referenceInfo.Size() != info.Size() {
 		return false
 	}

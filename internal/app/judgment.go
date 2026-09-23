@@ -254,7 +254,13 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 				waiting++
 			}
 		}
-		if waiting > 0 && (!p.Answering || len(p.Document.Verdicts) == 0) {
+		fresh := 0
+		for _, v := range p.Document.Verdicts {
+			if !p.Expired(v) {
+				fresh++
+			}
+		}
+		if waiting > 0 && (!p.Answering || fresh == 0) {
 			findings = append(findings, finding{"needs_judgment_without_fresh_verdicts", "critical", "candidates await judgment without fresh verdicts", map[string]any{"class": name, "waiting": waiting}})
 		}
 		// PATH and environment are necessary but insufficient proof of usable model

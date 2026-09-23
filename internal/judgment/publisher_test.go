@@ -203,8 +203,8 @@ func TestCollectFetchesOnceAndRejectsUniqueLocalCommits(t *testing.T) {
 }
 
 // A correctly attributed answer followed by trailing text must not fail the
-// batch or wipe the previous document; unusable text is retried once and, if
-// still unusable, fails closed without invalidating older verdicts.
+// batch. Unusable text is not a second whole-batch invoke: the one allowed
+// retry is the shape/staleness pass over only offending candidates.
 func TestPublishTakesFirstObjectAndRetriesMalformedOutput(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "verdicts.json")
@@ -222,17 +222,11 @@ func TestPublishTakesFirstObjectAndRetriesMalformedOutput(t *testing.T) {
 		t.Fatalf("trailing object failed the batch: %s %v", code, err)
 	}
 
-	calls := 0
-	outputs := [][]byte{withText("I cannot comply"), trailing}
-	d, code, err = Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), func([]Evidence) []byte { calls++; return outputs[calls-1] })
-	if err != nil || calls != 2 || len(d.Verdicts) != 1 {
-		t.Fatalf("malformed output was not retried once: calls=%d %s %v", calls, code, err)
-	}
-
 	before, _ := os.ReadFile(path)
-	_, code, err = Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), func([]Evidence) []byte { return withText("no json here") })
-	if err == nil || code != "judgment_document_invalid" {
-		t.Fatalf("persistently malformed output = %s %v", code, err)
+	calls := 0
+	_, code, err = Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), func([]Evidence) []byte { calls++; return withText("I cannot comply") })
+	if err == nil || code != "judgment_document_invalid" || calls != 1 {
+		t.Fatalf("malformed output was retried or succeeded: calls=%d %s %v", calls, code, err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatal("malformed output rewrote the previous document")

@@ -154,10 +154,6 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 		return d, "judgment_publisher_unavailable", errors.New("publisher executable omp must be on PATH or in ~/.bun/bin or ~/.local/bin")
 	}
 	verdicts, observed, code, err := runPublisher(ctx, policy, evidence, readStream)
-	if code == "judgment_document_invalid" {
-		// One retry for unusable text from a correctly attributed run.
-		verdicts, observed, code, err = runPublisher(ctx, policy, evidence, readStream)
-	}
 	if err != nil {
 		d.Publisher = observed
 		// Invalidate older reclaim admissions after an observed bad run; doctor
@@ -349,7 +345,7 @@ func reconcileVerdicts(verdicts []Verdict, byPath map[string]Evidence) ([]Verdic
 // a prompt, tool result, or verdict is not publisher provenance.
 // malformedOutput is a completed, correctly attributed publisher run whose
 // text is not a usable verdict object. It is not a model substitution, so it
-// does not invalidate the previous document; it is retried once.
+// does not invalidate the previous document.
 type malformedOutput struct{ err error }
 
 func (m *malformedOutput) Error() string { return m.err.Error() }

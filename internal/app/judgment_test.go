@@ -133,6 +133,26 @@ func TestJudgmentDoctorFindings(t *testing.T) {
 	}
 }
 
+func TestJudgmentDoctorFlagsExpiredCarriedVerdicts(t *testing.T) {
+	f, a, path, cl, d := appJudgmentFixture(t)
+	t.Setenv("PATH", t.TempDir())
+	d.Verdicts[0].JudgedAt = f.now.Add(-2 * time.Hour).Format(time.RFC3339Nano)
+	if err := judgment.Write(cl.Judgment.Document, d); err != nil {
+		t.Fatal(err)
+	}
+	result := map[string]any{"findings": []finding{}}
+	env := contract.Envelope{}
+	source := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{"targets": cl}}}
+	a.addJudgmentHealth(result, source, map[string]storageeval.Report{"targets": {Withheld: []storageeval.Candidate{{Path: path, Reason: "needs_judgment:the verdict for this candidate has expired"}}}}, &env)
+	codes := map[string]bool{}
+	for _, item := range result["findings"].([]finding) {
+		codes[item.Code] = true
+	}
+	if !codes["needs_judgment_without_fresh_verdicts"] {
+		t.Fatalf("expired carried verdicts hid a waiting backlog: %v", codes)
+	}
+}
+
 // A fresh admission must not make a dirty worktree's failed non-force removal
 // fall through to unlinking its administrative directory.
 func TestJudgmentDirtyApplyPreservesGitAdministration(t *testing.T) {
