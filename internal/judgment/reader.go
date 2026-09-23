@@ -29,6 +29,10 @@ type Verdict struct {
 	Reason         string   `json:"reason"`
 	// StateDigest binds admission to the exact local HEAD/status observed by judge.
 	StateDigest string `json:"state_digest"`
+	// JudgedAt is when this verdict was produced. A verdict carried forward
+	// into a later document keeps its original time and expires on its own
+	// TTL, so carrying never renews it. Absent means the document's time.
+	JudgedAt string `json:"judged_at,omitempty"`
 }
 type Document struct {
 	Protocol     string    `json:"protocol"`
@@ -51,6 +55,9 @@ type Probe struct {
 	Code      string
 	Reason    string
 	Answering bool
+	// now and lifetime let Evaluate expire individual carried verdicts.
+	now      time.Time
+	lifetime time.Duration
 }
 
 func Digest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
@@ -80,8 +87,18 @@ func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Pro
 	if err != nil || at.After(now.Add(5*time.Minute)) || !now.Before(at.Add(time.Duration(d.TTLSeconds)*time.Second)) || !now.Before(at.Add(time.Duration(maxAge)*time.Second)) {
 		return fail("judgment_document_stale", "judgment heartbeat expired or its timestamp is invalid")
 	}
+	lifetime := time.Duration(d.TTLSeconds) * time.Second
+	if cap := time.Duration(maxAge) * time.Second; cap < lifetime {
+		lifetime = cap
+	}
 	seen := map[string]bool{}
 	for _, v := range d.Verdicts {
+		if v.JudgedAt != "" {
+			judged, err := time.Parse(time.RFC3339Nano, v.JudgedAt)
+			if err != nil || judged.After(at.Add(5*time.Minute)) {
+				return fail("judgment_document_invalid", "verdict judged_at is invalid or later than its document")
+			}
+		}
 		if !filepath.IsAbs(v.Path) || filepath.Clean(v.Path) != v.Path || seen[v.Path] || strings.TrimSpace(v.Reason) == "" || (v.Decision != "reclaim" && v.Decision != "retain" && v.Decision != "uncertain") || v.RemoteEvidence == nil {
 			return fail("judgment_document_invalid", "invalid or duplicate candidate verdict")
 		}
@@ -95,7 +112,18 @@ func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Pro
 			}
 		}
 	}
-	return Probe{Document: d, Answering: true}
+	return Probe{Document: d, Answering: true, now: now, lifetime: lifetime}
+}
+
+// Expired reports whether one verdict has outlived its own lifetime. A
+// document can be fresh while a verdict it carried forward is not.
+func (p Probe) Expired(v Verdict) bool {
+	judged := p.Document.GeneratedAt
+	if v.JudgedAt != "" {
+		judged = v.JudgedAt
+	}
+	at, err := time.Parse(time.RFC3339Nano, judged)
+	return err != nil || p.lifetime <= 0 || !p.now.Before(at.Add(p.lifetime))
 }
 func (p Probe) Evaluate(path string) Answer {
 	if !p.Answering {
@@ -103,6 +131,9 @@ func (p Probe) Evaluate(path string) Answer {
 	}
 	for _, v := range p.Document.Verdicts {
 		if v.Path == path {
+			if p.Expired(v) {
+				return Answer{Decision: "indeterminate", Code: "needs_judgment", Reason: "the verdict for this candidate has expired"}
+			}
 			code := "judgment_retain"
 			if v.Decision == "reclaim" {
 				code = "judgment_reclaim"

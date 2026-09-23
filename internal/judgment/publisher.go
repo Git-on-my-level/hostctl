@@ -142,7 +142,11 @@ func Available() bool { return ompPath() != "" }
 // Publish uses the installed publisher only here, outside the destructive lock.
 // Model output cannot invent evidence: reclaim citations must be copied exactly
 // from the host-collected origin containment observations.
-func Publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, last string, now time.Time, readStream func([]Evidence) []byte) (Document, string, error) {
+//
+// carry holds earlier reclaim verdicts for candidates outside this batch. They
+// are kept with their original judged_at, so they expire on their own TTL and
+// are never renewed; a path judged in this batch replaces its carried verdict.
+func Publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, carry []Verdict, last string, now time.Time, readStream func([]Evidence) []byte) (Document, string, error) {
 	d := Document{Protocol: Protocol, AuthorityID: authority, GeneratedAt: now.UTC().Format(time.RFC3339Nano), TTLSeconds: DefaultTTL, PolicyDigest: Digest(policy), Verdicts: []Verdict{}, LastPath: last}
 	// The stream hook replaces the installed publisher entirely (tests); the
 	// omp probe only gates real publisher runs.
@@ -194,6 +198,22 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 			return d, "judgment_document_invalid", errors.New("publisher verdict scope or shape is invalid")
 		}
 		accepted = append(accepted, more...)
+	}
+	judgedAt := d.GeneratedAt
+	batch := map[string]bool{}
+	for i := range accepted {
+		accepted[i].JudgedAt = judgedAt
+		batch[accepted[i].Path] = true
+	}
+	for _, v := range carry {
+		if v.Decision != "reclaim" || batch[v.Path] {
+			continue
+		}
+		if v.JudgedAt == "" {
+			continue
+		}
+		batch[v.Path] = true
+		accepted = append(accepted, v)
 	}
 	sort.Slice(accepted, func(i, j int) bool { return accepted[i].Path < accepted[j].Path })
 	d.Verdicts = accepted

@@ -196,6 +196,11 @@ print(json.dumps(dict(type="message_end", message=msg)))
 `
 	os.WriteFile(filepath.Join(stubDir, "omp"), []byte(stub), 0700)
 	t.Setenv("PATH", stubDir)
+	// Start without the fixture's reclaim verdict: a fresh reclaim is carried
+	// rather than re-judged, which is covered by its own test below.
+	if err := os.Remove(cl.Judgment.Document); err != nil {
+		t.Fatal(err)
+	}
 	provisionApplyLock(t)
 	held, err := lock.AcquireExclusive("storage")
 	if err != nil {
@@ -220,5 +225,75 @@ print(json.dumps(dict(type="message_end", message=msg)))
 	}
 	if len(seen) != 2 {
 		t.Fatalf("publisher starved remaining candidates: %v", seen)
+	}
+}
+
+func TestJudgeCarriesFreshReclaimAndDefersTreesTooYoungToUseAVerdict(t *testing.T) {
+	f, a, path, cl, _ := appJudgmentFixture(t)
+	add := func(name string, age time.Duration) string {
+		t.Helper()
+		tree := filepath.Join(filepath.Dir(path), name)
+		cmd := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", name, tree)
+		if b, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("%v %s", e, b)
+		}
+		os.Chtimes(tree, f.now.Add(-age), f.now.Add(-age))
+		return tree
+	}
+	// min_age is 24h and the fixture's verdict lifetime is the 6h default, so
+	// a tree touched 2h ago cannot pass the age gate before any verdict issued
+	// now expires, while one touched 20h ago can.
+	young := add("young", 2*time.Hour)
+	nearly := add("nearly", 20*time.Hour)
+	seeded := storageeval.JudgmentProbe(cl, f.now).Document
+	seeded.TTLSeconds = judgment.DefaultTTL
+	if err := judgment.Write(cl.Judgment.Document, seeded); err != nil {
+		t.Fatal(err)
+	}
+	stubDir := t.TempDir()
+	stub := `#!/usr/bin/python3
+import json,sys
+prompt=""
+for a in sys.argv[1:]:
+    if a.startswith("@"):
+        prompt=open(a[1:]).read()
+pack=json.loads(prompt.split("\nEvidence JSON:\n",1)[1])
+open(sys.argv[0]+".judged","a").write("".join(e["path"]+"\n" for e in pack["candidates"]))
+verdicts=[dict(path=e["path"], decision="retain", remote_evidence=[], reason="No origin evidence", state_digest=e["state_digest"]) for e in pack["candidates"]]
+msg=dict(role="assistant",provider="zai",model="glm-5.3-flash",stopReason="stop",content=[dict(type="text",text=json.dumps(dict(verdicts=verdicts)))])
+print(json.dumps(dict(type="message_start", message=msg)))
+print(json.dumps(dict(type="message_end", message=msg)))
+`
+	os.WriteFile(filepath.Join(stubDir, "omp"), []byte(stub), 0700)
+	t.Setenv("PATH", stubDir)
+	env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("exit=%d env=%+v", exit, env)
+	}
+	r := env.Result.(judgeResult)
+	if r.Classes[0].Carried != 1 || r.Classes[0].DeferredYoung != 1 || r.Classes[0].Published != 1 {
+		t.Fatalf("result = %+v", r.Classes[0])
+	}
+	judged, _ := os.ReadFile(filepath.Join(stubDir, "omp.judged"))
+	if string(judged) != nearly+"\n" {
+		t.Fatalf("publisher judged %q, want only %s (not the carried %s or the young %s)", judged, nearly, path, young)
+	}
+	p := storageeval.JudgmentProbe(cl, f.now)
+	if !p.Answering || p.Evaluate(path).Decision != "reclaim" || p.Evaluate(nearly).Decision != "retain" {
+		t.Fatalf("carried reclaim lost or batch missing: %+v", p.Document.Verdicts)
+	}
+	// The carried verdict keeps its original time, so it expires on schedule
+	// even though the document that carries it is fresh.
+	later := storageeval.JudgmentProbe(cl, f.now.Add(5*time.Hour))
+	if later.Evaluate(path).Decision != "reclaim" {
+		t.Fatalf("carried verdict expired early: %+v", later.Evaluate(path))
+	}
+	if expired := storageeval.JudgmentProbe(cl, f.now.Add(6*time.Hour+time.Minute)); expired.Answering {
+		t.Fatalf("document outlived its TTL: %+v", expired)
+	}
+	for _, v := range p.Document.Verdicts {
+		if v.Path == path && v.JudgedAt != f.now.Format(time.RFC3339Nano) {
+			t.Fatalf("carried verdict was renewed: judged_at=%s", v.JudgedAt)
+		}
 	}
 }

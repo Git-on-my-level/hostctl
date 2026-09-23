@@ -65,7 +65,7 @@ func TestPublisherWithStub(t *testing.T) {
 			}
 			os.WriteFile(out, b, 0600)
 			path := filepath.Join(dir, "verdicts.json")
-			d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, e.Path, time.Now(), nil)
+			d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, e.Path, time.Now(), nil)
 			if kind == "reclaim" {
 				if err != nil {
 					t.Fatalf("%s %v", code, err)
@@ -115,7 +115,7 @@ func TestPublishRetriesStaleDigestRow(t *testing.T) {
 		first = second
 		return b
 	}
-	d, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{stale, fresh}, "", time.Now(), readStream)
+	d, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{stale, fresh}, nil, "", time.Now(), readStream)
 	if err != nil || code != "" {
 		t.Fatalf("%s %v", code, err)
 	}
@@ -145,7 +145,7 @@ func TestPublishFailsClosedWhenRetryAlsoStale(t *testing.T) {
 	bad := Verdict{Path: e.Path, StateDigest: "digest-from-an-earlier-tick", Decision: "retain", Reason: "stale", RemoteEvidence: []string{}}
 	b := append(stream(t, "zai", "glm-5.3-flash", []Verdict{bad}), '\n')
 	os.WriteFile(out, b, 0600)
-	if _, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{e}, "", time.Now(), nil); err == nil {
+	if _, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), nil); err == nil {
 		t.Fatal("retry also stale must fail closed")
 	} else if code != "judgment_document_invalid" {
 		t.Fatal(code)

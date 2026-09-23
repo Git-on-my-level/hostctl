@@ -1715,9 +1715,22 @@ missing remote evidence cannot produce reclaim. Evidence uses directory mtime
 and inode apparent size, bounded Git status, HEAD and ahead/behind; it never
 recursively measures a worktree or its build directories. Policy bytes and their
 digest accompany the evidence. A cap sets envelope `limits.limited` and result
-`limited`; the next run rotates past the last published batch. A batch replaces
-rather than renews older verdicts. The complete successful observed provider and
-model must match the publisher contract; substitutions fail closed.
+`limited`; the next run rotates past the last published batch. The complete
+successful observed provider and model must match the publisher contract;
+substitutions fail closed.
+
+Slots are spent only where a verdict can be used. A candidate whose self age
+cannot reach the class's age floor before a verdict issued now expires is not
+judged and is counted in result `deferred_young`. A candidate that already holds
+an unexpired reclaim verdict whose state binding still matches is not re-judged.
+Instead, each publication carries such verdicts, for candidates still
+discovered, into the new document unchanged, with their original per-verdict
+`judged_at`; the result counts them in `carried`. A verdict expires at its own
+`judged_at` plus the lesser of the document TTL and `max_age_seconds`, even
+inside a fresh document, so carrying never renews admission; a document whose
+TTL is shorter than the one being written carries nothing. Only reclaim is
+carried. A failed or model-mismatched run still publishes no reclaim, carried or
+new. A `judged_at` later than its document is invalid.
 
 `judgment-v1.schema.json` defines the document. It is an owned mode-0600 regular
 file, atomically replaced and bounded to 4 MiB. Unknown/duplicate members,

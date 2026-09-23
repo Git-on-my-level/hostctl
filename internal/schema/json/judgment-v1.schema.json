@@ -86,6 +86,10 @@
           },
           "state_digest": {
             "type": "string"
+          },
+          "judged_at": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "allOf": [

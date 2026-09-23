@@ -109,3 +109,38 @@ func TestPolicyBoundedInCheckout(t *testing.T) {
 		}
 	}
 }
+
+func TestCarriedVerdictExpiresOnItsOwnTimeInsideAFreshDocument(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "verdicts.json")
+	now := time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)
+	digest := Digest([]byte("state"))
+	d := Document{Protocol: Protocol, AuthorityID: "reclaim", GeneratedAt: now.Format(time.RFC3339Nano), TTLSeconds: DefaultTTL, PolicyDigest: Digest([]byte("policy")), Publisher: Publisher{Provider: "zai", Model: "glm-5.3-flash"}, Verdicts: []Verdict{
+		{Path: "/work/carried", Decision: "reclaim", RemoteEvidence: []string{"origin contains HEAD"}, Reason: "remote", StateDigest: digest, JudgedAt: now.Add(-5 * time.Hour).Format(time.RFC3339Nano)},
+		{Path: "/work/fresh", Decision: "reclaim", RemoteEvidence: []string{"origin contains HEAD"}, Reason: "remote", StateDigest: digest, JudgedAt: now.Format(time.RFC3339Nano)},
+	}}
+	if err := Write(path, d); err != nil {
+		t.Fatal(err)
+	}
+	p := Read(path, "reclaim", Digest([]byte("policy")), now.Add(90*time.Minute), 0)
+	if !p.Answering {
+		t.Fatal(p)
+	}
+	if got := p.Evaluate("/work/carried"); got.Decision != "indeterminate" || got.Code != "needs_judgment" {
+		t.Fatalf("a carried verdict past its own TTL still admitted: %+v", got)
+	}
+	if got := p.Evaluate("/work/fresh"); got.Decision != "reclaim" {
+		t.Fatalf("fresh verdict = %+v", got)
+	}
+	// max_age_seconds narrows every verdict's lifetime, carried or not.
+	if got := Read(path, "reclaim", Digest([]byte("policy")), now.Add(90*time.Minute), 3600).Evaluate("/work/fresh"); got.Decision == "reclaim" {
+		t.Fatalf("max_age_seconds did not narrow the verdict: %+v", got)
+	}
+	d.Verdicts[1].JudgedAt = now.Add(time.Hour).Format(time.RFC3339Nano)
+	if err := Write(path, d); err != nil {
+		t.Fatal(err)
+	}
+	if p := Read(path, "reclaim", Digest([]byte("policy")), now, 0); p.Answering || p.Code != "judgment_document_invalid" {
+		t.Fatalf("a verdict judged after its document was accepted: %+v", p)
+	}
+}

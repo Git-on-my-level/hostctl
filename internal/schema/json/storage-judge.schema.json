@@ -40,6 +40,14 @@
           },
           "limited": {
             "type": "boolean"
+          },
+          "carried": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deferred_young": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }
