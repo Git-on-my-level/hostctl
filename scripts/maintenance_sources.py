@@ -21,9 +21,18 @@ from datetime import datetime
 NATIVE_OBSERVER_BUDGET_SECONDS = 25
 
 
+def _iso_text(value):
+    # Python 3.9 fromisoformat accepts only 3 or 6 fractional digits.
+    text = value.replace('Z', '+00:00')
+    match = re.fullmatch(r'(.*)\.(\d+)([+-].*)', text)
+    if match:
+        text = match.group(1) + '.' + match.group(2)[:6].ljust(6, '0') + match.group(3)
+    return text
+
+
 def timestamp(value):
     try:
-        dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        dt = datetime.fromisoformat(_iso_text(value))
         return dt.timestamp() if dt.tzinfo else None
     except (ValueError, AttributeError):
         return None
@@ -204,8 +213,9 @@ def observe_local(host, now, *, monotonic=None):
             faults.append(scope + ':native_spawn_failed')
         if job.get('native_reason') == 'OS_REASON_CODESIGNING':
             faults.append(scope + ':native_reason:OS_REASON_CODESIGNING')
+        pending_exit = None
         if job.get('last_exit_code') not in (None, 0) and job.get('activity') not in ('running', 'active', 'activating'):
-            faults.append(scope + ':native_last_exit:' + str(job['last_exit_code']))
+            pending_exit = job['last_exit_code']
         try:
             receipt = read_document(host['receipt_paths'][scope])
             if receipt.get('schema_version') != 1 or receipt.get('class') != scope:
@@ -223,6 +233,8 @@ def observe_local(host, now, *, monotonic=None):
                 raise ValueError('invalid_start')
             row.update(receipt_verified=True, outcome=outcome, started_at=receipt['attempt_at'])
             if outcome == 'running':
+                if pending_exit is not None:
+                    faults.append(scope + ':native_last_exit:' + str(pending_exit))
                 if now-started > host['max_run_seconds']:
                     faults.append(scope + ':unfinished_overdue')
                 else:
@@ -236,14 +248,27 @@ def observe_local(host, now, *, monotonic=None):
                 raise ValueError('invalid_native_exit_code')
             row.update(completed_at=receipt['completed_at'], age_seconds=now-completed,
                        native_exit_code=native_exit_code)
+            # Exit 3 is the contract code for apply_partial. A partial that
+            # applied or skipped with failed=0 and uncertain=0 is not a crash;
+            # the wrapper receipt has no gate-reason histogram, so this is the
+            # evidence it can attest. failed/uncertain still page.
+            clean_partial = (outcome == 'partial' and receipt['failed'] == 0
+                             and receipt['uncertain'] == 0
+                             and receipt.get('native_exit_code') in (None, 3))
+            if pending_exit is not None and not (pending_exit == 3 and clean_partial):
+                faults.append(scope + ':native_last_exit:' + str(pending_exit))
             if now-completed > host['stale_after_seconds']:
                 faults.append(scope + ':stale_receipt')
+            elif clean_partial:
+                pass
             elif not (outcome in ('succeeded', 'no_work') and receipt['ok'] is True
                       and type(receipt.get('native_exit_code')) is int and receipt['native_exit_code'] == 0
                       and receipt['failed'] == 0 and receipt['uncertain'] == 0):
                 faults.append(scope + ':' + outcome + ':wrapper_outcome')
         except (OSError, ValueError, TypeError, AttributeError):
             row['receipt_verified'] = False
+            if pending_exit is not None:
+                faults.append(scope + ':native_last_exit:' + str(pending_exit))
             faults.append(scope + ':receipt_unavailable_or_invalid')
     return {'host': host['name'], 'state': 'FAILING' if faults else 'PENDING' if pending else 'GREEN',
             'faults': sorted(set(faults)), 'pending': pending, 'rows': rows,

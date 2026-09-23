@@ -84,7 +84,7 @@ func (r Run) Assess() *Assessment {
 		switch reason {
 		case "apply_budget_limited":
 			budgetDeferred += n
-		case "open_handle_present", "active_claim_present", "protected_path", "age_below_minimum":
+		case "open_handle_present", "active_claim_present", "protected_path", "age_below_minimum", "worktree_admin_owned":
 		default:
 			a.Retention = "unclassified"
 		}

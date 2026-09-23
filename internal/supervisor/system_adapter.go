@@ -271,6 +271,43 @@ func (s *systemAdapter) observeNative(st *State, artifacts []Artifact) {
 	}
 }
 
+// shallowestLaunchdState returns the least-indented "state = " value.
+// launchctl print nests calendar-interval state under the job. Two values at
+// that same indent are ambiguous. found is false when no line matched.
+func shallowestLaunchdState(out string) (value string, ambiguous, found bool) {
+	minIndent := -1
+	var values []string
+	for _, line := range strings.Split(out, "\n") {
+		raw := strings.TrimRight(line, "\r")
+		indent := 0
+		for indent < len(raw) && raw[indent] == '\t' {
+			indent++
+		}
+		rest := raw[indent:]
+		got, ok := strings.CutPrefix(rest, "state = ")
+		if !ok {
+			continue
+		}
+		got = strings.TrimSpace(got)
+		if minIndent < 0 || indent < minIndent {
+			minIndent = indent
+			values = []string{got}
+			continue
+		}
+		if indent == minIndent {
+			values = append(values, got)
+		}
+	}
+	switch len(values) {
+	case 0:
+		return "", false, false
+	case 1:
+		return values[0], false, true
+	default:
+		return "", true, true
+	}
+}
+
 func (s *systemAdapter) observeDarwin(st *State, artifacts []Artifact) {
 	if !commandAvailable(s.run, "launchctl") {
 		st.Available = false
@@ -298,16 +335,16 @@ func (s *systemAdapter) observeDarwin(st *State, artifacts []Artifact) {
 	st.Loaded = true
 	// Only recognized native states establish activity. Unknown text is not a
 	// successful observation merely because launchctl itself exited zero.
-	nativeState := ""
-	for _, line := range strings.Split(string(out), "\n") {
-		if value, found := strings.CutPrefix(strings.TrimSpace(line), "state = "); found {
-			if nativeState != "" {
-				st.Available = false
-				st.Evidence = target + " reported ambiguous native execution state"
-				return
-			}
-			nativeState = value
+	// Nested calendar-interval "state = active" lines are not a second job state.
+	nativeState, ambiguous, found := shallowestLaunchdState(string(out))
+	if ambiguous || !found {
+		st.Available = false
+		if ambiguous {
+			st.Evidence = target + " reported ambiguous native execution state"
+		} else {
+			st.Evidence = target + " did not report recognized native execution state"
 		}
+		return
 	}
 	switch nativeState {
 	case "running":
