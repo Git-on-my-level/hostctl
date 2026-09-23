@@ -45,7 +45,13 @@ is not a content hash or a proof that dirty file bytes were uploaded. That is wh
 non-force Git removal is retained and dirty trees can remain eligible but fail
 removal. Never interpret the model's reason as proof of uploaded dirty content.
 
-The default batch is at most 20 candidates per class. Result and envelope report
+Most candidates never reach the model. Host evidence retains every tree with
+no origin citation, marks incomplete evidence uncertain, and reclaims a
+spotless tree whose HEAD origin contains. Only trees with origin evidence and
+local changes are judged by the model, and a model outage stops those alone
+(`model_failure` in the document, `judgment_publisher_unavailable` in doctor).
+
+The default model batch is at most 20 candidates per class. Result and envelope report
 limits, and a cursor rotates the next fresh tick past the previous batch. Slots
 go only where a verdict can be used: a tree too young to pass the age gate before
 a verdict issued now would expire is skipped (`deferred_young`). A tree already

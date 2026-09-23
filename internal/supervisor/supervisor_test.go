@@ -516,7 +516,9 @@ func writeProgressingPartialReceipt(t *testing.T, path string, started, complete
 
 type lifecycleRunner struct {
 	goos              string
+	home              string
 	loaded, incumbent bool
+	plist             string
 }
 
 func (r *lifecycleRunner) Run(name string, args ...string) ([]byte, error) {
@@ -530,7 +532,11 @@ func (r *lifecycleRunner) Run(name string, args ...string) ([]byte, error) {
 		}
 		if strings.Contains(joined, "dev.hostctl.storage-auto") {
 			if strings.Contains(joined, "bootstrap") {
+				if r.loaded {
+					return nil, launchdProbeExit(5)
+				}
 				r.loaded = true
+				r.plist = args[len(args)-1]
 				return nil, nil
 			}
 			if strings.Contains(joined, "bootout") {
@@ -538,8 +544,10 @@ func (r *lifecycleRunner) Run(name string, args ...string) ([]byte, error) {
 				return nil, nil
 			}
 			if r.loaded {
-				return []byte("active count = 0\nstate = not running"), nil
+				return launchdPrintOutput(strings.TrimPrefix(joined, "print "), r.plist)
 			}
+			// launchd's explicit not-found result for an absent service.
+			return nil, launchdProbeExit(113)
 		}
 		if strings.Contains(joined, "previous") {
 			if strings.Contains(joined, "bootstrap") {
@@ -570,6 +578,9 @@ func (r *lifecycleRunner) Run(name string, args ...string) ([]byte, error) {
 		}
 		return nil, errors.New("inactive")
 	}
+	if strings.HasPrefix(joined, "--user show hostctl-storage-auto.timer --property=LoadState,ActiveState,UnitFileState,FragmentPath,NeedDaemonReload") {
+		return systemdTimerShowOutput(filepath.Join(r.home, ".config/systemd/user/hostctl-storage-auto.timer"), r.loaded), nil
+	}
 	if strings.Contains(joined, "enable --now hostctl-storage-auto.timer") {
 		r.loaded = true
 		return nil, nil
@@ -595,7 +606,7 @@ func TestLifecycleInstallEnableInactiveDisableRemoveBothPlatforms(t *testing.T) 
 			paths.Home = home
 			paths.Binary = "/bin/hostctl"
 			paths.Config = "/config"
-			r := &lifecycleRunner{goos: goos}
+			r := &lifecycleRunner{goos: goos, home: home}
 			a := New(goos, r)
 			artifacts, err := a.Derive(spec, paths)
 			if err != nil {
@@ -638,7 +649,7 @@ func TestCutoverAndReverseNeverOverlapAuthorities(t *testing.T) {
 			if err := os.WriteFile(spec.PreviousAuthority.Path, []byte("incumbent"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			r := &lifecycleRunner{goos: goos, incumbent: true}
+			r := &lifecycleRunner{goos: goos, home: home, incumbent: true}
 			a := New(goos, r)
 			artifacts, _ := a.Derive(spec, paths)
 			if err := a.Apply("install", spec, paths, artifacts); err != nil {

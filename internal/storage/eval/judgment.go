@@ -16,7 +16,13 @@ func JudgmentProbe(class config.Class, now time.Time) judgment.Probe {
 	if err != nil {
 		return judgment.Probe{Code: "judgment_document_invalid", Reason: "the prescribed policy cannot be read within the config checkout"}
 	}
-	return judgment.Read(j.Document, j.AuthorityID, judgment.Digest(policy), now, j.MaxAgeSeconds)
+	probe := judgment.Read(j.Document, j.AuthorityID, judgment.Digest(policy), now, j.MaxAgeSeconds)
+	if ledger, err := judgment.ReadRefusals(); err != nil {
+		probe.RefusalsUnreadable = err.Error()
+	} else {
+		probe.Refusals = ledger.Refusals
+	}
+	return probe
 }
 func judgmentGate(ctx context.Context, path string, p judgment.Probe) (bool, string) {
 	answer := p.Evaluate(path)
@@ -29,6 +35,14 @@ func judgmentGate(ctx context.Context, path string, p judgment.Probe) (bool, str
 	}
 	if current.StateDigest != answer.StateDigest {
 		return false, "judgment_state_changed: HEAD, status, or candidate identity changed since judgment"
+	}
+	if p.RefusalsUnreadable != "" {
+		return false, "removal_refusals_unreadable: " + p.RefusalsUnreadable
+	}
+	// Removal already failed on exactly this state; retrying it every run
+	// would only repeat the failure. A changed tree is judged again.
+	if r, ok := p.Refusals[path]; ok && r.StateDigest == current.StateDigest {
+		return false, "removal_refused:" + r.Code + ": removal failed at " + r.At + " and the tree has not changed since"
 	}
 	return true, ""
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hostctl/internal/judgment"
 	"io"
 	"io/fs"
 	"os"
@@ -629,7 +630,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							}
 							verdict = applyWorkspaceVerdict(held, current, action.CandidateRoot, a.Now())
 							if verdict.safe {
-								verdict = applyTimeClaimVerdict(current, action.Class, action.CandidateRoot, a.Now())
+								verdict = a.applyTimeClaimVerdictAwaitingFresh(current, action.Class, action.CandidateRoot, budget.Deadline)
 							}
 							if verdict.safe {
 								if !classFound {
@@ -712,6 +713,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							}
 						}
 						doRemove := remove
+						judgedRemoval := false
+						salvageBundle := ""
 						var cancelRemove context.CancelFunc
 						if directoryUnit {
 							removeTimeout := applyStageTimeout(true, budget.Deadline.Sub(a.Now()))
@@ -794,8 +797,21 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 										}
 									}
 									if judged {
-										doRemove = func(path string) error {
-											return vcs.RemoveLinkedJudgedContext(removeCtx, path)
+										judgedRemoval = true
+										salvageRoot := ""
+										if c := current.Storage.Classes[action.Class]; c.Destroy != nil && c.Destroy.Salvage == "patch" {
+											salvageRoot = c.Destroy.SalvageRoot
+										}
+										if salvageRoot != "" {
+											doRemove = func(path string) error {
+												salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now())
+												salvageBundle = salvaged.Bundle
+												return err
+											}
+										} else {
+											doRemove = func(path string) error {
+												return vcs.RemoveLinkedJudgedContext(removeCtx, path)
+											}
 										}
 									} else {
 										doRemove = func(path string) error { return vcs.RemoveLinkedContext(removeCtx, path) }
@@ -840,6 +856,13 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
 							return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, contract.ExitOperational, "apply_journal_failed", report.Reason, "")
 						}
+						var refusalDigest string
+						if judgedRemoval {
+							// Bind any refusal to the state removal actually saw.
+							if snap, err := judgment.Snapshot(context.Background(), action.Path); err == nil {
+								refusalDigest = snap.StateDigest
+							}
+						}
 						removeErr := doRemove(action.Path)
 						if cancelRemove != nil {
 							cancelRemove()
@@ -851,9 +874,20 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							} else {
 								report.Reason = removeErr.Error()
 							}
+							if judgedRemoval && refusalDigest != "" && !isApplyTimeout(removeErr) {
+								if err := judgment.UpdateRefusal(action.Path, &judgment.Refusal{StateDigest: refusalDigest, Code: "git_worktree_remove_refused", Detail: truncateReason(removeErr.Error()), At: a.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+									report.Reason += "; the refusal could not be recorded: " + err.Error()
+								}
+							}
 						} else {
 							report.MeasuredBytes = measuredBytes
 							report.Result = string(apply.ResultApplied)
+							if salvageBundle != "" {
+								report.Reason = "unique local content salvaged to " + salvageBundle
+							}
+							if judgedRemoval {
+								_ = judgment.UpdateRefusal(action.Path, nil)
+							}
 						}
 					} else {
 						report.Result = string(decision.Result())
@@ -923,6 +957,31 @@ func applyTimeClaimVerdict(source config.Source, className, candidate string, no
 		code = "active_claim_" + string(answer.Verdict)
 	}
 	return applySafetyVerdict{safe: false, reason: fmt.Sprintf("apply_time_%s: authority %s: %s", code, class.ActiveClaim.AuthorityID, answer.Reason)}
+}
+
+// applyTimeClaimVerdictAwaitingFresh is applyTimeClaimVerdict, except that a
+// claims document found stale is re-read until it is fresh again, for at most
+// ClaimFreshWait and never past the apply deadline. A fresh answer, whether
+// passed or claimed, is used as is; a document still stale at the bound is
+// refused exactly as before, and the reason says how long apply waited. The
+// check is never relaxed: only fresh evidence can admit a candidate.
+func (a *App) applyTimeClaimVerdictAwaitingFresh(source config.Source, className, candidate string, deadline time.Time) applySafetyVerdict {
+	verdict := applyTimeClaimVerdict(source, className, candidate, a.Now())
+	staleCode := "apply_time_" + claims.CodeStale + ":"
+	if verdict.safe || !strings.HasPrefix(verdict.reason, staleCode) || a.ClaimFreshWait <= 0 || a.Sleep == nil {
+		return verdict
+	}
+	waited := time.Duration(0)
+	for waited < a.ClaimFreshWait && a.Now().Add(claimFreshPoll).Before(deadline) {
+		a.Sleep(claimFreshPoll)
+		waited += claimFreshPoll
+		verdict = applyTimeClaimVerdict(source, className, candidate, a.Now())
+		if verdict.safe || !strings.HasPrefix(verdict.reason, staleCode) {
+			return verdict
+		}
+	}
+	verdict.reason += fmt.Sprintf(" (still stale after waiting %s for a fresh document)", waited)
+	return verdict
 }
 
 func applyTimeSyncVerdict(class config.Class, candidate string) applySafetyVerdict {
@@ -1665,4 +1724,13 @@ func applyWorkspaceVerdict(held *lock.Exclusive, source config.Source, candidate
 	}
 	blocked, reason := store.Protection(held, candidate, now, enrolled)
 	return applySafetyVerdict{safe: !blocked, reason: reason}
+}
+
+// truncateReason bounds an error recorded in operational state.
+func truncateReason(s string) string {
+	const max = 512
+	if len(s) > max {
+		return s[:max]
+	}
+	return s
 }

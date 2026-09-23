@@ -176,11 +176,12 @@ func (a *App) runSupervisorApply(request Request, source config.Source, envelope
 	if err != nil || current.Digest != plan.Digest || plan.Adapter != adapter.ID() || plan.Incumbent != spec.PreviousAuthority {
 		return envelope, envelope.Fail(contract.ExitRefusal, "supervisor_plan_stale", "supervisor plan no longer matches the prescription, binary contract, or host paths", nil)
 	}
-	if err := adapter.Apply(plan.Operation, spec, paths, artifacts); err != nil {
-		return envelope, envelope.Fail(contract.ExitRefusal, "supervisor_apply_refused", err.Error(), map[string]any{"operation": plan.Operation})
+	units, err := supervisor.ApplyReport(adapter, plan.Operation, spec, paths, artifacts)
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "supervisor_apply_refused", err.Error(), map[string]any{"operation": plan.Operation, "units": units})
 	}
 	state := adapter.Observe(spec, paths, artifacts)
-	envelope.Result = map[string]any{"operation": plan.Operation, "mutated": true, "state": state, "plan_digest": plan.Digest}
+	envelope.Result = map[string]any{"operation": plan.Operation, "mutated": supervisor.Mutated(plan.Operation, units), "state": state, "plan_digest": plan.Digest, "units": units}
 	if plan.Operation == "run" {
 		envelope.Result.(map[string]any)["execution"] = "native_request_accepted_completion_unverified"
 		envelope.Result.(map[string]any)["observation_command"] = []string{"hostctl", "storage", "activity"}

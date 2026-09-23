@@ -167,11 +167,15 @@ func (s *judgmentTestStorage) ProbeJudgedWorktreeApplySafety(path string) model.
 
 func TestJudgeCapsRotatesAndDoesNotHoldApplyLock(t *testing.T) {
 	f, a, path, cl, _ := appJudgmentFixture(t)
+	judgeFixtureOrigin(t, f.root)
 	second := filepath.Join(filepath.Dir(path), "task2")
 	cmd := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", "task2", second)
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatalf("%v %s", e, b)
 	}
+	// Origin contains both HEADs and both trees carry local edits, so neither
+	// is host-decidable and both compete for the single model slot.
+	dirtyTracked(t, second)
 	os.Chtimes(second, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour))
 	file := filepath.Join(f.configDir, "storage", "ephemeral.yaml")
 	raw, _ := os.ReadFile(file)
@@ -243,8 +247,14 @@ func TestJudgeCarriesFreshReclaimAndDefersTreesTooYoungToUseAVerdict(t *testing.
 	// min_age is 24h and the fixture's verdict lifetime is the 6h default, so
 	// a tree touched 2h ago cannot pass the age gate before any verdict issued
 	// now expires, while one touched 20h ago can.
+	judgeFixtureOrigin(t, f.root)
 	young := add("young", 2*time.Hour)
 	nearly := add("nearly", 20*time.Hour)
+	for _, tree := range []string{young, nearly} {
+		dirtyTracked(t, tree)
+	}
+	os.Chtimes(young, f.now.Add(-2*time.Hour), f.now.Add(-2*time.Hour))
+	os.Chtimes(nearly, f.now.Add(-20*time.Hour), f.now.Add(-20*time.Hour))
 	seeded := storageeval.JudgmentProbe(cl, f.now).Document
 	seeded.TTLSeconds = judgment.DefaultTTL
 	if err := judgment.Write(cl.Judgment.Document, seeded); err != nil {
@@ -295,5 +305,80 @@ print(json.dumps(dict(type="message_end", message=msg)))
 		if v.Path == path && v.JudgedAt != f.now.Format(time.RFC3339Nano) {
 			t.Fatalf("carried verdict was renewed: judged_at=%s", v.JudgedAt)
 		}
+	}
+}
+
+// judgeFixtureOrigin gives the fixture's primary checkout an origin that
+// contains its base commit, so host evidence finds an origin citation.
+func judgeFixtureOrigin(t *testing.T, root string) {
+	t.Helper()
+	main := filepath.Join(root, "main")
+	origin := filepath.Join(root, "origin.git")
+	for _, args := range [][]string{{"init", "-q", "--bare", origin}, {"-C", main, "remote", "add", "origin", origin}, {"-C", main, "push", "-q", "origin", "HEAD:refs/heads/main"}} {
+		cmd := exec.Command(gittool.Path, args...)
+		if b, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("git %v: %v %s", args, e, b)
+		}
+	}
+}
+
+func dirtyTracked(t *testing.T, tree string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(tree, "tracked.txt"), []byte("local edit\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Host evidence decides without the model: a clean tree whose HEAD origin
+// contains is reclaimed, a tree with no origin citation is retained, and a
+// missing publisher neither blocks those verdicts nor hides its own failure.
+func TestJudgeDecidesFromHostEvidenceWithoutThePublisher(t *testing.T) {
+	f, a, path, cl, _ := appJudgmentFixture(t)
+	judgeFixtureOrigin(t, f.root)
+	add := func(name string) string {
+		t.Helper()
+		tree := filepath.Join(filepath.Dir(path), name)
+		cmd := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", name, tree)
+		if b, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("%v %s", e, b)
+		}
+		return tree
+	}
+	clean := add("clean")
+	unpushed := add("unpushed")
+	cmd := exec.Command(gittool.Path, "-C", unpushed, "commit", "-q", "--allow-empty", "-m", "local only")
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
+	if b, e := cmd.CombinedOutput(); e != nil {
+		t.Fatalf("%v %s", e, b)
+	}
+	for _, tree := range []string{clean, unpushed} {
+		os.Chtimes(tree, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour))
+	}
+	if err := os.Remove(cl.Judgment.Document); err != nil {
+		t.Fatal(err)
+	}
+	// No publisher on PATH, and the fixture's own tree (dirty, contained in
+	// origin) is the one candidate that needs the model.
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
+	if exit != contract.ExitRefusal || len(env.Errors) == 0 || env.Errors[0].Code != "judgment_publisher_unavailable" {
+		t.Fatalf("a missing publisher must still be reported: exit=%d errors=%+v", exit, env.Errors)
+	}
+	if d := env.Errors[0].Details; d["host_decided"] != 2 || d["model_judged"] != 1 {
+		t.Fatalf("failure details must say what was still published: %+v", d)
+	}
+	p := storageeval.JudgmentProbe(cl, f.now)
+	if !p.Answering || p.Document.Publisher != judgment.HostPublisher || p.Document.ModelFailure != "judgment_publisher_unavailable" {
+		t.Fatalf("host verdicts were not published or the failure was hidden: %+v", p)
+	}
+	if got := p.Evaluate(clean); got.Decision != "reclaim" {
+		t.Fatalf("clean tree contained in origin = %+v", got)
+	}
+	if got := p.Evaluate(unpushed); got.Decision != "retain" {
+		t.Fatalf("tree with an unpushed commit = %+v", got)
+	}
+	if got := p.Evaluate(path); got.Decision == "reclaim" {
+		t.Fatalf("a tree needing the model was reclaimed without it: %+v", got)
 	}
 }

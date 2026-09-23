@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,5 +181,97 @@ func TestSupervisorNativeFailureCannotUseHistoricalHealthyReceipt(t *testing.T) 
 	set := supervisorCapabilities(supervisor.State{Available: true, Loaded: true, Installed: true, Adapter: "supervisor/launchd-system", Drift: []supervisor.Drift{{Artifact: "job", Property: "last_exit_code", Expected: "0", Actual: "78"}}, Run: supervisor.RunState{Status: "healthy"}}, now)
 	if set["supervisor_state"].Status != "degraded" {
 		t.Fatal("native failure hidden by historical receipt")
+	}
+}
+
+// reportingSupervisor reports per-unit enable outcomes like the native adapters.
+type reportingSupervisor struct {
+	commandSupervisor
+	outcomes []supervisor.UnitOutcome
+	err      error
+}
+
+func (f *reportingSupervisor) ApplyReport(op string, _ config.Supervisor, _ supervisor.Paths, _ []supervisor.Artifact) ([]supervisor.UnitOutcome, error) {
+	f.applied = append(f.applied, op)
+	return f.outcomes, f.err
+}
+
+func TestSupervisorApplyReportsPerUnitEnableOutcomes(t *testing.T) {
+	now := time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)
+	configRoot := t.TempDir()
+	data, err := os.ReadFile(filepath.Join("testdata", "storage-m5-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := strings.ReplaceAll(string(data), "__ROOT__", t.TempDir())
+	contents = strings.Replace(contents, `"classes": {`, `"supervisor":{"schedule":{"hour":4,"minute":15},"previous_authority":{"unit":"previous.test","path":"/previous.test"}},"classes": {`, 1)
+	appWriteConfig(t, configRoot, contents)
+	appInitGit(t, configRoot)
+	home := t.TempDir()
+	hostID := "darwin:LIVE"
+	cases := []struct {
+		name     string
+		outcomes []supervisor.UnitOutcome
+		err      error
+		exit     int
+		mutated  bool
+	}{
+		{"one loaded one missing", []supervisor.UnitOutcome{{Unit: "a", Outcome: supervisor.UnitAlreadyEnabled}, {Unit: "b", Outcome: supervisor.UnitBootstrapped}}, nil, contract.ExitOK, true},
+		{"all loaded", []supervisor.UnitOutcome{{Unit: "a", Outcome: supervisor.UnitAlreadyEnabled}, {Unit: "b", Outcome: supervisor.UnitAlreadyEnabled}}, nil, contract.ExitOK, false},
+		{"later unit refused", []supervisor.UnitOutcome{{Unit: "a", Outcome: supervisor.UnitBootstrapped}}, errors.New("native state of b could not be verified"), contract.ExitRefusal, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &reportingSupervisor{outcomes: tc.outcomes, err: tc.err}
+			a := &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: &fakeStorage{}, Supervisor: fake, Host: func() contract.Host { return contract.Host{ID: &hostID, Basis: "fixture"} }, SupervisorPaths: func(config.Source) (supervisor.Paths, error) {
+				return supervisor.Paths{Home: home, Binary: "/bin/hostctl", Config: configRoot}, nil
+			}}
+			planned, exit := a.Run(Request{Command: "supervisor.plan", ConfigPath: configRoot, Operation: "enable"})
+			if exit != 0 {
+				t.Fatalf("plan exit=%d envelope=%+v", exit, planned)
+			}
+			planData, _ := json.Marshal(planned.Result)
+			planPath := filepath.Join(t.TempDir(), "plan.json")
+			if err := os.WriteFile(planPath, planData, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			applied, exit := a.Run(Request{Command: "supervisor.apply", ConfigPath: configRoot, PlanPath: planPath})
+			if exit != tc.exit {
+				t.Fatalf("apply exit=%d envelope=%+v", exit, applied)
+			}
+			encoded, err := json.Marshal(applied)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded struct {
+				Result *struct {
+					Mutated bool                     `json:"mutated"`
+					Units   []supervisor.UnitOutcome `json:"units"`
+				} `json:"result"`
+				Errors []struct {
+					Code    string `json:"code"`
+					Details struct {
+						Units []supervisor.UnitOutcome `json:"units"`
+					} `json:"details"`
+				} `json:"errors"`
+			}
+			if err := json.Unmarshal(encoded, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if tc.err != nil {
+				if len(decoded.Errors) != 1 || decoded.Errors[0].Code != "supervisor_apply_refused" || len(decoded.Errors[0].Details.Units) != len(tc.outcomes) {
+					t.Fatalf("refusal envelope=%s", encoded)
+				}
+				return
+			}
+			if decoded.Result == nil || decoded.Result.Mutated != tc.mutated || len(decoded.Result.Units) != len(tc.outcomes) {
+				t.Fatalf("result envelope=%s", encoded)
+			}
+			for i, unit := range decoded.Result.Units {
+				if unit != tc.outcomes[i] {
+					t.Fatalf("unit %d=%+v want %+v", i, unit, tc.outcomes[i])
+				}
+			}
+		})
 	}
 }

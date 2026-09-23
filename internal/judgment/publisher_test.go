@@ -65,7 +65,7 @@ func TestPublisherWithStub(t *testing.T) {
 			}
 			os.WriteFile(out, b, 0600)
 			path := filepath.Join(dir, "verdicts.json")
-			d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, e.Path, time.Now(), nil)
+			d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, nil, Publisher{}, e.Path, time.Now(), nil)
 			if kind == "reclaim" {
 				if err != nil {
 					t.Fatalf("%s %v", code, err)
@@ -115,7 +115,7 @@ func TestPublishRetriesStaleDigestRow(t *testing.T) {
 		first = second
 		return b
 	}
-	d, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{stale, fresh}, nil, "", time.Now(), readStream)
+	d, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{stale, fresh}, nil, nil, Publisher{}, "", time.Now(), readStream)
 	if err != nil || code != "" {
 		t.Fatalf("%s %v", code, err)
 	}
@@ -145,7 +145,7 @@ func TestPublishFailsClosedWhenRetryAlsoStale(t *testing.T) {
 	bad := Verdict{Path: e.Path, StateDigest: "digest-from-an-earlier-tick", Decision: "retain", Reason: "stale", RemoteEvidence: []string{}}
 	b := append(stream(t, "zai", "glm-5.3-flash", []Verdict{bad}), '\n')
 	os.WriteFile(out, b, 0600)
-	if _, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), nil); err == nil {
+	if _, code, err := Publish(context.Background(), filepath.Join(dir, "verdicts.json"), "reclaim", []byte("policy"), []Evidence{e}, nil, nil, Publisher{}, "", time.Now(), nil); err == nil {
 		t.Fatal("retry also stale must fail closed")
 	} else if code != "judgment_document_invalid" {
 		t.Fatal(code)
@@ -217,24 +217,77 @@ func TestPublishTakesFirstObjectAndRetriesMalformedOutput(t *testing.T) {
 		return append(b, '\n')
 	}
 	trailing := withText(string(answer) + "\n{\"note\": \"done\"}")
-	d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), func([]Evidence) []byte { return trailing })
+	d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, nil, Publisher{}, "", time.Now(), func([]Evidence) []byte { return trailing })
 	if err != nil || len(d.Verdicts) != 1 {
 		t.Fatalf("trailing object failed the batch: %s %v", code, err)
 	}
 
 	calls := 0
 	outputs := [][]byte{withText("I cannot comply"), trailing}
-	d, code, err = Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), func([]Evidence) []byte { calls++; return outputs[calls-1] })
+	d, code, err = Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, nil, Publisher{}, "", time.Now(), func([]Evidence) []byte { calls++; return outputs[calls-1] })
 	if err != nil || calls != 2 || len(d.Verdicts) != 1 {
 		t.Fatalf("malformed output was not retried once: calls=%d %s %v", calls, code, err)
 	}
 
-	before, _ := os.ReadFile(path)
-	_, code, err = Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, "", time.Now(), func([]Evidence) []byte { return withText("no json here") })
+	// A persistently malformed run publishes no model verdict, keeps carried
+	// reclaims under the publisher that attested them, and records the failure.
+	earlier := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	carried := Verdict{Path: "/work/b", Decision: "reclaim", RemoteEvidence: []string{"origin contains HEAD"}, Reason: "remote", StateDigest: Digest([]byte("b")), JudgedAt: earlier, Source: SourceModel}
+	attested := Publisher{Provider: "zai", Model: "glm-5.3-flash"}
+	d, code, err = Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, nil, []Verdict{carried}, attested, "", time.Now(), func([]Evidence) []byte { return withText("no json here") })
 	if err == nil || code != "judgment_document_invalid" {
 		t.Fatalf("persistently malformed output = %s %v", code, err)
 	}
-	if after, _ := os.ReadFile(path); string(after) != string(before) {
-		t.Fatal("malformed output rewrote the previous document")
+	if d.ModelFailure != code || d.Publisher != attested || len(d.Verdicts) != 1 || d.Verdicts[0].Path != carried.Path || d.Verdicts[0].JudgedAt != earlier {
+		t.Fatalf("carried reclaim lost or failure hidden: %+v", d)
+	}
+	if p := Read(path, "reclaim", Digest([]byte("policy")), time.Now(), 0); !p.Answering || p.Evaluate(carried.Path).Decision != "reclaim" {
+		t.Fatalf("document after a malformed run = %+v", p)
+	}
+}
+
+// A model substitution drops every model verdict, carried or new, and keeps
+// only host verdicts under the host publisher.
+func TestModelSubstitutionKeepsOnlyHostVerdicts(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "verdicts.json")
+	e := Evidence{Path: "/work/a", StateDigest: Digest([]byte("a"))}
+	host := Verdict{Path: "/work/h", Decision: "retain", RemoteEvidence: []string{}, Reason: "no origin", StateDigest: Digest([]byte("h")), Source: SourceHost}
+	carried := Verdict{Path: "/work/b", Decision: "reclaim", RemoteEvidence: []string{"origin contains HEAD"}, Reason: "remote", StateDigest: Digest([]byte("b")), JudgedAt: time.Now().UTC().Format(time.RFC3339Nano), Source: SourceModel}
+	substituted := stream(t, "zai", "substitute", []Verdict{{Path: e.Path, StateDigest: e.StateDigest, Decision: "retain", Reason: "x", RemoteEvidence: []string{}}})
+	d, code, err := Publish(context.Background(), path, "reclaim", []byte("policy"), []Evidence{e}, []Verdict{host}, []Verdict{carried}, Publisher{Provider: "zai", Model: "glm-5.3-flash"}, "", time.Now(), func([]Evidence) []byte { return substituted })
+	if err == nil || code != "judgment_publisher_model_mismatch" {
+		t.Fatalf("substitution = %s %v", code, err)
+	}
+	if d.Publisher != HostPublisher || len(d.Verdicts) != 1 || d.Verdicts[0].Path != host.Path {
+		t.Fatalf("substitution kept a model verdict: %+v", d)
+	}
+	if p := Read(path, "reclaim", Digest([]byte("policy")), time.Now(), 0); !p.Answering {
+		t.Fatalf("host-only document unreadable: %+v", p)
+	}
+}
+
+func TestHostVerdictDecidesOnlyWhatNeedsNoJudgment(t *testing.T) {
+	digest := Digest([]byte("s"))
+	cases := []struct {
+		name     string
+		e        Evidence
+		decided  bool
+		decision string
+	}{
+		{"fetch failed", Evidence{Path: "/w", StateDigest: digest, Problem: "origin fetch failed"}, true, "uncertain"},
+		{"no origin citation", Evidence{Path: "/w", StateDigest: digest, Status: "## topic", RemoteEvidence: []string{}}, true, "retain"},
+		{"clean and contained", Evidence{Path: "/w", StateDigest: digest, Status: "## topic...origin/topic", RemoteEvidence: []string{"origin contains X via refs/remotes/origin/topic X"}}, true, "reclaim"},
+		{"contained but dirty", Evidence{Path: "/w", StateDigest: digest, Status: "## topic\n M tracked.txt", RemoteEvidence: []string{"origin contains X via refs/remotes/origin/topic X"}}, false, ""},
+		{"contained but untracked", Evidence{Path: "/w", StateDigest: digest, Status: "## topic\n?? notes.md", RemoteEvidence: []string{"origin contains X via refs/remotes/origin/topic X"}}, false, ""},
+	}
+	for _, c := range cases {
+		v, decided := HostVerdict(c.e)
+		if decided != c.decided || v.Decision != c.decision {
+			t.Fatalf("%s: decided=%v verdict=%+v", c.name, decided, v)
+		}
+		if decided && v.Source != SourceHost {
+			t.Fatalf("%s: host verdict not marked host: %+v", c.name, v)
+		}
 	}
 }

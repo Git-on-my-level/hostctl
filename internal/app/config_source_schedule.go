@@ -87,10 +87,11 @@ func (a *App) runConfigSourceSchedule(request Request, envelope contract.Envelop
 		if err != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "supervisor_unavailable", err.Error(), nil)
 		}
-		if err := adapter.Apply(plan.Operation, config.Supervisor{}, schedulePaths, artifacts); err != nil {
-			return envelope, envelope.Fail(contract.ExitRefusal, "supervisor_apply_refused", err.Error(), map[string]any{"operation": plan.Operation})
+		units, err := supervisor.ApplyReport(adapter, plan.Operation, config.Supervisor{}, schedulePaths, artifacts)
+		if err != nil {
+			return envelope, envelope.Fail(contract.ExitRefusal, "supervisor_apply_refused", err.Error(), map[string]any{"operation": plan.Operation, "units": units})
 		}
-		envelope.Result = map[string]any{"operation": plan.Operation, "mutated": true, "plan_digest": plan.Digest}
+		envelope.Result = map[string]any{"operation": plan.Operation, "mutated": supervisor.Mutated(plan.Operation, units), "plan_digest": plan.Digest, "units": units}
 		return envelope, contract.ExitOK
 	default:
 		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "config source schedule command is not implemented", nil)

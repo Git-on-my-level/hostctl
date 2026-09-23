@@ -139,19 +139,125 @@ func ompPath() string {
 }
 func Available() bool { return ompPath() != "" }
 
+// HostVerdict decides a candidate from host-collected evidence alone when the
+// answer does not depend on judgment. It returns ok=false only when the model
+// is needed: origin contains HEAD but the tree also holds local changes.
+//
+//   - incomplete evidence (fetch, containment or local probe failed): uncertain,
+//     because a reclaim could not be reconciled against it anyway;
+//   - no origin ref contains HEAD: retain, because a reclaim requires a
+//     verbatim origin citation and none exists;
+//   - origin contains HEAD and status is empty (no tracked change, no
+//     untracked file): reclaim, citing the host's own containment evidence.
+func HostVerdict(e Evidence) (Verdict, bool) {
+	v := Verdict{Path: e.Path, RemoteEvidence: []string{}, StateDigest: e.StateDigest, Source: SourceHost}
+	switch {
+	case e.Problem != "" || len(e.StateDigest) != 64:
+		reason := e.Problem
+		if reason == "" {
+			reason = "local state binding unavailable"
+		}
+		v.Decision, v.Reason = "uncertain", "host evidence incomplete: "+reason
+		return v, true
+	case len(e.RemoteEvidence) == 0:
+		v.Decision, v.Reason = "retain", "no origin ref contains HEAD; work without an origin citation is never reclaimed"
+		return v, true
+	case cleanStatus(e.Status):
+		v.Decision, v.Reason = "reclaim", "host-verified: tree is clean and origin contains HEAD"
+		v.RemoteEvidence = []string{e.RemoteEvidence[0]}
+		return v, true
+	}
+	return Verdict{}, false
+}
+
+// cleanStatus reports whether `git status -sb` shows only its branch header.
+func cleanStatus(status string) bool {
+	lines := strings.Split(strings.TrimSpace(status), "\n")
+	return len(lines) == 1 && strings.HasPrefix(lines[0], "## ")
+}
+
 // Publish uses the installed publisher only here, outside the destructive lock.
 // Model output cannot invent evidence: reclaim citations must be copied exactly
 // from the host-collected origin containment observations.
 //
-// carry holds earlier reclaim verdicts for candidates outside this batch. They
-// are kept with their original judged_at, so they expire on their own TTL and
-// are never renewed; a path judged in this batch replaces its carried verdict.
-func Publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, carry []Verdict, last string, now time.Time, readStream func([]Evidence) []byte) (Document, string, error) {
+// host holds this batch's host-decided verdicts and evidence the candidates
+// that need the model. carry holds earlier reclaim verdicts for candidates
+// outside this batch; they keep their original judged_at, so they expire on
+// their own TTL and are never renewed. attested is the publisher that produced
+// any carried model verdict. A model failure still publishes the host verdicts
+// and carried verdicts (never a new model reclaim) and returns its code; an
+// observed model substitution also drops every carried model verdict.
+func Publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, host []Verdict, carry []Verdict, attested Publisher, last string, now time.Time, readStream func([]Evidence) []byte) (Document, string, error) {
 	d := Document{Protocol: Protocol, AuthorityID: authority, GeneratedAt: now.UTC().Format(time.RFC3339Nano), TTLSeconds: DefaultTTL, PolicyDigest: Digest(policy), Verdicts: []Verdict{}, LastPath: last}
+	var model []Verdict
+	var observed Publisher
+	code, err := "", error(nil)
+	if len(evidence) > 0 {
+		model, observed, code, err = judgeWithModel(ctx, policy, evidence, readStream)
+	}
+	dropCarriedModel := code == "judgment_publisher_model_mismatch"
+	judgedAt := d.GeneratedAt
+	batch := map[string]bool{}
+	for _, group := range [][]Verdict{model, host} {
+		for _, v := range group {
+			if batch[v.Path] {
+				continue
+			}
+			v.JudgedAt = judgedAt
+			if v.Source == "" {
+				v.Source = SourceModel
+			}
+			batch[v.Path] = true
+			d.Verdicts = append(d.Verdicts, v)
+		}
+	}
+	carriedModel := false
+	for _, v := range carry {
+		if v.Decision != "reclaim" || batch[v.Path] || v.JudgedAt == "" {
+			continue
+		}
+		if v.Source != SourceHost {
+			if dropCarriedModel {
+				continue
+			}
+			carriedModel = true
+		}
+		batch[v.Path] = true
+		d.Verdicts = append(d.Verdicts, v)
+	}
+	switch {
+	case err == nil && len(model) > 0:
+		d.Publisher = observed
+	case carriedModel:
+		d.Publisher = attested
+	default:
+		d.Publisher = HostPublisher
+		// A host-attested document holds host verdicts only.
+		kept := d.Verdicts[:0]
+		for _, v := range d.Verdicts {
+			if v.Source == SourceHost {
+				kept = append(kept, v)
+			}
+		}
+		d.Verdicts = kept
+	}
+	if err != nil {
+		d.ModelFailure = code
+	}
+	sort.Slice(d.Verdicts, func(i, j int) bool { return d.Verdicts[i].Path < d.Verdicts[j].Path })
+	if writeErr := Write(path, d); writeErr != nil {
+		return d, "judgment_document_invalid", writeErr
+	}
+	return d, code, err
+}
+
+// judgeWithModel runs the installed publisher over the candidates that need
+// judgment and reconciles its verdicts against host evidence.
+func judgeWithModel(ctx context.Context, policy []byte, evidence []Evidence, readStream func([]Evidence) []byte) ([]Verdict, Publisher, string, error) {
 	// The stream hook replaces the installed publisher entirely (tests); the
 	// omp probe only gates real publisher runs.
 	if readStream == nil && !Available() {
-		return d, "judgment_publisher_unavailable", errors.New("publisher executable omp must be on PATH or in ~/.bun/bin or ~/.local/bin")
+		return nil, Publisher{}, "judgment_publisher_unavailable", errors.New("publisher executable omp must be on PATH or in ~/.bun/bin or ~/.local/bin")
 	}
 	verdicts, observed, code, err := runPublisher(ctx, policy, evidence, readStream)
 	if code == "judgment_document_invalid" {
@@ -159,24 +265,15 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 		verdicts, observed, code, err = runPublisher(ctx, policy, evidence, readStream)
 	}
 	if err != nil {
-		d.Publisher = observed
-		// Invalidate older reclaim admissions after an observed bad run; doctor
-		// can distinguish a model mismatch without reading publisher logs.
-		if code == "judgment_publisher_model_mismatch" {
-			if writeErr := Write(path, d); writeErr != nil {
-				return d, "judgment_document_invalid", writeErr
-			}
-		}
-		return d, code, err
+		return nil, observed, code, err
 	}
-	d.Publisher = observed
 	byPath := map[string]Evidence{}
 	for _, e := range evidence {
 		byPath[e.Path] = e
 	}
 	accepted, redo, err := reconcileVerdicts(firstPerPath(verdicts), byPath)
 	if err != nil {
-		return d, "judgment_document_invalid", err
+		return nil, observed, "judgment_document_invalid", err
 	}
 	if len(redo) > 0 {
 		// The publisher intermittently returns a stale state digest or omits a
@@ -192,39 +289,21 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 		}
 		retryVerdicts, _, _, retryErr := runPublisher(ctx, policy, retryEvidence, readStream)
 		if retryErr != nil {
-			return d, "judgment_document_invalid", errors.New("publisher retry did not produce usable verdicts")
+			return nil, observed, "judgment_document_invalid", errors.New("publisher retry did not produce usable verdicts")
 		}
 		more, redo2, err := reconcileVerdicts(firstPerPath(retryVerdicts), retryByPath)
 		if err != nil {
-			return d, "judgment_document_invalid", err
+			return nil, observed, "judgment_document_invalid", err
 		}
 		if len(redo2) > 0 {
-			return d, "judgment_document_invalid", errors.New("publisher verdict scope or shape is invalid")
+			return nil, observed, "judgment_document_invalid", errors.New("publisher verdict scope or shape is invalid")
 		}
 		accepted = append(accepted, more...)
 	}
-	judgedAt := d.GeneratedAt
-	batch := map[string]bool{}
 	for i := range accepted {
-		accepted[i].JudgedAt = judgedAt
-		batch[accepted[i].Path] = true
+		accepted[i].Source = SourceModel
 	}
-	for _, v := range carry {
-		if v.Decision != "reclaim" || batch[v.Path] {
-			continue
-		}
-		if v.JudgedAt == "" {
-			continue
-		}
-		batch[v.Path] = true
-		accepted = append(accepted, v)
-	}
-	sort.Slice(accepted, func(i, j int) bool { return accepted[i].Path < accepted[j].Path })
-	d.Verdicts = accepted
-	if err := Write(path, d); err != nil {
-		return d, "judgment_document_invalid", err
-	}
-	return d, "", nil
+	return accepted, observed, "", nil
 }
 
 // firstPerPath keeps the first verdict for each path; a repeated path is

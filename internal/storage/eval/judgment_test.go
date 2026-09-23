@@ -108,3 +108,36 @@ func TestJudgmentAdmissionAndMechanicalGates(t *testing.T) {
 		})
 	}
 }
+
+// A removal that already failed on exactly this tree state withholds the
+// candidate until the state changes; a stale refusal for another state does not.
+func TestRemovalRefusalWithholdsOnlyTheUnchangedState(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	path, cl, now := judgmentFixture(t)
+	e, err := judgment.Snapshot(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := judgment.UpdateRefusal(path, &judgment.Refusal{StateDigest: e.StateDigest, Code: "git_worktree_remove_refused", Detail: "contains modified files", At: now.Format(time.RFC3339Nano)}); err != nil {
+		t.Fatal(err)
+	}
+	r := Evaluate("worktrees", cl, now)
+	gate := RecheckCandidate(path, cl, now)
+	if len(r.Candidates) != 0 || gate.Passed || !strings.HasPrefix(gate.Reason, "removal_refused:") {
+		t.Fatalf("an unchanged refused tree was admitted: report=%+v gate=%+v", r.Candidates, gate)
+	}
+	if err := judgment.UpdateRefusal(path, &judgment.Refusal{StateDigest: strings.Repeat("0", 64), Code: "git_worktree_remove_refused", At: now.Format(time.RFC3339Nano)}); err != nil {
+		t.Fatal(err)
+	}
+	if gate := RecheckCandidate(path, cl, now); !gate.Passed {
+		t.Fatalf("a refusal for another state withheld the candidate: %+v", gate)
+	}
+	if err := judgment.UpdateRefusal(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ledger, err := judgment.ReadRefusals(); err != nil || len(ledger.Refusals) != 0 {
+		t.Fatalf("cleared ledger = %+v, %v", ledger, err)
+	}
+}

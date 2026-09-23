@@ -3,6 +3,7 @@ package app
 import (
 	"time"
 
+	"hostctl/internal/claims"
 	"hostctl/internal/config"
 	"hostctl/internal/maintenance"
 )
@@ -30,6 +31,15 @@ func addMaintenanceHealth(result map[string]any, now time.Time, scheduled bool, 
 		streak = map[string]any{"status": "available", "consecutive": health.State.ConsecutiveNoProgress, "reason": "persistent known-backlog, zero-observed-progress streak from unscoped storage auto"}
 	}
 	result["doctor_state"] = map[string]any{"ineffective_reclaim_streak": streak}
+	// A claims authority that is still stale after apply's bounded wait is
+	// refusing candidates on its own schedule, not the tree's. Say so, so the
+	// cause is not mistaken for tree state.
+	if health.State != nil && health.State.Last.Details != nil {
+		if n := health.State.Last.Details.GateReasons["apply_time_"+claims.CodeStale]; n > 0 {
+			fs := result["findings"].([]finding)
+			result["findings"] = append(fs, finding{Code: "claims_authority_lagging", Severity: "warning", Message: "the last maintenance run refused candidates because the active-claim document stayed stale past apply's bounded wait", Evidence: map[string]any{"refused_candidates": n, "run": health.State.Last.ID}})
+		}
+	}
 	if scheduled && !health.Healthy {
 		fs := result["findings"].([]finding)
 		result["findings"] = append(fs, finding{Code: "storage_maintenance_unhealthy", Severity: "critical", Message: "scheduled maintenance has no fresh successful completion or is not making progress", Evidence: map[string]any{"maintenance": health}})
