@@ -93,6 +93,62 @@ type Drift struct {
 	Actual   string `json:"actual"`
 }
 
+// UnitOutcome is the per-unit result of an apply operation that reports one.
+// Outcome is one of the Unit* constants.
+type UnitOutcome struct {
+	Unit     string `json:"unit"`
+	Outcome  string `json:"outcome"`
+	Evidence string `json:"evidence"`
+}
+
+const (
+	// UnitAlreadyEnabled: the derived unit was positively observed loaded and
+	// matching the derivation, so enable performed no native mutation for it.
+	UnitAlreadyEnabled = "already_enabled"
+	// UnitBootstrapped: launchd reported the unit absent; it was bootstrapped
+	// and then positively observed loaded.
+	UnitBootstrapped = "bootstrapped"
+	// UnitEnabled: systemd enable --now ran and the timer was then positively
+	// observed enabled and active.
+	UnitEnabled = "enabled"
+)
+
+type reportingAdapter interface {
+	ApplyReport(string, config.Supervisor, Paths, []Artifact) ([]UnitOutcome, error)
+}
+
+// ApplyReport applies op and returns per-unit outcomes when the adapter reports
+// them. Outcomes are returned alongside an error for units already completed
+// before the failure. The result is never nil.
+func ApplyReport(adapter Adapter, op string, spec config.Supervisor, paths Paths, artifacts []Artifact) ([]UnitOutcome, error) {
+	var outcomes []UnitOutcome
+	var err error
+	if reporting, ok := adapter.(reportingAdapter); ok {
+		outcomes, err = reporting.ApplyReport(op, spec, paths, artifacts)
+	} else {
+		err = adapter.Apply(op, spec, paths, artifacts)
+	}
+	if outcomes == nil {
+		outcomes = []UnitOutcome{}
+	}
+	return outcomes, err
+}
+
+// Mutated reports whether a successful apply changed native state. Only an
+// enable whose every reported unit was already enabled is known to have
+// changed nothing; every other successful operation is reported as mutating.
+func Mutated(op string, outcomes []UnitOutcome) bool {
+	if op != "enable" || len(outcomes) == 0 {
+		return true
+	}
+	for _, outcome := range outcomes {
+		if outcome.Outcome != UnitAlreadyEnabled {
+			return true
+		}
+	}
+	return false
+}
+
 type Runner interface {
 	Run(name string, args ...string) ([]byte, error)
 }
@@ -532,9 +588,152 @@ func (l *launchd) observeIncumbent(s config.Supervisor) UnitState {
 	return UnitState{Enabled: enabled, Active: active}
 }
 func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) error {
+	_, err := l.ApplyReport(op, s, p, a)
+	return err
+}
+
+// ApplyReport is Apply plus the per-unit outcomes of operations that report
+// them. Enable and cutover report whether each derived unit was already loaded
+// or was bootstrapped by this call.
+func (l *launchd) ApplyReport(op string, s config.Supervisor, p Paths, a []Artifact) ([]UnitOutcome, error) {
 	if !domainWritable(filepath.Join(p.Home, "Library", "LaunchAgents")) || !commandAvailable(l.run, "launchctl") {
-		return errors.New("launchctl absent or user LaunchAgents domain is not writable")
+		return nil, errors.New("launchctl absent or user LaunchAgents domain is not writable")
 	}
+	switch op {
+	case "enable":
+		return l.enable(s, p, a)
+	case "cutover":
+		if !previousAuthorityRequired(s) {
+			return nil, errors.New("unsupported operation")
+		}
+		if e := requireDerivedInstalled(a); e != nil {
+			return nil, e
+		}
+		if _, e := l.run.Run("launchctl", "bootout", s.PreviousAuthority.Unit); e != nil {
+			if e := ignoreNotLoaded(e); e != nil {
+				return nil, e
+			}
+		}
+		if _, e := l.run.Run("launchctl", "print", s.PreviousAuthority.Unit); e == nil {
+			return nil, errors.New("incumbent remained active")
+		}
+		if e := persistDisableIncumbent(s.PreviousAuthority.Path); e != nil {
+			return nil, e
+		}
+		return l.enable(s, p, a)
+	}
+	return nil, l.apply(op, s, p, a)
+}
+
+// enable is idempotent per derived unit. launchctl bootstrap refuses a service
+// that is already loaded, so the unit's native state is established first:
+// a positive lookup whose top-level association matches the derived artifact
+// counts as already enabled, launchd's explicit not-found result is the only
+// state that permits bootstrap, and every other probe result fails closed.
+func (l *launchd) enable(s config.Supervisor, p Paths, a []Artifact) ([]UnitOutcome, error) {
+	if e := requireDerivedInstalled(a); e != nil {
+		return nil, e
+	}
+	if previousAuthorityRequired(s) {
+		if st := l.Observe(s, p, a); st.Incumbent.Enabled {
+			return nil, errors.New("previous authority is still enabled")
+		}
+	}
+	if len(a) != 1 {
+		return nil, errors.New("derived artifact count")
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	unit := domain + "/" + launchdLabel(a)
+	loaded, err := probeLaunchdDerivedLoaded(l.run, unit, a[0])
+	if err != nil {
+		return nil, err
+	}
+	if loaded {
+		return []UnitOutcome{{Unit: a[0].Name, Outcome: UnitAlreadyEnabled, Evidence: unit + " is loaded from the derived path with the derived program arguments; installed plist matches the derivation"}}, nil
+	}
+	if _, err := l.run.Run("launchctl", "bootstrap", domain, a[0].Path); err != nil {
+		return nil, fmt.Errorf("launchctl bootstrap %s: %w", unit, err)
+	}
+	loaded, err = probeLaunchdDerivedLoaded(l.run, unit, a[0])
+	if err != nil {
+		return nil, fmt.Errorf("bootstrap of %s was accepted but its loaded state could not be verified: %w", unit, err)
+	}
+	if !loaded {
+		return nil, fmt.Errorf("bootstrap of %s was accepted but the unit is not loaded", unit)
+	}
+	return []UnitOutcome{{Unit: a[0].Name, Outcome: UnitBootstrapped, Evidence: unit + " was absent and is now loaded from the derived path with the derived program arguments"}}, nil
+}
+
+// probeLaunchdDerivedLoaded returns true only when launchd positively reports
+// the unit loaded from the artifact's exact path with the artifact's exact
+// program arguments, and false only for launchd's explicit not-found exit.
+// A loaded unit with any other association is not adopted or replaced.
+func probeLaunchdDerivedLoaded(r Runner, unit string, artifact Artifact) (bool, error) {
+	out, err := r.Run("launchctl", "print", unit)
+	if err != nil {
+		var exit interface{ ExitCode() int }
+		if errors.As(err, &exit) && exit.ExitCode() == 113 {
+			return false, nil
+		}
+		return false, fmt.Errorf("native state of %s could not be verified: %w", unit, err)
+	}
+	association, ok := parseLaunchdAssociation(out)
+	if !ok {
+		return false, fmt.Errorf("loaded unit %s has a malformed or incomplete native association", unit)
+	}
+	want, ok := launchdProgramArguments(artifact.Content)
+	if !ok {
+		return false, fmt.Errorf("derived artifact %s has no program arguments", artifact.Name)
+	}
+	if association.Path != artifact.Path || association.Program != want[0] || !equalStrings(association.Arguments, want) {
+		return false, fmt.Errorf("loaded unit %s does not match the derived path or program arguments; disable it before enabling again", unit)
+	}
+	return true, nil
+}
+
+// launchdProgramArguments reads the ProgramArguments array of a derived plist.
+// Derived plists never set Program, so launchd's program is the first argument.
+func launchdProgramArguments(content string) ([]string, bool) {
+	const open, closing = "<key>ProgramArguments</key><array>", "</array>"
+	if strings.Count(content, open) != 1 {
+		return nil, false
+	}
+	rest := content[strings.Index(content, open)+len(open):]
+	end := strings.Index(rest, closing)
+	if end < 0 {
+		return nil, false
+	}
+	body := rest[:end]
+	unescape := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&amp;", "&")
+	var args []string
+	for body != "" {
+		if !strings.HasPrefix(body, "<string>") {
+			return nil, false
+		}
+		body = body[len("<string>"):]
+		stop := strings.Index(body, "</string>")
+		if stop < 0 {
+			return nil, false
+		}
+		args = append(args, unescape.Replace(body[:stop]))
+		body = body[stop+len("</string>"):]
+	}
+	return args, len(args) > 0
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *launchd) apply(op string, s config.Supervisor, p Paths, a []Artifact) error {
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	own := domain + "/" + launchdLabel(a)
 	switch op {
@@ -564,20 +763,6 @@ func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 			return err
 		}
 		return install(a)
-	case "enable":
-		if e := requireDerivedInstalled(a); e != nil {
-			return e
-		}
-		if previousAuthorityRequired(s) {
-			if st := l.Observe(s, p, a); st.Incumbent.Enabled {
-				return errors.New("previous authority is still enabled")
-			}
-		}
-		if len(a) != 1 {
-			return errors.New("derived artifact count")
-		}
-		_, e := l.run.Run("launchctl", "bootstrap", domain, a[0].Path)
-		return e
 	case "disable":
 		if err := ownedOrAbsent(a[0]); err != nil {
 			return err
@@ -594,25 +779,6 @@ func (l *launchd) Apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 			return errors.New("derived unit is still loaded")
 		}
 		return remove(a)
-	case "cutover":
-		if !previousAuthorityRequired(s) {
-			return errors.New("unsupported operation")
-		}
-		if e := requireDerivedInstalled(a); e != nil {
-			return e
-		}
-		if _, e := l.run.Run("launchctl", "bootout", s.PreviousAuthority.Unit); e != nil {
-			if e := ignoreNotLoaded(e); e != nil {
-				return e
-			}
-		}
-		if _, e := l.run.Run("launchctl", "print", s.PreviousAuthority.Unit); e == nil {
-			return errors.New("incumbent remained active")
-		}
-		if e := persistDisableIncumbent(s.PreviousAuthority.Path); e != nil {
-			return e
-		}
-		return l.Apply("enable", s, p, a)
 	case "reverse":
 		if !previousAuthorityRequired(s) {
 			return errors.New("unsupported operation")
@@ -678,9 +844,91 @@ func (s *systemd) ObserveAt(c config.Supervisor, p Paths, a []Artifact, now time
 	return st
 }
 func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) error {
+	_, err := s.ApplyReport(op, c, p, a)
+	return err
+}
+
+// ApplyReport is Apply plus per-unit outcomes for enable and cutover.
+func (s *systemd) ApplyReport(op string, c config.Supervisor, p Paths, a []Artifact) ([]UnitOutcome, error) {
 	if !domainWritable(filepath.Join(p.Home, ".config/systemd/user")) || !commandAvailable(s.run, "systemctl") {
-		return errors.New("systemctl absent or systemd user domain is not writable")
+		return nil, errors.New("systemctl absent or systemd user domain is not writable")
 	}
+	switch op {
+	case "enable":
+		return s.enable(c, p, a)
+	case "cutover":
+		if !previousAuthorityRequired(c) {
+			return nil, errors.New("unsupported operation")
+		}
+		if _, e := s.run.Run("systemctl", "--user", "disable", "--now", c.PreviousAuthority.Unit); e != nil {
+			return nil, e
+		}
+		if _, e := s.run.Run("systemctl", "--user", "is-active", c.PreviousAuthority.Unit); e == nil {
+			return nil, errors.New("incumbent remained active")
+		}
+		return s.enable(c, p, a)
+	}
+	return nil, s.apply(op, c, p, a)
+}
+
+// enable reports each derived timer as already enabled only when systemd
+// positively shows it loaded from the derived path, enabled, active, and not
+// awaiting a daemon reload. Any other or unreadable state runs the native
+// enable, which systemd itself makes idempotent, and then requires the same
+// positive state; an unverifiable result fails closed.
+func (s *systemd) enable(c config.Supervisor, p Paths, a []Artifact) ([]UnitOutcome, error) {
+	if e := requireDerivedInstalled(a); e != nil {
+		return nil, e
+	}
+	if previousAuthorityRequired(c) {
+		if st := s.Observe(c, p, a); st.Incumbent.Enabled {
+			return nil, errors.New("previous authority is still enabled")
+		}
+	}
+	timer, ok := systemdTimerArtifact(a)
+	if !ok {
+		return nil, errors.New("derived timer artifact is missing")
+	}
+	if enabled, _ := systemdDerivedTimerEnabled(s.run, timer); enabled {
+		return []UnitOutcome{{Unit: timer.Name, Outcome: UnitAlreadyEnabled, Evidence: timer.Name + " is loaded from the derived path, enabled, and active"}}, nil
+	}
+	if _, e := s.run.Run("systemctl", "--user", "enable", "--now", timer.Name); e != nil {
+		return nil, e
+	}
+	enabled, err := systemdDerivedTimerEnabled(s.run, timer)
+	if err != nil {
+		return nil, fmt.Errorf("enable of %s was accepted but its state could not be verified: %w", timer.Name, err)
+	}
+	if !enabled {
+		return nil, fmt.Errorf("enable of %s was accepted but the timer is not an enabled active derived unit", timer.Name)
+	}
+	return []UnitOutcome{{Unit: timer.Name, Outcome: UnitEnabled, Evidence: timer.Name + " was enabled and started and is now loaded from the derived path"}}, nil
+}
+
+func systemdTimerArtifact(a []Artifact) (Artifact, bool) {
+	for _, artifact := range a {
+		if strings.HasSuffix(artifact.Name, ".timer") {
+			return artifact, true
+		}
+	}
+	return Artifact{}, false
+}
+
+func systemdDerivedTimerEnabled(r Runner, timer Artifact) (bool, error) {
+	out, err := r.Run("systemctl", "--user", "show", timer.Name, "--property=LoadState,ActiveState,UnitFileState,FragmentPath,NeedDaemonReload", "--no-pager")
+	if err != nil {
+		return false, err
+	}
+	fields := parseSystemdFields(string(out))
+	for _, key := range []string{"LoadState", "ActiveState", "UnitFileState", "FragmentPath", "NeedDaemonReload"} {
+		if _, ok := fields[key]; !ok {
+			return false, errors.New("systemd timer state was incomplete")
+		}
+	}
+	return fields["LoadState"] == "loaded" && fields["ActiveState"] == "active" && fields["UnitFileState"] == "enabled" && fields["FragmentPath"] == timer.Path && fields["NeedDaemonReload"] == "no", nil
+}
+
+func (s *systemd) apply(op string, c config.Supervisor, p Paths, a []Artifact) error {
 	switch op {
 	case "run":
 		if err := requireStorageRunArtifacts(s, c, p, a); err != nil {
@@ -709,17 +957,6 @@ func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) e
 		}
 		_, e := s.run.Run("systemctl", "--user", "daemon-reload")
 		return e
-	case "enable":
-		if e := requireDerivedInstalled(a); e != nil {
-			return e
-		}
-		if previousAuthorityRequired(c) {
-			if st := s.Observe(c, p, a); st.Incumbent.Enabled {
-				return errors.New("previous authority is still enabled")
-			}
-		}
-		_, e := s.run.Run("systemctl", "--user", "enable", "--now", systemdTimerName(a))
-		return e
 	case "disable":
 		for _, x := range a {
 			if e := ownedOrAbsent(x); e != nil {
@@ -742,17 +979,6 @@ func (s *systemd) Apply(op string, c config.Supervisor, p Paths, a []Artifact) e
 		}
 		_, e := s.run.Run("systemctl", "--user", "daemon-reload")
 		return e
-	case "cutover":
-		if !previousAuthorityRequired(c) {
-			return errors.New("unsupported operation")
-		}
-		if _, e := s.run.Run("systemctl", "--user", "disable", "--now", c.PreviousAuthority.Unit); e != nil {
-			return e
-		}
-		if _, e := s.run.Run("systemctl", "--user", "is-active", c.PreviousAuthority.Unit); e == nil {
-			return errors.New("incumbent remained active")
-		}
-		return s.Apply("enable", c, p, a)
 	case "reverse":
 		if !previousAuthorityRequired(c) {
 			return errors.New("unsupported operation")
