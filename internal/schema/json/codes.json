@@ -1601,6 +1601,11 @@
       "meaning": "The explicit diagnostic census did not observe every prescribed root completely.",
       "remediation": "Inspect per-root error, budget and coverage fields. Counts are lower bounds; do not infer candidate safety or increase cleanup scope.",
       "kind": "error"
+    },
+    "claims_authority_lagging": {
+      "kind": "finding",
+      "meaning": "active-claim document stayed stale past apply's bounded wait",
+      "remediation": "Check the claims publisher's schedule, duration and last exit (for example its launchd or systemd unit); a publisher slower than its own TTL refuses every candidate it cannot vouch for."
     }
   }
 }

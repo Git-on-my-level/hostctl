@@ -120,7 +120,6 @@ func TestIgnoredCopiesWithoutAPrimaryCheckoutWaivesNothing(t *testing.T) {
 	gitRun(t, seed, "commit", "-qm", "seed")
 	gitRun(t, seed, "push", "-q", bare, "HEAD:refs/heads/main")
 	gitRun(t, bare, "worktree", "add", "-q", "-b", "topic", worktree)
-	gitRun(t, worktree, "push", "-q", bare, "HEAD:refs/heads/topic")
 	// Opting in must not refuse a tree that holds nothing needing a waiver.
 	if verdict := probeWithCopies(worktree, true); !verdict.Safe {
 		t.Fatalf("opting in refused a bare-backed tree with no ignored content: %+v", verdict)

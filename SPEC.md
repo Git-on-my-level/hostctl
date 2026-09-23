@@ -1683,6 +1683,15 @@ NOT. The requirement covers `artifacts` scope because deleting a mid-review
 agent's build output forces a rebuild that may be expensive or, for a stateful
 build, unrecoverable, and the alive-but-quiet shape is identical.
 
+A claims document found stale when apply checks a candidate is re-read every
+five seconds for at most 150 seconds, and never past the apply deadline. Only a
+fresh answer can admit the candidate, and a fresh claim still refuses it. A
+document still stale at the bound refuses exactly as before, and the reason
+records how long apply waited. This absorbs a late publisher tick during a
+long run without relaxing the gate. When the last maintenance run refused
+candidates for this reason, storage doctor reports the warning
+`claims_authority_lagging`, pointing at the publisher rather than the trees.
+
 ### 11.4 Why v3 is a major, and what it pays down
 
 Adding the handler, the kind, the gates, and the capabilities would be a minor

@@ -1990,3 +1990,66 @@ func TestMeasureReclaimableSkipsEmptyDirectory(t *testing.T) {
 		t.Fatalf("empty measure n=%d err=%v", n, err)
 	}
 }
+
+// A claims document that is stale when a candidate is checked is re-read for a
+// bounded time. Fresh evidence decides; still-stale evidence refuses as before.
+func TestApplyTimeClaimWaitsBoundedForAFreshDocument(t *testing.T) {
+	start := fixtureNow()
+	root := t.TempDir()
+	candidate := filepath.Join(root, "worktree")
+	document := filepath.Join(root, "claims.json")
+	source := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{
+		"worktrees": {ActiveClaim: &config.ActiveClaim{AuthorityID: "process-cwd", Document: document}},
+	}}}
+	writeClaims := func(generated time.Time, claims string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"protocol":"claims-v1","authority_id":"process-cwd","generated_at":%q,"ttl_seconds":180,"coverage_roots":[%q],"claims":%s}`, generated.Format(time.RFC3339), root, claims)
+		if err := os.WriteFile(document, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock := start
+	app := &App{Now: func() time.Time { return clock }, ClaimFreshWait: 30 * time.Second}
+	deadline := start.Add(time.Hour)
+
+	// The publisher catches up during the wait: fresh and unclaimed admits.
+	writeClaims(start.Add(-10*time.Minute), "[]")
+	sleeps := 0
+	app.Sleep = func(d time.Duration) {
+		sleeps++
+		clock = clock.Add(d)
+		if sleeps == 2 {
+			writeClaims(clock, "[]")
+		}
+	}
+	if v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, deadline); !v.safe || sleeps != 2 {
+		t.Fatalf("fresh document after waiting = %+v after %d polls", v, sleeps)
+	}
+
+	// Fresh evidence that claims the candidate still refuses.
+	writeClaims(clock.Add(-10*time.Minute), "[]")
+	sleeps = 0
+	app.Sleep = func(d time.Duration) {
+		sleeps++
+		clock = clock.Add(d)
+		writeClaims(clock, fmt.Sprintf(`[{"path":%q,"holder":"agent","state":"working"}]`, candidate))
+	}
+	if v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, deadline); v.safe || !strings.Contains(v.reason, "apply_time_active_claim_claimed") {
+		t.Fatalf("a claim that appeared during the wait was ignored: %+v", v)
+	}
+
+	// A publisher that never catches up is refused at the bound, and says so.
+	writeClaims(clock.Add(-10*time.Minute), "[]")
+	sleeps = 0
+	app.Sleep = func(d time.Duration) { sleeps++; clock = clock.Add(d) }
+	v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, deadline)
+	if v.safe || !strings.Contains(v.reason, "active_claim_document_stale") || !strings.Contains(v.reason, "waiting 30s") || sleeps != 6 {
+		t.Fatalf("still-stale document = %+v after %d polls", v, sleeps)
+	}
+
+	// The wait never runs past the apply deadline.
+	sleeps = 0
+	if v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, clock.Add(7*time.Second)); v.safe || sleeps != 1 {
+		t.Fatalf("wait exceeded the apply deadline: %+v after %d polls", v, sleeps)
+	}
+}

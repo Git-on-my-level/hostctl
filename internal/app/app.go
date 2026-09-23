@@ -108,11 +108,22 @@ type App struct {
 	// Production derives item, byte, time, and probe ceilings from the frozen
 	// plan; callers cannot weaken them through argv.
 	ApplyBudget *ApplyBudget
-	Input       io.Reader
+	// ClaimFreshWait bounds how long apply waits for an active-claim
+	// document that is stale at the moment a candidate is checked. Zero never
+	// waits (tests); production waits a few publish intervals.
+	ClaimFreshWait time.Duration
+	Input          io.Reader
 }
 
+// defaultClaimFreshWait covers several publisher ticks of a minutely claims
+// authority without letting one stale document stall a run indefinitely.
+const defaultClaimFreshWait = 150 * time.Second
+
+// claimFreshPoll is how often a stale claims document is re-read while waiting.
+const claimFreshPoll = 5 * time.Second
+
 func New() *App {
-	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Secrets: defaultSecretsAdapter(), Packages: defaultPackagesAdapter(), ManagedFiles: defaultManagedFilesAdapter(), Services: defaultServicesAdapter(), ManagedFilesSharedLock: defaultManagedFilesSharedLock, ManagedFilesExclusiveLock: defaultManagedFilesExclusiveLock, Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths, Input: os.Stdin}
+	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Secrets: defaultSecretsAdapter(), Packages: defaultPackagesAdapter(), ManagedFiles: defaultManagedFilesAdapter(), Services: defaultServicesAdapter(), ManagedFilesSharedLock: defaultManagedFilesSharedLock, ManagedFilesExclusiveLock: defaultManagedFilesExclusiveLock, Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths, ClaimFreshWait: defaultClaimFreshWait, Input: os.Stdin}
 }
 
 type Request struct {
