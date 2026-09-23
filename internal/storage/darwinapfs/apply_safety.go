@@ -242,7 +242,7 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"regular_files":   "sha256_equal_at_same_relative_path_max_1_MiB",
 		"symlinks":        "waived_only_when_target_resolves_outside_candidate",
 		"directories":     "never_waived",
-		"missing_primary": "worktree_primary_indeterminate",
+		"missing_primary": "waives_nothing",
 		"failure_mode":    "closed",
 	}, "implementation", "darwin-ignored-copies-of-primary@1", "guarantee")
 	capability.Constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
@@ -526,10 +526,7 @@ func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote s
 	}
 	var allow ignoredCopyAllowance
 	if ignoredCopies {
-		var verdict model.ApplySafety
-		if allow, verdict = primaryCopyAllowance(ctx, path, registration); !verdict.Safe {
-			return verdict
-		}
+		allow = primaryCopyAllowance(ctx, path, registration)
 	}
 	ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
 	if !verdict.Safe {

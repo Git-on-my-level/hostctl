@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -36,21 +35,24 @@ func (a *Adapter) ProbeWorktreeApplySafetyOptions(parent context.Context, path s
 	return a.probeWorktreeSafetyWith(parent, path, options.Remote, options.Judged, options.IgnoredCopiesOfPrimary)
 }
 
-func primaryCopyAllowance(ctx context.Context, candidate string, registration vcsgit.Registration) (ignoredCopyAllowance, model.ApplySafety) {
-	primary, answer := vcsgit.PrimaryWorktreeContext(ctx, registration)
-	if answer.Verdict != vcsgit.Yes {
-		return nil, unsafeApply("worktree_primary_indeterminate", answer.Reason)
-	}
-	candidateReal, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return nil, unsafeApply("worktree_primary_indeterminate", fmt.Sprintf("candidate could not be resolved: %v", err))
-	}
-	if withinLiteralPath(candidateReal, primary) || withinLiteralPath(primary, candidateReal) {
-		return nil, unsafeApply("worktree_primary_indeterminate", "the primary checkout and the candidate overlap")
-	}
+// primaryCopyAllowance resolves the primary checkout only when an entry first
+// needs a waiver. A primary that cannot be confirmed (a bare repository, a
+// separated git dir, a failed probe) waives nothing, so every entry keeps its
+// ordinary verdict; the class is never refused merely for opting in.
+func primaryCopyAllowance(ctx context.Context, candidate string, registration vcsgit.Registration) ignoredCopyAllowance {
+	resolved := false
+	primary, candidateReal := "", ""
 	return func(rel string) bool {
-		return ignoredCopyOfPrimary(ctx, candidateReal, primary, rel)
-	}, safeApply()
+		if !resolved {
+			resolved = true
+			root, answer := vcsgit.PrimaryWorktreeContext(ctx, registration)
+			real, err := filepath.EvalSymlinks(candidate)
+			if answer.Verdict == vcsgit.Yes && err == nil && !withinLiteralPath(real, root) && !withinLiteralPath(root, real) {
+				primary, candidateReal = root, real
+			}
+		}
+		return primary != "" && ignoredCopyOfPrimary(ctx, candidateReal, primary, rel)
+	}
 }
 
 func ignoredCopyOfPrimary(ctx context.Context, candidate, primary, rel string) bool {

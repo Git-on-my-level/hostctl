@@ -105,7 +105,7 @@ func TestDotProfileEnvIsACredentialMarker(t *testing.T) {
 	}
 }
 
-func TestIgnoredCopiesRefusesWhenThereIsNoPrimaryCheckout(t *testing.T) {
+func TestIgnoredCopiesWithoutAPrimaryCheckoutWaivesNothing(t *testing.T) {
 	requireDarwinProbeTools(t)
 	root := t.TempDir()
 	bare := filepath.Join(root, "repo.git")
@@ -120,7 +120,31 @@ func TestIgnoredCopiesRefusesWhenThereIsNoPrimaryCheckout(t *testing.T) {
 	gitRun(t, seed, "commit", "-qm", "seed")
 	gitRun(t, seed, "push", "-q", bare, "HEAD:refs/heads/main")
 	gitRun(t, bare, "worktree", "add", "-q", "-b", "topic", worktree)
-	if verdict := probeWithCopies(worktree, true); verdict.Safe || verdict.Code != "worktree_primary_indeterminate" {
-		t.Fatalf("a bare-backed worktree must refuse the copy waiver, not guess: %+v", verdict)
+	gitRun(t, worktree, "push", "-q", bare, "HEAD:refs/heads/topic")
+	// Opting in must not refuse a tree that holds nothing needing a waiver.
+	if verdict := probeWithCopies(worktree, true); !verdict.Safe {
+		t.Fatalf("opting in refused a bare-backed tree with no ignored content: %+v", verdict)
+	}
+	writeFixtureFile(t, filepath.Join(worktree, ".env"), "TOKEN=x\n")
+	exclude := filepath.Join(bare, "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, exclude, ".env\n")
+	if verdict := probeWithCopies(worktree, true); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("with no confirmable primary the credential must keep its veto: %+v", verdict)
+	}
+}
+
+// Some hosts mark the primary checkout core.bare=true so it acts as a hub for
+// linked worktrees. Its files are still durable and outside the candidate.
+func TestIgnoredCopiesAcceptPrimaryMarkedBare(t *testing.T) {
+	requireDarwinProbeTools(t)
+	primary, worktree := ignoredCopiesFixture(t)
+	writeFixtureFile(t, filepath.Join(primary, "app", ".dev.env"), "API_KEY=shared\n")
+	writeFixtureFile(t, filepath.Join(worktree, "app", ".dev.env"), "API_KEY=shared\n")
+	gitRun(t, primary, "config", "core.bare", "true")
+	if verdict := probeWithCopies(worktree, true); !verdict.Safe {
+		t.Fatalf("a core.bare primary was not accepted as the reference: %+v", verdict)
 	}
 }

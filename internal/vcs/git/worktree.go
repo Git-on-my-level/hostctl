@@ -276,18 +276,21 @@ func JudgedPrivateStateContext(ctx context.Context, registration Registration) A
 // a VCS with worktree-local stashes MUST treat them as blocking private state.
 func StashesAreShared() bool { return true }
 
-// PrimaryWorktreeContext returns the non-bare primary worktree that owns a
-// linked worktree's shared repository. It is the reference an ignored file in
-// the linked worktree is compared against when a prescription declares that a
-// byte-identical copy of the primary's file is not unique content.
-//
-// Only the conventional layout is recognised: the shared repository is the
-// `.git` directory of a non-bare checkout, and that checkout resolves back to
-// the same repository. A bare repository, a separated git dir, or any probe
-// that cannot confirm the round trip is indeterminate, never a guess.
+// PrimaryWorktreeContext returns the directory that holds a linked
+// worktree's shared repository as its `.git` directory: the primary checkout.
+// It is the reference an ignored file in the linked worktree is compared
+// against when a prescription declares that a byte-identical copy there is not
+// unique content. What matters is that the directory is durable and outside
+// the candidate, not whether Git currently treats it as a work tree, so a
+// primary whose config sets core.bare is still recognised. A repository that
+// is not the `.git` child of a directory (a `name.git` bare repository, a
+// separated git dir) is indeterminate, never a guess.
 func PrimaryWorktreeContext(ctx context.Context, registration Registration) (string, Answer) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", indeterminate("the primary checkout probe was cancelled: " + err.Error())
 	}
 	common := filepath.Clean(registration.RepositoryDir)
 	if common == "." || !filepath.IsAbs(common) || filepath.Base(common) != ".git" {
@@ -298,21 +301,18 @@ func PrimaryWorktreeContext(ctx context.Context, registration Registration) (str
 		return "", indeterminate(fmt.Sprintf("shared repository %q is not an inspectable directory: %v", common, err))
 	}
 	primary := filepath.Dir(common)
-	bare, err := runContext(ctx, primary, "rev-parse", "--is-bare-repository")
-	if err != nil {
-		return "", indeterminate("the primary checkout could not be confirmed: " + err.Error())
+	primaryInfo, err := os.Lstat(primary)
+	if err != nil || !primaryInfo.IsDir() {
+		return "", indeterminate(fmt.Sprintf("primary checkout %q is not an inspectable directory: %v", primary, err))
 	}
-	if bare != "false" {
-		return "", indeterminate(fmt.Sprintf("shared repository %q is bare, so it has no primary checkout", common))
-	}
-	gitDir, err := runContext(ctx, primary, "rev-parse", "--absolute-git-dir")
+	gitDir, err := runContext(ctx, primary, "--git-dir="+common, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return "", indeterminate("the primary checkout's repository could not be resolved: " + err.Error())
 	}
 	if !samePath(gitDir, common) {
 		return "", indeterminate(fmt.Sprintf("%s resolves to repository %q, not %q", primary, gitDir, common))
 	}
-	return primary, Answer{Verdict: Yes, Reason: fmt.Sprintf("%s is the primary checkout of %s", primary, common), Evidence: "git-primary-worktree-probe@1"}
+	return primary, Answer{Verdict: Yes, Reason: fmt.Sprintf("%s holds the shared repository %s", primary, common), Evidence: "git-primary-worktree-probe@2"}
 }
 
 func samePath(a, b string) bool {
