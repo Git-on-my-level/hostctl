@@ -65,13 +65,109 @@ func salvageGit(ctx context.Context, path string, args ...string) ([]byte, error
 	return out, nil
 }
 
+// salvageDiffArgs is the git-diff invocation that yields an applyable patch.
+// `git diff` enables textconv by default and honors color and diff.external;
+// `--binary` does not turn those off, and the recapture would treat two
+// identical unusable transcripts as equal before --force removal.
+func salvageDiffArgs(extra ...string) []string {
+	return append([]string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary"}, extra...)
+}
+
+func nulNames(out []byte) []string {
+	parts := strings.Split(string(out), "\x00")
+	names := make([]string, 0, len(parts))
+	for _, rel := range parts {
+		if rel != "" {
+			names = append(names, rel)
+		}
+	}
+	return names
+}
+
+func nameSet(names []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(names))
+	for _, rel := range names {
+		set[rel] = struct{}{}
+	}
+	return set
+}
+
+func joinPatches(a, b []byte) []byte {
+	if len(b) == 0 {
+		return a
+	}
+	if len(a) == 0 {
+		return b
+	}
+	out := make([]byte, 0, len(a)+len(b)+1)
+	out = append(out, a...)
+	if !bytes.HasSuffix(a, []byte{'\n'}) {
+		out = append(out, '\n')
+	}
+	return append(out, b...)
+}
+
+// captureTrackedPatch is the applyable tracked diff against HEAD: working
+// tree versus HEAD, plus staged blobs that exist only in the index. A path
+// whose index and working tree both hold unique blobs cannot be restored by
+// one `git apply --index` patch, so capture fails closed.
+func captureTrackedPatch(ctx context.Context, path string) ([]byte, error) {
+	patch, err := salvageGit(ctx, path, salvageDiffArgs("HEAD", "--")...)
+	if err != nil {
+		return nil, err
+	}
+	wtOut, err := salvageGit(ctx, path, salvageDiffArgs("--name-only", "-z", "HEAD", "--")...)
+	if err != nil {
+		return nil, err
+	}
+	cachedOut, err := salvageGit(ctx, path, salvageDiffArgs("--name-only", "-z", "--cached", "HEAD", "--")...)
+	if err != nil {
+		return nil, err
+	}
+	unstagedOut, err := salvageGit(ctx, path, salvageDiffArgs("--name-only", "-z", "--")...)
+	if err != nil {
+		return nil, err
+	}
+	wtNames := nulNames(wtOut)
+	cachedNames := nulNames(cachedOut)
+	unstaged := nameSet(nulNames(unstagedOut))
+	wt := nameSet(wtNames)
+	cached := nameSet(cachedNames)
+	for _, rel := range wtNames {
+		if _, inIndex := cached[rel]; !inIndex {
+			continue
+		}
+		if _, dirty := unstaged[rel]; dirty {
+			return nil, fmt.Errorf("tracked path %q has unique index and working-tree blobs the patch cannot both restore", rel)
+		}
+	}
+	var indexOnly []string
+	for _, rel := range cachedNames {
+		if _, inWT := wt[rel]; !inWT {
+			indexOnly = append(indexOnly, rel)
+		}
+	}
+	if len(indexOnly) == 0 {
+		return patch, nil
+	}
+	args := append([]string{"--literal-pathspecs"}, salvageDiffArgs("--cached", "HEAD", "--")...)
+	args = append(args, indexOnly...)
+	extra, err := salvageGit(ctx, path, args...)
+	if err != nil {
+		return nil, err
+	}
+	return joinPatches(patch, extra), nil
+}
+
 // captureLocalContent reads everything removal would destroy that Git does
-// not ignore: the tracked diff against HEAD (staged and unstaged, binary-safe)
-// and every untracked, non-ignored regular file. Symlinks and other entry
-// types are refused, because a bundle could not restore them faithfully.
+// not ignore: an applyable tracked diff against HEAD (working tree and
+// index-only staged blobs) and every untracked, non-ignored regular file.
+// Symlinks, other entry types, and paths whose index and working tree both
+// hold unique blobs are refused, because a bundle could not restore them
+// faithfully.
 func captureLocalContent(ctx context.Context, path string) (salvageCapture, error) {
 	c := salvageCapture{untracked: map[string][]byte{}}
-	patch, err := salvageGit(ctx, path, "diff", "--binary", "HEAD", "--")
+	patch, err := captureTrackedPatch(ctx, path)
 	if err != nil {
 		return c, err
 	}

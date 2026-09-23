@@ -1472,8 +1472,9 @@ absolute `destroy.salvage_root` that lies outside every root the class reclaims.
 Salvage preserves content before removing a judged tree whose `git status` is
 not empty. The worktree's unique local content is written into a new bundle
 under the salvage root:
-- the tracked diff against HEAD (`git diff --binary HEAD`, staged and unstaged,
-  at most 4 MiB);
+- the tracked diff against HEAD as an applyable patch (`git diff --no-color
+  --no-ext-diff --no-textconv --binary HEAD`, plus index-only staged blobs, at
+  most 4 MiB);
 - every untracked, non-ignored regular file (the whole bundle at most 64 MiB);
 - a `hostctl-salvage/1` manifest naming the worktree, branch, HEAD, and every
   file's size and SHA-256.
@@ -1483,9 +1484,10 @@ back and matched against its written digest before an atomic rename publishes
 it. The worktree's local content is then captured again. Only if it is
 byte-identical to what was bundled is the tree removed with
 `git worktree remove --force`. An oversized bundle, a symlink or special file
-among the untracked entries, a write or verification failure, or a tree that
-changed after capture keeps the worktree, and the action is a failure. Ignored
-content is never bundled; the ignored-allowlist and credential probes still
+among the untracked entries, a path whose index and working tree both hold
+unique blobs, a write or verification failure, or a tree that changed after
+capture keeps the worktree, and the action is a failure. Ignored content is
+never bundled; the ignored-allowlist and credential probes still
 gate it. Private operation state, locks and private refs still refuse before
 salvage. Retention of the salvage root belongs to an ordinary class over it.
 Omission keeps today's behaviour: a tree with tracked modifications is never
