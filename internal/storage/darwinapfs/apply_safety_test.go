@@ -234,6 +234,16 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "test capture scratch", ignore: "backend/_temp/\n", path: "backend/_temp/161cbc49-d8ec-4fe1-8d70-72cd6cc1ad84_exact.wav", content: "RIFF", safe: true},
 		{name: "local harness output", ignore: ".harness/\n", path: "desktop/macos/.harness/run.log", content: "ok", safe: true},
 		{name: "generated pr body", ignore: "PR_BODY.md\n", path: "PR_BODY.md", content: "body", safe: true},
+		{name: "tool-written local.properties", ignore: "app/android/local.properties\n", path: "app/android/local.properties", content: "## written by Android Studio\nsdk.dir=/sdk\nflutter.sdk=/flutter\n", safe: true},
+		{name: "local.properties carrying a key", ignore: "app/android/local.properties\n", path: "app/android/local.properties", content: "sdk.dir=/sdk\nMAPS_API_KEY=abc\n", wantCode: "ignored_content_not_allowlisted"},
+		{name: "android signing key.properties", ignore: "app/android/key.properties\n", path: "app/android/key.properties", content: "storePassword=x\n", wantCode: "ignored_credential_marker"},
+		{name: "flutter ephemeral", ignore: "app/ios/Flutter/ephemeral/\n", path: "app/ios/Flutter/ephemeral/flutter_lldbinit", content: "generated", safe: true},
+		{name: "ephemeral outside flutter", ignore: "notes/ephemeral/\n", path: "notes/ephemeral/todo.txt", content: "mine", wantCode: "ignored_content_not_allowlisted"},
+		{name: "flutter generated xcconfig", ignore: "app/ios/Flutter/Generated.xcconfig\n", path: "app/ios/Flutter/Generated.xcconfig", content: "FLUTTER_ROOT=/flutter", safe: true},
+		{name: "flutter plugin symlink farm", ignore: "app/ios/.symlinks/\n", path: "app/ios/.symlinks/plugins/share_plus/README", content: "plugin", safe: true},
+		{name: "typescript build info", ignore: "*.tsbuildinfo\n", path: "web/tsconfig.tsbuildinfo", content: "{}", safe: true},
+		{name: "distribution output", ignore: "dist/\n", path: "agent/dist/protocol.js", content: "generated", safe: true},
+		{name: "credential inside distribution output", ignore: "dist/\n", path: "agent/dist/.env", content: "TOKEN=x", wantCode: "ignored_credential_marker"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

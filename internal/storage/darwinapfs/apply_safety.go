@@ -62,35 +62,72 @@ func (ExecApplyProbeRunner) Run(ctx context.Context, name string, args ...string
 }
 
 var generatedArtifactComponents = map[string]string{
-	".build":                         "SwiftPM build products",
-	".dart_tool":                     "Dart tool state and build products",
-	"DerivedData":                    "Xcode derived build products",
-	"Pods":                           "CocoaPods installed dependencies",
-	"build":                          "language and application build products",
-	"node_modules":                   "package-manager installed dependencies",
-	"target":                         "Cargo and Maven build products",
-	".venv":                          "Python virtualenv",
-	"venv":                           "Python virtualenv",
-	".openapi-venv":                  "Python OpenAPI virtualenv",
-	"__pycache__":                    "Python bytecode cache",
-	".pytest_cache":                  "pytest cache",
-	".ruff_cache":                    "Ruff cache",
-	"fast-dev-bundles":               "local fast-development bundle stamps",
-	"local-signing":                  "local development signing metadata",
-	".flutter-plugins-dependencies":  "Flutter generated plugin metadata",
-	"GeneratedPluginRegistrant.java": "Flutter generated plugin registrant",
-	"_temp":                          "test capture and fixture scratch",
-	".harness":                       "local test-harness output",
-	"PR_BODY.md":                     "generated pull-request body",
-	"pr-body.md":                     "generated pull-request body",
-	".next":                          "Next.js build output",
-	"BUILD_ID":                       "Next.js build identity stamp",
+	".build":                          "SwiftPM build products",
+	".dart_tool":                      "Dart tool state and build products",
+	"DerivedData":                     "Xcode derived build products",
+	"Pods":                            "CocoaPods installed dependencies",
+	"build":                           "language and application build products",
+	"node_modules":                    "package-manager installed dependencies",
+	"target":                          "Cargo and Maven build products",
+	".venv":                           "Python virtualenv",
+	"venv":                            "Python virtualenv",
+	".openapi-venv":                   "Python OpenAPI virtualenv",
+	"__pycache__":                     "Python bytecode cache",
+	".pytest_cache":                   "pytest cache",
+	".ruff_cache":                     "Ruff cache",
+	"fast-dev-bundles":                "local fast-development bundle stamps",
+	"local-signing":                   "local development signing metadata",
+	".flutter-plugins-dependencies":   "Flutter generated plugin metadata",
+	"GeneratedPluginRegistrant.java":  "Flutter generated plugin registrant",
+	"_temp":                           "test capture and fixture scratch",
+	".harness":                        "local test-harness output",
+	"PR_BODY.md":                      "generated pull-request body",
+	"pr-body.md":                      "generated pull-request body",
+	".next":                           "Next.js build output",
+	"BUILD_ID":                        "Next.js build identity stamp",
+	"dist":                            "JavaScript and Python distribution build output",
+	"Generated.xcconfig":              "Flutter generated Xcode configuration",
+	"flutter_export_environment.sh":   "Flutter generated build environment",
+	"GeneratedPluginRegistrant.h":     "Flutter generated plugin registrant",
+	"GeneratedPluginRegistrant.m":     "Flutter generated plugin registrant",
+	"GeneratedPluginRegistrant.swift": "Flutter generated plugin registrant",
+	"generated_plugin_registrant.cc":  "Flutter generated plugin registrant",
+	"generated_plugin_registrant.h":   "Flutter generated plugin registrant",
+	"generated_plugins.cmake":         "Flutter generated plugin build list",
+	".pr-body.md":                     "generated pull-request body",
+	"firebase-debug.log":              "Firebase CLI log",
+	"firestore-debug.log":             "Firebase emulator log",
+	"database-debug.log":              "Firebase emulator log",
+	"pubsub-debug.log":                "Firebase emulator log",
+	"ui-debug.log":                    "Firebase emulator log",
+}
+
+// generatedArtifactSuffixes name generated files by extension.
+var generatedArtifactSuffixes = map[string]string{
+	".tsbuildinfo": "TypeScript incremental build state",
+}
+
+// generatedArtifactChildren are names that are generated only beneath a
+// specific parent: Flutter's per-platform ephemeral trees and the iOS/macOS
+// plugin symlink farm. Elsewhere the same name proves nothing.
+var generatedArtifactChildren = map[string]map[string]string{
+	"ephemeral": {"Flutter": "Flutter ephemeral platform build state", "flutter": "Flutter ephemeral platform build state"},
+	".symlinks": {"ios": "Flutter iOS plugin symlinks", "macos": "Flutter macOS plugin symlinks"},
+}
+
+// androidLocalPropertyKeys are the keys Android Studio and Flutter write into
+// local.properties. The file is also where projects keep API keys, so it is
+// accepted as generated only when every key is one of these.
+var androidLocalPropertyKeys = map[string]struct{}{
+	"sdk.dir": {}, "ndk.dir": {}, "cmake.dir": {}, "flutter.sdk": {}, "flutter.buildMode": {},
+	"flutter.versionName": {}, "flutter.versionCode": {}, "flutter.minSdkVersion": {},
+	"flutter.targetSdkVersion": {}, "flutter.compileSdkVersion": {},
 }
 
 var credentialMarkerNames = map[string]struct{}{
 	"service-account": {}, "service_account": {}, "service-account.json": {}, "service_account.json": {}, "service-accounts.json": {}, "service_accounts.json": {}, "service-account.yaml": {}, "service_account.yaml": {}, "service-account.key": {},
 	".aws": {}, ".docker": {}, ".env": {}, ".envrc": {}, ".gnupg": {}, ".kube": {}, ".netrc": {}, ".npmrc": {}, ".pypirc": {}, ".ssh": {},
-	"application_default_credentials.json": {}, "auth.json": {}, "credentials": {}, "credentials.json": {}, "google-services.json": {}, "googleservice-info.plist": {}, "id_ed25519": {}, "id_rsa": {}, "secrets": {}, "secrets.json": {},
+	"application_default_credentials.json": {}, "auth.json": {}, "key.properties": {}, "credentials": {}, "credentials.json": {}, "google-services.json": {}, "googleservice-info.plist": {}, "id_ed25519": {}, "id_rsa": {}, "secrets": {}, "secrets.json": {},
 }
 
 // ".env" as a suffix names environment files spelled "<profile>.env" (for
@@ -245,7 +282,7 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 		"ignored_content_probe": impl(map[string]any{
 			"mechanism":            "generated_directory_empty_tracked_and_unignored_sets_plus_shallow_credential_probe_otherwise_compact_ignored_listing",
 			"scope":                "exact_path_or_whole_subtree",
-			"allowlist":            "darwin-generated-artifacts@5",
+			"allowlist":            "darwin-generated-artifacts@6",
 			"credential_scope":     "generated_root_and_direct_child_entries",
 			"credential_max_depth": 2,
 			"compiled_bundles":     "contents_exempt_under_build_roots",
@@ -794,7 +831,7 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 			return nil
 		}
 		if !entry.IsDir() {
-			if allow.covers(child) {
+			if allow.covers(child) || generatedLocalProperties(path) {
 				return nil
 			}
 			if marker := ignoredCredentialMarker(child); marker != "" {
@@ -877,12 +914,54 @@ func withinLiteralPath(candidate, path string) bool {
 }
 
 func generatedArtifactPath(path string) bool {
-	for _, component := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+	components := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	for index, component := range components {
 		if _, ok := generatedArtifactComponents[component]; ok {
 			return true
 		}
+		for suffix := range generatedArtifactSuffixes {
+			if len(component) > len(suffix) && strings.HasSuffix(component, suffix) {
+				return true
+			}
+		}
+		if parents, ok := generatedArtifactChildren[component]; ok && index > 0 {
+			if _, ok := parents[components[index-1]]; ok {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+// generatedLocalProperties proves an ignored Android local.properties holds
+// only tool-written SDK locations. Any other key, an unreadable file, or one
+// larger than a local.properties can plausibly be refuses.
+func generatedLocalProperties(full string) bool {
+	if filepath.Base(full) != "local.properties" {
+		return false
+	}
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
+		return false
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+			continue
+		}
+		key, _, found := strings.Cut(line, "=")
+		if !found {
+			return false
+		}
+		if _, ok := androidLocalPropertyKeys[strings.TrimSpace(key)]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // dependencyTreePath distinguishes SDK module and fixture names from secret

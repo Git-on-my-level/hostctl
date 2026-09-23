@@ -1189,8 +1189,17 @@ source-tree credential markers remain protected. Any timeout, unreadable require
 directory, ambiguous result or entry-budget overflow in the required probe scope
 MUST refuse. Intentional depth pruning is declared assurance, not a claim to have
 inspected deeper entries. No content scan may veto an allowlisted artifact.
-The Darwin capability versions this rule as `darwin-git-ignored-content@7`,
-reports its depth and bundle exemption, and retains `darwin-generated-artifacts@5`.
+The Darwin capability versions this rule as `darwin-git-ignored-content@8`,
+reports its depth and bundle exemption, and uses `darwin-generated-artifacts@6`.
+
+An allowlist entry names a generated artifact by basename, by extension, or by
+basename beneath one specific parent where the bare name proves nothing
+(Flutter's `ephemeral` under `Flutter/`, the plugin `.symlinks` farm under
+`ios/` or `macos/`). One file is admitted by structure rather than name:
+Android's `local.properties` counts as generated only while every key is a
+tool-written SDK location, because it is also where projects keep API keys; any
+other key refuses. `key.properties`, the Android signing configuration, is a
+credential marker.
 
 Protection remains an existing on-disk authority. Adapters recognize configured
 protect and disposable marker polarities, report their evidence, and refuse
