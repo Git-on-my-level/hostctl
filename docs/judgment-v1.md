@@ -46,10 +46,15 @@ non-force Git removal is retained and dirty trees can remain eligible but fail
 removal. Never interpret the model's reason as proof of uploaded dirty content.
 
 The default batch is at most 20 candidates per class. Result and envelope report
-limits, and a cursor rotates the next fresh tick past the previous batch. Each
-successful batch replaces its document, so omitted paths are unevaluated and old
-verdicts never gain renewed lifetime. The document expires after six hours or the
-shorter configured `max_age_seconds`. Read errors, expiry, policy changes and
+limits, and a cursor rotates the next fresh tick past the previous batch. Slots
+go only where a verdict can be used: a tree too young to pass the age gate before
+a verdict issued now would expire is skipped (`deferred_young`). A tree already
+holding an unexpired reclaim verdict whose state binding still matches is not
+re-judged. Each successful publication carries such verdicts forward unchanged,
+keeping their original `judged_at` (`carried`), so admissions accumulate across
+batches instead of being replaced every tick. Each verdict expires at its own
+`judged_at` plus the lesser of six hours and `max_age_seconds`, so carrying never
+renews lifetime. The document itself expires on the same bound. Read errors, expiry, policy changes and
 model mismatch withhold admission. A failed publisher never writes reclaim;
 some refusals preserve a still-fresh prior document until its original expiry.
 
