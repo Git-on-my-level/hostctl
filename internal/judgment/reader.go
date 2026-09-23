@@ -27,6 +27,7 @@ const (
 
 // HostPublisher attests a document whose every verdict is host-decided.
 var HostPublisher = Publisher{Provider: "hostctl", Model: "host-evidence-v1"}
+
 const DefaultTTL = 21600
 const MaxDocument = 4 << 20
 
