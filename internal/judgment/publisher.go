@@ -154,6 +154,10 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 		return d, "judgment_publisher_unavailable", errors.New("publisher executable omp must be on PATH or in ~/.bun/bin or ~/.local/bin")
 	}
 	verdicts, observed, code, err := runPublisher(ctx, policy, evidence, readStream)
+	if code == "judgment_document_invalid" {
+		// One retry for unusable text from a correctly attributed run.
+		verdicts, observed, code, err = runPublisher(ctx, policy, evidence, readStream)
+	}
 	if err != nil {
 		d.Publisher = observed
 		// Invalidate older reclaim admissions after an observed bad run; doctor
@@ -245,10 +249,7 @@ func firstPerPath(verdicts []Verdict) []Verdict {
 func runPublisher(ctx context.Context, policy []byte, evidence []Evidence, readStream func([]Evidence) []byte) ([]Verdict, Publisher, string, error) {
 	if readStream != nil {
 		verdicts, observed, err := parseStream(readStream(evidence))
-		if err != nil {
-			return verdicts, observed, "judgment_publisher_model_mismatch", err
-		}
-		return verdicts, observed, "", nil
+		return verdicts, observed, parseFailureCode(err), err
 	}
 	pack, _ := json.Marshal(struct {
 		PolicyDigest string     `json:"policy_digest"`
@@ -274,10 +275,19 @@ func runPublisher(ctx context.Context, policy []byte, evidence []Evidence, readS
 		return nil, Publisher{}, "judgment_publisher_unavailable", publisherFailure(err)
 	}
 	verdicts, observed, err := parseStream(out)
-	if err != nil {
-		return verdicts, observed, "judgment_publisher_model_mismatch", err
+	return verdicts, observed, parseFailureCode(err), err
+}
+
+func parseFailureCode(err error) string {
+	var malformed *malformedOutput
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &malformed):
+		return "judgment_document_invalid"
+	default:
+		return "judgment_publisher_model_mismatch"
 	}
-	return verdicts, observed, "", nil
 }
 
 // reconcileVerdicts verifies every verdict names a known candidate with an
@@ -337,6 +347,26 @@ func reconcileVerdicts(verdicts []Verdict, byPath map[string]Evidence) ([]Verdic
 
 // Only assistant message metadata attests a provider/model. A string echoed in
 // a prompt, tool result, or verdict is not publisher provenance.
+// malformedOutput is a completed, correctly attributed publisher run whose
+// text is not a usable verdict object. It is not a model substitution, so it
+// does not invalidate the previous document; it is retried once.
+type malformedOutput struct{ err error }
+
+func (m *malformedOutput) Error() string { return m.err.Error() }
+func (m *malformedOutput) Unwrap() error { return m.err }
+
+func firstJSONObject(text string) ([]byte, error) {
+	i := strings.Index(text, "{")
+	if i < 0 {
+		return nil, errors.New("publisher text holds no JSON object")
+	}
+	var raw json.RawMessage
+	if err := json.NewDecoder(strings.NewReader(text[i:])).Decode(&raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 func parseStream(data []byte) ([]Verdict, Publisher, error) {
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
 	scanner.Buffer(make([]byte, 4096), MaxDocument)
@@ -399,17 +429,22 @@ func parseStream(data []byte) ([]Verdict, Publisher, error) {
 	if scanner.Err() != nil || !completed {
 		return nil, observed, errors.New("publisher model provenance or completion missing")
 	}
-	if i, j := strings.Index(text, "{"), strings.LastIndex(text, "}"); i >= 0 && j > i {
-		text = text[i : j+1]
+	// The model sometimes follows its answer with a second object or prose
+	// containing braces. Take the first complete JSON value only; strict
+	// decoding of that value still rejects duplicate members, and every
+	// verdict is reconciled against host evidence afterwards.
+	first, err := firstJSONObject(text)
+	if err != nil {
+		return nil, observed, &malformedOutput{err}
 	}
 	var result struct {
 		Verdicts []Verdict `json:"verdicts"`
 	}
-	if err := strictjson.Decode([]byte(text), &result); err != nil {
-		return nil, observed, err
+	if err := strictjson.Decode(first, &result); err != nil {
+		return nil, observed, &malformedOutput{err}
 	}
 	if result.Verdicts == nil {
-		return nil, observed, errors.New("verdict list absent")
+		return nil, observed, &malformedOutput{errors.New("verdict list absent")}
 	}
 	return result.Verdicts, observed, nil
 }
