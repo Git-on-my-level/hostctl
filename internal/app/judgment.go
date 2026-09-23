@@ -39,7 +39,18 @@ type judgeClassResult struct {
 	// DeferredYoung counts candidates skipped because no verdict issued now
 	// would outlive the time they need to pass the age gate.
 	DeferredYoung int `json:"deferred_young"`
+	// HostDecided counts verdicts decided from host evidence without the model.
+	HostDecided int `json:"host_decided"`
+	// ModelJudged counts candidates sent to the model in this run.
+	ModelJudged int `json:"model_judged"`
+	// ModelDeferred counts candidates that needed the model beyond max_items.
+	ModelDeferred int `json:"model_deferred"`
 }
+
+// judgeHostPassMax bounds how many candidates one judge run collects host
+// evidence for. Collection runs bounded git status and containment probes, so
+// the window rotates across runs rather than sweeping every tree each tick.
+const judgeHostPassMax = 150
 
 func (a *App) runStorageJudge(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
 	envelope.SideEffectClass = "local_operational_write"
@@ -68,9 +79,8 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	}
 	result := judgeResult{Classes: []judgeClassResult{}}
 	envelope.Result = result
-	if !judgment.Available() {
-		return envelope, envelope.Fail(contract.ExitRefusal, "judgment_publisher_unavailable", "the installed publisher omp must be on PATH or in ~/.bun/bin or ~/.local/bin", nil)
-	}
+	// The publisher is needed only for candidates host evidence cannot decide;
+	// its absence is reported after host verdicts are published.
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	fetched := map[string]error{}
@@ -139,22 +149,55 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if max == 0 {
 			max = 20
 		}
-		limited := len(paths) > max
+		// Host evidence decides most candidates without the model: no origin
+		// citation (retain), incomplete evidence (uncertain), or clean and
+		// contained in origin (reclaim). One pass collects a bounded rotating
+		// window; only candidates with origin evidence and local changes need
+		// the model, and max_items bounds that set alone.
+		total := len(paths)
+		pass := paths
+		if len(pass) > judgeHostPassMax {
+			pass = pass[:judgeHostPassMax]
+		}
+		host := []judgment.Verdict{}
+		evidence := []judgment.Evidence{}
+		modelDeferred := 0
+		// The cursor stops before the first candidate deferred for want of a
+		// model slot, so the next run starts there instead of rotating past it.
+		firstDeferred := -1
+		visited := 0
+		for i, p := range pass {
+			if ctx.Err() != nil {
+				break
+			}
+			visited = i + 1
+			e := judgment.Collect(ctx, p, fetched)
+			if v, decided := judgment.HostVerdict(e); decided {
+				host = append(host, v)
+				continue
+			}
+			if len(evidence) >= max {
+				modelDeferred++
+				if firstDeferred < 0 {
+					firstDeferred = i
+				}
+				continue
+			}
+			evidence = append(evidence, e)
+		}
+		limited := visited < total || modelDeferred > 0
 		if limited {
-			reason := "judgment max_items capped this run; remaining candidates await the next tick"
+			reason := "judgment host pass or max_items capped this run; remaining candidates await the next tick"
 			envelope.Limits.Limited = true
 			envelope.Limits.Reason = &reason
 		}
-		total := len(paths)
-		if limited {
-			paths = paths[:max]
-		}
-		evidence := []judgment.Evidence{}
-		for _, p := range paths {
-			evidence = append(evidence, judgment.Collect(ctx, p, fetched))
-		}
-		if len(paths) > 0 {
-			last = paths[len(paths)-1]
+		switch {
+		case firstDeferred > 0:
+			last = pass[firstDeferred-1]
+		case firstDeferred == 0:
+			// Keep the previous cursor; the first candidate waits for a slot.
+		case visited > 0:
+			last = pass[visited-1]
 		}
 		live := map[string]bool{}
 		for _, c := range all {
@@ -166,17 +209,19 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				kept = append(kept, v)
 			}
 		}
-		_, code, err := judgment.Publish(ctx, j.Document, j.AuthorityID, policy, evidence, kept, last, a.Now(), nil)
+		_, code, err := judgment.Publish(ctx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil)
+		classResult := judgeClassResult{Class: name, Document: j.Document, Candidates: total, Published: len(host) + len(evidence), Limited: limited, Carried: len(kept), DeferredYoung: deferred, HostDecided: len(host), ModelJudged: len(evidence), ModelDeferred: modelDeferred}
 		if err != nil {
+			result.Classes = append(result.Classes, classResult)
 			envelope.Result = result
-			details := map[string]any{"class": name, "reason": err.Error()}
+			details := map[string]any{"class": name, "reason": err.Error(), "host_decided": len(host), "model_judged": len(evidence), "document_written": true}
 			var failure *judgment.PublisherFailure
 			if errors.As(err, &failure) {
 				details["publisher_failure"] = failure
 			}
-			return envelope, envelope.Fail(contract.ExitRefusal, code, "judgment publication failed closed", details)
+			return envelope, envelope.Fail(contract.ExitRefusal, code, "the model run failed closed; host verdicts were published", details)
 		}
-		result.Classes = append(result.Classes, judgeClassResult{name, j.Document, total, len(evidence), limited, len(kept), deferred})
+		result.Classes = append(result.Classes, classResult)
 		result.Limited = result.Limited || limited
 	}
 	envelope.Result = result
@@ -261,6 +306,14 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 		// access: require a fresh successful publisher document as runtime evidence.
 		if !judgment.Available() || !p.Answering {
 			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", "publisher readiness needs omp on PATH and a fresh verified judge run", details})
+		} else if p.Document.ModelFailure != "" {
+			// Host verdicts kept flowing, so the document is fresh; candidates
+			// that need the model are waiting on a failed publisher.
+			failed := map[string]any{"model_failure": p.Document.ModelFailure}
+			for k, v := range details {
+				failed[k] = v
+			}
+			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", "the latest judge run published host verdicts but its model run failed", failed})
 		}
 	}
 	if !has {

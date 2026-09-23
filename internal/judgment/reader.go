@@ -15,6 +15,18 @@ import (
 )
 
 const Protocol = "judgment-v1"
+
+// Verdict sources. A host verdict is decided deterministically by hostctl from
+// host-collected evidence, without the model; a model verdict (or an absent
+// source, for documents written before sources existed) came from the
+// attested publisher.
+const (
+	SourceHost  = "host"
+	SourceModel = "model"
+)
+
+// HostPublisher attests a document whose every verdict is host-decided.
+var HostPublisher = Publisher{Provider: "hostctl", Model: "host-evidence-v1"}
 const DefaultTTL = 21600
 const MaxDocument = 4 << 20
 
@@ -33,6 +45,8 @@ type Verdict struct {
 	// into a later document keeps its original time and expires on its own
 	// TTL, so carrying never renews it. Absent means the document's time.
 	JudgedAt string `json:"judged_at,omitempty"`
+	// Source is "host" for a deterministic hostctl decision, else the model.
+	Source string `json:"source,omitempty"`
 }
 type Document struct {
 	Protocol     string    `json:"protocol"`
@@ -43,6 +57,10 @@ type Document struct {
 	Publisher    Publisher `json:"publisher"`
 	Verdicts     []Verdict `json:"verdicts"`
 	LastPath     string    `json:"last_path,omitempty"`
+	// ModelFailure is the closed code of a publisher run that failed while
+	// this document was written. Host verdicts were still published; the
+	// candidates that needed the model wait.
+	ModelFailure string `json:"model_failure,omitempty"`
 }
 type Answer struct {
 	Decision    string
@@ -77,7 +95,8 @@ func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Pro
 	if d.Protocol != Protocol || d.AuthorityID != authority || authority == "" || d.Verdicts == nil || len(d.PolicyDigest) != 64 || d.PolicyDigest != policyDigest || d.TTLSeconds <= 0 || d.TTLSeconds > DefaultTTL {
 		return fail("judgment_document_invalid", "judgment protocol, authority, policy digest, verdicts, or TTL differs from its contract")
 	}
-	if d.Publisher.Provider != "zai" || d.Publisher.Model != "glm-5.3-flash" {
+	hostOnly := d.Publisher == HostPublisher
+	if !hostOnly && (d.Publisher.Provider != "zai" || d.Publisher.Model != "glm-5.3-flash") {
 		return fail("judgment_publisher_model_mismatch", "publisher did not attest the required provider and model")
 	}
 	at, err := time.Parse(time.RFC3339Nano, d.GeneratedAt)
@@ -103,6 +122,12 @@ func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Pro
 			return fail("judgment_document_invalid", "invalid or duplicate candidate verdict")
 		}
 		seen[v.Path] = true
+		if v.Source != "" && v.Source != SourceHost && v.Source != SourceModel {
+			return fail("judgment_document_invalid", "verdict source is not host or model")
+		}
+		if hostOnly && v.Source != SourceHost {
+			return fail("judgment_publisher_model_mismatch", "a host-attested document carries a model verdict")
+		}
 		if v.Decision == "reclaim" && (len(v.RemoteEvidence) == 0 || len(v.StateDigest) != 64) {
 			return fail("judgment_document_invalid", "reclaim lacks remote evidence or local state binding")
 		}

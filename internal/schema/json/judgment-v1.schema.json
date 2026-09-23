@@ -42,10 +42,16 @@
       ],
       "properties": {
         "provider": {
-          "const": "zai"
+          "enum": [
+            "zai",
+            "hostctl"
+          ]
         },
         "model": {
-          "const": "glm-5.3-flash"
+          "enum": [
+            "glm-5.3-flash",
+            "host-evidence-v1"
+          ]
         }
       }
     },
@@ -90,6 +96,12 @@
           "judged_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "source": {
+            "enum": [
+              "host",
+              "model"
+            ]
           }
         },
         "allOf": [
@@ -117,6 +129,10 @@
     },
     "last_path": {
       "type": "string"
+    },
+    "model_failure": {
+      "type": "string",
+      "minLength": 1
     }
   }
 }

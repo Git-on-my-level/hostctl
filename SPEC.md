@@ -1743,6 +1743,32 @@ TTL is shorter than the one being written carries nothing. Only reclaim is
 carried. A failed or model-mismatched run still publishes no reclaim, carried or
 new. A `judged_at` later than its document is invalid.
 
+Host evidence decides what needs no judgment. Each run collects host evidence
+for a bounded rotating window of at most 150 candidates. From that evidence
+alone, and marked `source: host`:
+- incomplete evidence (a fetch, containment or local probe failed) is
+  `uncertain`, because a reclaim could not be reconciled against it anyway;
+- no origin ref containing HEAD is `retain`, because reclaim requires a
+  verbatim origin citation;
+- a tree whose `git status` is empty (no tracked change, no untracked file) and
+  whose HEAD origin contains is `reclaim`, citing the host's own containment
+  observation.
+
+Only candidates with origin evidence and local changes go to the publisher, and
+`max_items` bounds that set alone. The rotation cursor stops before the first
+candidate deferred for want of a model slot. A document whose every verdict is
+host-decided is attested by the publisher `hostctl`/`host-evidence-v1`. When
+model verdicts are present, the attested model publisher must match, either
+from this run or, for carried model verdicts, from the run that produced them.
+
+A failed model run still publishes this run's host verdicts and the carried
+verdicts, records its closed code in `model_failure`, and exits as a refusal.
+It never publishes a new model verdict, and doctor reports
+`judgment_publisher_unavailable` for a fresh document that carries
+`model_failure`. An observed model substitution also drops every carried model
+verdict. Thus a publisher outage stops only the candidates that genuinely need
+judgment. Results report `host_decided`, `model_judged` and `model_deferred`.
+
 `judgment-v1.schema.json` defines the document. It is an owned mode-0600 regular
 file, atomically replaced and bounded to 4 MiB. Unknown/duplicate members,
 duplicate paths, symlinks, invalid mode, mismatched policy/authority/model, future
@@ -1775,7 +1801,8 @@ candidates without fresh verdicts. Executable/key presence alone does not prove
 publisher usability: a fresh verified run is required. Remediation names
 `storage judge` and the supervisor plan/apply install and enable flow. Judge
 exits 0 after verified publication (possibly capped), 2 on publication/selection
-refusal, and 4 for a non-ready config. A failed run never publishes reclaim.
+refusal, and 4 for a non-ready config. A failed model run never publishes a
+model reclaim; host-decided reclaims are published as described above.
 This is a new admission protocol, not a claim of parity with another tool; real
 host comparison evidence remains governed by §3.
 

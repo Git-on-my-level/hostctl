@@ -48,6 +48,18 @@
           "deferred_young": {
             "type": "integer",
             "minimum": 0
+          },
+          "host_decided": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model_judged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model_deferred": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }
