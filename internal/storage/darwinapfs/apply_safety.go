@@ -130,9 +130,7 @@ var credentialMarkerNames = map[string]struct{}{
 	"application_default_credentials.json": {}, "auth.json": {}, "key.properties": {}, "credentials": {}, "credentials.json": {}, "google-services.json": {}, "googleservice-info.plist": {}, "id_ed25519": {}, "id_rsa": {}, "secrets": {}, "secrets.json": {},
 }
 
-// ".env" as a suffix names environment files spelled "<profile>.env" (for
-// example ".dev.env" or "prod.env"), which carry the same secrets as ".env.<profile>".
-var credentialMarkerSuffixes = []string{".env", ".jks", ".key", ".keystore", ".p12", ".pem", ".pfx"}
+var credentialMarkerSuffixes = []string{".jks", ".key", ".keystore", ".p12", ".pem", ".pfx"}
 
 func (a *Adapter) probeContext() (context.Context, context.CancelFunc) {
 	timeout := a.Timeout
@@ -1029,7 +1027,10 @@ func credentialMarkerWithDependencyPolicy(path string, dependency bool) string {
 			}
 			return component
 		}
-		if strings.HasPrefix(lower, ".env.") {
+		// ".<profile>.env" (for example ".dev.env") carries the same secrets as
+		// ".env.<profile>". Undotted "*.env" names are left to other rules:
+		// Flutter writes ephemeral/flutter_native_integration.env on every build.
+		if strings.HasPrefix(lower, ".env.") || (len(lower) > len(".env")+1 && strings.HasPrefix(lower, ".") && strings.HasSuffix(lower, ".env")) {
 			if packagedNodeModulesDotenv(components, index, lower) {
 				continue
 			}

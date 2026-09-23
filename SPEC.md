@@ -1463,7 +1463,7 @@ verdict. Opting in never refuses a candidate that needs no waiver.
 The comparison runs at the same apply boundary as every other worktree gate, on
 the exact bytes about to be removed. Omission keeps every veto unchanged. The
 darwin adapter reports this as `darwin-ignored-copies-of-primary@1`, and its
-credential-marker set also names `<profile>.env` spellings (`.dev.env`), which
+credential-marker set also names dotted `.<profile>.env` spellings (`.dev.env`), which
 a judged reclaim would otherwise have treated as unknown drafts
 (`darwin-git-ignored-content@8`).
 

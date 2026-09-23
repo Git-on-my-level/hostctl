@@ -238,6 +238,8 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 		{name: "local.properties carrying a key", ignore: "app/android/local.properties\n", path: "app/android/local.properties", content: "sdk.dir=/sdk\nMAPS_API_KEY=abc\n", wantCode: "ignored_content_not_allowlisted"},
 		{name: "android signing key.properties", ignore: "app/android/key.properties\n", path: "app/android/key.properties", content: "storePassword=x\n", wantCode: "ignored_credential_marker"},
 		{name: "flutter ephemeral", ignore: "app/ios/Flutter/ephemeral/\n", path: "app/ios/Flutter/ephemeral/flutter_lldbinit", content: "generated", safe: true},
+		{name: "flutter ephemeral native integration env", ignore: "app/ios/Flutter/ephemeral/\n", path: "app/ios/Flutter/ephemeral/flutter_native_integration.env", content: "FLUTTER_ROOT=/flutter", safe: true},
+		{name: "dotted profile env", ignore: ".dev.env\n", path: ".dev.env", content: "API_KEY=x", wantCode: "ignored_credential_marker"},
 		{name: "ephemeral outside flutter", ignore: "notes/ephemeral/\n", path: "notes/ephemeral/todo.txt", content: "mine", wantCode: "ignored_content_not_allowlisted"},
 		{name: "flutter generated xcconfig", ignore: "app/ios/Flutter/Generated.xcconfig\n", path: "app/ios/Flutter/Generated.xcconfig", content: "FLUTTER_ROOT=/flutter", safe: true},
 		{name: "flutter plugin symlink farm", ignore: "app/ios/.symlinks/\n", path: "app/ios/.symlinks/plugins/share_plus/README", content: "plugin", safe: true},
