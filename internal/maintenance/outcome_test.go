@@ -16,6 +16,7 @@ func TestPartialHealthRequiresCompleteFaultEvidence(t *testing.T) {
 	}{
 		{"legacy unknown", nil, false, "unknown"},
 		{"safe retention", &OutcomeDetails{SummaryKnown: true, Skipped: 2, GateReasons: map[string]int{"open_handle_present": 2}}, true, "clear"},
+		{"git admin companion", &OutcomeDetails{SummaryKnown: true, Skipped: 11, GateReasons: map[string]int{"worktree_admin_owned": 11}}, true, "clear"},
 		{"failure with progress", &OutcomeDetails{SummaryKnown: true, Failed: 1}, false, "failed"},
 		{"uncertain with progress", &OutcomeDetails{SummaryKnown: true, Uncertain: 1}, false, "uncertain"},
 		{"unknown gate", &OutcomeDetails{SummaryKnown: true, Skipped: 1, GateReasons: map[string]int{"future_gate": 1}}, false, "clear"},

@@ -608,7 +608,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 				}
 				if action.Scope == storageplan.ScopeAdministrative && current.Storage != nil && current.Storage.Classes[action.Class].Judgment != nil {
 					report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-					report.Reason = "judged worktree administrative state is owned by non-force git worktree remove; it is never unlinked separately"
+					report.Reason = "worktree_admin_owned: judged worktree administrative state is owned by non-force git worktree remove; it is never unlinked separately"
 					break
 				}
 				stat, ok := info.Sys().(*syscall.Stat_t)
