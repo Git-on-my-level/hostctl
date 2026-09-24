@@ -142,11 +142,12 @@ class ReceiptMonitoring(unittest.TestCase):
         self.assertEqual([item["age_seconds"] for item in historical["scope_evidence"]], [130, 130])
         # An unavailable host must not be mistaken for a recovery.
         self.assertNotIn("RECOVERY", " ".join(monitor.policy([unavailable], state, self.now + 180)))
-        # Two confirmed transport failures alert; a fresh verified GREEN
-        # observation is the only recovery.
-        self.assertTrue(state["hosts"]["test-host"]["alerting"])
+        # Transport failures no longer page by themselves (digest-only);
+        # escalation needs 4+ consecutive checks of a host that stays dark.
+        self.assertFalse(state["hosts"]["test-host"]["alerting"])
+        # Nothing was paging, so the return to green is silent here.
         green_again = monitor.classify(self.env, self.host, self.now + 240)
-        self.assertIn("RECOVERY", monitor.policy([green_again], state, self.now + 240)[0])
+        self.assertEqual(monitor.policy([green_again], state, self.now + 240), [])
 
     def test_legacy_alert_state_survives_unverified_observation(self):
         state = {"hosts": {"test-host": {
@@ -155,12 +156,22 @@ class ReceiptMonitoring(unittest.TestCase):
             "failure_signature": "UNREACHABLE:activity_unavailable",
             "last_alerted_at": self.at,
         }}}
+        # Transport faults are digest-only now: a legacy armed alert closes
+        # quietly. The streak survives, so if the host stays dark the
+        # 4-check escalation re-pages it.
         rec = {"host": "test-host", "state": "UNREACHABLE",
                "faults": ["ssh_timeout"], "availability": "unavailable",
                "maintenance_state": "UNKNOWN"}
-        self.assertIn("ALERT", monitor.policy([rec], state, self.now + 60)[0])
-        self.assertTrue(state["hosts"]["test-host"]["alerting"])
+        self.assertEqual(monitor.policy([rec], state, self.now + 60), [])
+        self.assertFalse(state["hosts"]["test-host"]["alerting"])
         self.assertEqual(state["hosts"]["test-host"]["bad_streak"], 3)
+        # A page-worthy signature on a legacy-armed host still re-pages
+        # immediately (streak already ≥2): narrowed, not page-worthy.
+        rec["state"], rec["faults"] = "FAILING", ["activity_command_failed"]
+        lines = monitor.policy([rec], state, self.now + 120)
+        self.assertTrue(lines and "ALERT" in lines[0])
+        self.assertTrue(state["hosts"]["test-host"]["alerting"])
+        self.assertEqual(state["hosts"]["test-host"]["bad_streak"], 4)
 
     def test_transport_and_command_failures_are_distinct(self):
         with mock.patch.object(monitor, "run_bounded", return_value=(None, "ssh_timeout")):
@@ -308,6 +319,71 @@ class ObserveOnlyImportMutation(unittest.TestCase):
                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((root / "__pycache__").exists())
+
+
+class AlertNoisePolicy(unittest.TestCase):
+    def _run(self, faults, state, now, st="FAILING"):
+        rec = dict(host="test-host", state=st, faults=list(faults),
+                   maintenance_state="FAILING" if st == "FAILING" else "UNKNOWN",
+                   availability="unavailable" if st == "UNREACHABLE" else "available")
+        return monitor.policy([rec], state, now)
+
+    def test_clean_partial_never_pages_and_closes_quietly(self):
+        state = {"hosts": {"test-host": {
+            "alerting": True, "failure_signature": "FAILING:whole_host:partial:failed"}}}
+        self.assertEqual(self._run(["whole_host:partial:clear"], state, 1800000000), [])
+        self.assertFalse(state["hosts"]["test-host"]["alerting"])
+
+    def test_lone_ssh_failure_does_not_page(self):
+        state = {}
+        self.assertEqual(
+            self._run(["ssh_or_command_failed"], state, 1800000000, st="UNREACHABLE"), [])
+
+    def test_reachable_host_in_clean_partial_never_escalates(self):
+        state = {}
+        for i in range(8):
+            self.assertEqual(
+                self._run(["whole_host:partial:clear"], state, 1800000000+i*3600), [])
+        self.assertFalse(state["hosts"]["test-host"].get("escalated", False))
+
+    def test_persistent_unreachability_escalates_once_per_day(self):
+        state = {}
+        now = 1800000000
+        for i in range(3):
+            self.assertEqual(
+                self._run(["ssh_or_command_failed"], state, now+i*3600, st="UNREACHABLE"), [])
+        escalated = self._run(["ssh_or_command_failed"], state, now+3*3600, st="UNREACHABLE")
+        self.assertTrue(escalated and "ALERT" in escalated[0])
+        for i in range(4, 27):
+            self.assertEqual(
+                self._run(["ssh_or_command_failed"], state, now+i*3600, st="UNREACHABLE"), [])
+        reescalated = self._run(["ssh_or_command_failed"], state, now+27*3600, st="UNREACHABLE")
+        self.assertTrue(reescalated and "ALERT" in reescalated[0])
+
+    def test_recovery_after_escalation_announces_once(self):
+        state = {}
+        now = 1800000000
+        for i in range(4):
+            self._run(["ssh_or_command_failed"], state, now+i*3600, st="UNREACHABLE")
+        recovery = monitor.policy(
+            [dict(host="test-host", state="GREEN", faults=[], maintenance_state="GREEN",
+                  availability="available")], state, now+5*3600)
+        self.assertIn("RECOVERY", " ".join(recovery))
+
+    def test_mixed_fault_still_pages_after_two_checks(self):
+        faults = ["whole_host:partial:clear", "whole_host:stale_or_invalid_time"]
+        state = {}
+        self.assertEqual(self._run(faults, state, 1800000000), [])
+        self.assertIn("ALERT", self._run(faults, state, 1800000600)[0])
+
+    def test_daily_rollup_green_and_degraded(self):
+        green = dict(host="a", state="GREEN", faults=[], maintenance_state="GREEN")
+        bad = dict(host="b", state="FAILING", faults=["whole_host:partial:clear"],
+                   maintenance_state="FAILING")
+        state = {}
+        self.assertIn("ROLLUP fleet=DEGRADED", monitor.maybe_rollup([green, bad], state, 1800000000))
+        self.assertEqual(monitor.maybe_rollup([green, bad], state, 1800003600), None)
+        self.assertIn("ROLLUP fleet=GREEN", monitor.maybe_rollup([green, green], state, 1800003700))
 
 
 if __name__ == "__main__":

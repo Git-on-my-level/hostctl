@@ -387,6 +387,57 @@ def _actionable_scheduler_faults(record, scheduler):
     return faults
 
 
+DIGEST_ONLY_FAULTS = re.compile(
+    r"^(?:.+:)?(?:partial|no_progress):clear$"
+    r"|^(?:scheduler:)?ssh_(?:or_command_failed|timeout|unavailable)$")
+
+
+def _digest_only(faults):
+    """Degraded-but-working evidence that reports, but never pages.
+
+    A clean partial (the reaper cleared something, failed nothing) is
+    maintenance in progress, and a lone failed SSH probe is a sleeping
+    laptop. Both previously produced ALERT pages plus RECOVERY pairs on
+    every nap, which drowned the page-worthy faults.
+    """
+    return bool(faults) and all(DIGEST_ONLY_FAULTS.match(f) for f in faults)
+
+
+def _failing_hosts(records):
+    return [r for r in records
+            if r.get("state") in ("FAILING", "UNREACHABLE")
+            or r.get("maintenance_state") in ("FAILING", "UNKNOWN")]
+
+
+def rollup(records, severity):
+    total = len(records)
+    if severity == "GREEN":
+        return f"[hostctl] ROLLUP fleet=GREEN {total}/{total} hosts green"
+    failing = _failing_hosts(records)
+    names = "; ".join(
+        r["host"] + " " + r["state"] + ":" + ",".join(r.get("faults", []))[:80]
+        for r in failing)
+    return (f"[hostctl] ROLLUP fleet=DEGRADED {total-len(failing)}"
+            f"/{total} hosts green; failing: {names}")
+
+
+def maybe_rollup(records, state, now):
+    """Publish one bounded fleet line per day, or when severity changes.
+
+    After the noise policy below, hourly silence means "no page-worthy
+    change", which is indistinguishable from a dead cron job; the daily
+    line makes known-good observable without resuming per-fault chatter.
+    """
+    snapshot = state.setdefault("rollup", {})
+    severity = "DEGRADED" if _failing_hosts(records) else "GREEN"
+    last = stamp(snapshot.get("last_sent_at"))
+    if (last is not None and 0 <= now-last < 86400
+            and snapshot.get("last_severity") == severity):
+        return None
+    snapshot.update(last_sent_at=iso_at(now), last_severity=severity)
+    return rollup(records, severity)
+
+
 def _attach_supervisor(record, host):
     scheduler = observe_supervisor(host)
     record["scheduler"] = scheduler
@@ -508,14 +559,34 @@ def policy(records, state, now):
             old["bad_streak"] = 0
             continue
         if not bad and maintenance_state == "GREEN" and availability == "available":
-            if old.get("alerting"):
+            if old.get("alerting") or old.get("escalated"):
                 lines.append(f"[hostctl] RECOVERY {rec['host']} -> GREEN")
-            old.update(alerting=False, bad_streak=0, failure_signature=None)
+            old.update(alerting=False, escalated=False, bad_streak=0, failure_signature=None)
             continue
         old["bad_streak"] = old.get("bad_streak", 0)+1
         signature = rec["state"]+":"+",".join(rec["faults"])
         last_alert = stamp(old.get("last_alerted_at"))
         same = old.get("alerting") and old.get("failure_signature") == signature
+        # Digest-only evidence (a clean partial, a lone failed SSH probe)
+        # never opens an incident and silently closes a paged one -- a
+        # narrowing fault is not a recovery worth a message. It still ticks
+        # bad_streak; a mixed or page-worthy fault then needs two
+        # consecutive bad checks before it pages. Only hosts that stay
+        # unreachable (not merely partially cleared) escalate at 4+
+        # consecutive checks, once, then daily -- a sleeping laptop must
+        # not page, but a host that stays dark is the thing to surface.
+        if _digest_only(rec["faults"]):
+            if old.get("alerting"):
+                old.update(alerting=False, failure_signature=None)
+            stays_dark = rec.get("availability") in ("unavailable", "unknown")
+            if stays_dark and old["bad_streak"] >= 4:
+                last_alert = stamp(old.get("last_alerted_at"))
+                if not (old.get("escalated") and last_alert is not None
+                        and 0 <= now-last_alert < 86400):
+                    lines.append(f"[hostctl] ALERT {rec['host']} {signature}")
+                    old.update(escalated=True, failure_signature=signature,
+                               last_alerted_at=datetime.fromtimestamp(now, timezone.utc).isoformat())
+            continue
         if old["bad_streak"] < 2 or same and last_alert is not None and 0 <= now-last_alert < 86400:
             continue
         kind = "DIGEST" if same else "ALERT"
@@ -598,6 +669,9 @@ def main():
         policy(records, state, now)
     else:
         lines = policy(records, state, now)
+        rollup_line = maybe_rollup(records, state, now)
+        if rollup_line:
+            lines.append(rollup_line)
         save_state(args.state, state)
     if args.json:
         print(json.dumps({"records": records, "alerts": lines}, indent=2))
