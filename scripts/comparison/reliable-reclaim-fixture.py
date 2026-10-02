@@ -16,6 +16,7 @@ import time
 
 BASE = Path('/tmp/hostctl-reliable-reclaim').resolve()
 BINARY = BASE / 'hostctl'
+GIT = '/usr/bin/git'
 CONFIG = BASE / 'config'
 REPO = BASE / 'repo'
 TREES = BASE / 'trees'
@@ -52,7 +53,7 @@ def run(argv, expected=(0,), timeout=120):
 
 
 def git(path, *args, expected=(0,)):
-    return run(['git', '-C', path, *args], expected).stdout.decode().strip()
+    return run([GIT, '-C', path, *args], expected).stdout.decode().strip()
 
 
 def hostctl(*args, expected=(0,)):
@@ -78,14 +79,14 @@ def native_proof():
     ref = next(line.split()[1] for line in advertised.splitlines() if line.startswith('ref:'))
     tip = next(line.split()[0] for line in advertised.splitlines() if line.endswith('\tHEAD') and not line.startswith('ref:'))
     assert git(REPO, 'ls-remote', '--quiet', 'origin', 'refs/pull/%d/head' % PR) == HEAD + '\trefs/pull/%d/head' % PR
-    assert run(['git', '-C', REPO, 'merge-base', '--is-ancestor', MERGE, tip], (0, 1)).returncode == 0
-    assert run(['git', '-C', REPO, 'merge-base', '--is-ancestor', HEAD, tip], (0, 1)).returncode == 1, 'fixture no longer exercises squash completion'
+    assert run([GIT, '-C', REPO, 'merge-base', '--is-ancestor', MERGE, tip], (0, 1)).returncode == 0
+    assert run([GIT, '-C', REPO, 'merge-base', '--is-ancestor', HEAD, tip], (0, 1)).returncode == 1, 'fixture no longer exercises squash completion'
     open_proof = json.loads(run(['gh', 'api', '--hostname', 'github.com',
                        'repos/%s/pulls/%d' % (PUBLIC_REPO, OPEN_PR), '--jq',
                        '{number,state,merged_at,head_sha:.head.sha}']).stdout)
     assert open_proof == {'number': OPEN_PR, 'state': 'open', 'merged_at': None, 'head_sha': OPEN_HEAD}, 'open task proof changed'
     assert git(REPO, 'ls-remote', '--quiet', 'origin', OPEN_REF) == OPEN_HEAD + '\t' + OPEN_REF
-    assert run(['git', '-C', REPO, 'merge-base', '--is-ancestor', OPEN_HEAD, tip], (0, 1)).returncode == 1
+    assert run([GIT, '-C', REPO, 'merge-base', '--is-ancestor', OPEN_HEAD, tip], (0, 1)).returncode == 1
     return dict(p, default_ref=ref, default_head=tip, original_head_is_default_ancestor=False,
                 open_task=dict(open_proof, advertised_ref=OPEN_REF))
 
@@ -111,7 +112,7 @@ def setup(host_id):
         directory.chmod(0o700)
     fd = os.open(locks / 'storage.lock', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     os.close(fd)
-    run(['git', 'clone', '--filter=blob:none', '--no-checkout', '--no-tags',
+    run([GIT, 'clone', '--filter=blob:none', '--no-checkout', '--no-tags',
          'https://github.com/%s.git' % PUBLIC_REPO, REPO], timeout=600)
     git(REPO, 'fetch', '--no-tags', 'origin', 'refs/pull/%d/head' % PR)
     git(REPO, 'checkout', '--detach', '-q', 'origin/HEAD')

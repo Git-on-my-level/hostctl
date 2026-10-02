@@ -5,7 +5,10 @@ Commit both `*-reliable-reclaim-v1.recipe.json` recipes and
 run. Ship that exact driver as `/tmp/hostctl-reliable-reclaim/fixture.py`, the
 native release candidate as `hostctl`, and the matching native bundle recorder
 as `bundle` in the same directory. Verify the driver digest against its committed
-copy. Neither a Go test nor a cross-compiled executable is native acceptance.
+copy and ensure both staged binaries retain executable mode. The driver names
+`/usr/bin/git` directly, matching hostctl's native Git authority and avoiding
+PATH-dependent wrapper behavior for the authorized disposable fixture. Neither
+a Go test nor a cross-compiled executable is native acceptance.
 
 The fixture uses the real public `cli/cli` repository and public GitHub metadata.
 PR 14441 has exact original HEAD
