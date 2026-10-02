@@ -1,0 +1,114 @@
+{
+  "native_public_proof": {
+    "head_sha": "6dcd7d36c914843c4c8bd695299c6804d6bf24a0",
+    "merge_commit_sha": "97de969621be4915a607fcbb6e8e63a72494e138",
+    "merged_at": "2026-09-14T13:03:21Z",
+    "number": 14441,
+    "state": "closed",
+    "default_ref": "refs/heads/trunk",
+    "default_head": "6fc1c29d5477bfe71da7af290eb481c0df7811f1",
+    "original_head_is_default_ancestor": false,
+    "open_task": {
+      "head_sha": "5f85ec828f6d2fe28d81ba71a61b8a2181edfb6a",
+      "merged_at": null,
+      "number": 14580,
+      "state": "open",
+      "advertised_ref": "refs/heads/bagtoad/artifact-restore-version"
+    }
+  },
+  "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+  "binary_sha256": "87ca17d10edb8ecd2cd05debf3c69fddddec58fdcc6d0873d450cfeb71b9f8c1",
+  "driver_sha256": "e0c8b5865faaaf8f1f9497bf4c685e78eb2a31f9392885461fa4a18b9f2ff5f6",
+  "version": {
+    "exit_codes": {
+      "config": 4,
+      "operational": 5,
+      "partial": 3,
+      "refusal": 2,
+      "success": 0,
+      "usage": 1
+    },
+    "go_version": "go1.26.4",
+    "native_keychain": false,
+    "provenance": {
+      "revision": "ac325c22ad1f97a2125c45ba20dd506a0cc05770",
+      "modified": false,
+      "source": "release_linker",
+      "artifact_path": "/tmp/hostctl-reliable-reclaim/hostctl",
+      "artifact_sha256": "sha256:87ca17d10edb8ecd2cd05debf3c69fddddec58fdcc6d0873d450cfeb71b9f8c1",
+      "artifact_assurance": "file_at_executable_path",
+      "artifact_constraint": "file_observation_only_not_loaded_memory_or_signature_verification"
+    },
+    "schema_version": "1.0",
+    "target": "linux/amd64",
+    "version": "v0.5.34"
+  },
+  "config_commit": "8532be708cb24ba5183364149be31831eee050db",
+  "judge": {
+    "schema_version": "1.0",
+    "command": "storage.judge",
+    "request_id": "65b476fc-b339-45f5-846d-72856fcbe8b8",
+    "generated_at": "2026-10-02T22:47:11Z",
+    "host": {
+      "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+      "basis": "probe",
+      "evidence": "etc-machine-id-v1"
+    },
+    "config": {
+      "state": "ready",
+      "source": "/tmp/hostctl-reliable-reclaim/config",
+      "digest": "sha256:bd37e5053fed9b549d10e4721dc0a30813647e71c1fa8a75aba87cac40f70c71",
+      "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+      "commit": "8532be708cb24ba5183364149be31831eee050db",
+      "clean": true,
+      "reviewed_at": "2026-10-02T00:00:00Z",
+      "valid_until": "2027-01-03T00:00:00Z",
+      "remote_freshness": "unknown",
+      "diagnostics": []
+    },
+    "side_effect_class": "local_operational_write",
+    "ok": true,
+    "result": {
+      "classes": [
+        {
+          "class": "worktrees",
+          "document": "/tmp/hostctl-reliable-reclaim/judgment.json",
+          "candidates": 4,
+          "published": 4,
+          "limited": false,
+          "carried": 0,
+          "deferred_young": 0,
+          "host_decided": 4,
+          "model_judged": 0,
+          "model_deferred": 0
+        }
+      ],
+      "limited": false
+    },
+    "warnings": [],
+    "errors": [],
+    "next_actions": [],
+    "limits": {
+      "limited": false,
+      "reason": null
+    }
+  },
+  "unique_unmerged_verdict": {
+    "path": "/tmp/hostctl-reliable-reclaim/trees/unmerged",
+    "decision": "uncertain",
+    "remote_evidence": [],
+    "reason": "host evidence incomplete: prescribed remote pull request evidence unavailable: GitHub metadata read failed",
+    "state_digest": "e2341deef8241159d8b8f7f7c28be042a5ff33e32985769fe604285377c37e80",
+    "judged_at": "2026-10-02T22:47:14.819652633Z",
+    "source": "host"
+  },
+  "open_task_verdict": {
+    "path": "/tmp/hostctl-reliable-reclaim/trees/open-remote-task",
+    "decision": "retain",
+    "remote_evidence": [],
+    "reason": "work completion not established: prescribed remote pull request cli/cli#14580 is open at HEAD",
+    "state_digest": "112cb11bbd4fe5e524f4bff0ba8d1602db3777f32631e47ead3fcad1fd03f676",
+    "judged_at": "2026-10-02T22:47:14.819652633Z",
+    "source": "host"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "setup",
+  "argv": [
+    "/usr/bin/python3",
+    "/tmp/hostctl-reliable-reclaim/fixture.py",
+    "setup",
+    "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9"
+  ],
+  "started_at": "2026-10-02T22:44:53.236352+00:00",
+  "finished_at": "2026-10-02T22:45:22.638090+00:00",
+  "exit_code": 0
+}

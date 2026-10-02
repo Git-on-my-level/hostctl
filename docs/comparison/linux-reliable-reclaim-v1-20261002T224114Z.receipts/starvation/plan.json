@@ -1,0 +1,78 @@
+{
+  "schema_version": "2.0",
+  "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+  "class": "storage",
+  "adapter_id": "storage/linux-fs",
+  "adapter_version": "0.1.0",
+  "hostctl_major_version": "0",
+  "created_at": "2026-10-02T22:47:22Z",
+  "expires_at": "2026-10-02T23:17:22Z",
+  "prescription": {
+    "source": "/tmp/hostctl-reliable-reclaim/starvation/config",
+    "digest": "sha256:d75bc7bdd84e7e494dd5eb3f2c5a40ef41e5b58b11a18966d2d82df05661472e",
+    "commit": "27b96e6922abfbeea0660a57cb019778b7c5f5ab",
+    "clean": true
+  },
+  "capability_digest": "sha256:4c603e0e10d0ae5b5bf5594ba42d3210106ec9e509c58cacda48efdc2344fa5d",
+  "storage_classes": [
+    "starvation_worktrees"
+  ],
+  "class_selector_digests": {
+    "starvation_worktrees": "sha256:6d9b76ae2603b2062c2cfd3e740f085447be2d2926606391c46dde760609a466"
+  },
+  "class_counts": {
+    "starvation_worktrees": {
+      "matched_candidates": 2,
+      "eligible_candidates": 1,
+      "planned_candidates": 1,
+      "planned_actions": 1,
+      "vanished_candidates": 0,
+      "truncated": false,
+      "truncation_reasons": []
+    }
+  },
+  "pressure": {
+    "tier": "normal",
+    "observed_at": "2026-10-02T22:47:22.582465751Z",
+    "capacity_kind": "filesystem",
+    "capacity_reference": "8:1",
+    "free_bytes": 45799845888,
+    "critical_free_gib": 1,
+    "critical_free_bytes": 1073741824
+  },
+  "age_selections": {
+    "starvation_worktrees": {
+      "idle_min_age_hours": 0,
+      "selected_min_age_hours": 0,
+      "source": "idle"
+    }
+  },
+  "actions": [
+    {
+      "class": "starvation_worktrees",
+      "candidate_root": "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated",
+      "expected_administrative_root": "/tmp/hostctl-reliable-reclaim/starvation/primary/.git/worktrees/b-small-generated",
+      "path": "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "2049",
+      "target_identity": {
+        "device": "2049",
+        "inode": "7431029"
+      },
+      "metadata": {
+        "mode": 2147484096,
+        "size_bytes": 10511,
+        "modified_at": "2026-10-02T22:47:22.464146074Z"
+      }
+    }
+  ],
+  "limits": {
+    "max_action_items": 1,
+    "max_action_bytes": 2147483648,
+    "planned_action_items": 1,
+    "planned_action_bytes": 10511,
+    "truncated": false,
+    "reasons": []
+  },
+  "digest": "sha256:c62301d61e01d560f6a8d27e5c1b2034cffe653b77bf34e28c242622c3918bea"
+}

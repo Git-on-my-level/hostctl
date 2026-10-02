@@ -1,0 +1,16 @@
+{
+  "protocol": "claims-v1",
+  "authority_id": "fixture-claims",
+  "generated_at": "2026-10-02T22:47:08Z",
+  "ttl_seconds": 3600,
+  "coverage_roots": [
+    "/tmp/hostctl-reliable-reclaim/trees"
+  ],
+  "claims": [
+    {
+      "path": "/tmp/hostctl-reliable-reclaim/trees/claimed",
+      "holder": "fixture-live-task",
+      "state": "working"
+    }
+  ]
+}

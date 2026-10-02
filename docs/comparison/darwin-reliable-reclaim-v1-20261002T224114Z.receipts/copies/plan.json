@@ -1,0 +1,78 @@
+{
+  "schema_version": "2.0",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "class": "storage",
+  "adapter_id": "storage/darwin-apfs",
+  "adapter_version": "0.1.0",
+  "hostctl_major_version": "0",
+  "created_at": "2026-10-02T22:45:59Z",
+  "expires_at": "2026-10-02T23:15:59Z",
+  "prescription": {
+    "source": "/private/tmp/hostctl-reliable-reclaim/copies/config",
+    "digest": "sha256:4d754721a8f2c3ab6b1444ec7c05093991341aaf913717f3d2196ed31de059d6",
+    "commit": "29503e18f75461d562ef045370e931b388a1f787",
+    "clean": true
+  },
+  "capability_digest": "sha256:f5fb7bb9eac8b825a839f5e23af63596ffca2bee2ccb51bcf74c78edfd45b8ac",
+  "storage_classes": [
+    "copy_worktree"
+  ],
+  "class_selector_digests": {
+    "copy_worktree": "sha256:099852bdb5ce5bb5c3e8544aabbfc8a60701eccbeb8bb5f961be7ede227e5f5c"
+  },
+  "class_counts": {
+    "copy_worktree": {
+      "matched_candidates": 1,
+      "eligible_candidates": 1,
+      "planned_candidates": 1,
+      "planned_actions": 1,
+      "vanished_candidates": 0,
+      "truncated": false,
+      "truncation_reasons": []
+    }
+  },
+  "pressure": {
+    "tier": "normal",
+    "observed_at": "2026-10-02T22:45:59.027957Z",
+    "capacity_kind": "apfs_container",
+    "capacity_reference": "disk3",
+    "free_bytes": 333075603456,
+    "critical_free_gib": 1,
+    "critical_free_bytes": 1073741824
+  },
+  "age_selections": {
+    "copy_worktree": {
+      "idle_min_age_hours": 0,
+      "selected_min_age_hours": 0,
+      "source": "idle"
+    }
+  },
+  "actions": [
+    {
+      "class": "copy_worktree",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+      "expected_administrative_root": "/private/tmp/hostctl-reliable-reclaim/copies/primary/.git/worktrees/case",
+      "path": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "477412620"
+      },
+      "metadata": {
+        "mode": 2147484096,
+        "size_bytes": 2281255,
+        "modified_at": "2026-10-02T22:45:55.902164488Z"
+      }
+    }
+  ],
+  "limits": {
+    "max_action_items": 10000,
+    "max_action_bytes": 2147483648,
+    "planned_action_items": 1,
+    "planned_action_bytes": 2281255,
+    "truncated": false,
+    "reasons": []
+  },
+  "digest": "sha256:42581ffeb25eb12683a75b067a2d3052917efd2414c702fcf00d4752eebaa748"
+}

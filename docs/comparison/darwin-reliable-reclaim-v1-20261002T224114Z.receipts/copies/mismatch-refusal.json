@@ -1,0 +1,113 @@
+{
+  "schema_version": "1.0",
+  "command": "storage.apply",
+  "request_id": "0f67a8a9-9506-40c9-9cc0-e0d68e5634b4",
+  "generated_at": "2026-10-02T22:46:00Z",
+  "host": {
+    "id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+    "basis": "probe",
+    "evidence": "ioreg-IOPlatformUUID-v1"
+  },
+  "config": {
+    "state": "ready",
+    "source": "/private/tmp/hostctl-reliable-reclaim/copies/config",
+    "digest": "sha256:4d754721a8f2c3ab6b1444ec7c05093991341aaf913717f3d2196ed31de059d6",
+    "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+    "commit": "29503e18f75461d562ef045370e931b388a1f787",
+    "clean": true,
+    "reviewed_at": "2026-10-02T00:00:00Z",
+    "valid_until": "2027-01-03T00:00:00Z",
+    "remote_freshness": "unknown",
+    "diagnostics": []
+  },
+  "side_effect_class": "local_operational_write",
+  "ok": false,
+  "result": {
+    "dry_run": false,
+    "mutated": false,
+    "plan": {
+      "path": "/private/tmp/hostctl-reliable-reclaim/copies/plan.json",
+      "digest": "sha256:42581ffeb25eb12683a75b067a2d3052917efd2414c702fcf00d4752eebaa748",
+      "created_at": "2026-10-02T22:45:59Z",
+      "expires_at": "2026-10-02T23:15:59Z",
+      "action_count": 1,
+      "storage_classes": [
+        "copy_worktree"
+      ]
+    },
+    "validation": {
+      "passed": true,
+      "refusals": []
+    },
+    "lock": {
+      "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/locks/storage.lock",
+      "acquired": false,
+      "detail": "exclusive class lock released after the journal closed"
+    },
+    "journal": {
+      "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal",
+      "opened": true,
+      "closed": true,
+      "detail": "journal closed durably before releasing the class lock",
+      "rotated": false,
+      "uncertain_prior_actions": 0
+    },
+    "actions": [
+      {
+        "index": 0,
+        "path": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+        "operation": "remove_directory",
+        "decision": "skip_gate",
+        "result": "skipped_gate",
+        "measured_bytes": 0,
+        "reason": "ignored_credential_marker: ignored path \"app/.env\" matches credential marker \".env\""
+      }
+    ],
+    "summary": {
+      "applied": 0,
+      "already_absent": 0,
+      "skipped_gate": 1,
+      "uncertain": 0,
+      "failed": 0,
+      "measured_reclaimed_bytes": 0,
+      "observed_reclaimed_bytes": 16384,
+      "reclaim_tolerance_bytes": 4096
+    },
+    "effectiveness": {
+      "free_bytes_before": 333075570688,
+      "free_bytes_after": 333075587072,
+      "protected_reserve_bytes": 0,
+      "below_reserve": false,
+      "effective": true
+    }
+  },
+  "warnings": [],
+  "errors": [
+    {
+      "code": "apply_partial",
+      "message": "one or more planned actions failed, were skipped, or remain uncertain",
+      "details": {
+        "applied": 0,
+        "failed": 0,
+        "reasons": {
+          "ignored_credential_marker": 1
+        },
+        "skipped_gate": 1,
+        "unapplied": [
+          {
+            "code": "ignored_credential_marker",
+            "detail": "ignored path \"app/.env\" matches credential marker \".env\"",
+            "path": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+            "result": "skipped_gate"
+          }
+        ],
+        "uncertain": 0
+      }
+    }
+  ],
+  "next_actions": [],
+  "limits": {
+    "limited": false,
+    "reason": null
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "protocol": "judgment-v1",
+  "authority_id": "copy-fixture-completion",
+  "generated_at": "2026-10-02T22:47:22.133939877Z",
+  "ttl_seconds": 21600,
+  "policy_digest": "47358917bc15c1157f0c4b2de627cd4390d9ed5457ccddcc8da46a935318b4b4",
+  "publisher": {
+    "provider": "hostctl",
+    "model": "host-evidence-v1"
+  },
+  "verdicts": [
+    {
+      "path": "/tmp/hostctl-reliable-reclaim/copies/trees/case",
+      "decision": "reclaim",
+      "remote_evidence": [
+        "origin contains 26c6a3c9662ed25af38cf1cfdef4e81f0c9bf2ca via refs/remotes/origin/main 26c6a3c9662ed25af38cf1cfdef4e81f0c9bf2ca"
+      ],
+      "reason": "host-verified: tree is clean and prescribed remote preserves concluded work",
+      "state_digest": "4e530088594497b447cbd23a09853c7068b7ecb06de36e2e24ceaed03008aae7",
+      "judged_at": "2026-10-02T22:47:22.133939877Z",
+      "source": "host"
+    }
+  ],
+  "last_path": "/tmp/hostctl-reliable-reclaim/copies/trees/case"
+}

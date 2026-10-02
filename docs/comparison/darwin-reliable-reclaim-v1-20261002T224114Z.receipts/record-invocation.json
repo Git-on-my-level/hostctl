@@ -1,0 +1,14 @@
+{
+  "name": "record",
+  "argv": [
+    "/tmp/hostctl-reliable-reclaim/bundle",
+    "record",
+    "--recipe",
+    "/tmp/hostctl-reclaim-recipes/docs/comparison/darwin-reliable-reclaim-v1.recipe.json",
+    "--out",
+    "/tmp/hostctl-reliable-reclaim/darwin-reliable-reclaim-v1-20261002T224114Z.bundle.json"
+  ],
+  "started_at": "2026-10-02T22:45:22.638639+00:00",
+  "finished_at": "2026-10-02T22:46:11.154816+00:00",
+  "exit_code": 0
+}

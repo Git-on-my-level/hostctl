@@ -1,0 +1,81 @@
+{
+  "platform": "Linux",
+  "stage_metadata": {
+    "source_revision": "ac325c22ad1f97a2125c45ba20dd506a0cc05770",
+    "recipe_committed_before_run": "c2edcbc",
+    "batch": "20261002T224114Z",
+    "hashes": {
+      "driver": "e0c8b5865faaaf8f1f9497bf4c685e78eb2a31f9392885461fa4a18b9f2ff5f6",
+      "darwin_recipe": "e557ef387a737c8332129aaa60411159b0fda621b339b11ee15c32acb8c8ef38",
+      "linux_recipe": "d0c07ad91b3746b16f81a64f01a3b62f28289814c7f60d423ec5f51b7b826ff2",
+      "bundle_darwin": "0b3ea96fad00873b34abdb54d9cd5c5e3fab25767d367c4cc0c9047225151720",
+      "bundle_linux": "086ad6c2b3cfb501cbb03b48eb6d583d67fe4cb454642a8a10d03ed491de4589",
+      "snapshot_darwin": "91cd1727c5d4d50c4c9345be9314050228b82cdd48c0b8508f8350599b364ecd",
+      "snapshot_linux": "ecd5fbd8dbe6cb6ec13288352288511b112cbae6707d57bd87cc86315ea79bd2",
+      "recipe_archive": "4485f851a0cd5ac349c9ecb77278e4ad9d3c226fc3823ad0cdab2a4601cccbae"
+    }
+  },
+  "verified_binary_sha256": "87ca17d10edb8ecd2cd05debf3c69fddddec58fdcc6d0873d450cfeb71b9f8c1",
+  "materialized_recipe_commit": "3c6a0cdeeffc886c262e05ea2c697914b44e74ed",
+  "recipe_tracked_clean": true,
+  "native_version": {
+    "schema_version": "1.0",
+    "command": "version",
+    "request_id": "b4dd20fb-d00d-4f6f-b663-fb26aeec0072",
+    "generated_at": "2026-10-02T22:44:11Z",
+    "host": {
+      "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+      "basis": "probe",
+      "evidence": "etc-machine-id-v1"
+    },
+    "config": {
+      "state": "absent",
+      "source": null,
+      "digest": null,
+      "host_id": null,
+      "commit": null,
+      "clean": null,
+      "reviewed_at": null,
+      "valid_until": null,
+      "remote_freshness": "unknown",
+      "diagnostics": []
+    },
+    "side_effect_class": "read_only",
+    "ok": true,
+    "result": {
+      "exit_codes": {
+        "config": 4,
+        "operational": 5,
+        "partial": 3,
+        "refusal": 2,
+        "success": 0,
+        "usage": 1
+      },
+      "go_version": "go1.26.4",
+      "native_keychain": false,
+      "provenance": {
+        "revision": "ac325c22ad1f97a2125c45ba20dd506a0cc05770",
+        "modified": false,
+        "source": "release_linker",
+        "artifact_path": "/tmp/hostctl-reliable-reclaim/hostctl",
+        "artifact_sha256": "sha256:87ca17d10edb8ecd2cd05debf3c69fddddec58fdcc6d0873d450cfeb71b9f8c1",
+        "artifact_assurance": "file_at_executable_path",
+        "artifact_constraint": "file_observation_only_not_loaded_memory_or_signature_verification"
+      },
+      "schema_version": "1.0",
+      "target": "linux/amd64",
+      "version": "v0.5.34"
+    },
+    "warnings": [],
+    "errors": [],
+    "next_actions": [],
+    "limits": {
+      "limited": false,
+      "reason": null
+    }
+  },
+  "native_gh_config_preserved": "/home/ubuntu/.config/gh",
+  "prior_fixtures_preserved": true,
+  "previous_preparation_retained": "/tmp/hostctl-reliable-reclaim-preparation-gh-v034-20261002T224114Z",
+  "native_gh_config_correction": "Parent confirmed prior v32/v33 native Ubuntu-owner configuration path; no secret copied or emitted."
+}

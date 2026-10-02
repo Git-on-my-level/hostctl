@@ -288,3 +288,42 @@ still explicitly retains generated-fixture proof candidates where their reader
 is unsupported. This batch had no failed recording attempt and performed no
 production installation or supervisor mutation. Remaining disposable fixtures
 and all superseded v0.5.32 evidence remain available for inspection.
+
+The v0.5.34 release source `ac325c22ad1f97a2125c45ba20dd506a0cc05770`
+passed both committed native recipes in batch `20261002T224114Z`. Darwin recorded
+22:45:22–22:46:11 UTC and Linux 22:47:15–22:47:23 UTC. Both bundles are complete
+and schema-valid, with four equal comparisons, seven matched roots and one
+eligible root, tracked clean recipe provenance, and unchanged structural
+inventory digests. All 14 raw payload hashes per platform and all six after-only
+exercise receipts were independently verified. The acceptance JSON records the
+release, recipe, driver, helper, recorder, archive and receipt hashes.
+
+The new oversized-patch fixture commits exactly 5 MiB of synthetic text and
+reduces the dirty candidate to 512 KiB. Native Git renders a 4,756,047-byte patch
+on both platforms, above the unchanged 4,194,304-byte salvage cap. Its raw dirty
+snapshot remains bindable. An explicitly fixture-seeded judgment document binds
+both worktrees after independent native bare-origin default ancestry checks;
+this exercise does not claim host or model publisher parity. Inventory withholds
+the larger candidate with `worktree_patch_not_preservable` before the single
+largest-first item budget. Both platforms match two roots and admit and plan
+only the smaller preservable root. Darwin's actual scoped auto removes that root
+and its exact native administration with one applied action and no failure,
+skip or uncertainty. The blocked dirty bytes, root, administrative directory,
+native Git registration and primary source remain; no oversized salvage
+manifest is published. Linux observes the same admission and frozen plan, then
+refuses unavailable native mutation and preserves both registrations. Darwin
+measures 131 logical bytes removed and observes zero physical free bytes gained;
+this tiny fixture asserts selection and removal rather than capacity improvement.
+
+All earlier completion, retention, content binding, salvage, exact generated
+proof, Swift dependency scope, independent primary-copy and ignored-content
+quota assertions passed unchanged. Linux still explicitly retains candidates
+whose generated fixture proof reader is unavailable. Two preparation-only
+rejections are preserved with the receipts: the temporary Darwin transport
+validator initially rejected ordinary archive directories, and the Linux runner
+initially selected root's empty GitHub configuration. Safe archive directories
+were then permitted, and the parent-confirmed existing Ubuntu-owner native
+GitHub configuration was selected for fresh Linux preparation. Neither correction
+changed a committed recipe, assertion or runtime source. Both successful
+recordings had no failed evidence command. No production installation, cleanup,
+configuration update or supervisor change was performed.

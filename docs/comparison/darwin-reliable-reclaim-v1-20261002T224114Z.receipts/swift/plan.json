@@ -1,0 +1,77 @@
+{
+  "schema_version": "2.0",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "class": "storage",
+  "adapter_id": "storage/darwin-apfs",
+  "adapter_version": "0.1.0",
+  "hostctl_major_version": "0",
+  "created_at": "2026-10-02T22:45:55Z",
+  "expires_at": "2026-10-02T23:15:55Z",
+  "prescription": {
+    "source": "/private/tmp/hostctl-reliable-reclaim/swift/config",
+    "digest": "sha256:45f10122133218129096d776ad37149017a214158453cf6ab0050df6cb202bd1",
+    "commit": "195630214146d15a47b605faa82a7dd24d462516",
+    "clean": true
+  },
+  "capability_digest": "sha256:f5fb7bb9eac8b825a839f5e23af63596ffca2bee2ccb51bcf74c78edfd45b8ac",
+  "storage_classes": [
+    "swift_dependencies"
+  ],
+  "class_selector_digests": {
+    "swift_dependencies": "sha256:734b4fcfb3c5e71951bc1bd21a525c9c9f9c36bb5700d91e13cf08e2c31cf1c1"
+  },
+  "class_counts": {
+    "swift_dependencies": {
+      "matched_candidates": 1,
+      "eligible_candidates": 1,
+      "planned_candidates": 1,
+      "planned_actions": 1,
+      "vanished_candidates": 0,
+      "truncated": false,
+      "truncation_reasons": []
+    }
+  },
+  "pressure": {
+    "tier": "normal",
+    "observed_at": "2026-10-02T22:45:55.04106Z",
+    "capacity_kind": "apfs_container",
+    "capacity_reference": "disk3",
+    "free_bytes": 333081792512,
+    "critical_free_gib": 1,
+    "critical_free_bytes": 1073741824
+  },
+  "age_selections": {
+    "swift_dependencies": {
+      "idle_min_age_hours": 0,
+      "selected_min_age_hours": 0,
+      "source": "idle"
+    }
+  },
+  "actions": [
+    {
+      "class": "swift_dependencies",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/swift/trees/case/.build/checkouts",
+      "path": "/private/tmp/hostctl-reliable-reclaim/swift/trees/case/.build/checkouts",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "477412278"
+      },
+      "metadata": {
+        "mode": 2147484096,
+        "size_bytes": 175,
+        "modified_at": "2026-10-02T22:45:54.490524298Z"
+      }
+    }
+  ],
+  "limits": {
+    "max_action_items": 10000,
+    "max_action_bytes": 2147483648,
+    "planned_action_items": 1,
+    "planned_action_bytes": 175,
+    "truncated": false,
+    "reasons": []
+  },
+  "digest": "sha256:fc057d5759c81ab5ab02634574f7f1f865222bcb09af3ad32bcdfa5c31220d46"
+}

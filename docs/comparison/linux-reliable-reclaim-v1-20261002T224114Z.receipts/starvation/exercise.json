@@ -1,0 +1,746 @@
+{
+  "ok": true,
+  "platform": "Linux",
+  "steps": [
+    "two_completed_native_host_verdicts",
+    "larger_unique_ignored_credential_withheld_before_item_budget",
+    "smaller_generated_worktree_selected_with_max_items_one",
+    "linux_shared_read_admission_equal_native_mutation_unsupported"
+  ],
+  "results": {
+    "judge": {
+      "schema_version": "1.0",
+      "command": "storage.judge",
+      "request_id": "c27a202e-3825-42f1-986c-dfe6bf472878",
+      "generated_at": "2026-10-02T22:47:22Z",
+      "host": {
+        "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+        "basis": "probe",
+        "evidence": "etc-machine-id-v1"
+      },
+      "config": {
+        "state": "ready",
+        "source": "/tmp/hostctl-reliable-reclaim/starvation/config",
+        "digest": "sha256:d75bc7bdd84e7e494dd5eb3f2c5a40ef41e5b58b11a18966d2d82df05661472e",
+        "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+        "commit": "27b96e6922abfbeea0660a57cb019778b7c5f5ab",
+        "clean": true,
+        "reviewed_at": "2026-10-02T00:00:00Z",
+        "valid_until": "2027-01-03T00:00:00Z",
+        "remote_freshness": "unknown",
+        "diagnostics": []
+      },
+      "side_effect_class": "local_operational_write",
+      "ok": true,
+      "result": {
+        "classes": [
+          {
+            "class": "starvation_worktrees",
+            "document": "/tmp/hostctl-reliable-reclaim/starvation/judgment.json",
+            "candidates": 2,
+            "published": 2,
+            "limited": false,
+            "carried": 0,
+            "deferred_young": 0,
+            "host_decided": 2,
+            "model_judged": 0,
+            "model_deferred": 0
+          }
+        ],
+        "limited": false
+      },
+      "warnings": [],
+      "errors": [],
+      "next_actions": [],
+      "limits": {
+        "limited": false,
+        "reason": null
+      }
+    },
+    "inventory": {
+      "schema_version": "1.0",
+      "command": "storage.inventory",
+      "request_id": "5bd5d1f4-42a1-4067-b417-841e7dc556db",
+      "generated_at": "2026-10-02T22:47:22Z",
+      "host": {
+        "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+        "basis": "probe",
+        "evidence": "etc-machine-id-v1"
+      },
+      "config": {
+        "state": "ready",
+        "source": "/tmp/hostctl-reliable-reclaim/starvation/config",
+        "digest": "sha256:d75bc7bdd84e7e494dd5eb3f2c5a40ef41e5b58b11a18966d2d82df05661472e",
+        "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+        "commit": "27b96e6922abfbeea0660a57cb019778b7c5f5ab",
+        "clean": true,
+        "reviewed_at": "2026-10-02T00:00:00Z",
+        "valid_until": "2027-01-03T00:00:00Z",
+        "remote_freshness": "unknown",
+        "diagnostics": []
+      },
+      "side_effect_class": "read_only",
+      "ok": true,
+      "result": {
+        "adapter": {
+          "id": "storage/linux-fs",
+          "version": "0.1.0"
+        },
+        "capacity": {
+          "allocation_unit_bytes": 4096,
+          "backing_pool": null,
+          "evidence": [
+            "proc-self-mountinfo-v1:8:1",
+            "statfs-root-v1"
+          ],
+          "free_bytes": 45799845888,
+          "kind": "filesystem",
+          "reference": "8:1",
+          "total_bytes": 310911414272,
+          "used_bytes": 265094791168,
+          "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294"
+        },
+        "devices": [
+          {
+            "device_identifier": "/dev/sda1",
+            "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294",
+            "name": "sda1",
+            "mount_point": "/",
+            "filesystem_type": "ext4",
+            "used_bytes": 265094791168
+          }
+        ],
+        "matched_set": {
+          "classes": [
+            {
+              "active_claim": {
+                "authority_id": "starvation-fixture-claims",
+                "document": "/tmp/hostctl-reliable-reclaim/starvation/claims.json",
+                "answering": true,
+                "protocol": "claims-v1",
+                "reason": "the authority published a fresh claims-v1 document",
+                "generated_at": "2026-10-02T22:47:22Z",
+                "expires_at": "2026-10-02T23:47:22Z",
+                "fresh_for_seconds": 3599,
+                "outcomes": {
+                  "claimed": 0,
+                  "indeterminate": 0,
+                  "passed": 2
+                },
+                "coverage_roots": [
+                  "/tmp/hostctl-reliable-reclaim/starvation/trees"
+                ]
+              },
+              "eligible_candidates": 1,
+              "eligible_paths": [
+                "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated"
+              ],
+              "matched_candidates": 2,
+              "matched_paths": [
+                "/tmp/hostctl-reliable-reclaim/starvation/trees/a-largest-blocked",
+                "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated"
+              ],
+              "name": "starvation_worktrees",
+              "paths": [
+                "/tmp/hostctl-reliable-reclaim/starvation/trees/a-largest-blocked",
+                "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated"
+              ],
+              "retained": [
+                {
+                  "path": "/tmp/hostctl-reliable-reclaim/starvation/trees/a-largest-blocked",
+                  "reason": "ignored_credential_marker: ignored path \".env\" matches credential marker \".env\""
+                }
+              ]
+            }
+          ]
+        },
+        "observed_at": "2026-10-02T22:47:22.543545301Z"
+      },
+      "warnings": [],
+      "errors": [],
+      "next_actions": [],
+      "limits": {
+        "limited": false,
+        "reason": null
+      }
+    },
+    "plan": {
+      "schema_version": "1.0",
+      "command": "storage.plan",
+      "request_id": "58b99cf8-d8da-498a-b211-c0507816a6d2",
+      "generated_at": "2026-10-02T22:47:22Z",
+      "host": {
+        "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+        "basis": "probe",
+        "evidence": "etc-machine-id-v1"
+      },
+      "config": {
+        "state": "ready",
+        "source": "/tmp/hostctl-reliable-reclaim/starvation/config",
+        "digest": "sha256:d75bc7bdd84e7e494dd5eb3f2c5a40ef41e5b58b11a18966d2d82df05661472e",
+        "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+        "commit": "27b96e6922abfbeea0660a57cb019778b7c5f5ab",
+        "clean": true,
+        "reviewed_at": "2026-10-02T00:00:00Z",
+        "valid_until": "2027-01-03T00:00:00Z",
+        "remote_freshness": "unknown",
+        "diagnostics": []
+      },
+      "side_effect_class": "read_only",
+      "ok": true,
+      "result": {
+        "schema_version": "2.0",
+        "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+        "class": "storage",
+        "adapter_id": "storage/linux-fs",
+        "adapter_version": "0.1.0",
+        "hostctl_major_version": "0",
+        "created_at": "2026-10-02T22:47:22Z",
+        "expires_at": "2026-10-02T23:17:22Z",
+        "prescription": {
+          "source": "/tmp/hostctl-reliable-reclaim/starvation/config",
+          "digest": "sha256:d75bc7bdd84e7e494dd5eb3f2c5a40ef41e5b58b11a18966d2d82df05661472e",
+          "commit": "27b96e6922abfbeea0660a57cb019778b7c5f5ab",
+          "clean": true
+        },
+        "capability_digest": "sha256:4c603e0e10d0ae5b5bf5594ba42d3210106ec9e509c58cacda48efdc2344fa5d",
+        "storage_classes": [
+          "starvation_worktrees"
+        ],
+        "class_selector_digests": {
+          "starvation_worktrees": "sha256:6d9b76ae2603b2062c2cfd3e740f085447be2d2926606391c46dde760609a466"
+        },
+        "class_counts": {
+          "starvation_worktrees": {
+            "matched_candidates": 2,
+            "eligible_candidates": 1,
+            "planned_candidates": 1,
+            "planned_actions": 1,
+            "vanished_candidates": 0,
+            "truncated": false,
+            "truncation_reasons": []
+          }
+        },
+        "pressure": {
+          "tier": "normal",
+          "observed_at": "2026-10-02T22:47:22.582465751Z",
+          "capacity_kind": "filesystem",
+          "capacity_reference": "8:1",
+          "free_bytes": 45799845888,
+          "critical_free_gib": 1,
+          "critical_free_bytes": 1073741824
+        },
+        "age_selections": {
+          "starvation_worktrees": {
+            "idle_min_age_hours": 0,
+            "selected_min_age_hours": 0,
+            "source": "idle"
+          }
+        },
+        "actions": [
+          {
+            "class": "starvation_worktrees",
+            "candidate_root": "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated",
+            "expected_administrative_root": "/tmp/hostctl-reliable-reclaim/starvation/primary/.git/worktrees/b-small-generated",
+            "path": "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated",
+            "operation": "remove_directory",
+            "expected_filesystem_device": "2049",
+            "target_identity": {
+              "device": "2049",
+              "inode": "7431029"
+            },
+            "metadata": {
+              "mode": 2147484096,
+              "size_bytes": 10511,
+              "modified_at": "2026-10-02T22:47:22.464146074Z"
+            }
+          }
+        ],
+        "limits": {
+          "max_action_items": 1,
+          "max_action_bytes": 2147483648,
+          "planned_action_items": 1,
+          "planned_action_bytes": 10511,
+          "truncated": false,
+          "reasons": []
+        },
+        "digest": "sha256:c62301d61e01d560f6a8d27e5c1b2034cffe653b77bf34e28c242622c3918bea"
+      },
+      "warnings": [],
+      "errors": [],
+      "next_actions": [
+        {
+          "code": "next_storage_apply_dry_run",
+          "message": "save this frozen plan, review it, then re-check it through the apply path without mutating the host",
+          "details": {
+            "argv": [
+              "hostctl",
+              "storage",
+              "apply",
+              "--plan",
+              "<saved-plan.json>",
+              "--dry-run",
+              "--config",
+              "/tmp/hostctl-reliable-reclaim/starvation/config",
+              "--class",
+              "starvation_worktrees"
+            ]
+          }
+        }
+      ],
+      "limits": {
+        "limited": false,
+        "reason": null
+      }
+    },
+    "auto": {
+      "schema_version": "1.0",
+      "command": "storage.auto",
+      "request_id": "b88e72a3-689d-42d4-821b-fdc846a36cbe",
+      "generated_at": "2026-10-02T22:47:22Z",
+      "host": {
+        "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+        "basis": "probe",
+        "evidence": "etc-machine-id-v1"
+      },
+      "config": {
+        "state": "ready",
+        "source": "/tmp/hostctl-reliable-reclaim/starvation/config",
+        "digest": "sha256:d75bc7bdd84e7e494dd5eb3f2c5a40ef41e5b58b11a18966d2d82df05661472e",
+        "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+        "commit": "27b96e6922abfbeea0660a57cb019778b7c5f5ab",
+        "clean": true,
+        "reviewed_at": "2026-10-02T00:00:00Z",
+        "valid_until": "2027-01-03T00:00:00Z",
+        "remote_freshness": "unknown",
+        "diagnostics": []
+      },
+      "side_effect_class": "local_operational_write",
+      "ok": false,
+      "result": {
+        "maintenance": {
+          "schema_version": "1.0",
+          "last": {
+            "id": "b88e72a3-689d-42d4-821b-fdc846a36cbe",
+            "scope": "starvation_worktrees",
+            "phase": "completed",
+            "phase_at": "2026-10-02T22:47:22.677899953Z",
+            "config_digest": "sha256:d75bc7bdd84e7e494dd5eb3f2c5a40ef41e5b58b11a18966d2d82df05661472e",
+            "started_at": "2026-10-02T22:47:22.630812446Z",
+            "completed_at": "2026-10-02T22:47:22.677899953Z",
+            "outcome": "blocked",
+            "exit_code": 2,
+            "backlog_known": false,
+            "backlog_remaining": true,
+            "applied": 0,
+            "observed_bytes": 0,
+            "details": {
+              "summary_known": false,
+              "failed": 0,
+              "uncertain": 0,
+              "skipped": 1,
+              "gate_reasons": {
+                "unspecified": 1
+              },
+              "error_codes": [
+                "apply_refused"
+              ]
+            }
+          },
+          "consecutive_failures": 1,
+          "consecutive_no_progress": 0,
+          "interrupted_runs": 0
+        },
+        "dry_run": false,
+        "mutated": false,
+        "plan_origin": "in-process",
+        "plan": {
+          "schema_version": "2.0",
+          "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "class": "storage",
+          "adapter_id": "storage/linux-fs",
+          "adapter_version": "0.1.0",
+          "hostctl_major_version": "0",
+          "created_at": "2026-10-02T22:47:22Z",
+          "expires_at": "2026-10-02T23:17:22Z",
+          "prescription": {
+            "source": "/tmp/hostctl-reliable-reclaim/starvation/config",
+            "digest": "sha256:d75bc7bdd84e7e494dd5eb3f2c5a40ef41e5b58b11a18966d2d82df05661472e",
+            "commit": "27b96e6922abfbeea0660a57cb019778b7c5f5ab",
+            "clean": true
+          },
+          "capability_digest": "sha256:4c603e0e10d0ae5b5bf5594ba42d3210106ec9e509c58cacda48efdc2344fa5d",
+          "storage_classes": [
+            "starvation_worktrees"
+          ],
+          "class_selector_digests": {
+            "starvation_worktrees": "sha256:6d9b76ae2603b2062c2cfd3e740f085447be2d2926606391c46dde760609a466"
+          },
+          "class_counts": {
+            "starvation_worktrees": {
+              "matched_candidates": 2,
+              "eligible_candidates": 1,
+              "planned_candidates": 1,
+              "planned_actions": 1,
+              "vanished_candidates": 0,
+              "truncated": false,
+              "truncation_reasons": []
+            }
+          },
+          "pressure": {
+            "tier": "normal",
+            "observed_at": "2026-10-02T22:47:22.633508552Z",
+            "capacity_kind": "filesystem",
+            "capacity_reference": "8:1",
+            "free_bytes": 45799833600,
+            "critical_free_gib": 1,
+            "critical_free_bytes": 1073741824
+          },
+          "age_selections": {
+            "starvation_worktrees": {
+              "idle_min_age_hours": 0,
+              "selected_min_age_hours": 0,
+              "source": "idle"
+            }
+          },
+          "actions": [
+            {
+              "class": "starvation_worktrees",
+              "candidate_root": "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated",
+              "expected_administrative_root": "/tmp/hostctl-reliable-reclaim/starvation/primary/.git/worktrees/b-small-generated",
+              "path": "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated",
+              "operation": "remove_directory",
+              "expected_filesystem_device": "2049",
+              "target_identity": {
+                "device": "2049",
+                "inode": "7431029"
+              },
+              "metadata": {
+                "mode": 2147484096,
+                "size_bytes": 10511,
+                "modified_at": "2026-10-02T22:47:22.464146074Z"
+              }
+            }
+          ],
+          "limits": {
+            "max_action_items": 1,
+            "max_action_bytes": 2147483648,
+            "planned_action_items": 1,
+            "planned_action_bytes": 10511,
+            "truncated": false,
+            "reasons": []
+          },
+          "digest": "sha256:29db5ddd0ed84297457363998b50dcfa770a9ee4030491051e17af4dc0d7494c"
+        },
+        "validation": {
+          "passed": false,
+          "refusals": [
+            {
+              "code": "plan_capability_unsatisfactory",
+              "message": "required capability \"class_apply\" is unavailable",
+              "action_index": null,
+              "path": null
+            },
+            {
+              "code": "plan_capability_unsatisfactory",
+              "message": "required capability \"worktree_reclaim\" is unavailable",
+              "action_index": null,
+              "path": null
+            },
+            {
+              "code": "plan_worktree_destroy_unsupported",
+              "message": "action path \"/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated\" includes administrative removal, but class \"starvation_worktrees\" is not authorised by a destroy-scoped worktree prescription and adapter",
+              "action_index": 0,
+              "path": "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated"
+            }
+          ]
+        },
+        "lock": {
+          "path": "",
+          "acquired": false,
+          "detail": "exclusive class lock released after the journal and any maintenance completion"
+        },
+        "journal": {
+          "path": "",
+          "opened": false,
+          "closed": false,
+          "detail": "",
+          "rotated": false,
+          "uncertain_prior_actions": 0
+        },
+        "actions": [
+          {
+            "index": 0,
+            "path": "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated",
+            "operation": "remove_directory",
+            "decision": "indeterminate",
+            "result": "skipped_gate",
+            "measured_bytes": 0,
+            "reason": "not attempted because whole-plan validation refused the plan"
+          }
+        ],
+        "summary": {
+          "applied": 0,
+          "already_absent": 0,
+          "skipped_gate": 1,
+          "uncertain": 0,
+          "failed": 0,
+          "measured_reclaimed_bytes": 0,
+          "observed_reclaimed_bytes": 0,
+          "reclaim_tolerance_bytes": 0
+        },
+        "effectiveness": {
+          "free_bytes_before": 45799833600,
+          "free_bytes_after": 45799833600,
+          "protected_reserve_bytes": 0,
+          "below_reserve": false,
+          "effective": false
+        },
+        "capability_evidence": {
+          "name": "class_apply",
+          "status": "unavailable",
+          "executable": false,
+          "probe_state": "failed",
+          "probed_at": "2026-10-02T22:47:22Z",
+          "valid_until": "2026-10-02T22:47:52Z",
+          "constraints": {
+            "authority_timeout_ms": {
+              "value": 5000,
+              "basis": "implementation",
+              "evidence": "linux-fs-boundedexec@1",
+              "evidence_kind": "guarantee"
+            },
+            "availability_reason": {
+              "value": "proc_visibility_incomplete",
+              "basis": "implementation",
+              "evidence": "linux-proc-open-handle@3",
+              "evidence_kind": "guarantee"
+            },
+            "filesystem_boundary": {
+              "value": "lstat_device",
+              "basis": "implementation",
+              "evidence": "linux-fs-filesystem-boundary@1",
+              "evidence_kind": "guarantee"
+            },
+            "ignored_content_probe": {
+              "value": {
+                "failure_mode": "closed",
+                "mechanism": "apply_refuses_in_repository_until_git_gates_land",
+                "scope": "exact_path"
+              },
+              "basis": "implementation",
+              "evidence": "linux-apply-outside-repo@1",
+              "evidence_kind": "guarantee"
+            },
+            "kernel_io_deadline": {
+              "value": "uninterruptible_io_may_continue",
+              "basis": "implementation",
+              "evidence": "linux-fs-boundedexec@1",
+              "evidence_kind": "guarantee"
+            },
+            "lock_coverage": {
+              "value": "exclusive_preprovisioned_nonblocking_class_lock",
+              "basis": "implementation",
+              "evidence": "hostctl-storage-exclusive-flock@1",
+              "evidence_kind": "guarantee"
+            },
+            "open_handle_probe": {
+              "value": null,
+              "basis": "unknown",
+              "evidence": null,
+              "evidence_kind": "unknown"
+            },
+            "output_limit_bytes": {
+              "value": 4194304,
+              "basis": "implementation",
+              "evidence": "linux-fs-boundedexec@1",
+              "evidence_kind": "guarantee"
+            },
+            "process_cancellation": {
+              "value": "process_group_on_supported_unix",
+              "basis": "implementation",
+              "evidence": "linux-fs-boundedexec@1",
+              "evidence_kind": "guarantee"
+            },
+            "reclaim_recoverability": {
+              "value": "unlink_no_rollback",
+              "basis": "implementation",
+              "evidence": "linux-unlink@1",
+              "evidence_kind": "guarantee"
+            },
+            "target_identity": {
+              "value": "lstat_device_inode",
+              "basis": "implementation",
+              "evidence": "linux-fs-target-identity@1",
+              "evidence_kind": "guarantee"
+            },
+            "tracked_content_probe": {
+              "value": {
+                "failure_mode": "closed",
+                "mechanism": "apply_refuses_in_repository_until_git_gates_land",
+                "scope": "exact_path"
+              },
+              "basis": "implementation",
+              "evidence": "linux-apply-outside-repo@1",
+              "evidence_kind": "guarantee"
+            }
+          }
+        }
+      },
+      "warnings": [],
+      "errors": [
+        {
+          "code": "apply_refused",
+          "message": "the plan may not be applied",
+          "details": {
+            "capability": {
+              "name": "class_apply",
+              "status": "unavailable",
+              "executable": false,
+              "probe_state": "failed",
+              "probed_at": "2026-10-02T22:47:22Z",
+              "valid_until": "2026-10-02T22:47:52Z",
+              "constraints": {
+                "authority_timeout_ms": {
+                  "value": 5000,
+                  "basis": "implementation",
+                  "evidence": "linux-fs-boundedexec@1",
+                  "evidence_kind": "guarantee"
+                },
+                "availability_reason": {
+                  "value": "proc_visibility_incomplete",
+                  "basis": "implementation",
+                  "evidence": "linux-proc-open-handle@3",
+                  "evidence_kind": "guarantee"
+                },
+                "filesystem_boundary": {
+                  "value": "lstat_device",
+                  "basis": "implementation",
+                  "evidence": "linux-fs-filesystem-boundary@1",
+                  "evidence_kind": "guarantee"
+                },
+                "ignored_content_probe": {
+                  "value": {
+                    "failure_mode": "closed",
+                    "mechanism": "apply_refuses_in_repository_until_git_gates_land",
+                    "scope": "exact_path"
+                  },
+                  "basis": "implementation",
+                  "evidence": "linux-apply-outside-repo@1",
+                  "evidence_kind": "guarantee"
+                },
+                "kernel_io_deadline": {
+                  "value": "uninterruptible_io_may_continue",
+                  "basis": "implementation",
+                  "evidence": "linux-fs-boundedexec@1",
+                  "evidence_kind": "guarantee"
+                },
+                "lock_coverage": {
+                  "value": "exclusive_preprovisioned_nonblocking_class_lock",
+                  "basis": "implementation",
+                  "evidence": "hostctl-storage-exclusive-flock@1",
+                  "evidence_kind": "guarantee"
+                },
+                "open_handle_probe": {
+                  "value": null,
+                  "basis": "unknown",
+                  "evidence": null,
+                  "evidence_kind": "unknown"
+                },
+                "output_limit_bytes": {
+                  "value": 4194304,
+                  "basis": "implementation",
+                  "evidence": "linux-fs-boundedexec@1",
+                  "evidence_kind": "guarantee"
+                },
+                "process_cancellation": {
+                  "value": "process_group_on_supported_unix",
+                  "basis": "implementation",
+                  "evidence": "linux-fs-boundedexec@1",
+                  "evidence_kind": "guarantee"
+                },
+                "reclaim_recoverability": {
+                  "value": "unlink_no_rollback",
+                  "basis": "implementation",
+                  "evidence": "linux-unlink@1",
+                  "evidence_kind": "guarantee"
+                },
+                "target_identity": {
+                  "value": "lstat_device_inode",
+                  "basis": "implementation",
+                  "evidence": "linux-fs-target-identity@1",
+                  "evidence_kind": "guarantee"
+                },
+                "tracked_content_probe": {
+                  "value": {
+                    "failure_mode": "closed",
+                    "mechanism": "apply_refuses_in_repository_until_git_gates_land",
+                    "scope": "exact_path"
+                  },
+                  "basis": "implementation",
+                  "evidence": "linux-apply-outside-repo@1",
+                  "evidence_kind": "guarantee"
+                }
+              }
+            },
+            "refusals": [
+              {
+                "code": "plan_capability_unsatisfactory",
+                "message": "required capability \"class_apply\" is unavailable",
+                "action_index": null,
+                "path": null
+              },
+              {
+                "code": "plan_capability_unsatisfactory",
+                "message": "required capability \"worktree_reclaim\" is unavailable",
+                "action_index": null,
+                "path": null
+              },
+              {
+                "code": "plan_worktree_destroy_unsupported",
+                "message": "action path \"/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated\" includes administrative removal, but class \"starvation_worktrees\" is not authorised by a destroy-scoped worktree prescription and adapter",
+                "action_index": 0,
+                "path": "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated"
+              }
+            ]
+          }
+        }
+      ],
+      "next_actions": [
+        {
+          "code": "next_storage_plan",
+          "message": "freeze and review the current host's storage plan",
+          "details": {
+            "argv": [
+              "hostctl",
+              "storage",
+              "plan",
+              "--config",
+              "/tmp/hostctl-reliable-reclaim/starvation/config",
+              "--class",
+              "starvation_worktrees"
+            ]
+          }
+        }
+      ],
+      "limits": {
+        "limited": false,
+        "reason": null
+      }
+    }
+  },
+  "native_advertised_default": "ref: refs/heads/main\tHEAD\n1c62c44b574689cb92b483b5f9bc8b1b3762adca\tHEAD",
+  "allocated_candidate_bytes_before": {
+    "/tmp/hostctl-reliable-reclaim/starvation/trees/a-largest-blocked": 192512,
+    "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated": 28672
+  },
+  "blocked_candidate_preserved": true,
+  "primary_source_preserved": true,
+  "config_commit": "27b96e6922abfbeea0660a57cb019778b7c5f5ab",
+  "completed_native_host_publisher": true,
+  "selection_order": "largest_candidate_bytes",
+  "max_items": 1,
+  "byte_budget_regression": "separate native Go test; not asserted by this exercise",
+  "live_workspace_cleanup": false,
+  "private_credentials_read": false
+}

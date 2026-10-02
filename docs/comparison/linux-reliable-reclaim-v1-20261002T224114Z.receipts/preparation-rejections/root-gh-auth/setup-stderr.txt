@@ -1,0 +1,12 @@
+Traceback (most recent call last):
+  File "/tmp/hostctl-reliable-reclaim/fixture.py", line 1008, in <module>
+    setup(sys.argv[2])
+  File "/tmp/hostctl-reliable-reclaim/fixture.py", line 120, in setup
+    proof = native_proof()
+            ^^^^^^^^^^^^^^
+  File "/tmp/hostctl-reliable-reclaim/fixture.py", line 74, in native_proof
+    p = json.loads(run(['gh', 'api', '--hostname', 'github.com',
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/hostctl-reliable-reclaim/fixture.py", line 52, in run
+    raise AssertionError('command failed: %s exit=%d' % (argv[0], p.returncode))
+AssertionError: command failed: gh exit=4

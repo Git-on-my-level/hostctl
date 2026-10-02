@@ -1,0 +1,21 @@
+capturing before evidence (8 items)
+reading hostctl identity
+reading storage inventory (before)
+comparing host status (4 fields)
+reading storage inventory (after)
+capturing after evidence (8 items)
+
+bundle written to /tmp/hostctl-reliable-reclaim/linux-reliable-reclaim-v1-20261002T224114Z.bundle.json (raw output in /tmp/hostctl-reliable-reclaim/linux-reliable-reclaim-v1-20261002T224114Z.bundle.raw/)
+milestone judgment-v1-bounded-patch-admission-before-budget on linux:e06af6e0a3b44262bf4410f72713f0f9, 5 commands, complete=true
+  worktrees_matched_candidates   equal                  both implementations report 7.
+  worktrees_eligible_candidates  equal                  both implementations report 1.
+  worktrees_matched_paths        equal                  hostctl's /matched_set/classes/1/matched_paths and the incumbent's /worktrees/matched_paths decode to the same JSON value
+  worktrees_eligible_paths       equal                  hostctl's /matched_set/classes/1/eligible_paths and the incumbent's /worktrees/eligible_paths decode to the same JSON value
+  note: hostctl_binary "/tmp/hostctl-reliable-reclaim/hostctl" resolved to /tmp/hostctl-reliable-reclaim/hostctl
+  note: structural quiescence basis: Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture proof verification; shared whole-worktree ignored-content admission remains available, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded. Separate after-only safety and Swift dependency exercises use independent disposable configurations outside the compared class roots. The independent primary-copy exercise also uses a separate disposable configuration outside the compared class roots. An after-only two-worktree item-limit exercise runs in a separate disposable configuration and tests fresh ignored-content admission before largest-first selection. A separate after-only native oversized-patch exercise uses a committed 5 MiB synthetic text source with a mass deletion, checks that its raw dirty snapshot remains bindable, and withholds the resulting patch above the existing 4 MiB cap before the single item budget. Its primary, worktrees and config are outside the compared roots.
+  note: structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /devices/*/used_bytes
+  note: structural inventory digest before=sha256:e98a930de22621cd200989b5966fb104fec0615e63fa6f4171854b2b8f0a2437 after=sha256:e98a930de22621cd200989b5966fb104fec0615e63fa6f4171854b2b8f0a2437
+  note: recipe /tmp/hostctl-reclaim-recipes/docs/comparison/linux-reliable-reclaim-v1.recipe.json sha256=sha256:d0c07ad91b3746b16f81a64f01a3b62f28289814c7f60d423ec5f51b7b826ff2
+  note: recipe git state: tracked and clean at record time, so its tolerances were fixed before the run
+  note: raw stdout, stderr, and evidence payloads are written next to this bundle in linux-reliable-reclaim-v1-20261002T224114Z.bundle.raw/, one file per digest
+  note: complete = true: every recipe observation was recorded and the window held.

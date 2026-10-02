@@ -1,0 +1,33 @@
+{
+  "protocol": "judgment-v1",
+  "authority_id": "oversized-patch-fixture-seeded",
+  "generated_at": "2026-10-02T22:47:22Z",
+  "ttl_seconds": 3600,
+  "policy_digest": "97b5f923232c477b41e715c6b42b7ee580775eca67cdb48f730694f43a5b6d23",
+  "publisher": {
+    "provider": "hostctl",
+    "model": "host-evidence-v1"
+  },
+  "verdicts": [
+    {
+      "path": "/tmp/hostctl-reliable-reclaim/oversized-patch/trees/a-largest-oversized-patch",
+      "decision": "reclaim",
+      "source": "host",
+      "state_digest": "9582e8e483484bec43dd62d660a1fcce3a88e07aa9759e5e1a8767888980e6ec",
+      "reason": "Controlled fixture-seeded completion admission; native ancestry checked independently. No publisher parity claim.",
+      "remote_evidence": [
+        "Synthetic HEAD 84c9ea2bff5f8f864cf8a408ca5e08f5336be4bb independently contained in advertised bare-origin default 84c9ea2bff5f8f864cf8a408ca5e08f5336be4bb"
+      ]
+    },
+    {
+      "path": "/tmp/hostctl-reliable-reclaim/oversized-patch/trees/b-small-preservable",
+      "decision": "reclaim",
+      "source": "host",
+      "state_digest": "af4f6fe6eec5c176431d3cf8f1239bd0cbae9fa639e99a7d1ff5e18bae029ff1",
+      "reason": "Controlled fixture-seeded completion admission; native ancestry checked independently. No publisher parity claim.",
+      "remote_evidence": [
+        "Synthetic HEAD 3634109194c70a5c238ad64af5ff9529c56c8e1a independently contained in advertised bare-origin default 84c9ea2bff5f8f864cf8a408ca5e08f5336be4bb"
+      ]
+    }
+  ]
+}
