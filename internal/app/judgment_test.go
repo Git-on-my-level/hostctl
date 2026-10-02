@@ -313,13 +313,14 @@ print(json.dumps(dict(type="message_end", message=msg)))
 	}
 }
 
-// judgeFixtureOrigin gives the fixture's primary checkout an origin that
-// contains its base commit, so host evidence finds an origin citation.
+// judgeFixtureOrigin gives the fixture's primary checkout an origin whose
+// advertised default branch contains its base commit. Do not inherit the
+// platform's init.defaultBranch: the pushed branch and remote HEAD must agree.
 func judgeFixtureOrigin(t *testing.T, root string) {
 	t.Helper()
 	main := filepath.Join(root, "main")
 	origin := filepath.Join(root, "origin.git")
-	for _, args := range [][]string{{"init", "-q", "--bare", origin}, {"-C", main, "remote", "add", "origin", origin}, {"-C", main, "push", "-q", "origin", "HEAD:refs/heads/main"}} {
+	for _, args := range [][]string{{"init", "-q", "--bare", origin}, {"-C", main, "remote", "add", "origin", origin}, {"-C", main, "push", "-q", "origin", "HEAD:refs/heads/main"}, {"-C", origin, "symbolic-ref", "HEAD", "refs/heads/main"}} {
 		cmd := exec.Command(gittool.Path, args...)
 		if b, e := cmd.CombinedOutput(); e != nil {
 			t.Fatalf("git %v: %v %s", args, e, b)
