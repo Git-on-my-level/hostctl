@@ -1,0 +1,217 @@
+{
+  "schema": "hostctl-native-acceptance-summary/1",
+  "candidate_source": "8a26778cb680575f1b4239479c69dbbb7c1016c3",
+  "candidate_version": "v0.5.33",
+  "driver_sha256": "9898a9cc1037330d4d030a39bc1b612ecd91468156b6129e35de6d02fd0dbc5b",
+  "platforms": {
+    "darwin": {
+      "bundle": "darwin-reliable-reclaim-v1-20261002T213241Z.bundle.json",
+      "receipts": "darwin-reliable-reclaim-v1-20261002T213241Z.receipts",
+      "interval": {
+        "started_at": "2026-10-02T21:32:53Z",
+        "ended_at": "2026-10-02T21:33:38Z"
+      },
+      "comparisons_equal": 4,
+      "raw_payloads_verified": 13,
+      "recipe_sha256": "294820c496857c3b35ee9d235553d5829bfccde81523e4f9a90a168c44579197",
+      "recipe_clean": true,
+      "materialized_recipe_commit": "dd3c6352eaf8871d7e63e46f5728e2bcfc0aae39",
+      "binary_sha256": "536d78d002d5f57cf07653872f4c868ac2d0bb27720d30b38a7c00747aba7952",
+      "snapshot_helper_sha256": "fa2b8faa4661828cfaf9567fb46b54212da279ba0cd65196bffb8df91d454471",
+      "recorder_sha256": "481d2e171e2b0c50f8d8b4602d86b0ed70c9d939e1a5023bc8ccb32788514224",
+      "exercise_steps": {
+        "main": [
+          "exact_public_squash_merge_host_admission",
+          "clean_origin_preserved_open_pr_retained",
+          "unique_unmerged_task_retained",
+          "claims_pins_markers_private_operation_retained",
+          "native_dry_run_unchanged",
+          "native_nonforce_worktree_removed",
+          "changed_exact_fixture_sha_refused",
+          "unreviewed_credential_name_refused",
+          "exact_synthetic_dependency_fixture_removed"
+        ],
+        "safety": [
+          "assume-unchanged_hidden_content_retained",
+          "skip-worktree_hidden_content_retained",
+          "same_porcelain_changed_bytes_invalidate_admission",
+          "native_dirty_salvage_preserved_before_removal"
+        ],
+        "swift": [
+          "exact_swift_proof_and_existing_dependency_context_admitted",
+          "changed_swift_exact_proof_refused",
+          "swift_store_root_credential_refused",
+          "native_swift_checkouts_removed_source_worktree_preserved"
+        ],
+        "copies": [
+          "initial_primary_alias_withheld_before_planning",
+          "initial_primary_mismatch_withheld_before_planning",
+          "independent_regular_primary_copy_admitted_before_budget",
+          "primary_symlink_back_to_sole_candidate_copy_refused",
+          "outside_primary_reference_mismatch_refused",
+          "independent_regular_primary_copy_over_one_mib_preserved_before_removal"
+        ],
+        "starvation": [
+          "two_completed_native_host_verdicts",
+          "larger_unique_ignored_credential_withheld_before_item_budget",
+          "smaller_generated_worktree_selected_with_max_items_one",
+          "native_auto_removed_only_smaller_generated_worktree"
+        ]
+      },
+      "copy_bytes": 2280000,
+      "starvation_allocated_candidate_bytes_before": {
+        "/private/tmp/hostctl-reliable-reclaim/starvation/trees/a-largest-blocked": 188416,
+        "/private/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated": 16384
+      },
+      "starvation_auto_summary": {
+        "applied": 1,
+        "already_absent": 0,
+        "skipped_gate": 0,
+        "uncertain": 0,
+        "failed": 0,
+        "measured_reclaimed_bytes": 1808,
+        "observed_reclaimed_bytes": 0,
+        "reclaim_tolerance_bytes": 8192
+      },
+      "starvation_blocked_candidate_preserved": true,
+      "starvation_primary_source_preserved": true,
+      "receipt_sha256": {
+        "claims.json": "e8ad7bff2d9813fd1468bc0d6aedca94904436bb7fbe002306f6dfa750f22116",
+        "copies/claims.json": "cb02047c281e6705ff787c2ebaf739f3f4cdffd44309011710d708e1615632e2",
+        "copies/exercise.json": "00e7c3a03cbfac5c590581485f1024e879a468fbe218928ce86589aeb33e8034",
+        "copies/initial-mismatch-withheld.json": "d3ad12deeb190532b6bcd4879af3e781dd538a0fb4370bc75fc76e2d7a6df9ae",
+        "copies/initial-symlink-withheld.json": "f7f8268ca3efa34380241849924ee7566518f8f6905e2b7161ce09d344ec4156",
+        "copies/judgment.json": "4b9e02c25ea3bd7a41efb8676f629a9273c82c13e7dcbb333e6ec3b3e106647d",
+        "copies/mismatch-refusal.json": "ea96d5f02f69d0723aa105cc0f2748845fe1a3b82dda611dadf0efc2cb5d1fbc",
+        "copies/plan.json": "939cab3ef871b37508b738296f4b3fe2cce227b6a1565b8f2deb9716d2e3ec03",
+        "copies/symlink-back-refusal.json": "f577702bc61e0a974e154846a339fc04b85aa3b55f601cac7b24f05cb1233140",
+        "copies/valid-independent-primary-admitted.json": "6898cf2354d10d15378e4b71f1c2b292d679ec800f9ae63817c8d2ec8a9f293a",
+        "exercise-progress.json": "94c7c65fca9f347ab8cd77e4a706c87247ce3ef48815f61ed232dab1b7ab4990",
+        "exercise.json": "fe6d3dd24fb6f39fe99fb71832fdec79e2e6c58bcd1d5fbf80c9d8d5ebc10563",
+        "generated-apply.json": "efc8743de329652459455917193edae5addc0f6d15a832443cb1a0387dc7220c",
+        "generated-credential-refusal.json": "ee691e960cce9c3ee64b3112ba77cf6daeb4bc06aa3954908bdcfa18a187bdc8",
+        "generated-sha-refusal.json": "253c8e70c29dbc094ed670cbaf286a5214633c2f6d18056dab3bd38103b17f71",
+        "generated_artifacts-plan.json": "74ec0aaf88970dd64c61d07996e412603f1a5ee8b526b7009e3538e7518845a0",
+        "judgment.json": "e99483c0777b4e2dde9b71cf82a403d991cf82dc601e2ff8c8741faa32d39a56",
+        "record-error.txt": "7ecbc6262c36b85d640374785ed2189336f04aa91040d69108a35fd3224102de",
+        "record-output.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "safety/claims.json": "f26b143bbbf5b4a9caaf7c5afa79117ffa53c58194bfcbea1c1008f5790266b7",
+        "safety/exercise.json": "91d5d578196982018b401084531c1f2197894d3ae7d5ba5aa32da3cf16e70298",
+        "safety/judgment.json": "4f8a6982408a929643fb377471a7c5acb12b0a88ad38331d905cecdf76226ca0",
+        "safety/salvage-plan.json": "42f58f39bb811ea5d0c5fd2bf022a71fd58931745366f88a5864f1ffc4e46f6d",
+        "safety/stale-content-plan.json": "81e5d31d0b37d2245deef630c6a552ac5bb03fbe1ce2b650b786adfdb7648bb5",
+        "setup-error.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "setup-output.json": "3f39fdb3f99fd05a4d12576d4190ebc37508fc3ea93fe2dfc6c99c276493f9df",
+        "setup.json": "bffaf10e359b3f749d9d7f1725fe7ad09a8a868c70f171ebbeea1fdba657abbb",
+        "stage-provenance.json": "aaf3c9c4926807e5546491e58e040c5f27dcc81ced66e08e74b8f7bd7ab0cf45",
+        "starvation/claims.json": "d3678e988f4623dacc8cd2155c40a2537c5f418111c8eb2849c8b85785ec21c5",
+        "starvation/exercise.json": "7a2d00ba3f8b533f69fb9ccf3f313fd460a639d2f88c7a1570ca95c2a0dd9bc4",
+        "starvation/judgment.json": "48ad0fb60810f901e94073b440dac5105b0bd654c722fe6927aba3ce4918c1d3",
+        "starvation/plan.json": "3f95d15a3ef638fdf00d37452a274a326cfba79aa53b1a7d9bb5d972d3c3c7aa",
+        "swift/changed-proof-refusal.json": "8f3237078f36277c0918e40e6aea57d18b742ee80f4c4992b0099740517e0e35",
+        "swift/exercise.json": "6d27acdb9def8f54f1869eaecb965633cbfacf8936f0ec1b478b8c0afad025d8",
+        "swift/plan.json": "900c41280d149f6d5dee55ace2cc51cccafb5a0a788a660f531df81c209e6d63",
+        "swift/root-credential-refusal.json": "05ec694f6549b7be649c6e5c4da9eaf01ec600d2f8ba2e6c9609eb44c012a356",
+        "worktrees-plan.json": "6d9343d12db0bce5fde9b78905dcc1efdd9f29b1eaeb2a7e9a60ba69c11b116f"
+      }
+    },
+    "linux": {
+      "bundle": "linux-reliable-reclaim-v1-20261002T213241Z.bundle.json",
+      "receipts": "linux-reliable-reclaim-v1-20261002T213241Z.receipts",
+      "interval": {
+        "started_at": "2026-10-02T21:32:55Z",
+        "ended_at": "2026-10-02T21:33:03Z"
+      },
+      "comparisons_equal": 4,
+      "raw_payloads_verified": 13,
+      "recipe_sha256": "b026d60a5ca1190b03f98d2fa42a7781ed03b122639ebaceca8e3d13e490ed5c",
+      "recipe_clean": true,
+      "materialized_recipe_commit": "d15e7df5328141e9e3fe21c112dc0a23414110ec",
+      "binary_sha256": "37e03e7ad0784e8031a3ecf91206130bffa1012594025f29a320b90d06b25a51",
+      "snapshot_helper_sha256": "ccb4b27d806b9ec7a7f652405df0a5b13d786f2a30127086ba3449b330240925",
+      "recorder_sha256": "086ad6c2b3cfb501cbb03b48eb6d583d67fe4cb454642a8a10d03ed491de4589",
+      "exercise_steps": {
+        "main": [
+          "exact_public_squash_merge_host_admission",
+          "clean_origin_preserved_open_pr_retained",
+          "unique_unmerged_task_retained",
+          "claims_pins_markers_private_operation_retained",
+          "native_worktree_mutation_unsupported_refused",
+          "generated_fixture_platform_unsupported_retained"
+        ],
+        "safety": [
+          "assume-unchanged_hidden_content_retained",
+          "skip-worktree_hidden_content_retained",
+          "same_porcelain_changed_bytes_invalidate_admission",
+          "native_linux_salvage_mutation_unsupported_retained"
+        ],
+        "swift": [
+          "swift_exact_proof_platform_unsupported_retained"
+        ],
+        "copies": [
+          "initial_primary_alias_withheld_before_planning",
+          "initial_primary_mismatch_withheld_before_planning",
+          "independent_regular_primary_copy_admitted_before_budget",
+          "linux_native_copy_opt_in_mutation_unsupported_retained"
+        ],
+        "starvation": [
+          "two_completed_native_host_verdicts",
+          "larger_unique_ignored_credential_withheld_before_item_budget",
+          "smaller_generated_worktree_selected_with_max_items_one",
+          "linux_shared_read_admission_equal_native_mutation_unsupported"
+        ]
+      },
+      "copy_bytes": 2280000,
+      "starvation_allocated_candidate_bytes_before": {
+        "/tmp/hostctl-reliable-reclaim/starvation/trees/a-largest-blocked": 192512,
+        "/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated": 28672
+      },
+      "starvation_auto_summary": {
+        "applied": 0,
+        "already_absent": 0,
+        "skipped_gate": 1,
+        "uncertain": 0,
+        "failed": 0,
+        "measured_reclaimed_bytes": 0,
+        "observed_reclaimed_bytes": 0,
+        "reclaim_tolerance_bytes": 0
+      },
+      "starvation_blocked_candidate_preserved": true,
+      "starvation_primary_source_preserved": true,
+      "receipt_sha256": {
+        "claims.json": "00ac9eff22c10f33c615db21b9549720c6fcb03866a9950407dc9c922942b0cf",
+        "copies/claims.json": "fa8392a731b0981d6ec387a823c88750fac0f3c97306017f7242279aa097025a",
+        "copies/exercise.json": "a002301989f3aa245bf5f43f457646dccc172d9b8451258cc4184d0cb2fce1d9",
+        "copies/initial-mismatch-withheld.json": "26f816debe692b757df8850cb78b6e34f9fbeef89940dbc0217cf422af2ebaf7",
+        "copies/initial-symlink-withheld.json": "150a34a7cd1f126349077ceb86c0adb73975535b86e0cd9fcce20ac1e3f78079",
+        "copies/judgment.json": "b69eacbdba347f26d12cf04960c927fef62b9d2efd7ba32c00e8f4da40b891e7",
+        "copies/plan.json": "fd1507f351c8dcf3cafde9abaec16331a173b6bf5dbb21e8a3c61b0b3cb7df54",
+        "copies/valid-independent-primary-admitted.json": "bab0fefec0fac0b0626224628dd9406bbd86421cc366c69e03620e65c58a396a",
+        "exercise.json": "01804edd54b6cf85bb2e3498eb7cad60702709a820319fe96b2a7aae1cc37671",
+        "judgment.json": "588d6cce972a96f90f917200fa0ba78e19f2ca99cae3447be27898a055e514f3",
+        "record-error.txt": "b2d71ef01aaacc56a37fc85ff34c121d3838a8fb6a94966ff9b8d418a65611ec",
+        "record-output.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "safety/claims.json": "18f20512eac4ec387ce914398b9d054f26021fac753bd461ff80927f07cd6ea9",
+        "safety/exercise.json": "c34dc73adbe9051b2e76bedc130b3ebf511350d879c3c3aa0f24dedf06f2d479",
+        "safety/judgment.json": "622880e53b7345815522bcdba61c24253ec010b643f4db1610afd489835dfde6",
+        "safety/salvage-plan.json": "efa4d94c868acc038b80b1cb117f7167635066ecd16d7ef4860d56ae88b4e944",
+        "safety/stale-content-plan.json": "562805d160a2d466e07ff4cb2c6119184b577494409377ffb1f263affdcd2396",
+        "setup-error.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "setup-output.json": "3f39fdb3f99fd05a4d12576d4190ebc37508fc3ea93fe2dfc6c99c276493f9df",
+        "setup.json": "0c6995790043ca833db589f4ad8e8f7551db36031d5e470dd20986c6c1787e34",
+        "stage-provenance.json": "e279b62eba0fdcc3ee30301c2ebfab12f02d3f76de425689a28cbb9450d43a9b",
+        "starvation/claims.json": "a3d71b4ac3d0ef77665b30ccea82bd2eef7b748a5538dcf0f1f1370b4a4343bf",
+        "starvation/exercise.json": "85c7804884939ea02c32311cd023e34d7ac1d2d994403804dfff12e2a6c8b067",
+        "starvation/judgment.json": "49ea80cd42a69dad7ba080efbe618f818c8d5a6c4ec798bacd9c6d4fd525d578",
+        "starvation/plan.json": "158a24e6df252029cca601145c5e6bd23a6d273fc93934e7633c984b5b5e9f4e",
+        "swift/exercise.json": "ddcacbbcb5e54b515040ac8c2f0b1b435122c5ad58af61dab133a9b30f115a29",
+        "worktrees-plan.json": "4b2d3d905e1d15ca4540dda489aa7de7fa2cb179af30a1015bb66bb07c1a46c2"
+      }
+    }
+  },
+  "no_failed_recording_attempt": true,
+  "production_install": false,
+  "supervisor_mutation": false,
+  "linux_mutation_parity_claimed": false,
+  "timeout_failure_evidence": "Separate fault-injected native Go tests; no actual Git deletion kill in this recording."
+}

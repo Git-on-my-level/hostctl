@@ -1,0 +1,78 @@
+{
+  "schema_version": "2.0",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "class": "storage",
+  "adapter_id": "storage/darwin-apfs",
+  "adapter_version": "0.1.0",
+  "hostctl_major_version": "0",
+  "created_at": "2026-10-02T21:33:36Z",
+  "expires_at": "2026-10-02T22:03:36Z",
+  "prescription": {
+    "source": "/private/tmp/hostctl-reliable-reclaim/starvation/config",
+    "digest": "sha256:4d2079ae183f12cecd73929c4aa1fbc257d25e1ad5caf13833952eada7db695c",
+    "commit": "77e9f31874c112a8c25822c98bca58b50d9c876a",
+    "clean": true
+  },
+  "capability_digest": "sha256:f5fb7bb9eac8b825a839f5e23af63596ffca2bee2ccb51bcf74c78edfd45b8ac",
+  "storage_classes": [
+    "starvation_worktrees"
+  ],
+  "class_selector_digests": {
+    "starvation_worktrees": "sha256:aed4783b4654f8002d95dcca11bb064e4684188794b8f4d1878e3d7f8a3669ba"
+  },
+  "class_counts": {
+    "starvation_worktrees": {
+      "matched_candidates": 2,
+      "eligible_candidates": 1,
+      "planned_candidates": 1,
+      "planned_actions": 1,
+      "vanished_candidates": 0,
+      "truncated": false,
+      "truncation_reasons": []
+    }
+  },
+  "pressure": {
+    "tier": "normal",
+    "observed_at": "2026-10-02T21:33:36.102629Z",
+    "capacity_kind": "apfs_container",
+    "capacity_reference": "disk3",
+    "free_bytes": 132778586112,
+    "critical_free_gib": 1,
+    "critical_free_bytes": 1073741824
+  },
+  "age_selections": {
+    "starvation_worktrees": {
+      "idle_min_age_hours": 0,
+      "selected_min_age_hours": 0,
+      "source": "idle"
+    }
+  },
+  "actions": [
+    {
+      "class": "starvation_worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated",
+      "expected_administrative_root": "/private/tmp/hostctl-reliable-reclaim/starvation/primary/.git/worktrees/b-small-generated",
+      "path": "/private/tmp/hostctl-reliable-reclaim/starvation/trees/b-small-generated",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "476526433"
+      },
+      "metadata": {
+        "mode": 2147484141,
+        "size_bytes": 2793,
+        "modified_at": "2026-10-02T21:33:34.71366953Z"
+      }
+    }
+  ],
+  "limits": {
+    "max_action_items": 1,
+    "max_action_bytes": 2147483648,
+    "planned_action_items": 1,
+    "planned_action_bytes": 2793,
+    "truncated": false,
+    "reasons": []
+  },
+  "digest": "sha256:a1f65298ca82d010c97f30bb8646b05a07c9353e995a14dbb096c2641fd78016"
+}

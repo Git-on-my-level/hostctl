@@ -251,3 +251,40 @@ item limit, while the separate native Go regression tests cover the byte limit.
 All fixtures remain confined to isolated temporary runtimes and configurations.
 These recipe changes are preparation only: native acceptance must wait for
 committed source and recipes plus independently verified rebuilt artifacts.
+
+The rebuilt v0.5.33 source `8a26778cb680575f1b4239479c69dbbb7c1016c3`
+passed both committed native recipes at `20261002T213241Z`. Darwin recorded
+21:32:53–21:33:38 UTC and Linux 21:32:55–21:33:03 UTC. Both bundles are complete,
+schema-valid, and have four equal comparisons (seven exact matches and one
+eligible root), unchanged structural digests, and tracked clean recipe evidence.
+All 13 raw payload digests per platform are verified against their filenames.
+The five after-only exercises and exact plans are preserved in each receipts
+directory; the acceptance summary includes their identities and receipt hashes.
+
+Initial primary-reference alias and mismatch each produce zero eligible paths
+and zero planned actions on both platforms. The valid physically independent
+regular primary copy produces one admitted root action. Darwin then refuses
+both outside-reference changes at frozen final apply without mutation, and
+removes the candidate only after restoring the identical 2,280,000-byte copy.
+Linux independently observes the same copy admission before recording its
+explicit unavailable native mutation capability.
+
+The larger blocked and smaller generated worktrees both have actual native
+host-completion verdicts. Both platforms observe two matches and only the safe
+smaller eligible root, with a single untruncated largest-first plan under
+`max_items: 1`. Darwin's real scoped auto applies that one root and preserves
+the unique ignored credential-shaped fixture, its Git registration, and primary
+source. Linux selects the same root and refuses mutation, preserving both trees.
+The Darwin removal receipt measures 1,808 bytes and observes zero physical free
+bytes gained; the filesystem and native registration independently confirm
+removal. This tiny fixture accepts selection and removal behavior and makes no
+claim of a physical-capacity improvement. The item quota is recorded here; byte
+quota regression remains covered by the separate native Go tests.
+
+All previous clean completion, unfinished/open task retention, claims/pins/
+markers/private operations, hidden-index refusal, dirty-content binding, Darwin
+salvage, generated exact-proof and Swift-context assertions also passed. Linux
+still explicitly retains generated-fixture proof candidates where their reader
+is unsupported. This batch had no failed recording attempt and performed no
+production installation or supervisor mutation. Remaining disposable fixtures
+and all superseded v0.5.32 evidence remain available for inspection.

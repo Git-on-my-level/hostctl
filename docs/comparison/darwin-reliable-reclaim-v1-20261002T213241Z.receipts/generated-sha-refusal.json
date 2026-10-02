@@ -1,0 +1,277 @@
+{
+  "inventory": {
+    "schema_version": "1.0",
+    "command": "storage.inventory",
+    "request_id": "a1ffbd33-b5e1-4718-b53a-d1ef6533d047",
+    "generated_at": "2026-10-02T21:33:11Z",
+    "host": {
+      "id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+      "basis": "probe",
+      "evidence": "ioreg-IOPlatformUUID-v1"
+    },
+    "config": {
+      "state": "ready",
+      "source": "/private/tmp/hostctl-reliable-reclaim/config",
+      "digest": "sha256:0d91e723b391f8eee15703cc4a93c56f1bd198baf0f8d9ff2a4c43dffab76192",
+      "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+      "commit": "9b5c4c8e1835647e3cb287592ab16f382909b5dc",
+      "clean": true,
+      "reviewed_at": "2026-10-02T00:00:00Z",
+      "valid_until": "2027-01-03T00:00:00Z",
+      "remote_freshness": "unknown",
+      "diagnostics": []
+    },
+    "side_effect_class": "read_only",
+    "ok": true,
+    "result": {
+      "adapter": {
+        "id": "storage/darwin-apfs",
+        "version": "0.1.0"
+      },
+      "capacity": {
+        "allocation_unit_bytes": 4096,
+        "backing_pool": {
+          "kind": "apfs_container",
+          "reference": "disk3",
+          "uuid": "BD217989-84EE-4E7D-B57A-F676F8A7E61D",
+          "total_bytes": 1995165736960,
+          "free_bytes": 132780466176,
+          "members": [
+            "disk3s1",
+            "disk3s2",
+            "disk3s3",
+            "disk3s4",
+            "disk3s5",
+            "disk3s6",
+            "disk3s7"
+          ],
+          "evidence": [
+            "diskutil-apfs-list-plist-v1"
+          ]
+        },
+        "evidence": [
+          "diskutil-apfs-list-plist-v1",
+          "statfs-root-v1"
+        ],
+        "free_bytes": 132780466176,
+        "kind": "apfs_container",
+        "reference": "disk3",
+        "total_bytes": 1995165736960,
+        "used_bytes": 1862385270784,
+        "uuid": "BD217989-84EE-4E7D-B57A-F676F8A7E61D"
+      },
+      "devices": [
+        {
+          "device_identifier": "disk3s1",
+          "uuid": "7FCCDE25-06AF-4CDF-A168-495281559CB7",
+          "name": "Macintosh HD",
+          "mount_point": null,
+          "filesystem_type": "apfs",
+          "used_bytes": 14095278080
+        },
+        {
+          "device_identifier": "disk3s2",
+          "uuid": "60E41719-AD3C-4D70-B55B-86A12FD611C0",
+          "name": "Preboot",
+          "mount_point": null,
+          "filesystem_type": "apfs",
+          "used_bytes": 22758526976
+        },
+        {
+          "device_identifier": "disk3s3",
+          "uuid": "E77D9E8D-C6DE-4313-BFF3-6037ADC13DF7",
+          "name": "Recovery",
+          "mount_point": null,
+          "filesystem_type": "apfs",
+          "used_bytes": 4013289472
+        },
+        {
+          "device_identifier": "disk3s4",
+          "uuid": "03C762C6-F2F7-403B-B733-9E98E5C1469A",
+          "name": "Update",
+          "mount_point": null,
+          "filesystem_type": "apfs",
+          "used_bytes": 1351421952
+        },
+        {
+          "device_identifier": "disk3s5",
+          "uuid": "594A2950-1F37-4907-AF64-8CC4DA06D6B8",
+          "name": "Data",
+          "mount_point": null,
+          "filesystem_type": "apfs",
+          "used_bytes": 562620567552
+        },
+        {
+          "device_identifier": "disk3s6",
+          "uuid": "9F44AD27-6F63-4E9A-8753-2934F1C7A2CE",
+          "name": "VM",
+          "mount_point": null,
+          "filesystem_type": "apfs",
+          "used_bytes": 37585080320
+        },
+        {
+          "device_identifier": "disk3s7",
+          "uuid": "1224BF7A-E64B-4323-AD5C-D5816DA19549",
+          "name": "Ephemeral",
+          "mount_point": null,
+          "filesystem_type": "apfs",
+          "used_bytes": 1219661676544
+        }
+      ],
+      "matched_set": {
+        "classes": [
+          {
+            "eligible_candidates": 0,
+            "eligible_paths": [],
+            "matched_candidates": 1,
+            "matched_paths": [
+              "/private/tmp/hostctl-reliable-reclaim/repo/node_modules"
+            ],
+            "name": "generated_artifacts",
+            "paths": [
+              "/private/tmp/hostctl-reliable-reclaim/repo/node_modules"
+            ],
+            "retained": [
+              {
+                "path": "/private/tmp/hostctl-reliable-reclaim/repo/node_modules",
+                "reason": "ignored_credential_marker: ignored path \"node_modules/fixture-package/.local.env\" matches credential marker \".local.env\""
+              }
+            ]
+          }
+        ]
+      },
+      "observed_at": "2026-10-02T21:33:12.019607Z"
+    },
+    "warnings": [],
+    "errors": [],
+    "next_actions": [],
+    "limits": {
+      "limited": false,
+      "reason": null
+    }
+  },
+  "frozen_apply": {
+    "schema_version": "1.0",
+    "command": "storage.apply",
+    "request_id": "e81065b1-7b64-4779-88dd-6e692bcfe817",
+    "generated_at": "2026-10-02T21:33:12Z",
+    "host": {
+      "id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+      "basis": "probe",
+      "evidence": "ioreg-IOPlatformUUID-v1"
+    },
+    "config": {
+      "state": "ready",
+      "source": "/private/tmp/hostctl-reliable-reclaim/config",
+      "digest": "sha256:0d91e723b391f8eee15703cc4a93c56f1bd198baf0f8d9ff2a4c43dffab76192",
+      "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+      "commit": "9b5c4c8e1835647e3cb287592ab16f382909b5dc",
+      "clean": true,
+      "reviewed_at": "2026-10-02T00:00:00Z",
+      "valid_until": "2027-01-03T00:00:00Z",
+      "remote_freshness": "unknown",
+      "diagnostics": []
+    },
+    "side_effect_class": "local_operational_write",
+    "ok": false,
+    "result": {
+      "dry_run": false,
+      "mutated": false,
+      "plan": {
+        "path": "/private/tmp/hostctl-reliable-reclaim/generated_artifacts-plan.json",
+        "digest": "sha256:88fada9fa1c9f61c6dfd7c2de8abdf1a00552f98b176e50ffd3a024a7882d084",
+        "created_at": "2026-10-02T21:33:11Z",
+        "expires_at": "2026-10-02T22:03:11Z",
+        "action_count": 1,
+        "storage_classes": [
+          "generated_artifacts"
+        ]
+      },
+      "validation": {
+        "passed": true,
+        "refusals": []
+      },
+      "lock": {
+        "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/locks/storage.lock",
+        "acquired": false,
+        "detail": "exclusive class lock released after the journal closed"
+      },
+      "journal": {
+        "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal",
+        "opened": true,
+        "closed": true,
+        "detail": "journal closed durably before releasing the class lock",
+        "rotated": true,
+        "retained_path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal.previous",
+        "uncertain_prior_actions": 0
+      },
+      "actions": [
+        {
+          "index": 0,
+          "path": "/private/tmp/hostctl-reliable-reclaim/repo/node_modules",
+          "operation": "remove_directory",
+          "decision": "skip_gate",
+          "result": "skipped_gate",
+          "measured_bytes": 0,
+          "reason": "ignored_credential_marker: ignored path \"node_modules/fixture-package/.local.env\" matches credential marker \".local.env\""
+        }
+      ],
+      "summary": {
+        "applied": 0,
+        "already_absent": 0,
+        "skipped_gate": 1,
+        "uncertain": 0,
+        "failed": 0,
+        "measured_reclaimed_bytes": 0,
+        "observed_reclaimed_bytes": 36864,
+        "reclaim_tolerance_bytes": 4096
+      },
+      "effectiveness": {
+        "free_bytes_before": 132780462080,
+        "free_bytes_after": 132780498944,
+        "protected_reserve_bytes": 0,
+        "below_reserve": false,
+        "effective": true
+      }
+    },
+    "warnings": [
+      {
+        "code": "apply_journal_rotated",
+        "message": "a journal for a different plan was retained aside and a fresh one started",
+        "details": {
+          "journal": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal",
+          "retained": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal.previous",
+          "uncertain_prior_actions": 0
+        }
+      }
+    ],
+    "errors": [
+      {
+        "code": "apply_partial",
+        "message": "one or more planned actions failed, were skipped, or remain uncertain",
+        "details": {
+          "applied": 0,
+          "failed": 0,
+          "reasons": {
+            "ignored_credential_marker": 1
+          },
+          "skipped_gate": 1,
+          "unapplied": [
+            {
+              "code": "ignored_credential_marker",
+              "detail": "ignored path \"node_modules/fixture-package/.local.env\" matches credential marker \".local.env\"",
+              "path": "/private/tmp/hostctl-reliable-reclaim/repo/node_modules",
+              "result": "skipped_gate"
+            }
+          ],
+          "uncertain": 0
+        }
+      }
+    ],
+    "next_actions": [],
+    "limits": {
+      "limited": false,
+      "reason": null
+    }
+  }
+}

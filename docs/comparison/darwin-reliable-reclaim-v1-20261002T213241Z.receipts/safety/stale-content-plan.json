@@ -1,0 +1,78 @@
+{
+  "schema_version": "2.0",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "class": "storage",
+  "adapter_id": "storage/darwin-apfs",
+  "adapter_version": "0.1.0",
+  "hostctl_major_version": "0",
+  "created_at": "2026-10-02T21:33:18Z",
+  "expires_at": "2026-10-02T22:03:18Z",
+  "prescription": {
+    "source": "/private/tmp/hostctl-reliable-reclaim/safety/config",
+    "digest": "sha256:2394136deb3b572e86b48f105f6b90c6a266019a7f0c3197b4bd465081a63803",
+    "commit": "313996e3705deaadafd8c586968bff62a9809e00",
+    "clean": true
+  },
+  "capability_digest": "sha256:f5fb7bb9eac8b825a839f5e23af63596ffca2bee2ccb51bcf74c78edfd45b8ac",
+  "storage_classes": [
+    "worktrees"
+  ],
+  "class_selector_digests": {
+    "worktrees": "sha256:e1e4201a8fe4397ca2a7faf2a82626b659e850828d4a038fc2913578297e475e"
+  },
+  "class_counts": {
+    "worktrees": {
+      "matched_candidates": 1,
+      "eligible_candidates": 1,
+      "planned_candidates": 1,
+      "planned_actions": 1,
+      "vanished_candidates": 0,
+      "truncated": false,
+      "truncation_reasons": []
+    }
+  },
+  "pressure": {
+    "tier": "normal",
+    "observed_at": "2026-10-02T21:33:18.390585Z",
+    "capacity_kind": "apfs_container",
+    "capacity_reference": "disk3",
+    "free_bytes": 132779737088,
+    "critical_free_gib": 1,
+    "critical_free_bytes": 1073741824
+  },
+  "age_selections": {
+    "worktrees": {
+      "idle_min_age_hours": 0,
+      "selected_min_age_hours": 0,
+      "source": "idle"
+    }
+  },
+  "actions": [
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/safety/trees/case",
+      "expected_administrative_root": "/private/tmp/hostctl-reliable-reclaim/safety/primary/.git/worktrees/case",
+      "path": "/private/tmp/hostctl-reliable-reclaim/safety/trees/case",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "476524245"
+      },
+      "metadata": {
+        "mode": 2147484141,
+        "size_bytes": 959,
+        "modified_at": "2026-10-02T21:33:17.246740398Z"
+      }
+    }
+  ],
+  "limits": {
+    "max_action_items": 10000,
+    "max_action_bytes": 2147483648,
+    "planned_action_items": 1,
+    "planned_action_bytes": 959,
+    "truncated": false,
+    "reasons": []
+  },
+  "digest": "sha256:0cf34ceeec7c0141e165aa742a9d5ca0f5188af3657c68bcc3944238f58666ec"
+}

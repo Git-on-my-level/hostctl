@@ -1,0 +1,216 @@
+{
+  "inventory": {
+    "schema_version": "1.0",
+    "command": "storage.inventory",
+    "request_id": "cd3b8249-2b1b-478f-9149-9ff9481c3912",
+    "generated_at": "2026-10-02T21:33:02Z",
+    "host": {
+      "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+      "basis": "probe",
+      "evidence": "etc-machine-id-v1"
+    },
+    "config": {
+      "state": "ready",
+      "source": "/tmp/hostctl-reliable-reclaim/copies/config",
+      "digest": "sha256:3af320743901b86fdcafc068c58159dabc4cf65c07e27fad3dd069bfa9bcebe4",
+      "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+      "commit": "25e61eff61961879d19d697fdab1ddf1e10d3b1e",
+      "clean": true,
+      "reviewed_at": "2026-10-02T00:00:00Z",
+      "valid_until": "2027-01-03T00:00:00Z",
+      "remote_freshness": "unknown",
+      "diagnostics": []
+    },
+    "side_effect_class": "read_only",
+    "ok": true,
+    "result": {
+      "adapter": {
+        "id": "storage/linux-fs",
+        "version": "0.1.0"
+      },
+      "capacity": {
+        "allocation_unit_bytes": 4096,
+        "backing_pool": null,
+        "evidence": [
+          "proc-self-mountinfo-v1:8:1",
+          "statfs-root-v1"
+        ],
+        "free_bytes": 46168879104,
+        "kind": "filesystem",
+        "reference": "8:1",
+        "total_bytes": 310911414272,
+        "used_bytes": 264725757952,
+        "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294"
+      },
+      "devices": [
+        {
+          "device_identifier": "/dev/sda1",
+          "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294",
+          "name": "sda1",
+          "mount_point": "/",
+          "filesystem_type": "ext4",
+          "used_bytes": 264725757952
+        }
+      ],
+      "matched_set": {
+        "classes": [
+          {
+            "active_claim": {
+              "authority_id": "copy-fixture-claims",
+              "document": "/tmp/hostctl-reliable-reclaim/copies/claims.json",
+              "answering": true,
+              "protocol": "claims-v1",
+              "reason": "the authority published a fresh claims-v1 document",
+              "generated_at": "2026-10-02T21:33:02Z",
+              "expires_at": "2026-10-02T22:33:02Z",
+              "fresh_for_seconds": 3599,
+              "outcomes": {
+                "claimed": 0,
+                "indeterminate": 0,
+                "passed": 1
+              },
+              "coverage_roots": [
+                "/tmp/hostctl-reliable-reclaim/copies/trees"
+              ]
+            },
+            "eligible_candidates": 0,
+            "eligible_paths": [],
+            "matched_candidates": 1,
+            "matched_paths": [
+              "/tmp/hostctl-reliable-reclaim/copies/trees/case"
+            ],
+            "name": "copy_worktree",
+            "paths": [
+              "/tmp/hostctl-reliable-reclaim/copies/trees/case"
+            ],
+            "retained": [
+              {
+                "path": "/tmp/hostctl-reliable-reclaim/copies/trees/case",
+                "reason": "ignored_credential_marker: ignored path \"app/.env\" matches credential marker \".env\""
+              }
+            ]
+          }
+        ]
+      },
+      "observed_at": "2026-10-02T21:33:02.490698481Z"
+    },
+    "warnings": [],
+    "errors": [],
+    "next_actions": [],
+    "limits": {
+      "limited": false,
+      "reason": null
+    }
+  },
+  "plan": {
+    "schema_version": "1.0",
+    "command": "storage.plan",
+    "request_id": "cd70b106-0b5d-4aa3-9c5a-d2402e9d7f62",
+    "generated_at": "2026-10-02T21:33:02Z",
+    "host": {
+      "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+      "basis": "probe",
+      "evidence": "etc-machine-id-v1"
+    },
+    "config": {
+      "state": "ready",
+      "source": "/tmp/hostctl-reliable-reclaim/copies/config",
+      "digest": "sha256:3af320743901b86fdcafc068c58159dabc4cf65c07e27fad3dd069bfa9bcebe4",
+      "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+      "commit": "25e61eff61961879d19d697fdab1ddf1e10d3b1e",
+      "clean": true,
+      "reviewed_at": "2026-10-02T00:00:00Z",
+      "valid_until": "2027-01-03T00:00:00Z",
+      "remote_freshness": "unknown",
+      "diagnostics": []
+    },
+    "side_effect_class": "read_only",
+    "ok": true,
+    "result": {
+      "schema_version": "2.0",
+      "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+      "class": "storage",
+      "adapter_id": "storage/linux-fs",
+      "adapter_version": "0.1.0",
+      "hostctl_major_version": "0",
+      "created_at": "2026-10-02T21:33:02Z",
+      "expires_at": "2026-10-02T22:03:02Z",
+      "prescription": {
+        "source": "/tmp/hostctl-reliable-reclaim/copies/config",
+        "digest": "sha256:3af320743901b86fdcafc068c58159dabc4cf65c07e27fad3dd069bfa9bcebe4",
+        "commit": "25e61eff61961879d19d697fdab1ddf1e10d3b1e",
+        "clean": true
+      },
+      "capability_digest": "sha256:4c603e0e10d0ae5b5bf5594ba42d3210106ec9e509c58cacda48efdc2344fa5d",
+      "storage_classes": [
+        "copy_worktree"
+      ],
+      "class_selector_digests": {
+        "copy_worktree": "sha256:9ec2a0a067c1ea4fc26ed9a70a306fd8f2b44603dea0d4961dc61e0936063ad3"
+      },
+      "class_counts": {
+        "copy_worktree": {
+          "matched_candidates": 1,
+          "eligible_candidates": 0,
+          "planned_candidates": 0,
+          "planned_actions": 0,
+          "vanished_candidates": 0,
+          "truncated": false,
+          "truncation_reasons": []
+        }
+      },
+      "pressure": {
+        "tier": "normal",
+        "observed_at": "2026-10-02T21:33:02.527306744Z",
+        "capacity_kind": "filesystem",
+        "capacity_reference": "8:1",
+        "free_bytes": 46168879104,
+        "critical_free_gib": 1,
+        "critical_free_bytes": 1073741824
+      },
+      "age_selections": {
+        "copy_worktree": {
+          "idle_min_age_hours": 0,
+          "selected_min_age_hours": 0,
+          "source": "idle"
+        }
+      },
+      "actions": [],
+      "limits": {
+        "max_action_items": 10000,
+        "max_action_bytes": 2147483648,
+        "planned_action_items": 0,
+        "planned_action_bytes": 0,
+        "truncated": false,
+        "reasons": []
+      },
+      "digest": "sha256:f02f8b3e838bc755ae7e20bd6b44a4baced3ab654f654de87a6386407c5a5be6"
+    },
+    "warnings": [],
+    "errors": [],
+    "next_actions": [
+      {
+        "code": "next_storage_apply_dry_run",
+        "message": "save this frozen plan, review it, then re-check it through the apply path without mutating the host",
+        "details": {
+          "argv": [
+            "hostctl",
+            "storage",
+            "apply",
+            "--plan",
+            "<saved-plan.json>",
+            "--dry-run",
+            "--config",
+            "/tmp/hostctl-reliable-reclaim/copies/config",
+            "--class",
+            "copy_worktree"
+          ]
+        }
+      }
+    ],
+    "limits": {
+      "limited": false,
+      "reason": null
+    }
+  }
+}

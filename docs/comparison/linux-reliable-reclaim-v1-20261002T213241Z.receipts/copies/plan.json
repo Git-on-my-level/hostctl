@@ -1,0 +1,78 @@
+{
+  "schema_version": "2.0",
+  "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+  "class": "storage",
+  "adapter_id": "storage/linux-fs",
+  "adapter_version": "0.1.0",
+  "hostctl_major_version": "0",
+  "created_at": "2026-10-02T21:33:02Z",
+  "expires_at": "2026-10-02T22:03:02Z",
+  "prescription": {
+    "source": "/tmp/hostctl-reliable-reclaim/copies/config",
+    "digest": "sha256:3af320743901b86fdcafc068c58159dabc4cf65c07e27fad3dd069bfa9bcebe4",
+    "commit": "25e61eff61961879d19d697fdab1ddf1e10d3b1e",
+    "clean": true
+  },
+  "capability_digest": "sha256:4c603e0e10d0ae5b5bf5594ba42d3210106ec9e509c58cacda48efdc2344fa5d",
+  "storage_classes": [
+    "copy_worktree"
+  ],
+  "class_selector_digests": {
+    "copy_worktree": "sha256:9ec2a0a067c1ea4fc26ed9a70a306fd8f2b44603dea0d4961dc61e0936063ad3"
+  },
+  "class_counts": {
+    "copy_worktree": {
+      "matched_candidates": 1,
+      "eligible_candidates": 1,
+      "planned_candidates": 1,
+      "planned_actions": 1,
+      "vanished_candidates": 0,
+      "truncated": false,
+      "truncation_reasons": []
+    }
+  },
+  "pressure": {
+    "tier": "normal",
+    "observed_at": "2026-10-02T21:33:02.692471338Z",
+    "capacity_kind": "filesystem",
+    "capacity_reference": "8:1",
+    "free_bytes": 46166581248,
+    "critical_free_gib": 1,
+    "critical_free_bytes": 1073741824
+  },
+  "age_selections": {
+    "copy_worktree": {
+      "idle_min_age_hours": 0,
+      "selected_min_age_hours": 0,
+      "source": "idle"
+    }
+  },
+  "actions": [
+    {
+      "class": "copy_worktree",
+      "candidate_root": "/tmp/hostctl-reliable-reclaim/copies/trees/case",
+      "expected_administrative_root": "/tmp/hostctl-reliable-reclaim/copies/primary/.git/worktrees/case",
+      "path": "/tmp/hostctl-reliable-reclaim/copies/trees/case",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "2049",
+      "target_identity": {
+        "device": "2049",
+        "inode": "9255644"
+      },
+      "metadata": {
+        "mode": 2147484141,
+        "size_bytes": 2288933,
+        "modified_at": "2026-10-02T21:33:02.436291494Z"
+      }
+    }
+  ],
+  "limits": {
+    "max_action_items": 10000,
+    "max_action_bytes": 2147483648,
+    "planned_action_items": 1,
+    "planned_action_bytes": 2288933,
+    "truncated": false,
+    "reasons": []
+  },
+  "digest": "sha256:3879f0b45aa93ba8828c5216dfc2ba2304278a19d88511065a8c60082d9e31c0"
+}
