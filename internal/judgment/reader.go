@@ -204,12 +204,15 @@ func Policy(root, relative string) ([]byte, error) {
 	if root == "" || !filepath.IsLocal(relative) {
 		return nil, errors.New("policy must be relative to a config checkout")
 	}
-	path := filepath.Join(root, relative)
-	resolved, err := filepath.EvalSymlinks(path)
+	// The checkout itself may be reached through a platform alias such as
+	// macOS's /var. Check policy traversal below the canonical checkout, rather
+	// than treating an alias in its ancestry as a link inside the policy path.
+	canonical, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, err
 	}
-	canonical, err := filepath.EvalSymlinks(root)
+	path := filepath.Join(canonical, relative)
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil, err
 	}

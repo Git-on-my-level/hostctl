@@ -132,7 +132,13 @@ func TestLintAllDocumentsIdentityAndExpiry(t *testing.T) {
 	}
 	writeDocument(t, root, "packages/packages.json", strings.ReplaceAll(fixtures["packages/packages.json"], "2027-08-01T00:00:00Z", "2026-08-15T00:00:00Z"))
 	report = Lint(root, lintNow())
-	if len(report.Diagnostics) != 0 || !report.Expired || len(report.Warnings) != 1 || report.Warnings[0].Path != filepath.Join(root, "packages/packages.json") {
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Lint reports canonical paths, including when the temporary root's
+	// ancestry uses macOS's /var alias. Keep asserting the exact document.
+	if len(report.Diagnostics) != 0 || !report.Expired || len(report.Warnings) != 1 || report.Warnings[0].Path != filepath.Join(canonicalRoot, "packages/packages.json") {
 		t.Fatalf("%+v", report)
 	}
 }
