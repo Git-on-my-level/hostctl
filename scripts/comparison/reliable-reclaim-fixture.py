@@ -159,7 +159,7 @@ def setup(host_id):
     write_json(CONFIG / 'storage' / 'ephemeral.json', {'schema_version': '2.0', 'host_id': host_id,
         'reviewed_at': '2026-10-02T00:00:00Z', 'valid_until': '2027-01-03T00:00:00Z',
         'headroom': {'warn_free_gib': 2, 'critical_free_gib': 1, 'protected_reserve_gib': 0, 'growth_warn_gib_per_hour': 20},
-        'plans': {'max_age_minutes': 30}, 'automatic': {'max_items': 1000, 'max_bytes_gib': 2},
+        'plans': {'max_age_minutes': 30}, 'automatic': {'max_items': 10000, 'max_bytes_gib': 2},
         'classes': {'generated_artifacts': generated, 'worktrees': worktrees}})
     git(CONFIG, 'init', '-q')
     git(CONFIG, 'add', '.')
