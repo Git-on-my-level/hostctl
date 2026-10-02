@@ -1142,6 +1142,22 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		c.Reason = "exact_pin"
 		return c, false, false, nil
 	}
+	if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
+		if err != nil {
+			c.Reason = "worktree_registration_indeterminate:" + err.Error()
+			return c, false, false, nil
+		}
+		// Preserve the native leftover path. Registered trees must satisfy the
+		// exact same preservation guard as their final remover before judgment
+		// or clean-status admission can hide unsupported local state.
+		if registered {
+			if err := vcs.CheckPatchPreservabilityContext(ctx, path); err != nil {
+				c.Reason = "worktree_patch_not_preservable:" + err.Error()
+				return c, false, false, nil
+			}
+		}
+	}
 	if class.HandlerParameters.Discovery.Mode == "staged_worktrees" || class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
 		if class.Judgment != nil {
 			// Judgment requires self age, so the directory mtime already read

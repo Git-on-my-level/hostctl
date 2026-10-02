@@ -3,10 +3,12 @@ package vcs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -46,6 +48,325 @@ func salvageFixture(t *testing.T) (root, repo string, run func(args ...string) s
 	run("-C", repo, "add", "tracked.txt", ".gitignore")
 	run("-C", repo, "commit", "-qm", "initial")
 	return root, repo, run
+}
+
+func TestSalvageReadRejectsUnsafePathsAndBudgets(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "safe"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("safe", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("dir", filepath.Join(root, "parent")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dir", "safe"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(root, "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"../safe", "dir/../safe", "/safe", "link", "parent/safe", "fifo", "dir", "missing"} {
+		t.Run(rel, func(t *testing.T) {
+			if got, err := readSalvageFile(context.Background(), root, rel, 2, nil); err == nil || got != nil {
+				t.Fatalf("unsafe read accepted: length=%d err=%v", len(got), err)
+			}
+		})
+	}
+	if got, err := readSalvageFile(context.Background(), root, "safe", 1, nil); err == nil || got != nil {
+		t.Fatalf("over-budget read accepted: length=%d err=%v", len(got), err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := readSalvageFile(ctx, root, "safe", 2, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled read: %v", err)
+	}
+}
+
+func TestSalvageReadDetectsConcurrentGrowthAndReplacement(t *testing.T) {
+	for _, change := range []string{"grow", "mode", "same-size-edit", "restored-mtime-edit", "replace", "parent-symlink", "cancel"} {
+		t.Run(change, func(t *testing.T) {
+			root := t.TempDir()
+			parent := filepath.Join(root, "notes")
+			if err := os.Mkdir(parent, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(parent, "draft")
+			if err := os.WriteFile(path, []byte("ok"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var descriptor *os.File
+			got, err := readSalvageFile(ctx, root, "notes/draft", 16, func(f *os.File) error {
+				switch change {
+				case "grow":
+					fd, err := syscall.Dup(int(f.Fd()))
+					if err != nil {
+						return err
+					}
+					descriptor = os.NewFile(uintptr(fd), "growth-probe")
+					t.Cleanup(func() { descriptor.Close() })
+					return os.Truncate(path, 10<<20)
+				case "mode":
+					return os.Chmod(path, 0o700)
+				case "same-size-edit":
+					if err := os.WriteFile(path, []byte("no"), 0o600); err != nil {
+						return err
+					}
+					return os.Chtimes(path, time.Now(), time.Now().Add(time.Hour))
+				case "restored-mtime-edit":
+					before, err := f.Stat()
+					if err != nil {
+						return err
+					}
+					if err := os.WriteFile(path, []byte("no"), 0o600); err != nil {
+						return err
+					}
+					return os.Chtimes(path, before.ModTime(), before.ModTime())
+				case "replace":
+					if err := os.Rename(path, path+"-old"); err != nil {
+						return err
+					}
+					return os.WriteFile(path, []byte("ok"), 0o600)
+				case "parent-symlink":
+					if err := os.Rename(parent, parent+"-old"); err != nil {
+						return err
+					}
+					return os.Symlink(parent+"-old", parent)
+				case "cancel":
+					cancel()
+				}
+				return nil
+			})
+			if err == nil || got != nil {
+				t.Fatalf("changed read accepted: length=%d err=%v", len(got), err)
+			}
+			if change == "grow" {
+				position, seekErr := descriptor.Seek(0, 1)
+				if seekErr != nil || position != 3 {
+					t.Fatalf("growth read exceeded snapshotted length+1: position=%d err=%v", position, seekErr)
+				}
+			}
+		})
+	}
+}
+
+func TestSalvageSyncFailuresAlwaysKeepTheWorktree(t *testing.T) {
+	for _, failure := range []string{"file", "nested-directory", "staging-directory", "publication-directory", "ancestor-directory"} {
+		t.Run(failure, func(t *testing.T) {
+			root, repo, run := salvageFixture(t)
+			dirty := filepath.Join(root, "dirty")
+			run("-C", repo, "worktree", "add", "-q", dirty, "-b", "dirty")
+			if err := os.MkdirAll(filepath.Join(dirty, "notes", "deep"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dirty, "notes", "deep", "draft"), []byte("unique"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			salvageRoot := filepath.Join(root, "new-parent", "salvage")
+			rootSyncs := 0
+			failed := false
+			result, err := removeLinkedJudgedSalvagingWithSync(context.Background(), dirty, salvageRoot, time.Now(), func(f *os.File) error {
+				info, err := f.Stat()
+				if err != nil {
+					return err
+				}
+				if f.Name() == salvageRoot {
+					rootSyncs++
+				}
+				fail := (failure == "file" && info.Mode().IsRegular()) ||
+					(failure == "nested-directory" && info.IsDir() && filepath.Base(f.Name()) == "deep") ||
+					(failure == "staging-directory" && info.IsDir() && strings.HasPrefix(filepath.Base(f.Name()), ".salvage-")) ||
+					(failure == "publication-directory" && f.Name() == salvageRoot && rootSyncs == 2) ||
+					(failure == "ancestor-directory" && f.Name() == filepath.Dir(salvageRoot))
+				if fail {
+					failed = true
+					return errors.New("injected durability failure")
+				}
+				return f.Sync()
+			})
+			if !failed || err == nil || !strings.Contains(err.Error(), "worktree kept") {
+				t.Fatalf("sync refusal: injected=%v result=%+v err=%v", failed, result, err)
+			}
+			if got, err := os.ReadFile(filepath.Join(dirty, "notes", "deep", "draft")); err != nil || string(got) != "unique" {
+				t.Fatalf("source was not retained: err=%v", err)
+			}
+			if failure == "publication-directory" {
+				if result.Bundle == "" {
+					t.Fatal("already-published recovery bundle was not reported")
+				}
+				if _, err := os.Stat(filepath.Join(result.Bundle, "manifest.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestSalvageRefusesDestinationInsideSourceOrThroughAnAlias(t *testing.T) {
+	for _, alias := range []bool{false, true} {
+		root, repo, run := salvageFixture(t)
+		dirty := filepath.Join(root, "dirty")
+		run("-C", repo, "worktree", "add", "-q", dirty, "-b", "dirty")
+		if err := os.WriteFile(filepath.Join(dirty, "draft"), []byte("unique"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		salvageRoot := filepath.Join(dirty, "recovery")
+		if alias {
+			link := filepath.Join(root, "alias")
+			if err := os.Symlink(dirty, link); err != nil {
+				t.Fatal(err)
+			}
+			salvageRoot = filepath.Join(link, "recovery")
+		}
+		if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, salvageRoot, time.Now()); err == nil {
+			t.Fatal("unsafe destination was accepted")
+		}
+		if _, err := os.Stat(filepath.Join(dirty, "draft")); err != nil {
+			t.Fatal("source was not kept")
+		}
+	}
+}
+
+func TestSalvageAndJudgedRemovalRefuseHiddenTrackedChanges(t *testing.T) {
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		t.Run(flag, func(t *testing.T) {
+			root, repo, run := salvageFixture(t)
+			dirty := filepath.Join(root, "dirty")
+			run("-C", repo, "worktree", "add", "-q", dirty, "-b", "dirty")
+			run("-C", dirty, "update-index", flag, "tracked.txt")
+			if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("hidden unique edit\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := run("-C", dirty, "status", "--porcelain=v1"); strings.TrimSpace(got) != "" {
+				t.Fatalf("fixture did not hide status: %q", got)
+			}
+			if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now()); err == nil {
+				t.Fatal("hidden change bypassed clean salvage fast-path")
+			}
+			if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
+				t.Fatal("hidden change bypassed final judged remover")
+			}
+			if err := RemoveLinkedContext(context.Background(), dirty); err == nil {
+				t.Fatal("hidden change bypassed ordinary non-force remover")
+			}
+			if _, err := os.Stat(filepath.Join(dirty, "tracked.txt")); err != nil {
+				t.Fatal("source was not kept")
+			}
+		})
+	}
+}
+
+func TestSalvageDisablesExternalDiffAndTextconv(t *testing.T) {
+	root, repo, run := salvageFixture(t)
+	dirty := filepath.Join(root, "dirty")
+	run("-C", repo, "worktree", "add", "-q", dirty, "-b", "dirty")
+	run("-C", dirty, "config", "diff.external", "/usr/bin/true")
+	run("-C", dirty, "config", "diff.hostctl.textconv", "/usr/bin/true")
+	if err := os.WriteFile(filepath.Join(dirty, ".gitattributes"), []byte("tracked.txt diff=hostctl\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("unique raw edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch, err := os.ReadFile(filepath.Join(result.Bundle, "tracked.patch"))
+	if err != nil || !strings.Contains(string(patch), "+unique raw edit") {
+		t.Fatalf("raw edit was not preserved: size=%d err=%v", len(patch), err)
+	}
+}
+
+func TestSalvageAndJudgedRemovalKeepDistinctStagedContent(t *testing.T) {
+	for _, working := range []string{"unstaged B\n", "base\n"} {
+		root, repo, run := salvageFixture(t)
+		dirty := filepath.Join(root, "dirty")
+		run("-C", repo, "worktree", "add", "-q", dirty, "-b", "dirty")
+		if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("staged A\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run("-C", dirty, "add", "tracked.txt")
+		if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte(working), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now()); err == nil || !strings.Contains(err.Error(), "staged") {
+			t.Fatalf("distinct staged content was not refused: %v", err)
+		}
+		if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
+			t.Fatal("distinct staged content bypassed final judged remover")
+		}
+		if got := run("-C", dirty, "show", ":tracked.txt"); got != "staged A\n" {
+			t.Fatal("refusal changed the staged content")
+		}
+	}
+}
+
+func TestSalvageAndJudgedRemovalRefuseTrackedFiltersBeforeExecution(t *testing.T) {
+	root, repo, run := salvageFixture(t)
+	dirty := filepath.Join(root, "dirty")
+	run("-C", repo, "worktree", "add", "-q", dirty, "-b", "dirty")
+	if err := os.WriteFile(filepath.Join(dirty, ".gitattributes"), []byte("tracked.txt filter=discard\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(root, "filter-executed")
+	// Git would execute this if a status/diff probe ran before attribute refusal.
+	run("-C", dirty, "config", "filter.discard.clean", "touch "+marker)
+	if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("unique raw edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now()); err == nil || !strings.Contains(err.Error(), "filter") {
+		t.Fatalf("tracked filter was not refused: %v", err)
+	}
+	if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
+		t.Fatal("tracked filter bypassed final judged remover")
+	}
+	if err := RemoveLinkedContext(context.Background(), dirty); err == nil {
+		t.Fatal("tracked filter bypassed ordinary non-force remover")
+	}
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+		t.Fatalf("configured filter executed during preservation admission: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dirty, "tracked.txt")); err != nil {
+		t.Fatal("source was not retained")
+	}
+}
+
+func TestSalvageDisablesFSMonitorAndKeepsNativeGitStdoutSeparate(t *testing.T) {
+	root, repo, run := salvageFixture(t)
+	dirty := filepath.Join(root, "dirty")
+	run("-C", repo, "worktree", "add", "-q", dirty, "-b", "dirty")
+	marker := filepath.Join(root, "fsmonitor-executed")
+	monitor := filepath.Join(root, "monitor")
+	if err := os.WriteFile(monitor, []byte("#!/bin/sh\ntouch '"+marker+"'\nprintf 'clock\\000'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run("-C", dirty, "config", "core.fsmonitor", monitor)
+	if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_TRACE", "1")
+	bundle, _, err := salvage(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+		t.Fatalf("configured fsmonitor executed: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(bundle, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest SalvageManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest.Head) != 40 {
+		t.Fatalf("Git diagnostics contaminated archive metadata: %v", err)
+	}
 }
 
 func TestSalvagePreservesUniqueContentThenRemovesTheTree(t *testing.T) {

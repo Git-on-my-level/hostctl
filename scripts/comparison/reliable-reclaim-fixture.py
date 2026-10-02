@@ -45,7 +45,8 @@ def isolated_runtime():
 
 
 def run(argv, expected=(0,), timeout=120):
-    p = subprocess.run([str(x) for x in argv], capture_output=True, timeout=timeout)
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS='0', GIT_TERMINAL_PROMPT='0')
+    p = subprocess.run([str(x) for x in argv], capture_output=True, timeout=timeout, env=env)
     if p.returncode not in expected:
         # Do not forward arbitrary git/provider stderr into the recording.
         raise AssertionError('command failed: %s exit=%d' % (argv[0], p.returncode))
@@ -394,6 +395,8 @@ def safety_exercise():
         out = cli('storage', 'inventory', '--matched-set')
         row = out['result']['matched_set']['classes'][0]
         assert row['matched_paths'] == [str(candidate)] and row['eligible_candidates'] == expected
+        if expected == 0:
+            assert any('judgment_state_changed' in item['reason'] for item in row['retained']), 'retention must cite the changed local binding'
         return out
 
     def plan(name):
@@ -432,6 +435,8 @@ def safety_exercise():
     stale_apply = cli('storage', 'apply', '--plan', frozen, expected=(0, 2, 3))
     assert candidate.exists() and dirty.read_bytes() == b'dirtyBBB\n'
     assert not stale_apply['result']['mutated'] and stale_apply['result']['summary']['applied'] == 0
+    if platform.system() == 'Darwin':
+        assert any('judgment_state_changed' in action['reason'] for action in stale_apply['result']['actions'])
     results['stale_content'] = {'same_porcelain': True, 'same_root_mtime': True,
         'before_digest': before['state_digest'], 'after_digest': after['state_digest'],
         'inventory': stale_inventory, 'frozen_apply': stale_apply}

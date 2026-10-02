@@ -302,6 +302,47 @@ func TestJudgedWorktreeApplySafetyRetainsUniqueIgnoredDraftsAndCredentials(t *te
 	}
 }
 
+func TestWorktreeApplySafetyRefusesContentPatchSalvageCannotPreserve(t *testing.T) {
+	requireDarwinProbeTools(t)
+	for _, state := range []string{"assume-unchanged", "skip-worktree", "tracked-filter", "staged-and-unstaged", "working-matches-head"} {
+		t.Run(state, func(t *testing.T) {
+			worktree := newLinkedWorktreeProbeFixture(t)
+			tracked := filepath.Join(worktree, "tracked.txt")
+			original, err := os.ReadFile(tracked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch state {
+			case "assume-unchanged", "skip-worktree":
+				gitRun(t, worktree, "update-index", "--"+state, "tracked.txt")
+			case "tracked-filter":
+				if err := os.WriteFile(filepath.Join(worktree, ".gitattributes"), []byte("tracked.txt filter=discard\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				gitRun(t, worktree, "config", "filter.discard.clean", "/usr/bin/true")
+			case "staged-and-unstaged", "working-matches-head":
+				if err := os.WriteFile(tracked, []byte("staged A\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				gitRun(t, worktree, "add", "tracked.txt")
+			}
+			content := []byte("unique unstaged B\n")
+			if state == "working-matches-head" {
+				content = original
+			}
+			if err := os.WriteFile(tracked, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, judged := range []bool{false, true} {
+				verdict := New().probeWorktreeSafety(context.Background(), worktree, "origin", judged)
+				if verdict.Safe || verdict.Code != "worktree_patch_not_preservable" {
+					t.Fatalf("judged=%v: unsupported content admitted: %+v", judged, verdict)
+				}
+			}
+		})
+	}
+}
+
 func TestWorktreeApplySafetyChecksAdministrativeDirectoryHandles(t *testing.T) {
 	requireDarwinProbeTools(t)
 	worktree := newLinkedWorktreeProbeFixture(t)

@@ -1511,9 +1511,18 @@ under the salvage root:
 - a `hostctl-salvage/1` manifest naming the worktree, branch, HEAD, and every
   file's size and SHA-256.
 
-The bundle is assembled in a private temporary directory, and every file is read
-back and matched against its written digest before an atomic rename publishes
-it. The worktree's local content is then captured again. Only if it is
+Tracked recovery uses Git's native patch representation, including its built-in
+text and line-ending normalization. It is not a bit-identical archive of every
+tracked working-file representation; untracked regular files are preserved as
+their exact bytes.
+
+The bundle is assembled in a private temporary directory. Untracked reads are
+descriptor-rooted, reject symlink traversal, and enforce the byte bound while
+reading; a changed file identity or metadata refuses salvage. Every file is read
+back and matched against its written digest. Publication requires checked file
+and directory synchronization and an atomic rename. The resolved salvage root
+must remain outside the candidate, including through ancestor aliases, and its
+identity is rechecked before removal. The worktree's local content is then captured again. Only if it is
 byte-identical to what was bundled is the tree removed with
 `git worktree remove --force`. An oversized bundle, a symlink or special file
 among the untracked entries, a write or verification failure, or a tree that
@@ -1523,6 +1532,18 @@ gate it. Private operation state, locks and private refs still refuse before
 salvage. Retention of the salvage root belongs to an ordinary class over it.
 Omission keeps today's behaviour: a tree with tracked modifications is never
 removed.
+
+Patch salvage does not preserve a distinct index and working-file version of
+the same tracked path. Judged removal MUST refuse such staged-and-unstaged
+content, including when the working file equals HEAD and the combined patch is
+empty. Assume-unchanged and skip-worktree index flags also refuse removal;
+neither status nor an empty diff proves the absence of hidden edits. Tracked
+filter attributes refuse patch-based removal because clean conversion can hide
+unique filesystem bytes. These checks precede the status-clean fast path and
+run again at the final remover. Patch collection disables external diff,
+text conversion, filesystem-monitor helpers, replacements and grafts; Git
+diagnostics are separate from patch and metadata bytes. The
+`hostctl-salvage/1` protocol and its restore behavior are unchanged.
 
 The live registration probe MUST return the exact administrative root. Apply
 MUST require the terminal planned administrative root to equal it and every
@@ -1777,7 +1798,8 @@ requirement, including dirty or locally unsynced trees. It does not add a gate
 composition operator. Claims, pins (including `DISK_SPACE_KEEP`), age,
 registration, private operations/refs, locks, open handles, required sentinels,
 and adapter safety remain conjunctive. Primary checkouts are never admitted.
-The document binds the local HEAD, status, directory inode and mtime; a changed
+The document binds the local HEAD, status, directory inode and mtime and a
+versioned digest of Git-reported dirty file bytes and the raw index. A changed
 binding needs another judgment. Unregistered leftovers cannot obtain judgment admission without registered
 remote evidence. Classes without judgment retain their separate directory-unit
 leftover path; no judgment invents a remote-containment assertion for them.
@@ -1795,6 +1817,22 @@ digest accompany the evidence. A cap sets envelope `limits.limited` and result
 `limited`; the next run rotates past the last published batch. The complete
 successful observed provider and model must match the publisher contract;
 substitutions fail closed.
+
+Local binding is bounded to 30 seconds, 4 MiB per Git metadata read or raw
+index, 64 MiB aggregate index/file bytes and 20000 Git-reported dirty paths.
+Clean trees do not trigger a recursive filesystem walk. Dirty captures hash
+raw bytes through descriptors anchored to the root and every parent directory,
+without following symlinks; index bytes distinguish staged and unstaged state.
+Two captures must agree, and descriptor identity, size, mode, mtime and ctime
+must remain stable. Links, nonregular files or dirty submodules encountered in
+that enumeration, split indexes, hidden index flags, exceeded bounds and races
+withhold admission with controlled diagnostic reasons. Git can omit special or
+ignored entries; this binding does not replace the final filesystem safety
+gate. Status probes disable filesystem monitors and repository filters and use
+full native stat checks; no external diff, text conversion or filter helper
+selects the hashed bytes. Only the resulting digest enters evidence and the
+model prompt, never file contents. The version change invalidates older
+bindings, and a matching digest does not prove remote upload or salvage.
 
 Remote recoverability alone MUST NOT establish work completion. The judge
 live-reads the prescribed remote's symbolic default branch and its exact

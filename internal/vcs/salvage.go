@@ -10,9 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"hostctl/internal/boundedexec"
@@ -52,13 +55,15 @@ type SalvageManifest struct {
 }
 
 type salvageCapture struct {
-	patch     []byte
-	untracked map[string][]byte
-	order     []string
+	patch      []byte
+	untracked  map[string][]byte
+	order      []string
+	rootInfo   fs.FileInfo
+	bundleInfo fs.FileInfo
 }
 
 func salvageGit(ctx context.Context, path string, args ...string) ([]byte, error) {
-	out, err := boundedexec.RunWithOutputLimit(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 60*time.Second, maxSalvageGitOutput, gittool.Path, append([]string{"-C", path}, args...)...)
+	out, _, err := boundedexec.RunSeparate(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=/dev/null"), 60*time.Second, maxSalvageGitOutput, gittool.Path, append([]string{"-c", "advice.graftFileDeprecated=false", "-c", "core.fsmonitor=false", "-C", path}, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
@@ -71,7 +76,10 @@ func salvageGit(ctx context.Context, path string, args ...string) ([]byte, error
 // types are refused, because a bundle could not restore them faithfully.
 func captureLocalContent(ctx context.Context, path string) (salvageCapture, error) {
 	c := salvageCapture{untracked: map[string][]byte{}}
-	patch, err := salvageGit(ctx, path, "diff", "--binary", "HEAD", "--")
+	if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
+		return c, err
+	}
+	patch, err := salvageGit(ctx, path, "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD", "--")
 	if err != nil {
 		return c, err
 	}
@@ -89,29 +97,204 @@ func captureLocalContent(ctx context.Context, path string) (salvageCapture, erro
 		if !filepath.IsLocal(clean) {
 			return c, fmt.Errorf("untracked path %q escapes the worktree", rel)
 		}
-		full := filepath.Join(path, clean)
-		info, err := os.Lstat(full)
+		data, err := readSalvageFile(ctx, path, clean, MaxSalvageBytes-total, nil)
 		if err != nil {
-			return c, err
+			return c, fmt.Errorf("untracked file %q: %w", rel, err)
 		}
-		if !info.Mode().IsRegular() {
-			return c, fmt.Errorf("untracked entry %q is not a regular file", rel)
-		}
-		total += info.Size()
-		if total > MaxSalvageBytes {
-			return c, fmt.Errorf("unique local content exceeds the %d-byte salvage bound", MaxSalvageBytes)
-		}
-		data, err := os.ReadFile(full)
-		if err != nil {
-			return c, err
-		}
-		if int64(len(data)) != info.Size() {
-			return c, fmt.Errorf("untracked file %q changed while it was read", rel)
-		}
+		total += int64(len(data))
 		c.untracked[filepath.ToSlash(clean)] = data
 		c.order = append(c.order, filepath.ToSlash(clean))
 	}
 	return c, nil
+}
+
+// CheckIndexVisibilityContext refuses flags that let Git status and diff conceal
+// modified tracked bytes. Inspect only; clearing a flag would mutate user state.
+func CheckIndexVisibilityContext(ctx context.Context, path string) error {
+	listing, err := salvageGit(ctx, path, "ls-files", "-v", "-z")
+	if err != nil {
+		return err
+	}
+	for _, entry := range strings.Split(string(listing), "\x00") {
+		if entry == "" {
+			continue
+		}
+		if len(entry) < 3 || entry[1] != ' ' {
+			return errors.New("cannot verify tracked index flags")
+		}
+		if entry[0] == 'S' || (entry[0] >= 'a' && entry[0] <= 'z') {
+			return errors.New("tracked index flags can hide local content; worktree kept")
+		}
+	}
+	return nil
+}
+
+// CheckPatchPreservabilityContext is stricter than a content snapshot: the v1
+// patch protocol cannot preserve hidden, filtered, or distinct staged bytes.
+// Every judged removal checks it, including the status-clean fast path.
+func CheckPatchPreservabilityContext(ctx context.Context, path string) error {
+	if err := CheckIndexVisibilityContext(ctx, path); err != nil {
+		return err
+	}
+	if err := checkSalvageFilters(ctx, path); err != nil {
+		return err
+	}
+	status, err := salvageGit(ctx, path, "status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames")
+	if err != nil {
+		return err
+	}
+	for _, entry := range strings.Split(string(status), "\x00") {
+		if entry == "" {
+			continue
+		}
+		if len(entry) < 4 || entry[2] != ' ' {
+			return errors.New("cannot verify staged and unstaged content")
+		}
+		if entry[0] != ' ' && entry[1] != ' ' {
+			return errors.New("distinct staged and unstaged content is not preserved by patch salvage; worktree kept")
+		}
+	}
+	return nil
+}
+
+func checkSalvageFilters(ctx context.Context, path string) error {
+	listing, err := salvageGit(ctx, path, "ls-files", "-z")
+	if err != nil || len(listing) == 0 {
+		return err
+	}
+	attributes, err := boundedexec.RunWithInput(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 60*time.Second, maxSalvageGitOutput, bytes.NewReader(listing), gittool.Path, "-c", "core.fsmonitor=false", "-C", path, "check-attr", "-z", "--stdin", "filter")
+	if err != nil {
+		return fmt.Errorf("cannot verify tracked content filters: %w", err)
+	}
+	fields := strings.Split(strings.TrimSuffix(string(attributes), "\x00"), "\x00")
+	if len(fields)%3 != 0 {
+		return errors.New("cannot verify tracked content filters")
+	}
+	for i := 0; i < len(fields); i += 3 {
+		if fields[i+1] != "filter" || (fields[i+2] != "unspecified" && fields[i+2] != "unset") {
+			return errors.New("tracked content filter is not preserved by patch salvage; worktree kept")
+		}
+	}
+	return nil
+}
+
+// readSalvageFile keeps every lookup below directory descriptors. It never
+// follows a symlink, and reads at most the snapshotted length plus one byte,
+// even if a writer grows the file after the size check. afterOpen is a local
+// deterministic race-test seam; production passes nil.
+func readSalvageFile(ctx context.Context, candidate, rel string, remaining int64, afterOpen func(*os.File) error) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !filepath.IsLocal(rel) || filepath.Clean(rel) != rel || remaining < 0 {
+		return nil, errors.New("invalid salvage path or byte budget")
+	}
+	beforeRoot, err := os.Lstat(candidate)
+	if err != nil || !beforeRoot.IsDir() {
+		return nil, fmt.Errorf("salvage source is not a directory: %v", err)
+	}
+	root, err := os.OpenRoot(candidate)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	openedRoot, err := root.Stat(".")
+	if err != nil || !os.SameFile(beforeRoot, openedRoot) {
+		return nil, errors.New("salvage source directory changed")
+	}
+	type directoryLink struct {
+		parent *os.Root
+		name   string
+		info   fs.FileInfo
+	}
+	var links []directoryLink
+	parent := root
+	parts := strings.Split(rel, string(filepath.Separator))
+	for _, part := range parts[:len(parts)-1] {
+		info, err := parent.Lstat(part)
+		if err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("salvage parent is not a directory: %v", err)
+		}
+		next, err := parent.OpenRoot(part)
+		if err != nil {
+			return nil, err
+		}
+		defer next.Close()
+		opened, err := next.Stat(".")
+		if err != nil || !os.SameFile(info, opened) {
+			return nil, errors.New("salvage parent directory changed")
+		}
+		links = append(links, directoryLink{parent, part, info})
+		parent = next
+	}
+	name := parts[len(parts)-1]
+	before, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() {
+		return nil, errors.New("salvage entry is not a regular file")
+	}
+	if before.Size() < 0 || before.Size() > remaining {
+		return nil, fmt.Errorf("unique local content exceeds the %d-byte salvage bound", MaxSalvageBytes)
+	}
+	f, err := parent.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !sameSalvageFileState(before, opened) {
+		return nil, errors.New("salvage file changed before read")
+	}
+	if afterOpen != nil {
+		if err := afterOpen(f); err != nil {
+			return nil, err
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(&salvageContextReader{ctx, f}, before.Size()+1))
+	if err != nil {
+		return nil, err
+	}
+	after, err := f.Stat()
+	if err != nil || !sameSalvageFileState(before, after) || int64(len(data)) != before.Size() {
+		return nil, errors.New("salvage file changed while read")
+	}
+	current, err := parent.Lstat(name)
+	if err != nil || !sameSalvageFileState(before, current) {
+		return nil, errors.New("salvage file path changed while read")
+	}
+	for _, link := range links {
+		current, err := link.parent.Lstat(link.name)
+		if err != nil || !current.IsDir() || !os.SameFile(link.info, current) {
+			return nil, errors.New("salvage parent path changed while read")
+		}
+	}
+	currentRoot, err := os.Lstat(candidate)
+	if err != nil || !currentRoot.IsDir() || !os.SameFile(beforeRoot, currentRoot) {
+		return nil, errors.New("salvage source path changed while read")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func sameSalvageFileState(before, after fs.FileInfo) bool {
+	beforeChange, afterChange := salvageChangeTime(before), salvageChangeTime(after)
+	return after.Mode().IsRegular() && os.SameFile(before, after) && before.Size() == after.Size() && before.Mode() == after.Mode() && before.ModTime().Equal(after.ModTime()) && !beforeChange.IsZero() && beforeChange.Equal(afterChange)
+}
+
+type salvageContextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r *salvageContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
 }
 
 func (c salvageCapture) equal(other salvageCapture) bool {
@@ -132,33 +315,35 @@ func digestHex(b []byte) string {
 }
 
 func writeSynced(path string, data []byte) error {
+	return writeSalvageSynced(path, data, (*os.File).Sync)
+}
+
+func writeSalvageSynced(path string, data []byte, syncFile func(*os.File) error) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
+	if n, err := f.Write(data); err != nil || n != len(data) {
 		f.Close()
+		if err == nil {
+			err = io.ErrShortWrite
+		}
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := syncFile(f); err != nil {
 		f.Close()
 		return err
 	}
 	return f.Close()
 }
 
-func verifyFile(path, want string) error {
-	f, err := os.Open(path)
+func verifySalvageFile(ctx context.Context, root, rel, want string, size int64) error {
+	data, err := readSalvageFile(ctx, root, rel, size, nil)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, io.LimitReader(f, MaxSalvageBytes+1)); err != nil {
-		return err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("salvage file %s read back %s, wrote %s", path, got, want)
+	if int64(len(data)) != size || digestHex(data) != want {
+		return fmt.Errorf("salvage file %s failed read-back verification", rel)
 	}
 	return nil
 }
@@ -169,14 +354,37 @@ func verifyFile(path, want string) error {
 // digest that was written. The caller must re-check the worktree against the
 // returned capture before destroying it (see RemoveLinkedJudgedSalvagingContext).
 func salvage(ctx context.Context, path, root string, now time.Time) (string, salvageCapture, error) {
+	return salvageWithSync(ctx, path, root, now, (*os.File).Sync)
+}
+
+// syncFile is operation-local so tests can prove every durability refusal keeps
+// the source without changing process-global filesystem behavior.
+func salvageWithSync(ctx context.Context, path, root string, now time.Time, syncFile func(*os.File) error) (string, salvageCapture, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 		return "", salvageCapture{}, errors.New("salvage root must be a canonical absolute path")
+	}
+	if err := checkSalvageRoot(path, root); err != nil {
+		return "", salvageCapture{}, err
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", salvageCapture{}, err
 	}
 	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
 		return "", salvageCapture{}, fmt.Errorf("salvage root is not a directory: %v", err)
+	}
+	rootInfo, err := os.Lstat(root)
+	if err != nil {
+		return "", salvageCapture{}, err
+	}
+	// MkdirAll can have created multiple ancestors. Sync the complete chain so
+	// the durable bundle never depends on an unsynced newly created root entry.
+	for dir := root; ; dir = filepath.Dir(dir) {
+		if err := syncSalvageDirectory(dir, syncFile); err != nil {
+			return "", salvageCapture{}, err
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
 	}
 	capture, err := captureLocalContent(ctx, path)
 	if err != nil {
@@ -197,6 +405,10 @@ func salvage(ctx context.Context, path, root string, now time.Time) (string, sal
 		return "", capture, err
 	}
 	defer os.RemoveAll(tmp)
+	tmpInfo, err := os.Lstat(tmp)
+	if err != nil {
+		return "", capture, err
+	}
 	manifest := SalvageManifest{
 		Schema:      SalvageSchema,
 		Worktree:    path,
@@ -208,7 +420,7 @@ func salvage(ctx context.Context, path, root string, now time.Time) (string, sal
 		Untracked:   []SalvageFile{},
 		Restore:     "git worktree add <dir> " + headText + " && git -C <dir> apply --index tracked.patch && cp -R untracked/. <dir>/",
 	}
-	if err := writeSynced(filepath.Join(tmp, "tracked.patch"), capture.patch); err != nil {
+	if err := writeSalvageSynced(filepath.Join(tmp, "tracked.patch"), capture.patch, syncFile); err != nil {
 		return "", capture, err
 	}
 	for _, rel := range capture.order {
@@ -217,7 +429,7 @@ func salvage(ctx context.Context, path, root string, now time.Time) (string, sal
 		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 			return "", capture, err
 		}
-		if err := writeSynced(dest, data); err != nil {
+		if err := writeSalvageSynced(dest, data, syncFile); err != nil {
 			return "", capture, err
 		}
 		manifest.Untracked = append(manifest.Untracked, SalvageFile{Path: rel, Size: int64(len(data)), SHA256: digestHex(data)})
@@ -226,27 +438,127 @@ func salvage(ctx context.Context, path, root string, now time.Time) (string, sal
 	if err != nil {
 		return "", capture, err
 	}
-	if err := writeSynced(filepath.Join(tmp, "manifest.json"), append(encoded, '\n')); err != nil {
+	encoded = append(encoded, '\n')
+	if err := writeSalvageSynced(filepath.Join(tmp, "manifest.json"), encoded, syncFile); err != nil {
 		return "", capture, err
 	}
-	if err := verifyFile(filepath.Join(tmp, "tracked.patch"), manifest.PatchSHA256); err != nil {
+	if err := verifySalvageFile(ctx, tmp, "manifest.json", digestHex(encoded), int64(len(encoded))); err != nil {
+		return "", capture, err
+	}
+	if err := verifySalvageFile(ctx, tmp, "tracked.patch", manifest.PatchSHA256, manifest.PatchSize); err != nil {
 		return "", capture, err
 	}
 	for _, f := range manifest.Untracked {
-		if err := verifyFile(filepath.Join(tmp, "untracked", filepath.FromSlash(f.Path)), f.SHA256); err != nil {
+		if err := verifySalvageFile(ctx, tmp, filepath.Join("untracked", filepath.FromSlash(f.Path)), f.SHA256, f.Size); err != nil {
 			return "", capture, err
 		}
 	}
+	var directories []string
+	if err := filepath.WalkDir(tmp, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			directories = append(directories, path)
+		}
+		return nil
+	}); err != nil {
+		return "", capture, err
+	}
+	// Child directory entries become durable before their parent entries.
+	sort.Sort(sort.Reverse(sort.StringSlice(directories)))
+	for _, dir := range directories {
+		if err := syncSalvageDirectory(dir, syncFile); err != nil {
+			return "", capture, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", capture, err
+	}
 	name := fmt.Sprintf("%s-%s-%s-%s", filepath.Base(path), shortHead(headText), now.UTC().Format("20060102T150405Z"), hex.EncodeToString(suffix))
 	final := filepath.Join(root, name)
+	if err := checkSalvageRoot(path, root); err != nil {
+		return "", capture, err
+	}
+	currentRoot, err := os.Lstat(root)
+	if err != nil || !os.SameFile(rootInfo, currentRoot) {
+		return "", capture, errors.New("salvage root changed before publication")
+	}
+	currentStage, err := os.Lstat(tmp)
+	if err != nil || !currentStage.IsDir() || !os.SameFile(tmpInfo, currentStage) {
+		return "", capture, errors.New("salvage staging directory changed before publication")
+	}
 	if err := os.Rename(tmp, final); err != nil {
 		return "", capture, err
 	}
-	if d, err := os.Open(root); err == nil {
-		_ = d.Sync()
-		d.Close()
+	if err := syncSalvageDirectory(root, syncFile); err != nil {
+		// Publication may have succeeded. Keep that recovery copy and report its
+		// path, but never admit source removal without durable publication.
+		return final, capture, err
+	}
+	currentRoot, err = os.Lstat(root)
+	if err != nil || !os.SameFile(rootInfo, currentRoot) {
+		return final, capture, errors.New("salvage root changed during publication")
+	}
+	capture.rootInfo = rootInfo
+	capture.bundleInfo, err = os.Lstat(final)
+	if err != nil || !capture.bundleInfo.IsDir() || !os.SameFile(tmpInfo, capture.bundleInfo) {
+		return final, capture, errors.New("salvage bundle changed during publication")
 	}
 	return final, capture, nil
+}
+
+// Reject symlink aliases of the destination and source-contained roots before
+// any bundle writes. Every existing ancestor must be a real directory.
+func checkSalvageRoot(candidate, root string) error {
+	resolvedCandidate, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return fmt.Errorf("resolve salvage source: %w", err)
+	}
+	resolvedCandidate, err = filepath.Abs(resolvedCandidate)
+	if err != nil {
+		return fmt.Errorf("resolve absolute salvage source: %w", err)
+	}
+	if resolvedCandidate == root || strings.HasPrefix(root, strings.TrimSuffix(resolvedCandidate, string(filepath.Separator))+string(filepath.Separator)) {
+		return errors.New("salvage root must lie outside the worktree")
+	}
+	for dir := root; ; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err == nil && !info.IsDir() {
+			return errors.New("salvage root ancestors must be directories without symlinks")
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	return nil
+}
+
+func syncSalvageDirectory(path string, syncFile func(*os.File) error) error {
+	before, err := os.Lstat(path)
+	if err != nil || !before.IsDir() {
+		return fmt.Errorf("salvage directory is unavailable for sync: %v", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return fmt.Errorf("open salvage directory for sync: %w", err)
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(before, opened) {
+		return errors.New("salvage directory changed before sync")
+	}
+	if err := syncFile(f); err != nil {
+		return fmt.Errorf("sync salvage directory: %w", err)
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !current.IsDir() || !os.SameFile(before, current) {
+		return errors.New("salvage directory changed during sync")
+	}
+	return f.Close()
 }
 
 func shortHead(head string) string {
@@ -269,6 +581,13 @@ type SalvageResult struct {
 // what was bundled, and only then is it removed with --force. Any failure
 // leaves the worktree untouched.
 func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, now time.Time) (SalvageResult, error) {
+	return removeLinkedJudgedSalvagingWithSync(ctx, path, root, now, (*os.File).Sync)
+}
+
+func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string, now time.Time, syncFile func(*os.File) error) (SalvageResult, error) {
+	if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
+		return SalvageResult{}, err
+	}
 	listing, err := salvageGit(ctx, path, "status", "--porcelain=v1", "--untracked-files=normal")
 	if err != nil {
 		return SalvageResult{}, err
@@ -276,13 +595,21 @@ func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, 
 	if len(bytes.TrimSpace(listing)) == 0 {
 		return SalvageResult{}, RemoveLinkedJudgedContext(ctx, path)
 	}
-	bundle, captured, err := salvage(ctx, path, root, now)
+	bundle, captured, err := salvageWithSync(ctx, path, root, now, syncFile)
 	if err != nil {
-		return SalvageResult{}, fmt.Errorf("salvage before removal failed; worktree kept: %w", err)
+		return SalvageResult{Bundle: bundle}, fmt.Errorf("salvage before removal failed; worktree kept: %w", err)
 	}
 	again, err := captureLocalContent(ctx, path)
 	if err != nil || !again.equal(captured) {
 		return SalvageResult{Bundle: bundle}, fmt.Errorf("worktree changed after salvage to %s; worktree kept", bundle)
+	}
+	if err := checkSalvageRoot(path, root); err != nil {
+		return SalvageResult{Bundle: bundle}, fmt.Errorf("salvage root changed after publication; worktree kept: %w", err)
+	}
+	currentRoot, rootErr := os.Lstat(root)
+	currentBundle, bundleErr := os.Lstat(bundle)
+	if rootErr != nil || bundleErr != nil || !currentRoot.IsDir() || !currentBundle.IsDir() || !os.SameFile(captured.rootInfo, currentRoot) || !os.SameFile(captured.bundleInfo, currentBundle) {
+		return SalvageResult{Bundle: bundle}, errors.New("salvage publication identity changed; worktree kept")
 	}
 	gitDir, err := resolveGitDirContext(ctx, path)
 	if err != nil {
@@ -292,7 +619,7 @@ func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, 
 	if err != nil {
 		return SalvageResult{Bundle: bundle}, fmt.Errorf("worktree common gitdir: %w", err)
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, gittool.Path, "--git-dir", common, "worktree", "remove", "--force", "--", path)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, gittool.Path, "-c", "core.fsmonitor=false", "--git-dir", common, "worktree", "remove", "--force", "--", path)
 	if err != nil {
 		return SalvageResult{Bundle: bundle}, fmt.Errorf("git worktree remove --force -- %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
 	}

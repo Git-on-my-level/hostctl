@@ -172,7 +172,10 @@ func removeLinked(ctx context.Context, path string, judged bool) error {
 	if err != nil {
 		return fmt.Errorf("worktree common gitdir: %w", err)
 	}
-	args := []string{"--git-dir", common, "worktree", "remove"}
+	if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
+		return err
+	}
+	args := []string{"-c", "core.fsmonitor=false", "--git-dir", common, "worktree", "remove"}
 	if judged {
 		tracked, err := trackedModifications(ctx, path)
 		if err != nil {
@@ -191,7 +194,7 @@ func removeLinked(ctx context.Context, path string, judged bool) error {
 }
 
 func trackedModifications(ctx context.Context, path string) (bool, error) {
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, gittool.Path, "-C", path, "status", "--porcelain=v1", "--untracked-files=no")
+	out, err := salvageGit(ctx, path, "status", "--porcelain=v1", "--untracked-files=no")
 	if err != nil {
 		return false, fmt.Errorf("git status -- %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
 	}

@@ -37,7 +37,7 @@ func judgmentGate(ctx context.Context, path string, p judgment.Probe) (bool, str
 			return false, "judgment_state_changed: local evidence is unavailable"
 		}
 		if current.StateDigest != answer.StateDigest {
-			return false, "judgment_state_changed: HEAD, status, or candidate identity changed since judgment"
+			return false, "judgment_state_changed: HEAD, status, local content, index, or candidate identity changed since judgment"
 		}
 	}
 	if answer.Decision != "reclaim" {

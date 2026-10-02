@@ -511,6 +511,9 @@ func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote s
 	if registrationAnswer.Verdict != vcsgit.Yes {
 		return unsafeApply("worktree_registration_indeterminate", registrationAnswer.Reason)
 	}
+	if err := vcs.CheckPatchPreservabilityContext(ctx, path); err != nil {
+		return unsafeApply("worktree_patch_not_preservable", err.Error())
+	}
 	if judged {
 		private := vcsgit.JudgedPrivateStateContext(ctx, registration)
 		if private.Verdict != vcsgit.Yes {

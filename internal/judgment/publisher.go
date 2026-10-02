@@ -2,6 +2,7 @@ package judgment
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,13 +37,18 @@ type Evidence struct {
 }
 
 func git(ctx context.Context, path string, args ...string) (string, error) {
-	args = append([]string{"--no-replace-objects", "-c", "advice.graftFileDeprecated=false", "-C", path}, args...)
+	args = append([]string{"--no-replace-objects", "-c", "advice.graftFileDeprecated=false", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", path}, args...)
 	out, err := boundedexec.RunWithOutputLimit(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_GRAFT_FILE=/dev/null"), 30*time.Second, 256<<10, gittool.Path, args...)
 	return strings.TrimSpace(string(out)), err
 }
 
 // Snapshot never fetches. The digest also binds to the directory inode and mtime.
 func Snapshot(ctx context.Context, path string) (Evidence, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	e := Evidence{Path: path, RemoteEvidence: []string{}}
 	st, err := os.Lstat(path)
 	if err != nil {
@@ -58,27 +64,71 @@ func Snapshot(ctx context.Context, path string) (Evidence, error) {
 	if answer = vcsgit.JudgedPrivateStateContext(ctx, reg); answer.Verdict != vcsgit.Yes {
 		return e, errors.New(answer.Reason)
 	}
+	if err := vcs.CheckIndexVisibilityContext(ctx, path); err != nil {
+		if err.Error() == "tracked index flags can hide local content; worktree kept" {
+			return e, snapshotFail("tracked index flags hide local content")
+		}
+		return e, snapshotFail("tracked index visibility is unavailable")
+	}
+	shared, err := git(ctx, path, "rev-parse", "--shared-index-path")
+	if err != nil {
+		return e, snapshotFail("local index identity is unavailable")
+	}
+	if shared != "" {
+		return e, snapshotFail("split Git indexes are unsupported for judgment binding")
+	}
 	e.DirectoryMtime = st.ModTime().UTC().Format(time.RFC3339Nano)
 	e.ApparentSize = st.Size()
 	e.Head, err = git(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return e, err
 	}
-	e.Status, err = git(ctx, path, "status", "-sb", "--untracked-files=normal")
+	statusText, err := snapshotGit(ctx, path, "status", "-sb", "--untracked-files=normal")
+	e.Status = strings.TrimSpace(string(statusText))
 	if err != nil {
 		return e, err
 	}
-	// Use porcelain without branch/upstream counters: fetching changes counters,
-	// not candidate contents. Local content changes invalidate the admission.
-	status, err := git(ctx, path, "status", "--porcelain=v1", "--untracked-files=normal")
+	// Bind bytes and staging separately; status names alone cannot distinguish
+	// a same-size edit or a different staged/unstaged split.
+	status, err := snapshotStatus(ctx, path)
 	if err != nil {
 		return e, err
+	}
+	content, err := localContentDigest(ctx, path, reg.AdminDir, status)
+	if err != nil {
+		return e, err
+	}
+	againStatus, err := snapshotStatus(ctx, path)
+	if err != nil || !bytes.Equal(status, againStatus) {
+		return e, snapshotFail("local status changed during capture")
+	}
+	againContent, err := localContentDigest(ctx, path, reg.AdminDir, againStatus)
+	if err != nil {
+		return e, err
+	}
+	if content != againContent {
+		return e, snapshotFail("local content or staging changed during capture")
+	}
+	againStatusText, err := snapshotGit(ctx, path, "status", "-sb", "--untracked-files=normal")
+	if err != nil || !bytes.Equal(statusText, againStatusText) {
+		return e, snapshotFail("local summary status changed during capture")
+	}
+	againHead, err := git(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil || againHead != e.Head {
+		return e, snapshotFail("local HEAD changed during capture")
+	}
+	if err := vcs.CheckIndexVisibilityContext(ctx, path); err != nil {
+		return e, snapshotFail("tracked index visibility changed during capture")
+	}
+	againRoot, err := os.Lstat(path)
+	if err != nil || !os.SameFile(st, againRoot) || !st.ModTime().Equal(againRoot.ModTime()) {
+		return e, snapshotFail("local candidate identity changed during capture")
 	}
 	identity, ok := st.Sys().(*syscall.Stat_t)
 	if !ok {
 		return e, errors.New("inode identity unavailable")
 	}
-	e.StateDigest = Digest([]byte(fmt.Sprintf("%s\n%s\n%s\n%s\n%d:%d", path, e.Head, status, e.DirectoryMtime, identity.Dev, identity.Ino)))
+	e.StateDigest = Digest([]byte(fmt.Sprintf("snapshot-content-v2\n%s\n%s\n%x\n%s\n%s\n%d:%d", path, e.Head, status, content, e.DirectoryMtime, identity.Dev, identity.Ino)))
 	return e, nil
 }
 
@@ -92,6 +142,10 @@ func collect(ctx context.Context, path, remote string, fetched map[string]error,
 	e, err := Snapshot(ctx, path)
 	if err != nil {
 		e.Problem = "local evidence unavailable"
+		var local *snapshotFailure
+		if errors.As(err, &local) {
+			e.Problem += ": " + local.reason
+		}
 		return e
 	}
 	admin, err := vcs.AdminDirContext(ctx, path)

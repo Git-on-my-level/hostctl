@@ -56,11 +56,21 @@ or newer local commits, missing PR refs, and failed reads remain protected.
 A full 100-request
 page is visibly incomplete, never silently treated as no requests. Enterprise
 and other remote hosts have no PR adapter and topic-only work remains unresolved.
-No raw file contents or recursive build sizes enter
-the evidence. HEAD, status, directory inode and mtime bind admission; this binding
-is not a content hash or a proof that dirty file bytes were uploaded. That is why
-non-force Git removal is retained and dirty trees can remain eligible but fail
-removal. Never interpret the model's reason as proof of uploaded dirty content.
+No raw file contents or recursive build sizes enter the evidence. HEAD, status,
+directory inode and mtime bind admission together with a versioned digest of
+Git-reported dirty file bytes and the raw index. Same-status file edits and
+changes to staged bytes therefore invalidate an earlier verdict. The two
+descriptor captures must agree without symlink traversal or filesystem races.
+Reads are bounded to 30 seconds, 4 MiB per metadata read or index, 64 MiB
+aggregate index/file bytes and 20000 dirty paths. Links, nonregular files and
+dirty submodules encountered in those paths, split indexes and hidden index
+flags visibly withhold admission. Status disables filesystem monitors and
+repository filters and uses full native stat checks; file hashes use raw bytes
+without external diff or text conversion helpers. Clean trees do not cause a
+recursive walk: Git-omitted special or ignored entries still depend on the final
+filesystem safety gate. The digest version invalidates older bindings. A digest
+does not prove that dirty bytes were uploaded or salvaged; never interpret the
+model's reason as that proof.
 
 Most candidates never reach the model. Host evidence retains every tree with
 unresolved completion, marks incomplete evidence uncertain, and reclaims a
