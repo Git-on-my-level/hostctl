@@ -1,12 +1,12 @@
 {
   "schema_version": "1.0",
-  "milestone": "judgment-v1-ignored-content-admission-before-budget",
+  "milestone": "judgment-v1-bounded-patch-admission-before-budget",
   "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
   "host_nick": "omi-pr-review-bot-disposable",
   "hostctl_binary": "/tmp/hostctl-reliable-reclaim/hostctl",
   "config_path": "/tmp/hostctl-reliable-reclaim/config",
   "quiescence": {
-    "basis": "Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture proof verification; shared whole-worktree ignored-content admission remains available, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded. Separate after-only safety and Swift dependency exercises use independent disposable configurations outside the compared class roots. The independent primary-copy exercise also uses a separate disposable configuration outside the compared class roots. An after-only two-worktree item-limit exercise runs in a separate disposable configuration and tests fresh ignored-content admission before largest-first selection.",
+    "basis": "Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture proof verification; shared whole-worktree ignored-content admission remains available, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded. Separate after-only safety and Swift dependency exercises use independent disposable configurations outside the compared class roots. The independent primary-copy exercise also uses a separate disposable configuration outside the compared class roots. An after-only two-worktree item-limit exercise runs in a separate disposable configuration and tests fresh ignored-content admission before largest-first selection. A separate after-only native oversized-patch exercise uses a committed 5 MiB synthetic text source with a mass deletion, checks that its raw dirty snapshot remains bindable, and withholds the resulting patch above the existing 4 MiB cap before the single item budget. Its primary, worktrees and config are outside the compared roots.",
     "volatile_pointers": [
       "/observed_at",
       "/capacity/free_bytes",
@@ -131,6 +131,18 @@
         "/usr/bin/python3",
         "/tmp/hostctl-reliable-reclaim/fixture.py",
         "starvation-exercise"
+      ],
+      "timeout_seconds": 600
+    },
+    {
+      "kind": "command_output",
+      "description": "Fresh bounded patch admission before the single item budget: two native completed worktrees with explicit fixture-seeded judgment bindings following independently verified bare-origin default ancestry, largest-first ordering, 5 MiB committed synthetic text with a mass deletion yielding a native Git patch above the unchanged 4 MiB cap. The raw dirty snapshot must remain bindable; the oversized patch worktree must be withheld at inventory/planning before quota, leaving only the smaller preservable worktree eligible. Darwin auto removes only the smaller root and its exact native administration, with no failed salvage attempt; blocked dirty bytes, registration and primary source remain. Linux observes the same read admission and plan, then refuses unavailable native mutation while both registrations remain. This exercises external judgment admission and bounds, not model/host publisher parity. No live private content is read.",
+      "method": "command",
+      "capture": "after",
+      "argv": [
+        "/usr/bin/python3",
+        "/tmp/hostctl-reliable-reclaim/fixture.py",
+        "oversized-patch-exercise"
       ],
       "timeout_seconds": 600
     }

@@ -842,6 +842,164 @@ def starvation_exercise():
     print(json.dumps(summary))
 
 
+def oversized_patch_exercise():
+    """An unpreservable dirty patch is withheld before the sole item slot."""
+    isolated_runtime()
+    source = Path('/tmp/hostctl-reclaim-recipes')
+    assert not git(source, 'status', '--porcelain=v1')
+    assert Path(__file__).read_bytes() == run([GIT, '-C', source, 'show', 'HEAD:scripts/comparison/reliable-reclaim-fixture.py']).stdout
+    helper = BASE / 'snapshot'
+    assert helper.is_file()
+    root = BASE / 'oversized-patch'
+    assert not root.exists(), 'oversized patch exercise runs exactly once'
+    root.mkdir(mode=0o700)
+    primary = root / 'primary'; trees = root / 'trees'
+    primary.mkdir(mode=0o700); trees.mkdir(mode=0o700)
+    git(primary, 'init', '-q', '-b', 'main')
+    (primary / 'tracked.txt').write_bytes(b'synthetic source baseline\n')
+    git(primary, 'add', '.')
+    git(primary, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'synthetic small completed base')
+    safe_head = git(primary, 'rev-parse', 'HEAD')
+    # Exactly 5 MiB of public synthetic text, not a large live-tree fixture.
+    lines = []
+    for number in range((5 * 1024 * 1024) // 128):
+        prefix = ('hostctl public synthetic preservation line %08d ' % number).encode()
+        lines.append(prefix + b'x' * (127 - len(prefix)) + b'\n')
+    original = b''.join(lines)
+    assert len(original) == 5 * 1024 * 1024
+    (primary / 'large.txt').write_bytes(original)
+    git(primary, 'add', 'large.txt')
+    git(primary, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'synthetic bounded oversized patch base')
+    git(primary, 'clone', '--bare', '-q', str(primary), str(root / 'origin.git'))
+    git(primary, 'remote', 'add', 'origin', str(root / 'origin.git')); git(primary, 'fetch', '-q', 'origin')
+    blocked = trees / 'a-largest-oversized-patch'; safe = trees / 'b-small-preservable'
+    git(primary, 'worktree', 'add', '--detach', '-q', str(blocked), 'HEAD')
+    git(primary, 'worktree', 'add', '--detach', '-q', str(safe), safe_head)
+    dirty = blocked / 'large.txt'; remaining = original[:512 * 1024]
+    dirty.write_bytes(remaining)
+    assert git(blocked, 'status', '--porcelain=v1') == 'M large.txt'
+    assert not git(safe, 'status', '--porcelain=v1')
+    native_patch = run([GIT, '-C', blocked, 'diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--']).stdout
+    assert 4 * 1024 * 1024 < len(native_patch) < 6 * 1024 * 1024
+    patch_observation = {'size_bytes': len(native_patch), 'sha256': hashlib.sha256(native_patch).hexdigest(),
+                         'existing_patch_cap_bytes': 4 * 1024 * 1024}
+    del native_patch
+    snapshot = json.loads(run([helper, blocked]).stdout)
+    assert snapshot['ok'] and len(snapshot['state_digest']) == 64, 'raw dirty binding must remain within the existing snapshot bounds'
+    sizes = {str(path): int(run(['/usr/bin/du', '-sk', path]).stdout.split()[0]) * 1024 for path in [blocked, safe]}
+    assert sizes[str(blocked)] > sizes[str(safe)] > 0, 'oversized patch candidate must lead largest-first selection'
+    config = root / 'config'; config.mkdir(mode=0o700)
+    policy = b'Explicit synthetic fixture authority following independently verified native remote completion. No publisher parity claim.\n'
+    (config / 'policy.md').write_bytes(policy)
+    prescription = json.loads((CONFIG / 'storage' / 'ephemeral.json').read_text())
+    cls = prescription['classes']['worktrees']
+    cls['roots'] = [{'path': str(trees), 'max_depth': 1, 'all_children': True, 'exclude_names': []}]
+    cls['coverage'] = {'min_discovered_items': 2, 'min_matched_items': 2}; cls['exact_pins'] = []
+    cls['age']['min_age_hours'] = 0
+    cls['destroy'] = {'scope': 'worktree', 'salvage': 'patch', 'salvage_root': str(root / 'salvage')}
+    cls['active_claim'] = {'authority_id': 'oversized-patch-fixture-claims', 'document': str(root / 'claims.json')}
+    cls['judgment'] = {'authority_id': 'oversized-patch-fixture-seeded', 'document': str(root / 'judgment.json'), 'policy': 'policy.md'}
+    cls['description'] = 'A completed larger dirty worktree exceeding the existing patch cap is withheld before the sole item budget.'
+    prescription['classes'] = {'oversized_patch_worktrees': cls}
+    prescription['automatic'] = {'max_items': 1, 'max_bytes_gib': 2, 'selection_order': 'largest_candidate_bytes'}
+    write_json(config / 'storage' / 'ephemeral.json', prescription)
+    write_json(config / 'host.json', json.loads((CONFIG / 'host.json').read_text()))
+    git(config, 'init', '-q'); git(config, 'add', '.')
+    git(config, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'predeclared bounded oversized patch admission fixture')
+    write_json(root / 'claims.json', {'protocol': 'claims-v1', 'authority_id': 'oversized-patch-fixture-claims',
+        'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'ttl_seconds': 3600,
+        'coverage_roots': [str(trees)], 'claims': []})
+
+    def cli(*args, expected=(0,)):
+        return json.loads(run([BINARY, '--config', config, *args, '--output', 'json'], expected, 600).stdout)
+
+    # Dirty completed work is normally escalated to the configured model.
+    # Bind an explicitly controlled external document instead of pretending
+    # this native fixture proves the model publisher's completion decision.
+    advertised = git(primary, 'ls-remote', '--symref', '--quiet', 'origin', 'HEAD')
+    default_head = git(primary, 'rev-parse', 'HEAD')
+    assert default_head + '\tHEAD' in advertised
+    verdicts = []; completion_proofs = []
+    for path in [blocked, safe]:
+        candidate_head = git(path, 'rev-parse', 'HEAD')
+        assert run([GIT, '-C', path, 'merge-base', '--is-ancestor', candidate_head, default_head], (0, 1)).returncode == 0
+        binding = json.loads(run([helper, path]).stdout)
+        assert binding['ok'] and len(binding['state_digest']) == 64
+        if path == blocked:
+            assert binding['state_digest'] == snapshot['state_digest']
+        completion_proofs.append({'path': str(path), 'candidate_head': candidate_head,
+            'advertised_default_head': default_head, 'native_candidate_ancestor_of_default': True})
+        verdicts.append({'path': str(path), 'decision': 'reclaim', 'source': 'host',
+            'state_digest': binding['state_digest'],
+            'reason': 'Controlled fixture-seeded completion admission; native ancestry checked independently. No publisher parity claim.',
+            'remote_evidence': ['Synthetic HEAD ' + candidate_head + ' independently contained in advertised bare-origin default ' + default_head]})
+    seeded = {'protocol': 'judgment-v1', 'authority_id': 'oversized-patch-fixture-seeded',
+        'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'ttl_seconds': 3600,
+        'policy_digest': hashlib.sha256(policy).hexdigest(),
+        'publisher': {'provider': 'hostctl', 'model': 'host-evidence-v1'}, 'verdicts': verdicts}
+    write_json(root / 'judgment.json', seeded)
+    observed = cli('storage', 'inventory', '--matched-set', '--class', 'oversized_patch_worktrees')
+    assert observed['ok']
+    row = observed['result']['matched_set']['classes'][0]
+    assert row['matched_paths'] == sorted([str(blocked), str(safe)]) and row['matched_candidates'] == 2
+    assert row['eligible_paths'] == [str(safe)] and row['eligible_candidates'] == 1
+    assert any(item['path'] == str(blocked) and 'worktree_patch_not_preservable' in item['reason'] for item in row['retained'])
+    planned = cli('storage', 'plan', '--class', 'oversized_patch_worktrees')
+    assert planned['ok']
+    plan = planned['result']; actions = plan['actions']
+    assert len(actions) == 1 and actions[0]['path'] == actions[0]['candidate_root'] == str(safe)
+    assert actions[0].get('scope') != 'administrative' and not plan['limits']['truncated']
+    assert plan['limits']['max_action_items'] == 1
+    count = plan['class_counts']['oversized_patch_worktrees']
+    assert count['matched_candidates'] == 2 and count['eligible_candidates'] == count['planned_candidates'] == 1
+    safe_admin = Path(git(safe, 'rev-parse', '--absolute-git-dir'))
+    blocked_admin = Path(git(blocked, 'rev-parse', '--absolute-git-dir'))
+    assert actions[0]['expected_administrative_root'] == str(safe_admin)
+    write_json(root / 'plan.json', plan)
+    head = git(primary, 'rev-parse', 'HEAD'); primary_status = git(primary, 'status', '--porcelain=v1')
+    automatic = cli('storage', 'auto', '--class', 'oversized_patch_worktrees', expected=(0, 3) if platform.system() == 'Darwin' else (2,))
+    result = automatic['result']; auto_actions = result['plan']['actions']
+    assert len(auto_actions) == 1 and auto_actions[0]['path'] == auto_actions[0]['candidate_root'] == str(safe)
+    assert not result['plan']['limits']['truncated'] and auto_actions[0].get('scope') != 'administrative'
+    assert result['plan']['limits']['max_action_items'] == 1
+    assert result['plan']['class_counts']['oversized_patch_worktrees']['eligible_candidates'] == 1
+    assert not result.get('mutation_uncertain', False)
+    assert blocked.is_dir() and dirty.read_bytes() == remaining and blocked_admin.is_dir()
+    assert git(blocked, 'rev-parse', 'HEAD') == git(primary, 'rev-parse', 'HEAD') == head
+    assert git(blocked, 'status', '--porcelain=v1') == 'M large.txt'
+    assert (primary / 'large.txt').read_bytes() == original and git(primary, 'status', '--porcelain=v1') == primary_status
+    registration = git(primary, 'worktree', 'list', '--porcelain').splitlines()
+    assert 'worktree ' + str(blocked) in registration
+    assert not list((root / 'salvage').glob('*/manifest.json')), 'oversized patch must not start a failed salvage publication'
+    steps = ['two_native_completed_fixture_seeded_bindings', 'raw_snapshot_bound_preserves_dirty_binding',
+             'native_git_patch_exceeds_unchanged_four_mib_cap', 'oversized_dirty_patch_withheld_before_item_budget',
+             'smaller_preservable_worktree_selected_with_max_items_one']
+    if platform.system() == 'Darwin':
+        assert result['mutated'] and result['summary']['applied'] == 1 and result['summary']['failed'] == 0
+        assert result['summary']['skipped_gate'] == 0 and result['summary']['uncertain'] == 0
+        assert not safe.exists() and not safe_admin.exists() and 'worktree ' + str(safe) not in registration
+        assert len(result['actions']) == 1 and result['actions'][0]['path'] == str(safe)
+        steps.append('native_auto_removed_only_smaller_preservable_worktree')
+    else:
+        assert not automatic['ok'] and not result['mutated'] and result['summary']['applied'] == 0 and safe.is_dir() and safe_admin.is_dir()
+        assert any(v['code'] == 'plan_capability_unsatisfactory' for v in result['validation']['refusals'])
+        assert 'worktree ' + str(safe) in registration
+        steps.append('linux_shared_read_patch_admission_equal_native_mutation_unsupported')
+    summary = {'ok': True, 'platform': platform.system(), 'steps': steps,
+        'results': {'fixture_seeded_judgment': seeded, 'inventory': observed, 'plan': planned, 'auto': automatic},
+        'native_advertised_default': advertised, 'allocated_candidate_bytes_before': sizes,
+        'native_patch_observation': patch_observation, 'original_synthetic_text_bytes': len(original),
+        'retained_dirty_text_bytes': len(remaining), 'retained_dirty_text_sha256': hashlib.sha256(remaining).hexdigest(),
+        'snapshot_helper_sha256': hashlib.sha256(helper.read_bytes()).hexdigest(), 'snapshot': snapshot,
+        'blocked_candidate_preserved': True, 'blocked_native_registration_preserved': True,
+        'primary_source_preserved': True, 'config_commit': git(config, 'rev-parse', 'HEAD'),
+        'authority_basis': 'explicit fixture-seeded external document', 'publisher_parity_claim': False,
+        'native_completion_proofs': completion_proofs, 'selection_order': 'largest_candidate_bytes', 'max_items': 1,
+        'live_workspace_cleanup': False, 'private_credentials_read': False}
+    write_json(root / 'exercise.json', summary)
+    print(json.dumps(summary))
+
+
 if __name__ == '__main__':
     assert len(sys.argv) >= 2
     isolated_runtime()
@@ -863,6 +1021,8 @@ if __name__ == '__main__':
         copy_exercise()
     elif sys.argv[1] == 'starvation-exercise':
         starvation_exercise()
+    elif sys.argv[1] == 'oversized-patch-exercise':
+        oversized_patch_exercise()
     elif sys.argv[1] == 'provenance':
         print(json.dumps({'fixture_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                           'setup': json.loads((BASE / 'setup.json').read_text()),
