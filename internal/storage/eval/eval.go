@@ -339,7 +339,26 @@ func EvaluateContext(parent context.Context, name string, class config.Class, no
 // for tracked-state probes shared by concurrently evaluated classes.
 type GeneratedFixtureGate func(context.Context, string, []config.GeneratedFixtureProof) (bool, string)
 
+// WorktreeIgnoredContentGate inspects ignored bytes and any prescribed primary
+// copies afresh. It is not cached by judgment's local state digest.
+type WorktreeIgnoredContentGate func(context.Context, string, bool) (bool, string)
+
 func EvaluateContextWithCache(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGates ...GeneratedFixtureGate) Report {
+	var fixtureGate GeneratedFixtureGate
+	if len(fixtureGates) > 0 {
+		fixtureGate = fixtureGates[0]
+	}
+	return evaluateContextWithGates(parent, name, class, now, pressure, trackedCache, fixtureGate, nil, false)
+}
+
+// EvaluateContextWithAdmissionGates adds native read assurances used by CLI
+// evaluation. A missing ignored-content reader visibly withholds registered
+// whole-worktree admissions, so blocked large roots cannot spend plan quotas.
+func EvaluateContextWithAdmissionGates(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGate GeneratedFixtureGate, ignoredGate WorktreeIgnoredContentGate) Report {
+	return evaluateContextWithGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate, true)
+}
+
+func evaluateContextWithGates(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGate GeneratedFixtureGate, ignoredGate WorktreeIgnoredContentGate, nativeAdmission bool) Report {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -506,10 +525,30 @@ func EvaluateContextWithCache(parent context.Context, name string, class config.
 				local := Report{judgment: report.judgment, ActiveClaim: cloneClaimProbeReport(report.ActiveClaim), candidateWorktrees: report.candidateWorktrees, trackedStates: report.trackedStates, vanishedPaths: map[string]struct{}{}}
 				candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &local)
 				if err == nil && safe && len(class.GeneratedFixtureProofs) != 0 {
-					if len(fixtureGates) == 0 || fixtureGates[0] == nil {
+					if fixtureGate == nil {
 						safe, candidate.Reason = false, "indeterminate:apply_safety_probe_unavailable: adapter cannot verify generated_fixture_proofs"
 					} else {
-						safe, candidate.Reason = fixtureGates[0](ctx, path, class.GeneratedFixtureProofs)
+						safe, candidate.Reason = fixtureGate(ctx, path, class.GeneratedFixtureProofs)
+					}
+				}
+				admissionAge := ageSelection.SelectedMinAgeHours
+				if class.Retention != nil && candidate.SizeBytes < int64(class.Retention.SizeFloorMiB*(1<<20)) {
+					admissionAge = class.Retention.BelowFloorMinAgeHours
+				}
+				if err == nil && safe && !pinned && oldEnough(candidate.AgeTime, now, admissionAge) && nativeAdmission && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+					// A known leftover has no registered Git ignored-file authority.
+					// Its separate final leftover safety path remains unchanged.
+					leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
+					switch {
+					case leftoverErr != nil:
+						safe, candidate.Reason = false, "indeterminate:worktree_registration_indeterminate:"+leftoverErr.Error()
+					case leftover:
+					case ignoredGate == nil:
+						safe, candidate.Reason = false, "indeterminate:worktree_apply_probe_unavailable: adapter cannot inspect ignored worktree content before planning"
+					default:
+						if passed, reason := ignoredGate(ctx, path, class.Destroy.IgnoredCopiesOf == "primary_worktree"); !passed {
+							safe, candidate.Reason = false, reason
+						}
 					}
 				}
 				results[index] = candidateResult{candidate: evaluatedCandidate{candidate, safe, pinned}, err: err, report: local}

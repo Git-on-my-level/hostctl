@@ -200,6 +200,16 @@ func TestStorageAutoReclaimsUnclaimedRegisteredAndLeftoverUnits(t *testing.T) {
 
 type autoReclaimStorage struct{ supportedApplyStorage }
 
+func (s *autoReclaimStorage) ProbeWorktreeIgnoredContent(ctx context.Context, path string, copies bool) model.ApplySafety {
+	return darwinapfs.New().ProbeWorktreeIgnoredContent(ctx, path, copies)
+}
+
+func (s *autoReclaimStorage) ProbeWorktreeApplySafetyOptions(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
+	a := darwinapfs.New()
+	a.ApplyRunner = autoReclaimRunner{}
+	return a.ProbeWorktreeApplySafetyOptions(ctx, path, options)
+}
+
 func (s *autoReclaimStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
 	set := s.supportedApplyStorage.Capabilities(o, err, now)
 	capability := set["class_apply"]

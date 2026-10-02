@@ -78,6 +78,13 @@ type StorageWorktreeSafetyOptionsProber interface {
 	ProbeWorktreeApplySafetyOptions(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety
 }
 
+// StorageWorktreeIgnoredContentProber supplies a fresh read-only admission
+// check before whole-worktree candidates spend planning quotas. Final native
+// removal independently repeats its full safety conjunction.
+type StorageWorktreeIgnoredContentProber interface {
+	ProbeWorktreeIgnoredContent(context.Context, string, bool) model.ApplySafety
+}
+
 // StorageLeftoverWorktreeProber is the unregistered leftover destroy path:
 // a gitdir file the live registry does not claim. It must not use
 // git worktree remove or origin-sync.
@@ -1144,11 +1151,22 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 		workers = len(names)
 	}
 	var fixtureGate storageeval.GeneratedFixtureGate
+	var ignoredGate storageeval.WorktreeIgnoredContentGate
 	if len(adapters) != 0 {
 		if prober, supported := adapters[0].(StorageGeneratedFixtureProber); supported {
 			fixtureGate = func(ctx context.Context, path string, proofs []config.GeneratedFixtureProof) (bool, string) {
 				verdict := prober.ProbeGeneratedFixtureCredentials(ctx, path, proofs)
 				return verdict.Safe, verdict.Code + ": " + verdict.Detail
+			}
+		}
+		if prober, supported := adapters[0].(StorageWorktreeIgnoredContentProber); supported {
+			ignoredGate = func(ctx context.Context, path string, ignoredCopies bool) (bool, string) {
+				verdict := prober.ProbeWorktreeIgnoredContent(ctx, path, ignoredCopies)
+				reason := verdict.Code + ": " + verdict.Detail
+				if !verdict.Safe && (ctx.Err() != nil || strings.Contains(verdict.Code, "failed") || strings.Contains(verdict.Code, "timeout") || strings.Contains(verdict.Code, "indeterminate") || strings.Contains(verdict.Code, "unavailable") || strings.Contains(verdict.Code, "ambiguous") || strings.Contains(verdict.Code, "partial") || strings.Contains(verdict.Code, "missing") || strings.Contains(verdict.Code, "permission_denied") || strings.Contains(verdict.Code, "not_repository")) {
+					reason = "indeterminate:" + reason
+				}
+				return verdict.Safe, reason
 			}
 		}
 	}
@@ -1168,9 +1186,9 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 				class := storage.Classes[name]
 				var report storageeval.Report
 				if pressure == nil {
-					report = storageeval.EvaluateContextWithCache(parent, name, class, now, nil, trackedCache, fixtureGate)
+					report = storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, nil, trackedCache, fixtureGate, ignoredGate)
 				} else {
-					report = storageeval.EvaluateContextWithCache(parent, name, class, now, pressure, trackedCache, fixtureGate)
+					report = storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate)
 				}
 				results <- result{name: name, report: report}
 			}

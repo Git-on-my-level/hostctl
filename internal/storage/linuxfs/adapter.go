@@ -161,6 +161,7 @@ func (a *Adapter) Capabilities(observation *model.Observation, probeErr error, n
 	}}
 	set["class_apply"] = a.classApplyCapability(probed, valid, state)
 	set["worktree_reclaim"] = contract.Capability{Status: "unavailable", Executable: false, ProbedAt: probed, ValidUntil: valid, ProbeState: state, Constraints: map[string]contract.Constraint{
+		"ignored_content_admission": impl("native_git_allowlist_credentials_fresh_primary_copy_max_256_MiB_two_minute_deadline_read_only", "native-git-ignored-admission@1"),
 		"registered_worktree_probe": unknown(), "tracked_content_probe": unknown(), "ignored_content_probe": unknown(), "open_handle_probe": unknown(), "lock_coverage": impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"), "availability_reason": impl("worktree_apply_gates_not_implemented", "linux-worktree-apply-safety@1"),
 	}}
 	if probeErr != nil || observation == nil {

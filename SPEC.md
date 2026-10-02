@@ -1496,6 +1496,23 @@ execution claim, an unavailable claims authority, or a remote-containment
 failure is `skipped_gate`. The ordinary tree-reclaim tracked-content rule is
 not relaxed; whole-worktree removal uses this different, stricter conjunction.
 
+Before planning spends candidate byte or action quotas, an otherwise admissible
+registered whole worktree MUST pass a fresh, bounded native ignored-content
+probe under the same allowlist, credential veto, and prescribed primary-copy
+rule used at final removal. A refused or unavailable probe remains visible as
+withheld and consumes no planning quota; it MUST NOT disappear from the matched
+set. The probe runs only after the candidate's logical safety, pin, and age
+gates permit admission, with at most two minutes per candidate under the class
+evaluation deadline. It MUST NOT persist or reuse an ignored-content verdict
+across invocations using the judgment state digest, which does not bind ignored
+bytes or primary-copy contents. Final apply MUST repeat the complete native
+safety conjunction immediately before removal. A confirmed unregistered
+leftover retains its separate native leftover safety path.
+This native Git/filesystem admission reader is portable across storage adapters;
+read assurance alone MUST NOT advertise whole-worktree mutation support. An
+adapter without the complete final removal conjunction remains unavailable for
+worktree reclaim even when its admission read succeeds.
+
 That reason — content that exists nowhere else — is also the credential veto's
 boundary. A whole-worktree class MAY declare `destroy.ignored_copies_of:
 primary_worktree`. Apply then waives an ignored-content or credential verdict

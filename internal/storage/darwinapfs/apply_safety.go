@@ -541,6 +541,45 @@ func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote s
 	if verdict := a.probeOpenHandlesContext(ctx, registration.AdminDir, true); !verdict.Safe {
 		return unsafeApply("worktree_admin_"+verdict.Code, verdict.Detail)
 	}
+	if verdict := a.probeWorktreeIgnoredContent(ctx, path, registration, ignoredCopies); !verdict.Safe {
+		return verdict
+	}
+	return model.ApplySafety{Safe: true, Code: "worktree_apply_safety_complete", Detail: "registration, private state, live remote containment, tree and admin handles, and ignored credential probes passed", AdministrativeRoot: registration.AdminDir}
+}
+
+// ProbeWorktreeIgnoredContent is a read-only admission probe, independent of
+// final removal safety. Re-read both candidate and prescribed primary copies
+// every invocation: the judgment snapshot does not bind ignored file bytes.
+func (a *Adapter) ProbeWorktreeIgnoredContent(parent context.Context, path string, ignoredCopiesOfPrimary bool) model.ApplySafety {
+	return a.probeWorktreeIgnoredAdmission(parent, path, ignoredCopiesOfPrimary)
+}
+
+// ProbeNativeWorktreeIgnoredContent shares the native Git/filesystem reader
+// across platforms. Its policy helpers historically live in this package, but
+// this path initializes only the Git runner and deadline, without the platform
+// constructor, Darwin tools, or mutation. Admission is not full removal safety.
+func ProbeNativeWorktreeIgnoredContent(parent context.Context, path string, ignoredCopiesOfPrimary bool) model.ApplySafety {
+	reader := &Adapter{ApplyRunner: ExecApplyProbeRunner{}, Timeout: 30 * time.Second}
+	return reader.probeWorktreeIgnoredAdmission(parent, path, ignoredCopiesOfPrimary)
+}
+
+func (a *Adapter) probeWorktreeIgnoredAdmission(parent context.Context, path string, ignoredCopiesOfPrimary bool) model.ApplySafety {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
+	if ctx.Err() != nil {
+		return unsafeApply("worktree_probe_timeout", "ignored-content admission did not start before its deadline")
+	}
+	registration, answer := vcsgit.RegisteredContext(ctx, path)
+	if answer.Verdict != vcsgit.Yes {
+		return unsafeApply("worktree_registration_indeterminate", answer.Reason)
+	}
+	return a.probeWorktreeIgnoredContent(ctx, path, registration, ignoredCopiesOfPrimary)
+}
+
+func (a *Adapter) probeWorktreeIgnoredContent(ctx context.Context, path string, registration vcsgit.Registration, ignoredCopies bool) model.ApplySafety {
 	var allow ignoredCopyAllowance
 	if ignoredCopies {
 		allow = primaryCopyAllowance(ctx, path, registration)
@@ -560,7 +599,7 @@ func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote s
 			return verdict
 		}
 	}
-	return model.ApplySafety{Safe: true, Code: "worktree_apply_safety_complete", Detail: "registration, private state, live remote containment, tree and admin handles, and ignored credential probes passed", AdministrativeRoot: registration.AdminDir}
+	return model.ApplySafety{Safe: true, Detail: "ignored-content admission completed", AdministrativeRoot: registration.AdminDir}
 }
 
 func (a *Adapter) probeOpenHandles(path string, directory bool) model.ApplySafety {
