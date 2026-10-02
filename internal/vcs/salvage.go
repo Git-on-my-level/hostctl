@@ -34,6 +34,59 @@ const MaxSalvageBytes = 64 << 20
 // the bounded executor's ceiling. A larger diff fails closed.
 const maxSalvageGitOutput = 4 << 20
 
+var errSalvageByteLimit = fmt.Errorf("unique local content exceeds the %d-byte salvage bound", MaxSalvageBytes)
+var errSalvageEntryType = errors.New("salvage entry is not a regular file")
+
+// SalvagePreflightError exposes only a fixed classification, never source bytes,
+// filenames, or Git diagnostics. Indeterminate distinguishes an unavailable
+// read from content known to exceed the existing salvage protocol's bounds.
+type SalvagePreflightError struct {
+	reason        string
+	indeterminate bool
+	cause         error
+}
+
+func (e *SalvagePreflightError) Error() string       { return e.reason }
+func (e *SalvagePreflightError) Unwrap() error       { return e.cause }
+func (e *SalvagePreflightError) Indeterminate() bool { return e.indeterminate }
+
+// CheckSalvageContentContext checks the exact capture used by patch salvage
+// without publishing a bundle. Each invocation reads fresh state; it is not a
+// removal proof, and final capture and byte-identical recapture remain required.
+func CheckSalvageContentContext(ctx context.Context, path string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	// Refuse tracked filters before status can invoke a repository helper.
+	err := CheckPatchPreservabilityContext(ctx, path)
+	if err == nil {
+		var status []byte
+		status, err = salvageGit(ctx, path, "status", "--porcelain=v1", "--untracked-files=normal")
+		// Match the remover's guarded clean fast path without reading a
+		// patch or untracked payload.
+		if err == nil && len(bytes.TrimSpace(status)) != 0 {
+			_, err = captureLocalContent(ctx, path)
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	e := &SalvagePreflightError{reason: "local salvage capture unavailable or changed", indeterminate: true, cause: err}
+	switch {
+	case errors.Is(err, boundedexec.ErrOutputLimit):
+		e.reason, e.indeterminate = "tracked patch or Git metadata exceeds the 4 MiB salvage bound", false
+	case errors.Is(err, errSalvageByteLimit):
+		e.reason, e.indeterminate = "local content exceeds the 64 MiB salvage bound", false
+	case errors.Is(err, errSalvageEntryType):
+		e.reason, e.indeterminate = "salvage includes unsupported nonregular content", false
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		e.reason = "local salvage capture cancelled or timed out"
+	}
+	return e
+}
+
 // SalvageFile is one captured file in a bundle.
 type SalvageFile struct {
 	Path   string `json:"path"`
@@ -233,10 +286,10 @@ func readSalvageFile(ctx context.Context, candidate, rel string, remaining int64
 		return nil, err
 	}
 	if !before.Mode().IsRegular() {
-		return nil, errors.New("salvage entry is not a regular file")
+		return nil, errSalvageEntryType
 	}
 	if before.Size() < 0 || before.Size() > remaining {
-		return nil, fmt.Errorf("unique local content exceeds the %d-byte salvage bound", MaxSalvageBytes)
+		return nil, errSalvageByteLimit
 	}
 	f, err := parent.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {

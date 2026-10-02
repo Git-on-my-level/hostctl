@@ -1555,6 +1555,15 @@ text and line-ending normalization. It is not a bit-identical archive of every
 tracked working-file representation; untracked regular files are preserved as
 their exact bytes.
 
+After judgment, claim, pin, age and applicable ignored-content admission gates,
+registered patch-salvage candidates MUST pass a fresh read-only capture preflight
+before selection quotas. It uses the same 4 MiB Git transcript and 64 MiB combined
+patch-plus-untracked bounds as final capture, within a 30-second child deadline.
+Clean status uses the same guarded fast path as removal. Unsupported, oversized,
+changed or unavailable content is visibly withheld; no source bytes enter the
+report and no bundle or refusal-cache entry is written. Final capture, durable
+publication and byte-identical recapture remain mandatory after this preflight.
+
 The bundle is assembled in a private temporary directory. Untracked reads are
 descriptor-rooted, reject symlink traversal, and enforce the byte bound while
 reading; a changed file identity or metadata refuses salvage. Every file is read

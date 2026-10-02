@@ -130,7 +130,33 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 	if !oldEnough(candidate.AgeTime, now, SelectAge(class, pressure).SelectedMinAgeHours) {
 		return CandidateRecheck{Reason: "age_below_minimum"}
 	}
+	if passed, reason := checkJudgedSalvageContent(ctx, path, class); !passed {
+		return CandidateRecheck{Reason: reason}
+	}
 	return CandidateRecheck{Passed: true, Reason: "candidate gates rechecked against live state"}
+}
+
+// Run only after logical admission, pins, claims and age. This is a fresh read,
+// never a persisted refusal or a replacement for the remover's final capture.
+func checkJudgedSalvageContent(ctx context.Context, path string, class config.Class) (bool, string) {
+	if class.Judgment == nil || class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" || class.Destroy.Salvage != "patch" {
+		return true, ""
+	}
+	registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
+	if err != nil {
+		return false, "indeterminate:local salvage registration unavailable"
+	}
+	if !registered { // Leftovers use their separate native removal protocol.
+		return true, ""
+	}
+	if err := vcs.CheckSalvageContentContext(ctx, path); err != nil {
+		prefix := "worktree_patch_not_preservable: "
+		if failure, ok := err.(*vcs.SalvagePreflightError); ok && failure.Indeterminate() {
+			prefix = "indeterminate:" + prefix
+		}
+		return false, prefix + err.Error()
+	}
+	return true, ""
 }
 
 type Assertion struct {
@@ -549,6 +575,11 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 						if passed, reason := ignoredGate(ctx, path, class.Destroy.IgnoredCopiesOf == "primary_worktree"); !passed {
 							safe, candidate.Reason = false, reason
 						}
+					}
+				}
+				if err == nil && safe && !pinned && oldEnough(candidate.AgeTime, now, admissionAge) {
+					if passed, reason := checkJudgedSalvageContent(ctx, path, class); !passed {
+						safe, candidate.Reason = false, reason
 					}
 				}
 				results[index] = candidateResult{candidate: evaluatedCandidate{candidate, safe, pinned}, err: err, report: local}
