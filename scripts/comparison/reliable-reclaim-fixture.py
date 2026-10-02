@@ -258,6 +258,10 @@ def save_plan(class_name):
     expected = TREES / 'merged-clean' if class_name == 'worktrees' else BUILD
     assert plan['actions'] and {a['candidate_root'] for a in plan['actions']} == {str(expected)}, 'empty or unexpected mutation population'
     assert not plan['limits']['truncated'], 'a capped plan is not acceptance'
+    if class_name == 'worktrees':
+        assert len(plan['actions']) == 1 and plan['actions'][0]['path'] == str(expected)
+        assert plan['actions'][0].get('scope') != 'administrative'
+        assert plan['actions'][0]['expected_administrative_root'] == git(expected, 'rev-parse', '--absolute-git-dir')
     write_json(BASE / ('%s-plan.json' % class_name), plan)
     return BASE / ('%s-plan.json' % class_name), plan
 
@@ -405,6 +409,9 @@ def safety_exercise():
         p = out['result']
         assert p['actions'] and {a['candidate_root'] for a in p['actions']} == {str(candidate)}
         assert not p['limits']['truncated']
+        assert len(p['actions']) == 1 and p['actions'][0]['path'] == str(candidate)
+        assert p['actions'][0].get('scope') != 'administrative'
+        assert p['actions'][0]['expected_administrative_root'] == git(candidate, 'rev-parse', '--absolute-git-dir')
         path = root / (name + '-plan.json'); write_json(path, p)
         return path
 
@@ -583,6 +590,118 @@ def swift_exercise():
     print(json.dumps(summary))
 
 
+def copy_exercise():
+    """Actual native completion with a descriptor-rooted primary-copy gate."""
+    isolated_runtime()
+    source = Path('/tmp/hostctl-reclaim-recipes')
+    assert not git(source, 'status', '--porcelain=v1')
+    assert Path(__file__).read_bytes() == run([GIT, '-C', source, 'show', 'HEAD:scripts/comparison/reliable-reclaim-fixture.py']).stdout
+    root = BASE / 'copies'
+    assert not root.exists(), 'copy exercise runs exactly once'
+    root.mkdir(mode=0o700)
+    primary = root / 'primary'; trees = root / 'trees'; candidate = trees / 'case'
+    primary.mkdir(mode=0o700); trees.mkdir(mode=0o700)
+    git(primary, 'init', '-q', '-b', 'main')
+    (primary / '.gitignore').write_text('/app/.env\n')
+    (primary / 'app').mkdir(mode=0o700)
+    (primary / 'app' / 'main.txt').write_text('synthetic tracked source\n')
+    git(primary, 'add', '.')
+    git(primary, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'synthetic independent copy proof')
+    git(primary, 'clone', '--bare', '-q', str(primary), str(root / 'origin.git'))
+    git(primary, 'remote', 'add', 'origin', str(root / 'origin.git')); git(primary, 'fetch', '-q', 'origin')
+    git(primary, 'worktree', 'add', '--detach', '-q', str(candidate), 'HEAD')
+    local = candidate / 'app' / '.env'; reference = primary / 'app' / '.env'
+    synthetic = b'HOSTCTL_SYNTHETIC_PUBLIC_COPY_FIXTURE\n' * 60000
+    assert 1 << 20 < len(synthetic) < 4 << 20
+    local.write_bytes(synthetic); local.chmod(0o600)
+    # The sole bytes initially live inside the candidate. Following this
+    # primary symlink would falsely claim preservation outside its removal.
+    reference.symlink_to(local)
+    assert not git(candidate, 'status', '--porcelain=v1')
+    config = root / 'config'; config.mkdir(mode=0o700)
+    (config / 'policy.md').write_text('Conclude only recoverable completed work from exact native remote evidence.\n')
+    prescription = json.loads((CONFIG / 'storage' / 'ephemeral.json').read_text())
+    cls = prescription['classes']['worktrees']
+    cls['roots'] = [{'path': str(trees), 'max_depth': 1, 'all_children': True, 'exclude_names': []}]
+    cls['coverage'] = {'min_discovered_items': 1, 'min_matched_items': 1}; cls['exact_pins'] = []
+    cls['age']['min_age_hours'] = 0
+    cls['destroy'] = {'scope': 'worktree', 'ignored_copies_of': 'primary_worktree'}
+    cls['active_claim'] = {'authority_id': 'copy-fixture-claims', 'document': str(root / 'claims.json')}
+    cls['judgment'] = {'authority_id': 'copy-fixture-completion', 'document': str(root / 'judgment.json'), 'policy': 'policy.md'}
+    cls['description'] = 'Native completed synthetic worktree with independent primary-copy proof.'
+    prescription['classes'] = {'copy_worktree': cls}
+    write_json(config / 'storage' / 'ephemeral.json', prescription)
+    write_json(config / 'host.json', json.loads((CONFIG / 'host.json').read_text()))
+    git(config, 'init', '-q'); git(config, 'add', '.')
+    git(config, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'predeclared independent primary copy fixture')
+    write_json(root / 'claims.json', {'protocol': 'claims-v1', 'authority_id': 'copy-fixture-claims',
+        'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'ttl_seconds': 3600,
+        'coverage_roots': [str(trees)], 'claims': []})
+
+    def cli(*args, expected=(0,)):
+        return json.loads(run([BINARY, '--config', config, *args, '--output', 'json'], expected, 600).stdout)
+
+    judged = cli('storage', 'judge', '--class', 'copy_worktree')
+    assert judged['ok']
+    doc = json.loads((root / 'judgment.json').read_text())
+    verdict = next(v for v in doc['verdicts'] if v['path'] == str(candidate))
+    assert verdict['source'] == 'host' and verdict['decision'] == 'reclaim' and verdict['remote_evidence']
+    advertised = git(primary, 'ls-remote', '--symref', '--quiet', 'origin', 'HEAD')
+    assert git(candidate, 'rev-parse', 'HEAD') + '\tHEAD' in advertised
+    planned = cli('storage', 'plan', '--class', 'copy_worktree')
+    assert planned['ok']
+    plan = planned['result']; actions = plan['actions']
+    assert len(actions) == 1 and actions[0]['path'] == actions[0]['candidate_root'] == str(candidate)
+    assert actions[0].get('scope') != 'administrative' and not plan['limits']['truncated']
+    assert actions[0]['expected_administrative_root'] == git(candidate, 'rev-parse', '--absolute-git-dir')
+    frozen = root / 'plan.json'; write_json(frozen, plan)
+    results = {'judge': judged, 'native_advertised_default': advertised, 'plan': plan}; steps = []
+    if platform.system() == 'Darwin':
+        refused = cli('storage', 'apply', '--plan', frozen, expected=(2, 3))
+        assert not refused['ok'] and not refused['result']['mutated'] and not refused['result'].get('mutation_uncertain', False)
+        assert any('ignored_credential_marker' in action['reason'] for action in refused['result']['actions'])
+        assert candidate.exists() and reference.is_symlink() and local.read_bytes() == synthetic
+        results['symlink_back_reference_refusal'] = refused
+        write_json(root / 'symlink-back-refusal.json', refused)
+        reference.unlink(); reference.write_bytes(synthetic); reference.chmod(0o600)
+        assert not reference.is_symlink() and reference.stat().st_ino != local.stat().st_ino
+        assert reference.read_bytes() == synthetic
+        # Change only the outside reference, so final copy verification must
+        # detect the mismatch independently of local judgment state binding.
+        reference.write_bytes(b'X' + synthetic[1:])
+        refused = cli('storage', 'apply', '--plan', frozen, expected=(2, 3))
+        assert not refused['ok'] and not refused['result']['mutated'] and not refused['result'].get('mutation_uncertain', False)
+        assert any('ignored_credential_marker' in action['reason'] for action in refused['result']['actions'])
+        assert candidate.exists() and local.read_bytes() == synthetic
+        results['reference_mismatch_refusal'] = refused
+        write_json(root / 'mismatch-refusal.json', refused)
+        reference.write_bytes(synthetic)
+        applied = cli('storage', 'apply', '--plan', frozen)
+        assert applied['ok'] and applied['result']['mutated'] and not applied['result'].get('mutation_uncertain', False)
+        assert not candidate.exists() and reference.is_file() and not reference.is_symlink() and reference.read_bytes() == synthetic
+        assert not any(line == 'worktree ' + str(candidate) for line in git(primary, 'worktree', 'list', '--porcelain').splitlines())
+        results['large_independent_regular_copy_apply'] = applied
+        steps += ['primary_symlink_back_to_sole_candidate_copy_refused', 'outside_primary_reference_mismatch_refused',
+                  'independent_regular_primary_copy_over_one_mib_preserved_before_removal']
+    else:
+        refused = cli('storage', 'apply', '--plan', frozen, expected=(2,))
+        assert not refused['ok'] and not refused['result']['mutated'] and candidate.exists()
+        assert any(r['code'] == 'plan_capability_unsatisfactory' for r in refused['result']['validation']['refusals'])
+        reference.unlink(); reference.write_bytes(synthetic)
+        refused_regular = cli('storage', 'apply', '--plan', frozen, expected=(2,))
+        assert not refused_regular['ok'] and not refused_regular['result']['mutated'] and candidate.exists()
+        assert local.read_bytes() == reference.read_bytes() == synthetic
+        results['unsupported_symlink_case'] = refused; results['unsupported_regular_case'] = refused_regular
+        steps.append('linux_native_copy_opt_in_mutation_unsupported_retained')
+    summary = {'ok': True, 'platform': platform.system(), 'steps': steps, 'results': results,
+        'config_commit': git(config, 'rev-parse', 'HEAD'), 'copy_bytes': len(synthetic),
+        'synthetic_copy_sha256': hashlib.sha256(synthetic).hexdigest(), 'candidate': str(candidate),
+        'completed_native_host_publisher': True, 'ignored_copy_opt_in': 'primary_worktree',
+        'primary_bytes_preserved': reference.is_file(), 'live_workspace_cleanup': False, 'private_credentials_read': False}
+    write_json(root / 'exercise.json', summary)
+    print(json.dumps(summary))
+
+
 if __name__ == '__main__':
     assert len(sys.argv) >= 2
     isolated_runtime()
@@ -600,6 +719,8 @@ if __name__ == '__main__':
         safety_exercise()
     elif sys.argv[1] == 'swift-exercise':
         swift_exercise()
+    elif sys.argv[1] == 'copy-exercise':
+        copy_exercise()
     elif sys.argv[1] == 'provenance':
         print(json.dumps({'fixture_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                           'setup': json.loads((BASE / 'setup.json').read_text()),

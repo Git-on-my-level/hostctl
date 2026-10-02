@@ -8,37 +8,26 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 
 	"hostctl/internal/storage/model"
 	vcsgit "hostctl/internal/vcs/git"
 )
 
-// maxIgnoredCopyBytes bounds the comparison of one ignored file against its
-// primary-checkout counterpart. Credential files are small; anything larger
-// is not compared and keeps its ordinary verdict.
-const maxIgnoredCopyBytes = 1 << 20
+// This is a preservation proof, not a generated-artifact waiver. The bound
+// accommodates installed runtime binaries while reads remain streamed and
+// subject to the enclosing worktree gate's deadline.
+const maxIgnoredCopyBytes = 256 << 20
 
-// ignoredCopyAllowance reports whether the ignored entry at rel (relative to
-// the candidate worktree) holds nothing unique: it is a regular file whose
-// bytes equal the same relative path in the primary checkout, or a symlink
-// whose target lies outside the candidate tree. A nil allowance waives nothing.
 type ignoredCopyAllowance func(rel string) bool
 
-func (allow ignoredCopyAllowance) covers(rel string) bool {
-	return allow != nil && allow(rel)
-}
+func (allow ignoredCopyAllowance) covers(rel string) bool { return allow != nil && allow(rel) }
 
-// ProbeWorktreeApplySafetyOptions is the destroy-scope gate set with the
-// prescription's opt-in members applied. With IgnoredCopiesOfPrimary false it
-// is exactly ProbeWorktreeApplySafetyContext or ProbeJudgedWorktreeApplySafety.
 func (a *Adapter) ProbeWorktreeApplySafetyOptions(parent context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
 	return a.probeWorktreeSafetyWith(parent, path, options.Remote, options.Judged, options.IgnoredCopiesOfPrimary)
 }
 
-// primaryCopyAllowance resolves the primary checkout only when an entry first
-// needs a waiver. A primary that cannot be confirmed (a bare repository, a
-// separated git dir, a failed probe) waives nothing, so every entry keeps its
-// ordinary verdict; the class is never refused merely for opting in.
 func primaryCopyAllowance(ctx context.Context, candidate string, registration vcsgit.Registration) ignoredCopyAllowance {
 	resolved := false
 	primary, candidateReal := "", ""
@@ -47,61 +36,221 @@ func primaryCopyAllowance(ctx context.Context, candidate string, registration vc
 			resolved = true
 			root, answer := vcsgit.PrimaryWorktreeContext(ctx, registration)
 			real, err := filepath.EvalSymlinks(candidate)
-			if answer.Verdict == vcsgit.Yes && err == nil && !withinLiteralPath(real, root) && !withinLiteralPath(root, real) {
-				primary, candidateReal = root, real
+			rootReal, rootErr := filepath.EvalSymlinks(root)
+			if answer.Verdict == vcsgit.Yes && err == nil && rootErr == nil && !withinLiteralPath(real, rootReal) && !withinLiteralPath(rootReal, real) {
+				primary, candidateReal = rootReal, real
 			}
 		}
-		return primary != "" && ignoredCopyOfPrimary(ctx, candidateReal, primary, rel)
+		return primary != "" && ignoredCopyOfPrimaryWith(ctx, candidateReal, primary, rel, registration.AdminDir, nil)
 	}
 }
 
 func ignoredCopyOfPrimary(ctx context.Context, candidate, primary, rel string) bool {
+	return ignoredCopyOfPrimaryWith(ctx, candidate, primary, rel, "", nil)
+}
+
+// afterLocalRead is a private deterministic race seam; production has no hook.
+func ignoredCopyOfPrimaryWith(ctx context.Context, candidate, primary, rel, administrative string, afterLocalRead func()) bool {
 	if ctx.Err() != nil || !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return false
 	}
-	local := filepath.Join(candidate, filepath.FromSlash(rel))
-	info, err := os.Lstat(local)
-	if err != nil {
-		return false
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		// Removal unlinks the link, never its target. A target inside the
-		// candidate is removed with it and is inspected as its own entry.
-		target, err := filepath.EvalSymlinks(local)
-		return err == nil && !withinLiteralPath(candidate, target)
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxIgnoredCopyBytes {
-		return false
-	}
-	reference := filepath.Join(primary, filepath.FromSlash(rel))
-	referenceInfo, err := os.Stat(reference)
-	if err != nil || !referenceInfo.Mode().IsRegular() || referenceInfo.Size() != info.Size() {
-		return false
-	}
-	left, ok := boundedDigest(local, info)
+	local, ok := openIgnoredCopy(candidate, rel)
 	if !ok {
 		return false
 	}
-	right, ok := boundedDigest(reference, referenceInfo)
-	return ok && bytes.Equal(left, right)
+	defer local.close()
+	if local.before.Mode()&fs.ModeSymlink != 0 {
+		// Only the link is removed. Resolve twice and bind the link and its parent
+		// paths; targets in either tree removed by Git are not preserved copies.
+		candidateReal, rootErr := filepath.EvalSymlinks(candidate)
+		administrativeReal := ""
+		if administrative != "" {
+			var err error
+			administrativeReal, err = filepath.EvalSymlinks(administrative)
+			if err != nil {
+				return false
+			}
+		}
+		target, err := filepath.EvalSymlinks(filepath.Join(candidate, filepath.FromSlash(rel)))
+		if rootErr != nil || err != nil || withinLiteralPath(candidateReal, target) || (administrativeReal != "" && withinLiteralPath(administrativeReal, target)) {
+			return false
+		}
+		targetInfo, err := os.Lstat(target)
+		if err != nil {
+			return false
+		}
+		if afterLocalRead != nil {
+			afterLocalRead()
+		}
+		again, err := filepath.EvalSymlinks(filepath.Join(candidate, filepath.FromSlash(rel)))
+		current, statErr := os.Lstat(target)
+		return err == nil && statErr == nil && again == target && sameIgnoredCopyState(targetInfo, current) && local.stable() && ctx.Err() == nil
+	}
+	if !local.before.Mode().IsRegular() || local.before.Size() < 0 || local.before.Size() > maxIgnoredCopyBytes {
+		return false
+	}
+	reference, ok := openIgnoredCopy(primary, rel)
+	if !ok {
+		return false
+	}
+	defer reference.close()
+	if !reference.before.Mode().IsRegular() || reference.before.Size() != local.before.Size() {
+		return false
+	}
+	// Reference components cannot be links. Both physical roots are checked
+	// against the candidate even for callers that do not resolve the primary.
+	candidateReal, err := filepath.EvalSymlinks(candidate)
+	primaryReal, rootErr := filepath.EvalSymlinks(primary)
+	if err != nil || rootErr != nil || withinLiteralPath(candidateReal, primaryReal) || withinLiteralPath(primaryReal, candidateReal) {
+		return false
+	}
+	left, ok := local.digest(ctx)
+	if !ok {
+		return false
+	}
+	if afterLocalRead != nil {
+		afterLocalRead()
+	}
+	right, ok := reference.digest(ctx)
+	return ok && bytes.Equal(left, right) && local.stable() && reference.stable() && ctx.Err() == nil
 }
 
-// boundedDigest hashes a regular file of known size and confirms it did not
-// change identity or length while being read.
-func boundedDigest(path string, expected fs.FileInfo) ([]byte, bool) {
-	file, err := os.Open(path)
+type ignoredCopyDirectory struct {
+	parent *os.Root
+	name   string
+	info   fs.FileInfo
+}
+type ignoredCopyFile struct {
+	file             *os.File
+	roots            []*os.Root
+	links            []ignoredCopyDirectory
+	parent           *os.Root
+	name, rootPath   string
+	before, rootInfo fs.FileInfo
+}
+
+func (f *ignoredCopyFile) close() {
+	if f.file != nil {
+		f.file.Close()
+	}
+	for i := len(f.roots) - 1; i >= 0; i-- {
+		f.roots[i].Close()
+	}
+}
+
+// Each component is opened relative to an already-held root and checked after
+// opening. os.Root confines traversal; final O_NOFOLLOW/nonblocking flags also
+// prevent a replaced link or FIFO from becoming a followed/blocking read.
+func openIgnoredCopy(rootPath, rel string) (_ *ignoredCopyFile, ok bool) {
+	if !filepath.IsAbs(rootPath) || !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return nil, false
+	}
+	rootInfo, err := os.Lstat(rootPath)
+	if err != nil || !rootInfo.IsDir() {
+		return nil, false
+	}
+	root, err := os.OpenRoot(rootPath)
 	if err != nil {
 		return nil, false
 	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(opened, expected) || opened.Size() != expected.Size() {
+	result := &ignoredCopyFile{roots: []*os.Root{root}, rootPath: rootPath, rootInfo: rootInfo, parent: root}
+	defer func() {
+		if !ok {
+			result.close()
+		}
+	}()
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(rootInfo, opened) {
+		return nil, false
+	}
+	parts := strings.Split(filepath.FromSlash(rel), string(filepath.Separator))
+	for _, part := range parts[:len(parts)-1] {
+		info, err := result.parent.Lstat(part)
+		if err != nil || !info.IsDir() {
+			return nil, false
+		}
+		next, err := result.parent.OpenRoot(part)
+		if err != nil {
+			return nil, false
+		}
+		result.roots = append(result.roots, next)
+		opened, err := next.Stat(".")
+		if err != nil || !os.SameFile(info, opened) {
+			return nil, false
+		}
+		result.links = append(result.links, ignoredCopyDirectory{result.parent, part, info})
+		result.parent = next
+	}
+	result.name = parts[len(parts)-1]
+	result.before, err = result.parent.Lstat(result.name)
+	if err != nil {
+		return nil, false
+	}
+	if result.before.Mode()&fs.ModeSymlink != 0 {
+		return result, true
+	}
+	if !result.before.Mode().IsRegular() || result.before.Size() < 0 || result.before.Size() > maxIgnoredCopyBytes {
+		return nil, false
+	}
+	result.file, err = result.parent.OpenFile(result.name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
+	}
+	opened, err = result.file.Stat()
+	if err != nil || !sameIgnoredCopyState(result.before, opened) {
+		return nil, false
+	}
+	return result, true
+}
+
+func sameIgnoredCopyState(before, after fs.FileInfo) bool {
+	beforeChange, afterChange := ignoredCopyChangeTime(before), ignoredCopyChangeTime(after)
+	return os.SameFile(before, after) && before.Size() == after.Size() && before.Mode() == after.Mode() && before.ModTime().Equal(after.ModTime()) && !beforeChange.IsZero() && beforeChange.Equal(afterChange)
+}
+func (f *ignoredCopyFile) stable() bool {
+	if f.file != nil {
+		info, err := f.file.Stat()
+		if err != nil || !sameIgnoredCopyState(f.before, info) {
+			return false
+		}
+	}
+	info, err := f.parent.Lstat(f.name)
+	if err != nil || !sameIgnoredCopyState(f.before, info) {
+		return false
+	}
+	for _, link := range f.links {
+		current, err := link.parent.Lstat(link.name)
+		if err != nil || !current.IsDir() || !os.SameFile(link.info, current) {
+			return false
+		}
+	}
+	current, err := os.Lstat(f.rootPath)
+	return err == nil && current.IsDir() && os.SameFile(f.rootInfo, current)
+}
+func (f *ignoredCopyFile) digest(ctx context.Context) ([]byte, bool) {
+	if f.file == nil || ctx.Err() != nil {
 		return nil, false
 	}
 	hash := sha256.New()
-	read, err := io.Copy(hash, io.LimitReader(file, maxIgnoredCopyBytes+1))
-	if err != nil || read != expected.Size() {
+	read, err := io.Copy(hash, io.LimitReader(&ignoredCopyContextReader{ctx, f.file}, f.before.Size()+1))
+	if err != nil || read != f.before.Size() || !f.stable() || ctx.Err() != nil {
 		return nil, false
 	}
 	return hash.Sum(nil), true
+}
+
+type ignoredCopyContextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r *ignoredCopyContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := r.reader.Read(p)
+	if contextErr := r.ctx.Err(); contextErr != nil {
+		return n, contextErr
+	}
+	return n, err
 }

@@ -6,7 +6,7 @@
   "hostctl_binary": "/tmp/hostctl-reliable-reclaim/hostctl",
   "config_path": "/tmp/hostctl-reliable-reclaim/config",
   "quiescence": {
-    "basis": "Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture verification, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded. Separate after-only safety and Swift dependency exercises use independent disposable configurations outside the compared class roots.",
+    "basis": "Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture verification, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded. Separate after-only safety and Swift dependency exercises use independent disposable configurations outside the compared class roots. The independent primary-copy exercise also uses a separate disposable configuration outside the compared class roots.",
     "volatile_pointers": [
       "/observed_at",
       "/capacity/free_bytes",
@@ -107,6 +107,18 @@
         "/usr/bin/python3",
         "/tmp/hostctl-reliable-reclaim/fixture.py",
         "swift-exercise"
+      ],
+      "timeout_seconds": 600
+    },
+    {
+      "kind": "command_output",
+      "description": "Independent primary-copy proof on an actually host-judged completed disposable linked worktree: a primary reference symlink back to the sole candidate .env must refuse; a same-size mismatching outside primary reference must refuse; an independent regular identical synthetic copy above1MiB permits Darwin native removal only while primary bytes remain. Linux records native mutation unsupported and retains. All judged plans are single candidate-root actions with native administration bound, without administrative actions. No production credentials are read.",
+      "method": "command",
+      "capture": "after",
+      "argv": [
+        "/usr/bin/python3",
+        "/tmp/hostctl-reliable-reclaim/fixture.py",
+        "copy-exercise"
       ],
       "timeout_seconds": 600
     }

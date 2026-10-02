@@ -1500,18 +1500,24 @@ That reason — content that exists nowhere else — is also the credential veto
 boundary. A whole-worktree class MAY declare `destroy.ignored_copies_of:
 primary_worktree`. Apply then waives an ignored-content or credential verdict
 for one entry only when the entry demonstrably holds nothing unique: a regular
-file of at most 1 MiB whose SHA-256 equals the regular file at the same relative
+file of at most 256 MiB whose SHA-256 equals the regular file at the same relative
 path in the primary checkout of the same shared repository, or a
-symlink whose target resolves outside the candidate (removal unlinks the link,
+symlink whose stable target resolves outside both candidate and administrative
+directory (removal unlinks the link,
 never its target). Directories are never waived. The primary checkout is the
 directory whose `.git` directory is the shared repository, whether or not its
 config sets `core.bare`: the reference only has to be durable and outside the
 candidate. A `name.git` bare repository, a separated git dir, or any
 unconfirmed round trip waives nothing, so every entry keeps its ordinary
 verdict. Opting in never refuses a candidate that needs no waiver.
-The comparison runs at the same apply boundary as every other worktree gate, on
-the exact bytes about to be removed. Omission keeps every veto unchanged. The
-darwin adapter reports this as `darwin-ignored-copies-of-primary@1`, and its
+Regular-file comparisons MUST stream under the worktree gate's context deadline
+through descriptor-rooted paths with no symlink components. Both files MUST be
+rechecked after both hashes for descriptor and path identity, size, mode, mtime
+and ctime; rooted parent and root path identities MUST remain unchanged. A
+primary reference that aliases the candidate through a symlink proves no copy
+and MUST retain the ordinary veto. The comparison runs at the same apply
+boundary as every other worktree gate. Omission keeps every veto unchanged. The
+darwin adapter reports this as `darwin-ignored-copies-of-primary@2`, and its
 credential-marker set also names dotted `.<profile>.env` spellings (`.dev.env`), which
 a judged reclaim would otherwise have treated as unknown drafts
 (`darwin-git-ignored-content@8`).

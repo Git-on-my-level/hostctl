@@ -237,13 +237,15 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 	}, "implementation", "hostctl-claims-apply-recheck@2", "guarantee")
 	capability.Constraints["ignored_copies_of_primary"] = constraint(map[string]any{
 		"opt_in":          "destroy.ignored_copies_of: primary_worktree",
-		"reference":       "non_bare_primary_checkout_of_the_shared_repository",
-		"regular_files":   "sha256_equal_at_same_relative_path_max_1_MiB",
-		"symlinks":        "waived_only_when_target_resolves_outside_candidate",
+		"reference":       "verified_primary_checkout_of_the_shared_repository",
+		"regular_files":   "sha256_equal_at_same_relative_path_max_256_MiB_context_bounded_streaming",
+		"reference_paths": "descriptor_rooted_no_symlink_components_outside_candidate",
+		"stability":       "paired_final_descriptor_and_path_identity_size_mode_mtime_ctime_rechecks",
+		"symlinks":        "stable_resolved_target_outside_candidate_and_administration",
 		"directories":     "never_waived",
 		"missing_primary": "waives_nothing",
 		"failure_mode":    "closed",
-	}, "implementation", "darwin-ignored-copies-of-primary@1", "guarantee")
+	}, "implementation", "darwin-ignored-copies-of-primary@2", "guarantee")
 	capability.Constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
 	return capability
 }

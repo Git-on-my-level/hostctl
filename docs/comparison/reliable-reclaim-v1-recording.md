@@ -180,6 +180,27 @@ Failure reporting remains unit-backed evidence; successful native CLI behavior
 remains independently recorded by the committed recipes. No next-candidate
 source or binary has yet been accepted by updating these files.
 
+The independent primary-copy exercise uses another native synthetic linked
+worktree and local bare origin. The actual host publisher concludes it from
+live default-branch evidence; the ignored synthetic `app/.env` contains more
+than 1 MiB of known public fixture bytes. With `destroy.ignored_copies_of:
+primary_worktree`, a primary reference symlink back into the candidate must
+retain the sole copy at final apply. A regular outside reference whose bytes
+then differ must also retain it, independently of unchanged local judgment
+binding. Once a physically independent regular primary file matches exactly,
+Darwin must remove the completed candidate while that primary file and its
+verified bytes remain. Linux records unavailable native mutation and retains
+the worktree in both symlink and matching-regular cases. No production
+credential file, token, or payload participates.
+
+All native judged worktree plans now require exactly one action rooted at the
+candidate, with its exact native administrative root bound as metadata and no
+separate administrative action. Native Git owns deregistration. Successful
+results may omit `mutation_uncertain`; the fixture interprets that documented
+absence as false. These assertions require the rebuilt final candidate after
+the copy-proof and root-only planning fixes; an earlier v0.5.32 build is not
+eligible for the next acceptance run.
+
 The remaining disposable trees and isolated runtime receipts are kept for
 inspection after recording. Ordinary workspaces, ordinary host runtime state,
 and native services are outside this exercise. Operational cleanup and fleet

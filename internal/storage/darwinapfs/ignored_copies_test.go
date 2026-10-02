@@ -2,10 +2,12 @@ package darwinapfs
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"hostctl/internal/storage/model"
 )
@@ -145,5 +147,228 @@ func TestIgnoredCopiesAcceptPrimaryMarkedBare(t *testing.T) {
 	gitRun(t, primary, "config", "core.bare", "true")
 	if verdict := probeWithCopies(worktree, true); !verdict.Safe {
 		t.Fatalf("a core.bare primary was not accepted as the reference: %+v", verdict)
+	}
+}
+
+func TestIgnoredPrimaryReferenceSymlinksDoNotPreserveCandidateBytes(t *testing.T) {
+	for _, kind := range []string{"file", "parent"} {
+		t.Run(kind, func(t *testing.T) {
+			primary, worktree := ignoredCopiesFixture(t)
+			writeFixtureFile(t, filepath.Join(worktree, "app", ".env"), "TOKEN=only-copy\n")
+			if kind == "file" {
+				if err := os.Symlink(filepath.Join(worktree, "app", ".env"), filepath.Join(primary, "app", ".env")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.Rename(filepath.Join(primary, "app"), filepath.Join(primary, "app-original")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(worktree, "app"), filepath.Join(primary, "app")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if verdict := probeWithCopies(worktree, true); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+				t.Fatalf("self-reference waived sole bytes: %+v", verdict)
+			}
+		})
+	}
+}
+
+func TestIgnoredCopyProofRejectsChangesAfterLocalDigest(t *testing.T) {
+	for _, kind := range []string{"local_same_size", "local_restored_bytes_and_mtime", "reference_restored_bytes_and_mtime", "reference_symlink", "reference_parent", "candidate_parent", "cancel"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			candidate, primary := filepath.Join(root, "candidate"), filepath.Join(root, "primary")
+			for _, path := range []string{candidate, primary} {
+				if err := os.MkdirAll(filepath.Join(path, "app"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				writeFixtureFile(t, filepath.Join(path, "app", ".env"), "TOKEN=shared\n")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			mutate := func() {
+				switch kind {
+				case "cancel":
+					cancel()
+				case "local_same_size", "local_restored_bytes_and_mtime", "reference_restored_bytes_and_mtime":
+					path := filepath.Join(candidate, "app", ".env")
+					if kind == "reference_restored_bytes_and_mtime" {
+						path = filepath.Join(primary, "app", ".env")
+					}
+					info, err := os.Stat(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeFixtureFile(t, path, "TOKEN=unique\n")
+					if kind != "local_same_size" {
+						writeFixtureFile(t, path, "TOKEN=shared\n")
+					}
+					if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+						t.Fatal(err)
+					}
+				case "reference_symlink":
+					path := filepath.Join(primary, "app", ".env")
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(filepath.Join(candidate, "app", ".env"), path); err != nil {
+						t.Fatal(err)
+					}
+				case "reference_parent", "candidate_parent":
+					path := filepath.Join(primary, "app")
+					if kind == "candidate_parent" {
+						path = filepath.Join(candidate, "app")
+					}
+					if err := os.Rename(path, path+"-original"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(path+"-original", path); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if ignoredCopyOfPrimaryWith(ctx, candidate, primary, "app/.env", "", mutate) {
+				t.Fatal("changed/cancelled proof admitted")
+			}
+		})
+	}
+}
+
+func TestIgnoredCopyLargerRuntimeBoundIsStillAnExactPreservationProof(t *testing.T) {
+	root := t.TempDir()
+	candidate, primary := filepath.Join(root, "candidate"), filepath.Join(root, "primary")
+	for _, path := range []string{candidate, primary} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeFixtureFile(t, filepath.Join(path, "node"), strings.Repeat("a", 2<<20))
+	}
+	if !ignoredCopyOfPrimary(context.Background(), candidate, primary, "node") {
+		t.Fatal("independent >1MiB matching copy refused")
+	}
+	file, err := os.OpenFile(filepath.Join(candidate, "node"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteAt([]byte("b"), 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	if ignoredCopyOfPrimary(context.Background(), candidate, primary, "node") {
+		t.Fatal("changed large bytes waived")
+	}
+	file, err = os.OpenFile(filepath.Join(candidate, "node"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(maxIgnoredCopyBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	if ignoredCopyOfPrimary(context.Background(), candidate, primary, "node") {
+		t.Fatal("oversized runtime waived")
+	}
+}
+
+func TestIgnoredCopyContextReaderStopsBetweenChunks(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	reader := ignoredCopyContextReader{ctx, strings.NewReader("bytes")}
+	buffer := make([]byte, 2)
+	if n, err := reader.Read(buffer); n != 2 || err != nil {
+		t.Fatalf("first read: %d %v", n, err)
+	}
+	cancel()
+	if n, err := reader.Read(buffer); n != 0 || err != context.Canceled {
+		t.Fatalf("cancelled read: %d %v", n, err)
+	}
+}
+
+func TestIgnoredCopyGrowingFileDoesNotExpandReadBudget(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureFile(t, filepath.Join(root, "entry"), "x")
+	opened, ok := openIgnoredCopy(root, "entry")
+	if !ok {
+		t.Fatal("open failed")
+	}
+	defer opened.close()
+	writeFixtureFile(t, filepath.Join(root, "entry"), strings.Repeat("x", 2<<20))
+	if _, ok := opened.digest(context.Background()); ok {
+		t.Fatal("growing file proof admitted")
+	}
+	position, err := opened.file.Seek(0, io.SeekCurrent)
+	if err != nil || position != 2 {
+		t.Fatalf("read exceeded initial size plus one: %d %v", position, err)
+	}
+}
+
+func TestIgnoredCopyExternalSymlinkTargetMustRemainPreserved(t *testing.T) {
+	root := t.TempDir()
+	candidate, primary, administrative := filepath.Join(root, "candidate"), filepath.Join(root, "primary"), filepath.Join(root, "admin")
+	for _, path := range []string{candidate, primary, administrative} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFixtureFile(t, filepath.Join(administrative, "sole.env"), "TOKEN=only-copy\n")
+	if err := os.Symlink(filepath.Join(administrative, "sole.env"), filepath.Join(candidate, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if ignoredCopyOfPrimaryWith(context.Background(), candidate, primary, ".env", administrative, nil) {
+		t.Fatal("Git-deleted administrative target accepted as preserved")
+	}
+	adminAlias := filepath.Join(root, "admin-alias")
+	if err := os.Symlink(administrative, adminAlias); err != nil {
+		t.Fatal(err)
+	}
+	if ignoredCopyOfPrimaryWith(context.Background(), candidate, primary, ".env", adminAlias, nil) {
+		t.Fatal("aliased Git-deleted administrative target accepted as preserved")
+	}
+	if err := os.Remove(filepath.Join(candidate, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "outside.env")
+	writeFixtureFile(t, outside, "TOKEN=shared\n")
+	if err := os.Symlink(outside, filepath.Join(candidate, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if !ignoredCopyOfPrimaryWith(context.Background(), candidate, primary, ".env", administrative, nil) {
+		t.Fatal("stable external target refused")
+	}
+	if ignoredCopyOfPrimaryWith(context.Background(), candidate, primary, ".env", administrative, func() {
+		info, err := os.Stat(outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixtureFile(t, outside, "TOKEN=unique\n")
+		os.Chtimes(outside, info.ModTime(), info.ModTime())
+	}) {
+		t.Fatal("changing external target accepted")
+	}
+}
+
+func TestIgnoredLargeIndependentCopyPassesFullWorktreeGate(t *testing.T) {
+	primary, worktree := ignoredCopiesFixture(t)
+	content := strings.Repeat("fixture-bytes\n", 1<<17)
+	writeFixtureFile(t, filepath.Join(primary, "app", ".env"), content)
+	writeFixtureFile(t, filepath.Join(worktree, "app", ".env"), content)
+	if verdict := probeWithCopies(worktree, true); !verdict.Safe {
+		t.Fatalf("independent large copy refused: %+v", verdict)
+	}
+	writeFixtureFile(t, filepath.Join(worktree, "app", ".env"), strings.Replace(content, "fixture", "changed", 1))
+	if verdict := probeWithCopies(worktree, true); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("changed large copy waived: %+v", verdict)
+	}
+}
+
+func TestIgnoredCopyCapabilityDescribesBoundAndStableReferenceProof(t *testing.T) {
+	capability := New().worktreeReclaimCapability(time.Now())
+	proof := capability.Constraints["ignored_copies_of_primary"]
+	if proof.Evidence == nil || *proof.Evidence != "darwin-ignored-copies-of-primary@2" {
+		t.Fatalf("stale copy assurance: %+v", proof)
+	}
+	value, ok := proof.Value.(map[string]any)
+	if !ok || value["regular_files"] != "sha256_equal_at_same_relative_path_max_256_MiB_context_bounded_streaming" || value["reference_paths"] != "descriptor_rooted_no_symlink_components_outside_candidate" || value["stability"] != "paired_final_descriptor_and_path_identity_size_mode_mtime_ctime_rechecks" {
+		t.Fatalf("incorrect preservation assurance: %+v", proof)
 	}
 }
