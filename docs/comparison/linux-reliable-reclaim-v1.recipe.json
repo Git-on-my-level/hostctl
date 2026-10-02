@@ -1,0 +1,90 @@
+{
+  "schema_version": "1.0",
+  "milestone": "judgment-v1-exact-merged-pr-and-generated-fixture-safety",
+  "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+  "host_nick": "omi-pr-review-bot-disposable",
+  "hostctl_binary": "/tmp/hostctl-reliable-reclaim/hostctl",
+  "config_path": "/tmp/hostctl-reliable-reclaim/config",
+  "quiescence": {
+    "basis": "Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture verification, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": [
+      "storage",
+      "inventory",
+      "--matched-set"
+    ],
+    "incumbent_argv": [
+      "/usr/bin/python3",
+      "/tmp/hostctl-reliable-reclaim/fixture.py",
+      "status"
+    ],
+    "incumbent_timeout_seconds": 120,
+    "fields": [
+      {
+        "field": "worktrees_matched_candidates",
+        "kind": "numeric",
+        "hostctl_pointer": "/matched_set/classes/1/matched_candidates",
+        "incumbent_pointer": "/worktrees/matched_candidates",
+        "tolerance": 0
+      },
+      {
+        "field": "worktrees_eligible_candidates",
+        "kind": "numeric",
+        "hostctl_pointer": "/matched_set/classes/1/eligible_candidates",
+        "incumbent_pointer": "/worktrees/eligible_candidates",
+        "tolerance": 0
+      },
+      {
+        "field": "worktrees_matched_paths",
+        "kind": "exact",
+        "hostctl_pointer": "/matched_set/classes/1/matched_paths",
+        "incumbent_pointer": "/worktrees/matched_paths"
+      },
+      {
+        "field": "worktrees_eligible_paths",
+        "kind": "exact",
+        "hostctl_pointer": "/matched_set/classes/1/eligible_paths",
+        "incumbent_pointer": "/worktrees/eligible_paths"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "Fixture driver hash, prepared clean configuration revision, actual native platform and Git version, and independent exact public PR proof; captured before and after.",
+      "method": "command",
+      "argv": [
+        "/usr/bin/python3",
+        "/tmp/hostctl-reliable-reclaim/fixture.py",
+        "provenance"
+      ],
+      "timeout_seconds": 30
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "Clean committed disposable fixture prescription; no private host config or credentials are captured.",
+      "method": "listing_digest",
+      "path": "/tmp/hostctl-reliable-reclaim/config",
+      "max_depth": 3
+    },
+    {
+      "kind": "command_output",
+      "description": "Single disposable native dry-run and apply refusal with native capability and independent filesystem assertions. Linux explicitly records unsupported worktree mutation and generated-fixture verification as refused/retained, not mutation parity. Every synthetic worktree stays available for review.",
+      "method": "command",
+      "capture": "after",
+      "argv": [
+        "/usr/bin/python3",
+        "/tmp/hostctl-reliable-reclaim/fixture.py",
+        "exercise"
+      ],
+      "timeout_seconds": 600
+    }
+  ]
+}

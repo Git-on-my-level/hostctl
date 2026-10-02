@@ -1,0 +1,77 @@
+# Exact completion and generated fixture acceptance
+
+Commit both `*-reliable-reclaim-v1.recipe.json` recipes and
+`scripts/comparison/reliable-reclaim-fixture.py` before preparing or recording a
+run. Ship that exact driver as `/tmp/hostctl-reliable-reclaim/fixture.py`, the
+native release candidate as `hostctl`, and the matching native bundle recorder
+as `bundle` in the same directory. Verify the driver digest against its committed
+copy. Neither a Go test nor a cross-compiled executable is native acceptance.
+
+The fixture uses the real public `cli/cli` repository and public GitHub metadata.
+PR 14577 has exact original HEAD
+`2d3d20f04058f7b598e41c237105cb85c585c24b`, squash merge
+`6fc1c29d5477bfe71da7af290eb481c0df7811f1`, and merged time
+`2026-10-02T16:05:08Z`. PR 14580 is an open exact-head task at
+`5f85ec828f6d2fe28d81ba71a61b8a2181edfb6a`, preserved on origin's
+`bagtoad/artifact-restore-version` branch. The driver independently reads the
+actual API, native `ls-remote`, and Git ancestry. Any changed public fixture
+identity aborts; a replacement requires another committed recipe/driver before
+a new run. No mock GitHub reader, model invocation, secret payload, private
+checkout, or ongoing service participates.
+
+Before calling the driver or recorder, select an isolated disposable HOME and
+XDG state root while preserving the existing native GitHub CLI configuration:
+
+```sh
+native_gh_config="${GH_CONFIG_DIR:-$HOME/.config/gh}"
+fixture_home=/tmp/hostctl-reliable-reclaim/home
+fixture_state=/tmp/hostctl-reliable-reclaim/state
+```
+
+On the headed Darwin reference host:
+
+```sh
+env HOME="$fixture_home" XDG_STATE_HOME="$fixture_state" GH_CONFIG_DIR="$native_gh_config" \
+  /usr/bin/python3 /tmp/hostctl-reliable-reclaim/fixture.py setup \
+  darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9
+env HOME="$fixture_home" XDG_STATE_HOME="$fixture_state" GH_CONFIG_DIR="$native_gh_config" \
+  /tmp/hostctl-reliable-reclaim/bundle record \
+  --recipe /path/to/committed/darwin-reliable-reclaim-v1.recipe.json \
+  --out /tmp/hostctl-reliable-reclaim/darwin-reliable-reclaim-v1-UTC.bundle.json
+```
+
+On the native headless Linux reference host, use the same commands with
+`linux:e06af6e0a3b44262bf4410f72713f0f9`, the Linux native binaries, and the
+`linux-reliable-reclaim-v1.recipe.json` recipe. Setup checks the identity the
+candidate itself reports, provisions only its isolated owner-only storage lock,
+and commits only its generated fixture prescription. It cannot reuse or replace
+an ordinary host's runtime lock or enroll a supervisor service.
+
+Prefer running the recipe in a clean materialized repository checkout so its
+recorded git state is tracked and clean. A recipe copied outside Git must have
+its digest checked against the prior committed recipe, and the bundle's
+untracked provenance caveat must remain visible. Copy every resulting bundle,
+including an incomplete one, together with its `.raw/` directory back to
+`docs/comparison/`. Run `scripts/check-bundle` and inspect every comparison
+outcome and the after-only exercise assertions. `complete:true` alone does not
+mean acceptance; all four path/count comparisons must agree and the disposable
+exercise must finish successfully.
+
+The status oracle compares all seven discovered worktree roots and the one
+eligible mutation root. It proves the clean remotely preserved open PR,
+unique unfinished commit, claim, exact pin, marker, and private Git operation
+remain. The Darwin after-only exercise asserts unchanged dry run, native non-force
+removal of the exact squash-merged fixture, and survival of every retained root.
+Darwin also verifies the ignored synthetic `node_modules` fixture's
+exact digest, planning and frozen-apply refusal after changing that digest,
+refusal after adding an unreviewed credential basename, and successful removal
+after restoring the exact reviewed fixture. Linux currently records that both
+worktree mutation and generated-fixture verification are unsupported, checks
+their explicit refusal evidence, and retains all fixture candidates. Planning
+eligibility still agrees with the native oracle. That is honest platform
+coverage, not Darwin/Linux mutation parity.
+
+The remaining disposable trees and isolated runtime receipts are kept for
+inspection after recording. Ordinary workspaces, ordinary host runtime state,
+and native services are outside this exercise. Operational cleanup and fleet
+installation require their own authorization and verification.

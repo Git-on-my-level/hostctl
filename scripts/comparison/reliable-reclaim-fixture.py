@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Native, disposable acceptance fixture. Never reads private repository content.
+
+The public PR identities and all assertions are fixed before recording. ``setup``
+is an operator preparation step; ``status`` is the independent read-only oracle;
+``exercise`` runs once, after comparison, and mutates only this fixture.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import time
+
+BASE = Path('/tmp/hostctl-reliable-reclaim').resolve()
+BINARY = BASE / 'hostctl'
+CONFIG = BASE / 'config'
+REPO = BASE / 'repo'
+TREES = BASE / 'trees'
+PUBLIC_REPO = 'cli/cli'
+PR = 14577
+HEAD = '2d3d20f04058f7b598e41c237105cb85c585c24b'
+MERGE = '6fc1c29d5477bfe71da7af290eb481c0df7811f1'
+MERGED_AT = '2026-10-02T16:05:08Z'
+OPEN_PR = 14580
+OPEN_HEAD = '5f85ec828f6d2fe28d81ba71a61b8a2181edfb6a'
+OPEN_REF = 'refs/heads/bagtoad/artifact-restore-version'
+NAMES = ['claimed', 'marker', 'merged-clean', 'open-remote-task', 'pin', 'private-operation', 'unmerged']
+SYNTHETIC = b'MODE=hostctl-public-disposable-fixture\n'
+BUILD = REPO / 'node_modules'
+PROOF = BUILD / 'fixture-package' / '.local.env'
+
+
+def isolated_runtime():
+    assert Path(os.environ.get('HOME', '')).resolve() == BASE / 'home', 'fixture HOME isolation required'
+    assert Path(os.environ.get('XDG_STATE_HOME', '')).resolve() == BASE / 'state', 'fixture XDG state isolation required'
+    assert os.environ.get('GH_CONFIG_DIR'), 'preserve the existing native gh configuration explicitly'
+    if platform.system() == 'Darwin':
+        return BASE / 'home' / 'Library' / 'Application Support' / 'hostctl' / 'runtime'
+    assert platform.system() == 'Linux'
+    return BASE / 'state' / 'hostctl' / 'runtime'
+
+
+def run(argv, expected=(0,), timeout=120):
+    p = subprocess.run([str(x) for x in argv], capture_output=True, timeout=timeout)
+    if p.returncode not in expected:
+        # Do not forward arbitrary git/provider stderr into the recording.
+        raise AssertionError('command failed: %s exit=%d' % (argv[0], p.returncode))
+    return p
+
+
+def git(path, *args, expected=(0,)):
+    return run(['git', '-C', path, *args], expected).stdout.decode().strip()
+
+
+def hostctl(*args, expected=(0,)):
+    p = run([BINARY, '--config', CONFIG, *args, '--output', 'json'], expected, 600)
+    e = json.loads(p.stdout)
+    assert SYNTHETIC.strip() not in p.stdout and SYNTHETIC.strip() not in p.stderr
+    return p.returncode, e
+
+
+def write_json(path, value):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2) + '\n')
+    path.chmod(0o600)
+
+
+def native_proof():
+    p = json.loads(run(['gh', 'api', '--hostname', 'github.com',
+                       'repos/%s/pulls/%d' % (PUBLIC_REPO, PR), '--jq',
+                       '{number,state,merged_at,merge_commit_sha,head_sha:.head.sha}']).stdout)
+    assert p == {'number': PR, 'state': 'closed', 'merged_at': MERGED_AT,
+                 'merge_commit_sha': MERGE, 'head_sha': HEAD}, 'public proof changed'
+    advertised = git(REPO, 'ls-remote', '--symref', '--quiet', 'origin', 'HEAD')
+    ref = next(line.split()[1] for line in advertised.splitlines() if line.startswith('ref:'))
+    tip = next(line.split()[0] for line in advertised.splitlines() if line.endswith('\tHEAD') and not line.startswith('ref:'))
+    assert git(REPO, 'ls-remote', '--quiet', 'origin', 'refs/pull/%d/head' % PR) == HEAD + '\trefs/pull/%d/head' % PR
+    assert run(['git', '-C', REPO, 'merge-base', '--is-ancestor', MERGE, tip], (0, 1)).returncode == 0
+    assert run(['git', '-C', REPO, 'merge-base', '--is-ancestor', HEAD, tip], (0, 1)).returncode == 1, 'fixture no longer exercises squash completion'
+    open_proof = json.loads(run(['gh', 'api', '--hostname', 'github.com',
+                       'repos/%s/pulls/%d' % (PUBLIC_REPO, OPEN_PR), '--jq',
+                       '{number,state,merged_at,head_sha:.head.sha}']).stdout)
+    assert open_proof == {'number': OPEN_PR, 'state': 'open', 'merged_at': None, 'head_sha': OPEN_HEAD}, 'open task proof changed'
+    assert git(REPO, 'ls-remote', '--quiet', 'origin', OPEN_REF) == OPEN_HEAD + '\t' + OPEN_REF
+    assert run(['git', '-C', REPO, 'merge-base', '--is-ancestor', OPEN_HEAD, tip], (0, 1)).returncode == 1
+    return dict(p, default_ref=ref, default_head=tip, original_head_is_default_ancestor=False,
+                open_task=dict(open_proof, advertised_ref=OPEN_REF))
+
+
+def claims():
+    write_json(BASE / 'claims.json', {'protocol': 'claims-v1', 'authority_id': 'fixture-claims',
+               'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+               'ttl_seconds': 3600, 'coverage_roots': [str(TREES)],
+               'claims': [{'path': str(TREES / 'claimed'), 'holder': 'fixture-live-task', 'state': 'working'}]})
+
+
+def setup(host_id):
+    assert not REPO.exists() and not CONFIG.exists() and not TREES.exists(), 'refusing existing fixture'
+    assert BINARY.is_file()
+    BASE.mkdir(mode=0o700, exist_ok=True)
+    # Exact disposable runtime enrollment only. Never derives or installs a
+    # supervisor unit and never replaces an ordinary host lock inode.
+    runtime = isolated_runtime()
+    locks = runtime / 'locks'
+    locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for directory in [BASE / 'home', BASE / 'state', runtime, locks]:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.chmod(0o700)
+    fd = os.open(locks / 'storage.lock', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(fd)
+    run(['git', 'clone', '--filter=blob:none', '--no-checkout', '--no-tags',
+         'https://github.com/%s.git' % PUBLIC_REPO, REPO], timeout=600)
+    git(REPO, 'fetch', '--no-tags', 'origin', 'refs/pull/%d/head' % PR)
+    git(REPO, 'checkout', '--detach', '-q', 'origin/HEAD')
+    proof = native_proof()
+    TREES.mkdir(mode=0o700)
+    for name in NAMES:
+        git(REPO, 'worktree', 'add', '--detach', '-q', str(TREES / name), OPEN_HEAD if name == 'open-remote-task' else HEAD)
+    # Private operation metadata is exactly the platform condition being tested.
+    admin = Path(git(TREES / 'private-operation', 'rev-parse', '--absolute-git-dir'))
+    (admin / 'rebase-merge').mkdir(mode=0o700)
+    (TREES / 'marker' / 'HOSTCTL_KEEP').write_text('fixture retained\n')
+    git(TREES / 'unmerged', '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid',
+        'commit', '--allow-empty', '-qm', 'unique unfinished fixture task')
+    for name in NAMES:
+        os.utime(TREES / name, (time.time() - 172800, time.time() - 172800))
+    with (REPO / '.git' / 'info' / 'exclude').open('a') as f:
+        f.write('\n/node_modules/\n')
+    PROOF.parent.mkdir(mode=0o700, parents=True)
+    PROOF.write_bytes(SYNTHETIC)
+    os.utime(BUILD, (time.time() - 172800, time.time() - 172800))
+    CONFIG.mkdir(mode=0o700)
+    (CONFIG / 'policy.md').write_text('Retain unfinished or unique work. Reclaim only concluded recoverable work with exact live evidence.\n')
+    worktrees = {'eligibility': 'auto', 'handler': 'worktree_reclaim',
+        'handler_parameters': {'discovery': {'mode': 'linked_worktrees', 'worktree_max_depth': 1}, 'sub_actions': []},
+        'destroy': {'scope': 'worktree'}, 'vcs_synced': {'remote': 'origin'},
+        'roots': [{'path': str(TREES), 'max_depth': 1, 'all_children': True, 'exclude_names': []}],
+        'name_globs': ['*'], 'protect_markers': ['HOSTCTL_KEEP'], 'disposable_markers': [],
+        'sentinels': {}, 'require_sentinels': [], 'age': {'source': 'self', 'min_age_hours': 24, 'exclude_globs': []},
+        'exact_pins': ['pin'], 'coverage': {'min_discovered_items': 7, 'min_matched_items': 7},
+        'active_claim': {'authority_id': 'fixture-claims', 'document': str(BASE / 'claims.json')},
+        'judgment': {'authority_id': 'fixture-completion', 'document': str(BASE / 'judgment.json'), 'policy': 'policy.md'},
+        'description': 'Disposable real public squash-merge and local retention fixture.'}
+    generated = {'eligibility': 'auto', 'handler': 'bounded_tree',
+        'handler_parameters': {'discovery': {'mode': 'bounded'}, 'sub_actions': []},
+        'roots': [{'path': str(REPO), 'max_depth': 1, 'all_children': False, 'exclude_names': []}],
+        'name_globs': ['node_modules'], 'protect_markers': ['HOSTCTL_KEEP'], 'disposable_markers': [],
+        'sentinels': {'ignored': {'type': 'git_ignored'}, 'tracked-empty': {'type': 'git_tracked_empty'}},
+        'require_sentinels': ['ignored', 'tracked-empty'],
+        'age': {'source': 'self', 'min_age_hours': 24, 'exclude_globs': []}, 'exact_pins': [],
+        'coverage': {'min_discovered_items': 1, 'min_matched_items': 1},
+        'generated_fixture_proofs': [{'path': 'fixture-package/.local.env', 'sha256': 'sha256:' + hashlib.sha256(SYNTHETIC).hexdigest()}],
+        'description': 'Exact synthetic dependency fixture; no private credentials are read.'}
+    write_json(CONFIG / 'host.json', {'schema_version': '1.0', 'host_id': host_id,
+        'reviewed_at': '2026-10-02T00:00:00Z', 'valid_until': '2027-01-03T00:00:00Z'})
+    write_json(CONFIG / 'storage' / 'ephemeral.json', {'schema_version': '2.0', 'host_id': host_id,
+        'reviewed_at': '2026-10-02T00:00:00Z', 'valid_until': '2027-01-03T00:00:00Z',
+        'headroom': {'warn_free_gib': 2, 'critical_free_gib': 1, 'protected_reserve_gib': 0, 'growth_warn_gib_per_hour': 20},
+        'plans': {'max_age_minutes': 30}, 'automatic': {'max_items': 1000, 'max_bytes_gib': 2},
+        'classes': {'generated_artifacts': generated, 'worktrees': worktrees}})
+    git(CONFIG, 'init', '-q')
+    git(CONFIG, 'add', '.')
+    git(CONFIG, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'predeclared disposable comparison configuration')
+    claims()
+    _, caps = hostctl('capabilities', 'storage')
+    assert caps['host']['id'] == host_id, 'native host identity differs from recipe'
+    code, result = hostctl('storage', 'judge', '--class', 'worktrees')
+    assert code == 0 and result['ok']
+    doc = json.loads((BASE / 'judgment.json').read_text())
+    admitted = next(v for v in doc['verdicts'] if v['path'] == str(TREES / 'merged-clean'))
+    assert admitted['decision'] == 'reclaim' and admitted['source'] == 'host'
+    assert any('merged pull request' in e and HEAD in e and MERGE in e for e in admitted['remote_evidence'])
+    unfinished = next(v for v in doc['verdicts'] if v['path'] == str(TREES / 'unmerged'))
+    assert unfinished['decision'] == 'retain'
+    open_task = next(v for v in doc['verdicts'] if v['path'] == str(TREES / 'open-remote-task'))
+    assert open_task['decision'] == 'retain' and 'completion' in open_task['reason']
+    write_json(BASE / 'setup.json', {'native_public_proof': proof, 'host_id': host_id,
+        'binary_sha256': hashlib.sha256(BINARY.read_bytes()).hexdigest(),
+        'config_commit': git(CONFIG, 'rev-parse', 'HEAD'), 'judge': result})
+    print(json.dumps({'prepared': True, 'native_public_proof': proof}))
+
+
+def status():
+    proof = native_proof()
+    registered = [r.split(' ', 1)[1] for r in git(REPO, 'worktree', 'list', '--porcelain').splitlines() if r.startswith('worktree ')]
+    matched = sorted(str(TREES / name) for name in NAMES)
+    assert all(path in registered for path in matched)
+    assert git(TREES / 'merged-clean', 'rev-parse', 'HEAD') == HEAD
+    assert not git(TREES / 'merged-clean', 'status', '--porcelain=v1')
+    assert git(TREES / 'open-remote-task', 'rev-parse', 'HEAD') == OPEN_HEAD
+    assert not git(TREES / 'open-remote-task', 'status', '--porcelain=v1')
+    assert git(TREES / 'open-remote-task', 'for-each-ref', '--format=%(refname)', '--contains=' + OPEN_HEAD, 'refs/remotes/origin/')
+    assert (TREES / 'marker' / 'HOSTCTL_KEEP').is_file()
+    assert (Path(git(TREES / 'private-operation', 'rev-parse', '--absolute-git-dir')) / 'rebase-merge').is_dir()
+    config = json.loads((CONFIG / 'storage' / 'ephemeral.json').read_text())
+    assert config['classes']['worktrees']['exact_pins'] == ['pin']
+    claim = json.loads((BASE / 'claims.json').read_text())
+    assert claim['claims'][0]['path'] == str(TREES / 'claimed')
+    assert git(TREES / 'unmerged', 'rev-parse', 'HEAD') != HEAD
+    # This population is derived from native observations above; no hostctl
+    # result or admission document is used to manufacture the oracle.
+    return {'worktrees': {'matched_paths': matched, 'matched_candidates': len(matched),
+            'eligible_paths': [str(TREES / 'merged-clean')], 'eligible_candidates': 1},
+            'native_public_proof': proof}
+
+
+def save_plan(class_name):
+    _, envelope = hostctl('storage', 'plan', '--class', class_name)
+    assert envelope['ok']
+    plan = envelope['result']
+    write_json(BASE / ('%s-plan.json' % class_name), plan)
+    return BASE / ('%s-plan.json' % class_name), plan
+
+
+def exercise():
+    isolated_runtime()
+    assert not (BASE / 'exercise.json').exists(), 'exercise runs exactly once'
+    oracle = status()
+    _, observed = hostctl('storage', 'inventory', '--matched-set')
+    row = next(c for c in observed['result']['matched_set']['classes'] if c['name'] == 'worktrees')
+    assert row['eligible_paths'] == oracle['worktrees']['eligible_paths']
+    plan_path, plan = save_plan('worktrees')
+    assert {a['candidate_root'] for a in plan['actions']} == {str(TREES / 'merged-clean')}
+    steps = ['exact_public_squash_merge_host_admission', 'clean_origin_preserved_open_pr_retained', 'unique_unmerged_task_retained',
+             'claims_pins_markers_private_operation_retained']
+    if platform.system() == 'Darwin':
+        _, dry = hostctl('storage', 'apply', '--plan', plan_path, '--dry-run')
+        assert dry['ok'] and (TREES / 'merged-clean').exists()
+        _, applied = hostctl('storage', 'apply', '--plan', plan_path)
+        assert applied['ok'] and not (TREES / 'merged-clean').exists()
+        assert all((TREES / n).is_dir() for n in NAMES if n != 'merged-clean')
+        steps += ['native_dry_run_unchanged', 'native_nonforce_worktree_removed']
+        plan_path, _ = save_plan('generated_artifacts')
+        PROOF.write_bytes(SYNTHETIC + b'changed\n')
+        _, mismatch = hostctl('storage', 'inventory', '--matched-set', '--class', 'generated_artifacts')
+        changed = mismatch['result']['matched_set']['classes'][0]
+        assert changed['eligible_candidates'] == 0 and any('ignored_credential_marker' in r['reason'] for r in changed['retained'])
+        _, refused = hostctl('storage', 'apply', '--plan', plan_path, expected=(2, 3))
+        assert not refused['ok'] and PROOF.exists()
+        PROOF.write_bytes(SYNTHETIC)
+        (BUILD / '.npmrc').write_text('fixture-only=true\n')
+        _, extra = hostctl('storage', 'inventory', '--matched-set', '--class', 'generated_artifacts')
+        changed = extra['result']['matched_set']['classes'][0]
+        assert changed['eligible_candidates'] == 0 and any('ignored_credential_marker' in r['reason'] for r in changed['retained'])
+        _, refused = hostctl('storage', 'apply', '--plan', plan_path, expected=(2, 3))
+        assert not refused['ok'] and (BUILD / '.npmrc').exists()
+        (BUILD / '.npmrc').unlink()
+        os.utime(BUILD, (time.time() - 172800, time.time() - 172800))
+        plan_path, _ = save_plan('generated_artifacts')
+        _, clean = hostctl('storage', 'apply', '--plan', plan_path)
+        assert clean['ok'] and not BUILD.exists()
+        steps += ['changed_exact_fixture_sha_refused', 'unreviewed_credential_name_refused', 'exact_synthetic_dependency_fixture_removed']
+    else:
+        _, capability = hostctl('capabilities', 'storage')
+        assert capability['result']['capabilities']['worktree_reclaim']['status'] == 'unavailable'
+        _, dry = hostctl('storage', 'apply', '--plan', plan_path, '--dry-run', expected=(2,))
+        assert not dry['ok'] and any(r['code'] == 'plan_worktree_destroy_unsupported' for r in dry['result']['validation']['refusals'])
+        _, applied = hostctl('storage', 'apply', '--plan', plan_path, expected=(2,))
+        assert not applied['ok'] and any(r['code'] == 'plan_capability_unsatisfactory' for r in applied['result']['validation']['refusals'])
+        assert all((TREES / n).is_dir() for n in NAMES)
+        row = next(c for c in observed['result']['matched_set']['classes'] if c['name'] == 'generated_artifacts')
+        assert row['eligible_candidates'] == 0 and BUILD.exists()
+        steps += ['native_worktree_mutation_unsupported_refused', 'generated_fixture_platform_unsupported_retained']
+    # The remaining disposable repositories are intentionally kept for review;
+    # no recursive deletion or forced git removal is part of the recording.
+    summary = {'ok': True, 'platform': platform.system(), 'steps': steps,
+               'public_proof': oracle['native_public_proof'], 'dry_run': dry, 'apply': applied,
+               'remaining_fixture_worktrees': sorted(n for n in NAMES if (TREES / n).exists()),
+               'private_credentials_read': False, 'live_workspace_cleanup': False}
+    write_json(BASE / 'exercise.json', summary)
+    print(json.dumps(summary))
+
+
+if __name__ == '__main__':
+    assert len(sys.argv) >= 2
+    isolated_runtime()
+    if sys.argv[1] == 'setup':
+        assert len(sys.argv) == 3
+        setup(sys.argv[2])
+    elif sys.argv[1] == 'status':
+        print(json.dumps(status()))
+    elif sys.argv[1] == 'exercise':
+        exercise()
+    elif sys.argv[1] == 'provenance':
+        print(json.dumps({'fixture_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                          'setup': json.loads((BASE / 'setup.json').read_text()),
+                          'native_platform': platform.system(), 'native_git': git(REPO, '--version')}))
+    else:
+        raise AssertionError('unknown fixture operation')
