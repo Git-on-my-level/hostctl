@@ -1,0 +1,652 @@
+{
+  "ok": true,
+  "platform": "Linux",
+  "authority_basis": "explicit fixture-seeded external document",
+  "publisher_parity_claim": false,
+  "snapshot_helper_sha256": "ccb4b27d806b9ec7a7f652405df0a5b13d786f2a30127086ba3449b330240925",
+  "config_commit": "aa6fe2adc3b7c0ded9bf83beca92885e05bc8a88",
+  "steps": [
+    "assume-unchanged_hidden_content_retained",
+    "skip-worktree_hidden_content_retained",
+    "same_porcelain_changed_bytes_invalidate_admission",
+    "native_linux_salvage_mutation_unsupported_retained"
+  ],
+  "results": {
+    "assume-unchanged": {
+      "snapshot": {
+        "ok": false,
+        "problem": "tracked index flags hide local content",
+        "state_digest": ""
+      },
+      "inventory": {
+        "schema_version": "1.0",
+        "command": "storage.inventory",
+        "request_id": "6366d6be-43ae-4d52-95ae-7f889db3b295",
+        "generated_at": "2026-10-02T21:03:00Z",
+        "host": {
+          "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "basis": "probe",
+          "evidence": "etc-machine-id-v1"
+        },
+        "config": {
+          "state": "ready",
+          "source": "/tmp/hostctl-reliable-reclaim/safety/config",
+          "digest": "sha256:aaa674e994af34aaf3f78900fcf9e8ced973e6a99880a82caa17d55a68f7d1b1",
+          "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "commit": "aa6fe2adc3b7c0ded9bf83beca92885e05bc8a88",
+          "clean": true,
+          "reviewed_at": "2026-10-02T00:00:00Z",
+          "valid_until": "2027-01-03T00:00:00Z",
+          "remote_freshness": "unknown",
+          "diagnostics": []
+        },
+        "side_effect_class": "read_only",
+        "ok": true,
+        "result": {
+          "adapter": {
+            "id": "storage/linux-fs",
+            "version": "0.1.0"
+          },
+          "capacity": {
+            "allocation_unit_bytes": 4096,
+            "backing_pool": null,
+            "evidence": [
+              "proc-self-mountinfo-v1:8:1",
+              "statfs-root-v1"
+            ],
+            "free_bytes": 46442102784,
+            "kind": "filesystem",
+            "reference": "8:1",
+            "total_bytes": 310911414272,
+            "used_bytes": 264452534272,
+            "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294"
+          },
+          "devices": [
+            {
+              "device_identifier": "/dev/sda1",
+              "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294",
+              "name": "sda1",
+              "mount_point": "/",
+              "filesystem_type": "ext4",
+              "used_bytes": 264452534272
+            }
+          ],
+          "matched_set": {
+            "classes": [
+              {
+                "active_claim": {
+                  "authority_id": "safety-fixture-claims",
+                  "document": "/tmp/hostctl-reliable-reclaim/safety/claims.json",
+                  "answering": true,
+                  "protocol": "claims-v1",
+                  "reason": "the authority published a fresh claims-v1 document",
+                  "generated_at": "2026-10-02T21:03:00Z",
+                  "expires_at": "2026-10-02T22:03:00Z",
+                  "fresh_for_seconds": 3599,
+                  "outcomes": {
+                    "claimed": 0,
+                    "indeterminate": 0,
+                    "passed": 1
+                  },
+                  "coverage_roots": [
+                    "/tmp/hostctl-reliable-reclaim/safety/trees"
+                  ]
+                },
+                "eligible_candidates": 0,
+                "eligible_paths": [],
+                "matched_candidates": 1,
+                "matched_paths": [
+                  "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+                ],
+                "name": "worktrees",
+                "paths": [
+                  "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+                ],
+                "retained": [
+                  {
+                    "path": "/tmp/hostctl-reliable-reclaim/safety/trees/case",
+                    "reason": "worktree_patch_not_preservable:tracked index flags can hide local content; worktree kept"
+                  }
+                ]
+              }
+            ]
+          },
+          "observed_at": "2026-10-02T21:03:00.87765859Z"
+        },
+        "warnings": [],
+        "errors": [],
+        "next_actions": [],
+        "limits": {
+          "limited": false,
+          "reason": null
+        }
+      }
+    },
+    "skip-worktree": {
+      "snapshot": {
+        "ok": false,
+        "problem": "tracked index flags hide local content",
+        "state_digest": ""
+      },
+      "inventory": {
+        "schema_version": "1.0",
+        "command": "storage.inventory",
+        "request_id": "8d53c68c-b90b-46f0-a736-9fd240955d4f",
+        "generated_at": "2026-10-02T21:03:00Z",
+        "host": {
+          "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "basis": "probe",
+          "evidence": "etc-machine-id-v1"
+        },
+        "config": {
+          "state": "ready",
+          "source": "/tmp/hostctl-reliable-reclaim/safety/config",
+          "digest": "sha256:aaa674e994af34aaf3f78900fcf9e8ced973e6a99880a82caa17d55a68f7d1b1",
+          "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "commit": "aa6fe2adc3b7c0ded9bf83beca92885e05bc8a88",
+          "clean": true,
+          "reviewed_at": "2026-10-02T00:00:00Z",
+          "valid_until": "2027-01-03T00:00:00Z",
+          "remote_freshness": "unknown",
+          "diagnostics": []
+        },
+        "side_effect_class": "read_only",
+        "ok": true,
+        "result": {
+          "adapter": {
+            "id": "storage/linux-fs",
+            "version": "0.1.0"
+          },
+          "capacity": {
+            "allocation_unit_bytes": 4096,
+            "backing_pool": null,
+            "evidence": [
+              "proc-self-mountinfo-v1:8:1",
+              "statfs-root-v1"
+            ],
+            "free_bytes": 46442102784,
+            "kind": "filesystem",
+            "reference": "8:1",
+            "total_bytes": 310911414272,
+            "used_bytes": 264452534272,
+            "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294"
+          },
+          "devices": [
+            {
+              "device_identifier": "/dev/sda1",
+              "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294",
+              "name": "sda1",
+              "mount_point": "/",
+              "filesystem_type": "ext4",
+              "used_bytes": 264452534272
+            }
+          ],
+          "matched_set": {
+            "classes": [
+              {
+                "active_claim": {
+                  "authority_id": "safety-fixture-claims",
+                  "document": "/tmp/hostctl-reliable-reclaim/safety/claims.json",
+                  "answering": true,
+                  "protocol": "claims-v1",
+                  "reason": "the authority published a fresh claims-v1 document",
+                  "generated_at": "2026-10-02T21:03:00Z",
+                  "expires_at": "2026-10-02T22:03:00Z",
+                  "fresh_for_seconds": 3599,
+                  "outcomes": {
+                    "claimed": 0,
+                    "indeterminate": 0,
+                    "passed": 1
+                  },
+                  "coverage_roots": [
+                    "/tmp/hostctl-reliable-reclaim/safety/trees"
+                  ]
+                },
+                "eligible_candidates": 0,
+                "eligible_paths": [],
+                "matched_candidates": 1,
+                "matched_paths": [
+                  "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+                ],
+                "name": "worktrees",
+                "paths": [
+                  "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+                ],
+                "retained": [
+                  {
+                    "path": "/tmp/hostctl-reliable-reclaim/safety/trees/case",
+                    "reason": "worktree_patch_not_preservable:tracked index flags can hide local content; worktree kept"
+                  }
+                ]
+              }
+            ]
+          },
+          "observed_at": "2026-10-02T21:03:00.915201364Z"
+        },
+        "warnings": [],
+        "errors": [],
+        "next_actions": [],
+        "limits": {
+          "limited": false,
+          "reason": null
+        }
+      }
+    },
+    "stale_content": {
+      "same_porcelain": true,
+      "same_root_mtime": true,
+      "before_digest": "442ebd3cfae5dbc48ac8216fc54d3837d669df5c788176117b130bf9e8497832",
+      "after_digest": "2161ac2b989e2dcc296609968a14dac8e4715c8091df2c5d3bdf1dc9bd243c65",
+      "inventory": {
+        "schema_version": "1.0",
+        "command": "storage.inventory",
+        "request_id": "da69db8f-b7cb-435e-aa2c-c60aca56a41a",
+        "generated_at": "2026-10-02T21:03:01Z",
+        "host": {
+          "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "basis": "probe",
+          "evidence": "etc-machine-id-v1"
+        },
+        "config": {
+          "state": "ready",
+          "source": "/tmp/hostctl-reliable-reclaim/safety/config",
+          "digest": "sha256:aaa674e994af34aaf3f78900fcf9e8ced973e6a99880a82caa17d55a68f7d1b1",
+          "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "commit": "aa6fe2adc3b7c0ded9bf83beca92885e05bc8a88",
+          "clean": true,
+          "reviewed_at": "2026-10-02T00:00:00Z",
+          "valid_until": "2027-01-03T00:00:00Z",
+          "remote_freshness": "unknown",
+          "diagnostics": []
+        },
+        "side_effect_class": "read_only",
+        "ok": true,
+        "result": {
+          "adapter": {
+            "id": "storage/linux-fs",
+            "version": "0.1.0"
+          },
+          "capacity": {
+            "allocation_unit_bytes": 4096,
+            "backing_pool": null,
+            "evidence": [
+              "proc-self-mountinfo-v1:8:1",
+              "statfs-root-v1"
+            ],
+            "free_bytes": 46442098688,
+            "kind": "filesystem",
+            "reference": "8:1",
+            "total_bytes": 310911414272,
+            "used_bytes": 264452538368,
+            "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294"
+          },
+          "devices": [
+            {
+              "device_identifier": "/dev/sda1",
+              "uuid": "b6730d0f-2634-4914-bca0-f58bb6add294",
+              "name": "sda1",
+              "mount_point": "/",
+              "filesystem_type": "ext4",
+              "used_bytes": 264452538368
+            }
+          ],
+          "matched_set": {
+            "classes": [
+              {
+                "active_claim": {
+                  "authority_id": "safety-fixture-claims",
+                  "document": "/tmp/hostctl-reliable-reclaim/safety/claims.json",
+                  "answering": true,
+                  "protocol": "claims-v1",
+                  "reason": "the authority published a fresh claims-v1 document",
+                  "generated_at": "2026-10-02T21:03:00Z",
+                  "expires_at": "2026-10-02T22:03:00Z",
+                  "fresh_for_seconds": 3598,
+                  "outcomes": {
+                    "claimed": 0,
+                    "indeterminate": 0,
+                    "passed": 1
+                  },
+                  "coverage_roots": [
+                    "/tmp/hostctl-reliable-reclaim/safety/trees"
+                  ]
+                },
+                "eligible_candidates": 0,
+                "eligible_paths": [],
+                "matched_candidates": 1,
+                "matched_paths": [
+                  "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+                ],
+                "name": "worktrees",
+                "paths": [
+                  "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+                ],
+                "retained": [
+                  {
+                    "path": "/tmp/hostctl-reliable-reclaim/safety/trees/case",
+                    "reason": "judgment_state_changed: HEAD, status, local content, index, or candidate identity changed since judgment"
+                  }
+                ]
+              }
+            ]
+          },
+          "observed_at": "2026-10-02T21:03:01.043358502Z"
+        },
+        "warnings": [],
+        "errors": [],
+        "next_actions": [],
+        "limits": {
+          "limited": false,
+          "reason": null
+        }
+      },
+      "frozen_apply": {
+        "schema_version": "1.0",
+        "command": "storage.apply",
+        "request_id": "41180fca-1af0-48a1-ade0-972102c979ca",
+        "generated_at": "2026-10-02T21:03:01Z",
+        "host": {
+          "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "basis": "probe",
+          "evidence": "etc-machine-id-v1"
+        },
+        "config": {
+          "state": "ready",
+          "source": "/tmp/hostctl-reliable-reclaim/safety/config",
+          "digest": "sha256:aaa674e994af34aaf3f78900fcf9e8ced973e6a99880a82caa17d55a68f7d1b1",
+          "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "commit": "aa6fe2adc3b7c0ded9bf83beca92885e05bc8a88",
+          "clean": true,
+          "reviewed_at": "2026-10-02T00:00:00Z",
+          "valid_until": "2027-01-03T00:00:00Z",
+          "remote_freshness": "unknown",
+          "diagnostics": []
+        },
+        "side_effect_class": "local_operational_write",
+        "ok": false,
+        "result": {
+          "dry_run": false,
+          "mutated": false,
+          "plan": {
+            "path": "/tmp/hostctl-reliable-reclaim/safety/stale-content-plan.json",
+            "digest": "sha256:cf423b6be2360c3897c9bfeb906f39445d6a24f8568dfa8272026b95f4714b1b",
+            "created_at": "2026-10-02T21:03:00Z",
+            "expires_at": "2026-10-02T21:33:00Z",
+            "action_count": 1,
+            "storage_classes": [
+              "worktrees"
+            ]
+          },
+          "validation": {
+            "passed": false,
+            "refusals": [
+              {
+                "code": "plan_capability_unsatisfactory",
+                "message": "required capability \"class_apply\" is unavailable",
+                "action_index": null,
+                "path": null
+              },
+              {
+                "code": "plan_capability_unsatisfactory",
+                "message": "required capability \"worktree_reclaim\" is unavailable",
+                "action_index": null,
+                "path": null
+              },
+              {
+                "code": "plan_worktree_destroy_unsupported",
+                "message": "action path \"/tmp/hostctl-reliable-reclaim/safety/trees/case\" includes administrative removal, but class \"worktrees\" is not authorised by a destroy-scoped worktree prescription and adapter",
+                "action_index": 0,
+                "path": "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+              }
+            ]
+          },
+          "lock": {
+            "path": "",
+            "acquired": false,
+            "detail": ""
+          },
+          "journal": {
+            "path": "",
+            "opened": false,
+            "closed": false,
+            "detail": "",
+            "rotated": false,
+            "uncertain_prior_actions": 0
+          },
+          "actions": [
+            {
+              "index": 0,
+              "path": "/tmp/hostctl-reliable-reclaim/safety/trees/case",
+              "operation": "remove_directory",
+              "decision": "indeterminate",
+              "result": "skipped_gate",
+              "measured_bytes": 0,
+              "reason": "not attempted because whole-plan validation refused the plan"
+            }
+          ],
+          "summary": {
+            "applied": 0,
+            "already_absent": 0,
+            "skipped_gate": 1,
+            "uncertain": 0,
+            "failed": 0,
+            "measured_reclaimed_bytes": 0,
+            "observed_reclaimed_bytes": 0,
+            "reclaim_tolerance_bytes": 0
+          },
+          "effectiveness": {
+            "free_bytes_before": 46442098688,
+            "free_bytes_after": 46442098688,
+            "protected_reserve_bytes": 0,
+            "below_reserve": false,
+            "effective": false
+          }
+        },
+        "warnings": [],
+        "errors": [
+          {
+            "code": "apply_refused",
+            "message": "the plan may not be applied",
+            "details": {
+              "refusals": [
+                {
+                  "code": "plan_capability_unsatisfactory",
+                  "message": "required capability \"class_apply\" is unavailable",
+                  "action_index": null,
+                  "path": null
+                },
+                {
+                  "code": "plan_capability_unsatisfactory",
+                  "message": "required capability \"worktree_reclaim\" is unavailable",
+                  "action_index": null,
+                  "path": null
+                },
+                {
+                  "code": "plan_worktree_destroy_unsupported",
+                  "message": "action path \"/tmp/hostctl-reliable-reclaim/safety/trees/case\" includes administrative removal, but class \"worktrees\" is not authorised by a destroy-scoped worktree prescription and adapter",
+                  "action_index": 0,
+                  "path": "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+                }
+              ]
+            }
+          }
+        ],
+        "next_actions": [
+          {
+            "code": "next_storage_plan",
+            "message": "freeze and review the current host's storage plan",
+            "details": {
+              "argv": [
+                "hostctl",
+                "storage",
+                "plan",
+                "--config",
+                "/tmp/hostctl-reliable-reclaim/safety/config"
+              ]
+            }
+          }
+        ],
+        "limits": {
+          "limited": false,
+          "reason": null
+        }
+      }
+    },
+    "salvage": {
+      "apply": {
+        "schema_version": "1.0",
+        "command": "storage.apply",
+        "request_id": "fcdd3147-e04c-4c23-9b56-f574277b1b8a",
+        "generated_at": "2026-10-02T21:03:01Z",
+        "host": {
+          "id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "basis": "probe",
+          "evidence": "etc-machine-id-v1"
+        },
+        "config": {
+          "state": "ready",
+          "source": "/tmp/hostctl-reliable-reclaim/safety/config",
+          "digest": "sha256:aaa674e994af34aaf3f78900fcf9e8ced973e6a99880a82caa17d55a68f7d1b1",
+          "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+          "commit": "aa6fe2adc3b7c0ded9bf83beca92885e05bc8a88",
+          "clean": true,
+          "reviewed_at": "2026-10-02T00:00:00Z",
+          "valid_until": "2027-01-03T00:00:00Z",
+          "remote_freshness": "unknown",
+          "diagnostics": []
+        },
+        "side_effect_class": "local_operational_write",
+        "ok": false,
+        "result": {
+          "dry_run": false,
+          "mutated": false,
+          "plan": {
+            "path": "/tmp/hostctl-reliable-reclaim/safety/salvage-plan.json",
+            "digest": "sha256:8f2daae87a3320c8657ff3429c5b3a7ccaffa8582c62ba5ced475f78dcf894c3",
+            "created_at": "2026-10-02T21:03:01Z",
+            "expires_at": "2026-10-02T21:33:01Z",
+            "action_count": 1,
+            "storage_classes": [
+              "worktrees"
+            ]
+          },
+          "validation": {
+            "passed": false,
+            "refusals": [
+              {
+                "code": "plan_capability_unsatisfactory",
+                "message": "required capability \"class_apply\" is unavailable",
+                "action_index": null,
+                "path": null
+              },
+              {
+                "code": "plan_capability_unsatisfactory",
+                "message": "required capability \"worktree_reclaim\" is unavailable",
+                "action_index": null,
+                "path": null
+              },
+              {
+                "code": "plan_worktree_destroy_unsupported",
+                "message": "action path \"/tmp/hostctl-reliable-reclaim/safety/trees/case\" includes administrative removal, but class \"worktrees\" is not authorised by a destroy-scoped worktree prescription and adapter",
+                "action_index": 0,
+                "path": "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+              }
+            ]
+          },
+          "lock": {
+            "path": "",
+            "acquired": false,
+            "detail": ""
+          },
+          "journal": {
+            "path": "",
+            "opened": false,
+            "closed": false,
+            "detail": "",
+            "rotated": false,
+            "uncertain_prior_actions": 0
+          },
+          "actions": [
+            {
+              "index": 0,
+              "path": "/tmp/hostctl-reliable-reclaim/safety/trees/case",
+              "operation": "remove_directory",
+              "decision": "indeterminate",
+              "result": "skipped_gate",
+              "measured_bytes": 0,
+              "reason": "not attempted because whole-plan validation refused the plan"
+            }
+          ],
+          "summary": {
+            "applied": 0,
+            "already_absent": 0,
+            "skipped_gate": 1,
+            "uncertain": 0,
+            "failed": 0,
+            "measured_reclaimed_bytes": 0,
+            "observed_reclaimed_bytes": 0,
+            "reclaim_tolerance_bytes": 0
+          },
+          "effectiveness": {
+            "free_bytes_before": 46442086400,
+            "free_bytes_after": 46442086400,
+            "protected_reserve_bytes": 0,
+            "below_reserve": false,
+            "effective": false
+          }
+        },
+        "warnings": [],
+        "errors": [
+          {
+            "code": "apply_refused",
+            "message": "the plan may not be applied",
+            "details": {
+              "refusals": [
+                {
+                  "code": "plan_capability_unsatisfactory",
+                  "message": "required capability \"class_apply\" is unavailable",
+                  "action_index": null,
+                  "path": null
+                },
+                {
+                  "code": "plan_capability_unsatisfactory",
+                  "message": "required capability \"worktree_reclaim\" is unavailable",
+                  "action_index": null,
+                  "path": null
+                },
+                {
+                  "code": "plan_worktree_destroy_unsupported",
+                  "message": "action path \"/tmp/hostctl-reliable-reclaim/safety/trees/case\" includes administrative removal, but class \"worktrees\" is not authorised by a destroy-scoped worktree prescription and adapter",
+                  "action_index": 0,
+                  "path": "/tmp/hostctl-reliable-reclaim/safety/trees/case"
+                }
+              ]
+            }
+          }
+        ],
+        "next_actions": [
+          {
+            "code": "next_storage_plan",
+            "message": "freeze and review the current host's storage plan",
+            "details": {
+              "argv": [
+                "hostctl",
+                "storage",
+                "plan",
+                "--config",
+                "/tmp/hostctl-reliable-reclaim/safety/config"
+              ]
+            }
+          }
+        ],
+        "limits": {
+          "limited": false,
+          "reason": null
+        }
+      },
+      "native_mutation_available": false
+    }
+  },
+  "live_workspace_cleanup": false,
+  "private_credentials_read": false
+}

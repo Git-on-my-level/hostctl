@@ -1,0 +1,90 @@
+{
+  "schema": "hostctl-native-acceptance-summary/1",
+  "candidate_source": "ebb222bc1a150afa817a59768b17271408c87ff2",
+  "candidate_version": "v0.5.32",
+  "driver_sha256": "7012882dce60107503bb1d312b087bdc7cf235af0329102088c2df62f004d2b9",
+  "platforms": {
+    "darwin": {
+      "bundle": "darwin-reliable-reclaim-v1-20261002T210251Z.bundle.json",
+      "receipts": "darwin-reliable-reclaim-v1-20261002T210251Z.receipts",
+      "interval": {
+        "started_at": "2026-10-02T21:02:51Z",
+        "ended_at": "2026-10-02T21:03:37Z"
+      },
+      "comparisons_equal": 4,
+      "raw_payloads_verified": 12,
+      "binary_sha256": "6ee085dafaf23283a4585ef5ab4b9a057a8687d51f4e13b61090d2b352e976a4",
+      "snapshot_helper_sha256": "02ca0d2d83c8f7a3428a2cda0309d24ce40c76468938735e403435d9eccb04f6",
+      "exercise_steps": {
+        "main": [
+          "exact_public_squash_merge_host_admission",
+          "clean_origin_preserved_open_pr_retained",
+          "unique_unmerged_task_retained",
+          "claims_pins_markers_private_operation_retained",
+          "native_dry_run_unchanged",
+          "native_nonforce_worktree_removed",
+          "changed_exact_fixture_sha_refused",
+          "unreviewed_credential_name_refused",
+          "exact_synthetic_dependency_fixture_removed"
+        ],
+        "safety": [
+          "assume-unchanged_hidden_content_retained",
+          "skip-worktree_hidden_content_retained",
+          "same_porcelain_changed_bytes_invalidate_admission",
+          "native_dirty_salvage_preserved_before_removal"
+        ],
+        "swift": [
+          "exact_swift_proof_and_existing_dependency_context_admitted",
+          "changed_swift_exact_proof_refused",
+          "swift_store_root_credential_refused",
+          "native_swift_checkouts_removed_source_worktree_preserved"
+        ],
+        "copies": [
+          "primary_symlink_back_to_sole_candidate_copy_refused",
+          "outside_primary_reference_mismatch_refused",
+          "independent_regular_primary_copy_over_one_mib_preserved_before_removal"
+        ]
+      },
+      "copy_bytes": 2280000
+    },
+    "linux": {
+      "bundle": "linux-reliable-reclaim-v1-20261002T210251Z.bundle.json",
+      "receipts": "linux-reliable-reclaim-v1-20261002T210251Z.receipts",
+      "interval": {
+        "started_at": "2026-10-02T21:02:53Z",
+        "ended_at": "2026-10-02T21:03:01Z"
+      },
+      "comparisons_equal": 4,
+      "raw_payloads_verified": 12,
+      "binary_sha256": "0dea374c17b9d750fe0859d3c4254100077e020d95d3067e7d62e3bc67e97689",
+      "snapshot_helper_sha256": "ccb4b27d806b9ec7a7f652405df0a5b13d786f2a30127086ba3449b330240925",
+      "exercise_steps": {
+        "main": [
+          "exact_public_squash_merge_host_admission",
+          "clean_origin_preserved_open_pr_retained",
+          "unique_unmerged_task_retained",
+          "claims_pins_markers_private_operation_retained",
+          "native_worktree_mutation_unsupported_refused",
+          "generated_fixture_platform_unsupported_retained"
+        ],
+        "safety": [
+          "assume-unchanged_hidden_content_retained",
+          "skip-worktree_hidden_content_retained",
+          "same_porcelain_changed_bytes_invalidate_admission",
+          "native_linux_salvage_mutation_unsupported_retained"
+        ],
+        "swift": [
+          "swift_exact_proof_platform_unsupported_retained"
+        ],
+        "copies": [
+          "linux_native_copy_opt_in_mutation_unsupported_retained"
+        ]
+      },
+      "copy_bytes": 2280000
+    }
+  },
+  "linux_mutation_parity_claimed": false,
+  "timeout_faults": "separate native Go fault tests; no actual native deletion kill",
+  "production_install": false,
+  "owned_jobs_restored": false
+}

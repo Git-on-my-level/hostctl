@@ -1,0 +1,10 @@
+{
+  "protocol": "claims-v1",
+  "authority_id": "copy-fixture-claims",
+  "generated_at": "2026-10-02T21:03:01Z",
+  "ttl_seconds": 3600,
+  "coverage_roots": [
+    "/tmp/hostctl-reliable-reclaim/copies/trees"
+  ],
+  "claims": []
+}

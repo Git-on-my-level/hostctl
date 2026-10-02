@@ -1,0 +1,476 @@
+{
+  "ok": true,
+  "platform": "Darwin",
+  "steps": [
+    "primary_symlink_back_to_sole_candidate_copy_refused",
+    "outside_primary_reference_mismatch_refused",
+    "independent_regular_primary_copy_over_one_mib_preserved_before_removal"
+  ],
+  "results": {
+    "judge": {
+      "schema_version": "1.0",
+      "command": "storage.judge",
+      "request_id": "9195f4e6-6aa9-4f96-a083-1edf364b915d",
+      "generated_at": "2026-10-02T21:03:33Z",
+      "host": {
+        "id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+        "basis": "probe",
+        "evidence": "ioreg-IOPlatformUUID-v1"
+      },
+      "config": {
+        "state": "ready",
+        "source": "/private/tmp/hostctl-reliable-reclaim/copies/config",
+        "digest": "sha256:4d754721a8f2c3ab6b1444ec7c05093991341aaf913717f3d2196ed31de059d6",
+        "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+        "commit": "06fda21e71253be8ba4d6fd071eed0aa2f6d716b",
+        "clean": true,
+        "reviewed_at": "2026-10-02T00:00:00Z",
+        "valid_until": "2027-01-03T00:00:00Z",
+        "remote_freshness": "unknown",
+        "diagnostics": []
+      },
+      "side_effect_class": "local_operational_write",
+      "ok": true,
+      "result": {
+        "classes": [
+          {
+            "class": "copy_worktree",
+            "document": "/private/tmp/hostctl-reliable-reclaim/copies/judgment.json",
+            "candidates": 1,
+            "published": 1,
+            "limited": false,
+            "carried": 0,
+            "deferred_young": 0,
+            "host_decided": 1,
+            "model_judged": 0,
+            "model_deferred": 0
+          }
+        ],
+        "limited": false
+      },
+      "warnings": [],
+      "errors": [],
+      "next_actions": [],
+      "limits": {
+        "limited": false,
+        "reason": null
+      }
+    },
+    "native_advertised_default": "ref: refs/heads/main\tHEAD\n20059d3c32f5142e29c911c22bd02906a4fee370\tHEAD",
+    "plan": {
+      "schema_version": "2.0",
+      "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+      "class": "storage",
+      "adapter_id": "storage/darwin-apfs",
+      "adapter_version": "0.1.0",
+      "hostctl_major_version": "0",
+      "created_at": "2026-10-02T21:03:33Z",
+      "expires_at": "2026-10-02T21:33:33Z",
+      "prescription": {
+        "source": "/private/tmp/hostctl-reliable-reclaim/copies/config",
+        "digest": "sha256:4d754721a8f2c3ab6b1444ec7c05093991341aaf913717f3d2196ed31de059d6",
+        "commit": "06fda21e71253be8ba4d6fd071eed0aa2f6d716b",
+        "clean": true
+      },
+      "capability_digest": "sha256:f5fb7bb9eac8b825a839f5e23af63596ffca2bee2ccb51bcf74c78edfd45b8ac",
+      "storage_classes": [
+        "copy_worktree"
+      ],
+      "class_selector_digests": {
+        "copy_worktree": "sha256:099852bdb5ce5bb5c3e8544aabbfc8a60701eccbeb8bb5f961be7ede227e5f5c"
+      },
+      "class_counts": {
+        "copy_worktree": {
+          "matched_candidates": 1,
+          "eligible_candidates": 1,
+          "planned_candidates": 1,
+          "planned_actions": 1,
+          "vanished_candidates": 0,
+          "truncated": false,
+          "truncation_reasons": []
+        }
+      },
+      "pressure": {
+        "tier": "normal",
+        "observed_at": "2026-10-02T21:03:33.611792Z",
+        "capacity_kind": "apfs_container",
+        "capacity_reference": "disk3",
+        "free_bytes": 84965810176,
+        "critical_free_gib": 1,
+        "critical_free_bytes": 1073741824
+      },
+      "age_selections": {
+        "copy_worktree": {
+          "idle_min_age_hours": 0,
+          "selected_min_age_hours": 0,
+          "source": "idle"
+        }
+      },
+      "actions": [
+        {
+          "class": "copy_worktree",
+          "candidate_root": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+          "expected_administrative_root": "/private/tmp/hostctl-reliable-reclaim/copies/primary/.git/worktrees/case",
+          "path": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+          "operation": "remove_directory",
+          "expected_filesystem_device": "16777230",
+          "target_identity": {
+            "device": "16777230",
+            "inode": "475927673"
+          },
+          "metadata": {
+            "mode": 2147484141,
+            "size_bytes": 2281255,
+            "modified_at": "2026-10-02T21:03:33.007450701Z"
+          }
+        }
+      ],
+      "limits": {
+        "max_action_items": 10000,
+        "max_action_bytes": 2147483648,
+        "planned_action_items": 1,
+        "planned_action_bytes": 2281255,
+        "truncated": false,
+        "reasons": []
+      },
+      "digest": "sha256:893c24f2a145725f15dd53f336ad6817b1f0b45cd44f21aec9a19eb3960f4dfa"
+    },
+    "symlink_back_reference_refusal": {
+      "schema_version": "1.0",
+      "command": "storage.apply",
+      "request_id": "9516e993-0883-474a-a755-d2889eb66c5e",
+      "generated_at": "2026-10-02T21:03:33Z",
+      "host": {
+        "id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+        "basis": "probe",
+        "evidence": "ioreg-IOPlatformUUID-v1"
+      },
+      "config": {
+        "state": "ready",
+        "source": "/private/tmp/hostctl-reliable-reclaim/copies/config",
+        "digest": "sha256:4d754721a8f2c3ab6b1444ec7c05093991341aaf913717f3d2196ed31de059d6",
+        "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+        "commit": "06fda21e71253be8ba4d6fd071eed0aa2f6d716b",
+        "clean": true,
+        "reviewed_at": "2026-10-02T00:00:00Z",
+        "valid_until": "2027-01-03T00:00:00Z",
+        "remote_freshness": "unknown",
+        "diagnostics": []
+      },
+      "side_effect_class": "local_operational_write",
+      "ok": false,
+      "result": {
+        "dry_run": false,
+        "mutated": false,
+        "plan": {
+          "path": "/private/tmp/hostctl-reliable-reclaim/copies/plan.json",
+          "digest": "sha256:893c24f2a145725f15dd53f336ad6817b1f0b45cd44f21aec9a19eb3960f4dfa",
+          "created_at": "2026-10-02T21:03:33Z",
+          "expires_at": "2026-10-02T21:33:33Z",
+          "action_count": 1,
+          "storage_classes": [
+            "copy_worktree"
+          ]
+        },
+        "validation": {
+          "passed": true,
+          "refusals": []
+        },
+        "lock": {
+          "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/locks/storage.lock",
+          "acquired": false,
+          "detail": "exclusive class lock released after the journal closed"
+        },
+        "journal": {
+          "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal",
+          "opened": true,
+          "closed": true,
+          "detail": "journal closed durably before releasing the class lock",
+          "rotated": true,
+          "retained_path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal.previous",
+          "uncertain_prior_actions": 0
+        },
+        "actions": [
+          {
+            "index": 0,
+            "path": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+            "operation": "remove_directory",
+            "decision": "skip_gate",
+            "result": "skipped_gate",
+            "measured_bytes": 0,
+            "reason": "ignored_credential_marker: ignored path \"app/.env\" matches credential marker \".env\""
+          }
+        ],
+        "summary": {
+          "applied": 0,
+          "already_absent": 0,
+          "skipped_gate": 1,
+          "uncertain": 0,
+          "failed": 0,
+          "measured_reclaimed_bytes": 0,
+          "observed_reclaimed_bytes": 32768,
+          "reclaim_tolerance_bytes": 4096
+        },
+        "effectiveness": {
+          "free_bytes_before": 84965781504,
+          "free_bytes_after": 84965814272,
+          "protected_reserve_bytes": 0,
+          "below_reserve": false,
+          "effective": true
+        }
+      },
+      "warnings": [
+        {
+          "code": "apply_journal_rotated",
+          "message": "a journal for a different plan was retained aside and a fresh one started",
+          "details": {
+            "journal": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal",
+            "retained": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal.previous",
+            "uncertain_prior_actions": 0
+          }
+        }
+      ],
+      "errors": [
+        {
+          "code": "apply_partial",
+          "message": "one or more planned actions failed, were skipped, or remain uncertain",
+          "details": {
+            "applied": 0,
+            "failed": 0,
+            "reasons": {
+              "ignored_credential_marker": 1
+            },
+            "skipped_gate": 1,
+            "unapplied": [
+              {
+                "code": "ignored_credential_marker",
+                "detail": "ignored path \"app/.env\" matches credential marker \".env\"",
+                "path": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+                "result": "skipped_gate"
+              }
+            ],
+            "uncertain": 0
+          }
+        }
+      ],
+      "next_actions": [],
+      "limits": {
+        "limited": false,
+        "reason": null
+      }
+    },
+    "reference_mismatch_refusal": {
+      "schema_version": "1.0",
+      "command": "storage.apply",
+      "request_id": "ebf29030-5b36-4687-965a-409d8c36a1e9",
+      "generated_at": "2026-10-02T21:03:34Z",
+      "host": {
+        "id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+        "basis": "probe",
+        "evidence": "ioreg-IOPlatformUUID-v1"
+      },
+      "config": {
+        "state": "ready",
+        "source": "/private/tmp/hostctl-reliable-reclaim/copies/config",
+        "digest": "sha256:4d754721a8f2c3ab6b1444ec7c05093991341aaf913717f3d2196ed31de059d6",
+        "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+        "commit": "06fda21e71253be8ba4d6fd071eed0aa2f6d716b",
+        "clean": true,
+        "reviewed_at": "2026-10-02T00:00:00Z",
+        "valid_until": "2027-01-03T00:00:00Z",
+        "remote_freshness": "unknown",
+        "diagnostics": []
+      },
+      "side_effect_class": "local_operational_write",
+      "ok": false,
+      "result": {
+        "dry_run": false,
+        "mutated": false,
+        "plan": {
+          "path": "/private/tmp/hostctl-reliable-reclaim/copies/plan.json",
+          "digest": "sha256:893c24f2a145725f15dd53f336ad6817b1f0b45cd44f21aec9a19eb3960f4dfa",
+          "created_at": "2026-10-02T21:03:33Z",
+          "expires_at": "2026-10-02T21:33:33Z",
+          "action_count": 1,
+          "storage_classes": [
+            "copy_worktree"
+          ]
+        },
+        "validation": {
+          "passed": true,
+          "refusals": []
+        },
+        "lock": {
+          "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/locks/storage.lock",
+          "acquired": false,
+          "detail": "exclusive class lock released after the journal closed"
+        },
+        "journal": {
+          "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal",
+          "opened": true,
+          "closed": true,
+          "detail": "journal closed durably before releasing the class lock",
+          "rotated": false,
+          "uncertain_prior_actions": 0
+        },
+        "actions": [
+          {
+            "index": 0,
+            "path": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+            "operation": "remove_directory",
+            "decision": "skip_gate",
+            "result": "skipped_gate",
+            "measured_bytes": 0,
+            "reason": "ignored_credential_marker: ignored path \"app/.env\" matches credential marker \".env\""
+          }
+        ],
+        "summary": {
+          "applied": 0,
+          "already_absent": 0,
+          "skipped_gate": 1,
+          "uncertain": 0,
+          "failed": 0,
+          "measured_reclaimed_bytes": 0,
+          "observed_reclaimed_bytes": 16384,
+          "reclaim_tolerance_bytes": 4096
+        },
+        "effectiveness": {
+          "free_bytes_before": 84963512320,
+          "free_bytes_after": 84963528704,
+          "protected_reserve_bytes": 0,
+          "below_reserve": false,
+          "effective": true
+        }
+      },
+      "warnings": [],
+      "errors": [
+        {
+          "code": "apply_partial",
+          "message": "one or more planned actions failed, were skipped, or remain uncertain",
+          "details": {
+            "applied": 0,
+            "failed": 0,
+            "reasons": {
+              "ignored_credential_marker": 1
+            },
+            "skipped_gate": 1,
+            "unapplied": [
+              {
+                "code": "ignored_credential_marker",
+                "detail": "ignored path \"app/.env\" matches credential marker \".env\"",
+                "path": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+                "result": "skipped_gate"
+              }
+            ],
+            "uncertain": 0
+          }
+        }
+      ],
+      "next_actions": [],
+      "limits": {
+        "limited": false,
+        "reason": null
+      }
+    },
+    "large_independent_regular_copy_apply": {
+      "schema_version": "1.0",
+      "command": "storage.apply",
+      "request_id": "03ddf9ef-fac8-4d84-a990-d5da0943927e",
+      "generated_at": "2026-10-02T21:03:36Z",
+      "host": {
+        "id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+        "basis": "probe",
+        "evidence": "ioreg-IOPlatformUUID-v1"
+      },
+      "config": {
+        "state": "ready",
+        "source": "/private/tmp/hostctl-reliable-reclaim/copies/config",
+        "digest": "sha256:4d754721a8f2c3ab6b1444ec7c05093991341aaf913717f3d2196ed31de059d6",
+        "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+        "commit": "06fda21e71253be8ba4d6fd071eed0aa2f6d716b",
+        "clean": true,
+        "reviewed_at": "2026-10-02T00:00:00Z",
+        "valid_until": "2027-01-03T00:00:00Z",
+        "remote_freshness": "unknown",
+        "diagnostics": []
+      },
+      "side_effect_class": "local_operational_write",
+      "ok": true,
+      "result": {
+        "dry_run": false,
+        "mutated": true,
+        "plan": {
+          "path": "/private/tmp/hostctl-reliable-reclaim/copies/plan.json",
+          "digest": "sha256:893c24f2a145725f15dd53f336ad6817b1f0b45cd44f21aec9a19eb3960f4dfa",
+          "created_at": "2026-10-02T21:03:33Z",
+          "expires_at": "2026-10-02T21:33:33Z",
+          "action_count": 1,
+          "storage_classes": [
+            "copy_worktree"
+          ]
+        },
+        "validation": {
+          "passed": true,
+          "refusals": []
+        },
+        "lock": {
+          "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/locks/storage.lock",
+          "acquired": false,
+          "detail": "exclusive class lock released after the journal closed"
+        },
+        "journal": {
+          "path": "/tmp/hostctl-reliable-reclaim/home/Library/Application Support/hostctl/runtime/journal/storage.journal",
+          "opened": true,
+          "closed": true,
+          "detail": "journal closed durably before releasing the class lock",
+          "rotated": false,
+          "uncertain_prior_actions": 0
+        },
+        "actions": [
+          {
+            "index": 0,
+            "path": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+            "operation": "remove_directory",
+            "decision": "act",
+            "result": "applied",
+            "measured_bytes": 2280116,
+            "reason": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case is the planned directory on device 16777230 inode 475927673"
+          }
+        ],
+        "summary": {
+          "applied": 1,
+          "already_absent": 0,
+          "skipped_gate": 0,
+          "uncertain": 0,
+          "failed": 0,
+          "measured_reclaimed_bytes": 2280116,
+          "observed_reclaimed_bytes": 2273280,
+          "reclaim_tolerance_bytes": 8192
+        },
+        "effectiveness": {
+          "free_bytes_before": 84963520512,
+          "free_bytes_after": 84965793792,
+          "protected_reserve_bytes": 0,
+          "below_reserve": false,
+          "effective": true
+        }
+      },
+      "warnings": [],
+      "errors": [],
+      "next_actions": [],
+      "limits": {
+        "limited": false,
+        "reason": null
+      }
+    }
+  },
+  "config_commit": "06fda21e71253be8ba4d6fd071eed0aa2f6d716b",
+  "copy_bytes": 2280000,
+  "synthetic_copy_sha256": "338c91e2a072b99f61490538769b3899c2197a88f2559e6d69708f59f014e690",
+  "candidate": "/private/tmp/hostctl-reliable-reclaim/copies/trees/case",
+  "completed_native_host_publisher": true,
+  "ignored_copy_opt_in": "primary_worktree",
+  "primary_bytes_preserved": true,
+  "live_workspace_cleanup": false,
+  "private_credentials_read": false
+}

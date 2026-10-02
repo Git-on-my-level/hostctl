@@ -26,7 +26,7 @@ func ignoredCopiesFixture(t *testing.T) (primary, worktree string) {
 	gitRun(t, primary, "add", ".gitignore", "app/main.txt")
 	gitRun(t, primary, "commit", "-qm", "ignore env")
 	gitRun(t, primary, "push", "-q", "origin", "HEAD:refs/heads/main")
-	gitRun(t, worktree, "merge", "-q", "--ff-only", "main")
+	gitRun(t, worktree, "merge", "-q", "--ff-only", "origin/main")
 	gitRun(t, worktree, "push", "-q", "origin", "HEAD:refs/heads/topic")
 	return primary, worktree
 }
@@ -151,6 +151,7 @@ func TestIgnoredCopiesAcceptPrimaryMarkedBare(t *testing.T) {
 }
 
 func TestIgnoredPrimaryReferenceSymlinksDoNotPreserveCandidateBytes(t *testing.T) {
+	requireDarwinProbeTools(t)
 	for _, kind := range []string{"file", "parent"} {
 		t.Run(kind, func(t *testing.T) {
 			primary, worktree := ignoredCopiesFixture(t)
@@ -348,6 +349,7 @@ func TestIgnoredCopyExternalSymlinkTargetMustRemainPreserved(t *testing.T) {
 }
 
 func TestIgnoredLargeIndependentCopyPassesFullWorktreeGate(t *testing.T) {
+	requireDarwinProbeTools(t)
 	primary, worktree := ignoredCopiesFixture(t)
 	content := strings.Repeat("fixture-bytes\n", 1<<17)
 	writeFixtureFile(t, filepath.Join(primary, "app", ".env"), content)

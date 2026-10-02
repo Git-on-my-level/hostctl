@@ -1,0 +1,246 @@
+{
+  "schema_version": "1.0",
+  "milestone": "judgment-v1-exact-merged-pr-and-generated-fixture-safety",
+  "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
+  "interval": {
+    "started_at": "2026-10-02T21:02:53Z",
+    "ended_at": "2026-10-02T21:03:01Z"
+  },
+  "hostctl": {
+    "version": "v0.5.32",
+    "binary_digest": "sha256:0dea374c17b9d750fe0859d3c4254100077e020d95d3067e7d62e3bc67e97689"
+  },
+  "adapter": {
+    "id": "storage/linux-fs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/tmp/hostctl-reliable-reclaim/config",
+    "commit": "70a480eed8eb17e405fd6ac3875a7a27cb738129",
+    "content_digest": "sha256:bd37e5053fed9b549d10e4721dc0a30813647e71c1fa8a75aba87cac40f70c71",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/tmp/hostctl-reliable-reclaim/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:7345a0219c4a5debe7602e3f8ee27e75d7ee3f8d68b8383e96e3a4b6270f82ed",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-02T21:02:53Z",
+        "ended_at": "2026-10-02T21:02:54Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/tmp/hostctl-reliable-reclaim/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/tmp/hostctl-reliable-reclaim/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:6b37c0f7864ac28fb0a281f1402ac4dab81f8f66cc1e7cf97b251b9c049ed989",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-02T21:02:54Z",
+        "ended_at": "2026-10-02T21:02:54Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/tmp/hostctl-reliable-reclaim/hostctl",
+        "storage",
+        "inventory",
+        "--matched-set",
+        "--config",
+        "/tmp/hostctl-reliable-reclaim/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:7abf9ca82621aa48037001add4b03011450f03821b7453d408aa65df026bf441",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-02T21:02:54Z",
+        "ended_at": "2026-10-02T21:02:54Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/tmp/hostctl-reliable-reclaim/fixture.py",
+        "status"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:0c971281649b600d4da6238aea3b813bc84f9bf424078dd0de186430e8a4bd34",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-02T21:02:54Z",
+        "ended_at": "2026-10-02T21:02:57Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/tmp/hostctl-reliable-reclaim/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/tmp/hostctl-reliable-reclaim/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:b791476deccfbf1d23d903d0666bd335172c289ddaa74a41d946957c737bcb94",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-02T21:02:57Z",
+        "ended_at": "2026-10-02T21:02:57Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "worktrees_matched_candidates",
+      "finding": "equal",
+      "hostctl_value": 7,
+      "incumbent_value": 7,
+      "evidence": "both implementations report 7."
+    },
+    {
+      "field": "worktrees_eligible_candidates",
+      "finding": "equal",
+      "hostctl_value": 1,
+      "incumbent_value": 1,
+      "evidence": "both implementations report 1."
+    },
+    {
+      "field": "worktrees_matched_paths",
+      "finding": "equal",
+      "hostctl_value": [
+        "/tmp/hostctl-reliable-reclaim/trees/claimed",
+        "/tmp/hostctl-reliable-reclaim/trees/marker",
+        "/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+        "/tmp/hostctl-reliable-reclaim/trees/open-remote-task",
+        "/tmp/hostctl-reliable-reclaim/trees/pin",
+        "/tmp/hostctl-reliable-reclaim/trees/private-operation",
+        "/tmp/hostctl-reliable-reclaim/trees/unmerged"
+      ],
+      "incumbent_value": [
+        "/tmp/hostctl-reliable-reclaim/trees/claimed",
+        "/tmp/hostctl-reliable-reclaim/trees/marker",
+        "/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+        "/tmp/hostctl-reliable-reclaim/trees/open-remote-task",
+        "/tmp/hostctl-reliable-reclaim/trees/pin",
+        "/tmp/hostctl-reliable-reclaim/trees/private-operation",
+        "/tmp/hostctl-reliable-reclaim/trees/unmerged"
+      ],
+      "evidence": "hostctl's /matched_set/classes/1/matched_paths and the incumbent's /worktrees/matched_paths decode to the same JSON value"
+    },
+    {
+      "field": "worktrees_eligible_paths",
+      "finding": "equal",
+      "hostctl_value": [
+        "/tmp/hostctl-reliable-reclaim/trees/merged-clean"
+      ],
+      "incumbent_value": [
+        "/tmp/hostctl-reliable-reclaim/trees/merged-clean"
+      ],
+      "evidence": "hostctl's /matched_set/classes/1/eligible_paths and the incumbent's /worktrees/eligible_paths decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "Fixture driver hash, prepared clean configuration revision, actual native platform and Git version, and independent exact public PR proof; captured before and after.",
+        "path": null,
+        "digest": "sha256:369d13da1dff6e70de6eb378d1696db8b878e04ac86836e7ac6087c94c321e3f",
+        "captured_at": "2026-10-02T21:02:53Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "Clean committed disposable fixture prescription; no private host config or credentials are captured.",
+        "path": "/tmp/hostctl-reliable-reclaim/config",
+        "digest": "sha256:26e516f8d5c76803346565959fa42f6296b85f6c34eee430c9083b98518997b0",
+        "captured_at": "2026-10-02T21:02:53Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "Fixture driver hash, prepared clean configuration revision, actual native platform and Git version, and independent exact public PR proof; captured before and after.",
+        "path": null,
+        "digest": "sha256:369d13da1dff6e70de6eb378d1696db8b878e04ac86836e7ac6087c94c321e3f",
+        "captured_at": "2026-10-02T21:02:57Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "Clean committed disposable fixture prescription; no private host config or credentials are captured.",
+        "path": "/tmp/hostctl-reliable-reclaim/config",
+        "digest": "sha256:26e516f8d5c76803346565959fa42f6296b85f6c34eee430c9083b98518997b0",
+        "captured_at": "2026-10-02T21:02:57Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "Single disposable native dry-run and apply refusal with native capability and independent filesystem assertions. Linux explicitly records unsupported worktree mutation and generated-fixture verification as refused/retained, not mutation parity. Every synthetic worktree stays available for review.",
+        "path": null,
+        "digest": "sha256:5305152448136c19fe60af11983abc8017f042b96b9a723bc224542e8f93ab39",
+        "captured_at": "2026-10-02T21:02:57Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "Native binding/salvage boundary checks against an explicitly fixture-seeded external authority: same porcelain and root mtime with changed dirty bytes invalidate admission; assume-unchanged and skip-worktree concealment retain. Darwin verifies actual dirty salvage manifest hashes, untracked readback and native patch restoration before removal. Linux records unavailable mutation and retention. This does not assert publisher parity.",
+        "path": null,
+        "digest": "sha256:ed7ecfe867e2ee9f75530e436507cb24de00ef2053170c58ae707ea368193b7d",
+        "captured_at": "2026-10-02T21:03:00Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "Native disposable linked Swift worktree with tracked Package.swift and ignored .build/checkouts: exact PostHog-like .npmrc proof plus synthetic deeper certificate/module entries preserve the existing depth-two dependency credential scope. Darwin verifies exact admission, changed-proof and store-root .env refusal at planning and frozen apply, then removes only checkouts while preserving source worktree. Linux records proof verification unsupported and retention. No broader credential assurance or real private fixture content is claimed.",
+        "path": null,
+        "digest": "sha256:199294c218af25839287934ede8c8f508669d9d1d7c9a375b1364c5977300dfd",
+        "captured_at": "2026-10-02T21:03:01Z"
+      },
+      {
+        "kind": "command_output",
+        "description": "Independent primary-copy proof on an actually host-judged completed disposable linked worktree: a primary reference symlink back to the sole candidate .env must refuse; a same-size mismatching outside primary reference must refuse; an independent regular identical synthetic copy above1MiB permits Darwin native removal only while primary bytes remain. Linux records native mutation unsupported and retains. All judged plans are single candidate-root actions with native administration bound, without administrative actions. No production credentials are read.",
+        "path": null,
+        "digest": "sha256:a591f5f11fe7c3f6484b8ac8cee23d2612dae948c3b1be12274b869da5029b1c",
+        "captured_at": "2026-10-02T21:03:01Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/tmp/hostctl-reliable-reclaim/hostctl\" resolved to /tmp/hostctl-reliable-reclaim/hostctl",
+    "structural quiescence basis: Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture verification, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded. Separate after-only safety and Swift dependency exercises use independent disposable configurations outside the compared class roots. The independent primary-copy exercise also uses a separate disposable configuration outside the compared class roots.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:e98a930de22621cd200989b5966fb104fec0615e63fa6f4171854b2b8f0a2437 after=sha256:e98a930de22621cd200989b5966fb104fec0615e63fa6f4171854b2b8f0a2437",
+    "recipe /tmp/hostctl-reclaim-recipes/docs/comparison/linux-reliable-reclaim-v1.recipe.json sha256=sha256:6d6d25667e0a0ea6028a82b977a682c0f9331cdf0ddf0c6685e1bed0b0f8d24d",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in linux-reliable-reclaim-v1-20261002T210251Z.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

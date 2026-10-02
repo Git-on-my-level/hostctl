@@ -1,0 +1,10 @@
+{
+  "protocol": "claims-v1",
+  "authority_id": "safety-fixture-claims",
+  "generated_at": "2026-10-02T21:03:22Z",
+  "ttl_seconds": 3600,
+  "coverage_roots": [
+    "/private/tmp/hostctl-reliable-reclaim/safety/trees"
+  ],
+  "claims": []
+}

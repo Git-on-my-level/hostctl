@@ -201,6 +201,27 @@ absence as false. These assertions require the rebuilt final candidate after
 the copy-proof and root-only planning fixes; an earlier v0.5.32 build is not
 eligible for the next acceptance run.
 
+The rebuilt v0.5.32 source `ebb222bc1a150afa817a59768b17271408c87ff2`
+passed both committed native recipes at `20261002T210251Z`. Darwin recorded
+21:02:51–21:03:37 UTC and Linux 21:02:53–21:03:01 UTC. Both bundles are complete,
+schema-valid, and have four equal inventory comparisons with unchanged
+structural digests. Each bundle's 12 raw payloads have verified digest filenames;
+all four after-only exercise receipts and exact plans are saved alongside it.
+The acceptance summary names both candidate and snapshot-helper hashes and
+the exact completed exercise steps.
+
+Darwin passed all previous cases, the Swift context admission/refusal/removal
+cases, and the primary-copy symlink-back and mismatching-reference refusals.
+Its independent regular primary copy preserved 2,280,000 synthetic bytes while
+native Git removed the completed candidate. All judged worktree plans contained
+one candidate-root action, the expected native administrative binding, and no
+administrative action. Linux passed observation and binding checks and
+explicitly retained candidates where native mutation or proof verification is
+unsupported. This is recorded platform coverage, not Linux mutation parity.
+This v0.5.32 batch had no failed attempt. These recordings did not install
+production binaries or restore supervisor jobs. Timeout failure
+reporting remains the separate fault-test evidence described above.
+
 The remaining disposable trees and isolated runtime receipts are kept for
 inspection after recording. Ordinary workspaces, ordinary host runtime state,
 and native services are outside this exercise. Operational cleanup and fleet
