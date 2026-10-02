@@ -1,0 +1,68 @@
+package judgment
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"hostctl/internal/boundedexec"
+)
+
+func TestGitHubMetadataReadDiagnosticsRemainFailedAndSanitized(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("s", 64)
+	for _, tc := range []struct {
+		name, output, want string
+	}{
+		{"unknown_commit", "gh: No commit found for SHA: " + strings.Repeat("a", 40) + " (HTTP 422)\n", "GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository"},
+		{"other_422", "gh: Validation Failed (HTTP 422)\n", "GitHub metadata read failed: HTTP 422"},
+		{"401", "gh: Bad credentials (HTTP 401)\n", "GitHub metadata read failed: HTTP 401"},
+		{"403", "gh: Resource not accessible (HTTP 403)\n", "GitHub metadata read failed: HTTP 403"},
+		{"429", "gh: secondary rate limit (HTTP 429)\n", "GitHub metadata read failed: HTTP 429"},
+		{"500", "gh: server error (HTTP 500)\n", "GitHub metadata read failed: HTTP 500"},
+		{"502", "gh: bad gateway (HTTP 502)\r\n", "GitHub metadata read failed: HTTP 502"},
+		{"503", "gh: unavailable (HTTP 503)\n", "GitHub metadata read failed: HTTP 503"},
+		{"malicious_message", "gh: " + secret + " arbitrary payload (HTTP 403)\n", "GitHub metadata read failed: HTTP 403"},
+		{"malicious_unknown_commit", "gh: No commit found for SHA: " + secret + " (HTTP 422)\n", "GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository"},
+		{"body_and_header", "Authorization: Bearer " + secret + "\nHTTP/2.0 401\n{\"message\":\"" + secret + "\"}\n", "GitHub metadata read failed"},
+		{"embedded_cli_text", "{\"message\":\"gh: " + secret + " (HTTP 403)\"}\n", "GitHub metadata read failed"},
+		{"conflicting_statuses", "gh: denied (HTTP 401)\ngh: denied (HTTP 403)\n", "GitHub metadata read failed"},
+		{"overlong_line", "gh: " + strings.Repeat("x", 1024) + secret + " (HTTP 403)\n", "GitHub metadata read failed"},
+		{"invalid_status", "gh: " + secret + " (HTTP 999)\n", "GitHub metadata read failed"},
+		{"success_status_on_failure", "gh: " + secret + " (HTTP 200)\n", "GitHub metadata read failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			fixture := filepath.Join(dir, "error.txt")
+			if err := os.WriteFile(fixture, []byte(tc.output), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GH_DIAGNOSTIC_FIXTURE", fixture)
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\n/bin/cat \"$GH_DIAGNOSTIC_FIXTURE\" >&2\nexit 1\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			proofs, err := githubPullRequests(context.Background(), "owner/repo", strings.Repeat("a", 40))
+			if err == nil || proofs != nil {
+				t.Fatal("failed metadata read returned PR success")
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatal("diagnostic leaked secret fixture")
+			}
+			if err.Error() != tc.want {
+				t.Fatalf("diagnostic mismatch: %q", err.Error())
+			}
+		})
+	}
+}
+
+func TestGitHubMetadataReadDiagnosticsDoNotClassifyNonExitFailures(t *testing.T) {
+	output := []byte("gh: No commit found for SHA: private (HTTP 422)\n")
+	for _, err := range []error{context.DeadlineExceeded, context.Canceled, boundedexec.ErrOutputLimit, errors.New("reader failed")} {
+		if got := githubMetadataReadError(output, err).Error(); got != "GitHub metadata read failed" {
+			t.Fatalf("non-exit failure received HTTP classification: %q", got)
+		}
+	}
+}

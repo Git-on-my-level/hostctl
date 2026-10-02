@@ -124,3 +124,55 @@ func TestGeneratedFixtureProofFinalGateRemainsMandatoryOutsideRepository(t *test
 		t.Fatalf("outside-repository early return bypassed extra credential: %+v", v)
 	}
 }
+
+func TestGeneratedFixtureProbePreservesSwiftDependencyContextAndFinalScope(t *testing.T) {
+	public := "registry=https://public.example.invalid\n"
+	repo := newGitProbeFixture(t, ".build/checkouts/posthog/.npmrc", public, ".build/\n")
+	root := filepath.Join(repo, ".build", "checkouts")
+	proofs := []config.GeneratedFixtureProof{{Path: "posthog/.npmrc", SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(public)))}}
+	for _, rel := range []string{
+		"GRDB/SQLiteCustom/src/sqlite/vsixtest/test.pfx",
+		"Sparkle/test-pubkey.pem",
+		"firebase/module/credentials/.env",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("synthetic fixture\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, tool string, args ...string) (ApplyProbeOutput, error) {
+		if tool == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("test fixture has no handles")
+		}
+		return ExecApplyProbeRunner{}.Run(ctx, tool, args...)
+	})
+	checkBoth := func(wantSafe bool) {
+		t.Helper()
+		plan := a.ProbeGeneratedFixtureCredentials(context.Background(), root, proofs)
+		final := a.ProbeApplySafetyWithGeneratedFixtures(context.Background(), root, proofs)
+		if plan.Safe != wantSafe || final.Safe != wantSafe {
+			t.Fatalf("plan/final scope differs: plan=%+v final=%+v wantSafe=%v", plan, final, wantSafe)
+		}
+		if !wantSafe && (plan.Code != "ignored_credential_marker" || final.Code != "ignored_credential_marker") {
+			t.Fatalf("credential veto differs: plan=%+v final=%+v", plan, final)
+		}
+	}
+	// These deeper entries are outside the existing depth-two assurance, and
+	// dependency certificate suffixes already follow the final gate's policy.
+	checkBoth(true)
+	if err := os.WriteFile(filepath.Join(root, "posthog", ".npmrc"), []byte("planted private credential\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkBoth(false)
+	if err := os.WriteFile(filepath.Join(root, "posthog", ".npmrc"), []byte(public), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("planted private credential\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkBoth(false)
+}

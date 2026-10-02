@@ -208,7 +208,7 @@ func githubPullRequests(ctx context.Context, repo, head string) ([]pullRequestPr
 	// credentials and mutable title text never enter model evidence.
 	out, err := boundedexec.RunWithOutputLimit(ctx, "", append(os.Environ(), "GH_PROMPT_DISABLED=1"), 30*time.Second, 256<<10, gh, "api", "--hostname", "github.com", endpoint, "--jq", "map({number,state,merged_at,merge_commit_sha,head_sha:.head.sha})")
 	if err != nil {
-		return nil, errors.New("GitHub metadata read failed")
+		return nil, githubMetadataReadError(out, err)
 	}
 	var proofs []pullRequestProof
 	if err := json.Unmarshal(out, &proofs); err != nil || proofs == nil {
@@ -223,6 +223,43 @@ func githubPullRequests(ctx context.Context, repo, head string) ([]pullRequestPr
 		}
 	}
 	return proofs, nil
+}
+
+var githubCLIHTTPError = regexp.MustCompile(`^gh: (.+) \(HTTP ([45][0-9]{2})\)$`)
+
+// Only a finite status and a fixed unknown-commit classification may escape a
+// failed read. CLI text, response bodies, headers and credentials remain private.
+// A repository-unknown commit is still missing evidence, never an empty PR list.
+func githubMetadataReadError(output []byte, runErr error) error {
+	generic := errors.New("GitHub metadata read failed")
+	var exit *exec.ExitError
+	if !errors.As(runErr, &exit) || exit.ExitCode() == 0 {
+		return generic
+	}
+	var status string
+	unknownCommit := false
+	for _, line := range strings.Split(string(output), "\n") {
+		line = strings.TrimRight(line, "\r\t ")
+		if len(line) > 1024 {
+			continue
+		}
+		fields := githubCLIHTTPError.FindStringSubmatch(line)
+		if len(fields) != 3 {
+			continue
+		}
+		if status != "" && status != fields[2] {
+			return generic
+		}
+		status = fields[2]
+		unknownCommit = unknownCommit || (status == "422" && strings.HasPrefix(fields[1], "No commit found for SHA: "))
+	}
+	if status == "" {
+		return generic
+	}
+	if unknownCommit {
+		return errors.New("GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository")
+	}
+	return fmt.Errorf("GitHub metadata read failed: HTTP %s", status)
 }
 
 // Native supervisors intentionally have a small PATH. Resolve the installed

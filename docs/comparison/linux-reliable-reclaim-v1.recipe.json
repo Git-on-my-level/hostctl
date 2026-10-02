@@ -6,7 +6,7 @@
   "hostctl_binary": "/tmp/hostctl-reliable-reclaim/hostctl",
   "config_path": "/tmp/hostctl-reliable-reclaim/config",
   "quiescence": {
-    "basis": "Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture verification, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded.",
+    "basis": "Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture verification, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded. Separate after-only safety and Swift dependency exercises use independent disposable configurations outside the compared class roots.",
     "volatile_pointers": [
       "/observed_at",
       "/capacity/free_bytes",
@@ -95,6 +95,18 @@
         "/usr/bin/python3",
         "/tmp/hostctl-reliable-reclaim/fixture.py",
         "safety-exercise"
+      ],
+      "timeout_seconds": 600
+    },
+    {
+      "kind": "command_output",
+      "description": "Native disposable linked Swift worktree with tracked Package.swift and ignored .build/checkouts: exact PostHog-like .npmrc proof plus synthetic deeper certificate/module entries preserve the existing depth-two dependency credential scope. Darwin verifies exact admission, changed-proof and store-root .env refusal at planning and frozen apply, then removes only checkouts while preserving source worktree. Linux records proof verification unsupported and retention. No broader credential assurance or real private fixture content is claimed.",
+      "method": "command",
+      "capture": "after",
+      "argv": [
+        "/usr/bin/python3",
+        "/tmp/hostctl-reliable-reclaim/fixture.py",
+        "swift-exercise"
       ],
       "timeout_seconds": 600
     }

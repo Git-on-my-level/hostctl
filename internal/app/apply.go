@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -160,15 +161,16 @@ type ApplyBudget struct {
 }
 
 type mutatingApplyResult struct {
-	DryRun        bool                   `json:"dry_run"`
-	Mutated       bool                   `json:"mutated"`
-	Plan          applyPlanIdentity      `json:"plan"`
-	Validation    applyValidation        `json:"validation"`
-	Lock          mutatingLockReport     `json:"lock"`
-	Journal       mutatingJournalReport  `json:"journal"`
-	Actions       []mutatingActionReport `json:"actions"`
-	Summary       mutatingApplySummary   `json:"summary"`
-	Effectiveness applyEffectiveness     `json:"effectiveness"`
+	DryRun            bool                   `json:"dry_run"`
+	Mutated           bool                   `json:"mutated"`
+	MutationUncertain bool                   `json:"mutation_uncertain,omitempty"`
+	Plan              applyPlanIdentity      `json:"plan"`
+	Validation        applyValidation        `json:"validation"`
+	Lock              mutatingLockReport     `json:"lock"`
+	Journal           mutatingJournalReport  `json:"journal"`
+	Actions           []mutatingActionReport `json:"actions"`
+	Summary           mutatingApplySummary   `json:"summary"`
+	Effectiveness     applyEffectiveness     `json:"effectiveness"`
 }
 
 type mutatingLockReport struct {
@@ -391,7 +393,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 	}
 	requiredCapabilities := []string{"class_apply"}
-	if artifactDestroysWorktree(artifact) {
+	if artifactDestroysWorktree(artifact, source.Storage) {
 		requiredCapabilities = append(requiredCapabilities, "worktree_reclaim")
 	}
 	refusals := apply.Validate(artifact, apply.ValidateInput{
@@ -711,6 +713,11 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							report.Reason = verdict.reason
 							break
 						}
+						if action.ExpectedAdministrativeRoot != "" && (verdict.administrativeRoot == "" || filepath.Clean(action.ExpectedAdministrativeRoot) != filepath.Clean(verdict.administrativeRoot)) {
+							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+							report.Reason = "worktree_administrative_scope_changed: the planned administrative root does not match the live registered worktree directory"
+							break
+						}
 						if action.Scope == storageplan.ScopeAdministrative {
 							plannedRoot := administrativeRoots[key]
 							if plannedRoot == "" || verdict.administrativeRoot == "" || filepath.Clean(plannedRoot) != filepath.Clean(verdict.administrativeRoot) || (action.Path != verdict.administrativeRoot && !strings.HasPrefix(action.Path, strings.TrimSuffix(verdict.administrativeRoot, string(os.PathSeparator))+string(os.PathSeparator))) {
@@ -728,14 +735,14 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							var removeCtx context.Context
 							removeCtx, cancelRemove = applyDeadlineContext(applyParent, removeTimeout)
 							if a.ApplyRemoveDirectory != nil {
-								doRemove = func(path string) error { return a.ApplyRemoveDirectory(removeCtx, path) }
+								doRemove = func(path string) error { return directoryRemovalFailure(a.ApplyRemoveDirectory(removeCtx, path)) }
 							} else {
 								// Never reuse the file-remove seam: os.Remove cannot
 								// delete a tree and would spend apply-time failing
 								// "directory not empty" on every unit.
 								doRemove = func(path string) error {
 									_, err := boundedexec.Run(removeCtx, "", nil, removeTimeout, "/bin/rm", "-rf", "--", path)
-									return err
+									return directoryRemovalFailure(err)
 								}
 							}
 							probeTimeout := applyStageTimeout(false, budget.Deadline.Sub(a.Now()))
@@ -875,18 +882,14 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							cancelRemove()
 						}
 						if removeErr != nil {
-							report.Result = string(apply.ResultFailed)
-							if isApplyTimeout(removeErr) {
-								report.Reason = applyTimeoutReason("directory removal", removeErr)
-							} else {
-								report.Reason = removeErr.Error()
-							}
+							reportRemovalFailure(&result, &report, removeErr, salvageBundle)
 							if judgedRemoval && refusalDigest != "" && !isApplyTimeout(removeErr) {
 								if err := judgment.UpdateRefusal(action.Path, &judgment.Refusal{StateDigest: refusalDigest, Code: "git_worktree_remove_refused", Detail: truncateReason(removeErr.Error()), At: a.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
 									report.Reason += "; the refusal could not be recorded: " + err.Error()
 								}
 							}
 						} else {
+							result.Mutated = true
 							report.MeasuredBytes = measuredBytes
 							report.Result = string(apply.ResultApplied)
 							if salvageBundle != "" {
@@ -907,10 +910,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 			recordErr = journal.Append(outcome)
 		}
 		if recordErr != nil {
-			if report.Result == string(apply.ResultApplied) {
-				report.Result = string(apply.ResultUncertain)
-				report.Reason = "syscall succeeded but its outcome was not durable: " + recordErr.Error()
-			}
+			reportOutcomeJournalFailure(&report, recordErr)
 			result.Actions = append(result.Actions, report)
 			addMutatingSummary(&result.Summary, report)
 			appendStoppedResults(&result, artifact.Actions[index+1:], index+1, "journal failure stopped the run")
@@ -1151,10 +1151,16 @@ func plannedAdministrativeRoots(artifact storageplan.Artifact) map[string]string
 	return roots
 }
 
-func artifactDestroysWorktree(artifact storageplan.Artifact) bool {
+func artifactDestroysWorktree(artifact storageplan.Artifact, storage *config.Storage) bool {
 	for _, action := range artifact.Actions {
-		if action.Scope == storageplan.ScopeAdministrative {
+		if action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != "" {
 			return true
+		}
+		if storage != nil {
+			class := storage.Classes[action.Class]
+			if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" && action.Path == action.CandidateRoot {
+				return true
+			}
 		}
 	}
 	return false
@@ -1213,6 +1219,54 @@ func applyTimeoutReason(stage string, err error) string {
 		detail += ": " + err.Error()
 	}
 	return applyOperationTimeoutCode + ": " + detail
+}
+
+func reportRemovalFailure(result *mutatingApplyResult, report *mutatingActionReport, err error, salvageBundle string) {
+	report.Result = string(apply.ResultFailed)
+	if isApplyTimeout(err) {
+		report.Reason = applyTimeoutReason("directory removal", err)
+	} else {
+		report.Reason = err.Error()
+	}
+	var native *vcs.NativeRemovalError
+	var directory *directoryRemovalError
+	if errors.As(err, &native) {
+		result.MutationUncertain = true
+		report.Reason += "; native removal may have partially changed the worktree or its registration"
+	} else if errors.As(err, &directory) {
+		result.MutationUncertain = true
+		report.Reason += "; directory removal may have partially changed the target tree"
+	}
+	if salvageBundle != "" {
+		// A returned bundle path means publication occurred, even when later
+		// synchronization, verification, or native source removal failed.
+		result.Mutated = true
+		report.Reason += "; recovery salvage bundle: " + salvageBundle
+	}
+}
+
+type directoryRemovalError struct{ err error }
+
+func (e *directoryRemovalError) Error() string { return e.err.Error() }
+func (e *directoryRemovalError) Unwrap() error { return e.err }
+
+func directoryRemovalFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	var lookup *exec.Error
+	var start *os.PathError
+	if errors.As(err, &lookup) || (errors.As(err, &start) && (start.Op == "fork/exec" || start.Op == "chdir")) {
+		return err
+	}
+	return &directoryRemovalError{err: err}
+}
+
+func reportOutcomeJournalFailure(report *mutatingActionReport, err error) {
+	if report.Result == string(apply.ResultApplied) {
+		report.Result = string(apply.ResultUncertain)
+		report.Reason += "; syscall succeeded but its outcome was not durable: " + err.Error()
+	}
 }
 
 func unappliedOnly(result mutatingApplyResult, want string) bool {
@@ -1323,7 +1377,7 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 	}
 	if err := journal.Close(); err != nil {
 		result.Journal.Detail = "journal close failed: " + err.Error()
-		if result.Summary.Applied > 0 {
+		if result.Mutated || result.MutationUncertain || result.Summary.Applied > 0 {
 			exit = contract.ExitPartial
 		} else {
 			exit = contract.ExitOperational
@@ -1337,7 +1391,7 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 		result.Lock.Detail = "exclusive class lock retained by auto until maintenance completion is durable"
 	} else if err := held.Close(); err != nil {
 		result.Lock.Detail = "class lock release failed: " + err.Error()
-		if result.Summary.Applied > 0 {
+		if result.Mutated || result.MutationUncertain || result.Summary.Applied > 0 {
 			exit = contract.ExitPartial
 		} else {
 			exit = contract.ExitOperational
@@ -1347,7 +1401,7 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 		result.Lock.Acquired = false
 		result.Lock.Detail = "exclusive class lock released after the journal closed"
 	}
-	result.Mutated = result.Summary.Applied > 0
+	result.Mutated = result.Mutated || result.Summary.Applied > 0
 	envelope.Result = result
 	if exit != contract.ExitOK {
 		envelope.OK = false

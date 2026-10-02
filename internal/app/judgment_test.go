@@ -371,8 +371,11 @@ func TestJudgeDecidesFromHostEvidenceWithoutThePublisher(t *testing.T) {
 	if exit != contract.ExitRefusal || len(env.Errors) == 0 || env.Errors[0].Code != "judgment_publisher_unavailable" {
 		t.Fatalf("a missing publisher must still be reported: exit=%d errors=%+v", exit, env.Errors)
 	}
-	if d := env.Errors[0].Details; d["host_decided"] != 2 || d["model_judged"] != 1 {
+	if d := env.Errors[0].Details; d["host_decided"] != 2 || d["model_judged"] != 1 || d["document_written"] != true {
 		t.Fatalf("failure details must say what was still published: %+v", d)
+	}
+	if d := env.Errors[0].Details; d["published"] != 2 || d["carried"] != 0 {
+		t.Fatalf("failed model rows counted as published: %+v", d)
 	}
 	p := storageeval.JudgmentProbe(cl, f.now)
 	if !p.Answering || p.Document.Publisher != judgment.HostPublisher || p.Document.ModelFailure != "judgment_publisher_unavailable" {
@@ -386,6 +389,96 @@ func TestJudgeDecidesFromHostEvidenceWithoutThePublisher(t *testing.T) {
 	}
 	if got := p.Evaluate(path); got.Decision == "reclaim" {
 		t.Fatalf("a tree needing the model was reclaimed without it: %+v", got)
+	}
+}
+
+func TestJudgeReportsDocumentWriteFailureWithoutClaimingPublication(t *testing.T) {
+	for _, stage := range []string{"checkpoint", "final"} {
+		t.Run(stage, func(t *testing.T) {
+			f, a, path, cl, _ := appJudgmentFixture(t)
+			if stage == "checkpoint" {
+				judgeFixtureOrigin(t, f.root)
+				clean := filepath.Join(filepath.Dir(path), "clean")
+				cmd := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", "clean", clean)
+				if b, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git: %v %s", err, b)
+				}
+				os.Chtimes(clean, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour))
+			}
+			// An unsafe existing mode deterministically fails before atomic rename
+			// on every platform, including root. Its bytes must stay intact.
+			before, err := os.ReadFile(cl.Judgment.Document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(cl.Judgment.Document, 0644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
+			if exit != contract.ExitRefusal || len(env.Errors) != 1 || env.Errors[0].Code != "judgment_document_invalid" {
+				t.Fatalf("write failure: exit=%d errors=%+v", exit, env.Errors)
+			}
+			d := env.Errors[0].Details
+			if d["document_written"] != false || d["document_durability_confirmed"] != false || d["publication_stage"] != stage || d["model_judged"] != 0 || env.Errors[0].Message != "judgment document publication failed" {
+				t.Fatalf("write failure claimed publication or model invocation: %+v", env.Errors[0])
+			}
+			if d["published"] != 0 || d["carried"] != 0 {
+				t.Fatalf("failed first write overclaimed results: %+v", d)
+			}
+			after, err := os.ReadFile(cl.Judgment.Document)
+			if err != nil || string(before) != string(after) {
+				t.Fatalf("failed publication changed prior document: %v", err)
+			}
+		})
+	}
+}
+
+func TestJudgeCountsOnlyActuallyPublishedAndCarriedRows(t *testing.T) {
+	for _, kind := range []string{"host_carry_after_model_failure", "model_carry_after_model_substitution"} {
+		t.Run(kind, func(t *testing.T) {
+			f, a, path, cl, d := appJudgmentFixture(t)
+			judgeFixtureOrigin(t, f.root)
+			d.TTLSeconds = judgment.DefaultTTL
+			d.Verdicts[0].Decision = "retain"
+			d.Verdicts[0].JudgedAt = f.now.Add(-time.Hour).Format(time.RFC3339Nano)
+			d.Verdicts[0].Source = judgment.SourceHost
+			d.Publisher = judgment.HostPublisher
+			wantCarried, wantCode := 1, "judgment_publisher_unavailable"
+			t.Setenv("PATH", t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			if kind == "model_carry_after_model_substitution" {
+				d.Verdicts[0].Source = judgment.SourceModel
+				d.Publisher = judgment.Publisher{Provider: "zai", Model: "glm-5.3-flash"}
+				wantCarried, wantCode = 0, "judgment_publisher_model_mismatch"
+				bin := t.TempDir()
+				stream, _ := json.Marshal(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "provider": "zai", "model": "substitute", "stopReason": "stop", "content": []any{map[string]any{"type": "text", "text": `{"verdicts":[]}`}}}})
+				output := filepath.Join(bin, "stream.json")
+				if err := os.WriteFile(output, stream, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(bin, "omp"), []byte("#!/bin/sh\n/bin/cat \"$JUDGE_STREAM\"\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", bin)
+				t.Setenv("JUDGE_STREAM", output)
+			}
+			if err := judgment.Write(cl.Judgment.Document, d); err != nil {
+				t.Fatal(err)
+			}
+			env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
+			if exit != contract.ExitRefusal || len(env.Errors) != 1 || env.Errors[0].Code != wantCode {
+				t.Fatalf("model failure: exit=%d errors=%+v", exit, env.Errors)
+			}
+			if details := env.Errors[0].Details; details["published"] != 0 || details["carried"] != wantCarried || details["model_judged"] != 1 {
+				t.Fatalf("attempted row or dropped model carry counted as published: %+v", details)
+			}
+			p := storageeval.JudgmentProbe(cl, f.now)
+			if !p.Answering || len(p.Document.Verdicts) != wantCarried || p.Evaluate(path).Decision == "reclaim" {
+				t.Fatalf("published counts differ from document: %+v", p)
+			}
+		})
 	}
 }
 

@@ -34,14 +34,14 @@ type judgeClassResult struct {
 	Candidates int    `json:"candidates"`
 	Published  int    `json:"published"`
 	Limited    bool   `json:"limited"`
-	// Carried counts unexpired reclaim verdicts kept from earlier batches.
+	// Carried counts earlier verdicts present in the written document.
 	Carried int `json:"carried"`
 	// DeferredYoung counts candidates skipped because no verdict issued now
 	// would outlive the time they need to pass the age gate.
 	DeferredYoung int `json:"deferred_young"`
 	// HostDecided counts verdicts decided from host evidence without the model.
 	HostDecided int `json:"host_decided"`
-	// ModelJudged counts candidates sent to the model in this run.
+	// ModelJudged counts candidates submitted to the publisher phase this run.
 	ModelJudged int `json:"model_judged"`
 	// ModelDeferred counts candidates that needed the model beyond max_items.
 	ModelDeferred int `json:"model_deferred"`
@@ -213,17 +213,43 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				kept = append(kept, v)
 			}
 		}
-		_, code, err := judgment.Publish(ctx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil)
-		classResult := judgeClassResult{Class: name, Document: j.Document, Candidates: total, Published: len(host) + len(evidence), Limited: limited, Carried: len(kept), DeferredYoung: deferred, HostDecided: len(host), ModelJudged: len(evidence), ModelDeferred: modelDeferred}
+		published, code, err := judgment.Publish(ctx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil)
+		classResult := judgeClassResult{Class: name, Document: j.Document, Candidates: total, Limited: limited, DeferredYoung: deferred, HostDecided: len(host), ModelJudged: len(evidence), ModelDeferred: modelDeferred}
+		hostPaths, modelPaths := map[string]bool{}, map[string]bool{}
+		for _, v := range host {
+			hostPaths[v.Path] = true
+		}
+		for _, e := range evidence {
+			modelPaths[e.Path] = true
+		}
+		for _, v := range published.Verdicts {
+			if hostPaths[v.Path] || (modelPaths[v.Path] && v.Source == judgment.SourceModel && published.ModelFailure == "") {
+				classResult.Published++
+			} else {
+				classResult.Carried++
+			}
+		}
 		if err != nil {
-			result.Classes = append(result.Classes, classResult)
-			envelope.Result = result
-			details := map[string]any{"class": name, "reason": err.Error(), "host_decided": len(host), "model_judged": len(evidence), "document_written": true}
+			details := map[string]any{"class": name, "reason": err.Error(), "host_decided": len(host), "model_judged": classResult.ModelJudged, "published": classResult.Published, "carried": classResult.Carried, "document_written": true}
+			message := "the model run failed closed; host verdicts were published"
+			var publication *judgment.PublicationFailure
+			if errors.As(err, &publication) {
+				if publication.Stage == "checkpoint" {
+					classResult.ModelJudged = 0
+					details["model_judged"] = 0
+				}
+				details["document_written"] = publication.DocumentWritten
+				details["document_durability_confirmed"] = publication.DurabilityConfirmed
+				details["publication_stage"] = publication.Stage
+				message = "judgment document publication failed"
+			}
 			var failure *judgment.PublisherFailure
 			if errors.As(err, &failure) {
 				details["publisher_failure"] = failure
 			}
-			return envelope, envelope.Fail(contract.ExitRefusal, code, "the model run failed closed; host verdicts were published", details)
+			result.Classes = append(result.Classes, classResult)
+			envelope.Result = result
+			return envelope, envelope.Fail(contract.ExitRefusal, code, message, details)
 		}
 		result.Classes = append(result.Classes, classResult)
 		result.Limited = result.Limited || limited

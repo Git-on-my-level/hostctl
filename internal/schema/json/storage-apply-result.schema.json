@@ -22,6 +22,10 @@
     "mutated": {
       "type": "boolean"
     },
+    "mutation_uncertain": {
+      "type": "boolean",
+      "description": "Directory removal failed after it was issued; the target tree or native worktree registration may be partially changed. Absent means false. A false mutated value with this flag does not establish no mutation."
+    },
     "plan": {
       "type": "object",
       "additionalProperties": false,

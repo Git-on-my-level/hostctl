@@ -474,6 +474,115 @@ def safety_exercise():
     print(json.dumps(summary))
 
 
+def swift_exercise():
+    """Native Swift dependency boundary, preserving the existing depth policy."""
+    isolated_runtime()
+    source = Path('/tmp/hostctl-reclaim-recipes')
+    assert not git(source, 'status', '--porcelain=v1')
+    assert Path(__file__).read_bytes() == run([GIT, '-C', source, 'show', 'HEAD:scripts/comparison/reliable-reclaim-fixture.py']).stdout
+    root = BASE / 'swift'
+    assert not root.exists(), 'Swift exercise runs exactly once'
+    root.mkdir(mode=0o700)
+    primary = root / 'primary'; trees = root / 'trees'; tree = trees / 'case'
+    primary.mkdir(mode=0o700); trees.mkdir(mode=0o700)
+    git(primary, 'init', '-q')
+    (primary / 'Package.swift').write_text('// Synthetic existence sentinel; never compiled.\n')
+    git(primary, 'add', '.')
+    git(primary, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'synthetic Swift dependency boundary')
+    (primary / '.git' / 'info' / 'exclude').write_text('/.build/\n')
+    git(primary, 'worktree', 'add', '--detach', '-q', str(tree), 'HEAD')
+    candidate = tree / '.build' / 'checkouts'
+    proof = candidate / 'posthog-ios' / '.npmrc'
+    reviewed = b'registry=https://public.example.invalid\n'
+    synthetic_public_key = b'-----BEGIN PUBLIC KEY-----\nU1lOVEhFVElDX1BVQkxJQ19GSVhUVVJF\n-----END PUBLIC KEY-----\n'
+    for relative, content in [('posthog-ios/.npmrc', reviewed),
+        ('GRDB/SQLiteCustom/src/sqlite/vsixtest/test.pfx', b'synthetic public fixture\n'),
+        ('Sparkle/test-pubkey.pem', synthetic_public_key),
+        ('firebase/module/credentials/.env', b'synthetic public fixture\n')]:
+        path = candidate / relative
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_bytes(content); path.chmod(0o600)
+    assert not git(tree, 'status', '--porcelain=v1')
+    config = root / 'config'; config.mkdir(mode=0o700)
+    prescription = json.loads((CONFIG / 'storage' / 'ephemeral.json').read_text())
+    cls = prescription['classes']['generated_artifacts']
+    cls['handler'] = 'worktree_artifacts'
+    cls['handler_parameters']['discovery'] = {'mode': 'staged_worktrees', 'worktree_marker': '.git',
+        'worktree_max_depth': 1, 'artifact_names': ['checkouts'], 'artifact_max_depth': 3,
+        'prune_at_artifact_match': True}
+    cls['roots'] = [{'path': str(trees), 'max_depth': 1, 'all_children': False, 'exclude_names': []}]
+    cls['name_globs'] = []
+    cls['sentinels']['enclosing'] = {'type': 'enclosing_container_has_file', 'container_names': ['.build'],
+        'parent_files_by_candidate': {'checkouts': {'all_of': ['Package.swift'], 'any_of': []}}}
+    cls['require_sentinels'] += ['enclosing']
+    cls['generated_fixture_proofs'] = [{'path': 'posthog-ios/.npmrc', 'sha256': 'sha256:' + hashlib.sha256(reviewed).hexdigest()}]
+    cls['description'] = 'Synthetic Swift dependency fixture; existing depth-two credential policy only.'
+    prescription['classes'] = {'swift_dependencies': cls}
+    write_json(config / 'storage' / 'ephemeral.json', prescription)
+    write_json(config / 'host.json', json.loads((CONFIG / 'host.json').read_text()))
+    git(config, 'init', '-q'); git(config, 'add', '.')
+    git(config, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'predeclared Swift credential context fixture')
+
+    def cli(*args, expected=(0,)):
+        return json.loads(run([BINARY, '--config', config, *args, '--output', 'json'], expected, 600).stdout)
+
+    def inventory():
+        result = cli('storage', 'inventory', '--matched-set')
+        assert result['ok']
+        row = result['result']['matched_set']['classes'][0]
+        assert row['matched_paths'] == [str(candidate)]
+        return result, row
+
+    observed, row = inventory()
+    results = {'initial_inventory': observed}; steps = []
+    if platform.system() == 'Darwin':
+        assert row['eligible_paths'] == [str(candidate)]
+        planned = cli('storage', 'plan', '--class', 'swift_dependencies')
+        plan = planned['result']
+        assert planned['ok'] and plan['actions'] and not plan['limits']['truncated']
+        assert {a['candidate_root'] for a in plan['actions']} == {str(candidate)}
+        frozen = root / 'plan.json'; write_json(frozen, plan)
+        steps.append('exact_swift_proof_and_existing_dependency_context_admitted')
+        proof.write_bytes(reviewed + b'changed\n')
+        observed, row = inventory()
+        assert row['eligible_candidates'] == 0 and any('ignored_credential_marker' in r['reason'] for r in row['retained'])
+        refused = cli('storage', 'apply', '--plan', frozen, expected=(2, 3))
+        assert not refused['ok'] and not refused['result']['mutated'] and candidate.exists()
+        results['changed_proof'] = {'inventory': observed, 'frozen_apply': refused}
+        write_json(root / 'changed-proof-refusal.json', results['changed_proof'])
+        proof.write_bytes(reviewed)
+        (candidate / '.env').write_bytes(b'synthetic root credential veto\n')
+        observed, row = inventory()
+        assert row['eligible_candidates'] == 0 and any('ignored_credential_marker' in r['reason'] for r in row['retained'])
+        refused = cli('storage', 'apply', '--plan', frozen, expected=(2, 3))
+        assert not refused['ok'] and not refused['result']['mutated'] and candidate.exists()
+        results['root_credential'] = {'inventory': observed, 'frozen_apply': refused}
+        write_json(root / 'root-credential-refusal.json', results['root_credential'])
+        (candidate / '.env').unlink()
+        observed, row = inventory(); assert row['eligible_paths'] == [str(candidate)]
+        plan = cli('storage', 'plan', '--class', 'swift_dependencies')['result']
+        assert plan['actions'] and not plan['limits']['truncated']
+        assert {a['candidate_root'] for a in plan['actions']} == {str(candidate)}
+        write_json(frozen, plan)
+        applied = cli('storage', 'apply', '--plan', frozen)
+        assert applied['ok'] and applied['result']['mutated'] and not applied['result'].get('mutation_uncertain', False)
+        assert not candidate.exists() and tree.is_dir() and (tree / '.git').is_file() and (tree / 'Package.swift').is_file()
+        assert not git(tree, 'status', '--porcelain=v1')
+        results['apply'] = applied
+        steps += ['changed_swift_exact_proof_refused', 'swift_store_root_credential_refused', 'native_swift_checkouts_removed_source_worktree_preserved']
+    else:
+        assert row['eligible_candidates'] == 0 and candidate.exists()
+        assert any('apply_safety_probe_unavailable' in r['reason'] for r in row['retained'])
+        steps.append('swift_exact_proof_platform_unsupported_retained')
+    summary = {'ok': True, 'platform': platform.system(), 'steps': steps, 'results': results,
+        'config_commit': git(config, 'rev-parse', 'HEAD'), 'candidate': str(candidate),
+        'credential_assurance': 'existing dependency depth-two policy; deeper synthetic entries are outside that scope',
+        'no_broader_credential_assurance': True, 'source_worktree_preserved': tree.is_dir(),
+        'live_workspace_cleanup': False, 'private_credentials_read': False}
+    write_json(root / 'exercise.json', summary)
+    print(json.dumps(summary))
+
+
 if __name__ == '__main__':
     assert len(sys.argv) >= 2
     isolated_runtime()
@@ -489,6 +598,8 @@ if __name__ == '__main__':
         exercise()
     elif sys.argv[1] == 'safety-exercise':
         safety_exercise()
+    elif sys.argv[1] == 'swift-exercise':
+        swift_exercise()
     elif sys.argv[1] == 'provenance':
         print(json.dumps({'fixture_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                           'setup': json.loads((BASE / 'setup.json').read_text()),

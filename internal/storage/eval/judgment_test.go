@@ -164,3 +164,79 @@ func TestRetainedJudgmentStateChangeIsVisible(t *testing.T) {
 		t.Fatalf("old retention described changed work: %v %s", ok, reason)
 	}
 }
+
+// Active filters are unsupported by patch preservation. They make the order
+// observable: unavailable/nonreclaim judgments must withhold without spending
+// the destructive-admission probe, while a consumable reclaim still refuses.
+func TestJudgmentDefersPreservationUnlessAdmissionIsPossible(t *testing.T) {
+	for _, kind := range []string{"missing", "invalid", "stale", "policy_mismatch", "authority_mismatch", "model_mismatch", "retain", "uncertain", "expired_verdict", "absent_path", "reclaim", "nonjudged"} {
+		t.Run(kind, func(t *testing.T) {
+			path, cl, now := judgmentFixture(t)
+			if err := os.WriteFile(filepath.Join(path, "source.txt"), []byte("original\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(path, ".gitattributes"), []byte("source.txt filter=custom\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"add", "source.txt", ".gitattributes"}, {"config", "filter.custom.clean", "/usr/bin/true"}} {
+				cmd := exec.Command(gittool.Path, append([]string{"-C", path}, args...)...)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v %s", args, err, out)
+				}
+			}
+			// Keep age and claim authority unchanged after seeding local state.
+			if err := os.Chtimes(path, now.Add(-48*time.Hour), now.Add(-48*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			d := JudgmentProbe(cl, now).Document
+			e, err := judgment.Snapshot(context.Background(), path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Verdicts[0].StateDigest = e.StateDigest
+			switch kind {
+			case "stale":
+				d.GeneratedAt = now.Add(-2 * time.Hour).Format(time.RFC3339Nano)
+			case "policy_mismatch":
+				d.PolicyDigest = strings.Repeat("0", 64)
+			case "authority_mismatch":
+				d.AuthorityID = "different"
+			case "model_mismatch":
+				d.Publisher.Model = "different"
+			case "retain", "uncertain":
+				d.Verdicts[0].Decision = kind
+			case "expired_verdict":
+				d.Verdicts[0].JudgedAt = now.Add(-2 * time.Hour).Format(time.RFC3339Nano)
+			case "absent_path":
+				d.Verdicts[0].Path += "-different"
+			}
+			if err := judgment.Write(cl.Judgment.Document, d); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "missing":
+				if err := os.Remove(cl.Judgment.Document); err != nil {
+					t.Fatal(err)
+				}
+			case "invalid":
+				if err := os.WriteFile(cl.Judgment.Document, []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "nonjudged":
+				cl.Judgment = nil
+			}
+			want := "needs_judgment:"
+			if kind == "reclaim" || kind == "nonjudged" {
+				want = "worktree_patch_not_preservable:"
+			}
+			r := Evaluate("worktrees", cl, now)
+			if len(r.Candidates) != 0 || len(r.Withheld) != 1 || !strings.HasPrefix(r.Withheld[0].Reason, want) {
+				t.Fatalf("wrong admission/probe order: candidates=%+v withheld=%+v retained=%+v", r.Candidates, r.Withheld, r.Retained)
+			}
+			gate := RecheckCandidate(path, cl, now)
+			if gate.Passed || !strings.HasPrefix(gate.Reason, want) {
+				t.Fatalf("apply recheck bypassed preservation: %+v", gate)
+			}
+		})
+	}
+}

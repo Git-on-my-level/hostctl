@@ -17,6 +17,7 @@ package apply
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -245,8 +246,8 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 		// directory lives inside the repository, not under the worktree. Only
 		// the worktree-specific adapter probe plus a destroy-scoped reviewed
 		// prescription can authorise them; ordinary containment remains strict.
-		if action.Scope == storageplan.ScopeAdministrative && (!input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class]) {
-			addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("action path %q is administrative, but class %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path, action.Class))
+		if (action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != "") && (!input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class]) {
+			addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("action path %q includes administrative removal, but class %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path, action.Class))
 		}
 		if first, duplicate := seen[action.Path]; duplicate {
 			addAction(index, ReasonMalformedAction, fmt.Sprintf("path %q is already planned as action %d", action.Path, first))
@@ -731,6 +732,14 @@ func malformedAction(action storageplan.Action) []string {
 	}
 	if action.Scope != "" && action.Scope != storageplan.ScopeAdministrative {
 		messages = append(messages, fmt.Sprintf("action scope %q is not a known scope", action.Scope))
+	}
+	if action.ExpectedAdministrativeRoot != "" {
+		if action.ExpectedAdministrativeRoot == "/" || !filepath.IsAbs(action.ExpectedAdministrativeRoot) || filepath.Clean(action.ExpectedAdministrativeRoot) != action.ExpectedAdministrativeRoot || action.ExpectedAdministrativeRoot == action.CandidateRoot || strings.HasPrefix(action.ExpectedAdministrativeRoot, strings.TrimSuffix(action.CandidateRoot, "/")+"/") {
+			messages = append(messages, "expected administrative root must be a canonical absolute path outside the candidate")
+		}
+		if action.Scope != "" || action.Path != action.CandidateRoot || action.Operation != "remove_directory" {
+			messages = append(messages, "expected administrative root is valid only on a whole candidate directory removal")
+		}
 	}
 	switch action.Operation {
 	case "remove_file", "remove_directory":

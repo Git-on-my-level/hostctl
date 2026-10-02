@@ -291,8 +291,36 @@ func cleanStatus(status string) bool {
 // any carried model verdict. A model failure still publishes the host verdicts
 // and carried verdicts (never a new model reclaim) and returns its code; an
 // observed model substitution also drops every carried model verdict.
+// Before a needed model run, a host-only checkpoint makes verified host rows
+// available immediately. Model carries retain their original attestation in
+// memory and return only through the final reconciliation.
+// The returned document is the latest replacement written by this invocation,
+// or an empty document if no replacement was written.
 func Publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, host []Verdict, carry []Verdict, attested Publisher, last string, now time.Time, readStream func([]Evidence) []byte) (Document, string, error) {
+	return publish(ctx, path, authority, policy, evidence, host, carry, attested, last, now, readStream, Write)
+}
+
+func publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, host []Verdict, carry []Verdict, attested Publisher, last string, now time.Time, readStream func([]Evidence) []byte, write func(string, Document) error) (Document, string, error) {
 	d := Document{Protocol: Protocol, AuthorityID: authority, GeneratedAt: now.UTC().Format(time.RFC3339Nano), TTLSeconds: DefaultTTL, PolicyDigest: Digest(policy), Verdicts: []Verdict{}, LastPath: last}
+	checkpointWritten := false
+	var checkpoint Document
+	if len(evidence) > 0 {
+		// Host decisions need no model attestation. Publish them before waiting
+		// for the model; an interrupted run then leaves verified work usable.
+		// Carried model rows stay in memory for final reconciliation and are
+		// never re-attested as host decisions in this checkpoint.
+		checkpoint = hostCheckpoint(d, host, carry)
+		if len(checkpoint.Verdicts) > 0 {
+			if writeErr := write(path, checkpoint); writeErr != nil {
+				failure := publicationFailure(writeErr, "checkpoint", false)
+				if !failure.DocumentWritten {
+					checkpoint = Document{}
+				}
+				return checkpoint, "judgment_document_invalid", failure
+			}
+			checkpointWritten = true
+		}
+	}
 	var model []Verdict
 	var observed Publisher
 	code, err := "", error(nil)
@@ -349,10 +377,67 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 		d.ModelFailure = code
 	}
 	sort.Slice(d.Verdicts, func(i, j int) bool { return d.Verdicts[i].Path < d.Verdicts[j].Path })
-	if writeErr := Write(path, d); writeErr != nil {
-		return d, "judgment_document_invalid", writeErr
+	if writeErr := write(path, d); writeErr != nil {
+		failure := publicationFailure(writeErr, "final", checkpointWritten)
+		var current *PublicationFailure
+		switch {
+		case errors.As(writeErr, &current) && current.DocumentWritten:
+			// The final document is visible, though its directory sync failed.
+		case checkpointWritten:
+			d = checkpoint
+		default:
+			d = Document{}
+		}
+		return d, "judgment_document_invalid", failure
 	}
 	return d, code, err
+}
+
+func hostCheckpoint(d Document, host, carry []Verdict) Document {
+	d.Publisher = HostPublisher
+	d.Verdicts = []Verdict{}
+	seen := map[string]bool{}
+	for _, v := range host {
+		if v.Source != SourceHost || seen[v.Path] {
+			continue
+		}
+		v.JudgedAt = d.GeneratedAt
+		seen[v.Path] = true
+		d.Verdicts = append(d.Verdicts, v)
+	}
+	for _, v := range carry {
+		if v.Source != SourceHost || seen[v.Path] || v.JudgedAt == "" {
+			continue
+		}
+		seen[v.Path] = true
+		d.Verdicts = append(d.Verdicts, v)
+	}
+	sort.Slice(d.Verdicts, func(i, j int) bool { return d.Verdicts[i].Path < d.Verdicts[j].Path })
+	return d
+}
+
+// PublicationFailure reports whether this invocation replaced the document
+// and whether its latest replacement was durably synced. A failed final write
+// can leave a successful host checkpoint; a failed directory sync can leave a
+// replacement visible without confirmed crash durability.
+type PublicationFailure struct {
+	Err                 error
+	Stage               string
+	DocumentWritten     bool
+	DurabilityConfirmed bool
+}
+
+func (f *PublicationFailure) Error() string { return f.Err.Error() }
+func (f *PublicationFailure) Unwrap() error { return f.Err }
+
+func publicationFailure(err error, stage string, checkpointWritten bool) *PublicationFailure {
+	f := &PublicationFailure{Err: err, Stage: stage, DocumentWritten: checkpointWritten, DurabilityConfirmed: checkpointWritten}
+	var writeFailure *PublicationFailure
+	if errors.As(err, &writeFailure) && writeFailure.DocumentWritten {
+		f.DocumentWritten = true
+		f.DurabilityConfirmed = writeFailure.DurabilityConfirmed
+	}
+	return f
 }
 
 // judgeWithModel runs the installed publisher over the candidates that need
@@ -632,6 +717,25 @@ func parseStream(data []byte) ([]Verdict, Publisher, error) {
 	return result.Verdicts, observed, nil
 }
 func Write(path string, d Document) error {
+	return writeDocument(path, d, os.Rename, syncDocumentDirectory)
+}
+
+func syncDocumentDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+func writeDocument(path string, d Document, rename func(string, string) error, syncDirectory func(string) error) (err error) {
+	renamed := false
+	defer func() {
+		if err != nil {
+			err = &PublicationFailure{Err: err, Stage: "write", DocumentWritten: renamed}
+		}
+	}()
 	b, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return err
@@ -663,13 +767,9 @@ func Write(path string, d Document) error {
 	} else if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err = os.Rename(tmp, path); err != nil {
+	if err = rename(tmp, path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	renamed = true
+	return syncDirectory(filepath.Dir(path))
 }

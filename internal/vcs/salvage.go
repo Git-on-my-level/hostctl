@@ -619,9 +619,9 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	if err != nil {
 		return SalvageResult{Bundle: bundle}, fmt.Errorf("worktree common gitdir: %w", err)
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, gittool.Path, "-c", "core.fsmonitor=false", "--git-dir", common, "worktree", "remove", "--force", "--", path)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), nativeRemovalTimeout(ctx), gittool.Path, "-c", "core.fsmonitor=false", "--git-dir", common, "worktree", "remove", "--force", "--", path)
 	if err != nil {
-		return SalvageResult{Bundle: bundle}, fmt.Errorf("git worktree remove --force -- %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
+		return SalvageResult{Bundle: bundle}, nativeRemovalFailure(fmt.Errorf("git worktree remove --force -- %s: %w\n%s", path, err, strings.TrimSpace(string(out))))
 	}
 	return SalvageResult{Bundle: bundle}, nil
 }

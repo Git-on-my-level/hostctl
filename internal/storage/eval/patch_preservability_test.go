@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hostctl/internal/config"
+	"hostctl/internal/judgment"
 )
 
 func TestWholeWorktreeEvaluationRefusesUnpreservableContentBeforeAdmission(t *testing.T) {
@@ -63,17 +64,33 @@ func TestWholeWorktreeEvaluationRefusesUnpreservableContentBeforeAdmission(t *te
 			class.Handler = "worktree_reclaim"
 			class.Destroy = &config.Destroy{Scope: "worktree"}
 			class.HandlerParameters.Discovery = config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}
-			for _, judged := range []bool{false, true} {
-				if judged {
-					class.Judgment = &config.Judgment{AuthorityID: "absent", Document: filepath.Join(root, "missing.json")}
+			for _, mode := range []string{"nonjudged", "missing", "reclaim"} {
+				now := time.Now().UTC()
+				want := "worktree_patch_not_preservable:"
+				if mode != "nonjudged" {
+					policy := []byte("fixture")
+					if err := os.WriteFile(filepath.Join(root, "policy.md"), policy, 0600); err != nil {
+						t.Fatal(err)
+					}
+					class.Judgment = &config.Judgment{AuthorityID: "fixture", Document: filepath.Join(root, "judgment.json"), PolicyRoot: root, Policy: "policy.md"}
+					if mode == "missing" {
+						want = "needs_judgment:"
+					} else {
+						// A structurally valid fresh reclaim cannot waive these
+						// native gates, regardless of its supplied state binding.
+						d := judgment.Document{Protocol: judgment.Protocol, AuthorityID: "fixture", GeneratedAt: now.Format(time.RFC3339Nano), TTLSeconds: 3600, PolicyDigest: judgment.Digest(policy), Publisher: judgment.HostPublisher, Verdicts: []judgment.Verdict{{Path: worktree, Decision: "reclaim", RemoteEvidence: []string{"fixture remote proof"}, StateDigest: strings.Repeat("0", 64), Reason: "fixture", Source: judgment.SourceHost}}}
+						if err := judgment.Write(class.Judgment.Document, d); err != nil {
+							t.Fatal(err)
+						}
+					}
 				}
-				report := Evaluate("trees", class, time.Now())
-				if report.EligibleCandidates != 0 || len(report.Withheld) != 1 || !strings.HasPrefix(report.Withheld[0].Reason, "worktree_patch_not_preservable:") {
-					t.Fatalf("judged=%v: eligible=%d withheld=%+v", judged, report.EligibleCandidates, report.Withheld)
+				report := Evaluate("trees", class, now)
+				if report.EligibleCandidates != 0 || len(report.Withheld) != 1 || !strings.HasPrefix(report.Withheld[0].Reason, want) {
+					t.Fatalf("mode=%s: eligible=%d withheld=%+v", mode, report.EligibleCandidates, report.Withheld)
 				}
-				recheck := RecheckCandidateContext(context.Background(), worktree, class, time.Now())
-				if recheck.Passed || !strings.HasPrefix(recheck.Reason, "worktree_patch_not_preservable:") {
-					t.Fatalf("judged=%v: apply recheck differs: %+v", judged, recheck)
+				recheck := RecheckCandidateContext(context.Background(), worktree, class, now)
+				if recheck.Passed || !strings.HasPrefix(recheck.Reason, want) {
+					t.Fatalf("mode=%s: apply recheck differs: %+v", mode, recheck)
 				}
 			}
 		})

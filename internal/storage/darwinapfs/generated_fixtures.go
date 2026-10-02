@@ -22,6 +22,24 @@ func (a *Adapter) ProbeGeneratedFixtureCredentials(ctx context.Context, path str
 		return unsafeApply("ignored_content_not_allowlisted", "fixture proofs require an exact generated directory")
 	}
 	repo := filepath.Dir(path)
+	// Keep the generated boundary in the relative path, as the final Git-root
+	// probe does. For .build/checkouts, using .build itself as the base strips
+	// that boundary and incorrectly changes a depth-two dependency probe into
+	// a recursive source probe. Choose the nearest base retaining the boundary.
+	for {
+		rel, err := filepath.Rel(repo, path)
+		if err != nil {
+			return unsafeApply("credential_probe_partial", "generated candidate context could not be established")
+		}
+		if generatedArtifactPath(rel) {
+			break
+		}
+		parent := filepath.Dir(repo)
+		if parent == repo {
+			return unsafeApply("credential_probe_partial", "generated candidate context could not be established")
+		}
+		repo = parent
+	}
 	verdict := probeIgnoredDirectoryAllowing(ctx, repo, path, generatedFixtureAllowance(ctx, repo, path, proofs))
 	if verdict.Safe {
 		verdict.Code, verdict.Detail = "apply_safety_complete", "bounded generated-directory credential scope passed with exact reviewed fixture identities"

@@ -419,6 +419,22 @@ action fails. The result reports every action as `applied`, `already_absent`,
 `uncertain` result makes the run partial; a replay can safely finish remaining
 actions while the plan is fresh.
 
+Directory removal is incremental, not transactional. Native worktree removal
+uses the caller's remaining directory-operation deadline, with a bounded
+30-second fallback only when the caller supplies no deadline. Preflight
+authority probes retain their separate bounded windows. A native removal
+error or cancellation, including ordinary directory deletion, MUST report that
+the target tree or native worktree registration may be
+partially changed, with optional `mutation_uncertain: true` in apply and auto
+results. `mutated` reports confirmed target mutation or salvage publication;
+`mutated: false` does not establish no mutation when `mutation_uncertain` is
+true. Preflight failures before native removal do not set this uncertainty.
+A published salvage bundle's recovery path MUST remain in the action report
+even when later verification, synchronization or removal fails, and in the
+outcome journal whenever that record can be durably written.
+Such failures remain failed actions, claim no reclaimed bytes, and cannot
+become a successful no-work automatic receipt.
+
 Apply maintains an owner-only operational journal, not desired state. Before a
 destructive syscall it durably records the plan/action digest and `started`;
 afterward it durably records the outcome and measured bytes. On restart, a
@@ -1448,7 +1464,7 @@ from a prescription, add a force option, or substitute a different path. The
 candidate-atomic apply probe MUST first reproduce and exceed the primitive's
 safety checks. A locked or ambiguously registered worktree is `skipped_gate`.
 
-A candidate's expansion is the tree in post-order, deepest first, ending with
+A nonjudged candidate's expansion is the tree in post-order, deepest first, ending with
 the worktree directory, and **then** deregistration of the administrative
 directory, also as literal post-order actions. The ordering is normative.
 
@@ -1546,12 +1562,21 @@ diagnostics are separate from patch and metadata bytes. The
 `hostctl-salvage/1` protocol and its restore behavior are unchanged.
 
 The live registration probe MUST return the exact administrative root. Apply
-MUST require the terminal planned administrative root to equal it and every
+MUST require the terminal planned administrative root, or a judged root action's
+`expected_administrative_root`, to equal it and every
 administrative action to remain beneath it; a digest-valid action elsewhere is
 still refused. The tree-root removal precedes every administrative action, and
 the administrative expansion ends at that exact root.
 
-A whole-worktree candidate MUST be planned as a directory unit for the tree,
+A judged whole-worktree candidate MUST be one tree-root directory action,
+carrying `expected_administrative_root`; native Git owns registration removal,
+so redundant administrative actions MUST NOT consume its item budget. The root
+action conservatively charges both tree and administrative expansion bytes.
+The administrative-root binding is valid only on a whole-worktree root action,
+and the worktree reclaim capability and native final registration, private-state,
+handle and preservation checks remain mandatory. Legacy administrative plans
+retain their existing validation.
+A nonjudged whole-worktree candidate MUST be planned as a directory unit for the tree,
 followed by the same, still fully expanded, deregistration actions. Per-entry
 expansion of the worktree itself is not used. A run
 that stops between the two leaves a stale registration for an absent directory:
@@ -1843,6 +1868,12 @@ the exact candidate HEAD must equal or be an ancestor of a closed, merged
 pull request head that remains advertised by the prescribed remote, and the
 request's merge commit must be an ancestor of the live default tip. An open
 request whose head contains the candidate vetoes that path.
+Each explicit judge run MAY read the prescribed remote's complete advertised
+pull-request head set once, bounded to 4 MiB and 40000 refs, and reuse exact
+ref/object observations only within that run and repository/remote identity.
+Malformed, duplicate, oversized or failed advertisements are incomplete
+coverage, never evidence that a request head is absent. Other exact ref reads
+may also be cached within the run; later invocations always refresh them.
 The metadata reader uses the installed authenticated `gh` with bounded output
 and timeout, and a full result page is incomplete coverage, never no requests.
 Other remote hosts have no pull-request adapter; topic-only preservation is
@@ -1885,6 +1916,14 @@ candidate deferred for want of a model slot. A document whose every verdict is
 host-decided is attested by the publisher `hostctl`/`host-evidence-v1`. When
 model verdicts are present, the attested model publisher must match, either
 from this run or, for carried model verdicts, from the run that produced them.
+
+Before waiting for the model, the publisher atomically checkpoints any fresh
+and carried host decisions with host attestation. Carried host timestamps stay
+unchanged; model decisions are withheld from this checkpoint, never re-attested
+as host evidence. Final publication reconciles the model normally. An interrupted
+model run therefore leaves completed host decisions usable. Publication failures
+report whether a document was replaced and whether its durability was confirmed;
+published and carried counts describe the document actually written.
 
 A failed model run still publishes this run's host verdicts and the carried
 verdicts, records its closed code in `model_failure`, and exits as a refusal.

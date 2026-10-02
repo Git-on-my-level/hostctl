@@ -65,12 +65,15 @@ type Action struct {
 	// which of two safety rules an action falls under, and because a plan that
 	// contains no such action omits the member entirely and digests exactly as
 	// it did before the field existed.
-	Scope              string   `json:"scope,omitempty"`
-	Path               string   `json:"path"`
-	Operation          string   `json:"operation"`
-	FilesystemIdentity string   `json:"expected_filesystem_device"`
-	TargetIdentity     Identity `json:"target_identity"`
-	Metadata           Metadata `json:"metadata"`
+	Scope string `json:"scope,omitempty"`
+	// ExpectedAdministrativeRoot binds a judged directory unit to the exact
+	// registration that native Git owns, without scheduling its files again.
+	ExpectedAdministrativeRoot string   `json:"expected_administrative_root,omitempty"`
+	Path                       string   `json:"path"`
+	Operation                  string   `json:"operation"`
+	FilesystemIdentity         string   `json:"expected_filesystem_device"`
+	TargetIdentity             Identity `json:"target_identity"`
+	Metadata                   Metadata `json:"metadata"`
 }
 
 type Limits struct {
@@ -340,8 +343,8 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			// spent the apply-time budget probing tens of thousands of cache
 			// blobs and never deleted the tree. worktree_artifacts already
 			// planned this way; bounded_tree and whole-worktree reclaim now
-			// do too. The git administrative directory stays per-entry: it is
-			// small and must remain fully named after the tree is gone.
+			// do too. Judged removal owns native deregistration; nonjudged
+			// administrative actions retain their existing per-entry form.
 			planDirectoryUnit := class.Handler == "worktree_artifacts" || class.Handler == "bounded_tree" || destroysWorktree
 			if planDirectoryUnit {
 				actions, err = expandRootContext(ctx, className, path, &report)
@@ -355,9 +358,9 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			// before: the reverse order would manufacture an unregistered
 			// worktree-shaped directory that this class can then never touch
 			// again, so a crash would strand precisely what it exists to remove
-			// (SPEC §11.1). It is a small, separate tree and stays fully
-			// expanded per entry even when the worktree itself collapses to a
-			// directory unit.
+			// (SPEC §11.1). Measure its bounded expansion for both policies:
+			// nonjudged plans retain the entries, while judged native removal
+			// binds its root and charges the same bytes on the directory unit.
 			var adminActions []Action
 			if destroysWorktree {
 				leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
@@ -379,7 +382,24 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 					for i := range adminActions {
 						adminActions[i].CandidateRoot, adminActions[i].Scope = path, ScopeAdministrative
 					}
-					actions = append(actions, adminActions...)
+					if class.Judgment != nil {
+						if len(actions) != 1 || actions[0].Path != path || actions[0].Operation != "remove_directory" {
+							return Artifact{}, fmt.Errorf("class %s target %s judged worktree is not a directory unit", className, path)
+						}
+						actions[0].ExpectedAdministrativeRoot = admin
+						// Keep the same conservative total byte charge. Admin
+						// entries are measured and validated, but native removal
+						// owns them rather than spending action items on noops.
+						for _, action := range adminActions {
+							if action.Metadata.SizeBytes < 0 || actions[0].Metadata.SizeBytes > math.MaxInt64-action.Metadata.SizeBytes {
+								return Artifact{}, fmt.Errorf("class %s target %s administrative byte total overflow", className, path)
+							}
+							actions[0].Metadata.SizeBytes += action.Metadata.SizeBytes
+						}
+						adminActions = nil
+					} else {
+						actions = append(actions, adminActions...)
+					}
 				}
 			}
 			if len(actions) == 0 {
@@ -394,6 +414,9 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			}
 			collapsed := false
 			collapseToDirectoryUnit := func() (bool, error) {
+				if len(actions) == 1 && actions[0].ExpectedAdministrativeRoot != "" {
+					return false, nil
+				}
 				if collapsed || expansionBytes > artifact.Limits.MaxActionBytes {
 					return collapsed, nil
 				}

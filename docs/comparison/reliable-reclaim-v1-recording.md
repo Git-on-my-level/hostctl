@@ -154,6 +154,32 @@ on native `ls-remote` exit 128; the cause was not captured. The committed
 the completed run, as recorded in
 `reliable-reclaim-v1-preparation-20261002T194143Z.json`.
 
+The next candidate adds an after-only Swift dependency exercise with a native
+linked synthetic worktree, tracked `Package.swift`, and ignored
+`.build/checkouts`. Its exact `posthog-ios/.npmrc` digest must admit the complete
+generated candidate on Darwin under the existing dependency policy. Synthetic
+GRDB deep test certificates, a Sparkle public-key-shaped fixture, and deeper
+Firebase credential-name entries reproduce that bounded policy's context;
+their inclusion does not establish credential assurance beyond the existing
+depth-two scope. Changed proof bytes and a store-root `.env` must each withhold
+planning and refuse the frozen apply. After restoring the exact fixture,
+Darwin must remove only `checkouts` and retain the source worktree, registration,
+and tracked manifest. Linux must keep the dependency tree with an explicit
+unsupported proof-verification reason. The synthetic class uses age zero to
+isolate credential-context behavior from fresh native ctime.
+
+Timeout and recovery-reporting failures use the separate fault-injected native
+Go tests `TestRemovalFailurePreservesRecoveryAndMutationEvidence` and
+`TestApplyAndAutoReportPartiallyChangedNativeRemoval`, plus VCS timeout tests.
+Those tests exercise native-removal errors, recovery-bundle paths, schema-valid
+`mutation_uncertain` reporting, and absence of false applied-byte accounting.
+The comparison driver does not induce an actual native Git timeout: killing a
+deletion midway would add a nondeterministic fault and no stronger controlled
+evidence. The new successful Swift apply asserts `mutation_uncertain:false`.
+Failure reporting remains unit-backed evidence; successful native CLI behavior
+remains independently recorded by the committed recipes. No next-candidate
+source or binary has yet been accepted by updating these files.
+
 The remaining disposable trees and isolated runtime receipts are kept for
 inspection after recording. Ordinary workspaces, ordinary host runtime state,
 and native services are outside this exercise. Operational cleanup and fleet

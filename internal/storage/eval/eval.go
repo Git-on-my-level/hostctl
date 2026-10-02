@@ -1142,7 +1142,16 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		c.Reason = "exact_pin"
 		return c, false, false, nil
 	}
-	if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+	// Preservation probes cannot admit a tree whose judgment already withholds
+	// it. Defer their tracked-attribute/status work until a current reclaim
+	// verdict could be consumed; every potential admission and final remover
+	// still performs the full guard. This avoids probing an entire large class
+	// before judge's bounded evidence window can even start.
+	potentialAdmission := class.Judgment == nil
+	if class.Judgment != nil && report != nil && report.judgment != nil {
+		potentialAdmission = report.judgment.Evaluate(path).Decision == "reclaim"
+	}
+	if potentialAdmission && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 		if err != nil {
 			c.Reason = "worktree_registration_indeterminate:" + err.Error()

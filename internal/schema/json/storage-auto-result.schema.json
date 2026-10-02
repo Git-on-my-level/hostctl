@@ -21,6 +21,7 @@
   "properties": {
     "dry_run": {"const": false},
     "mutated": {"type": "boolean"},
+    "mutation_uncertain": {"type": "boolean", "description": "Directory removal failed after it was issued; partial target tree or native worktree registration mutation remains possible. Absent means false."},
     "plan_origin": {"const": "in-process"},
     "plan": {"$ref": "hostctl/storage-plan/2.0"},
     "validation": {

@@ -27,6 +27,7 @@ type autoResult struct {
 	Maintenance        *maintenance.State     `json:"maintenance,omitempty"`
 	DryRun             bool                   `json:"dry_run"`
 	Mutated            bool                   `json:"mutated"`
+	MutationUncertain  bool                   `json:"mutation_uncertain,omitempty"`
 	PlanOrigin         string                 `json:"plan_origin"`
 	Plan               storageplan.Artifact   `json:"plan"`
 	Validation         applyValidation        `json:"validation"`
@@ -91,7 +92,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	defer func() {
 		if err := admissionStore.Complete(admissionAttempt, admissionOutcome, returnExit, admissionCode, a.Now()); err != nil {
 			details := map[string]any{"error": err.Error()}
-			if result, ok := returned.Result.(autoResult); ok && (result.Mutated || result.Summary.Applied > 0 || returnExit == contract.ExitPartial) {
+			if result, ok := returned.Result.(autoResult); ok && (result.Mutated || result.MutationUncertain || result.Summary.Applied > 0 || returnExit == contract.ExitPartial) {
 				// Preserve the completed result and report partial because the
 				// cleanup may already have changed the host, even though its
 				// terminal admission receipt could not be published.
@@ -140,7 +141,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		}
 		defer func() {
 			completion := maintenance.Completion{ExitCode: returnExit, Details: autoOutcomeDetails(returned)}
+			mutationPossible := false
 			if result, ok := returned.Result.(autoResult); ok {
+				mutationPossible = result.Mutated || result.MutationUncertain
 				completion.Applied = result.Summary.Applied
 				completion.ObservedBytes = result.Summary.ObservedBytes
 				completion.BacklogKnown = backlogCoverageComplete && result.Validation.Passed
@@ -149,7 +152,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			state, err := store.Finish(held, envelope.RequestID, completion, a.Now())
 			if err != nil {
 				code := contract.ExitOperational
-				if completion.Applied > 0 {
+				if mutationPossible || completion.Applied > 0 {
 					code = contract.ExitPartial
 				}
 				returnExit = returned.Fail(code, "maintenance_state_unavailable", "maintenance completion could not be recorded; inspect the operational journal before retrying", map[string]any{"error": err.Error()})
@@ -334,6 +337,7 @@ func autoResultFrom(artifact storageplan.Artifact, existing any, capabilities co
 	}
 	out.DryRun = result.DryRun
 	out.Mutated = result.Mutated
+	out.MutationUncertain = result.MutationUncertain
 	out.Validation = result.Validation
 	if out.Validation.Refusals == nil {
 		out.Validation.Refusals = []applyRefusal{}

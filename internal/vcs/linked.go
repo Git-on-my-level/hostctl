@@ -186,9 +186,9 @@ func removeLinked(ctx context.Context, path string, judged bool) error {
 		}
 	}
 	args = append(args, "--", path)
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, gittool.Path, args...)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), nativeRemovalTimeout(ctx), gittool.Path, args...)
 	if err != nil {
-		return fmt.Errorf("git worktree remove -- %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
+		return nativeRemovalFailure(fmt.Errorf("git worktree remove -- %s: %w\n%s", path, err, strings.TrimSpace(string(out))))
 	}
 	return nil
 }

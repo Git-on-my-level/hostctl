@@ -3,6 +3,7 @@ package judgment
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"hostctl/internal/vcs/gittool"
 	"os"
 	"os/exec"
@@ -312,5 +313,221 @@ func TestPublishCarriesHostRetentionAndUncertaintyWithoutRenewal(t *testing.T) {
 		if v.JudgedAt != old {
 			t.Fatal("retention TTL renewed")
 		}
+	}
+}
+
+func TestPublishCheckpointsHostBeforeSlowModel(t *testing.T) {
+	for _, outcome := range []string{"success", "malformed", "substituted", "interrupted"} {
+		t.Run(outcome, func(t *testing.T) {
+			now := time.Now().UTC()
+			path := filepath.Join(t.TempDir(), "judgment.json")
+			policy := []byte("policy")
+			host := Verdict{Path: "/work/host", Source: SourceHost, Decision: "reclaim", Reason: "host verified", StateDigest: Digest([]byte("host")), RemoteEvidence: []string{"verified host citation"}}
+			e := Evidence{Path: "/work/model", StateDigest: Digest([]byte("model")), RemoteEvidence: []string{"verified model citation"}}
+			model := Verdict{Path: e.Path, Decision: "reclaim", Reason: "verified", StateDigest: e.StateDigest, RemoteEvidence: e.RemoteEvidence}
+			old := now.Add(-time.Duration(DefaultTTL)*time.Second + 30*time.Second).Format(time.RFC3339Nano)
+			carry := []Verdict{}
+			for _, decision := range []string{"reclaim", "retain", "uncertain"} {
+				carry = append(carry, Verdict{Path: "/work/carried-host-" + decision, Source: SourceHost, Decision: decision, Reason: "earlier host", StateDigest: Digest([]byte(decision)), RemoteEvidence: []string{"earlier citation"}, JudgedAt: old})
+			}
+			for _, source := range []string{SourceModel, ""} {
+				carry = append(carry, Verdict{Path: "/work/carried-model-" + source, Source: source, Decision: "reclaim", Reason: "earlier model", StateDigest: Digest([]byte("carried")), RemoteEvidence: []string{"earlier model citation"}, JudgedAt: old})
+			}
+			attested := Publisher{Provider: "zai", Model: "glm-5.3-flash"}
+			providerModel := attested.Model
+			if outcome == "substituted" {
+				providerModel = "substitute"
+			}
+			answer := stream(t, attested.Provider, providerModel, []Verdict{model})
+			if outcome == "malformed" {
+				answer = stream(t, attested.Provider, providerModel, nil)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			started := make(chan struct{}, 1)
+			release := make(chan struct{})
+			defer func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			}()
+			type result struct {
+				d    Document
+				code string
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				d, code, err := Publish(ctx, path, "test", policy, []Evidence{e}, []Verdict{host}, carry, attested, e.Path, now, func([]Evidence) []byte {
+					select {
+					case started <- struct{}{}:
+					default:
+					}
+					select {
+					case <-ctx.Done():
+						return nil
+					case <-release:
+						return answer
+					}
+				})
+				done <- result{d, code, err}
+			}()
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("model callback never started")
+			}
+			p := Read(path, "test", Digest(policy), now, 0)
+			if !p.Answering || p.Document.Publisher != HostPublisher || len(p.Document.Verdicts) != 4 || p.Document.GeneratedAt != now.Format(time.RFC3339Nano) || p.Document.TTLSeconds != DefaultTTL || p.Document.LastPath != e.Path || p.Document.ModelFailure != "" {
+				t.Fatalf("checkpoint while model is blocked: %+v", p)
+			}
+			if p.Evaluate(host.Path).Decision != "reclaim" || p.Evaluate(e.Path).Decision == "reclaim" {
+				t.Fatalf("checkpoint admitted pending model work or withheld verified host work: %+v", p.Document)
+			}
+			later := Read(path, "test", Digest(policy), now.Add(31*time.Second), 0)
+			for _, v := range p.Document.Verdicts {
+				if v.Source != SourceHost {
+					t.Fatalf("model verdict re-attested by checkpoint: %+v", v)
+				}
+				if v.Path == host.Path {
+					if v.JudgedAt != now.Format(time.RFC3339Nano) {
+						t.Fatal("fresh host judgment did not use captured timestamp")
+					}
+				} else if v.JudgedAt != old || !later.Expired(v) {
+					t.Fatalf("carried host TTL renewed by checkpoint: %+v", v)
+				}
+			}
+			if outcome == "interrupted" {
+				cancel()
+			} else {
+				close(release)
+			}
+			var got result
+			select {
+			case got = <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("publisher did not finish")
+			}
+			p = Read(path, "test", Digest(policy), now, 0)
+			if !p.Answering || p.Evaluate(host.Path).Decision != "reclaim" {
+				t.Fatalf("final document lost host checkpoint: %s %v %+v", got.code, got.err, p)
+			}
+			if outcome == "success" {
+				if got.err != nil || got.code != "" || p.Document.Publisher != attested || p.Evaluate(e.Path).Decision != "reclaim" {
+					t.Fatalf("verified final reconciliation changed: %+v %s %v", p, got.code, got.err)
+				}
+			} else if got.err == nil || p.Evaluate(e.Path).Decision == "reclaim" || p.Document.ModelFailure != got.code {
+				t.Fatalf("failed model admitted new work or hid failure: %+v %s %v", p, got.code, got.err)
+			}
+			for _, v := range carry {
+				if got.code == "judgment_publisher_model_mismatch" && v.Source != SourceHost {
+					if p.Evaluate(v.Path).Decision == "reclaim" {
+						t.Fatal("model substitution restored a model carry")
+					}
+					continue
+				}
+				found := false
+				for _, final := range p.Document.Verdicts {
+					if final.Path == v.Path {
+						found = true
+						if final.JudgedAt != old || final.Source != v.Source {
+							t.Fatalf("final carry timestamp/source changed: %+v", final)
+						}
+					}
+				}
+				if !found {
+					t.Fatalf("final reconciliation lost original carry: %+v", v)
+				}
+			}
+		})
+	}
+}
+
+func TestPublicationFailureReportsActualAtomicWriteState(t *testing.T) {
+	for _, kind := range []string{"checkpoint_before_rename", "checkpoint_after_rename", "final_before_rename", "final_after_rename", "final_without_checkpoint"} {
+		t.Run(kind, func(t *testing.T) {
+			now := time.Now().UTC()
+			path := filepath.Join(t.TempDir(), "judgment.json")
+			policy := []byte("policy")
+			old := Document{Protocol: Protocol, AuthorityID: "test", GeneratedAt: now.Add(-time.Hour).Format(time.RFC3339Nano), TTLSeconds: DefaultTTL, PolicyDigest: Digest(policy), Publisher: HostPublisher, Verdicts: []Verdict{}}
+			if err := Write(path, old); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := []Verdict{{Path: "/work/host", Source: SourceHost, Decision: "retain", Reason: "host retains", RemoteEvidence: []string{}}}
+			if kind == "final_without_checkpoint" {
+				host = nil
+			}
+			e := Evidence{Path: "/work/model", StateDigest: Digest([]byte("model"))}
+			answer := stream(t, "zai", "glm-5.3-flash", []Verdict{{Path: e.Path, Decision: "retain", Reason: "model retains", StateDigest: e.StateDigest, RemoteEvidence: []string{}}})
+			injected := errors.New("injected atomic write failure")
+			writes, modelCalls := 0, 0
+			writer := func(path string, d Document) error {
+				writes++
+				failAt := 2
+				if strings.HasPrefix(kind, "checkpoint") || kind == "final_without_checkpoint" {
+					failAt = 1
+				}
+				if writes != failAt {
+					return Write(path, d)
+				}
+				if strings.HasSuffix(kind, "after_rename") {
+					return writeDocument(path, d, os.Rename, func(string) error { return injected })
+				}
+				return writeDocument(path, d, func(string, string) error { return injected }, syncDocumentDirectory)
+			}
+			published, code, err := publish(context.Background(), path, "test", policy, []Evidence{e}, host, nil, Publisher{}, "", now, func([]Evidence) []byte { modelCalls++; return answer }, writer)
+			var failure *PublicationFailure
+			if code != "judgment_document_invalid" || !errors.Is(err, injected) || !errors.As(err, &failure) {
+				t.Fatalf("write failure shape: %s %v", code, err)
+			}
+			wantWritten := kind != "checkpoint_before_rename" && kind != "final_without_checkpoint"
+			wantDurable := kind == "final_before_rename"
+			wantStage := "final"
+			if strings.HasPrefix(kind, "checkpoint") {
+				wantStage = "checkpoint"
+				if modelCalls != 0 {
+					t.Fatal("model ran after failed checkpoint write")
+				}
+			} else if modelCalls != 1 {
+				t.Fatalf("model calls=%d", modelCalls)
+			}
+			if failure.DocumentWritten != wantWritten || failure.DurabilityConfirmed != wantDurable || failure.Stage != wantStage {
+				t.Fatalf("failure status=%+v want written=%v durable=%v stage=%s", failure, wantWritten, wantDurable, wantStage)
+			}
+			p := Read(path, "test", Digest(policy), now, 0)
+			if !p.Answering {
+				t.Fatalf("atomic write left unusable document: %+v", p)
+			}
+			if !wantWritten {
+				if len(published.Verdicts) != 0 || published.Protocol != "" {
+					t.Fatalf("failed publication returned an unwritten document: %+v", published)
+				}
+				after, _ := os.ReadFile(path)
+				if string(before) != string(after) {
+					t.Fatal("failed first rename changed previous document")
+				}
+			} else if kind != "final_after_rename" && (len(p.Document.Verdicts) != 1 || p.Document.Publisher != HostPublisher || p.Document.Verdicts[0].Source != SourceHost) {
+				t.Fatalf("successful checkpoint was not retained: %+v", p.Document)
+			} else if kind == "final_after_rename" && (len(p.Document.Verdicts) != 2 || p.Document.Publisher == HostPublisher) {
+				t.Fatalf("post-rename failure did not report visible verified final document: %+v", p.Document)
+			}
+			if wantWritten {
+				got, _ := json.Marshal(published)
+				actual, _ := json.Marshal(p.Document)
+				if string(got) != string(actual) {
+					t.Fatalf("returned document differs from visible document: returned=%s actual=%s", got, actual)
+				}
+			}
+			matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".judgment-*"))
+			if err != nil || len(matches) != 0 {
+				t.Fatalf("temporary judgment files leaked: %v %v", matches, err)
+			}
+		})
 	}
 }
