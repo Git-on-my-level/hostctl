@@ -8,10 +8,10 @@ as `bundle` in the same directory. Verify the driver digest against its committe
 copy. Neither a Go test nor a cross-compiled executable is native acceptance.
 
 The fixture uses the real public `cli/cli` repository and public GitHub metadata.
-PR 14577 has exact original HEAD
-`2d3d20f04058f7b598e41c237105cb85c585c24b`, squash merge
-`6fc1c29d5477bfe71da7af290eb481c0df7811f1`, and merged time
-`2026-10-02T16:05:08Z`. PR 14580 is an open exact-head task at
+PR 14441 has exact original HEAD
+`6dcd7d36c914843c4c8bd695299c6804d6bf24a0`, squash merge
+`97de969621be4915a607fcbb6e8e63a72494e138`, and merged time
+`2026-09-14T13:03:21Z`. PR 14580 is an open exact-head task at
 `5f85ec828f6d2fe28d81ba71a61b8a2181edfb6a`, preserved on origin's
 `bagtoad/artifact-restore-version` branch. The driver independently reads the
 actual API, native `ls-remote`, and Git ancestry. Any changed public fixture
