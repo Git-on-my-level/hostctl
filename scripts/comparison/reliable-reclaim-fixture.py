@@ -391,12 +391,12 @@ def safety_exercise():
                 'remote_evidence': ['Synthetic HEAD independently preserved in local bare origin: ' + git(candidate, 'rev-parse', 'HEAD')]}]})
         return observed
 
-    def inventory(expected):
+    def inventory(expected, retained_reason='judgment_state_changed'):
         out = cli('storage', 'inventory', '--matched-set')
         row = out['result']['matched_set']['classes'][0]
         assert row['matched_paths'] == [str(candidate)] and row['eligible_candidates'] == expected
         if expected == 0:
-            assert any('judgment_state_changed' in item['reason'] for item in row['retained']), 'retention must cite the changed local binding'
+            assert any(retained_reason in item['reason'] for item in row['retained']), 'retention must cite the native safety gate'
         return out
 
     def plan(name):
@@ -415,7 +415,7 @@ def safety_exercise():
         (candidate / 'tracked.txt').write_bytes(b'concealed synthetic change\n')
         assert not git(candidate, 'status', '--porcelain=v1'), 'hidden-index fixture did not conceal status'
         snap = snapshot(); assert not snap['ok'] and 'index flags' in snap['problem']
-        results[flag] = {'snapshot': snap, 'inventory': inventory(0)}
+        results[flag] = {'snapshot': snap, 'inventory': inventory(0, 'worktree_patch_not_preservable')}
         assert candidate.exists()
         git(candidate, 'update-index', '--no-' + flag, 'tracked.txt')
         git(candidate, 'checkout', '--', 'tracked.txt')

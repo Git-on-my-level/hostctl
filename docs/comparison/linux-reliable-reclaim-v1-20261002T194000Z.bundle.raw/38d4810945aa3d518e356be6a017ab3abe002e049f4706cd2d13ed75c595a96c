@@ -1,0 +1,10 @@
+CAPTURE FAILED: /usr/bin/python3 /tmp/hostctl-reliable-reclaim/fixture.py safety-exercise exited 1: Traceback (most recent call last):
+  File "/tmp/hostctl-reliable-reclaim/fixture.py", line 491, in <module>
+    safety_exercise()
+  File "/tmp/hostctl-reliable-reclaim/fixture.py", line 418, in safety_exercise
+    results[flag] = {'snapshot': snap, 'inventory': inventory(0)}
+                                                    ^^^^^^^^^^^^
+  File "/tmp/hostctl-reliable-reclaim/fixture.py", line 399, in inventory
+    assert any('judgment_state_changed' in item['reason'] for item in row['retained']), 'retention must cite the changed local binding'
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: retention must cite the changed local binding
