@@ -1,0 +1,23 @@
+{
+  "protocol": "judgment-v1",
+  "authority_id": "safety-fixture-seeded",
+  "generated_at": "2026-10-02T19:43:28Z",
+  "ttl_seconds": 3600,
+  "policy_digest": "0a8972c792fd03be7fc909bc8909989d74f7fc8e165b2df301f1fe7a788a0e16",
+  "publisher": {
+    "provider": "hostctl",
+    "model": "host-evidence-v1"
+  },
+  "verdicts": [
+    {
+      "path": "/private/tmp/hostctl-reliable-reclaim/safety/trees/case",
+      "decision": "reclaim",
+      "source": "host",
+      "state_digest": "91a7f8604681b4d581db0e66c5f09ff13d3b582c3ecae513c4b4941459fc1a81",
+      "reason": "Controlled synthetic external admission; does not attest actual publisher behavior.",
+      "remote_evidence": [
+        "Synthetic HEAD independently preserved in local bare origin: 957f8b094cd8acf2796d1bf3c815a28224d6af2c"
+      ]
+    }
+  ]
+}

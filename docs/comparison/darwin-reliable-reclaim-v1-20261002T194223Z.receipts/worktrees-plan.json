@@ -1,0 +1,247 @@
+{
+  "schema_version": "2.0",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "class": "storage",
+  "adapter_id": "storage/darwin-apfs",
+  "adapter_version": "0.1.0",
+  "hostctl_major_version": "0",
+  "created_at": "2026-10-02T19:42:54Z",
+  "expires_at": "2026-10-02T20:12:54Z",
+  "prescription": {
+    "source": "/private/tmp/hostctl-reliable-reclaim/config",
+    "digest": "sha256:0d91e723b391f8eee15703cc4a93c56f1bd198baf0f8d9ff2a4c43dffab76192",
+    "commit": "b0ec981ce3ff798c03be914169001d94f8423fc3",
+    "clean": true
+  },
+  "capability_digest": "sha256:f9b960ad3ca0835edd6c06fae24838385a45e5a3d657d05e14b4f57828dc6114",
+  "storage_classes": [
+    "worktrees"
+  ],
+  "class_selector_digests": {
+    "worktrees": "sha256:0fd9cad6890183b6d58e0567c7ac160a55d6a11fac02fc7c7e0b128908127893"
+  },
+  "class_counts": {
+    "worktrees": {
+      "matched_candidates": 7,
+      "eligible_candidates": 1,
+      "planned_candidates": 1,
+      "planned_actions": 11,
+      "vanished_candidates": 0,
+      "truncated": false,
+      "truncation_reasons": []
+    }
+  },
+  "pressure": {
+    "tier": "normal",
+    "observed_at": "2026-10-02T19:42:54.166732Z",
+    "capacity_kind": "apfs_container",
+    "capacity_reference": "disk3",
+    "free_bytes": 50763280384,
+    "critical_free_gib": 1,
+    "critical_free_bytes": 1073741824
+  },
+  "age_selections": {
+    "worktrees": {
+      "idle_min_age_hours": 24,
+      "selected_min_age_hours": 24,
+      "source": "idle"
+    }
+  },
+  "actions": [
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "path": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474370140"
+      },
+      "metadata": {
+        "mode": 2147484141,
+        "size_bytes": 23599862,
+        "modified_at": "2026-09-30T19:41:25.595641136Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean/logs/HEAD",
+      "operation": "remove_file",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474370152"
+      },
+      "metadata": {
+        "mode": 420,
+        "size_bytes": 146,
+        "modified_at": "2026-10-02T19:41:21.812215179Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean/FETCH_HEAD",
+      "operation": "remove_file",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474430801"
+      },
+      "metadata": {
+        "mode": 420,
+        "size_bytes": 29733,
+        "modified_at": "2026-10-02T19:42:10.322694718Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean/HEAD",
+      "operation": "remove_file",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474370148"
+      },
+      "metadata": {
+        "mode": 420,
+        "size_bytes": 41,
+        "modified_at": "2026-10-02T19:41:21.809889532Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean/ORIG_HEAD",
+      "operation": "remove_file",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474373033"
+      },
+      "metadata": {
+        "mode": 420,
+        "size_bytes": 41,
+        "modified_at": "2026-10-02T19:41:22.165410937Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean/commondir",
+      "operation": "remove_file",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474370144"
+      },
+      "metadata": {
+        "mode": 420,
+        "size_bytes": 6,
+        "modified_at": "2026-10-02T19:41:21.809353194Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean/gitdir",
+      "operation": "remove_file",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474370142"
+      },
+      "metadata": {
+        "mode": 420,
+        "size_bytes": 62,
+        "modified_at": "2026-10-02T19:41:21.809055566Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean/index",
+      "operation": "remove_file",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474370214"
+      },
+      "metadata": {
+        "mode": 420,
+        "size_bytes": 161328,
+        "modified_at": "2026-10-02T19:41:22.164816848Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean/logs",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474370151"
+      },
+      "metadata": {
+        "mode": 2147484141,
+        "size_bytes": 96,
+        "modified_at": "2026-10-02T19:41:21.810081742Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean/refs",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474370147"
+      },
+      "metadata": {
+        "mode": 2147484141,
+        "size_bytes": 64,
+        "modified_at": "2026-10-02T19:41:21.809552404Z"
+      }
+    },
+    {
+      "class": "worktrees",
+      "candidate_root": "/private/tmp/hostctl-reliable-reclaim/trees/merged-clean",
+      "scope": "administrative",
+      "path": "/private/tmp/hostctl-reliable-reclaim/repo/.git/worktrees/merged-clean",
+      "operation": "remove_directory",
+      "expected_filesystem_device": "16777230",
+      "target_identity": {
+        "device": "16777230",
+        "inode": "474370136"
+      },
+      "metadata": {
+        "mode": 2147484141,
+        "size_bytes": 320,
+        "modified_at": "2026-10-02T19:42:09.520961019Z"
+      }
+    }
+  ],
+  "limits": {
+    "max_action_items": 10000,
+    "max_action_bytes": 2147483648,
+    "planned_action_items": 11,
+    "planned_action_bytes": 23791699,
+    "truncated": false,
+    "reasons": []
+  },
+  "digest": "sha256:2bb61e63706c79db2bf40d5adbe6ed3f00d87ee4ce5d179a3276d0a589b471b7"
+}

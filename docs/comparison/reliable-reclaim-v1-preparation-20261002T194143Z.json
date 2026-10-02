@@ -1,0 +1,29 @@
+{
+  "operation": "final-candidate-native-preparation",
+  "platform": "Darwin",
+  "source_binary_revision": "d65abec7dce9bd4c58630ea6c9ad38b82e86e2ec",
+  "recipe_driver_commit": "1f82309",
+  "native_git": "/usr/bin/git",
+  "observed_failure": {
+    "command": [
+      "git",
+      "-C",
+      "/tmp/hostctl-reliable-reclaim/repo",
+      "ls-remote",
+      "--quiet",
+      "origin",
+      "refs/heads/bagtoad/artifact-restore-version"
+    ],
+    "exit": 128,
+    "phase": "finish_setup independent native proof reread",
+    "underlying_git_stderr": "not forwarded by fixture; cause unclassified"
+  },
+  "recovery": {
+    "operation": "finish-setup",
+    "expected_binary_sha256": "c825696648ef378aa58f7d8cdb3b7719ebf74dc775f25fb04455c9b589a02043",
+    "expected_driver_sha256": "ea67bd45df12239e53f7b176d97c661daad02c7fa3d42336b79bfce31df07d71",
+    "result": "all prepared path/config bindings, fresh public metadata and Git advertisement, exact binary/driver and inventory independently reverified before recording"
+  },
+  "accepted_bundle": "darwin-reliable-reclaim-v1-20261002T194223Z.bundle.json",
+  "production_mutation": false
+}

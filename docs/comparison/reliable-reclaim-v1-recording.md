@@ -120,6 +120,40 @@ worktree removal succeeded, then the old generated fixture's age threshold
 produced an empty plan. Those bundles do not establish acceptance for subsequent
 safety fixes; final-source binaries require fresh fixtures and new recordings.
 
+The first final-candidate attempt, stored under the `20261002T194000Z` batch
+label, also preserves incomplete bundles from both platforms. All four native
+inventory comparisons agreed. Darwin's clean removal and complete generated
+fixture exercise succeeded. The safety exercise then observed correct hidden
+index retention with `worktree_patch_not_preservable`; the driver had incorrectly
+required the later `judgment_state_changed` gate. The corrected driver requires
+the actual hidden-index safety reason and keeps the changed-binding requirement
+for the dirty-byte case. This assertion correction requires another committed
+driver and fresh recording, without changing the candidate binary. Bundle
+interval timestamps, rather than the batch filename, state actual capture time.
+
+The completed final-source recordings are
+`darwin-reliable-reclaim-v1-20261002T194223Z.bundle.json` and
+`linux-reliable-reclaim-v1-20261002T194143Z.bundle.json`. Both record
+`complete:true`, four equal comparisons, tracked clean recipes from `1f82309`,
+and unchanged structural inventory digests. Both pass `scripts/check-bundle`;
+every retrieved raw payload's digest matches its filename. The candidate source
+is clean `d65abec7dce9bd4c58630ea6c9ad38b82e86e2ec` (`v0.5.31`), and the
+helper and candidate hashes independently matched staged artifacts before setup.
+All explicit CLI receipts are beside each bundle in its `.receipts/` directory.
+
+Both platforms passed hidden-index refusal and dirty-byte binding invalidation
+with identical porcelain and root mtime. Darwin additionally passed clean
+non-force removal, all generated credential fixture boundaries, and dirty
+salvage with manifest/hash/readback verification plus native patch restore check.
+Linux recorded unsupported mutation and preserved both ordinary and dirty
+fixture trees; its successful recording does not claim mutation parity.
+The controlled safety authority remains explicitly fixture-seeded, without
+claiming real publisher admission for dirty work. Darwin preparation once stopped
+on native `ls-remote` exit 128; the cause was not captured. The committed
+`finish-setup` verifier rechecked all bindings and fresh public evidence before
+the completed run, as recorded in
+`reliable-reclaim-v1-preparation-20261002T194143Z.json`.
+
 The remaining disposable trees and isolated runtime receipts are kept for
 inspection after recording. Ordinary workspaces, ordinary host runtime state,
 and native services are outside this exercise. Operational cleanup and fleet
