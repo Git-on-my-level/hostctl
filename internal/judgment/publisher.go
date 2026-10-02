@@ -22,20 +22,22 @@ import (
 )
 
 type Evidence struct {
-	Path           string   `json:"path"`
-	DirectoryMtime string   `json:"directory_mtime"`
-	ApparentSize   int64    `json:"inode_apparent_size"`
-	Head           string   `json:"head"`
-	Status         string   `json:"status_sb"`
-	AheadBehind    string   `json:"ahead_behind"`
-	StateDigest    string   `json:"state_digest"`
-	RemoteEvidence []string `json:"remote_evidence"`
-	Problem        string   `json:"problem,omitempty"`
+	Path             string   `json:"path"`
+	DirectoryMtime   string   `json:"directory_mtime"`
+	ApparentSize     int64    `json:"inode_apparent_size"`
+	Head             string   `json:"head"`
+	Status           string   `json:"status_sb"`
+	AheadBehind      string   `json:"ahead_behind"`
+	StateDigest      string   `json:"state_digest"`
+	RemoteEvidence   []string `json:"remote_evidence"`
+	Completion       string   `json:"completion,omitempty"`
+	CompletionReason string   `json:"completion_reason,omitempty"`
+	Problem          string   `json:"problem,omitempty"`
 }
 
 func git(ctx context.Context, path string, args ...string) (string, error) {
-	args = append([]string{"-C", path}, args...)
-	out, err := boundedexec.RunWithOutputLimit(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 30*time.Second, 256<<10, gittool.Path, args...)
+	args = append([]string{"--no-replace-objects", "-c", "advice.graftFileDeprecated=false", "-C", path}, args...)
+	out, err := boundedexec.RunWithOutputLimit(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_GRAFT_FILE=/dev/null"), 30*time.Second, 256<<10, gittool.Path, args...)
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -83,6 +85,10 @@ func Snapshot(ctx context.Context, path string) (Evidence, error) {
 // Collect performs at most one fetch for each shared repository in a judge run.
 // Ref containment is checked locally only after that fetch succeeded.
 func Collect(ctx context.Context, path string, fetched map[string]error) Evidence {
+	return collect(ctx, path, "origin", fetched, nil)
+}
+
+func collect(ctx context.Context, path, remote string, fetched map[string]error, collector *Collector) Evidence {
 	e, err := Snapshot(ctx, path)
 	if err != nil {
 		e.Problem = "local evidence unavailable"
@@ -98,28 +104,69 @@ func Collect(ctx context.Context, path string, fetched map[string]error) Evidenc
 		e.Problem = "repository identity unavailable"
 		return e
 	}
-	if _, seen := fetched[common]; !seen {
-		_, fetched[common] = git(ctx, path, "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*")
-	}
-	if fetched[common] != nil {
-		e.Problem = "origin fetch failed"
+	if !remoteName.MatchString(remote) {
+		e.Problem = "prescribed remote name is unsupported"
 		return e
 	}
-	refs, err := git(ctx, path, "for-each-ref", "--format=%(refname) %(objectname)", "--contains="+e.Head, "refs/remotes/origin/")
+	identity, err := git(ctx, path, "remote", "get-url", remote)
 	if err != nil {
-		e.Problem = "origin containment unavailable"
+		e.Problem = remote + " identity unavailable"
+		return e
+	}
+	// Worktree-local Git config may select a different origin even when the
+	// object store is shared. Never reuse its fetch or completion evidence.
+	repositoryKey := common + ":" + remote + ":" + Digest([]byte(identity))
+	if _, seen := fetched[repositoryKey]; !seen {
+		_, fetched[repositoryKey] = git(ctx, path, "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--prune", remote, "+refs/heads/*:refs/remotes/"+remote+"/*")
+	}
+	if fetched[repositoryKey] != nil {
+		e.Problem = remote + " fetch failed"
+		return e
+	}
+	observationKey := repositoryKey + ":" + e.Head
+	if collector != nil {
+		if observed, ok := collector.observations[observationKey]; ok {
+			observed.apply(&e)
+			collectAheadBehind(ctx, path, &e)
+			return e
+		}
+	}
+	refs, err := git(ctx, path, "for-each-ref", "--format=%(refname) %(objectname)", "--contains="+e.Head, "refs/remotes/"+remote+"/")
+	if err != nil {
+		e.Problem = remote + " containment unavailable"
 		return e
 	}
 	for _, line := range strings.Split(refs, "\n") {
 		if strings.TrimSpace(line) != "" {
-			e.RemoteEvidence = append(e.RemoteEvidence, "origin contains "+e.Head+" via "+line)
+			e.RemoteEvidence = append(e.RemoteEvidence, remote+" contains "+e.Head+" via "+line)
 		}
 	}
+	if collector == nil {
+		collectCompletionWith(ctx, path, remote, &e, git, githubPullRequests)
+	} else {
+		collectCompletionWith(ctx, path, remote, &e, collector.gitReader(repositoryKey), collector.pullReader)
+	}
+	// Git fetch URLs can be rewritten or have multiple configured values.
+	// Bind observations to the effective first fetch URL, and refuse if that
+	// authority changed while these live reads were collected.
+	currentIdentity, identityErr := git(ctx, path, "remote", "get-url", remote)
+	if identityErr != nil || currentIdentity != identity {
+		e.Problem = "prescribed remote fetch identity changed during evidence collection"
+		e.RemoteEvidence = []string{}
+	}
+	if collector != nil {
+		collector.observations[observationKey] = observationOf(e)
+	}
+	collectAheadBehind(ctx, path, &e)
+	return e
+}
+
+func collectAheadBehind(ctx context.Context, path string, e *Evidence) {
+	var err error
 	e.AheadBehind, err = git(ctx, path, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
 	if err != nil {
 		e.AheadBehind = "unavailable: no resolvable upstream"
 	}
-	return e
 }
 func ompPath() string {
 	if p, err := exec.LookPath("omp"); err == nil {
@@ -159,11 +206,14 @@ func HostVerdict(e Evidence) (Verdict, bool) {
 		}
 		v.Decision, v.Reason = "uncertain", "host evidence incomplete: "+reason
 		return v, true
+	case e.Completion != "" && e.Completion != "concluded":
+		v.Decision, v.Reason = "retain", "work completion not established: "+e.CompletionReason
+		return v, true
 	case len(e.RemoteEvidence) == 0:
-		v.Decision, v.Reason = "retain", "no origin ref contains HEAD; work without an origin citation is never reclaimed"
+		v.Decision, v.Reason = "retain", "no verified prescribed-remote preservation citation; unrecoverable work is never reclaimed"
 		return v, true
 	case cleanStatus(e.Status):
-		v.Decision, v.Reason = "reclaim", "host-verified: tree is clean and origin contains HEAD"
+		v.Decision, v.Reason = "reclaim", "host-verified: tree is clean and prescribed remote preserves concluded work"
 		v.RemoteEvidence = []string{e.RemoteEvidence[0]}
 		return v, true
 	}
@@ -181,7 +231,7 @@ func cleanStatus(status string) bool {
 // from the host-collected origin containment observations.
 //
 // host holds this batch's host-decided verdicts and evidence the candidates
-// that need the model. carry holds earlier reclaim verdicts for candidates
+// that need the model. carry holds earlier verdicts for candidates
 // outside this batch; they keep their original judged_at, so they expire on
 // their own TTL and are never renewed. attested is the publisher that produced
 // any carried model verdict. A model failure still publishes the host verdicts
@@ -213,7 +263,7 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 	}
 	carriedModel := false
 	for _, v := range carry {
-		if v.Decision != "reclaim" || batch[v.Path] || v.JudgedAt == "" {
+		if batch[v.Path] || v.JudgedAt == "" {
 			continue
 		}
 		if v.Source != SourceHost {
@@ -396,7 +446,7 @@ func reconcileVerdicts(verdicts []Verdict, byPath map[string]Evidence) ([]Verdic
 			v.RemoteEvidence = []string{}
 		}
 		if v.Decision == "reclaim" {
-			if e.Problem != "" || len(v.RemoteEvidence) == 0 {
+			if e.Problem != "" || (e.Completion != "" && e.Completion != "concluded") || len(v.RemoteEvidence) == 0 {
 				return nil, nil, errors.New("reclaim has no verified remote evidence")
 			}
 			for _, citation := range v.RemoteEvidence {

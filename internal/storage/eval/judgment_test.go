@@ -141,3 +141,26 @@ func TestRemovalRefusalWithholdsOnlyTheUnchangedState(t *testing.T) {
 		t.Fatalf("cleared ledger = %+v, %v", ledger, err)
 	}
 }
+
+func TestRetainedJudgmentStateChangeIsVisible(t *testing.T) {
+	path, cl, now := judgmentFixture(t)
+	p := JudgmentProbe(cl, now)
+	d := p.Document
+	d.Verdicts[0].Decision = "retain"
+	d.Verdicts[0].RemoteEvidence = []string{}
+	d.Verdicts[0].Reason = "completion unresolved"
+	if err := judgment.Write(cl.Judgment.Document, d); err != nil {
+		t.Fatal(err)
+	}
+	ok, reason := judgmentGate(context.Background(), path, JudgmentProbe(cl, now))
+	if ok || !strings.Contains(reason, "completion unresolved") {
+		t.Fatalf("retention vanished: %v %s", ok, reason)
+	}
+	if err := os.WriteFile(filepath.Join(path, "new-work"), []byte("new local state"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ok, reason = judgmentGate(context.Background(), path, JudgmentProbe(cl, now))
+	if ok || !strings.HasPrefix(reason, "judgment_state_changed:") {
+		t.Fatalf("old retention described changed work: %v %s", ok, reason)
+	}
+}

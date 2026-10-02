@@ -26,15 +26,22 @@ func JudgmentProbe(class config.Class, now time.Time) judgment.Probe {
 }
 func judgmentGate(ctx context.Context, path string, p judgment.Probe) (bool, string) {
 	answer := p.Evaluate(path)
+	// A retained/uncertain diagnostic is evidence about a particular local
+	// state too. Keeping it visible across batches must not describe new work
+	// using an old classification. Missing/expired entries have no binding.
+	var current judgment.Evidence
+	if answer.StateDigest != "" {
+		var err error
+		current, err = judgment.Snapshot(ctx, path)
+		if err != nil {
+			return false, "judgment_state_changed: local evidence is unavailable"
+		}
+		if current.StateDigest != answer.StateDigest {
+			return false, "judgment_state_changed: HEAD, status, or candidate identity changed since judgment"
+		}
+	}
 	if answer.Decision != "reclaim" {
 		return false, "needs_judgment:" + answer.Code + ":" + answer.Reason
-	}
-	current, err := judgment.Snapshot(ctx, path)
-	if err != nil {
-		return false, "judgment_state_changed: local evidence is unavailable"
-	}
-	if current.StateDigest != answer.StateDigest {
-		return false, "judgment_state_changed: HEAD, status, or candidate identity changed since judgment"
 	}
 	if p.RefusalsUnreadable != "" {
 		return false, "removal_refusals_unreadable: " + p.RefusalsUnreadable

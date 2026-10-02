@@ -690,6 +690,13 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 										safety := prober.ProbeWorktreeApplySafety(action.CandidateRoot, class.VcsSynced.Remote)
 										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
 									}
+								} else if len(class.GeneratedFixtureProofs) != 0 {
+									if prober, supported := a.Storage.(StorageGeneratedFixtureProber); !supported {
+										verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: adapter cannot verify generated_fixture_proofs"}
+									} else {
+										safety := prober.ProbeApplySafetyWithGeneratedFixtures(context.Background(), action.CandidateRoot, class.GeneratedFixtureProofs)
+										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+									}
 								} else if prober, available := a.Storage.(StorageApplySafetyProber); !available {
 									verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: the adapter has no apply-time safety probe"}
 								} else {

@@ -54,6 +54,11 @@ type StorageAdapter interface {
 // platform whose apply contract is unavailable (notably Linux today) does not
 // have to pretend to implement destructive safety. A class_apply capability
 // may be supported only when the selected adapter implements this hook.
+type StorageGeneratedFixtureProber interface {
+	ProbeGeneratedFixtureCredentials(context.Context, string, []config.GeneratedFixtureProof) model.ApplySafety
+	ProbeApplySafetyWithGeneratedFixtures(context.Context, string, []config.GeneratedFixtureProof) model.ApplySafety
+}
+
 type StorageApplySafetyProber interface {
 	ProbeApplySafety(string) model.ApplySafety
 }
@@ -555,7 +560,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 		}
 		pressure := storageeval.SelectPressure(first, storage)
-		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements)
+		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements, a.Storage)
 		if planning.AckErr != nil {
 			return envelope, acknowledgementRefusal(&envelope, planning.AckErr)
 		}
@@ -594,7 +599,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 		result := inventoryResult(first)
 		if request.MatchedSet {
-			result["matched_set"] = matchedSetResult(evaluateClasses(storage, a.Now()))
+			result["matched_set"] = matchedSetResult(evaluateClassesContext(context.Background(), storage, a.Now(), nil, a.Storage))
 		}
 		envelope.Result = result
 		return envelope, contract.ExitOK
@@ -703,10 +708,10 @@ type storagePlanningProjection struct {
 // storage plan and storage doctor. It evaluates the selected classes once, applies each
 // class's own plan budget, then projects the artifact's candidate-root and
 // literal-action plan counts back into the doctor reports.
-func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[string]review.Document) storagePlanningProjection {
+func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[string]review.Document, adapters ...StorageAdapter) storagePlanningProjection {
 	reports := input.Reports
 	if reports == nil {
-		reports = evaluateClassesWithPressure(input.Storage, input.Now, input.Pressure)
+		reports = evaluateClassesContext(context.Background(), input.Storage, input.Now, input.Pressure, adapters...)
 	} else {
 		// Auto already completed class evaluation under its storage lock.
 		// Freeze that observation rather than traversing the forest twice.
@@ -1116,7 +1121,7 @@ func evaluateClassesWithPressure(storage *config.Storage, now time.Time, pressur
 	return evaluateClassesContext(context.Background(), storage, now, pressure)
 }
 
-func evaluateClassesContext(parent context.Context, storage *config.Storage, now time.Time, pressure *storageeval.PressureEvidence) map[string]storageeval.Report {
+func evaluateClassesContext(parent context.Context, storage *config.Storage, now time.Time, pressure *storageeval.PressureEvidence, adapters ...StorageAdapter) map[string]storageeval.Report {
 	if storage == nil {
 		return map[string]storageeval.Report{}
 	}
@@ -1138,6 +1143,15 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	if len(names) < workers {
 		workers = len(names)
 	}
+	var fixtureGate storageeval.GeneratedFixtureGate
+	if len(adapters) != 0 {
+		if prober, supported := adapters[0].(StorageGeneratedFixtureProber); supported {
+			fixtureGate = func(ctx context.Context, path string, proofs []config.GeneratedFixtureProof) (bool, string) {
+				verdict := prober.ProbeGeneratedFixtureCredentials(ctx, path, proofs)
+				return verdict.Safe, verdict.Code + ": " + verdict.Detail
+			}
+		}
+	}
 	trackedCache := storageeval.NewTrackedStateCache()
 	type result struct {
 		name   string
@@ -1154,9 +1168,9 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 				class := storage.Classes[name]
 				var report storageeval.Report
 				if pressure == nil {
-					report = storageeval.EvaluateContextWithCache(parent, name, class, now, nil, trackedCache)
+					report = storageeval.EvaluateContextWithCache(parent, name, class, now, nil, trackedCache, fixtureGate)
 				} else {
-					report = storageeval.EvaluateContextWithCache(parent, name, class, now, pressure, trackedCache)
+					report = storageeval.EvaluateContextWithCache(parent, name, class, now, pressure, trackedCache, fixtureGate)
 				}
 				results <- result{name: name, report: report}
 			}

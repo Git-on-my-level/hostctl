@@ -83,7 +83,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	// its absence is reported after host verdicts are published.
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
-	fetched := map[string]error{}
+	collector := judgment.NewCollector()
 	for _, name := range names {
 		cl := storage.Classes[name]
 		j := cl.Judgment
@@ -110,7 +110,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		}
 		// Discovery and gates are bounded; candidate evidence never recursively sizes trees.
 		previous := storageeval.JudgmentProbe(cl, a.Now())
-		carry, held := carriedReclaims(previous)
+		carry, held := carriedVerdicts(previous)
 		horizon := judgmentAgeHorizon(cl, report, a.Now())
 		paths := []string{}
 		seen := map[string]bool{}
@@ -171,7 +171,11 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				break
 			}
 			visited = i + 1
-			e := judgment.Collect(ctx, p, fetched)
+			remote := "origin"
+			if cl.VcsSynced != nil {
+				remote = cl.VcsSynced.Remote
+			}
+			e := collector.CollectRemote(ctx, p, remote)
 			if v, decided := judgment.HostVerdict(e); decided {
 				host = append(host, v)
 				continue
@@ -201,7 +205,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		}
 		live := map[string]bool{}
 		for _, c := range all {
-			live[c.Path] = true
+			live[c.Path] = !strings.HasPrefix(c.Reason, "judgment_state_changed:")
 		}
 		kept := carry[:0]
 		for _, v := range carry {
@@ -233,10 +237,10 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	return envelope, contract.ExitOK
 }
 
-// carriedReclaims returns the previous document's unexpired reclaim verdicts,
-// stamped with their original judgment time, and the set of their paths. An
+// carriedVerdicts returns every previous unexpired decision, stamped with its
+// original judgment time, and the set of reclaim paths to skip re-judging. An
 // unreadable or stale document carries nothing.
-func carriedReclaims(previous judgment.Probe) ([]judgment.Verdict, map[string]bool) {
+func carriedVerdicts(previous judgment.Probe) ([]judgment.Verdict, map[string]bool) {
 	held := map[string]bool{}
 	// Publish always writes DefaultTTL. A verdict issued under a shorter TTL
 	// would outlive it once carried, so such a document carries nothing.
@@ -245,14 +249,14 @@ func carriedReclaims(previous judgment.Probe) ([]judgment.Verdict, map[string]bo
 	}
 	carry := []judgment.Verdict{}
 	for _, v := range previous.Document.Verdicts {
-		if v.Decision != "reclaim" || previous.Expired(v) {
+		if previous.Expired(v) {
 			continue
 		}
 		if v.JudgedAt == "" {
 			v.JudgedAt = previous.Document.GeneratedAt
 		}
 		carry = append(carry, v)
-		held[v.Path] = true
+		held[v.Path] = v.Decision == "reclaim"
 	}
 	return carry, held
 }

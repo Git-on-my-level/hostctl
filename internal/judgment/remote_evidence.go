@@ -1,0 +1,241 @@
+package judgment
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"hostctl/internal/boundedexec"
+)
+
+// collectCompletion separates remote recovery from concluded work. A topic
+// branch remaining on a remote is not proof that its task has finished.
+// This runs only from the explicit writable judge, never from admission/apply.
+func collectCompletion(ctx context.Context, path string, e *Evidence) {
+	collectCompletionWith(ctx, path, "origin", e, git, githubPullRequests)
+}
+
+func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence, readGit func(context.Context, string, ...string) (string, error), readPulls func(context.Context, string, string) ([]pullRequestProof, error)) {
+	e.Completion = "unresolved"
+	e.CompletionReason = "HEAD is not in the live prescribed remote default branch and no supported concluded-work proof is available"
+	advertised, err := readGit(ctx, path, "ls-remote", "--symref", "--quiet", remote, "HEAD")
+	if err != nil {
+		e.Problem = "prescribed remote default branch evidence unavailable"
+		return
+	}
+	var defaultRef, defaultHead string
+	for _, line := range strings.Split(advertised, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 3 && fields[0] == "ref:" && fields[2] == "HEAD" && strings.HasPrefix(fields[1], "refs/heads/") {
+			defaultRef = fields[1]
+		}
+		if len(fields) == 2 && fields[1] == "HEAD" && objectID(fields[0]) {
+			defaultHead = fields[0]
+		}
+	}
+	if defaultRef == "" || defaultHead == "" {
+		e.Problem = "prescribed remote did not identify a live default branch"
+		return
+	}
+	// Resolving the live tip locally prevents a cached default branch from
+	// satisfying completion after a remote movement or failed fetch.
+	contained, err := ancestorWith(ctx, path, e.Head, defaultHead, readGit)
+	if err != nil {
+		e.Problem = "live prescribed remote default branch ancestry unavailable"
+		return
+	}
+	if contained {
+		e.Completion = "concluded"
+		e.CompletionReason = "HEAD is contained in the live prescribed remote default branch"
+		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s default branch %s %s contains %s", remote, defaultRef, defaultHead, e.Head))
+		return
+	}
+	remoteURL, err := readGit(ctx, path, "remote", "get-url", remote)
+	if err != nil {
+		e.Problem = "prescribed remote identity unavailable"
+		return
+	}
+	repo, supported := githubRepository(remoteURL)
+	if !supported {
+		return
+	}
+	proofs, err := readPulls(ctx, repo, e.Head)
+	if err != nil {
+		e.Problem = "prescribed remote pull request evidence unavailable: " + err.Error()
+		return
+	}
+	// An open exact-head task vetoes completion even if a historical merged
+	// pull request happens to share its head.
+	for _, p := range proofs {
+		if p.State != "open" {
+			continue
+		}
+		matches := p.HeadSHA == e.Head
+		if !matches {
+			matches, err = ancestorWith(ctx, path, e.Head, p.HeadSHA, readGit)
+			if err != nil {
+				e.Problem = "open pull request head ancestry unavailable"
+				return
+			}
+		}
+		if matches {
+			e.Completion = "open"
+			e.CompletionReason = fmt.Sprintf("prescribed remote pull request %s#%d is open at HEAD", repo, p.Number)
+			return
+		}
+	}
+	for _, p := range proofs {
+		if p.State != "closed" || p.MergedAt == "" || !objectID(p.MergeSHA) {
+			continue
+		}
+		if _, err := time.Parse(time.RFC3339, p.MergedAt); err != nil {
+			continue
+		}
+		// A squash/rebase merge preserves the change, but not the original commits.
+		// Require a head that preserves the candidate to remain advertised separately.
+		ref := fmt.Sprintf("refs/pull/%d/head", p.Number)
+		advertised, err := readGit(ctx, path, "ls-remote", "--quiet", remote, ref)
+		if err != nil {
+			e.Problem = "merged pull request head advertisement unavailable"
+			return
+		}
+		fields := strings.Fields(advertised)
+		if len(fields) != 2 || fields[0] != p.HeadSHA || fields[1] != ref {
+			continue
+		}
+		if p.HeadSHA != e.Head {
+			preserved, err := ancestorWith(ctx, path, e.Head, p.HeadSHA, readGit)
+			if err != nil {
+				e.Problem = "merged pull request original head ancestry unavailable"
+				return
+			}
+			if !preserved {
+				continue
+			}
+		}
+		merged, err := ancestorWith(ctx, path, p.MergeSHA, defaultHead, readGit)
+		if err != nil {
+			e.Problem = "merged pull request ancestry unavailable"
+			return
+		}
+		if !merged {
+			continue
+		}
+		e.Completion = "concluded"
+		e.CompletionReason = "HEAD is preserved by a merged pull request whose merge is in the live default branch"
+		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s merged pull request %s#%d head %s advertised via %s contains candidate HEAD %s; merge %s contained in %s %s; merged_at %s", remote, repo, p.Number, p.HeadSHA, ref, e.Head, p.MergeSHA, defaultRef, defaultHead, p.MergedAt))
+		return
+	}
+	e.CompletionReason = "no merged pull request with an advertised head preserving this HEAD and a preserved merge"
+}
+
+func ancestorWith(ctx context.Context, path, head, tip string, readGit func(context.Context, string, ...string) (string, error)) (bool, error) {
+	if !objectID(head) || !objectID(tip) {
+		return false, errors.New("invalid Git object identity")
+	}
+	_, err := readGit(ctx, path, "merge-base", "--is-ancestor", head, tip)
+	if err == nil {
+		return true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
+}
+
+func objectID(value string) bool {
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+var remoteName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+var repositoryPart = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// The GitHub adapter accepts credential-free effective GitHub fetch identities.
+// Enterprise/custom hosts are unsupported and remain visibly unresolved;
+// credentials and arbitrary hosts never reach gh or the evidence document.
+func githubRepository(remote string) (string, bool) {
+	var path string
+	if strings.HasPrefix(remote, "git@github.com:") {
+		path = strings.TrimPrefix(remote, "git@github.com:")
+	} else {
+		u, err := url.Parse(remote)
+		if err != nil || u.Host != "github.com" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "ssh") {
+			return "", false
+		}
+		if u.User != nil && (u.Scheme != "ssh" || u.User.String() != "git") {
+			return "", false
+		}
+		path = strings.TrimPrefix(u.Path, "/")
+	}
+	path = strings.TrimSuffix(path, ".git")
+	parts := strings.Split(path, "/")
+	if len(parts) != 2 || !repositoryPart.MatchString(parts[0]) || !repositoryPart.MatchString(parts[1]) || parts[0] == "." || parts[0] == ".." || parts[1] == "." || parts[1] == ".." {
+		return "", false
+	}
+	return path, true
+}
+
+type pullRequestProof struct {
+	Number   int    `json:"number"`
+	State    string `json:"state"`
+	MergedAt string `json:"merged_at"`
+	MergeSHA string `json:"merge_commit_sha"`
+	HeadSHA  string `json:"head_sha"`
+}
+
+func githubPullRequests(ctx context.Context, repo, head string) ([]pullRequestProof, error) {
+	gh, err := ghPath()
+	if err != nil {
+		return nil, errors.New("GitHub reader gh is unavailable")
+	}
+	endpoint := "repos/" + repo + "/commits/" + head + "/pulls?per_page=100"
+	// Only metadata enters the bounded output; descriptions, file contents,
+	// credentials and mutable title text never enter model evidence.
+	out, err := boundedexec.RunWithOutputLimit(ctx, "", append(os.Environ(), "GH_PROMPT_DISABLED=1"), 30*time.Second, 256<<10, gh, "api", "--hostname", "github.com", endpoint, "--jq", "map({number,state,merged_at,merge_commit_sha,head_sha:.head.sha})")
+	if err != nil {
+		return nil, errors.New("GitHub metadata read failed")
+	}
+	var proofs []pullRequestProof
+	if err := json.Unmarshal(out, &proofs); err != nil || proofs == nil {
+		return nil, errors.New("GitHub metadata response invalid")
+	}
+	if len(proofs) >= 100 {
+		return nil, errors.New("GitHub metadata page limit reached; completion coverage is incomplete")
+	}
+	for _, p := range proofs {
+		if p.Number <= 0 || (p.State != "open" && p.State != "closed") || !objectID(p.HeadSHA) {
+			return nil, errors.New("GitHub metadata row invalid")
+		}
+	}
+	return proofs, nil
+}
+
+// Native supervisors intentionally have a small PATH. Resolve the installed
+// reader in standard package-manager locations too, without changing that
+// environment or copying credentials into a unit.
+func ghPath() (string, error) {
+	if path, err := exec.LookPath("gh"); err == nil {
+		return path, nil
+	}
+	for _, path := range []string{"/opt/homebrew/bin/gh", "/usr/local/bin/gh"} {
+		if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 {
+			return filepath.Clean(path), nil
+		}
+	}
+	return "", errors.New("GitHub reader gh is unavailable")
+}

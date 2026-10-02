@@ -337,7 +337,9 @@ func EvaluateContext(parent context.Context, name string, class config.Class, no
 
 // EvaluateContextWithCache is EvaluateContext with an invocation-scoped cache
 // for tracked-state probes shared by concurrently evaluated classes.
-func EvaluateContextWithCache(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache) Report {
+type GeneratedFixtureGate func(context.Context, string, []config.GeneratedFixtureProof) (bool, string)
+
+func EvaluateContextWithCache(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGates ...GeneratedFixtureGate) Report {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -503,6 +505,13 @@ func EvaluateContextWithCache(parent context.Context, name string, class config.
 				// prefetch; vanishedPaths and ActiveClaim outcomes stay worker-local.
 				local := Report{judgment: report.judgment, ActiveClaim: cloneClaimProbeReport(report.ActiveClaim), candidateWorktrees: report.candidateWorktrees, trackedStates: report.trackedStates, vanishedPaths: map[string]struct{}{}}
 				candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &local)
+				if err == nil && safe && len(class.GeneratedFixtureProofs) != 0 {
+					if len(fixtureGates) == 0 || fixtureGates[0] == nil {
+						safe, candidate.Reason = false, "indeterminate:apply_safety_probe_unavailable: adapter cannot verify generated_fixture_proofs"
+					} else {
+						safe, candidate.Reason = fixtureGates[0](ctx, path, class.GeneratedFixtureProofs)
+					}
+				}
 				results[index] = candidateResult{candidate: evaluatedCandidate{candidate, safe, pinned}, err: err, report: local}
 			}
 		}()
@@ -1769,16 +1778,17 @@ func addAssertion(report *Report, name string, expected, actual any) {
 
 func selectorDigest(class config.Class) string {
 	value := struct {
-		HandlerParameters config.HandlerParameters   `json:"handler_parameters"`
-		Roots             []config.Root              `json:"roots"`
-		NameGlobs         []string                   `json:"name_globs"`
-		MinSizeBytes      int64                      `json:"min_size_bytes,omitempty"`
-		EntryTypes        []string                   `json:"entry_types,omitempty"`
-		ProtectMarkers    []string                   `json:"protect_markers"`
-		DisposableMarkers []string                   `json:"disposable_markers"`
-		Sentinels         map[string]config.Sentinel `json:"sentinels"`
-		RequireSentinels  []string                   `json:"require_sentinels"`
-	}{class.HandlerParameters, class.Roots, class.NameGlobs, class.MinSizeBytes, class.EntryTypes, class.ProtectMarkers, class.DisposableMarkers, class.Sentinels, class.RequireSentinels}
+		HandlerParameters      config.HandlerParameters       `json:"handler_parameters"`
+		Roots                  []config.Root                  `json:"roots"`
+		NameGlobs              []string                       `json:"name_globs"`
+		MinSizeBytes           int64                          `json:"min_size_bytes,omitempty"`
+		EntryTypes             []string                       `json:"entry_types,omitempty"`
+		ProtectMarkers         []string                       `json:"protect_markers"`
+		DisposableMarkers      []string                       `json:"disposable_markers"`
+		Sentinels              map[string]config.Sentinel     `json:"sentinels"`
+		RequireSentinels       []string                       `json:"require_sentinels"`
+		GeneratedFixtureProofs []config.GeneratedFixtureProof `json:"generated_fixture_proofs,omitempty"`
+	}{class.HandlerParameters, class.Roots, class.NameGlobs, class.MinSizeBytes, class.EntryTypes, class.ProtectMarkers, class.DisposableMarkers, class.Sentinels, class.RequireSentinels, class.GeneratedFixtureProofs}
 	data, _ := json.Marshal(value)
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])

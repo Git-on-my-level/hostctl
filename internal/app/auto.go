@@ -186,7 +186,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	if err := phase("evaluate"); err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 	}
-	reports := evaluateClassesContext(evalCtx, storage, a.Now(), &pressure)
+	reports := evaluateClassesContext(evalCtx, storage, a.Now(), &pressure, a.Storage)
 	storage, skipped := autoPlannableStorage(storage, reports)
 	backlogCoverageComplete = len(skipped) == 0
 	if len(skipped) > 0 && storage == nil {

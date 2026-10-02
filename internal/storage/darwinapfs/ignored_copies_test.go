@@ -94,8 +94,8 @@ func TestDotProfileEnvIsACredentialMarker(t *testing.T) {
 	requireDarwinProbeTools(t)
 	primary, worktree := ignoredCopiesFixture(t)
 	writeFixtureFile(t, filepath.Join(worktree, "app", ".dev.env"), "API_KEY=only-here\n")
-	// A judged reclaim waives unknown ignored content, so a profile env file
-	// must be recognised as a credential or it would be deleted silently.
+	// A judged reclaim retains unknown ignored content. A profile env file
+	// keeps its specific credential verdict rather than an unknown-content one.
 	if verdict := New().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe || verdict.Code != "ignored_credential_marker" || !strings.Contains(verdict.Detail, ".dev.env") {
 		t.Fatalf("judged probe did not protect app/.dev.env: %+v", verdict)
 	}

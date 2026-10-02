@@ -274,7 +274,7 @@ func TestWorktreeApplySafetyRequiresLiveCleanRegisteredRemoteContainedState(t *t
 	}
 }
 
-func TestJudgedWorktreeApplySafetyAllowsIgnoredNonArtifactAndKeepsCredentialGate(t *testing.T) {
+func TestJudgedWorktreeApplySafetyRetainsUniqueIgnoredDraftsAndCredentials(t *testing.T) {
 	requireDarwinProbeTools(t)
 	worktree := newLinkedWorktreeProbeFixture(t)
 	if err := os.WriteFile(filepath.Join(worktree, ".gitignore"), []byte(".issue-drafts/\n.env\n"), 0o600); err != nil {
@@ -291,8 +291,8 @@ func TestJudgedWorktreeApplySafetyAllowsIgnoredNonArtifactAndKeepsCredentialGate
 	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe {
 		t.Fatalf("mechanical probe should still refuse this leftover: %+v", verdict)
 	}
-	if verdict := New().ProbeJudgedWorktreeApplySafety(worktree); !verdict.Safe {
-		t.Fatalf("judged probe refused agent leftover drafts: %+v", verdict)
+	if verdict := New().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+		t.Fatalf("judged probe waived unique ignored drafts: %+v", verdict)
 	}
 	if err := os.WriteFile(filepath.Join(worktree, ".env"), []byte("TOKEN=x"), 0o600); err != nil {
 		t.Fatal(err)

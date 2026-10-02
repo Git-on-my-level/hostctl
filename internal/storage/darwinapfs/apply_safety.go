@@ -16,6 +16,7 @@ import (
 
 	"hostctl/internal/boundedexec"
 	"hostctl/internal/boundedfs"
+	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
 	"hostctl/internal/vcs"
@@ -278,14 +279,15 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 			"failure_mode": "closed",
 		}, "darwin-git-tracked-content@1"),
 		"ignored_content_probe": impl(map[string]any{
-			"mechanism":            "generated_directory_empty_tracked_and_unignored_sets_plus_shallow_credential_probe_otherwise_compact_ignored_listing",
-			"scope":                "exact_path_or_whole_subtree",
-			"allowlist":            "darwin-generated-artifacts@6",
-			"credential_scope":     "generated_root_and_direct_child_entries",
-			"credential_max_depth": 2,
-			"compiled_bundles":     "contents_exempt_under_build_roots",
-			"failure_mode":         "closed",
-		}, "darwin-git-ignored-content@8"),
+			"mechanism":                "generated_directory_empty_tracked_and_unignored_sets_plus_shallow_credential_probe_otherwise_compact_ignored_listing",
+			"scope":                    "exact_path_or_whole_subtree",
+			"allowlist":                "darwin-generated-artifacts@6",
+			"credential_scope":         "generated_root_and_direct_child_entries",
+			"credential_max_depth":     2,
+			"compiled_bundles":         "contents_exempt_under_build_roots",
+			"generated_fixture_proofs": "exact_candidate_relative_path_sha256_regular_file_max_64_KiB_no_symlink_components",
+			"failure_mode":             "closed",
+		}, "darwin-git-ignored-content@9"),
 		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
@@ -300,6 +302,10 @@ func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 }
 
 func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) model.ApplySafety {
+	return a.probeApplySafetyContext(parent, path, nil)
+}
+
+func (a *Adapter) probeApplySafetyContext(parent context.Context, path string, proofs []config.GeneratedFixtureProof) model.ApplySafety {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -311,6 +317,9 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 	info, err := os.Lstat(path)
 	if err != nil {
 		return unsafeApply("apply_probe_lstat_failed", fmt.Sprintf("exact target could not be examined: %v", err))
+	}
+	if len(proofs) != 0 && (!info.IsDir() || !generatedArtifactPath(path)) {
+		return unsafeApply("ignored_content_not_allowlisted", "fixture proofs require an exact generated directory")
 	}
 	if verdict := a.probeOpenHandlesContext(ctx, path, info.IsDir()); !verdict.Safe {
 		return verdict
@@ -366,6 +375,11 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 		return verdict
 	}
 	if repo == "" {
+		if len(proofs) != 0 {
+			if verdict := a.ProbeGeneratedFixtureCredentials(ctx, path, proofs); !verdict.Safe {
+				return verdict
+			}
+		}
 		return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "open-handle probe completed and git proved the exact target is outside a repository"}
 	}
 	rel, err := filepath.Rel(repo, path)
@@ -393,7 +407,7 @@ func (a *Adapter) ProbeApplySafetyContext(parent context.Context, path string) m
 	// not superset of prefix". Credential inspection is shallow and bounded.
 	// Broader parents use compact ignored entries to establish the allowlist.
 	if info.IsDir() && generatedArtifactPath(rel) {
-		if verdict := probeIgnoredEntryContext(ctx, repo, rel); !verdict.Safe {
+		if verdict := probeIgnoredEntryAllowing(ctx, repo, rel, generatedFixtureAllowance(ctx, repo, path, proofs)); !verdict.Safe {
 			return verdict
 		}
 		unignored, verdict := a.gitPathsContext(ctx, repo, rel, "ls-files", "-z", "--others", "--exclude-standard", "--", rel)
@@ -536,12 +550,8 @@ func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote s
 			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the worktree")
 		}
 		if verdict := probeIgnoredEntryAllowing(ctx, path, cleaned, allow); !verdict.Safe {
-			// Agent leftovers are gitignored drafts, not generated artifacts. A
-			// reclaim admission already required remote evidence; do not immortalize
-			// the tree for that junk. Credential-named ignored paths still refuse.
-			if judged && verdict.Code == "ignored_content_not_allowlisted" {
-				continue
-			}
+			// Remote containment covers committed history only. Judgment cannot
+			// waive unique ignored drafts that salvage does not preserve.
 			return verdict
 		}
 	}

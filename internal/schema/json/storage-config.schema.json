@@ -50,6 +50,7 @@
         "evaluation_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 900},
         "handler": {"enum": ["bounded_tree", "worktree_artifacts", "worktree_reclaim"]},
         "handler_parameters": {"$ref": "#/$defs/handler_parameters"},
+        "generated_fixture_proofs": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"type": "object", "additionalProperties": false, "required": ["path", "sha256"], "properties": {"path": {"type": "string", "pattern": "^([A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*|\\.[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*)(/([A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*|\\.[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*))+$"}, "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}}}},
         "roots": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/root"}},
         "name_globs": {"type": "array", "items": {"type": "string"}},
         "min_size_bytes": {"type": "integer", "minimum": 0},
@@ -128,6 +129,7 @@
         }
       },
       "allOf": [
+        {"if": {"required": ["generated_fixture_proofs"]}, "then": {"properties": {"handler": {"enum": ["bounded_tree", "worktree_artifacts"]}}}},
         {"if": {"required": ["judgment"]}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"properties": {"scope": {"const": "worktree"}}}, "age": {"properties": {"source": {"const": "self"}}}}}},
         {"if": {"properties": {"handler": {"const": "bounded_tree"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "bounded"}}}}}}}},
         {"if": {"properties": {"handler": {"const": "worktree_artifacts"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "staged_worktrees"}}}}}}}},

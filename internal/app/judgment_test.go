@@ -225,7 +225,12 @@ print(json.dumps(dict(type="message_end", message=msg)))
 		if !p.Answering {
 			t.Fatal(p)
 		}
-		seen[p.Document.Verdicts[0].Path] = true
+		// Earlier retained diagnostics are now carried rather than erased.
+		// Inspect every decision to verify that the rotating publisher still
+		// reaches the second candidate while preserving the first.
+		for _, v := range p.Document.Verdicts {
+			seen[v.Path] = true
+		}
 	}
 	if len(seen) != 2 {
 		t.Fatalf("publisher starved remaining candidates: %v", seen)
@@ -380,5 +385,35 @@ func TestJudgeDecidesFromHostEvidenceWithoutThePublisher(t *testing.T) {
 	}
 	if got := p.Evaluate(path); got.Decision == "reclaim" {
 		t.Fatalf("a tree needing the model was reclaimed without it: %+v", got)
+	}
+}
+
+func TestCarriedVerdictsPreserveRetentionWithoutRenewingItsLifetime(t *testing.T) {
+	now := time.Now().UTC()
+	path := filepath.Join(t.TempDir(), "judgment.json")
+	earlier := now.Add(-time.Hour).Format(time.RFC3339Nano)
+	d := judgment.Document{Protocol: judgment.Protocol, AuthorityID: "test", GeneratedAt: now.Format(time.RFC3339Nano), TTLSeconds: judgment.DefaultTTL, PolicyDigest: judgment.Digest([]byte("policy")), Publisher: judgment.HostPublisher, Verdicts: []judgment.Verdict{}}
+	for _, decision := range []string{"retain", "uncertain", "reclaim"} {
+		evidence := []string{}
+		if decision == "reclaim" {
+			evidence = []string{"remote proof"}
+		}
+		d.Verdicts = append(d.Verdicts, judgment.Verdict{Path: "/work/" + decision, Decision: decision, Reason: "test", RemoteEvidence: evidence, StateDigest: judgment.Digest([]byte(decision)), Source: judgment.SourceHost, JudgedAt: earlier})
+	}
+	if err := judgment.Write(path, d); err != nil {
+		t.Fatal(err)
+	}
+	p := judgment.Read(path, "test", d.PolicyDigest, now, 0)
+	carry, held := carriedVerdicts(p)
+	if len(carry) != 3 || !held["/work/reclaim"] || held["/work/retain"] || held["/work/uncertain"] {
+		t.Fatalf("carry=%+v held=%v", carry, held)
+	}
+	for _, v := range carry {
+		if v.JudgedAt != earlier {
+			t.Fatal("carrying renewed a verdict")
+		}
+	}
+	if got, _ := carriedVerdicts(judgment.Read(path, "test", d.PolicyDigest, now.Add(6*time.Hour), 0)); len(got) != 0 {
+		t.Fatal("expired decisions were carried")
 	}
 }

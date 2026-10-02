@@ -19,6 +19,7 @@ import (
 	"hostctl/internal/boundedexec"
 	"hostctl/internal/configsource"
 	"hostctl/internal/contract"
+	"hostctl/internal/fixtureproof"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -113,25 +114,28 @@ type Judgment struct {
 	PolicyRoot    string `json:"-"`
 }
 
+type GeneratedFixtureProof = fixtureproof.Proof
+
 type Class struct {
-	Judgment                 *Judgment           `json:"judgment,omitempty"`
-	EvaluationTimeoutSeconds *int                `json:"evaluation_timeout_seconds,omitempty"`
-	Eligibility              string              `json:"eligibility"`
-	Handler                  string              `json:"handler"`
-	HandlerParameters        HandlerParameters   `json:"handler_parameters"`
-	Roots                    []Root              `json:"roots"`
-	NameGlobs                []string            `json:"name_globs"`
-	MinSizeBytes             int64               `json:"min_size_bytes,omitempty"`
-	EntryTypes               []string            `json:"entry_types,omitempty"`
-	ProtectMarkers           []string            `json:"protect_markers"`
-	DisposableMarkers        []string            `json:"disposable_markers"`
-	Sentinels                map[string]Sentinel `json:"sentinels"`
-	RequireSentinels         []string            `json:"require_sentinels"`
-	Age                      AgePolicy           `json:"age"`
-	Retention                *RetentionPolicy    `json:"retention,omitempty"`
-	ExactPins                []string            `json:"exact_pins"`
-	Coverage                 Coverage            `json:"coverage"`
-	Description              string              `json:"description"`
+	GeneratedFixtureProofs   []GeneratedFixtureProof `json:"generated_fixture_proofs,omitempty"`
+	Judgment                 *Judgment               `json:"judgment,omitempty"`
+	EvaluationTimeoutSeconds *int                    `json:"evaluation_timeout_seconds,omitempty"`
+	Eligibility              string                  `json:"eligibility"`
+	Handler                  string                  `json:"handler"`
+	HandlerParameters        HandlerParameters       `json:"handler_parameters"`
+	Roots                    []Root                  `json:"roots"`
+	NameGlobs                []string                `json:"name_globs"`
+	MinSizeBytes             int64                   `json:"min_size_bytes,omitempty"`
+	EntryTypes               []string                `json:"entry_types,omitempty"`
+	ProtectMarkers           []string                `json:"protect_markers"`
+	DisposableMarkers        []string                `json:"disposable_markers"`
+	Sentinels                map[string]Sentinel     `json:"sentinels"`
+	RequireSentinels         []string                `json:"require_sentinels"`
+	Age                      AgePolicy               `json:"age"`
+	Retention                *RetentionPolicy        `json:"retention,omitempty"`
+	ExactPins                []string                `json:"exact_pins"`
+	Coverage                 Coverage                `json:"coverage"`
+	Description              string                  `json:"description"`
 	// ActiveClaim is the §11.3 document the class asks before auto-reclaiming
 	// a worktree-scoped candidate. Required when eligibility is auto and the
 	// handler discovers worktrees.
@@ -694,7 +698,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			continue
 		}
 		requireKeys(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "exact_pins", "coverage", "description")
-		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description", "active_claim", "destroy", "vcs_synced", "evaluation_timeout_seconds", "judgment")
+		rejectUnknown(c, class, classPath, "eligibility", "handler", "handler_parameters", "roots", "name_globs", "min_size_bytes", "entry_types", "protect_markers", "disposable_markers", "sentinels", "require_sentinels", "age", "retention", "exact_pins", "coverage", "description", "active_claim", "destroy", "vcs_synced", "evaluation_timeout_seconds", "judgment", "generated_fixture_proofs")
 		checkStrings(c, class, classPath, "eligibility", "handler", "description")
 		checkStringArrays(c, class, classPath, "name_globs", "protect_markers", "disposable_markers", "require_sentinels", "exact_pins", "entry_types")
 		checkIntegers(c, class, classPath, "min_size_bytes", "evaluation_timeout_seconds")
@@ -745,6 +749,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 				c.add("config_coverage_choice_invalid", fmt.Sprintf("class %s coverage must contain exactly one of min_matched_items or allow_no_matches", name), classPath+"/coverage", nil)
 			}
 		}
+		validateGeneratedFixtureProofs(c, classPath, class)
 		validateKnownNestedObjects(c, name, classPath, class)
 	}
 	return c.finish()
@@ -1183,6 +1188,9 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			if class.Destroy != nil && class.Destroy.Scope == "worktree" && (class.VcsSynced == nil || strings.TrimSpace(class.VcsSynced.Remote) == "") {
 				check(true, "config_vcs_synced_required", fmt.Sprintf("class %s destroys whole worktrees and must name the remote whose advertised refs prove the head is recoverable", name), classPath+"/vcs_synced", nil)
 			}
+		}
+		if len(class.GeneratedFixtureProofs) != 0 {
+			check(class.Handler == "worktree_reclaim", "config_value_invalid", "generated_fixture_proofs applies only to generated artifact classes", classPath+"/generated_fixture_proofs", nil)
 		}
 		if class.Destroy != nil && class.Destroy.IgnoredCopiesOf != "" {
 			check(class.Destroy.IgnoredCopiesOf != "primary_worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignored_copies_of must be primary_worktree", name), classPath+"/destroy/ignored_copies_of", class.Destroy.IgnoredCopiesOf)

@@ -39,6 +39,7 @@ const storageConfigSchemaID = "hostctl/storage-config/2.0"
 // own normative schema forbids. They are recorded, not papered over, and need
 // human review.
 var knownDivergences = map[string]string{
+	"divergent-generated-fixture-duplicate-path":    "go-stricter: uniqueness of one path member across proof objects with different hashes is not expressible in the supported JSON Schema vocabulary",
 	"divergent-valid-until-before-reviewed-at":      "go-stricter: valid_until > reviewed_at is a cross-field ordering rule; JSON Schema cannot compare two instance values",
 	"divergent-root-not-canonical":                  "go-stricter: filepath.Clean(path) == path is not expressible as an ECMA-262 pattern without negative lookahead",
 	"divergent-marker-both-polarities":              "go-stricter: disjointness of protect_markers and disposable_markers compares two arrays against each other",
@@ -59,6 +60,16 @@ type agreementCase struct {
 }
 
 var agreementCorpus = []agreementCase{
+	{fixture: "valid-generated-fixture-proof", accept: true},
+	{fixture: "divergent-generated-fixture-duplicate-path", code: "config_value_invalid"},
+	{fixture: "invalid-generated-fixture-handler", code: "config_value_invalid"},
+	{fixture: "invalid-generated-fixture-max", code: "config_value_out_of_range"},
+	{fixture: "invalid-generated-fixture-sha", code: "config_value_invalid"},
+	{fixture: "invalid-generated-fixture-path", code: "config_value_invalid"},
+	{fixture: "invalid-generated-fixture-empty", code: "config_value_out_of_range"},
+	{fixture: "invalid-generated-fixture-null", code: "config_type_invalid"},
+	{fixture: "invalid-generated-fixture-unknown", code: "config_unknown_field"},
+	{fixture: "invalid-generated-fixture-missing-sha", code: "config_required_field_missing"},
 	{fixture: "valid-judgment-valid", accept: true},
 	{fixture: "invalid-judgment-unknown", code: "config_unknown_field"},
 	{fixture: "invalid-judgment-max-zero", code: "config_value_out_of_range"},

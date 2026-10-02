@@ -37,34 +37,60 @@ not attest a model.
 Model mismatch invalidates previous admissions with an empty failure document.
 
 The prompt includes bounded local evidence and the policy bytes and digest.
-One origin fetch per unique common Git directory precedes remote-ref containment
+One fetch of the prescribed remote per unique common Git directory precedes
+remote-ref containment
 checks. Reclaim citations must exactly match observations collected by hostctl;
-the model cannot invent a remote ref. This implementation uses origin containment
-and does not yet query merged PRs, so squashed work whose original HEAD is absent
-from origin stays retained. No raw file contents or recursive build sizes enter
+the model cannot invent a remote ref. Remote preservation and completion are
+separate facts: a topic branch still on the prescribed remote does not prove
+its task finished.
+The judge reads the prescribed remote's live symbolic default branch and exact tip. HEAD
+ancestry in that tip proves completion. For prescribed GitHub remotes whose
+HEAD is absent
+from that history, the installed authenticated `gh` reads bounded pull-request
+metadata. A squash/rebase completion needs a closed, merged request whose head
+equals or contains the candidate HEAD by native ancestry, a live advertisement
+by the prescribed remote of that original request head,
+and the merge commit contained in the live default tip. Open requests whose
+head contains the candidate veto this proof; closed unmerged requests, unrelated
+or newer local commits, missing PR refs, and failed reads remain protected.
+A full 100-request
+page is visibly incomplete, never silently treated as no requests. Enterprise
+and other remote hosts have no PR adapter and topic-only work remains unresolved.
+No raw file contents or recursive build sizes enter
 the evidence. HEAD, status, directory inode and mtime bind admission; this binding
 is not a content hash or a proof that dirty file bytes were uploaded. That is why
 non-force Git removal is retained and dirty trees can remain eligible but fail
 removal. Never interpret the model's reason as proof of uploaded dirty content.
 
 Most candidates never reach the model. Host evidence retains every tree with
-no origin citation, marks incomplete evidence uncertain, and reclaims a
-spotless tree whose HEAD origin contains. Only trees with origin evidence and
+unresolved completion, marks incomplete evidence uncertain, and reclaims a
+spotless tree with concluded work and verified remote preservation. Unresolved
+completion is an outstanding evidence category, not proof of real work in
+progress. Only trees with completion and the prescribed remote evidence and
 local changes are judged by the model, and a model outage stops those alone
 (`model_failure` in the document, `judgment_publisher_unavailable` in doctor).
+
+When upgrading from preservation-only judgments, change the enrolled policy
+bytes before re-enabling automatic cleanup. Its digest invalidates old carried
+admissions, so an earlier remote-backed open branch cannot keep admission under
+the strengthened completion requirement.
 
 The default model batch is at most 20 candidates per class. Result and envelope report
 limits, and a cursor rotates the next fresh tick past the previous batch. Slots
 go only where a verdict can be used: a tree too young to pass the age gate before
 a verdict issued now would expire is skipped (`deferred_young`). A tree already
 holding an unexpired reclaim verdict whose state binding still matches is not
-re-judged. Each successful publication carries such verdicts forward unchanged,
-keeping their original `judged_at` (`carried`), so admissions accumulate across
+re-judged. Each publication carries all fresh decisions for still-discovered, unchanged
+trees forward, including retain and uncertain diagnostics. This keeps
+coverage visible across rotating batches without treating retention as actual
+work in progress. Only reclaim skips re-judging. Each decision keeps its
+original `judged_at` (`carried`), so admissions accumulate across
 batches instead of being replaced every tick. Each verdict expires at its own
 `judged_at` plus the lesser of six hours and `max_age_seconds`, so carrying never
 renews lifetime. The document itself expires on the same bound. Read errors, expiry, policy changes and
-model mismatch withhold admission. A failed publisher never writes reclaim;
-some refusals preserve a still-fresh prior document until its original expiry.
+model mismatch withhold admission. A failed model run writes no new model
+reclaim; host decisions and carried previously attested decisions retain their
+original lifetime. Model substitution drops carried model decisions.
 
 Use `hostctl supervisor plan --operation install`, save its plan through the
 normal operator workflow, then `hostctl supervisor apply --plan PATH`. Repeat

@@ -1201,7 +1201,25 @@ source-tree credential markers remain protected. Any timeout, unreadable require
 directory, ambiguous result or entry-budget overflow in the required probe scope
 MUST refuse. Intentional depth pruning is declared assurance, not a claim to have
 inspected deeper entries. No content scan may veto an allowlisted artifact.
-The Darwin capability versions this rule as `darwin-git-ignored-content@8`,
+A generated-artifact class MAY prescribe `generated_fixture_proofs`, a list of
+at most 32 reviewed public fixture identities. Each identity is one exact clean
+candidate-relative path below a package directory and a `sha256:` digest. No
+globs, store-root files, dot segments or whole-worktree class may use this
+exception. A proof waives only the named regular file, at most 64 KiB, after a
+bounded content-identity read with no symlink components and unchanged descriptor
+identity, size, mode and mtime. Reviewed public upstream bytes are the reference;
+this is not a rule that declares arbitrary credential content disposable.
+Modified fixtures, unreadable files, special files and all additional credential
+markers retain their ordinary veto. No content or observed digest enters output.
+
+Planning uses the same credential-only gate as the final native apply probe, so
+known fixture mismatches are visible retention before an action is frozen. Apply
+re-reads the exact bytes immediately before removal; a successful plan grants no
+later waiver. An adapter without this assurance withholds proof-bearing
+candidates explicitly, while classes without proofs keep their existing gates.
+Linux currently reports this proof assurance unavailable; no native parity is
+claimed. This proof reads local files only and adds no registry network calls.
+The Darwin capability versions this rule as `darwin-git-ignored-content@9`,
 reports its depth and bundle exemption, and uses `darwin-generated-artifacts@6`.
 
 An allowlist entry names a generated artifact by basename, by extension, or by
@@ -1453,7 +1471,10 @@ open handles over the tree *and* the administrative directory, the
 {registered, clean, synced} set re-checked at the candidate root immediately
 before acting, any declared `active_claim_absent` authority re-asked at that
 same boundary, and the ignored-allowlist and credential probes retained
-unchanged, because an ignored `.env` inside a fully synced worktree is exactly
+unchanged. Judgment never waives an unknown ignored draft: remote containment
+proves only committed history, and salvage does not preserve ignored content.
+Only known generated artifacts or the explicit verified-primary-copy rule below
+may pass that gate. An ignored `.env` inside a fully synced worktree is exactly
 the content that exists nowhere else. A paused operation, a live CWD, a new
 execution claim, an unavailable claims authority, or a remote-containment
 failure is `skipped_gate`. The ordinary tree-reclaim tracked-content rule is
@@ -1766,7 +1787,7 @@ auto classes with judgment. It is `local_operational_write`; only this explicit
 publisher command may fetch remote evidence or invoke the installed publisher.
 The new judgment path in evaluation, apply and auto reads documents and local
 state only. It holds no destructive storage lock during publication. One fetch
-per owning common Git directory establishes origin containment; uncertain or
+per owning common Git directory establishes containment by the prescribed remote; uncertain or
 missing remote evidence cannot produce reclaim. Evidence uses directory mtime
 and inode apparent size, bounded Git status, HEAD and ahead/behind; it never
 recursively measures a worktree or its build directories. Policy bytes and their
@@ -1774,6 +1795,23 @@ digest accompany the evidence. A cap sets envelope `limits.limited` and result
 `limited`; the next run rotates past the last published batch. The complete
 successful observed provider and model must match the publisher contract;
 substitutions fail closed.
+
+Remote recoverability alone MUST NOT establish work completion. The judge
+live-reads the prescribed remote's symbolic default branch and its exact
+advertised tip; HEAD ancestry in that tip establishes concluded work. For
+credential-free prescribed GitHub
+remotes, an additional fixed reader MAY establish a squash/rebase completion:
+the exact candidate HEAD must equal or be an ancestor of a closed, merged
+pull request head that remains advertised by the prescribed remote, and the
+request's merge commit must be an ancestor of the live default tip. An open
+request whose head contains the candidate vetoes that path.
+The metadata reader uses the installed authenticated `gh` with bounded output
+and timeout, and a full result page is incomplete coverage, never no requests.
+Other remote hosts have no pull-request adapter; topic-only preservation is
+visibly unresolved. Missing readers, failed reads, unavailable ancestry and
+ambiguous identities cannot produce reclaim. Neither policy prose nor a model
+may override missing completion evidence. These network reads occur only during
+explicit judgment publication, never in evaluation or destructive admission.
 
 Slots are spent only where a verdict can be used. A candidate whose self age
 cannot reach the class's age floor before a verdict issued now expires is not
@@ -1784,22 +1822,26 @@ discovered, into the new document unchanged, with their original per-verdict
 `judged_at`; the result counts them in `carried`. A verdict expires at its own
 `judged_at` plus the lesser of the document TTL and `max_age_seconds`, even
 inside a fresh document, so carrying never renews admission; a document whose
-TTL is shorter than the one being written carries nothing. Only reclaim is
-carried. A failed or model-mismatched run still publishes no reclaim, carried or
-new. A `judged_at` later than its document is invalid.
+TTL is shorter than the one being written carries nothing. All fresh decisions
+are carried for coverage; only reclaim skips re-judging. Changed local state
+invalidates retained and uncertain diagnostics too. A failed model run publishes
+no new model reclaim, while host decisions and previously attested decisions
+may survive with their original lifetime. A model mismatch drops every carried
+model decision. A `judged_at` later than its document is invalid.
 
 Host evidence decides what needs no judgment. Each run collects host evidence
 for a bounded rotating window of at most 150 candidates. From that evidence
 alone, and marked `source: host`:
 - incomplete evidence (a fetch, containment or local probe failed) is
   `uncertain`, because a reclaim could not be reconciled against it anyway;
-- no origin ref containing HEAD is `retain`, because reclaim requires a
-  verbatim origin citation;
+- unresolved work completion is `retain`, even when a remote topic branch
+  preserves HEAD; it is not evidence of actual work in progress;
 - a tree whose `git status` is empty (no tracked change, no untracked file) and
-  whose HEAD origin contains is `reclaim`, citing the host's own containment
-  observation.
+  whose work is concluded and HEAD preserved by the prescribed remote is `reclaim`, citing
+  the host's own verified remote observation.
 
-Only candidates with origin evidence and local changes go to the publisher, and
+Only candidates with concluded work, prescribed-remote evidence and local
+changes go to the publisher, and
 `max_items` bounds that set alone. The rotation cursor stops before the first
 candidate deferred for want of a model slot. A document whose every verdict is
 host-decided is attested by the publisher `hostctl`/`host-evidence-v1`. When

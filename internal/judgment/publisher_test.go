@@ -171,6 +171,7 @@ func TestCollectFetchesOnceAndRejectsUniqueLocalCommits(t *testing.T) {
 	run(main, "commit", "--allow-empty", "-qm", "base")
 	run(main, "remote", "add", "origin", origin)
 	run(main, "push", "-q", "origin", "HEAD:main")
+	run(origin, "symbolic-ref", "HEAD", "refs/heads/main")
 	run(main, "worktree", "add", "-qb", "first", first)
 	run(main, "worktree", "add", "-qb", "second", second)
 	run(second, "commit", "--allow-empty", "-qm", "unique local work")
@@ -192,8 +193,11 @@ func TestCollectFetchesOnceAndRejectsUniqueLocalCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	unique := Collect(ctx, second, fetched)
-	if len(fetched) != 1 || len(unique.RemoteEvidence) != 0 || unique.Problem != "" {
+	if len(fetched) != 1 || len(unique.RemoteEvidence) != 0 {
 		t.Fatalf("unique work was admitted or a second fetch attempted: %+v %v", unique, fetched)
+	}
+	if v, decided := HostVerdict(unique); !decided || v.Decision == "reclaim" {
+		t.Fatal("unique local work was not protected when live completion evidence became unavailable")
 	}
 	// A different run must attempt its own fetch and cannot reuse cached refs.
 	failed := Collect(ctx, first, map[string]error{})
@@ -288,6 +292,25 @@ func TestHostVerdictDecidesOnlyWhatNeedsNoJudgment(t *testing.T) {
 		}
 		if decided && v.Source != SourceHost {
 			t.Fatalf("%s: host verdict not marked host: %+v", c.name, v)
+		}
+	}
+}
+
+func TestPublishCarriesHostRetentionAndUncertaintyWithoutRenewal(t *testing.T) {
+	now := time.Now().UTC()
+	old := now.Add(-time.Hour).Format(time.RFC3339Nano)
+	carry := []Verdict{}
+	for _, decision := range []string{"retain", "uncertain"} {
+		carry = append(carry, Verdict{Path: "/work/" + decision, Decision: decision, Reason: "outstanding completion evidence", StateDigest: Digest([]byte(decision)), RemoteEvidence: []string{}, Source: SourceHost, JudgedAt: old})
+	}
+	path := filepath.Join(t.TempDir(), "judgment.json")
+	d, code, err := Publish(context.Background(), path, "test", []byte("policy"), nil, nil, carry, HostPublisher, "", now, nil)
+	if err != nil || code != "" || len(d.Verdicts) != 2 {
+		t.Fatalf("%+v %s %v", d, code, err)
+	}
+	for _, v := range d.Verdicts {
+		if v.JudgedAt != old {
+			t.Fatal("retention TTL renewed")
 		}
 	}
 }
