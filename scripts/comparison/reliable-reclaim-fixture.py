@@ -151,7 +151,7 @@ def setup(host_id):
         'name_globs': ['node_modules'], 'protect_markers': ['HOSTCTL_KEEP'], 'disposable_markers': [],
         'sentinels': {'ignored': {'type': 'git_ignored'}, 'tracked-empty': {'type': 'git_tracked_empty'}},
         'require_sentinels': ['ignored', 'tracked-empty'],
-        'age': {'source': 'self', 'min_age_hours': 24, 'exclude_globs': []}, 'exact_pins': [],
+        'age': {'source': 'self', 'min_age_hours': 0, 'exclude_globs': []}, 'exact_pins': [],
         'coverage': {'min_discovered_items': 1, 'min_matched_items': 1},
         'generated_fixture_proofs': [{'path': 'fixture-package/.local.env', 'sha256': 'sha256:' + hashlib.sha256(SYNTHETIC).hexdigest()}],
         'description': 'Exact synthetic dependency fixture; no private credentials are read.'}
@@ -191,6 +191,7 @@ def finish_setup(host_id, expected_binary_sha=None, expected_driver_sha=None):
     assert work['judgment'] == {'authority_id': 'fixture-completion', 'document': str(BASE / 'judgment.json'), 'policy': 'policy.md'}
     assert work['exact_pins'] == ['pin'] and work['protect_markers'] == ['HOSTCTL_KEEP']
     assert generated['handler'] == 'bounded_tree' and generated['name_globs'] == ['node_modules']
+    assert generated['age'] == {'source': 'self', 'min_age_hours': 0, 'exclude_globs': []}
     assert generated['generated_fixture_proofs'] == [{'path': 'fixture-package/.local.env', 'sha256': 'sha256:' + hashlib.sha256(SYNTHETIC).hexdigest()}]
     assert generated['sentinels'] == {'ignored': {'type': 'git_ignored'}, 'tracked-empty': {'type': 'git_tracked_empty'}}
     assert generated['require_sentinels'] == ['ignored', 'tracked-empty']
@@ -253,6 +254,9 @@ def save_plan(class_name):
     _, envelope = hostctl('storage', 'plan', '--class', class_name)
     assert envelope['ok']
     plan = envelope['result']
+    expected = TREES / 'merged-clean' if class_name == 'worktrees' else BUILD
+    assert plan['actions'] and {a['candidate_root'] for a in plan['actions']} == {str(expected)}, 'empty or unexpected mutation population'
+    assert not plan['limits']['truncated'], 'a capped plan is not acceptance'
     write_json(BASE / ('%s-plan.json' % class_name), plan)
     return BASE / ('%s-plan.json' % class_name), plan
 
@@ -275,6 +279,7 @@ def exercise():
         assert applied['ok'] and not (TREES / 'merged-clean').exists()
         assert all((TREES / n).is_dir() for n in NAMES if n != 'merged-clean')
         steps += ['native_dry_run_unchanged', 'native_nonforce_worktree_removed']
+        write_json(BASE / 'exercise-progress.json', {'steps': steps, 'dry_run': dry, 'apply': applied})
         plan_path, _ = save_plan('generated_artifacts')
         PROOF.write_bytes(SYNTHETIC + b'changed\n')
         _, mismatch = hostctl('storage', 'inventory', '--matched-set', '--class', 'generated_artifacts')
@@ -282,6 +287,7 @@ def exercise():
         assert changed['eligible_candidates'] == 0 and any('ignored_credential_marker' in r['reason'] for r in changed['retained'])
         _, refused = hostctl('storage', 'apply', '--plan', plan_path, expected=(2, 3))
         assert not refused['ok'] and PROOF.exists()
+        write_json(BASE / 'generated-sha-refusal.json', {'inventory': mismatch, 'frozen_apply': refused})
         PROOF.write_bytes(SYNTHETIC)
         (BUILD / '.npmrc').write_text('fixture-only=true\n')
         _, extra = hostctl('storage', 'inventory', '--matched-set', '--class', 'generated_artifacts')
@@ -289,11 +295,13 @@ def exercise():
         assert changed['eligible_candidates'] == 0 and any('ignored_credential_marker' in r['reason'] for r in changed['retained'])
         _, refused = hostctl('storage', 'apply', '--plan', plan_path, expected=(2, 3))
         assert not refused['ok'] and (BUILD / '.npmrc').exists()
+        write_json(BASE / 'generated-credential-refusal.json', {'inventory': extra, 'frozen_apply': refused})
         (BUILD / '.npmrc').unlink()
         os.utime(BUILD, (time.time() - 172800, time.time() - 172800))
         plan_path, _ = save_plan('generated_artifacts')
         _, clean = hostctl('storage', 'apply', '--plan', plan_path)
         assert clean['ok'] and not BUILD.exists()
+        write_json(BASE / 'generated-apply.json', clean)
         steps += ['changed_exact_fixture_sha_refused', 'unreviewed_credential_name_refused', 'exact_synthetic_dependency_fixture_removed']
     else:
         _, capability = hostctl('capabilities', 'storage')
@@ -317,6 +325,150 @@ def exercise():
     print(json.dumps(summary))
 
 
+def safety_exercise():
+    """Controlled external authority, not a real host/model publisher test."""
+    isolated_runtime()
+    root = BASE / 'safety'
+    assert not root.exists(), 'safety exercise runs exactly once'
+    source = Path('/tmp/hostctl-reclaim-recipes')
+    assert not git(source, 'status', '--porcelain=v1')
+    assert Path(__file__).read_bytes() == run([GIT, '-C', source, 'show', 'HEAD:scripts/comparison/reliable-reclaim-fixture.py']).stdout
+    helper = BASE / 'snapshot'
+    assert helper.is_file()
+    root.mkdir(mode=0o700)
+    primary = root / 'primary'; trees = root / 'trees'; candidate = trees / 'case'
+    primary.mkdir(mode=0o700); trees.mkdir(mode=0o700)
+    git(primary, 'init', '-q', '-b', 'main')
+    (primary / 'tracked.txt').write_bytes(b'original\n')
+    git(primary, 'add', '.')
+    git(primary, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'synthetic salvage base')
+    git(primary, 'clone', '--bare', '-q', str(primary), str(root / 'origin.git'))
+    git(primary, 'remote', 'add', 'origin', str(root / 'origin.git'))
+    git(primary, 'fetch', '-q', 'origin')
+    git(primary, 'worktree', 'add', '--detach', '-q', str(candidate), 'HEAD')
+    config = root / 'config'; config.mkdir(mode=0o700)
+    policy = b'Explicit synthetic fixture authority for native binding and salvage boundaries. No publisher parity claim.\n'
+    (config / 'policy.md').write_bytes(policy)
+    prescription = json.loads((CONFIG / 'storage' / 'ephemeral.json').read_text())
+    cls = prescription['classes']['worktrees']
+    cls['roots'] = [{'path': str(trees), 'max_depth': 1, 'all_children': True, 'exclude_names': []}]
+    cls['coverage'] = {'min_discovered_items': 1, 'min_matched_items': 1}
+    cls['exact_pins'] = []
+    cls['age']['min_age_hours'] = 0
+    cls['active_claim'] = {'authority_id': 'safety-fixture-claims', 'document': str(root / 'claims.json')}
+    cls['judgment'] = {'authority_id': 'safety-fixture-seeded', 'document': str(root / 'judgment.json'), 'policy': 'policy.md'}
+    cls['destroy'] = {'scope': 'worktree', 'salvage': 'patch', 'salvage_root': str(root / 'salvage')}
+    cls['description'] = 'Externally seeded synthetic authority; publisher behavior is not being tested.'
+    prescription['classes'] = {'worktrees': cls}
+    write_json(config / 'storage' / 'ephemeral.json', prescription)
+    write_json(config / 'host.json', json.loads((CONFIG / 'host.json').read_text()))
+    git(config, 'init', '-q'); git(config, 'add', '.')
+    git(config, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'bounded native safety fixture authority')
+    write_json(root / 'claims.json', {'protocol': 'claims-v1', 'authority_id': 'safety-fixture-claims',
+        'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'ttl_seconds': 3600,
+        'coverage_roots': [str(trees)], 'claims': []})
+
+    def cli(*args, expected=(0,)):
+        p = run([BINARY, '--config', config, *args, '--output', 'json'], expected, 600)
+        return json.loads(p.stdout)
+
+    def snapshot():
+        return json.loads(run([helper, candidate]).stdout)
+
+    def seed():
+        observed = snapshot()
+        assert observed['ok'] and len(observed['state_digest']) == 64
+        # This controlled external document is deliberately identified as
+        # fixture-seeded. It exercises reader/apply binding, never the publisher.
+        write_json(root / 'judgment.json', {'protocol': 'judgment-v1', 'authority_id': 'safety-fixture-seeded',
+            'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'ttl_seconds': 3600,
+            'policy_digest': hashlib.sha256(policy).hexdigest(),
+            'publisher': {'provider': 'hostctl', 'model': 'host-evidence-v1'},
+            'verdicts': [{'path': str(candidate), 'decision': 'reclaim', 'source': 'host',
+                'state_digest': observed['state_digest'],
+                'reason': 'Controlled synthetic external admission; does not attest actual publisher behavior.',
+                'remote_evidence': ['Synthetic HEAD independently preserved in local bare origin: ' + git(candidate, 'rev-parse', 'HEAD')]}]})
+        return observed
+
+    def inventory(expected):
+        out = cli('storage', 'inventory', '--matched-set')
+        row = out['result']['matched_set']['classes'][0]
+        assert row['matched_paths'] == [str(candidate)] and row['eligible_candidates'] == expected
+        return out
+
+    def plan(name):
+        out = cli('storage', 'plan', '--class', 'worktrees')
+        assert out['ok']
+        p = out['result']
+        assert p['actions'] and {a['candidate_root'] for a in p['actions']} == {str(candidate)}
+        assert not p['limits']['truncated']
+        path = root / (name + '-plan.json'); write_json(path, p)
+        return path
+
+    steps = []; results = {}
+    seed(); inventory(1)
+    for flag in ('assume-unchanged', 'skip-worktree'):
+        git(candidate, 'update-index', '--' + flag, 'tracked.txt')
+        (candidate / 'tracked.txt').write_bytes(b'concealed synthetic change\n')
+        assert not git(candidate, 'status', '--porcelain=v1'), 'hidden-index fixture did not conceal status'
+        snap = snapshot(); assert not snap['ok'] and 'index flags' in snap['problem']
+        results[flag] = {'snapshot': snap, 'inventory': inventory(0)}
+        assert candidate.exists()
+        git(candidate, 'update-index', '--no-' + flag, 'tracked.txt')
+        git(candidate, 'checkout', '--', 'tracked.txt')
+        steps.append(flag + '_hidden_content_retained')
+        seed()
+
+    dirty = candidate / 'tracked.txt'; dirty.write_bytes(b'dirtyAAA\n')
+    before = seed(); inventory(1); frozen = plan('stale-content')
+    porcelain = git(candidate, 'status', '--porcelain=v1')
+    root_stat = candidate.stat()
+    dirty.write_bytes(b'dirtyBBB\n')
+    os.utime(candidate, ns=(root_stat.st_atime_ns, root_stat.st_mtime_ns))
+    assert git(candidate, 'status', '--porcelain=v1') == porcelain
+    assert candidate.stat().st_mtime_ns == root_stat.st_mtime_ns
+    after = snapshot(); assert after['ok'] and after['state_digest'] != before['state_digest']
+    stale_inventory = inventory(0)
+    stale_apply = cli('storage', 'apply', '--plan', frozen, expected=(0, 2, 3))
+    assert candidate.exists() and dirty.read_bytes() == b'dirtyBBB\n'
+    assert not stale_apply['result']['mutated'] and stale_apply['result']['summary']['applied'] == 0
+    results['stale_content'] = {'same_porcelain': True, 'same_root_mtime': True,
+        'before_digest': before['state_digest'], 'after_digest': after['state_digest'],
+        'inventory': stale_inventory, 'frozen_apply': stale_apply}
+    steps.append('same_porcelain_changed_bytes_invalidate_admission')
+
+    note = candidate / 'notes' / 'synthetic.txt'
+    note.parent.mkdir(mode=0o700); note.write_bytes(b'disposable untracked preservation fixture\n')
+    seed(); inventory(1); salvage_plan = plan('salvage')
+    applied = cli('storage', 'apply', '--plan', salvage_plan, expected=(0, 2, 3))
+    if platform.system() == 'Darwin':
+        assert applied['ok'] and applied['result']['mutated'] and not candidate.exists()
+        manifests = list((root / 'salvage').glob('*/manifest.json'))
+        assert len(manifests) == 1
+        manifest_path = manifests[0]; m = json.loads(manifest_path.read_text()); saved = manifest_path.parent
+        patch = (saved / 'tracked.patch').read_bytes()
+        assert m['schema'] == 'hostctl-salvage/1' and m['worktree'] == str(candidate)
+        assert hashlib.sha256(patch).hexdigest() == m['patch_sha256'] and len(patch) == m['patch_size']
+        assert len(m['untracked']) == 1 and m['untracked'][0]['path'] == 'notes/synthetic.txt'
+        entry = m['untracked'][0]; data = (saved / 'untracked' / entry['path']).read_bytes()
+        assert data == b'disposable untracked preservation fixture\n'
+        assert hashlib.sha256(data).hexdigest() == entry['sha256'] and len(data) == entry['size']
+        git(primary, 'apply', '--check', str(saved / 'tracked.patch'))
+        results['salvage'] = {'apply': applied, 'manifest': m, 'native_patch_restore_check': True, 'untracked_readback_matches': True}
+        steps.append('native_dirty_salvage_preserved_before_removal')
+    else:
+        assert not applied['ok'] and not applied['result']['mutated'] and candidate.exists()
+        assert any(r['code'] == 'plan_capability_unsatisfactory' for r in applied['result']['validation']['refusals'])
+        results['salvage'] = {'apply': applied, 'native_mutation_available': False}
+        steps.append('native_linux_salvage_mutation_unsupported_retained')
+    summary = {'ok': True, 'platform': platform.system(), 'authority_basis': 'explicit fixture-seeded external document',
+        'publisher_parity_claim': False, 'snapshot_helper_sha256': hashlib.sha256(helper.read_bytes()).hexdigest(),
+        'config_commit': git(config, 'rev-parse', 'HEAD'), 'steps': steps, 'results': results,
+        'live_workspace_cleanup': False, 'private_credentials_read': False}
+    write_json(root / 'exercise.json', summary)
+    print(json.dumps(summary))
+
+
 if __name__ == '__main__':
     assert len(sys.argv) >= 2
     isolated_runtime()
@@ -330,6 +482,8 @@ if __name__ == '__main__':
         print(json.dumps(status()))
     elif sys.argv[1] == 'exercise':
         exercise()
+    elif sys.argv[1] == 'safety-exercise':
+        safety_exercise()
     elif sys.argv[1] == 'provenance':
         print(json.dumps({'fixture_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                           'setup': json.loads((BASE / 'setup.json').read_text()),

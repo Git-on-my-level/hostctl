@@ -3,8 +3,10 @@
 Commit both `*-reliable-reclaim-v1.recipe.json` recipes and
 `scripts/comparison/reliable-reclaim-fixture.py` before preparing or recording a
 run. Ship that exact driver as `/tmp/hostctl-reliable-reclaim/fixture.py`, the
-native release candidate as `hostctl`, and the matching native bundle recorder
-as `bundle` in the same directory. Verify the driver digest against its committed
+native release candidate as `hostctl`, the matching native bundle recorder
+as `bundle`, and the native `scripts/comparison/reclaim-snapshot` helper as
+`snapshot` in the same directory. Commit the helper before compiling it for each
+native architecture from the final candidate source. Verify the driver digest against its committed
 copy and ensure both staged binaries retain executable mode. The driver names
 `/usr/bin/git` directly, matching hostctl's native Git authority and avoiding
 PATH-dependent wrapper behavior for the authorized disposable fixture. Neither
@@ -84,6 +86,39 @@ worktree mutation and generated-fixture verification are unsupported, checks
 their explicit refusal evidence, and retains all fixture candidates. Planning
 eligibility still agrees with the native oracle. That is honest platform
 coverage, not Darwin/Linux mutation parity.
+
+The generated synthetic class uses a zero age threshold: native file ctime is
+fresh and cannot be backdated by `utime`. Every admitted plan must contain the
+exact expected candidate and be untruncated; an empty apply is never a successful
+fixture removal.
+
+The second after-only exercise provisions a separate owner-only disposable
+configuration and local bare Git origin under the fixture's `safety/` directory.
+It explicitly seeds an external document whose policy, authority ID, reason,
+and output identify it as a controlled fixture. The snapshot helper only reads
+the actual native local content binding. This checks the external document reader
+and final mutation gates; it makes no claim that the real host or model publisher
+would admit dirty synthetic work. The public completion publisher remains covered
+independently by the first exercise.
+
+The safety exercise requires visible dirty bytes to invalidate admission even
+when native porcelain and the candidate root mtime are identical. It records the
+old and new digests, current inventory, and frozen-plan refusal with no source
+mutation. Native assume-unchanged and skip-worktree flags must produce empty
+porcelain while the snapshot and inventory refuse admission. On Darwin, a fresh
+controlled admission must preserve both tracked patch and nested untracked file
+before removing the source. The exercise verifies manifest hashes and sizes,
+exact untracked readback, and native `git apply --check` against the preserved
+base. Linux records its explicit unsupported mutation refusal and leaves the
+dirty source present. Fault-injected race and durability failures remain native
+Go test evidence, separate from this CLI acceptance.
+
+The first bundles at `20261002T191503Z` are preserved with all raw output. Both
+pass schema validation and all four inventory comparisons. Linux completed with
+unsupported mutation retention. Darwin is incomplete: its clean disposable
+worktree removal succeeded, then the old generated fixture's age threshold
+produced an empty plan. Those bundles do not establish acceptance for subsequent
+safety fixes; final-source binaries require fresh fixtures and new recordings.
 
 The remaining disposable trees and isolated runtime receipts are kept for
 inspection after recording. Ordinary workspaces, ordinary host runtime state,
