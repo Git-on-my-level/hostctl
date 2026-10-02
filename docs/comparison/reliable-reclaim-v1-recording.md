@@ -226,3 +226,28 @@ The remaining disposable trees and isolated runtime receipts are kept for
 inspection after recording. Ordinary workspaces, ordinary host runtime state,
 and native services are outside this exercise. Operational cleanup and fleet
 installation require their own authorization and verification.
+
+The v0.5.33 recipes add fresh whole-worktree ignored-content admission before
+item and byte selection. The primary-copy exercise first requires an alias or
+mismatch to be withheld in inventory with zero planned actions on both
+platforms. Only after establishing an independent regular primary copy does it
+freeze the positive plan; outside-reference changes must still fail Darwin's
+independent final apply gate. Linux uses the shared read-only Git/filesystem
+reader for this admission and still refuses native whole-worktree mutation.
+Linux generated-fixture proof verification remains unsupported; the existing
+Node and Swift assertions retain that explicit limitation.
+
+The fifth after-only exercise creates two actually host-judged completed linked
+worktrees against a disposable native bare origin. With largest-first ordering
+and `automatic.max_items: 1`, a larger worktree holding a unique synthetic
+ignored `.env` must be withheld before consuming any quota. Only the smaller
+worktree with generated `node_modules` content may be eligible and planned.
+Darwin's real `storage auto` must remove that smaller tree, preserve the larger
+fixture's bytes and registration, and leave primary tracked source unchanged.
+Linux must observe the same two matches and sole eligible path, then record
+unsupported mutation with both trees preserved. Candidate allocation is
+measured beforehand to establish the intended order; this fixture asserts the
+item limit, while the separate native Go regression tests cover the byte limit.
+All fixtures remain confined to isolated temporary runtimes and configurations.
+These recipe changes are preparation only: native acceptance must wait for
+committed source and recipes plus independently verified rebuilt artifacts.

@@ -1,12 +1,12 @@
 {
   "schema_version": "1.0",
-  "milestone": "judgment-v1-exact-merged-pr-and-generated-fixture-safety",
+  "milestone": "judgment-v1-ignored-content-admission-before-budget",
   "host_id": "linux:e06af6e0a3b44262bf4410f72713f0f9",
   "host_nick": "omi-pr-review-bot-disposable",
   "hostctl_binary": "/tmp/hostctl-reliable-reclaim/hostctl",
   "config_path": "/tmp/hostctl-reliable-reclaim/config",
   "quiescence": {
-    "basis": "Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture verification, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded. Separate after-only safety and Swift dependency exercises use independent disposable configurations outside the compared class roots. The independent primary-copy exercise also uses a separate disposable configuration outside the compared class roots.",
+    "basis": "Native storage identity and membership remain fixed. Candidate fixture paths are compared read-only against native Git and actual public GitHub metadata before any apply attempt. A single capture=after exercise asserts explicit unavailable-capability refusal for native worktree mutation and generated-fixture proof verification; shared whole-worktree ignored-content admission remains available, retaining every disposable candidate. Live free-space counters and observation time may vary; no candidate evidence is excluded. Separate after-only safety and Swift dependency exercises use independent disposable configurations outside the compared class roots. The independent primary-copy exercise also uses a separate disposable configuration outside the compared class roots. An after-only two-worktree item-limit exercise runs in a separate disposable configuration and tests fresh ignored-content admission before largest-first selection.",
     "volatile_pointers": [
       "/observed_at",
       "/capacity/free_bytes",
@@ -112,13 +112,25 @@
     },
     {
       "kind": "command_output",
-      "description": "Independent primary-copy proof on an actually host-judged completed disposable linked worktree: a primary reference symlink back to the sole candidate .env must refuse; a same-size mismatching outside primary reference must refuse; an independent regular identical synthetic copy above1MiB permits Darwin native removal only while primary bytes remain. Linux records native mutation unsupported and retains. All judged plans are single candidate-root actions with native administration bound, without administrative actions. No production credentials are read.",
+      "description": "Actual host-judged completed disposable linked worktree: initial primary symlink-back and mismatching reference each withhold inventory and produce zero planned actions on Darwin and Linux. Establish an independent regular identical synthetic copy above 1 MiB and freeze one candidate-root plan; changing only that outside reference to alias or mismatch must refuse Darwin final apply. Restoring the independent copy permits Darwin removal while primary bytes remain. Linux records shared read admission and native mutation unsupported. No production credentials are read.",
       "method": "command",
       "capture": "after",
       "argv": [
         "/usr/bin/python3",
         "/tmp/hostctl-reliable-reclaim/fixture.py",
         "copy-exercise"
+      ],
+      "timeout_seconds": 600
+    },
+    {
+      "kind": "command_output",
+      "description": "Fresh ignored-content admission before the single automatic item budget: two actual host-judged completed disposable native worktrees, largest-first ordering, larger unique ignored .env withheld, smaller node_modules generated tree alone eligible and planned. Darwin storage auto must remove only the smaller worktree and preserve blocked bytes, primary source and blocked registration. Linux must observe the same admission and exact plan, then refuse unsupported native mutation without changing either tree. Item quota only; byte quota has separate native Go regression evidence.",
+      "method": "command",
+      "capture": "after",
+      "argv": [
+        "/usr/bin/python3",
+        "/tmp/hostctl-reliable-reclaim/fixture.py",
+        "starvation-exercise"
       ],
       "timeout_seconds": 600
     }

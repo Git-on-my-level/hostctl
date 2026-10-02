@@ -648,27 +648,54 @@ def copy_exercise():
     assert verdict['source'] == 'host' and verdict['decision'] == 'reclaim' and verdict['remote_evidence']
     advertised = git(primary, 'ls-remote', '--symref', '--quiet', 'origin', 'HEAD')
     assert git(candidate, 'rev-parse', 'HEAD') + '\tHEAD' in advertised
-    planned = cli('storage', 'plan', '--class', 'copy_worktree')
-    assert planned['ok']
-    plan = planned['result']; actions = plan['actions']
+    results = {'judge': judged, 'native_advertised_default': advertised}; steps = []
+
+    def admission(expected, name):
+        observed = cli('storage', 'inventory', '--matched-set', '--class', 'copy_worktree')
+        assert observed['ok']
+        row = observed['result']['matched_set']['classes'][0]
+        assert row['matched_paths'] == [str(candidate)] and row['eligible_candidates'] == expected
+        assert row['eligible_paths'] == ([str(candidate)] if expected else [])
+        planned = cli('storage', 'plan', '--class', 'copy_worktree')
+        assert planned['ok'] and not planned['result']['limits']['truncated']
+        count = planned['result']['class_counts']['copy_worktree']
+        assert count['matched_candidates'] == 1 and count['eligible_candidates'] == expected
+        if expected == 0:
+            assert any('ignored_credential_marker' in r['reason'] for r in row['retained'])
+            assert not planned['result']['actions']
+            assert planned['result']['class_counts']['copy_worktree']['planned_candidates'] == 0
+        results[name] = {'inventory': observed, 'plan': planned}
+        write_json(root / (name + '.json'), results[name])
+        return planned['result']
+
+    # Admission must withhold already unsafe candidates before any budget is
+    # spent, on both platforms; final apply independently repeats its gate.
+    admission(0, 'initial-symlink-withheld')
+    assert reference.is_symlink() and local.read_bytes() == synthetic
+    reference.unlink(); reference.write_bytes(b'X' + synthetic[1:]); reference.chmod(0o600)
+    admission(0, 'initial-mismatch-withheld')
+    reference.write_bytes(synthetic)
+    assert not reference.is_symlink() and reference.stat().st_ino != local.stat().st_ino
+    assert reference.read_bytes() == synthetic
+    plan = admission(1, 'valid-independent-primary-admitted')
+    actions = plan['actions']
     assert len(actions) == 1 and actions[0]['path'] == actions[0]['candidate_root'] == str(candidate)
-    assert actions[0].get('scope') != 'administrative' and not plan['limits']['truncated']
+    assert actions[0].get('scope') != 'administrative'
     assert actions[0]['expected_administrative_root'] == git(candidate, 'rev-parse', '--absolute-git-dir')
     frozen = root / 'plan.json'; write_json(frozen, plan)
-    results = {'judge': judged, 'native_advertised_default': advertised, 'plan': plan}; steps = []
+    steps += ['initial_primary_alias_withheld_before_planning', 'initial_primary_mismatch_withheld_before_planning',
+              'independent_regular_primary_copy_admitted_before_budget']
     if platform.system() == 'Darwin':
+        # Freeze a valid plan first, then change only the outside reference.
+        # Candidate state and judgment binding stay fixed throughout.
+        reference.unlink(); reference.symlink_to(local)
         refused = cli('storage', 'apply', '--plan', frozen, expected=(2, 3))
         assert not refused['ok'] and not refused['result']['mutated'] and not refused['result'].get('mutation_uncertain', False)
         assert any('ignored_credential_marker' in action['reason'] for action in refused['result']['actions'])
         assert candidate.exists() and reference.is_symlink() and local.read_bytes() == synthetic
         results['symlink_back_reference_refusal'] = refused
         write_json(root / 'symlink-back-refusal.json', refused)
-        reference.unlink(); reference.write_bytes(synthetic); reference.chmod(0o600)
-        assert not reference.is_symlink() and reference.stat().st_ino != local.stat().st_ino
-        assert reference.read_bytes() == synthetic
-        # Change only the outside reference, so final copy verification must
-        # detect the mismatch independently of local judgment state binding.
-        reference.write_bytes(b'X' + synthetic[1:])
+        reference.unlink(); reference.write_bytes(b'X' + synthetic[1:]); reference.chmod(0o600)
         refused = cli('storage', 'apply', '--plan', frozen, expected=(2, 3))
         assert not refused['ok'] and not refused['result']['mutated'] and not refused['result'].get('mutation_uncertain', False)
         assert any('ignored_credential_marker' in action['reason'] for action in refused['result']['actions'])
@@ -685,19 +712,132 @@ def copy_exercise():
                   'independent_regular_primary_copy_over_one_mib_preserved_before_removal']
     else:
         refused = cli('storage', 'apply', '--plan', frozen, expected=(2,))
-        assert not refused['ok'] and not refused['result']['mutated'] and candidate.exists()
+        assert not refused['ok'] and not refused['result']['mutated'] and not refused['result'].get('mutation_uncertain', False)
+        assert candidate.exists() and local.read_bytes() == reference.read_bytes() == synthetic
         assert any(r['code'] == 'plan_capability_unsatisfactory' for r in refused['result']['validation']['refusals'])
-        reference.unlink(); reference.write_bytes(synthetic)
-        refused_regular = cli('storage', 'apply', '--plan', frozen, expected=(2,))
-        assert not refused_regular['ok'] and not refused_regular['result']['mutated'] and candidate.exists()
-        assert local.read_bytes() == reference.read_bytes() == synthetic
-        results['unsupported_symlink_case'] = refused; results['unsupported_regular_case'] = refused_regular
+        results['unsupported_regular_case'] = refused
         steps.append('linux_native_copy_opt_in_mutation_unsupported_retained')
     summary = {'ok': True, 'platform': platform.system(), 'steps': steps, 'results': results,
         'config_commit': git(config, 'rev-parse', 'HEAD'), 'copy_bytes': len(synthetic),
         'synthetic_copy_sha256': hashlib.sha256(synthetic).hexdigest(), 'candidate': str(candidate),
         'completed_native_host_publisher': True, 'ignored_copy_opt_in': 'primary_worktree',
         'primary_bytes_preserved': reference.is_file(), 'live_workspace_cleanup': False, 'private_credentials_read': False}
+    write_json(root / 'exercise.json', summary)
+    print(json.dumps(summary))
+
+
+def starvation_exercise():
+    """Blocked ignored content must not consume the sole automatic item slot."""
+    isolated_runtime()
+    source = Path('/tmp/hostctl-reclaim-recipes')
+    assert not git(source, 'status', '--porcelain=v1')
+    assert Path(__file__).read_bytes() == run([GIT, '-C', source, 'show', 'HEAD:scripts/comparison/reliable-reclaim-fixture.py']).stdout
+    root = BASE / 'starvation'
+    assert not root.exists(), 'starvation exercise runs exactly once'
+    root.mkdir(mode=0o700)
+    primary = root / 'primary'; trees = root / 'trees'
+    primary.mkdir(mode=0o700); trees.mkdir(mode=0o700)
+    git(primary, 'init', '-q', '-b', 'main')
+    (primary / '.gitignore').write_text('/.env\n/node_modules/\n')
+    (primary / 'tracked.txt').write_text('synthetic tracked source\n')
+    git(primary, 'add', '.')
+    git(primary, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'synthetic admission before item budget')
+    git(primary, 'clone', '--bare', '-q', str(primary), str(root / 'origin.git'))
+    git(primary, 'remote', 'add', 'origin', str(root / 'origin.git')); git(primary, 'fetch', '-q', 'origin')
+    blocked = trees / 'a-largest-blocked'; safe = trees / 'b-small-generated'
+    for path in [blocked, safe]:
+        git(primary, 'worktree', 'add', '--detach', '-q', str(path), 'HEAD')
+    unique = blocked / '.env'
+    public_bytes = b'SYNTHETIC_PUBLIC_UNIQUE_CREDENTIAL_FIXTURE\n' * 4096
+    unique.write_bytes(public_bytes); unique.chmod(0o600)
+    generated = safe / 'node_modules' / 'fixture-package' / 'cache.bin'
+    generated.parent.mkdir(mode=0o700, parents=True)
+    generated.write_bytes(b'synthetic generated cache\n' * 64)
+    assert all(not git(path, 'status', '--porcelain=v1') for path in [blocked, safe])
+    sizes = {str(path): int(run(['/usr/bin/du', '-sk', path]).stdout.split()[0]) * 1024 for path in [blocked, safe]}
+    assert sizes[str(blocked)] > sizes[str(safe)] > 0, 'blocked candidate must lead largest-first selection'
+    config = root / 'config'; config.mkdir(mode=0o700)
+    (config / 'policy.md').write_text('Conclude only recoverable completed work from exact native remote evidence.\n')
+    prescription = json.loads((CONFIG / 'storage' / 'ephemeral.json').read_text())
+    cls = prescription['classes']['worktrees']
+    cls['roots'] = [{'path': str(trees), 'max_depth': 1, 'all_children': True, 'exclude_names': []}]
+    cls['coverage'] = {'min_discovered_items': 2, 'min_matched_items': 2}; cls['exact_pins'] = []
+    cls['age']['min_age_hours'] = 0; cls['destroy'] = {'scope': 'worktree'}
+    cls['active_claim'] = {'authority_id': 'starvation-fixture-claims', 'document': str(root / 'claims.json')}
+    cls['judgment'] = {'authority_id': 'starvation-fixture-completion', 'document': str(root / 'judgment.json'), 'policy': 'policy.md'}
+    cls['description'] = 'Larger unsafe ignored content is withheld before the single automatic item budget.'
+    prescription['classes'] = {'starvation_worktrees': cls}
+    prescription['automatic'] = {'max_items': 1, 'max_bytes_gib': 2, 'selection_order': 'largest_candidate_bytes'}
+    write_json(config / 'storage' / 'ephemeral.json', prescription)
+    write_json(config / 'host.json', json.loads((CONFIG / 'host.json').read_text()))
+    git(config, 'init', '-q'); git(config, 'add', '.')
+    git(config, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'predeclared native item budget starvation fixture')
+    write_json(root / 'claims.json', {'protocol': 'claims-v1', 'authority_id': 'starvation-fixture-claims',
+        'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'ttl_seconds': 3600,
+        'coverage_roots': [str(trees)], 'claims': []})
+
+    def cli(*args, expected=(0,)):
+        return json.loads(run([BINARY, '--config', config, *args, '--output', 'json'], expected, 600).stdout)
+
+    judged = cli('storage', 'judge', '--class', 'starvation_worktrees')
+    assert judged['ok']
+    doc = json.loads((root / 'judgment.json').read_text())
+    for path in [blocked, safe]:
+        verdict = next(v for v in doc['verdicts'] if v['path'] == str(path))
+        assert verdict['source'] == 'host' and verdict['decision'] == 'reclaim' and verdict['remote_evidence']
+    advertised = git(primary, 'ls-remote', '--symref', '--quiet', 'origin', 'HEAD')
+    assert git(primary, 'rev-parse', 'HEAD') + '\tHEAD' in advertised
+    observed = cli('storage', 'inventory', '--matched-set', '--class', 'starvation_worktrees')
+    assert observed['ok']
+    row = observed['result']['matched_set']['classes'][0]
+    assert row['matched_paths'] == sorted([str(blocked), str(safe)]) and row['matched_candidates'] == 2
+    assert row['eligible_paths'] == [str(safe)] and row['eligible_candidates'] == 1
+    assert any(r['path'] == str(blocked) and 'ignored_credential_marker' in r['reason'] for r in row['retained'])
+    planned = cli('storage', 'plan', '--class', 'starvation_worktrees')
+    assert planned['ok']
+    plan = planned['result']; actions = plan['actions']
+    assert len(actions) == 1 and actions[0]['path'] == actions[0]['candidate_root'] == str(safe)
+    assert actions[0].get('scope') != 'administrative' and not plan['limits']['truncated']
+    assert plan['limits']['max_action_items'] == 1
+    count = plan['class_counts']['starvation_worktrees']
+    assert count['matched_candidates'] == 2 and count['eligible_candidates'] == count['planned_candidates'] == 1
+    assert actions[0]['expected_administrative_root'] == git(safe, 'rev-parse', '--absolute-git-dir')
+    write_json(root / 'plan.json', plan)
+    head = git(primary, 'rev-parse', 'HEAD'); primary_status = git(primary, 'status', '--porcelain=v1')
+    blocked_admin = Path(git(blocked, 'rev-parse', '--absolute-git-dir'))
+    automatic = cli('storage', 'auto', '--class', 'starvation_worktrees', expected=(0, 3) if platform.system() == 'Darwin' else (2,))
+    result = automatic['result']
+    auto_actions = result['plan']['actions']
+    assert len(auto_actions) == 1 and auto_actions[0]['path'] == auto_actions[0]['candidate_root'] == str(safe)
+    assert not result['plan']['limits']['truncated'] and auto_actions[0].get('scope') != 'administrative'
+    assert result['plan']['limits']['max_action_items'] == 1
+    assert result['plan']['class_counts']['starvation_worktrees']['eligible_candidates'] == 1
+    assert not result.get('mutation_uncertain', False)
+    assert blocked.is_dir() and unique.read_bytes() == public_bytes and blocked_admin.is_dir()
+    assert git(blocked, 'rev-parse', 'HEAD') == git(primary, 'rev-parse', 'HEAD') == head
+    assert git(primary, 'status', '--porcelain=v1') == primary_status
+    registration = git(primary, 'worktree', 'list', '--porcelain').splitlines()
+    assert 'worktree ' + str(blocked) in registration
+    steps = ['two_completed_native_host_verdicts', 'larger_unique_ignored_credential_withheld_before_item_budget',
+             'smaller_generated_worktree_selected_with_max_items_one']
+    if platform.system() == 'Darwin':
+        assert result['mutated'] and result['summary']['applied'] == 1 and not safe.exists()
+        assert 'worktree ' + str(safe) not in registration
+        assert len(result['actions']) == 1 and result['actions'][0]['path'] == str(safe)
+        steps.append('native_auto_removed_only_smaller_generated_worktree')
+    else:
+        assert not automatic['ok'] and not result['mutated'] and result['summary']['applied'] == 0 and safe.is_dir()
+        assert any(r['code'] == 'plan_capability_unsatisfactory' for r in result['validation']['refusals'])
+        assert 'worktree ' + str(safe) in registration
+        steps.append('linux_shared_read_admission_equal_native_mutation_unsupported')
+    summary = {'ok': True, 'platform': platform.system(), 'steps': steps,
+        'results': {'judge': judged, 'inventory': observed, 'plan': planned, 'auto': automatic},
+        'native_advertised_default': advertised, 'allocated_candidate_bytes_before': sizes,
+        'blocked_candidate_preserved': True, 'primary_source_preserved': True,
+        'config_commit': git(config, 'rev-parse', 'HEAD'), 'completed_native_host_publisher': True,
+        'selection_order': 'largest_candidate_bytes', 'max_items': 1,
+        'byte_budget_regression': 'separate native Go test; not asserted by this exercise',
+        'live_workspace_cleanup': False, 'private_credentials_read': False}
     write_json(root / 'exercise.json', summary)
     print(json.dumps(summary))
 
@@ -721,6 +861,8 @@ if __name__ == '__main__':
         swift_exercise()
     elif sys.argv[1] == 'copy-exercise':
         copy_exercise()
+    elif sys.argv[1] == 'starvation-exercise':
+        starvation_exercise()
     elif sys.argv[1] == 'provenance':
         print(json.dumps({'fixture_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                           'setup': json.loads((BASE / 'setup.json').read_text()),
