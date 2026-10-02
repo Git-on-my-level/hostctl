@@ -22,6 +22,17 @@ identity aborts; a replacement requires another committed recipe/driver before
 a new run. No mock GitHub reader, model invocation, secret payload, private
 checkout, or ongoing service participates.
 
+A prepared fixture whose final verification stopped on an assertion may be
+finished with the newly committed driver's `finish-setup HOST_ID BINARY_SHA256
+DRIVER_SHA256` operation. It compares the installed driver with the clean
+materialized Git copy, checks the exact candidate binary digest, rechecks every
+prepared path and authority binding, rereads public API/Git evidence, republishes
+judgment, and compares current matched/eligible sets before writing the external
+setup receipt. It never recreates a candidate or edits the prescription. A
+unique unpublished commit may conservatively produce `uncertain` when its
+GitHub metadata cannot be read; that exact decision and reason stay in the
+receipt and exercise output, and it must never be admitted.
+
 Before calling the driver or recorder, select an isolated disposable HOME and
 XDG state root while preserving the existing native GitHub CLI configuration:
 

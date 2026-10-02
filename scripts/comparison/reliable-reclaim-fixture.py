@@ -166,8 +166,44 @@ def setup(host_id):
     git(CONFIG, 'add', '.')
     git(CONFIG, '-c', 'user.name=hostctl fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'predeclared disposable comparison configuration')
     claims()
+    finish_setup(host_id)
+
+
+def finish_setup(host_id, expected_binary_sha=None, expected_driver_sha=None):
+    """Reverify existing prepared bindings; never recreate candidate/config paths."""
+    source = Path('/tmp/hostctl-reclaim-recipes')
+    current_driver = Path(__file__).read_bytes()
+    committed_driver = run([GIT, '-C', source, 'show', 'HEAD:scripts/comparison/reliable-reclaim-fixture.py']).stdout
+    assert current_driver == committed_driver and not git(source, 'status', '--porcelain=v1')
+    binary_sha = hashlib.sha256(BINARY.read_bytes()).hexdigest()
+    driver_sha = hashlib.sha256(current_driver).hexdigest()
+    assert expected_binary_sha is None or binary_sha == expected_binary_sha
+    assert expected_driver_sha is None or driver_sha == expected_driver_sha
+    assert CONFIG.resolve() == BASE / 'config' and not git(CONFIG, 'status', '--porcelain=v1')
+    prescription = json.loads((CONFIG / 'storage' / 'ephemeral.json').read_text())
+    assert prescription['host_id'] == host_id and set(prescription['classes']) == {'worktrees', 'generated_artifacts'}
+    work = prescription['classes']['worktrees']; generated = prescription['classes']['generated_artifacts']
+    assert work['roots'] == [{'path': str(TREES), 'max_depth': 1, 'all_children': True, 'exclude_names': []}]
+    assert generated['roots'] == [{'path': str(REPO), 'max_depth': 1, 'all_children': False, 'exclude_names': []}]
+    assert work['handler'] == 'worktree_reclaim' and work['destroy'] == {'scope': 'worktree'}
+    assert work['vcs_synced'] == {'remote': 'origin'} and work['name_globs'] == ['*']
+    assert work['active_claim'] == {'authority_id': 'fixture-claims', 'document': str(BASE / 'claims.json')}
+    assert work['judgment'] == {'authority_id': 'fixture-completion', 'document': str(BASE / 'judgment.json'), 'policy': 'policy.md'}
+    assert work['exact_pins'] == ['pin'] and work['protect_markers'] == ['HOSTCTL_KEEP']
+    assert generated['handler'] == 'bounded_tree' and generated['name_globs'] == ['node_modules']
+    assert generated['generated_fixture_proofs'] == [{'path': 'fixture-package/.local.env', 'sha256': 'sha256:' + hashlib.sha256(SYNTHETIC).hexdigest()}]
+    assert generated['sentinels'] == {'ignored': {'type': 'git_ignored'}, 'tracked-empty': {'type': 'git_tracked_empty'}}
+    assert generated['require_sentinels'] == ['ignored', 'tracked-empty']
+    assert sorted(p.name for p in TREES.iterdir()) == NAMES
+    assert not PROOF.is_symlink() and PROOF.read_bytes() == SYNTHETIC
+    assert git(REPO, 'config', '--get', 'remote.origin.url') == 'https://github.com/' + PUBLIC_REPO + '.git'
+    for name in NAMES:
+        if name != 'unmerged':
+            assert git(TREES / name, 'rev-parse', 'HEAD') == (OPEN_HEAD if name == 'open-remote-task' else HEAD)
+    oracle = status()  # Fresh public API, graph, marker, pin, claim, and private state.
+    proof = oracle['native_public_proof']
     _, caps = hostctl('capabilities', 'storage')
-    assert caps['host']['id'] == host_id, 'native host identity differs from recipe'
+    assert caps['host']['id'] == host_id and caps['config']['state'] == 'ready', 'native identity/config differs from recipe'
     code, result = hostctl('storage', 'judge', '--class', 'worktrees')
     assert code == 0 and result['ok']
     doc = json.loads((BASE / 'judgment.json').read_text())
@@ -175,12 +211,17 @@ def setup(host_id):
     assert admitted['decision'] == 'reclaim' and admitted['source'] == 'host'
     assert any('merged pull request' in e and HEAD in e and MERGE in e for e in admitted['remote_evidence'])
     unfinished = next(v for v in doc['verdicts'] if v['path'] == str(TREES / 'unmerged'))
-    assert unfinished['decision'] == 'retain'
+    assert unfinished['decision'] in ('retain', 'uncertain'), 'unique work must never be admitted'
     open_task = next(v for v in doc['verdicts'] if v['path'] == str(TREES / 'open-remote-task'))
     assert open_task['decision'] == 'retain' and 'completion' in open_task['reason']
+    _, inventory = hostctl('storage', 'inventory', '--matched-set')
+    row = next(c for c in inventory['result']['matched_set']['classes'] if c['name'] == 'worktrees')
+    assert row['matched_paths'] == oracle['worktrees']['matched_paths'] and row['eligible_paths'] == oracle['worktrees']['eligible_paths']
+    _, version = hostctl('version')
     write_json(BASE / 'setup.json', {'native_public_proof': proof, 'host_id': host_id,
-        'binary_sha256': hashlib.sha256(BINARY.read_bytes()).hexdigest(),
-        'config_commit': git(CONFIG, 'rev-parse', 'HEAD'), 'judge': result})
+        'binary_sha256': binary_sha, 'driver_sha256': driver_sha, 'version': version['result'],
+        'config_commit': git(CONFIG, 'rev-parse', 'HEAD'), 'judge': result,
+        'unique_unmerged_verdict': unfinished, 'open_task_verdict': open_task})
     print(json.dumps({'prepared': True, 'native_public_proof': proof}))
 
 
@@ -269,6 +310,7 @@ def exercise():
     # no recursive deletion or forced git removal is part of the recording.
     summary = {'ok': True, 'platform': platform.system(), 'steps': steps,
                'public_proof': oracle['native_public_proof'], 'dry_run': dry, 'apply': applied,
+               'unique_unmerged_verdict': json.loads((BASE / 'setup.json').read_text())['unique_unmerged_verdict'],
                'remaining_fixture_worktrees': sorted(n for n in NAMES if (TREES / n).exists()),
                'private_credentials_read': False, 'live_workspace_cleanup': False}
     write_json(BASE / 'exercise.json', summary)
@@ -281,6 +323,9 @@ if __name__ == '__main__':
     if sys.argv[1] == 'setup':
         assert len(sys.argv) == 3
         setup(sys.argv[2])
+    elif sys.argv[1] == 'finish-setup':
+        assert len(sys.argv) == 5
+        finish_setup(sys.argv[2], sys.argv[3], sys.argv[4])
     elif sys.argv[1] == 'status':
         print(json.dumps(status()))
     elif sys.argv[1] == 'exercise':
