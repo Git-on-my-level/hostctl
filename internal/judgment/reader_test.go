@@ -110,6 +110,40 @@ func TestPolicyBoundedInCheckout(t *testing.T) {
 	}
 }
 
+func TestPolicyCheckoutAliasKeepsInternalSymlinkRefusals(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "policies"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "policies", "review.md"), []byte("reviewed policy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{
+		"file-link.md":   filepath.Join(root, "policies", "review.md"),
+		"directory-link": filepath.Join(root, "policies"),
+		"outside-link":   t.TempDir(),
+	} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, checkout := range []string{root, alias} {
+		data, err := Policy(checkout, "policies/review.md")
+		if err != nil || string(data) != "reviewed policy" {
+			t.Fatalf("checkout %s: data=%q err=%v", checkout, data, err)
+		}
+		for _, relative := range []string{"file-link.md", "directory-link/review.md", "outside-link", "../escape", "/absolute"} {
+			if _, err := Policy(checkout, relative); err == nil {
+				t.Fatalf("checkout %s accepted %s", checkout, relative)
+			}
+		}
+	}
+}
+
 func TestCarriedVerdictExpiresOnItsOwnTimeInsideAFreshDocument(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "verdicts.json")

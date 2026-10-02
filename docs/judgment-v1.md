@@ -17,7 +17,9 @@ Use a document location writable by the enrolled operator, outside candidate
 roots and the config checkout. Its parent directory must already exist. Give
 each class a distinct document. Policy paths are relative to the config-source
 Git checkout, not a selected host subdirectory. The policy must be a bounded
-regular Markdown file without symlink traversal. Commit policy and prescription
+regular Markdown file without symlink traversal inside the canonical checkout.
+The checkout root is resolved first so platform path aliases do not invalidate
+an ordinary policy file. Commit policy and prescription
 through the host's normal config authority. Policy prose is never gate syntax.
 Existing `active_claim` remains mandatory for auto worktrees; a process-cwd
 publisher does not acquire coordination semantics.

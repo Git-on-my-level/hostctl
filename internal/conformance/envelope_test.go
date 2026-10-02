@@ -261,6 +261,26 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 			}
 
 			envelope, exit := a.Run(request)
+			for _, action := range envelope.NextActions {
+				argv, ok := action.Details["argv"].([]string)
+				if !ok {
+					continue
+				}
+				if len(argv) < 2 || argv[0] != "hostctl" {
+					t.Fatalf("invalid follow-up argv: %v", argv)
+				}
+				followup, err := a.Parse(argv[1:])
+				if err != nil {
+					t.Fatalf("follow-up %s does not parse: %v", action.Code, err)
+				}
+				target, ok := table.Commands[followup.Command]
+				if !ok {
+					t.Fatalf("follow-up command %q is undeclared", followup.Command)
+				}
+				if request.ConfigPath != "" && target.allows("--config") && followup.ConfigPath != request.ConfigPath {
+					t.Errorf("%s lost explicit config: %v", action.Code, argv)
+				}
+			}
 			t.Logf("argv=%v exit=%d ok=%v side_effect=%s config_state=%s", argv, exit, envelope.OK, envelope.SideEffectClass, envelope.Config.State)
 
 			resultRequired := command.effectiveResultSchema(invocation.variant) != ""

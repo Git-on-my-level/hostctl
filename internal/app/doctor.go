@@ -133,6 +133,7 @@ func (a *App) runDoctor(request Request, envelope contract.Envelope) (contract.E
 	// answer rather than a failure.
 	contributing := []int{}
 	for _, target := range doctorTargets {
+		target.Argv = a.scopeFollowupArgv(request, target.Argv)
 		if target.Command == "config.source.status" && a.SourcePaths == nil {
 			// Fail closed rather than panic: a caller that built this App
 			// without a source resolver gets "could not look", not a verdict.
@@ -174,7 +175,7 @@ func (a *App) runDoctor(request Request, envelope contract.Envelope) (contract.E
 		rows = append(rows, doctorSubsystemResult{
 			Name: declined.Name, Command: declined.Command, State: "not_evaluated",
 			Exit: nil, Reason: &reason, ErrorCodes: []string{}, WarningCodes: []string{},
-			ConfigState: envelope.Config.State, Argv: declined.Argv,
+			ConfigState: envelope.Config.State, Argv: a.scopeFollowupArgv(request, declined.Argv),
 		})
 	}
 
