@@ -159,8 +159,9 @@ type Request struct {
 	Attended         bool
 }
 
-// Run dispatches the request and then enforces SPEC §7's rule that every
-// doctor envelope carries at least one next action. The rule is enforced here,
+// Run dispatches the request, preserves explicit follow-up selections, and
+// enforces SPEC §7's rule that every doctor carries a next action. These rules
+// are enforced here,
 // once, rather than at each doctor's return sites: a doctor refuses from its
 // verdict, from a missing class prescription, from an unavailable lock and from
 // an adapter error, and a rule honoured at only the paths someone remembered is
@@ -168,6 +169,11 @@ type Request struct {
 func (a *App) Run(request Request) (contract.Envelope, int) {
 	envelope, exit := a.run(request)
 	ensureDoctorNextAction(&envelope, request.Command)
+	for i := range envelope.NextActions {
+		if argv, ok := envelope.NextActions[i].Details["argv"].([]string); ok {
+			envelope.NextActions[i].Details["argv"] = a.scopeFollowupArgv(request, argv)
+		}
+	}
 	return envelope, exit
 }
 

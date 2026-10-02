@@ -127,6 +127,12 @@ states, and an `inspect_argv` command that keeps the selected config root. This
 index does not assert document validity or host health. Use `config lint` to
 check the documents, and the class's inspection command to check the host.
 
+Suggested follow-up commands and doctor subsystem commands retain an explicit
+`--config` selection. Storage follow-ups also retain `--class` where accepted,
+so a class-specific diagnosis leads to a class-specific plan. Suggestions do
+not carry approvals forward; saved-plan and acknowledgement placeholders still
+require caller input.
+
 `config lint --config DIR` validates all supported documents in one host root,
 including roots with no storage prescription. It reports every class under
 `documents`, rejects malformed documents and conflicting host ids, and treats

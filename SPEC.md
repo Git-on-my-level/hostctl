@@ -588,6 +588,18 @@ is the failure this rule exists to prevent: the codes registry already records a
 remediation command for each finding, and an envelope that omits it forces every
 caller to re-derive it.
 
+Suggested `hostctl` commands in `next_actions[].details.argv` and whole-host
+doctor subsystem `argv` MUST preserve the invocation's explicit `--config` and
+`--class` selections when the destination command accepts those flags and the
+suggestion does not already name a selection. In particular, a class-scoped
+doctor must not suggest an unscoped plan. Source-management commands retain
+their own source authority and do not accept `--config`; class-independent status
+commands do not accept `--class`. Apply still requires its explicit frozen plan.
+Do not propagate acknowledgements, overwrite permissions, or other
+action-authorizing flags. Argument arrays remain
+arrays (including paths with spaces); a suggestion grants no permission to act
+and any declared placeholder still requires caller input.
+
 An apply that reclaims nothing observable while headroom is below the
 prescribed reserve, or that cannot re-probe free space after successful
 removals, is a named `ineffective_reclaim` finding and a partial failure, not a

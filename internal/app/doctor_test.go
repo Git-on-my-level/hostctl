@@ -241,7 +241,9 @@ func TestDoctorReportsAnUnhealthySubsystemAndPointsAtIt(t *testing.T) {
 			continue
 		}
 		argv, _ := action.Details["argv"].([]string)
-		if action.Details["subsystem"] == "storage" && reflect.DeepEqual(argv, []string{"hostctl", "storage", "doctor"}) {
+		// The diagnostic must reproduce the explicit prescription under test,
+		// not silently resolve the host's default source (SPEC §7).
+		if action.Details["subsystem"] == "storage" && reflect.DeepEqual(argv, []string{"hostctl", "storage", "doctor", "--config", configRoot}) {
 			pointed = true
 		}
 	}
