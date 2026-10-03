@@ -59,6 +59,15 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s default branch %s %s contains %s", remote, defaultRef, defaultHead, e.Head))
 		return
 	}
+	// Squash and rebase merges do not preserve HEAD. A patch-id match against
+	// the live default tip is concluded work; a unique patch is not. This does
+	// not consult GitHub, so a metadata outage cannot hide a landed squash.
+	if equivalent, citation, err := patchEquivalent(ctx, path, remote, defaultRef, defaultHead, e.Head, readGit); err == nil && equivalent {
+		e.Completion = "concluded"
+		e.CompletionReason = "every unique commit is patch-equivalent to the live prescribed remote default branch"
+		e.RemoteEvidence = append(e.RemoteEvidence, citation)
+		return
+	}
 	remoteURL, err := readGit(ctx, path, "remote", "get-url", remote)
 	if err != nil {
 		e.Problem = "prescribed remote identity unavailable"
@@ -136,6 +145,38 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 		return
 	}
 	e.CompletionReason = "no merged pull request with an advertised head preserving this HEAD and a preserved merge"
+}
+
+func patchEquivalent(ctx context.Context, path, remote, defaultRef, defaultHead, head string, readGit func(context.Context, string, ...string) (string, error)) (bool, string, error) {
+	if !objectID(defaultHead) || !objectID(head) {
+		return false, "", errors.New("invalid Git object identity")
+	}
+	out, err := readGit(ctx, path, "cherry", defaultHead, head)
+	if err != nil {
+		return false, "", err
+	}
+	equivalent, unique := 0, 0
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case '-':
+			equivalent++
+		case '+':
+			unique++
+		default:
+			return false, "", errors.New("unrecognized cherry line")
+		}
+	}
+	// Empty output is not proof. Ancestry already failed, so a silent cherry
+	// is an incomplete object graph, not a landed squash.
+	if unique > 0 || equivalent == 0 {
+		return false, "", nil
+	}
+	citation := fmt.Sprintf("%s patch-equivalent: %d commit(s) reachable from %s and not from %s %s are patch-equivalent to that tip and none are unique", remote, equivalent, head, defaultRef, defaultHead)
+	return true, citation, nil
 }
 
 func ancestorWith(ctx context.Context, path, head, tip string, readGit func(context.Context, string, ...string) (string, error)) (bool, error) {

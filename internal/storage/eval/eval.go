@@ -599,7 +599,10 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 			items = append(items, item)
 		}
 	}
-	if err := ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil && !anyCandidateEvaluated(results) {
+		// A deadline after nothing finished is "did not look". A deadline
+		// after some candidates finished retains only the unfinished ones;
+		// refusing the class would discard a completed evaluation.
 		markContextFailure(&report, err)
 	}
 
@@ -928,6 +931,12 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 		}
 		linked, err := vcs.IsLinkedWorktreeContext(ctx, path)
 		if err != nil {
+			// A deadline on this path is not a class failure. Retain it and
+			// keep discovering siblings; an unseen tree is not deleted.
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				addEvidence(report, path, "worktree_indeterminate", err.Error())
+				return filepath.SkipDir
+			}
 			return err
 		}
 		if !linked {
@@ -936,7 +945,8 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 		report.DiscoveredCandidates++
 		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 		if err != nil {
-			report.State = "indeterminate"
+			// One unreadable registry must not refuse every sibling. The path
+			// is not matched, so it cannot be planned.
 			addEvidence(report, path, "worktree_indeterminate", err.Error())
 			return filepath.SkipDir
 		}
@@ -1069,6 +1079,15 @@ func cloneClaimProbeReport(in *ClaimProbeReport) *ClaimProbeReport {
 		out.Outcomes[key] = value
 	}
 	return &out
+}
+
+func anyCandidateEvaluated(results []candidateResult) bool {
+	for _, result := range results {
+		if result.err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func mergeCandidateProbe(dst, src *Report) {

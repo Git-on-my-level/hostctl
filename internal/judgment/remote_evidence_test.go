@@ -109,6 +109,10 @@ func TestConcludedEvidenceRequiresExactMergedAndPreservedProofs(t *testing.T) {
 						return "", negativeAncestry(t)
 					}
 					return "", nil
+				case "cherry":
+					// Existing cases must not conclude via patch-id. A landed
+					// squash is covered by TestPatchEquivalentSquashConcludes.
+					return "+ " + strings.Repeat("e", 40), nil
 				case "remote":
 					if kind == "unsupported_host" {
 						return "ssh://git@enterprise.example/owner/repo.git", nil
@@ -139,6 +143,68 @@ func TestConcludedEvidenceRequiresExactMergedAndPreservedProofs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPatchEquivalentSquashConcludesWithoutPreservingHEAD(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	tip := strings.Repeat("c", 40)
+	read := func(_ context.Context, _ string, args ...string) (string, error) {
+		switch args[0] {
+		case "ls-remote":
+			return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD", nil
+		case "merge-base":
+			return "", negativeAncestry(t)
+		case "cherry":
+			if args[1] != tip || args[2] != head {
+				t.Fatalf("cherry args %v", args)
+			}
+			return "- " + head, nil
+		default:
+			t.Fatalf("unexpected git args %v", args)
+		}
+		return "", nil
+	}
+	pulls := func(context.Context, string, string) ([]pullRequestProof, error) {
+		t.Fatal("patch-equivalent work must not need GitHub")
+		return nil, nil
+	}
+	e := Evidence{Path: "/work", Head: head, StateDigest: Digest([]byte("state")), Status: "## topic", RemoteEvidence: []string{}}
+	collectCompletionWith(context.Background(), e.Path, "origin", &e, read, pulls)
+	v, decided := HostVerdict(e)
+	if e.Completion != "concluded" || !decided || v.Decision != "reclaim" {
+		t.Fatalf("%+v verdict=%+v", e, v)
+	}
+	if len(e.RemoteEvidence) != 1 || !strings.Contains(e.RemoteEvidence[0], "patch-equivalent") {
+		t.Fatalf("citation %v", e.RemoteEvidence)
+	}
+}
+
+func TestUniquePatchIsNotASquash(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	tip := strings.Repeat("c", 40)
+	read := func(_ context.Context, _ string, args ...string) (string, error) {
+		switch args[0] {
+		case "ls-remote":
+			return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD", nil
+		case "merge-base":
+			return "", negativeAncestry(t)
+		case "cherry":
+			return "+ " + head, nil
+		case "remote":
+			return "git@github.com:owner/repo.git", nil
+		default:
+			t.Fatalf("unexpected git args %v", args)
+		}
+		return "", nil
+	}
+	pulls := func(context.Context, string, string) ([]pullRequestProof, error) {
+		return nil, nil
+	}
+	e := Evidence{Path: "/work", Head: head, StateDigest: Digest([]byte("state")), Status: "## topic"}
+	collectCompletionWith(context.Background(), e.Path, "origin", &e, read, pulls)
+	if e.Completion == "concluded" {
+		t.Fatalf("unique patch concluded: %+v", e)
 	}
 }
 
