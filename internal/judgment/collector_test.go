@@ -38,6 +38,8 @@ func TestCollectorSharesCompletePRAdvertisementAcrossCandidateHeads(t *testing.T
 			return "", nil
 		case "remote":
 			return "git@github.com:owner/repo.git", nil
+		case "cherry":
+			return "+ " + strings.Repeat("e", 40), nil
 		}
 		t.Fatalf("unexpected read %v", args)
 		return "", nil
@@ -132,6 +134,8 @@ func TestCollectorAdvertisementFailuresNeverBecomeCompletion(t *testing.T) {
 					return "", nil
 				case "remote":
 					return "git@github.com:owner/repo.git", nil
+				case "cherry":
+					return "+ " + strings.Repeat("e", 40), nil
 				}
 				t.Fatalf("unexpected read %v", args)
 				return "", nil

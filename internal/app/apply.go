@@ -931,7 +931,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 			exit = contract.ExitPartial
 		}
 		code, message = "apply_budget_limited", "an apply budget stopped the run before every planned action was processed"
-	} else if result.Summary.Failed+result.Summary.SkippedGate+result.Summary.Uncertain > 0 {
+	} else if result.Summary.Failed+result.Summary.Uncertain > 0 || (result.Summary.SkippedGate > 0 && !safetySkipsOnly(result)) {
 		exit, code, message = contract.ExitPartial, "apply_partial", "one or more planned actions failed, were skipped, or remain uncertain"
 		if unappliedOnly(result, applyOperationTimeoutCode) {
 			code, message = "apply_operation_timeout", "a planned action exceeded its remaining apply deadline"
@@ -1486,10 +1486,35 @@ func unappliedDetails(result mutatingApplyResult) map[string]any {
 // reported whole under a code that says so.
 func splitActionReason(reason string) (string, string) {
 	code, detail, found := strings.Cut(reason, ": ")
-	if !found || code == "" || strings.ContainsAny(code, " \t") {
+	if !found || code == "" || strings.ContainsAny(code, " 	") {
 		return "unspecified", reason
 	}
 	return code, detail
+}
+
+// safetySkipsOnly is true when every skipped action is a per-candidate probe
+// that retained that path. Those skips must not fail the tick; failed and
+// uncertain actions still do. A non-probe skip (credential, not allowlisted)
+// still fails the tick so a real gate refusal stays visible.
+func safetySkipsOnly(result mutatingApplyResult) bool {
+	if result.Summary.SkippedGate == 0 {
+		return false
+	}
+	seen := 0
+	for _, action := range result.Actions {
+		if action.Result != string(apply.ResultSkippedGate) {
+			continue
+		}
+		seen++
+		code, _ := splitActionReason(action.Reason)
+		switch code {
+		case "git_probe_failed", "git_probe_timeout", "git_probe_not_repository",
+			"open_handle_probe_failed", "open_handle_probe_timeout", "open_handle_present":
+		default:
+			return false
+		}
+	}
+	return seen == result.Summary.SkippedGate && seen > 0
 }
 
 // applyReadiness collects every reason a mutating apply would not get as far as
