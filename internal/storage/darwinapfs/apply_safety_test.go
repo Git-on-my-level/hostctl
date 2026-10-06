@@ -1068,3 +1068,71 @@ func TestDependencyServiceAccountSourceModulesKeepCredentialDocumentsProtected(t
 		t.Fatal("store-root node_modules dotenv lost its protection")
 	}
 }
+
+func gitExit128Runner(t *testing.T, failGit bool, gitErr error, gitStderr string) *Adapter {
+	t.Helper()
+	a := New()
+	a.ApplyRunner = applyRunnerFunc(func(_ context.Context, name string, _ ...string) (ApplyProbeOutput, error) {
+		if name == lsofPath {
+			return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
+		}
+		if name == gitPath && failGit {
+			return ApplyProbeOutput{ExitCode: 128, Stderr: []byte(gitStderr)}, gitErr
+		}
+		return ApplyProbeOutput{}, errors.New("unexpected probe " + name)
+	})
+	return a
+}
+
+func TestSwiftBuildCacheReclaimsWhenGitExit128(t *testing.T) {
+	for _, child := range []string{"artifacts", "repositories"} {
+		t.Run(child, func(t *testing.T) {
+			cache := filepath.Join(t.TempDir(), "swift-build", child)
+			if err := os.MkdirAll(cache, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			a := gitExit128Runner(t, true, errors.New("git exited 128"), "fatal: invalid gitfile format: .git")
+			verdict := a.ProbeApplySafety(cache)
+			if !verdict.Safe || verdict.Code != "generated_cache_git_unreadable" {
+				t.Fatalf("verdict = %+v, want generated cache reclaim", verdict)
+			}
+		})
+	}
+}
+
+func TestGitExit128StillRetainsNonCacheAndOtherFailures(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "src", "artifacts")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := gitExit128Runner(t, true, errors.New("git exited 128"), "fatal: invalid gitfile format: .git")
+	verdict := a.ProbeApplySafety(cache)
+	if verdict.Safe || verdict.Code != "git_probe_failed" {
+		t.Fatalf("ordinary artifacts path = %+v, want retained git_probe_failed", verdict)
+	}
+
+	swift := filepath.Join(t.TempDir(), "swift-build", "artifacts")
+	if err := os.MkdirAll(swift, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	limited := gitExit128Runner(t, true, boundedexec.ErrOutputLimit, "output limit")
+	verdict = limited.ProbeApplySafety(swift)
+	if verdict.Safe || verdict.Code != "git_probe_failed" {
+		t.Fatalf("output-limit failure = %+v, want retained", verdict)
+	}
+}
+
+func TestSwiftBuildCacheKeepsCredentialMarker(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "swift-build", "artifacts")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, ".env"), []byte("TOKEN=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := gitExit128Runner(t, true, errors.New("git exited 128"), "fatal: invalid gitfile format: .git")
+	verdict := a.ProbeApplySafety(cache)
+	if verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("credential cache = %+v, want retained", verdict)
+	}
+}
