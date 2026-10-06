@@ -3,7 +3,9 @@ package darwinapfs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +34,35 @@ type fixtureRunner struct {
 }
 
 func (r fixtureRunner) Run(context.Context, string, ...string) ([]byte, error) { return r.data, r.err }
+
+// retryRunner answers each distinct diskutil invocation from a table and
+// records the order of calls, so a test can prove which probe form produced
+// an observation and that the cheaper retry was actually attempted.
+type retryRunner struct {
+	responses map[string][]byte
+	failures  map[string]error
+	delays    map[string]time.Duration
+	calls     []string
+}
+
+func (r *retryRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	call := strings.Join(append([]string{name}, args...), " ")
+	r.calls = append(r.calls, call)
+	if delay, ok := r.delays[call]; ok {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+		}
+	}
+	if err, ok := r.failures[call]; ok {
+		return nil, err
+	}
+	data, ok := r.responses[call]
+	if !ok {
+		return nil, fmt.Errorf("unexpected probe invocation: %s", call)
+	}
+	return data, nil
+}
 
 func TestObserveAPFSContainerFactsAndAssurance(t *testing.T) {
 	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
@@ -151,5 +182,102 @@ func TestGrowthLabelsShortWindow(t *testing.T) {
 	}
 	if growth.Quality != "short_noisy" || growth.WindowSeconds != 1 || growth.BytesPerHour != 360000 {
 		t.Fatalf("growth = %+v", growth)
+	}
+}
+
+const (
+	wholeSetProbe    = "/usr/sbin/diskutil apfs list -plist"
+	scopedProbeDisk3 = "/usr/sbin/diskutil apfs list -plist disk3"
+)
+
+// scopedAPFSFixture is the plist `diskutil apfs list -plist disk3` returns:
+// one Containers array holding only the root container, with the same
+// container-level keys the whole-set listing carries for it.
+const scopedAPFSFixture = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>Containers</key><array><dict>
+<key>ContainerReference</key><string>disk3</string>
+<key>APFSContainerUUID</key><string>CONTAINER-UUID</string>
+<key>CapacityCeiling</key><integer>1000000</integer><key>CapacityFree</key><integer>250000</integer>
+<key>Volumes</key><array>
+<dict><key>DeviceIdentifier</key><string>disk3s1</string><key>APFSVolumeUUID</key><string>SYSTEM-UUID</string><key>Name</key><string>Macintosh HD</string><key>CapacityInUse</key><integer>600000</integer></dict>
+<dict><key>DeviceIdentifier</key><string>disk3s5</string><key>APFSVolumeUUID</key><string>DATA-UUID</string><key>Name</key><string>Data</string><key>CapacityInUse</key><integer>150000</integer></dict>
+</array></dict></array></dict></plist>`
+
+func retryAdapter(runner *retryRunner) *Adapter {
+	return &Adapter{Runner: runner, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: func(context.Context, string) error { return nil }, Now: func() time.Time { return time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC) }, Timeout: 200 * time.Millisecond, AllocUnit: func(string) (int64, error) { return 4096, nil }, RootDevice: func(string) (string, error) { return "/dev/disk3s1s1", nil }}
+}
+
+// The whole-set listing can time out on a host with many APFS containers
+// while the single-container form completes comfortably inside the same
+// deadline. The retry names the root container this adapter reports on, so
+// the tick proceeds on verified capacity facts instead of failing every
+// class with storage_probe_failed.
+func TestObserveRetriesScopedAPFSListingWhenWholeSetTimesOut(t *testing.T) {
+	runner := &retryRunner{
+		responses: map[string][]byte{scopedProbeDisk3: []byte(scopedAPFSFixture)},
+		delays:    map[string]time.Duration{wholeSetProbe: time.Second},
+	}
+	a := retryAdapter(runner)
+	observation, err := a.Observe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.calls) != 2 || runner.calls[0] != wholeSetProbe || runner.calls[1] != scopedProbeDisk3 {
+		t.Fatalf("probe calls = %v, want whole-set then scoped root container", runner.calls)
+	}
+	if observation.CapacityReference != "disk3" || observation.FreeBytes != 250000 || observation.UsedBytes != 750000 || len(observation.Devices) != 2 {
+		t.Fatalf("observation = %+v", observation)
+	}
+}
+
+// A non-timeout whole-set failure is retried the same way: diskutil failing
+// on one unrelated container must not cost the tick its capacity facts.
+func TestObserveRetriesScopedAPFSListingWhenWholeSetFails(t *testing.T) {
+	runner := &retryRunner{
+		responses: map[string][]byte{scopedProbeDisk3: []byte(scopedAPFSFixture)},
+		failures:  map[string]error{wholeSetProbe: errors.New("diskutil exited 1")},
+	}
+	a := retryAdapter(runner)
+	observation, err := a.Observe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.calls) != 2 || runner.calls[1] != scopedProbeDisk3 {
+		t.Fatalf("probe calls = %v, want whole-set then scoped root container", runner.calls)
+	}
+	if observation.CapacityReference != "disk3" || observation.FreeBytes != 250000 {
+		t.Fatalf("observation = %+v", observation)
+	}
+}
+
+// The cheaper retry is still a bounded probe that fails closed. When both
+// attempts miss their deadline the observation is refused — never a guessed
+// capacity, and never a skipped probe.
+func TestObserveFailsClosedWhenBothAPFSListingsMissDeadline(t *testing.T) {
+	runner := &retryRunner{
+		delays: map[string]time.Duration{wholeSetProbe: time.Second, scopedProbeDisk3: time.Second},
+	}
+	a := retryAdapter(runner)
+	_, err := a.Observe()
+	if err == nil || !strings.Contains(err.Error(), "diskutil probe timeout") {
+		t.Fatalf("error = %v, want a timeout refusal", err)
+	}
+	if len(runner.calls) != 2 {
+		t.Fatalf("probe calls = %v, want both attempts to have run", runner.calls)
+	}
+}
+
+// A scoped listing that does not name the root container is a probe
+// failure, not an observation of some other container.
+func TestObserveRefusesScopedListingWithoutRootContainer(t *testing.T) {
+	otherContainer := strings.Replace(scopedAPFSFixture, ">disk3<", ">disk4<", 1)
+	runner := &retryRunner{
+		responses: map[string][]byte{scopedProbeDisk3: []byte(otherContainer)},
+		failures:  map[string]error{wholeSetProbe: errors.New("diskutil exited 1")},
+	}
+	a := retryAdapter(runner)
+	_, err := a.Observe()
+	if err == nil || !strings.Contains(err.Error(), "absent from diskutil plist") {
+		t.Fatalf("error = %v, want root-container absence to refuse", err)
 	}
 }

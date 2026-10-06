@@ -80,17 +80,9 @@ func (a *Adapter) Observe() (Observation, error) {
 	if err != nil {
 		return Observation{}, fmt.Errorf("resolve root APFS container: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
-	defer cancel()
-	data, err := a.Runner.Run(ctx, "/usr/sbin/diskutil", "apfs", "list", "-plist")
-	if ctx.Err() != nil {
-		return Observation{}, fmt.Errorf("diskutil probe timeout: %w", ctx.Err())
-	}
+	data, err := a.listRootContainer(rootContainer)
 	if err != nil {
-		if ctx.Err() != nil {
-			return Observation{}, fmt.Errorf("diskutil probe timeout: %w", ctx.Err())
-		}
-		return Observation{}, fmt.Errorf("diskutil APFS probe: %w", err)
+		return Observation{}, err
 	}
 	if len(data) > boundedexec.MaxOutput {
 		return Observation{}, fmt.Errorf("diskutil APFS output exceeded bound: %w", boundedexec.ErrOutputLimit)
@@ -279,6 +271,37 @@ func (a *Adapter) Capabilities(observation *Observation, probeErr error, now tim
 		"lock_coverage":            impl("m0_readers", "hostctl-executable-shared-flock@1"),
 	}}
 	return a.withBoundedness(set)
+}
+
+// listRootContainer reads the root container's APFS facts from the platform's
+// own authority. The first attempt enumerates every container on the host;
+// when that whole-set enumeration misses its deadline, one cheaper retry
+// names the root container so diskutil only resolves the container this
+// adapter reports on. The retry still runs under the same bounded deadline
+// and fails closed: a probe that cannot be verified is never a capacity fact,
+// and no recheck is skipped in order to proceed. It reads device metadata
+// only — it never walks reclaim-target contents.
+func (a *Adapter) listRootContainer(rootContainer string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
+	defer cancel()
+	data, err := a.Runner.Run(ctx, "/usr/sbin/diskutil", "apfs", "list", "-plist")
+	if ctx.Err() == nil && err == nil {
+		return data, nil
+	}
+	whole := err
+	if ctx.Err() != nil {
+		whole = fmt.Errorf("diskutil probe timeout: %w", ctx.Err())
+	}
+	retryCtx, retryCancel := context.WithTimeout(context.Background(), a.timeout())
+	defer retryCancel()
+	retry, retryErr := a.Runner.Run(retryCtx, "/usr/sbin/diskutil", "apfs", "list", "-plist", rootContainer)
+	if retryCtx.Err() != nil {
+		return nil, fmt.Errorf("diskutil probe timeout after whole-set and root-container attempts: %w (root container attempt: %v)", retryCtx.Err(), retryErr)
+	}
+	if retryErr != nil {
+		return nil, fmt.Errorf("diskutil APFS probe after whole-set and root-container attempts: %w; whole-set attempt: %v", retryErr, whole)
+	}
+	return retry, nil
 }
 
 func (a *Adapter) timeout() time.Duration {
