@@ -289,8 +289,16 @@ def classify(envelope, host, now):
                 pending.append(label + ":unfinished_liveness_unverified")
             continue
         completed = stamp(last.get("completed_at"))
-        if completed is None or now < completed or now-completed > host["stale_after_seconds"]:
+        if completed is None or now < completed:
             faults.append(label + ":stale_or_invalid_time")
+        elif now-completed > host["stale_after_seconds"]:
+            # Same distinction as the wrapper path: a stale receipt whose
+            # last run was green is schedule drift (digest-only downstream);
+            # stale evidence of a failing run still pages.
+            if last.get("outcome") in ("succeeded", "no_work"):
+                faults.append(label + ":stale_receipt:green_receipt")
+            else:
+                faults.append(label + ":stale_or_invalid_time")
         elif health.get("healthy") is not True:
             assessment = health.get("assessment", {})
             if not isinstance(assessment, dict):
@@ -388,8 +396,9 @@ def _actionable_scheduler_faults(record, scheduler):
 
 
 DIGEST_ONLY_FAULTS = re.compile(
-    r"^(?:.+:)?(?:partial|no_progress):clear$"
-    r"|^(?:scheduler:)?ssh_(?:or_command_failed|timeout|unavailable)$")
+    r"^(?:.+:)?(?:partial|no_progress):(?:clear|blocked)$"
+    r"|^(?:scheduler:)?ssh_(?:or_command_failed|timeout|unavailable)$"
+    r"|^(?:.+:)?stale_receipt:green_receipt$")
 
 
 def _digest_only(faults):
@@ -585,6 +594,28 @@ def policy(records, state, now):
                         and 0 <= now-last_alert < 86400):
                     lines.append(f"[hostctl] ALERT {rec['host']} {signature}")
                     old.update(escalated=True, failure_signature=signature,
+                               last_alerted_at=datetime.fromtimestamp(now, timezone.utc).isoformat())
+                continue
+            # A host can also go quiet by schedule drift: every class green
+            # but stale past twice the demanded freshness. Page once at 48h
+            # and then daily -- the classes still run, but the fleet-wide
+            # reaper set has silently stopped and the digest no longer shows
+            # it. Idempotent re-add keeps the escalation stable when a
+            # wrapper finishes out of order across repeated ticks.
+            green_stale = (not stays_dark and rec["faults"]
+                           and all(f.endswith(":stale_receipt:green_receipt") for f in rec["faults"]))
+            if green_stale:
+                sig = old.get("failure_signature")
+                if sig is None or "GREEN_STALE" not in sig:
+                    old["failure_signature"] = "DIGEST:" + signature + "|GREEN_STALE"
+                else:
+                    old["failure_signature"] = sig.split("|")[0] + "|GREEN_STALE"
+                last_alert = stamp(old.get("last_alerted_at"))
+                if old["bad_streak"] >= 48 and not (
+                        old.get("escalated") and last_alert is not None
+                        and 0 <= now-last_alert < 86400):
+                    lines.append(f"[hostctl] ALERT {rec['host']} {old['failure_signature']}")
+                    old.update(escalated=True,
                                last_alerted_at=datetime.fromtimestamp(now, timezone.utc).isoformat())
             continue
         if old["bad_streak"] < 2 or same and last_alert is not None and 0 <= now-last_alert < 86400:

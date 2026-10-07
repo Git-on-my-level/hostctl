@@ -258,7 +258,13 @@ def observe_local(host, now, *, monotonic=None):
             if pending_exit is not None and not (pending_exit == 3 and clean_partial):
                 faults.append(scope + ':native_last_exit:' + str(pending_exit))
             if now-completed > host['stale_after_seconds']:
-                faults.append(scope + ':stale_receipt')
+                # A stale receipt whose last run was green is schedule drift,
+                # not an incident: the class is finishing, just less often
+                # than the monitor demands. Tag it so the monitor can treat
+                # it as digest-only evidence; an untagged stale_receipt (the
+                # last run failed or was partial) stays page-worthy.
+                suffix = ':green_receipt' if outcome in ('succeeded', 'no_work') else ''
+                faults.append(scope + ':stale_receipt' + suffix)
             elif clean_partial:
                 pass
             elif not (outcome in ('succeeded', 'no_work') and receipt['ok'] is True

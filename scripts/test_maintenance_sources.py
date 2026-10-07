@@ -47,7 +47,16 @@ class SourcesTest(unittest.TestCase):
                 self.assertEqual(self.observe()['state'], 'FAILING')
                 self.payload = old
         self.now += 10000
-        self.assertIn('cache:stale_receipt', self.observe()['faults'])
+        # The receipt is stale but its last run was green: tagged so the
+        # monitor treats it as digest-only schedule drift.
+        self.assertIn('cache:stale_receipt:green_receipt', self.observe()['faults'])
+
+    def test_stale_failed_receipt_stays_page_worthy(self):
+        self.payload.update(outcome='failed', failed=1, ok=False, native_exit_code=1)
+        self.now += 10000
+        faults = self.observe()['faults']
+        self.assertIn('cache:stale_receipt', faults)
+        self.assertNotIn('cache:stale_receipt:green_receipt', faults)
 
     def test_unfinished_not_recovery(self):
         self.payload.update(outcome='running', completed_at=None, native_exit_code=None, ok=False)

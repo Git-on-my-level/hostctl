@@ -173,6 +173,40 @@ class ReceiptMonitoring(unittest.TestCase):
         self.assertTrue(state["hosts"]["test-host"]["alerting"])
         self.assertEqual(state["hosts"]["test-host"]["bad_streak"], 4)
 
+    def test_green_stale_receipts_are_digest_only_until_48h(self):
+        rec = dict(host="test-host", state="FAILING",
+                   faults=["one:stale_receipt:green_receipt", "two:stale_receipt:green_receipt"],
+                   availability="available", maintenance_state="FAILING")
+        state = {}
+        # Digest evidence only: no page opens, no alert arms.
+        for minutes in range(0, 2820, 60):
+            self.assertEqual(monitor.policy([dict(rec)], state, self.now + 60*minutes), [])
+        self.assertFalse(state["hosts"]["test-host"].get("alerting"))
+        self.assertEqual(state["hosts"]["test-host"]["bad_streak"], 47)
+        # Two days of fleet-wide schedule drift escalates once...
+        lines = monitor.policy([dict(rec)], state, self.now + 60*48)
+        self.assertTrue(lines and "GREEN_STALE" in lines[0] and "ALERT" in lines[0])
+        self.assertTrue(state["hosts"]["test-host"]["escalated"])
+        # ...then daily, not hourly.
+        self.assertEqual(monitor.policy([dict(rec)], state, self.now + 60*49), [])
+        self.assertIn("ALERT", monitor.policy([dict(rec)], state, self.now + 60*50 + 86500)[0])
+
+    def test_green_stale_alongside_real_fault_still_pages(self):
+        rec = dict(host="test-host", state="FAILING",
+                   faults=["one:stale_receipt:green_receipt", "two:failed:wrapper_outcome"],
+                   availability="available", maintenance_state="FAILING")
+        state = {}
+        self.assertEqual(monitor.policy([dict(rec)], state, self.now), [])
+        self.assertIn("ALERT", monitor.policy([dict(rec)], state, self.now + 60)[0])
+
+    def test_blocked_partial_is_digest_evidence(self):
+        rec = dict(host="test-host", state="FAILING",
+                   faults=["whole_host:partial:blocked"],
+                   availability="available", maintenance_state="FAILING")
+        state = {}
+        self.assertEqual(monitor.policy([dict(rec)], state, self.now), [])
+        self.assertFalse(state["hosts"]["test-host"].get("alerting"))
+
     def test_transport_and_command_failures_are_distinct(self):
         with mock.patch.object(monitor, "run_bounded", return_value=(None, "ssh_timeout")):
             timeout = monitor.gather(dict(self.host, mode="ssh"), self.now)
