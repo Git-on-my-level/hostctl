@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/config"
 )
 
@@ -1707,7 +1709,114 @@ func TestDiscoveryBudgetAndExclusionCoverage(t *testing.T) {
 	}
 	report = Evaluate("bounded", class, time.Now())
 	rr = report.Roots[0]
-	if rr.DiscoveryComplete || rr.Status != "indeterminate" || rr.Budget == nil || rr.Budget.Phase != "discovery" || rr.Budget.TraversalUnit != root || rr.Budget.Limit != 1 || rr.Budget.Consumed != 2 {
+	// An entries overflow truncates the root rather than refusing the class;
+	// the budget evidence and incomplete-discovery marking stay.
+	if rr.DiscoveryComplete || rr.Status != "truncated" || rr.Budget == nil || rr.Budget.Phase != "discovery" || rr.Budget.TraversalUnit != root || rr.Budget.Limit != 1 || rr.Budget.Consumed != 2 {
 		t.Fatalf("%+v", rr)
+	}
+}
+
+// An entry-limit overflow is landfill scale, not a malformed layout
+// (boundedfs.EntryLimit). Discovery keeps the walked prefix and marks the
+// root truncated instead of poisoning the class: os-temp style classes have
+// one huge root and healthy siblings, and one truncated root currently
+// refuses the whole class on every run. Depth overflows, deadlines, and any
+// other discovery error still mark the class indeterminate.
+func TestDiscoveryEntryLimitTruncatesRootKeepsMatches(t *testing.T) {
+	root := t.TempDir()
+	class := basicClass(root)
+	class.Roots[0].AllChildren = true
+	class.NameGlobs = []string{"keep-*"}
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1}
+	for _, name := range []string{"keep-a", "keep-b"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous := maxTraversalEntries
+	maxTraversalEntries = 1
+	t.Cleanup(func() { maxTraversalEntries = previous })
+
+	report := Evaluate("truncated-root", class, time.Now())
+	rr := report.Roots[0]
+	if rr.Status != "truncated" || rr.DiscoveryComplete {
+		t.Fatalf("root = %+v, want status truncated with incomplete discovery", rr)
+	}
+	if rr.Budget == nil || rr.Budget.Phase != "discovery" {
+		t.Fatalf("root budget = %+v, want discovery LimitError evidence", rr.Budget)
+	}
+	if !report.Truncated {
+		t.Fatal("report.Truncated must be set so judged classes still refuse")
+	}
+	if report.State != "healthy" {
+		t.Fatalf("state = %q, want healthy on a truncated root", report.State)
+	}
+	// The walked prefix is what survives: with an entry budget of 1, only
+	// keep-a was visited before keep-b tripped the limit.
+	if got := candidatePaths(report); len(got) != 1 || filepath.Base(got[0]) != "keep-a" {
+		t.Fatalf("matched = %v, want the walked keep-a prefix", got)
+	}
+	if report.MatchedCandidates != 1 {
+		t.Fatalf("matched = %d, want 1", report.MatchedCandidates)
+	}
+	if status := assertionStatus(report.Assertions, "all_roots_present"); status != "passed" {
+		t.Fatalf("all_roots_present = %q, want passed: a truncated root is present", status)
+	}
+}
+
+// A truncated root must refuse judged evaluation: judgment needs a complete
+// discovery pass to bound its verdicts (app/judgment.go refuses on
+// report.Truncated). The report stays healthy for planning, but the judged
+// wrapper sees Truncated and stops, so only the auto path relaxes.
+func TestJudgedEvaluationStillRefusesOnTruncatedRoot(t *testing.T) {
+	root := t.TempDir()
+	class := basicClass(root)
+	class.Judgment = &config.Judgment{PolicyRoot: t.TempDir(), Policy: "absent.md"}
+	if _, err := os.Stat(filepath.Join(class.Judgment.PolicyRoot, "absent.md")); err == nil {
+		t.Fatal("policy must be absent")
+	}
+	for _, name := range []string{"one", "two"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous := maxTraversalEntries
+	maxTraversalEntries = 1
+	t.Cleanup(func() { maxTraversalEntries = previous })
+
+	report := Evaluate("judged", class, time.Now())
+	if !report.Truncated {
+		t.Fatalf("truncated = %+v", report.Truncated)
+	}
+	if len(report.Roots) == 0 || report.Roots[0].Status != "truncated" {
+		t.Fatalf("roots = %+v", report.Roots)
+	}
+}
+
+// Depth overflow is a loop or a malformed layout, not landfill: it keeps
+// poisoning the class (boundedfs.EntryLimit separates the two kinds).
+// MaxDepth is a const, so the fixture is a real tree deep enough to cross it.
+func TestDiscoveryDepthLimitStillIndeterminate(t *testing.T) {
+	root := t.TempDir()
+	deep := root
+	for i := 0; i < boundedfs.MaxDepth; i++ {
+		deep = filepath.Join(deep, fmt.Sprintf("d%03d", i))
+	}
+	if err := os.MkdirAll(filepath.Join(deep, "leaf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	class := basicClass(root)
+	class.Roots[0].MaxDepth = boundedfs.MaxDepth
+
+	report := Evaluate("deep", class, time.Now())
+	if report.State != "indeterminate" {
+		t.Fatalf("state = %q, want indeterminate on depth overflow", report.State)
+	}
+	rr := report.Roots[0]
+	if rr.Status != "indeterminate" || rr.DiscoveryComplete {
+		t.Fatalf("root = %+v", rr)
+	}
+	if rr.Budget == nil || rr.Budget.Kind != "depth" {
+		t.Fatalf("budget = %+v, want a depth LimitError", rr.Budget)
 	}
 }

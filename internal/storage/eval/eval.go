@@ -442,11 +442,24 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		rr.ExclusionCoverage = "visited_entries_only"
 		if err != nil {
 			var limit *boundedfs.LimitError
+			entriesOverflow := false
 			if errors.As(err, &limit) {
 				rr.Budget = &TraversalEvidence{Phase: "discovery", LimitError: limit}
+				entriesOverflow = boundedfs.EntryLimit(err)
 			}
 			err = explainBoundError("discovery", err)
-			rr.Status, rr.Error, report.State = "indeterminate", err.Error(), "indeterminate"
+			rr.Error = err.Error()
+			if entriesOverflow {
+				// Entry overflow is landfill scale (boundedfs.EntryLimit),
+				// not a loop or a malformed layout. Keep the walked prefix
+				// and report the root truncated; refusing the class let one
+				// huge root hide every healthy sibling on every run. Depth
+				// overflow still refuses the class, and judged evaluation
+				// still stops on report.Truncated.
+				rr.Status, report.Truncated = "truncated", true
+			} else {
+				rr.Status, report.State = "indeterminate", "indeterminate"
+			}
 		}
 		report.Roots = append(report.Roots, rr)
 		for _, path := range found {
@@ -1999,6 +2012,14 @@ func candidateSizeContext(ctx context.Context, path string, report *Report) (int
 		}
 		return nil
 	})
+	if boundedfs.EntryLimit(err) {
+		// Entry overflow is landfill scale, not a measurement failure. A
+		// partial byte count is enough for min_size selection, and refusing
+		// here would withhold every huge candidate and saturate the class
+		// indeterminate (SPEC §11.1) — the same rule apparentTreeBytesContext
+		// already applies when planning the delete.
+		return size, nil
+	}
 	return size, err
 }
 
@@ -2033,7 +2054,9 @@ func regularFile(path string) (bool, error) {
 
 func rootsHealthy(roots []RootReport) bool {
 	for _, root := range roots {
-		if root.Status != "present" {
+		// A truncated root is present; its discovery just hit the entry
+		// budget, which is recorded on the root and in report.Truncated.
+		if root.Status != "present" && root.Status != "truncated" {
 			return false
 		}
 	}
