@@ -112,8 +112,10 @@ var generatedArtifactSuffixes = map[string]string{
 // specific parent: Flutter's per-platform ephemeral trees and the iOS/macOS
 // plugin symlink farm. Elsewhere the same name proves nothing.
 var generatedArtifactChildren = map[string]map[string]string{
-	"ephemeral": {"Flutter": "Flutter ephemeral platform build state", "flutter": "Flutter ephemeral platform build state"},
-	".symlinks": {"ios": "Flutter iOS plugin symlinks", "macos": "Flutter macOS plugin symlinks"},
+	"ephemeral":    {"Flutter": "Flutter ephemeral platform build state", "flutter": "Flutter ephemeral platform build state"},
+	".symlinks":    {"ios": "Flutter iOS plugin symlinks", "macos": "Flutter macOS plugin symlinks"},
+	"artifacts":    {"swift-build": "Swift build artifact cache"},
+	"repositories": {"swift-build": "Swift package checkout cache"},
 }
 
 // androidLocalPropertyKeys are the keys Android Studio and Flutter write into
@@ -374,6 +376,16 @@ func (a *Adapter) probeApplySafetyContext(parent context.Context, path string, p
 	}
 	repo, verdict := a.gitRepositoryContext(ctx, path, info.IsDir())
 	if !verdict.Safe {
+		// git exit 128 from an unparsable enclosing gitfile retains the path.
+		// A swift-build cache is regenerable by name, so that one failure may
+		// reclaim the cache after the existing shallow credential probe. Any
+		// other path, and any other git failure, still retains.
+		if info.IsDir() && swiftBuildCache(path) && gitExit128Failure(verdict) {
+			if cred := probeIgnoredDirectoryContext(ctx, filepath.Dir(filepath.Dir(path)), path); !cred.Safe {
+				return cred
+			}
+			return model.ApplySafety{Safe: true, Code: "generated_cache_git_unreadable", Detail: "git exit 128 on a swift-build cache; shallow credential probe clear"}
+		}
 		return verdict
 	}
 	if repo == "" {
@@ -674,6 +686,25 @@ func (a *Adapter) probeOpenHandlesWithContext(ctx context.Context, path string, 
 	default:
 		return unsafeApply("open_handle_probe_ambiguous", fmt.Sprintf("lsof returned exit %d with an unexpected output shape", out.ExitCode))
 	}
+}
+
+func gitExit128Failure(verdict model.ApplySafety) bool {
+	return verdict.Code == "git_probe_failed" && strings.Contains(verdict.Detail, "exit 128")
+}
+
+// swiftBuildCache is true only for the parent/child pair that is a regenerable
+// Swift cache. The same child name elsewhere is ordinary source and stays retained.
+func swiftBuildCache(path string) bool {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	if len(parts) < 2 || parts[len(parts)-2] != "swift-build" {
+		return false
+	}
+	parents, ok := generatedArtifactChildren[parts[len(parts)-1]]
+	if !ok {
+		return false
+	}
+	_, ok = parents["swift-build"]
+	return ok
 }
 
 func (a *Adapter) gitRepository(path string, directory bool) (string, model.ApplySafety) {
