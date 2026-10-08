@@ -167,6 +167,12 @@ invalidates recorded evidence should fail loudly rather than quietly.
   predeclared fields agree, including the `user` reference and four `gui`
   references; the structural observation window remained quiescent. Findings
   are in `m5-mbp-services-domains-v1-findings.md`.
+- `m5-mbp-services-hermes-gui-v1-20261008T172210Z` — complete read-only
+  comparison of the worktree m5 prescription after `hermes-gateway` selects
+  `gui`. All 24 predeclared supervisor fields agree, including that reference
+  loaded and running. It does not apply the prescription or compare an
+  application readiness receipt. Findings are in
+  `m5-mbp-services-hermes-gui-v1-findings.md`.
 - `m5-mbp-services-ownership-v1-20260824T212007Z` — complete ownership window:
   exact aggregate incumbent park, exercised plist reversal, second park, and an
   unchanged healthy five-unit native projection throughout. The incumbent
