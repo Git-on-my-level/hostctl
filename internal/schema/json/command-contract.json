@@ -1101,7 +1101,7 @@
         "services",
         "doctor"
       ],
-      "description": "Fail closed when an exact reviewed native unit is absent, does not satisfy its expected activity, or misses the coverage floor.",
+      "description": "Fail closed when an exact reviewed native unit is absent, does not satisfy its expected activity, misses the coverage floor, or a prescribed application-readiness receipt is not ready. Supervisor satisfaction does not imply application readiness.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [

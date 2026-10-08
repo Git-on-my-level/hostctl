@@ -2,14 +2,18 @@ package app
 
 import (
 	"errors"
+	"os/user"
 	"sort"
 	"strings"
+	"time"
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 	"hostctl/internal/services"
 	serviceconfig "hostctl/internal/services/config"
+	"hostctl/internal/services/procfact"
+	"hostctl/internal/services/readiness"
 )
 
 type serviceReferenceResult struct {
@@ -22,7 +26,29 @@ type serviceReferenceResult struct {
 	Activity        string                    `json:"activity"`
 	LastExitCode    *int                      `json:"last_exit_code"`
 	Satisfied       bool                      `json:"satisfied"`
+	SupervisorPID   *int                      `json:"supervisor_pid"`
 	Diagnostics     *serviceDiagnosticsResult `json:"diagnostics,omitempty"`
+	Readiness       *readiness.Result         `json:"readiness,omitempty"`
+	Orientation     serviceOrientationResult  `json:"orientation"`
+}
+
+type serviceOrientationResult struct {
+	NativeInspection serviceNativeInspection  `json:"native_inspection"`
+	Files            []serviceOrientationFile `json:"files"`
+}
+
+type serviceNativeInspection struct {
+	State            string   `json:"state"`
+	InspectArgv      []string `json:"inspect_argv"`
+	RecoveryArgv     []string `json:"recovery_argv"`
+	RecoveryExecuted bool     `json:"recovery_executed"`
+	Evidence         string   `json:"evidence"`
+}
+
+type serviceOrientationFile struct {
+	Role   string `json:"role"`
+	Path   string `json:"path"`
+	Source string `json:"source"`
 }
 
 type serviceDiagnosticsResult struct {
@@ -101,6 +127,14 @@ func (a *App) runServices(request Request, source config.Source, envelope contra
 	}
 	defer held.Close()
 	references := serviceconfig.SortedReferences(prescription)
+	uid := ""
+	if current, err := user.Current(); err == nil {
+		uid = current.Uid
+	}
+	lookup := a.ProcessLookup
+	if lookup == nil {
+		lookup = procfact.Lookup
+	}
 	targets := make([]services.Target, 0, len(references))
 	for _, reference := range references {
 		target := services.Target{Name: reference.Authority.Name, Domain: reference.Authority.Domain}
@@ -123,7 +157,7 @@ func (a *App) runServices(request Request, source config.Source, envelope contra
 	if snapshotErr != nil {
 		return envelope, envelope.Fail(contract.ExitRefusal, "service_snapshot_indeterminate", "the native supervisor did not produce a complete trustworthy observation", map[string]any{"adapter": a.Services.ID()})
 	}
-	results, projectionErr := projectServices(references, snapshot)
+	results, projectionErr := projectServices(references, snapshot, prescription.Manager, uid, a.Now(), lookup)
 	if projectionErr != nil {
 		return envelope, envelope.Fail(contract.ExitRefusal, "service_snapshot_indeterminate", "the native supervisor observation was incomplete", map[string]any{"adapter": a.Services.ID()})
 	}
@@ -154,6 +188,7 @@ func (a *App) runServices(request Request, source config.Source, envelope contra
 		if result.Diagnostics != nil {
 			appendServiceDiagnosticFindings(&findings, result)
 		}
+		appendApplicationReadinessFindings(&findings, result)
 	}
 	if counts["satisfied"] < prescription.Coverage.MinSatisfied {
 		findings = append(findings, finding{Code: "service_coverage_unmet", Severity: "critical", Message: "satisfied service count is below the configured floor", Evidence: map[string]any{"satisfied": counts["satisfied"], "min_satisfied": prescription.Coverage.MinSatisfied}})
@@ -174,7 +209,7 @@ func (a *App) runServices(request Request, source config.Source, envelope contra
 	return envelope, contract.ExitOK
 }
 
-func projectServices(references []serviceconfig.Reference, snapshot services.Snapshot) ([]serviceReferenceResult, error) {
+func projectServices(references []serviceconfig.Reference, snapshot services.Snapshot, manager, uid string, now time.Time, lookup procfact.Inspector) ([]serviceReferenceResult, error) {
 	if len(snapshot.Services) != len(references) {
 		return nil, services.ErrObservationIncomplete
 	}
@@ -191,9 +226,13 @@ func projectServices(references []serviceconfig.Reference, snapshot services.Sna
 			value := reference.Authority.Domain
 			domain = &value
 		}
-		result := serviceReferenceResult{Name: reference.Name, AuthorityName: reference.Authority.Name, AuthorityKind: reference.Authority.Kind, AuthorityDomain: domain, Expect: reference.Expect, State: observed.State, Activity: observed.Activity, LastExitCode: observed.LastExitCode, Satisfied: satisfied}
+		result := serviceReferenceResult{Name: reference.Name, AuthorityName: reference.Authority.Name, AuthorityKind: reference.Authority.Kind, AuthorityDomain: domain, Expect: reference.Expect, State: observed.State, Activity: observed.Activity, LastExitCode: observed.LastExitCode, SupervisorPID: observed.SupervisorPID, Satisfied: satisfied, Orientation: projectServiceOrientation(reference, manager, uid)}
 		if reference.Diagnostics != nil {
 			result.Diagnostics = projectServiceDiagnostics(reference.Diagnostics, observed)
+		}
+		if reference.Readiness != nil {
+			evaluated := readiness.Evaluate(readiness.Spec{ReceiptPath: reference.Readiness.ReceiptPath, MaxAge: time.Duration(reference.Readiness.MaxAgeSeconds) * time.Second, ExpectedApplicationID: reference.Readiness.ExpectedApplicationID, ExpectedRevision: reference.Readiness.ExpectedRevision}, now, lookup)
+			result.Readiness = &evaluated
 		}
 		results = append(results, result)
 	}
@@ -335,6 +374,67 @@ func appendServiceDiagnosticFindings(findings *[]finding, result serviceReferenc
 		*findings = append(*findings, finding{Code: code, Severity: "critical", Message: message, Evidence: map[string]any{"reference": result.Name, "url": diagnostics.Health.URL, "status_code": diagnostics.Health.StatusCode, "state": diagnostics.Health.State}})
 	}
 }
+func projectServiceOrientation(reference serviceconfig.Reference, manager, uid string) serviceOrientationResult {
+	inspection := services.InspectionArgv(manager, reference.Authority.Domain, uid, reference.Authority.Name)
+	files := []serviceOrientationFile{}
+	seen := map[string]bool{}
+	add := func(role, path string) {
+		if path == "" || seen[path] {
+			return
+		}
+		seen[path] = true
+		files = append(files, serviceOrientationFile{Role: role, Path: path, Source: "prescription"})
+	}
+	if reference.Orientation != nil {
+		for _, file := range reference.Orientation.Files {
+			add(file.Role, file.Path)
+		}
+	}
+	if reference.Readiness != nil {
+		add("receipt", reference.Readiness.ReceiptPath)
+	}
+	return serviceOrientationResult{
+		NativeInspection: serviceNativeInspection{State: inspection.State, InspectArgv: nonNilStrings(inspection.InspectArgv), RecoveryArgv: nonNilStrings(inspection.RecoveryArgv), RecoveryExecuted: false, Evidence: inspection.Evidence},
+		Files:            files,
+	}
+}
+
+func appendApplicationReadinessFindings(findings *[]finding, result serviceReferenceResult) {
+	if result.Readiness == nil {
+		return
+	}
+	evidence := map[string]any{"reference": result.Name, "verdict": result.Readiness.Verdict, "receipt_state": result.Readiness.Receipt.State, "liveness": result.Readiness.Process.Liveness}
+	switch result.Readiness.Verdict {
+	case "ready":
+		return
+	case "missing":
+		*findings = append(*findings, finding{Code: "application_readiness_missing", Severity: "critical", Message: "prescribed application readiness receipt is absent", Evidence: evidence})
+	case "malformed":
+		*findings = append(*findings, finding{Code: "application_readiness_malformed", Severity: "critical", Message: "prescribed application readiness receipt is malformed", Evidence: evidence})
+	case "indeterminate":
+		*findings = append(*findings, finding{Code: "application_readiness_indeterminate", Severity: "critical", Message: "prescribed application readiness could not be established", Evidence: evidence})
+	case "stale":
+		*findings = append(*findings, finding{Code: "application_readiness_stale", Severity: "critical", Message: "prescribed application readiness receipt is stale or names a dead or reused pid", Evidence: evidence})
+	case "mismatch":
+		if result.Readiness.ApplicationID.State == "mismatch" {
+			*findings = append(*findings, finding{Code: "application_identity_mismatch", Severity: "critical", Message: "application receipt identity does not match the prescribed expectation", Evidence: evidence})
+		}
+		if result.Readiness.Revision.State == "mismatch" {
+			*findings = append(*findings, finding{Code: "application_revision_mismatch", Severity: "critical", Message: "application receipt revision does not match the prescribed expectation", Evidence: evidence})
+		}
+	default:
+		*findings = append(*findings, finding{Code: "application_readiness_not_ready", Severity: "critical", Message: "prescribed application is not ready", Evidence: evidence})
+	}
+	if result.Readiness.Verdict != "mismatch" {
+		if result.Readiness.ApplicationID.State == "mismatch" {
+			*findings = append(*findings, finding{Code: "application_identity_mismatch", Severity: "critical", Message: "application receipt identity does not match the prescribed expectation", Evidence: evidence})
+		}
+		if result.Readiness.Revision.State == "mismatch" {
+			*findings = append(*findings, finding{Code: "application_revision_mismatch", Severity: "critical", Message: "application receipt revision does not match the prescribed expectation", Evidence: evidence})
+		}
+	}
+}
+
 func serviceCounts(results []serviceReferenceResult) map[string]int {
 	counts := map[string]int{"total": len(results), "loaded": 0, "absent": 0, "running": 0, "waiting": 0, "failed": 0, "other": 0, "not_loaded": 0, "satisfied": 0, "unsatisfied": 0}
 	for _, result := range results {

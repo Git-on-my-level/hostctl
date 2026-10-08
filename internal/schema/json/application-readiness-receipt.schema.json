@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/application-readiness-receipt.schema.json",
+  "title": "hostctl.application_readiness/v1",
+  "description": "Application-owned readiness receipt. Hostctl reads this file and does not execute it. It is not a supervisor unit and it is not a desired-state document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "application_id", "phase", "pid", "pid_started_at", "updated_at"],
+  "properties": {
+    "schema_version": {"const": "1"},
+    "application_id": {"type": "string", "minLength": 1},
+    "revision": {"type": "string", "minLength": 1},
+    "phase": {"enum": ["starting", "maintenance", "ready", "degraded", "stopped"]},
+    "pid": {"type": "integer", "minimum": 2},
+    "pid_started_at": {"type": "string", "format": "date-time"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "phase_since": {"type": "string", "format": "date-time"},
+    "exit_reason": {"type": "string", "minLength": 1},
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary"],
+      "properties": {
+        "summary": {"type": "string", "minLength": 1},
+        "deadline_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "signals": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "updated_at"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      }
+    },
+    "references": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "path"],
+        "properties": {
+          "role": {"enum": ["log", "heartbeat", "state", "receipt"]},
+          "path": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

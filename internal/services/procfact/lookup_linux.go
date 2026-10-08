@@ -1,0 +1,134 @@
+//go:build linux
+
+package procfact
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"hostctl/internal/boundedexec"
+)
+
+func Available() bool {
+	info, err := os.Stat("/proc/self")
+	return err == nil && info.IsDir()
+}
+
+func Lookup(pid int) (Fact, error) {
+	alive, err := signalAlive(pid)
+	if err != nil || !alive {
+		return Fact{Alive: alive}, err
+	}
+	data, err := readBounded("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Fact{Alive: false}, nil
+		}
+		return Fact{}, err
+	}
+	state, ticks, err := parseProcStat(string(data))
+	if err != nil {
+		return Fact{}, err
+	}
+	if strings.HasPrefix(state, "Z") {
+		return Fact{Alive: false}, nil
+	}
+	boot, err := bootTime()
+	if err != nil {
+		return Fact{Alive: true}, err
+	}
+	hz, err := clockTicks()
+	if err != nil || hz <= 0 {
+		return Fact{Alive: true}, err
+	}
+	return Fact{Alive: true, StartedAt: startUnix(boot, ticks, hz), StartKnown: true}, nil
+}
+
+func startUnix(boot time.Time, ticks, hz int64) time.Time {
+	return boot.Add(time.Duration(ticks * int64(time.Second) / hz))
+}
+
+func parseProcStat(data string) (string, int64, error) {
+	end := strings.LastIndex(data, ")")
+	if end < 0 || end+2 >= len(data) {
+		return "", 0, errors.New("proc stat has no command field")
+	}
+	fields := strings.Fields(data[end+2:])
+	// Field 3 is state. Field 22 is starttime, so index 19 of the post-command fields.
+	if len(fields) < 20 {
+		return "", 0, errors.New("proc stat omitted starttime")
+	}
+	ticks, err := strconv.ParseInt(fields[19], 10, 64)
+	if err != nil {
+		return "", 0, err
+	}
+	return fields[0], ticks, nil
+}
+
+func bootTime() (time.Time, error) {
+	data, err := readBounded("/proc/stat")
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "btime ") {
+			continue
+		}
+		seconds, convErr := strconv.ParseInt(strings.TrimPrefix(line, "btime "), 10, 64)
+		if convErr != nil {
+			return time.Time{}, convErr
+		}
+		return time.Unix(seconds, 0).UTC(), nil
+	}
+	return time.Time{}, errors.New("proc stat omitted btime")
+}
+
+var (
+	hzOnce sync.Once
+	hzVal  int64
+	hzErr  error
+)
+
+func clockTicks() (int64, error) {
+	hzOnce.Do(func() {
+		for _, path := range []string{"/usr/bin/getconf", "/bin/getconf"} {
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			output, runErr := boundedexec.RunWithOutputLimit(ctx, "", []string{"LC_ALL=C"}, 2*time.Second, 64, path, "CLK_TCK")
+			cancel()
+			if runErr != nil {
+				hzErr = runErr
+				return
+			}
+			hzVal, hzErr = strconv.ParseInt(strings.TrimSpace(string(output)), 10, 64)
+			return
+		}
+		hzErr = errors.New("CLK_TCK is unavailable")
+	})
+	return hzVal, hzErr
+}
+
+func readBounded(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 1<<16+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 1<<16 {
+		return nil, errors.New(path + " exceeded the bounded read")
+	}
+	return data, nil
+}

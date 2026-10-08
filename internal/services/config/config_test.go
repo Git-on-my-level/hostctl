@@ -16,6 +16,20 @@ func TestDecodeServicesPrescription(t *testing.T) {
 	}
 }
 
+func TestDecodeReadinessRejectsRelativeAndUnknownCommand(t *testing.T) {
+	base := `{"schema_version":"1.0","host_id":"host","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"gateway":{"authority":{"name":"ai.example.gateway","kind":"agent"},"expect":"running","description":"gateway",`
+	if _, err := Decode([]byte(base + `"readiness":{"receipt_path":"relative.json","max_age_seconds":60}}},"coverage":{"min_satisfied":1}}`)); err == nil {
+		t.Fatal("relative receipt path was accepted")
+	}
+	if _, err := Decode([]byte(base + `"readiness":{"receipt_path":"/var/lib/example/application-readiness.json","max_age_seconds":60,"command":"launchctl"}}},"coverage":{"min_satisfied":1}}`)); err == nil {
+		t.Fatal("readiness command field was accepted")
+	}
+	config, err := Decode([]byte(base + `"readiness":{"receipt_path":"/var/lib/example/application-readiness.json","max_age_seconds":60,"expected_application_id":"example-gateway"},"orientation":{"files":[{"role":"log","path":"/var/log/example-gateway.log"}]}}},"coverage":{"min_satisfied":1}}`))
+	if err != nil || config.References["gateway"].Readiness.ReceiptPath == "" || len(config.References["gateway"].Orientation.Files) != 1 {
+		t.Fatal(err)
+	}
+}
+
 func TestDecodeLaunchdReferenceSelectsExactDomain(t *testing.T) {
 	document := []byte(`{"schema_version":"1.0","host_id":"host","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"gateway":{"authority":{"name":"ai.example.gateway","kind":"agent","domain":"user"},"expect":"running","description":"gateway"}},"coverage":{"min_satisfied":1}}`)
 	config, err := Decode(document)

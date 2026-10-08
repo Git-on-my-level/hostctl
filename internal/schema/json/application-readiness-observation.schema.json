@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/application-readiness-observation.schema.json",
+  "description": "Observer verdict for one prescribed application-readiness receipt. supervisor state is a different object. ready is true only when verdict is ready.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["configured", "ready", "verdict", "phase", "application_id", "revision", "freshness", "process", "receipt", "signals", "claimed_references"],
+  "properties": {
+    "configured": {"type": "boolean"},
+    "ready": {"type": "boolean"},
+    "verdict": {"enum": ["ready", "starting", "maintenance", "degraded", "stopped", "stale", "missing", "malformed", "indeterminate", "mismatch"]},
+    "phase": {"enum": ["starting", "maintenance", "ready", "degraded", "stopped", null]},
+    "application_id": {"$ref": "#/$defs/comparison"},
+    "revision": {"$ref": "#/$defs/comparison"},
+    "freshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["updated_at", "age_seconds", "max_age_seconds", "state", "evidence"],
+      "properties": {
+        "updated_at": {"type": ["string", "null"]},
+        "age_seconds": {"type": ["integer", "null"], "minimum": 0},
+        "max_age_seconds": {"type": "integer", "minimum": 1},
+        "state": {"enum": ["fresh", "stale", "indeterminate", "unavailable"]},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    },
+    "process": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pid", "pid_started_at", "liveness", "evidence"],
+      "properties": {
+        "pid": {"type": ["integer", "null"], "minimum": 2},
+        "pid_started_at": {"type": ["string", "null"]},
+        "liveness": {"enum": ["alive", "dead", "reused", "unavailable", "indeterminate"]},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "state", "schema_version", "evidence"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "state": {"enum": ["present", "missing", "malformed", "indeterminate"]},
+        "schema_version": {"type": ["string", "null"]},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    },
+    "signals": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "updated_at", "state"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "updated_at": {"type": "string", "minLength": 1},
+          "state": {"enum": ["fresh", "stale", "indeterminate"]}
+        }
+      }
+    },
+    "claimed_references": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "path"],
+        "properties": {
+          "role": {"enum": ["log", "heartbeat", "state", "receipt"]},
+          "path": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary"],
+      "properties": {
+        "summary": {"type": "string", "minLength": 1},
+        "deadline_at": {"type": ["string", "null"]}
+      }
+    },
+    "exit_reason": {"type": "string", "minLength": 1},
+    "phase_since": {"type": "string", "minLength": 1}
+  },
+  "$defs": {
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expected", "observed", "state", "evidence"],
+      "properties": {
+        "expected": {"type": ["string", "null"]},
+        "observed": {"type": ["string", "null"]},
+        "state": {"enum": ["match", "mismatch", "unavailable", "not_configured"]},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

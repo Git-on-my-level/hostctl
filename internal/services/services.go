@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hostctl/internal/contract"
+	"hostctl/internal/services/procfact"
 )
 
 const MaxOutputBytes = 2 * 1024 * 1024
@@ -33,6 +34,9 @@ type Observation struct {
 	State        string
 	Activity     string
 	LastExitCode *int
+	// SupervisorPID is the native job pid. On launchd it can be a wrapper, not
+	// the application process named by a readiness receipt.
+	SupervisorPID *int
 	// PlistPath and ProcessType are populated by the launchd adapter when its
 	// exact native unit configuration can be read. They are never inferred from
 	// a PID or from whether a unit is running.
@@ -246,6 +250,42 @@ func diagnosticValue(value string) bool {
 }
 
 func intPointer(value int) *int { return &value }
+
+// ApplicationReadinessConstraints describes the receipt reader. It does not
+// claim that every prescribed unit has a receipt, and it does not claim an
+// external effect such as a delivered message.
+func ApplicationReadinessConstraints() map[string]contract.Constraint {
+	return map[string]contract.Constraint{
+		"receipt_schema":            Implementation(SchemaName(), "application-readiness-receipt@1"),
+		"workload_readiness":        Implementation("prescribed_receipt_only", "application-readiness-boundary@1"),
+		"external_effect_verified":  Implementation(false, "application-readiness-boundary@1"),
+		"pid_reuse_check":           Implementation("kernel_start_within_2s", "application-readiness-pid@1"),
+		"network_access":            Implementation(false, "application-readiness-read-only@1"),
+		"mutation":                  Implementation(false, "application-readiness-read-only@1"),
+		"receipt_command_execution": Implementation(false, "application-readiness-no-exec@1"),
+		"receipt_limit_bytes":       Implementation(64*1024, "application-readiness-bound@1"),
+	}
+}
+
+func SchemaName() string { return "hostctl.application_readiness/v1" }
+
+// ApplicationReadinessCapability is supported when this process can see a
+// process table. It is independent of whether the supervisor domain is up.
+func ApplicationReadinessCapability(now time.Time) contract.Capability {
+	available := procfact.Available()
+	status, state := "supported", "complete"
+	if !available {
+		status, state = "unavailable", "failed"
+	}
+	return contract.Capability{
+		Status:      status,
+		Executable:  available,
+		Constraints: ApplicationReadinessConstraints(),
+		ProbedAt:    now.UTC().Format(time.RFC3339),
+		ValidUntil:  now.Add(30 * time.Second).UTC().Format(time.RFC3339),
+		ProbeState:  state,
+	}
+}
 
 // StringPointer is a small projection helper shared by platform adapters.
 func StringPointer(value string) *string { return &value }

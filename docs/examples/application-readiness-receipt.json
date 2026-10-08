@@ -1,0 +1,16 @@
+{
+  "schema_version": "1",
+  "application_id": "example-gateway",
+  "revision": "0123456789abcdef",
+  "phase": "ready",
+  "pid": 1000,
+  "pid_started_at": "2026-10-08T00:00:00Z",
+  "updated_at": "2026-10-08T00:00:30Z",
+  "signals": [
+    {"name": "event_loop", "updated_at": "2026-10-08T00:00:30Z"}
+  ],
+  "references": [
+    {"role": "log", "path": "/var/log/example-gateway.log"},
+    {"role": "heartbeat", "path": "/var/lib/example-gateway/heartbeat"}
+  ]
+}

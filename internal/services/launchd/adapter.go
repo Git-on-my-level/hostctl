@@ -67,6 +67,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":     services.Implementation(false, "launchctl-local-read@1"),
 			"mutation":           services.Implementation(false, "launchctl-print-read-only@1"),
 		}))),
+		"application_readiness": services.ApplicationReadinessCapability(now),
 		"service_diagnostics": capability(bounded(map[string]contract.Constraint{
 			"identity_source":   services.Implementation("per_host_local_health_document", "service-health-contract@1"),
 			"version_source":    services.Implementation("per_host_local_health_document", "service-health-contract@1"),
@@ -152,6 +153,7 @@ var exitPattern = regexp.MustCompile(`(?m)^\s*last exit code = (-?[0-9]+)\s*$`)
 var pathPattern = regexp.MustCompile(`(?m)^\s*path = ([^\r\n]+)\s*$`)
 var spawnTypePattern = regexp.MustCompile(`(?m)^\s*spawn type = ([^\r\n]+)\s*$`)
 var processTypePattern = regexp.MustCompile(`(?s)<key>\s*ProcessType\s*</key>\s*<string>\s*([^<\r\n]{1,64})\s*</string>`)
+var pidPattern = regexp.MustCompile(`(?m)^[ \t]*pid = ([0-9]+)\s*$`)
 
 func parse(name string, output []byte) (services.Observation, error) {
 	if len(output) == 0 || bytes.IndexByte(output, 0) >= 0 {
@@ -174,6 +176,13 @@ func parse(name string, output []byte) (services.Observation, error) {
 	}
 	if match := spawnTypePattern.FindSubmatch(output); len(match) == 2 {
 		observation.SpawnType = strings.TrimSpace(string(match[1]))
+	}
+	if match := pidPattern.FindSubmatch(output); len(match) == 2 {
+		value, err := strconv.Atoi(string(match[1]))
+		if err != nil || value < 1 {
+			return services.Observation{}, services.ErrObservationIncomplete
+		}
+		observation.SupervisorPID = &value
 	}
 	if match := exitPattern.FindSubmatch(output); len(match) == 2 {
 		value, err := strconv.Atoi(string(match[1]))

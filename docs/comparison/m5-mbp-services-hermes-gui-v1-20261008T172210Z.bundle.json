@@ -1,0 +1,365 @@
+{
+  "schema_version": "1.0",
+  "milestone": "services-hermes-gui-domain",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "interval": {
+    "started_at": "2026-10-08T17:22:11Z",
+    "ended_at": "2026-10-08T17:22:17Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:febb3fcc2cd604ce9e449df7b09878aeb83d75246639af046f82f478a610d725"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-sca705/hosts/m5-mbp",
+    "commit": "b6953b858551ea3af2dc779a8e3de8a4c2cb8b30",
+    "content_digest": "sha256:98fc5de98e0718b45a4175b86c64003b9127d074d4af6176defba1289dae52c7",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-sca705/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:aa42b82acb5a3ac1d616c69931fc396b8ec180ef91d9c6292a2d2e2431fbbad2",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-08T17:22:12Z",
+        "ended_at": "2026-10-08T17:22:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-sca705/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-sca705/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:b29f8135771dad2ee7b8684a5a702eab43a4d4fdf07b2655d9b75556a662f9a0",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-08T17:22:13Z",
+        "ended_at": "2026-10-08T17:22:14Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-sca705/hostctl",
+        "services",
+        "status",
+        "--config",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-sca705/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:fe0ce8f96d96d29d3f665a98845f7c789b1e89fa3e2d932008ffee02cd45d234",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-08T17:22:14Z",
+        "ended_at": "2026-10-08T17:22:15Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/bin/zsh",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-sca705/scripts/comparison/incumbent-launchd-services.zsh",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-sca705/hosts/m5-mbp/services/services.json"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:024b90bd049d7b42ef320d5c8abed1cb8fcda5950ff5953c6cd9d7b61147a676",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-08T17:22:15Z",
+        "ended_at": "2026-10-08T17:22:15Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-sca705/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-sca705/hosts/m5-mbp"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:43e42410e79d5656943e69343e3acc9a153f2d1a41d55b9debd31e02ae3de058",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-08T17:22:15Z",
+        "ended_at": "2026-10-08T17:22:16Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "count_total",
+      "finding": "equal",
+      "hostctl_value": 5,
+      "incumbent_value": 5,
+      "evidence": "both implementations report 5."
+    },
+    {
+      "field": "count_loaded",
+      "finding": "equal",
+      "hostctl_value": 5,
+      "incumbent_value": 5,
+      "evidence": "both implementations report 5."
+    },
+    {
+      "field": "count_absent",
+      "finding": "equal",
+      "hostctl_value": 0,
+      "incumbent_value": 0,
+      "evidence": "both implementations report 0."
+    },
+    {
+      "field": "count_satisfied",
+      "finding": "equal",
+      "hostctl_value": 5,
+      "incumbent_value": 5,
+      "evidence": "both implementations report 5."
+    },
+    {
+      "field": "reference_0_name",
+      "finding": "equal",
+      "hostctl_value": "ephemeral-unlock",
+      "incumbent_value": "ephemeral-unlock",
+      "evidence": "hostctl's /references/0/name and the incumbent's /references/0/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_0_domain",
+      "finding": "equal",
+      "hostctl_value": "gui",
+      "incumbent_value": "gui",
+      "evidence": "hostctl's /references/0/authority_domain and the incumbent's /references/0/authority_domain decode to the same JSON value"
+    },
+    {
+      "field": "reference_0_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/0/state and the incumbent's /references/0/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_0_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/0/activity and the incumbent's /references/0/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_name",
+      "finding": "equal",
+      "hostctl_value": "hermes-gateway",
+      "incumbent_value": "hermes-gateway",
+      "evidence": "hostctl's /references/1/name and the incumbent's /references/1/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_domain",
+      "finding": "equal",
+      "hostctl_value": "gui",
+      "incumbent_value": "gui",
+      "evidence": "hostctl's /references/1/authority_domain and the incumbent's /references/1/authority_domain decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/1/state and the incumbent's /references/1/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_1_activity",
+      "finding": "equal",
+      "hostctl_value": "running",
+      "incumbent_value": "running",
+      "evidence": "hostctl's /references/1/activity and the incumbent's /references/1/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_name",
+      "finding": "equal",
+      "hostctl_value": "model-gemma",
+      "incumbent_value": "model-gemma",
+      "evidence": "hostctl's /references/2/name and the incumbent's /references/2/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_domain",
+      "finding": "equal",
+      "hostctl_value": "gui",
+      "incumbent_value": "gui",
+      "evidence": "hostctl's /references/2/authority_domain and the incumbent's /references/2/authority_domain decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/2/state and the incumbent's /references/2/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_2_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/2/activity and the incumbent's /references/2/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_3_name",
+      "finding": "equal",
+      "hostctl_value": "model-qwen36",
+      "incumbent_value": "model-qwen36",
+      "evidence": "hostctl's /references/3/name and the incumbent's /references/3/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_3_domain",
+      "finding": "equal",
+      "hostctl_value": "gui",
+      "incumbent_value": "gui",
+      "evidence": "hostctl's /references/3/authority_domain and the incumbent's /references/3/authority_domain decode to the same JSON value"
+    },
+    {
+      "field": "reference_3_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/3/state and the incumbent's /references/3/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_3_activity",
+      "finding": "equal",
+      "hostctl_value": "waiting",
+      "incumbent_value": "waiting",
+      "evidence": "hostctl's /references/3/activity and the incumbent's /references/3/activity decode to the same JSON value"
+    },
+    {
+      "field": "reference_4_name",
+      "finding": "equal",
+      "hostctl_value": "stationed-caffeinate",
+      "incumbent_value": "stationed-caffeinate",
+      "evidence": "hostctl's /references/4/name and the incumbent's /references/4/name decode to the same JSON value"
+    },
+    {
+      "field": "reference_4_domain",
+      "finding": "equal",
+      "hostctl_value": "gui",
+      "incumbent_value": "gui",
+      "evidence": "hostctl's /references/4/authority_domain and the incumbent's /references/4/authority_domain decode to the same JSON value"
+    },
+    {
+      "field": "reference_4_state",
+      "finding": "equal",
+      "hostctl_value": "loaded",
+      "incumbent_value": "loaded",
+      "evidence": "hostctl's /references/4/state and the incumbent's /references/4/state decode to the same JSON value"
+    },
+    {
+      "field": "reference_4_activity",
+      "finding": "equal",
+      "hostctl_value": "running",
+      "incumbent_value": "running",
+      "evidence": "hostctl's /references/4/activity and the incumbent's /references/4/activity decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "command_output",
+        "description": "typed services capability assurance from the candidate binary",
+        "path": null,
+        "digest": "sha256:6e51a18a93005ae4a92ecb9a07aaee9d8ff04ec838c6dded4cede8c349b0b6ea",
+        "captured_at": "2026-10-08T17:22:11Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the worktree exact-domain native service prescription, not the installed checkout",
+        "path": "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-sca705/hosts/m5-mbp/services",
+        "digest": "sha256:08f6ebcaf0523bdf5c8a5ee45e6f79a0e468be634e47a59467800cd501ddbb8e",
+        "captured_at": "2026-10-08T17:22:12Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the retained native launchd declarations",
+        "path": "/Users/dazheng/machine-config/launchd",
+        "digest": "sha256:aaedf1c38517d35fb3fa9e80d38febf063dd997bd20b4d0e037bc94186667d3d",
+        "captured_at": "2026-10-08T17:22:12Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "the process table during exact service observation",
+        "path": null,
+        "digest": "sha256:7f67003b3e7a9fa7eb7671b25357725110faebe5beacc363249ba39dc8f716ee",
+        "captured_at": "2026-10-08T17:22:12Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "command_output",
+        "description": "typed services capability assurance from the candidate binary",
+        "path": null,
+        "digest": "sha256:36f4af7771b52b8600ebd1e8a092e50a801666f9ca4ffcb2b3badb4d85c2f213",
+        "captured_at": "2026-10-08T17:22:16Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the worktree exact-domain native service prescription, not the installed checkout",
+        "path": "/Volumes/Ephemeral/scratch/worktrees/hostctl-config-sca705/hosts/m5-mbp/services",
+        "digest": "sha256:08f6ebcaf0523bdf5c8a5ee45e6f79a0e468be634e47a59467800cd501ddbb8e",
+        "captured_at": "2026-10-08T17:22:17Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the retained native launchd declarations",
+        "path": "/Users/dazheng/machine-config/launchd",
+        "digest": "sha256:aaedf1c38517d35fb3fa9e80d38febf063dd997bd20b4d0e037bc94186667d3d",
+        "captured_at": "2026-10-08T17:22:17Z"
+      },
+      {
+        "kind": "process_snapshot",
+        "description": "the process table during exact service observation",
+        "path": null,
+        "digest": "sha256:f046347a2f532e834a25130b06bfff1bbae37222980467e04b87670ef60a6165",
+        "captured_at": "2026-10-08T17:22:17Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/Volumes/Ephemeral/scratch/worktrees/hostctl-sca705/hostctl\" resolved to /Volumes/Ephemeral/scratch/worktrees/hostctl-sca705/hostctl",
+    "structural quiescence basis: The comparison performs exact read-only launchd unit observations against the worktree prescription, including the gui-domain Hermes gateway reference. It does not apply that prescription, execute recovery, or compare an application readiness receipt. Storage inventory brackets stable host and filesystem identity; live counters and observation time remain volatile on an in-use host.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:2117068116b39efacb14309150defb8092b8a85aa6c7a38b24e36e099c95fc1e after=sha256:2117068116b39efacb14309150defb8092b8a85aa6c7a38b24e36e099c95fc1e",
+    "recipe /Volumes/Ephemeral/scratch/worktrees/hostctl-sca705/docs/comparison/m5-mbp-services-hermes-gui-v1.recipe.json sha256=sha256:ba14f074d8b123d0983e0cadf581289c4023b3e16e09b8a3a3bc324578ec1c53",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m5-mbp-services-hermes-gui-v1-20261008T172210Z.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

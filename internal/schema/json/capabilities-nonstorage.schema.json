@@ -112,10 +112,11 @@
         {"$ref": "#/$defs/base"},
         {"type": "object", "properties": {
           "class": {"const": "services"},
-          "capabilities": {"type": "object", "additionalProperties": false, "required": ["service_list", "service_state", "service_diagnostics"], "properties": {
+          "capabilities": {"type": "object", "additionalProperties": false, "required": ["service_list", "service_state", "service_diagnostics", "application_readiness"], "properties": {
             "service_list": {"$ref": "#/$defs/capability"},
             "service_state": {"$ref": "#/$defs/capability"},
-            "service_diagnostics": {"$ref": "#/$defs/capability"}
+            "service_diagnostics": {"$ref": "#/$defs/capability"},
+            "application_readiness": {"$ref": "#/$defs/capability"}
           }}
         }}
       ]

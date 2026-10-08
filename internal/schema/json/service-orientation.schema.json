@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostctl.dev/schema/service-orientation.schema.json",
+  "description": "Non-secret orientation for one prescribed service. Recovery argv is reported and not executed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["native_inspection", "files"],
+  "properties": {
+    "native_inspection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "inspect_argv", "recovery_argv", "recovery_executed", "evidence"],
+      "properties": {
+        "state": {"enum": ["present", "unavailable"]},
+        "inspect_argv": {"type": "array", "items": {"type": "string"}},
+        "recovery_argv": {"type": "array", "items": {"type": "string"}},
+        "recovery_executed": {"const": false},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    },
+    "files": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "path", "source"],
+        "properties": {
+          "role": {"enum": ["log", "heartbeat", "state", "receipt"]},
+          "path": {"type": "string", "minLength": 1},
+          "source": {"const": "prescription"}
+        }
+      }
+    }
+  }
+}

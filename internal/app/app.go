@@ -30,6 +30,7 @@ import (
 	"hostctl/internal/secrets/darwinkeychain"
 	"hostctl/internal/services"
 	serviceconfig "hostctl/internal/services/config"
+	"hostctl/internal/services/procfact"
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
@@ -125,6 +126,9 @@ type App struct {
 	// waits (tests); production waits a few publish intervals.
 	ClaimFreshWait time.Duration
 	Input          io.Reader
+	// ProcessLookup is the application-readiness pid probe. Production leaves
+	// it nil and reads the kernel process table.
+	ProcessLookup procfact.Inspector
 }
 
 // defaultClaimFreshWait covers several publisher ticks of a minutely claims
@@ -268,11 +272,12 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 	case "context":
 		executable, _ := os.Executable()
 		envelope.Result = map[string]any{
-			"config_pointer": config.DefaultPointer,
-			"prescriptions":  contextPrescriptions(configDirectory(request, source)),
-			"config_source":  sourceStatus,
-			"runtime_lock":   runtimeLockResult(executable),
-			"host_summary":   map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": a.Storage.AdapterID()},
+			"config_pointer":      config.DefaultPointer,
+			"prescriptions":       contextPrescriptions(configDirectory(request, source)),
+			"config_source":       sourceStatus,
+			"runtime_lock":        runtimeLockResult(executable),
+			"host_summary":        map[string]any{"id": hostIdentity.ID, "basis": hostIdentity.Basis, "adapter_candidate": a.Storage.AdapterID()},
+			"service_orientation": serviceOrientation(configDirectory(request, source), hostIdentity.ID),
 			"human_gates": []any{
 				a.storageHumanGate(),
 				map[string]any{"id": "secret_set_attended", "status": "required", "reason": "secret writes default to an attended assertion; preauthorized absent-only creation may be unattended. The flag is not authenticated human approval; overwrite remains explicit", "evidence": "secrets-set-contract"},
