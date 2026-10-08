@@ -12,7 +12,7 @@ func TestParseDarwinPS(t *testing.T) {
 	if err != nil || !fact.Alive || !fact.StartKnown {
 		t.Fatalf("fact=%#v err=%v", fact, err)
 	}
-	want := time.Date(2026, 10, 8, 23, 48, 8, 0, time.Local)
+	want := time.Date(2026, 10, 8, 23, 48, 8, 0, time.UTC)
 	if !fact.StartedAt.Equal(want) {
 		t.Fatalf("start=%s want=%s", fact.StartedAt, want)
 	}

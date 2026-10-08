@@ -24,7 +24,11 @@ func Lookup(pid int) (Fact, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	output, err := boundedexec.RunWithOutputLimit(ctx, "", []string{"LC_ALL=C", "LANG=C"}, 2*time.Second, 512, "/bin/ps", "-p", strconv.Itoa(pid), "-o", "state=,lstart=")
+	// TZ=UTC is part of the observation, not an inherited caller setting.
+	// ps formats lstart in its own zone, and the environment passed here
+	// replaces the caller's environment. Parsing that text as time.Local
+	// follows the caller's TZ and shifts the kernel start by the system offset.
+	output, err := boundedexec.RunWithOutputLimit(ctx, "", []string{"LC_ALL=C", "LANG=C", "TZ=UTC"}, 2*time.Second, 512, "/bin/ps", "-p", strconv.Itoa(pid), "-o", "state=,lstart=")
 	if err != nil {
 		still, sigErr := signalAlive(pid)
 		if sigErr == nil && !still {
@@ -44,7 +48,7 @@ func parseDarwinPS(output string) (Fact, error) {
 	if strings.HasPrefix(state, "Z") {
 		return Fact{Alive: false}, nil
 	}
-	started, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(fields[1:6], " "), time.Local)
+	started, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(fields[1:6], " "), time.UTC)
 	if err != nil {
 		return Fact{Alive: true}, err
 	}
