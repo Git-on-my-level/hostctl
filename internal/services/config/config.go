@@ -29,6 +29,28 @@ type Reference struct {
 	Expect      string       `json:"expect"`
 	Description string       `json:"description"`
 	Diagnostics *Diagnostics `json:"diagnostics,omitempty"`
+	Readiness   *Readiness   `json:"readiness,omitempty"`
+	Orientation *Orientation `json:"orientation,omitempty"`
+}
+
+// Readiness names an application-owned receipt. It is evidence, not a second
+// desired-state store and not an executable hook.
+type Readiness struct {
+	ReceiptPath           string `json:"receipt_path"`
+	MaxAgeSeconds         int    `json:"max_age_seconds"`
+	ExpectedApplicationID string `json:"expected_application_id,omitempty"`
+	ExpectedRevision      string `json:"expected_revision,omitempty"`
+}
+
+// Orientation names non-secret files the operator can open. Hostctl does not
+// execute them.
+type Orientation struct {
+	Files []OrientationFile `json:"files"`
+}
+
+type OrientationFile struct {
+	Role string `json:"role"`
+	Path string `json:"path"`
 }
 
 // Diagnostics is an optional, read-only assertion against evidence exposed by
@@ -197,6 +219,12 @@ func validate(config *Config) error {
 		if err := validateDiagnostics(reference.Diagnostics, config.Manager, path+"/diagnostics"); err != nil {
 			return err
 		}
+		if err := validateReadiness(reference.Readiness, path+"/readiness"); err != nil {
+			return err
+		}
+		if err := validateOrientation(reference.Orientation, path+"/orientation"); err != nil {
+			return err
+		}
 		authorityIdentity := reference.Authority.Name
 		if config.Manager == "launchd_user" {
 			domain := reference.Authority.Domain
@@ -257,6 +285,81 @@ func validateDiagnostics(diagnostics *Diagnostics, manager, path string) error {
 		return &Error{Code: "services_config_diagnostic_source_missing", Path: path, Err: errors.New("identity and version expectations require a local health document")}
 	}
 	return nil
+}
+
+func validateReadiness(readiness *Readiness, path string) error {
+	if readiness == nil {
+		return nil
+	}
+	if err := validateDataPath(readiness.ReceiptPath); err != nil {
+		return &Error{Code: "services_config_readiness_path_invalid", Path: path + "/receipt_path", Err: err}
+	}
+	if readiness.MaxAgeSeconds < 1 || readiness.MaxAgeSeconds > 86400 {
+		return &Error{Code: "services_config_readiness_age_invalid", Path: path + "/max_age_seconds", Err: errors.New("max_age_seconds must be from 1 through 86400")}
+	}
+	for field, value := range map[string]string{"expected_application_id": readiness.ExpectedApplicationID, "expected_revision": readiness.ExpectedRevision} {
+		if value != "" && !diagnosticToken(value) {
+			return &Error{Code: "services_config_readiness_value_invalid", Path: path + "/" + field, Err: errors.New("readiness value must be non-empty, at most 128 characters, and contain no control characters")}
+		}
+	}
+	return nil
+}
+
+func validateOrientation(orientation *Orientation, path string) error {
+	if orientation == nil {
+		return nil
+	}
+	if len(orientation.Files) < 1 || len(orientation.Files) > 8 {
+		return &Error{Code: "services_config_orientation_invalid", Path: path + "/files", Err: errors.New("orientation files must contain from 1 through 8 entries")}
+	}
+	seen := map[string]bool{}
+	for i, file := range orientation.Files {
+		filePath := fmt.Sprintf("%s/files/%d", path, i)
+		switch file.Role {
+		case "log", "heartbeat", "state", "receipt":
+		default:
+			return &Error{Code: "services_config_orientation_invalid", Path: filePath + "/role", Err: errors.New("orientation role must be log, heartbeat, state, or receipt")}
+		}
+		if err := validateDataPath(file.Path); err != nil {
+			return &Error{Code: "services_config_orientation_invalid", Path: filePath + "/path", Err: err}
+		}
+		if seen[file.Path] {
+			return &Error{Code: "services_config_orientation_invalid", Path: filePath + "/path", Err: errors.New("orientation path is duplicated")}
+		}
+		seen[file.Path] = true
+	}
+	return nil
+}
+
+func validateDataPath(path string) error {
+	if path == "" || len(path) > 4096 || strings.Contains(path, "\x00") || !strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
+		return errors.New("path must be absolute and must not end with a slash")
+	}
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("path contains a control character")
+		}
+	}
+	if cleaned := cleanDataPath(path); cleaned != path {
+		return errors.New("path must not contain . or .. segments")
+	}
+	return nil
+}
+
+func cleanDataPath(path string) string {
+	parts := strings.Split(path, "/")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			return path + "/.."
+		default:
+			out = append(out, part)
+		}
+	}
+	return "/" + strings.Join(out, "/")
 }
 
 func healthFieldName(value string) bool {

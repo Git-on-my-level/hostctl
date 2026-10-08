@@ -59,7 +59,7 @@ func (f *fakeStorage) Observe() (model.Observation, error) {
 func TestPlatformAdaptersShareCommandAndResultShape(t *testing.T) {
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
 	wantKeys := map[string][]string{
-		"context":              {"config_pointer", "config_source", "host_summary", "human_gates", "prescriptions", "runtime_lock"},
+		"context":              {"config_pointer", "config_source", "host_summary", "human_gates", "prescriptions", "runtime_lock", "service_orientation"},
 		"capabilities.storage": {"adapter", "capabilities", "class", "requirements"},
 		"storage.status":       {"adapter", "capacity", "growth", "headroom"},
 		"storage.inventory":    {"adapter", "capacity", "devices", "observed_at"},

@@ -2290,10 +2290,22 @@ access, no prompt risk, and no mutation. `status` and `inventory` are read-only;
 `doctor` refuses on absence, an unmet loaded/running expectation, or an unmet
 `min_satisfied` floor.
 
-Application protocol health and authenticated probes are outside services v1.
-Process or unit state MUST NOT be presented as application readiness, and this
-class MUST NOT acquire a CLI secret-delivery, templating, environment, or
-exec-with-secret surface. See `docs/design-services-class.md`.
+Process or unit state MUST NOT be presented as application readiness. An
+optional prescription may name one application-owned receipt by absolute path,
+a maximum age, and optional identity or revision expectations. The receipt
+schema is `hostctl.application_readiness/v1`. Hostctl reads that bounded
+regular file and compares the claimed pid with the kernel start time. It does
+not execute receipt contents, follow a final-component symlink, or treat a
+FIFO, directory, oversized file, malformed document, missing file, stale
+timestamp, future timestamp, dead pid, or reused pid as ready. A fresh
+`stopped` receipt whose pid has exited is stopped, not ready. Supervisor
+satisfaction stays independent: a loaded wrapper can be satisfied while the
+application receipt is missing. Authenticated protocol probes and external
+effect checks remain outside this class. The class MUST NOT acquire a CLI
+secret-delivery, templating, environment, or exec-with-secret surface.
+Orientation MAY report prescribed non-secret file paths and the native
+inspect and recovery argv derived from the typed unit. Recovery argv is not
+executed. See `docs/design-services-class.md`.
 
 ## 13. Class: secrets (v1)
 

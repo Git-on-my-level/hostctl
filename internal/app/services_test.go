@@ -10,6 +10,7 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/services"
 	serviceconfig "hostctl/internal/services/config"
+	"hostctl/internal/services/procfact"
 )
 
 type fakeServicesAdapter struct {
@@ -61,12 +62,52 @@ func TestServicesDoctorFailsUnmetRunningExpectation(t *testing.T) {
 	}
 }
 
+func TestRunningSupervisorDoesNotMakeMissingReceiptReady(t *testing.T) {
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	hostID := "darwin:LIVE"
+	root := writeServicesConfig(t, hostID)
+	missing := filepath.Join(t.TempDir(), "application-readiness.json")
+	document := `{"schema_version":"1.0","host_id":"` + hostID + `","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"gateway":{"authority":{"name":"ai.example.gateway","kind":"agent","domain":"gui"},"expect":"running","description":"gateway","readiness":{"receipt_path":"` + missing + `","max_age_seconds":60},"orientation":{"files":[{"role":"log","path":"/var/log/example-gateway.log"}]}}},"coverage":{"min_satisfied":1}}`
+	if err := os.WriteFile(filepath.Join(root, "services", "services.json"), []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := config.Resolve(root, &hostID, now)
+	supervisorPID := 28438
+	adapter := &fakeServicesAdapter{snapshot: services.Snapshot{ObservedAt: now, Services: map[string]services.Observation{(services.Target{Name: "ai.example.gateway", Domain: "gui"}).Key(): {Name: "ai.example.gateway", State: "loaded", Activity: "running", SupervisorPID: &supervisorPID}}}}
+	a := &App{Now: func() time.Time { return now }, Services: adapter, Host: func() contract.Host { return contract.Host{ID: &hostID, Basis: "probe"} }, ProcessLookup: func(int) (procfact.Fact, error) {
+		t.Fatal("missing receipt must not consult the process table")
+		return procfact.Fact{}, nil
+	}}
+	envelope := contract.NewEnvelope("services.doctor", now, contract.Host{ID: &hostID, Basis: "probe"}, source.Identity)
+	envelope, exit := a.runServices(Request{Command: "services.doctor", ConfigPath: root}, source, envelope)
+	if exit == contract.ExitOK || envelope.OK {
+		t.Fatal("doctor treated a missing receipt as healthy")
+	}
+	base := envelope.Result.(map[string]any)
+	results := base["references"].([]serviceReferenceResult)
+	if len(results) != 1 || !results[0].Satisfied || results[0].Readiness == nil || results[0].Readiness.Verdict != "missing" || results[0].SupervisorPID == nil || *results[0].SupervisorPID != 28438 {
+		t.Fatalf("results=%#v", results)
+	}
+	if len(results[0].Orientation.Files) != 2 || results[0].Orientation.NativeInspection.RecoveryExecuted {
+		t.Fatalf("orientation=%#v", results[0].Orientation)
+	}
+	found := false
+	for _, item := range base["findings"].([]finding) {
+		if item.Code == "application_readiness_missing" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("findings=%#v", base["findings"])
+	}
+}
+
 func TestProjectServicesDoesNotTreatLoadedFailureAsSatisfied(t *testing.T) {
 	config, err := serviceconfig.Decode([]byte(`{"schema_version":"1.0","host_id":"host","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"unit":{"authority":{"name":"com.example.unit","kind":"agent"},"expect":"loaded","description":"unit"}},"coverage":{"min_satisfied":1}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := projectServices(serviceconfig.SortedReferences(config), services.Snapshot{Services: map[string]services.Observation{(services.Target{Name: "com.example.unit", Domain: "gui"}).Key(): {Name: "com.example.unit", State: "loaded", Activity: "failed"}}})
+	results, err := projectServices(serviceconfig.SortedReferences(config), services.Snapshot{Services: map[string]services.Observation{(services.Target{Name: "com.example.unit", Domain: "gui"}).Key(): {Name: "com.example.unit", State: "loaded", Activity: "failed"}}}, "launchd_user", "501", time.Date(2026, 8, 24, 0, 0, 0, 0, time.UTC), nil)
 	if err != nil || len(results) != 1 || results[0].Satisfied {
 		t.Fatalf("results=%#v err=%v", results, err)
 	}

@@ -3,7 +3,7 @@
   "$id": "hostctl/context-result/1.0",
   "type": "object",
   "additionalProperties": false,
-  "required": ["config_pointer", "config_source", "runtime_lock", "host_summary", "human_gates"],
+  "required": ["config_pointer", "config_source", "runtime_lock", "host_summary", "human_gates", "service_orientation"],
   "properties": {
     "prescriptions": {
       "description": "Fixed local document index, never a host-health or document-validity verdict. Always emitted by current binaries; optional for older recorded envelopes.",
@@ -101,6 +101,31 @@
         "id": {"type": ["string", "null"]},
         "basis": {"enum": ["probe", "unknown"]},
         "adapter_candidate": {"enum": ["storage/darwin-apfs", "storage/linux-fs"]}
+      }
+    },
+    "service_orientation": {
+      "description": "Prescribed service file references and native supervisor argv. Recovery argv is not executed. Absent means the services prescription was looked up and is not there.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "evidence", "references"],
+      "properties": {
+        "state": {"enum": ["present", "absent", "indeterminate", "not_inspected"]},
+        "evidence": {"type": "string", "minLength": 1},
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "authority_name", "authority_kind", "authority_domain", "orientation"],
+            "properties": {
+              "name": {"type": "string"},
+              "authority_name": {"type": "string"},
+              "authority_kind": {"enum": ["agent", "service"]},
+              "authority_domain": {"enum": ["gui", "user", null]},
+              "orientation": {"$ref": "https://hostctl.dev/schema/service-orientation.schema.json"}
+            }
+          }
+        }
       }
     },
     "human_gates": {

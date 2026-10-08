@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,6 +50,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":     services.Implementation(false, "systemctl-local-read@1"),
 			"mutation":           services.Implementation(false, "systemctl-show-read-only@1"),
 		}))),
+		"application_readiness": services.ApplicationReadinessCapability(now),
 		"service_diagnostics": capability(bounded(map[string]contract.Constraint{
 			"identity_source":   services.Implementation("per_host_local_health_document", "service-health-contract@1"),
 			"version_source":    services.Implementation("per_host_local_health_document", "service-health-contract@1"),
@@ -88,7 +90,7 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 		}
 		name := target.Name
 		ctx, cancel := context.WithTimeout(classCtx, a.timeout())
-		data, runErr := a.runner().Run(ctx, path, []string{"--user", "show", name, "--property=LoadState,ActiveState,SubState,Result", "--no-pager"})
+		data, runErr := a.runner().Run(ctx, path, []string{"--user", "show", name, "--property=LoadState,ActiveState,SubState,Result,MainPID", "--no-pager"})
 		ctxErr := ctx.Err()
 		cancel()
 		if ctxErr != nil {
@@ -160,7 +162,15 @@ func parse(name string, data []byte) (services.Observation, error) {
 	} else if active == "failed" {
 		activity = "failed"
 	}
-	return services.Observation{Name: name, State: "loaded", Activity: activity}, nil
+	observation := services.Observation{Name: name, State: "loaded", Activity: activity}
+	if raw, ok := fields["MainPID"]; ok && raw != "" && raw != "0" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 {
+			return services.Observation{}, fmt.Errorf("systemd unit %s main pid: %w", name, services.ErrObservationIncomplete)
+		}
+		observation.SupervisorPID = &value
+	}
+	return observation, nil
 }
 func (a *Adapter) timeout() time.Duration {
 	if a.Timeout > 0 {

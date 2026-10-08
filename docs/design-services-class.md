@@ -8,8 +8,7 @@ This class never writes a unit file, loads, unloads, starts, stops, enables, or
 disables a unit, and the existing `supervisor` class continues to own only units
 that invoke hostctl itself.
 
-This boundary is intentionally narrower than an application health checker. The
-base service-state capability does not make network requests, consume
+The base service-state capability does not make network requests, consume
 credentials, inspect response bodies, or infer application readiness from
 process presence. The optional `service_diagnostics` capability adds one
 bounded exception: a per-host prescription may name a literal loopback HTTP
@@ -23,6 +22,45 @@ The `service_state` capability exposes that boundary directly as
 `observation_scope=native_supervisor_state_only`, with both workload readiness
 and external-effect verification set to false. Fleet consumers therefore do not
 need to remember prose policy when deciding whether supervisor state is enough.
+
+## Application readiness receipts
+
+A separate optional `application_readiness` capability reads one
+application-owned JSON receipt named by the prescription. The contract is
+`hostctl.application_readiness/v1` (`docs/examples/application-readiness-receipt.json`).
+The receipt is data. Hostctl does not parse a product-specific state file and
+does not execute anything named by the receipt.
+
+The observation keeps four facts apart:
+
+- the native unit is loaded or absent, and its activity is running, waiting,
+  failed, or not loaded
+- `supervisor_pid` is the native job pid, which on launchd may be a wrapper
+- the receipt's `pid` plus `pid_started_at` are checked against the kernel
+- `verdict` is the readiness conclusion, and `ready` is true only for `ready`
+
+A missing file was looked for. A permission failure, clock skew beyond two
+seconds, or an unreadable process start is indeterminate. A symlink, FIFO,
+directory, oversized file, unknown field, or wrong schema version is
+malformed. Age beyond `max_age_seconds`, a dead pid on an active phase, or a
+reused pid is stale. Identity or revision disagreement is mismatch. None of
+those are ready.
+
+`context` and each services reference also report prescribed file paths and
+the native inspect and recovery argv for the exact unit. `recovery_executed`
+is false. Hostctl does not kickstart, restart, or kill the unit.
+
+Prescribing a receipt path before the application publishes that file makes
+`services doctor` unhealthy. Activate that prescription only after the
+producer is installed. A domain correction does not require the producer.
+
+## Not in this contract
+
+Short host resource samples (CPU, runnable counts, memory pressure, descriptors,
+sockets, thermal state) are a separate read-only class. This class does not
+sample them, does not interpret load average or summed RSS, and does not stop
+processes. Reporting stale test processes with ownership evidence, without a
+kill authority, is also a separate follow-on.
 
 ## Two platform shapes
 

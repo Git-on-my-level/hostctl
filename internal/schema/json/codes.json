@@ -395,6 +395,41 @@
       "meaning": "Review and save the complete frozen managed-files plan before exercising its read-only apply recheck.",
       "remediation": "Write the result artifact unchanged and run the suggested managed-files apply command with --dry-run."
     },
+    "application_identity_mismatch": {
+      "kind": "finding",
+      "meaning": "An application-owned readiness receipt named an application id other than the prescribed expectation.",
+      "remediation": "Compare the receipt application_id with the reviewed services prescription. Hostctl does not rewrite the receipt or restart the unit."
+    },
+    "application_readiness_indeterminate": {
+      "kind": "finding",
+      "meaning": "A prescribed application-readiness receipt could not be verified. The look failed or the evidence was ambiguous.",
+      "remediation": "Inspect the receipt path permissions, clock, and process table. Do not treat this as ready or as absent."
+    },
+    "application_readiness_malformed": {
+      "kind": "finding",
+      "meaning": "A prescribed application-readiness path was not a bounded regular-file receipt matching hostctl.application_readiness/v1.",
+      "remediation": "Replace the path with a version 1 receipt. Symlinks, FIFOs, oversized files, and unknown fields are rejected."
+    },
+    "application_readiness_missing": {
+      "kind": "finding",
+      "meaning": "A prescribed application-readiness receipt file is absent.",
+      "remediation": "Have the application publish the receipt, or remove the readiness prescription. A loaded supervisor is not a substitute."
+    },
+    "application_readiness_not_ready": {
+      "kind": "finding",
+      "meaning": "A prescribed application receipt is well formed and fresh, and its phase is not ready.",
+      "remediation": "Use the receipt phase, progress, and log references. Hostctl does not start the unit or complete its maintenance."
+    },
+    "application_readiness_stale": {
+      "kind": "finding",
+      "meaning": "A prescribed application receipt is older than its budget, or its pid is dead or reused while the receipt still claims an active phase.",
+      "remediation": "Treat the previous ready claim as stale. Inspect the supervisor job pid separately from the receipt pid."
+    },
+    "application_revision_mismatch": {
+      "kind": "finding",
+      "meaning": "An application-owned readiness receipt named a revision other than the prescribed expectation.",
+      "remediation": "Compare the receipt revision with the reviewed services prescription. Hostctl does not install or roll back the application."
+    },
     "service_absent": {
       "kind": "finding",
       "meaning": "A prescribed exact native service unit is not loaded in the retained supervisor authority.",
@@ -417,8 +452,8 @@
     },
     "service_doctor_findings": {
       "kind": "error",
-      "meaning": "Services doctor found absent units, unmet activity expectations, or an unmet coverage floor.",
-      "remediation": "Inspect every typed finding and reconcile it through the retained native supervisor authority."
+      "meaning": "Services doctor found absent units, unmet activity expectations, an unmet coverage floor, or a prescribed application that is not ready.",
+      "remediation": "Inspect every typed finding. Reconcile supervisor state through the native supervisor. Reconcile readiness through the application receipt. Hostctl does not restart the unit."
     },
     "service_expectation_unmet": {
       "kind": "finding",
