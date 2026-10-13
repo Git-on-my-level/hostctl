@@ -59,10 +59,71 @@ func TestGitHubMetadataReadDiagnosticsRemainFailedAndSanitized(t *testing.T) {
 }
 
 func TestGitHubMetadataReadDiagnosticsDoNotClassifyNonExitFailures(t *testing.T) {
-	output := []byte("gh: No commit found for SHA: private (HTTP 422)\n")
-	for _, err := range []error{context.DeadlineExceeded, context.Canceled, boundedexec.ErrOutputLimit, errors.New("reader failed")} {
-		if got := githubMetadataReadError(output, err).Error(); got != "GitHub metadata read failed" {
+	stderr := []byte("gh: No commit found for SHA: private (HTTP 422)\n")
+	for _, err := range []error{nil, context.DeadlineExceeded, context.Canceled, boundedexec.ErrOutputLimit, errors.New("reader failed")} {
+		if got := githubMetadataReadError(stderr, err).Error(); got != "GitHub metadata read failed" {
 			t.Fatalf("non-exit failure received HTTP classification: %q", got)
 		}
+	}
+}
+
+// gh prints a JSON error body on stdout, often with no trailing newline, and
+// the status line on stderr. Classification has to read stderr after the
+// streams have stayed distinct.
+func TestGitHubMetadataReadClassifiesSeparatedStreams(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name, stdout, stderr, want string
+	}{
+		{
+			name:   "json_body_without_newline",
+			stdout: `{"message":"No commit found for SHA: ` + sha + `","documentation_url":"https://docs.github.com","status":"422"}`,
+			stderr: "gh: No commit found for SHA: " + sha + " (HTTP 422)\n",
+			want:   "GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository",
+		},
+		{
+			name:   "empty_stdout_validation_failed",
+			stdout: "",
+			stderr: "gh: Validation Failed (HTTP 422)\n",
+			want:   "GitHub metadata read failed: HTTP 422",
+		},
+		{
+			name:   "non_status_resolve_failure",
+			stdout: "",
+			stderr: "gh: Could not resolve host (HTTP 000)\n",
+			want:   "GitHub metadata read failed",
+		},
+		{
+			name:   "no_status",
+			stdout: "",
+			stderr: "gh: Could not resolve host\n",
+			want:   "GitHub metadata read failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			stdoutPath := filepath.Join(dir, "stdout.txt")
+			stderrPath := filepath.Join(dir, "stderr.txt")
+			if err := os.WriteFile(stdoutPath, []byte(tc.stdout), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(stderrPath, []byte(tc.stderr), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GH_STDOUT_FIXTURE", stdoutPath)
+			t.Setenv("GH_STDERR_FIXTURE", stderrPath)
+			script := "#!/bin/sh\n/bin/cat \"$GH_STDOUT_FIXTURE\"\n/bin/cat \"$GH_STDERR_FIXTURE\" >&2\nexit 1\n"
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			proofs, err := githubPullRequests(context.Background(), "owner/repo", sha)
+			if err == nil || proofs != nil {
+				t.Fatal("failed metadata read returned PR success")
+			}
+			if err.Error() != tc.want {
+				t.Fatalf("diagnostic mismatch: %q", err.Error())
+			}
+		})
 	}
 }
