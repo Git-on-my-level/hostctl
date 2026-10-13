@@ -784,18 +784,18 @@
     },
     "config_artifact_sentinel_unmapped": {
       "kind": "config_diagnostic",
-      "meaning": "A staged-worktree artifact name has no parent-file rule in a required parent_has_file or enclosing_container_has_file sentinel, so that artifact could never be proven disposable.",
-      "remediation": "Add a parent_files_by_candidate entry for the artifact name to the required sentinel, or remove the artifact name from discovery.artifact_names."
+      "meaning": "A staged-worktree artifact name has no parent rule in a required parent_has_file, enclosing_container_has_file, or parent_has_dir sentinel, so that artifact could never be proven disposable.",
+      "remediation": "Add a parent_files_by_candidate or parent_dirs_by_candidate entry for the artifact name to the required sentinel, or remove the artifact name from discovery.artifact_names."
     },
     "config_candidate_mapping_empty": {
       "kind": "config_diagnostic",
-      "meaning": "A parent_has_file or enclosing_container_has_file sentinel candidate mapping names no parent file in either all_of or any_of.",
-      "remediation": "Give the candidate mapping at least one file under all_of or any_of in the prescription."
+      "meaning": "A parent_has_file, enclosing_container_has_file, or parent_has_dir sentinel candidate mapping names nothing in either all_of or any_of.",
+      "remediation": "Give the candidate mapping at least one parent file or project-directory pattern under all_of or any_of in the prescription."
     },
     "config_candidate_mapping_missing": {
       "kind": "config_diagnostic",
-      "meaning": "A parent_has_file or enclosing_container_has_file sentinel has no parent_files_by_candidate mapping at all.",
-      "remediation": "Add a parent_files_by_candidate object to the sentinel, or change the sentinel type."
+      "meaning": "A parent_has_file, enclosing_container_has_file, or parent_has_dir sentinel has no candidate mapping at all.",
+      "remediation": "Add parent_files_by_candidate or parent_dirs_by_candidate to the sentinel, or change the sentinel type."
     },
     "config_changed_during_probe": {
       "kind": "error",
@@ -1000,6 +1000,16 @@
       "meaning": "The config source pointer file exists but could not be read.",
       "remediation": "Fix the permissions or ownership of /etc/hostctl/config-source so the invoking user can read it."
     },
+    "config_project_dir_candidate_overlap": {
+      "kind": "config_diagnostic",
+      "meaning": "A parent_has_dir pattern matches a candidate basename in the same sentinel, so that candidate or a sibling candidate would witness itself.",
+      "remediation": "Choose a project-directory pattern that matches none of the sentinel's candidate basenames."
+    },
+    "config_project_dir_pattern_invalid": {
+      "kind": "config_diagnostic",
+      "meaning": "A parent_has_dir pattern is not a single leading * plus a literal dot-suffix such as *.xcodeproj or *.xcworkspace.",
+      "remediation": "Rewrite the pattern as *.suffix with a literal suffix and no path separator, or remove the pattern."
+    },
     "config_required_field_missing": {
       "kind": "config_diagnostic",
       "meaning": "A field the prescription schema requires is absent at the reported path.",
@@ -1022,13 +1032,13 @@
     },
     "config_schema_version_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "The prescription schema_version is not 2.0, 2.1, 2.2, 2.3, or 2.4, the versions this build accepts.",
-      "remediation": "Set schema_version to \"2.0\", \"2.1\", \"2.2\", \"2.3\", or \"2.4\" in the prescription, or use a hostctl build that accepts the version in use."
+      "meaning": "The prescription schema_version is not 2.0, 2.1, 2.2, 2.3, 2.4, or 2.5, the versions this build accepts.",
+      "remediation": "Set schema_version to \"2.0\", \"2.1\", \"2.2\", \"2.3\", \"2.4\", or \"2.5\" in the prescription, or use a hostctl build that accepts the version in use."
     },
     "config_sentinel_type_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "A sentinel type is not one of git_ignored, git_tracked_empty, parent_has_file, or enclosing_container_has_file.",
-      "remediation": "Set the sentinel type to git_ignored, git_tracked_empty, parent_has_file, or enclosing_container_has_file."
+      "meaning": "A sentinel type is not one of git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, or parent_has_dir on schema 2.5.",
+      "remediation": "Set the sentinel type to git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, or parent_has_dir. parent_has_dir requires schema_version 2.5."
     },
     "config_sentinel_undefined": {
       "kind": "config_diagnostic",

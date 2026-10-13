@@ -48,6 +48,9 @@ var knownDivergences = map[string]string{
 	"divergent-enclosing-artifact-unmapped":         "go-stricter: every discovery.artifact_names entry must be a key of a required enclosing_container_has_file sentinel's parent_files_by_candidate, two levels away",
 	"divergent-artifact-container-overlap":          "go-stricter: a required enclosing_container_has_file sentinel's container_names must be disjoint from discovery.artifact_names",
 	"divergent-parent-has-file-container-names":     "go-stricter: container_names is only valid on enclosing_container_has_file; JSON Schema cannot forbid a sibling property by sibling type without the unsupported not keyword",
+	"divergent-parent-has-dir-not-staged":           "go-stricter: parent_has_dir is only valid on staged_worktrees discovery; JSON Schema cannot require a handler mode from a sentinel type nested in additionalProperties",
+	"divergent-parent-has-dir-unmapped":             "go-stricter: every discovery.artifact_names entry must be a key of a required parent_has_dir sentinel's parent_dirs_by_candidate, two levels away",
+	"divergent-parent-has-dir-self-match":           "go-stricter: a parent_has_dir pattern must not match any candidate basename in the same mapping; JSON Schema cannot compare a pattern to its object key",
 	"divergent-cross-class-identical-roots":         "go-stricter: equality and bounded path ancestry compare roots across two class object members, which JSON Schema cannot express",
 	"divergent-cross-class-reachable-root":          "go-stricter: bounded path ancestry compares roots and depth windows across two class object members, which JSON Schema cannot express",
 	"divergent-cross-class-staged-artifact-overlap": "go-stricter: staged worktree artifact subtree partition compares required enclosing container_names and discovery.artifact_names against the other class root exclude_names, which JSON Schema cannot express across class object members",
@@ -97,6 +100,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-same-class-overlapping-roots", accept: true},
 	{fixture: "valid-entry-types-and-prune", accept: true},
 	{fixture: "valid-enclosing-container", accept: true},
+	{fixture: "valid-parent-has-dir", accept: true},
 	{fixture: "valid-supervisor-user-default", accept: true},
 	{fixture: "valid-supervisor-user-explicit", accept: true},
 	{fixture: "valid-supervisor-system-scope", accept: true},
@@ -141,6 +145,10 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-artifact-names-empty", code: "config_value_required"},
 	{fixture: "invalid-age-exclusions-without-recursive-excluding", code: "config_age_exclusions_invalid"},
 	{fixture: "invalid-enclosing-container-names-missing", code: "config_container_names_missing"},
+	{fixture: "invalid-parent-has-dir-pattern", code: "config_project_dir_pattern_invalid"},
+	{fixture: "invalid-parent-has-dir-pattern-count", code: "config_value_out_of_range"},
+	{fixture: "invalid-parent-has-dir-pattern-length", code: "config_project_dir_pattern_invalid"},
+	{fixture: "invalid-parent-has-dir-old-schema", code: "config_sentinel_type_invalid"},
 	{fixture: "invalid-supervisor-scope-unknown", code: "config_value_out_of_range"},
 	{fixture: "invalid-supervisor-system-owner-missing", code: "config_value_required"},
 	{fixture: "invalid-supervisor-system-owner-empty", code: "config_name_invalid"},
@@ -162,6 +170,9 @@ var agreementCorpus = []agreementCase{
 	{fixture: "divergent-enclosing-artifact-unmapped", code: "config_artifact_sentinel_unmapped"},
 	{fixture: "divergent-artifact-container-overlap", code: "config_artifact_container_overlap"},
 	{fixture: "divergent-parent-has-file-container-names", code: "config_value_invalid"},
+	{fixture: "divergent-parent-has-dir-not-staged", code: "config_value_invalid"},
+	{fixture: "divergent-parent-has-dir-unmapped", code: "config_artifact_sentinel_unmapped"},
+	{fixture: "divergent-parent-has-dir-self-match", code: "config_project_dir_candidate_overlap"},
 	// Formerly schema-stricter divergences, closed by adding the matching
 	// fail-closed checks to validateStorage.
 	{fixture: "divergent-duplicate-exact-pins", code: "config_value_invalid"},
@@ -199,6 +210,33 @@ func TestGoValidatorAndStorageConfigSchemaAgree(t *testing.T) {
 				t.Logf("known divergence (%s): Go %s, schema %s", reason, verdictWord(goAccepts), verdictWord(schemaAccepts))
 			}
 		})
+	}
+}
+
+func TestParentDirCandidateCapRejectsBoth(t *testing.T) {
+	var doc map[string]any
+	if err := json.Unmarshal(readAgreementFixture(t, "valid-parent-has-dir"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	class := doc["classes"].(map[string]any)["xcode-products"].(map[string]any)
+	dirs := class["sentinels"].(map[string]any)["project"].(map[string]any)["parent_dirs_by_candidate"].(map[string]any)
+	rule := dirs["build"]
+	for i := 0; i < maxProjectDirCandidates; i++ {
+		dirs[fmt.Sprintf("c%02d", i)] = rule
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diagnostics := goVerdict(data); !hasDiagnosticCode(diagnostics, "config_value_out_of_range") {
+		t.Fatalf("Go validator accepted %d project-dir candidates: %s", len(dirs), formatDiagnostics(diagnostics))
+	}
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if violations := validator.ValidateJSON(storageConfigSchemaID, data); len(violations) == 0 {
+		t.Fatal("storage-config schema accepted a project-dir mapping over maxProperties")
 	}
 }
 
