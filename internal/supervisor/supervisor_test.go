@@ -188,12 +188,12 @@ func TestDerivedArtifactsGoldenModuloHostPaths(t *testing.T) {
 Description=hostctl storage scheduled one-shot
 [Service]
 Type=oneshot
-WorkingDirectory="__HOME__"
+WorkingDirectory=__HOME__
 ExecStart="__BINARY__" --config "__CONFIG__" storage auto
 Nice=10
 IOSchedulingClass=idle
-StandardOutput=append:"__HOME__/.local/state/hostctl/storage-auto.log"
-StandardError=append:"__HOME__/.local/state/hostctl/storage-auto.err.log"
+StandardOutput=append:__HOME__/.local/state/hostctl/storage-auto.log
+StandardError=append:__HOME__/.local/state/hostctl/storage-auto.err.log
 ` + "\x00" + `# hostctl-derived-v1
 [Unit]
 Description=hostctl storage schedule
@@ -220,6 +220,60 @@ WantedBy=timers.target
 				t.Fatalf("derived bytes changed:\n%s", got)
 			}
 		})
+	}
+}
+
+// systemd parses WorkingDirectory= and the file target of StandardOutput=append:
+// as raw absolute paths: quoting makes the value non-absolute, so on systemd 255
+// the unit fails to load with bad-setting (WorkingDirectory) or silently drops
+// the log target (StandardOutput/Error), while ExecStart= argv is shell-quoted.
+// This pins the per-key escaping rule for every Linux derivation, for homes
+// with and without a space.
+func TestSystemdPathAssignmentQuotingRule(t *testing.T) {
+	spec, _ := fixture()
+	for _, home := range []string{
+		filepath.Join(t.TempDir(), "home"),
+		filepath.Join(t.TempDir(), "home with space"),
+	} {
+		paths := Paths{Home: home, Binary: "/opt/hostctl/bin/hostctl", Config: "/etc/hostctl/prescription"}
+		owner := SystemOwner{Name: "alice", UID: 501, GID: 20, Home: home}
+		cases := []struct {
+			name   string
+			log    string
+			derive func() ([]Artifact, error)
+		}{
+			{"user-storage", "storage-auto", func() ([]Artifact, error) { return New("linux", &fakeRunner{}).Derive(spec, paths) }},
+			{"user-config-source", "config-source-update", func() ([]Artifact, error) { return DeriveConfigSource(New("linux", &fakeRunner{}), paths) }},
+			{"system-storage", "storage-auto", func() ([]Artifact, error) { return DeriveSystemStorage("linux", spec, paths, owner) }},
+			{"system-config-source", "config-source-update", func() ([]Artifact, error) { return DeriveSystemConfigSource("linux", paths, owner) }},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name+" "+filepath.Base(home), func(t *testing.T) {
+				artifacts, err := tc.derive()
+				if err != nil {
+					t.Fatal(err)
+				}
+				service := artifacts[0].Content
+				if got := systemdField(service, "WorkingDirectory"); got != home {
+					t.Fatalf("WorkingDirectory=%q want unquoted %q", got, home)
+				}
+				if got := systemdField(service, "StandardOutput"); got != "append:"+filepath.Join(home, ".local/state/hostctl", tc.log+".log") {
+					t.Fatalf("StandardOutput=%q want unquoted append target", got)
+				}
+				if got := systemdField(service, "StandardError"); got != "append:"+filepath.Join(home, ".local/state/hostctl", tc.log+".err.log") {
+					t.Fatalf("StandardError=%q want unquoted append target", got)
+				}
+				wantArgv := `"/opt/hostctl/bin/hostctl"`
+				if tc.log == "storage-auto" {
+					wantArgv += ` --config "/etc/hostctl/prescription" storage auto`
+				} else {
+					wantArgv += " config source update"
+				}
+				if got := systemdField(service, "ExecStart"); got != wantArgv {
+					t.Fatalf("ExecStart=%q want quoted argv %q", got, wantArgv)
+				}
+			})
+		}
 	}
 }
 
