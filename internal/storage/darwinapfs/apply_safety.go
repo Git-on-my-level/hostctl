@@ -1133,15 +1133,22 @@ func dotTmpScratch(full string) bool {
 	// A Mach-O under .tmp is a built test/smoke binary (anx, anx-core): go
 	// test output, regenerable from the source beside it. Magic and the
 	// global size cap are the proof; secret text never carries Mach-O magic.
+	// An ar archive opening on __.PKGDEF is go build's package archive
+	// output (compiled objects), same regenerable class.
 	info, err := os.Lstat(full)
 	if err == nil && info.Mode().IsRegular() && info.Size() >= 4 && info.Size() <= 128<<20 {
 		if f, err := os.Open(full); err == nil {
-			defer f.Close()
-			var magic [4]byte
+			var magic [16]byte
 			n, readErr := f.Read(magic[:])
-			if n == 4 && (readErr == nil || readErr == io.EOF) && machoOrFatMagic(magic[:]) {
+			closer := func() { f.Close() }
+			isMacho := n >= 4 && (readErr == nil || readErr == io.EOF) && machoOrFatMagic(magic[:n])
+			isPkgArchive := n >= 16 && (readErr == nil || readErr == io.EOF) &&
+				bytes.HasPrefix(magic[:], []byte("!<arch>\n")) && bytes.HasPrefix(magic[8:], []byte("__.PKGDEF"))
+			if isMacho || isPkgArchive {
+				closer()
 				return true
 			}
+			closer()
 		}
 	}
 	// Go's module cache and test fixtures embed the standard testcert PEM
