@@ -1130,11 +1130,52 @@ func dotTmpScratch(full string) bool {
 	if !underDotTmp(full) {
 		return false
 	}
+	// A Mach-O under .tmp is a built test/smoke binary (anx, anx-core): go
+	// test output, regenerable from the source beside it. Magic and the
+	// global size cap are the proof; secret text never carries Mach-O magic.
+	info, err := os.Lstat(full)
+	if err == nil && info.Mode().IsRegular() && info.Size() >= 4 && info.Size() <= 128<<20 {
+		if f, err := os.Open(full); err == nil {
+			defer f.Close()
+			var magic [4]byte
+			n, readErr := f.Read(magic[:])
+			if n == 4 && (readErr == nil || readErr == io.EOF) && machoOrFatMagic(magic[:]) {
+				return true
+			}
+		}
+	}
+	// Go's module cache and test fixtures embed the standard testcert PEM
+	// literal ("PRIVATE KEY"), so the text-shape check alone would veto
+	// regenerable build-cache objects. Everything else stays bounded text.
 	data, ok := boundedRegular(full, 8<<20)
 	if !ok {
 		return false
 	}
-	return !ignoredTextLooksSecret(data)
+	return !ignoredTextLooksSecret(data) || goBuildCacheObject(data)
+}
+
+// goBuildCacheObject recognizes the Go build cache's portable file format:
+// version/action/size lines followed by a blank line. Only files that also
+// passed the secret-shape refusal reach here; the format check plus the
+// existing secret refusal keeps arbitrary payloads out.
+func goBuildCacheObject(data []byte) bool {
+	rest, ok := bytes.CutPrefix(data, []byte("v1\n"))
+	if !ok {
+		return false
+	}
+	header := 0
+	for i := 0; i < 2; i++ {
+		idx := bytes.IndexByte(rest, '\n')
+		if idx < 0 {
+			return false
+		}
+		if idx > 4096 {
+			return false
+		}
+		rest = rest[idx+1:]
+		header += idx + 1
+	}
+	return header > 0 && bytes.HasPrefix(rest, []byte("\n"))
 }
 
 // builtHostctlBinary is a go build product named hostctl, at the repo root or

@@ -811,6 +811,53 @@ func TestDotTmpScratchAndBuiltHostctl(t *testing.T) {
 			t.Fatal("oversized hostctl was admitted")
 		}
 	})
+	t.Run("dot-tmp macho smoke binary", func(t *testing.T) {
+		root := t.TempDir()
+		full := write(t, root, ".tmp/hosted-smoke/run.CIhVIS/anx-core", macho)
+		if err := os.Truncate(full, 14<<20); err != nil {
+			t.Fatal(err)
+		}
+		if !generatedToolArtifact(full) {
+			t.Fatal("dot-tmp smoke Mach-O was refused")
+		}
+		other := write(t, root, ".tmp/e2e-smoke/anx", macho)
+		if err := os.Truncate(other, 20<<20); err != nil {
+			t.Fatal(err)
+		}
+		if !generatedToolArtifact(other) {
+			t.Fatal("dot-tmp e2e Mach-O was refused")
+		}
+	})
+	t.Run("dot-tmp go build cache object with testcert literal", func(t *testing.T) {
+		root := t.TempDir()
+		obj := []byte("v1\nb7e0e57f8b6fca5e04a1a5c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2\n512\n\n\x00binary action payload with -----BEGIN RSA PRIVATE KEY----- test fixture bytes\n")
+		full := write(t, root, ".tmp/gocache/ab/cdef1234", obj)
+		if !generatedToolArtifact(full) {
+			t.Fatal("go build cache object with testcert literal was refused")
+		}
+	})
+	t.Run("secret text that only claims the cache format", func(t *testing.T) {
+		root := t.TempDir()
+		full := write(t, root, ".tmp/fake-cache", []byte("v1\nTOKEN\n\nAPI_KEY=real-secret-value\n"))
+		if generatedToolArtifact(full) {
+			t.Fatal("secret text posing as a cache object was admitted")
+		}
+	})
+	t.Run("oversized dot-tmp macho", func(t *testing.T) {
+		root := t.TempDir()
+		full := write(t, root, ".tmp/big-binary", macho)
+		f, err := os.OpenFile(full, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(128<<20 + 1); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if generatedToolArtifact(full) {
+			t.Fatal("oversized dot-tmp Mach-O was admitted")
+		}
+	})
 }
 
 func TestAnxImportInventoryStaysVetoed(t *testing.T) {
