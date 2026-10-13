@@ -75,6 +75,8 @@ guarantees, and the required external-claims migration. The
 [implementation and verification report](docs/implementation-review-followup.md)
 records what was tested and what still needs native validation.
 
+GitHub Actions CI is disabled for this private repo. Checks run in the pre-push hook. Install with `make hooks`.
+
 Available commands are:
 
 ```text

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Pre-push checks for this private repo. GitHub Actions CI is disabled.
+# Install: make hooks
+# Escape hatch: git push --no-verify
+#
+# Runs the macOS job from .github/workflows/host-safety.yml:
+#   make fmt-check vet test test-scripts test-race check-bundles check-secrets
+#   make release-darwin
+#   CGO_ENABLED=0 go test ./internal/secrets/darwinkeychain
+#   make release-linux (cross-compile; the workflow runs it on Linux)
+#
+# SKIP ubuntu-latest re-run of the same make targets.
+# SKIP make test-linux: full suite inside a Linux container, outside the
+# workflow's step list and over the local push budget. make ci still runs it.
+set -euo pipefail
+
+zero=0000000000000000000000000000000000000000
+
+if [ "${1:-}" = "--self-check" ]; then
+  out=$(printf 'refs/heads/gone %s refs/heads/gone %s\n' "$zero" "$zero" | "$0") || {
+    printf 'pre-push self-check failed\n' >&2
+    exit 1
+  }
+  printf '%s\n' "$out" | grep -q 'delete-only' || {
+    printf 'pre-push self-check did not skip a delete-only push\n' >&2
+    exit 1
+  }
+  printf 'pre-push self-check PASS\n'
+  exit 0
+fi
+
+has_update=0
+if [ -t 0 ]; then
+  has_update=1
+else
+  while read -r _local_ref local_sha _remote_ref _remote_sha; do
+    [ -n "${local_sha:-}" ] || continue
+    if [ "$local_sha" != "$zero" ]; then
+      has_update=1
+    fi
+  done
+fi
+if [ "$has_update" -eq 0 ]; then
+  printf 'pre-push: delete-only push; skipping checks\n'
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+fail=0
+summary=""
+seconds_start=$SECONDS
+
+run_step() {
+  name=$1
+  shift
+  printf 'pre-push: RUN %s\n' "$name"
+  if "$@"; then
+    printf 'pre-push: PASS %s\n' "$name"
+    summary="${summary}PASS ${name}"$'\n'
+  else
+    status=$?
+    printf 'pre-push: FAIL %s (exit %s)\n' "$name" "$status"
+    summary="${summary}FAIL ${name}"$'\n'
+    fail=1
+  fi
+}
+
+skip_step() {
+  printf 'pre-push: SKIP %s — %s\n' "$1" "$2"
+  summary="${summary}SKIP ${1} — ${2}"$'\n'
+}
+
+run_step "fmt vet test scripts race bundles secrets" make fmt-check vet test test-scripts test-race check-bundles check-secrets
+if [ "$(uname -s)" = Darwin ]; then
+  run_step "release-darwin" make release-darwin DARWIN_ARCH="$(go env GOHOSTARCH)" VERSION=ci
+  run_step "reduced keychain" env CGO_ENABLED=0 go test ./internal/secrets/darwinkeychain
+else
+  skip_step "release-darwin" "requires macOS with CGO"
+  skip_step "reduced keychain" "workflow runs this only on macOS"
+fi
+run_step "release-linux" make release-linux VERSION=ci
+skip_step "ubuntu-latest test matrix" "same make targets already ran on this host"
+skip_step "make test-linux" "Linux container suite is outside host-safety.yml and over the push budget"
+
+printf '\npre-push summary (%ss)\n%s' "$((SECONDS - seconds_start))" "$summary"
+if [ "$fail" -ne 0 ]; then
+  printf 'pre-push: FAIL\n'
+  exit 1
+fi
+printf 'pre-push: PASS\n'
