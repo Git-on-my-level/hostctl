@@ -258,6 +258,409 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 	}
 }
 
+func TestParentWalkAllowsIgnoredSymlinks(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, "links"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("toolchain", filepath.Join(repo, "links", "node")); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := probeIgnoredEntry(repo, "links"); !verdict.Safe {
+		t.Fatalf("ignored symlink: %+v", verdict)
+	}
+	if err := os.Symlink("secret", filepath.Join(repo, "links", ".env")); err != nil {
+		t.Fatal(err)
+	}
+	verdict := probeIgnoredEntry(repo, "links")
+	if verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("credential symlink: %+v", verdict)
+	}
+	if err := os.Remove(filepath.Join(repo, "links", ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "links", "notes.txt"), []byte("unique draft"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verdict = probeIgnoredEntry(repo, "links")
+	if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "notes.txt") {
+		t.Fatalf("unique file beside a symlink: %+v", verdict)
+	}
+}
+
+func TestVersionedVirtualenvToolFiles(t *testing.T) {
+	const pyvenv = "home = /python\nimplementation = CPython\nuv = 0.11.13\nversion_info = 3.11.15\ninclude-system-site-packages = false\n"
+	writeVenv := func(t *testing.T, root string) {
+		t.Helper()
+		base := filepath.Join(root, "work", "venv-3.11.15")
+		for rel, content := range map[string]string{
+			".lock":        "",
+			"pyvenv.cfg":   pyvenv,
+			".gitignore":   "*",
+			"CACHEDIR.TAG": "Signature: 8a477f597d28d172789f06886806bc55",
+			"bin/activate": "export VIRTUAL_ENV=venv\n",
+		} {
+			full := filepath.Join(base, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lib := filepath.Join(base, "lib", "python3.11", "site-packages")
+		if err := os.MkdirAll(lib, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(lib, "pkg.py"), []byte("library\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("python3", filepath.Join(base, "bin", "python")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("live layout", func(t *testing.T) {
+		root := t.TempDir()
+		writeVenv(t, root)
+		if verdict := probeIgnoredEntry(root, "work"); !verdict.Safe {
+			t.Fatalf("versioned virtualenv: %+v", verdict)
+		}
+		if verdict := probeIgnoredEntry(root, "work/venv-3.11.15/.lock"); !verdict.Safe {
+			t.Fatalf("lock file listed alone: %+v", verdict)
+		}
+	})
+	t.Run("secret lock", func(t *testing.T) {
+		root := t.TempDir()
+		writeVenv(t, root)
+		if err := os.WriteFile(filepath.Join(root, "work", "venv-3.11.15", ".lock"), []byte("API_KEY=abc\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, "work")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, ".lock") {
+			t.Fatalf("secret lock: %+v", verdict)
+		}
+	})
+	t.Run("secret pyvenv key", func(t *testing.T) {
+		root := t.TempDir()
+		writeVenv(t, root)
+		cfg := filepath.Join(root, "work", "venv-3.11.15", "pyvenv.cfg")
+		if err := os.WriteFile(cfg, []byte(pyvenv+"API_KEY=abc\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, "work")
+		if verdict.Safe || (verdict.Code != "ignored_content_not_allowlisted" && verdict.Code != "ignored_credential_marker") {
+			t.Fatalf("secret pyvenv: %+v", verdict)
+		}
+	})
+	t.Run("secret bin script", func(t *testing.T) {
+		root := t.TempDir()
+		writeVenv(t, root)
+		if err := os.WriteFile(filepath.Join(root, "work", "venv-3.11.15", "bin", "activate"), []byte("API_KEY=abc\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, "work")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "activate") {
+			t.Fatalf("secret bin script: %+v", verdict)
+		}
+	})
+	t.Run("unique root file", func(t *testing.T) {
+		root := t.TempDir()
+		writeVenv(t, root)
+		if err := os.WriteFile(filepath.Join(root, "work", "venv-3.11.15", "notes.txt"), []byte("unique draft"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, "work")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "notes.txt") {
+			t.Fatalf("unique root file: %+v", verdict)
+		}
+	})
+	t.Run("lookalike directory", func(t *testing.T) {
+		root := t.TempDir()
+		full := filepath.Join(root, "venv-notes", "notes.txt")
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("unique draft"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, "venv-notes")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("venv-notes: %+v", verdict)
+		}
+	})
+	t.Run("unproven root files", func(t *testing.T) {
+		root := t.TempDir()
+		base := filepath.Join(root, "work", "venv-3.11.15")
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for rel, content := range map[string]string{
+			".lock":        "",
+			".gitignore":   "*",
+			"CACHEDIR.TAG": "Signature: 8a477f597d28d172789f06886806bc55",
+		} {
+			if err := os.WriteFile(filepath.Join(base, rel), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		verdict := probeIgnoredEntry(root, "work")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("unproven versioned virtualenv: %+v", verdict)
+		}
+	})
+	t.Run("unproven lock listed alone", func(t *testing.T) {
+		root := t.TempDir()
+		full := filepath.Join(root, "work", "venv-3.11.15", ".lock")
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, "work/venv-3.11.15/.lock")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("unproven lock: %+v", verdict)
+		}
+	})
+	t.Run("deadline aborts venv admission", func(t *testing.T) {
+		root := t.TempDir()
+		writeVenv(t, root)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		venv := filepath.Join(root, "work", "venv-3.11.15")
+		verdict := admitVersionedVirtualenv(ctx, root, venv, nil)
+		if verdict.Safe || verdict.Code != "credential_probe_partial" {
+			t.Fatalf("cancelled versioned virtualenv: %+v", verdict)
+		}
+		verdict = admitVersionedVirtualenvBin(ctx, root, filepath.Join(venv, "bin"))
+		if verdict.Safe || verdict.Code != "credential_probe_partial" {
+			t.Fatalf("cancelled versioned virtualenv bin: %+v", verdict)
+		}
+	})
+	t.Run("lib without pyvenv proof", func(t *testing.T) {
+		root := t.TempDir()
+		full := filepath.Join(root, "venv-3.11.15", "lib", "pkg.py")
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("library\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, "venv-3.11.15")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("unproven lib: %+v", verdict)
+		}
+	})
+	t.Run("credential marker", func(t *testing.T) {
+		root := t.TempDir()
+		writeVenv(t, root)
+		if err := os.WriteFile(filepath.Join(root, "work", "venv-3.11.15", "lib", ".env"), []byte("TOKEN=x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, "work")
+		if verdict.Safe || verdict.Code != "ignored_credential_marker" {
+			t.Fatalf("lib dotenv: %+v", verdict)
+		}
+	})
+	t.Run("git ignored listing", func(t *testing.T) {
+		requireDarwinProbeTools(t)
+		repo := newGitProbeFixture(t, "work/keep.txt", "x", "work/\n")
+		if err := os.Remove(filepath.Join(repo, "work", "keep.txt")); err != nil {
+			t.Fatal(err)
+		}
+		writeVenv(t, repo)
+		verdict := New().ProbeApplySafety(filepath.Join(repo, "work"))
+		if !verdict.Safe {
+			t.Fatalf("git listing: %+v", verdict)
+		}
+	})
+	t.Run("oversized lock", func(t *testing.T) {
+		root := t.TempDir()
+		writeVenv(t, root)
+		lock := filepath.Join(root, "work", "venv-3.11.15", ".lock")
+		f, err := os.OpenFile(lock, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(8 << 10); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		verdict := probeIgnoredEntry(root, "work")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("oversized lock: %+v", verdict)
+		}
+	})
+}
+
+func TestVendoredActionlintAndStagedNode(t *testing.T) {
+	macho := []byte{0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0}
+	fat := []byte{0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 1}
+	write := func(t *testing.T, rel string, content []byte) string {
+		t.Helper()
+		root := t.TempDir()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, content, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	t.Run("actionlint binary", func(t *testing.T) {
+		root := write(t, ".bin/actionlint", macho)
+		if verdict := probeIgnoredEntry(root, ".bin"); !verdict.Safe {
+			t.Fatalf("actionlint: %+v", verdict)
+		}
+	})
+	t.Run("actionlint secret text", func(t *testing.T) {
+		root := write(t, ".bin/actionlint", []byte("API_KEY=abc\n"))
+		verdict := probeIgnoredEntry(root, ".bin")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("secret actionlint: %+v", verdict)
+		}
+	})
+	t.Run("other file under dot-bin", func(t *testing.T) {
+		root := write(t, ".bin/notes.txt", []byte("unique draft"))
+		verdict := probeIgnoredEntry(root, ".bin")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "notes.txt") {
+			t.Fatalf("notes under .bin: %+v", verdict)
+		}
+	})
+	t.Run("actionlint outside dot-bin", func(t *testing.T) {
+		root := write(t, "tools/actionlint", macho)
+		verdict := probeIgnoredEntry(root, "tools")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("actionlint outside .bin: %+v", verdict)
+		}
+	})
+	t.Run("unreadable actionlint", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores mode bits")
+		}
+		root := write(t, ".bin/actionlint", macho)
+		full := filepath.Join(root, ".bin", "actionlint")
+		if err := os.Chmod(full, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(full, 0o644) })
+		if generatedToolArtifact(full) {
+			t.Fatal("unreadable actionlint was admitted")
+		}
+	})
+	t.Run("oversized actionlint", func(t *testing.T) {
+		root := write(t, ".bin/actionlint", macho)
+		full := filepath.Join(root, ".bin", "actionlint")
+		f, err := os.OpenFile(full, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(64<<20 + 1); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if generatedToolArtifact(full) {
+			t.Fatal("oversized actionlint was admitted")
+		}
+		verdict := probeIgnoredEntry(root, ".bin")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("oversized actionlint walk: %+v", verdict)
+		}
+	})
+	t.Run("resource node binary", func(t *testing.T) {
+		root := write(t, "desktop/macos/Desktop/Sources/Resources/node", fat)
+		if verdict := probeIgnoredEntry(root, "desktop"); !verdict.Safe {
+			t.Fatalf("node: %+v", verdict)
+		}
+	})
+	t.Run("resource node secret text", func(t *testing.T) {
+		root := write(t, "desktop/macos/Desktop/Sources/Resources/node", []byte("API_KEY=abc\n"))
+		verdict := probeIgnoredEntry(root, "desktop")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "node") {
+			t.Fatalf("secret node: %+v", verdict)
+		}
+	})
+	t.Run("other resource file", func(t *testing.T) {
+		root := write(t, "desktop/macos/Desktop/Sources/Resources/readme.txt", []byte("unique draft"))
+		verdict := probeIgnoredEntry(root, "desktop")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("readme: %+v", verdict)
+		}
+	})
+	t.Run("node outside resources", func(t *testing.T) {
+		root := write(t, "tools/node", fat)
+		verdict := probeIgnoredEntry(root, "tools")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("node outside Resources: %+v", verdict)
+		}
+	})
+	t.Run("resource node symlink", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "Desktop", "Sources", "Resources")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/opt/homebrew/bin/node", filepath.Join(dir, "node")); err != nil {
+			t.Fatal(err)
+		}
+		if verdict := probeIgnoredEntry(root, "Desktop"); !verdict.Safe {
+			t.Fatalf("node symlink: %+v", verdict)
+		}
+	})
+	t.Run("oversized node", func(t *testing.T) {
+		root := write(t, "Desktop/Sources/Resources/node", fat)
+		full := filepath.Join(root, "Desktop", "Sources", "Resources", "node")
+		f, err := os.OpenFile(full, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(256<<20 + 1); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if generatedToolArtifact(full) {
+			t.Fatal("oversized node was admitted")
+		}
+	})
+	t.Run("git listing", func(t *testing.T) {
+		requireDarwinProbeTools(t)
+		repo := newGitProbeFixture(t, ".bin/actionlint", string(macho), ".bin/\nDesktop/Sources/Resources/node\n")
+		node := filepath.Join(repo, "Desktop", "Sources", "Resources", "node")
+		if err := os.MkdirAll(filepath.Dir(node), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(node, fat, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if verdict := New().ProbeApplySafety(filepath.Join(repo, ".bin")); !verdict.Safe {
+			t.Fatalf("git actionlint: %+v", verdict)
+		}
+		if verdict := New().ProbeApplySafety(filepath.Join(repo, "Desktop")); !verdict.Safe {
+			t.Fatalf("git node: %+v", verdict)
+		}
+	})
+}
+
+func TestAnxImportInventoryStaysVetoed(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "cli", "internal", "app", ".anx-import", "input")
+	if err := os.MkdirAll(filepath.Join(dir, "text-cache"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inventory := "{\"source_id\":\"src_000001\",\"preview\":\"# Note\\n\\nImported content.\\n\"}\n"
+	if err := os.WriteFile(filepath.Join(dir, "inventory.jsonl"), []byte(inventory), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "text-cache", "src_000001.txt"), []byte("# Note\n\nImported content.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	verdict := probeIgnoredEntry(root, "cli")
+	if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+		t.Fatalf("import inventory must stay vetoed: %+v", verdict)
+	}
+}
+
 func TestWorktreeApplySafetyRequiresLiveCleanRegisteredRemoteContainedState(t *testing.T) {
 	requireDarwinProbeTools(t)
 	worktree := newLinkedWorktreeProbeFixture(t)
