@@ -919,9 +919,10 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 				verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", child, marker))
 				return fs.SkipAll
 			}
-			// Same rule as a generated-artifact symlink: the link has no
-			// content of its own. Credential names are refused above.
-			if entry.Type()&fs.ModeSymlink != 0 {
+			// A link has no content of its own. Credential names are refused above.
+			// Scratch under .tmp admits regular files only, so a symlink there
+			// stays refused: its target may sit outside the tree.
+			if entry.Type()&fs.ModeSymlink != 0 && !underDotTmp(child) {
 				return nil
 			}
 			if generatedToolArtifact(path) {
@@ -1088,6 +1089,15 @@ func generatedLocalProperties(full string) bool {
 // generatedToolArtifact is a content- or name-bounded waiver for one ignored
 // file a tool wrote. It does not admit the directory around that file.
 func generatedToolArtifact(full string) bool {
+	// Name and Mach-O magic identify a built hostctl, including one that
+	// happens to sit under .tmp. The scratch rule below would otherwise
+	// secret-scan it and apply the smaller text cap.
+	if builtHostctlBinary(full) {
+		return true
+	}
+	if underDotTmp(full) {
+		return dotTmpScratch(full)
+	}
 	switch filepath.Base(full) {
 	case "actionlint":
 		return vendoredActionlint(full)
@@ -1098,6 +1108,106 @@ func generatedToolArtifact(full string) bool {
 	default:
 		return versionedVirtualenvBinFile(full)
 	}
+}
+
+// underDotTmp reports a .tmp directory component above the leaf. A file whose
+// own name is .tmp is not session scratch.
+func underDotTmp(path string) bool {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	for i, part := range parts {
+		if part == ".tmp" && i+1 < len(parts) {
+			return true
+		}
+	}
+	return false
+}
+
+// dotTmpScratch admits one regular file under .tmp of at most 8 MiB whose
+// bytes are not secret-shaped. Agent runners write session scratch there and
+// gitignore it. A symlink, fifo, unreadable file, or anything larger refuses.
+// The directory is not waived; the parent walk still visits each leaf.
+func dotTmpScratch(full string) bool {
+	if !underDotTmp(full) {
+		return false
+	}
+	// A Mach-O under .tmp is a built test/smoke binary (anx, anx-core): go
+	// test output, regenerable from the source beside it. Magic and the
+	// global size cap are the proof; secret text never carries Mach-O magic.
+	// An ar archive opening on __.PKGDEF is go build's package archive
+	// output (compiled objects), same regenerable class.
+	info, err := os.Lstat(full)
+	if err == nil && info.Mode().IsRegular() && info.Size() >= 4 && info.Size() <= 128<<20 {
+		if f, err := os.Open(full); err == nil {
+			var magic [17]byte
+			n, readErr := f.Read(magic[:])
+			closer := func() { f.Close() }
+			isMacho := n >= 4 && (readErr == nil || readErr == io.EOF) && machoOrFatMagic(magic[:n])
+			isPkgArchive := n >= 17 && (readErr == nil || readErr == io.EOF) &&
+				bytes.HasPrefix(magic[:], []byte("!<arch>\n")) && bytes.HasPrefix(magic[8:], []byte("__.PKGDEF"))
+			if isMacho || isPkgArchive {
+				closer()
+				return true
+			}
+			closer()
+		}
+	}
+	// Go's module cache and test fixtures embed the standard testcert PEM
+	// literal ("PRIVATE KEY"), so the text-shape check alone would veto
+	// regenerable build-cache objects. Everything else stays bounded text.
+	data, ok := boundedRegular(full, 8<<20)
+	if !ok {
+		return false
+	}
+	return !ignoredTextLooksSecret(data) || goBuildCacheObject(data)
+}
+
+// goBuildCacheObject recognizes the Go build cache's portable file format:
+// version/action/size lines followed by a blank line. Only files that also
+// passed the secret-shape refusal reach here; the format check plus the
+// existing secret refusal keeps arbitrary payloads out.
+func goBuildCacheObject(data []byte) bool {
+	rest, ok := bytes.CutPrefix(data, []byte("v1\n"))
+	if !ok {
+		return false
+	}
+	header := 0
+	for i := 0; i < 2; i++ {
+		idx := bytes.IndexByte(rest, '\n')
+		if idx < 0 {
+			return false
+		}
+		if idx > 4096 {
+			return false
+		}
+		rest = rest[idx+1:]
+		header += idx + 1
+	}
+	return header > 0 && bytes.HasPrefix(rest, []byte("\n"))
+}
+
+// builtHostctlBinary is a go build product named hostctl, at the repo root or
+// any deeper path. Mach-O magic, a regular file, and a 4-byte to 128 MiB size
+// are the proof. Build info is not consulted. A text file, a symlink, or any
+// other name refuses.
+func builtHostctlBinary(full string) bool {
+	if filepath.Base(full) != "hostctl" {
+		return false
+	}
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 4 || info.Size() > 128<<20 {
+		return false
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	n, err := f.Read(magic[:])
+	if n != 4 || (err != nil && err != io.EOF) {
+		return false
+	}
+	return machoOrFatMagic(magic[:])
 }
 
 // vendoredActionlint is the binary scripts/install-actionlint.sh installs
