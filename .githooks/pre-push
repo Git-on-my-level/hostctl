@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Pre-push checks for this private repo. GitHub Actions CI is disabled.
+# Install: make hooks
+# Escape hatch: git push --no-verify
+#
+# Fast tier (default; target under 4 minutes):
+#   make fmt-check vet test test-scripts check-secrets
+# Full tier (macOS host-safety.yml, including the cross-compiled Linux release):
+#   PREPUSH_FULL=1 git push
+#   or .githooks/pre-push --ci
+#   adds test-race, check-bundles, release-darwin, the reduced-Keychain test,
+#   and release-linux.
+# make ci is the broader local bar: it adds the Linux container suite
+# (test-linux) and does not build release archives.
+set -euo pipefail
+
+zero=0000000000000000000000000000000000000000
+
+isolate_git_env() {
+  local variable scratch
+  while IFS= read -r variable; do
+    [ -n "$variable" ] || continue
+    unset "$variable"
+  done < <(git rev-parse --local-env-vars)
+  for variable in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR \
+    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE \
+    GIT_QUARANTINE_PATH GIT_CEILING_DIRECTORIES; do
+    unset "$variable"
+  done
+  while IFS='=' read -r variable _; do
+    case "$variable" in
+      GIT_CONFIG_*) unset "$variable" ;;
+    esac
+  done < <(env)
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/pre-push-git.XXXXXX")"
+  export GIT_CONFIG_GLOBAL="$scratch/global"
+  export GIT_CONFIG_SYSTEM="$scratch/system"
+  : > "$GIT_CONFIG_GLOBAL"
+  : > "$GIT_CONFIG_SYSTEM"
+  export GIT_CONFIG_NOSYSTEM=1
+  # ponytail: HOME stays so the Go build cache stays warm. `git config --global`
+  # hits the empty files above. A test that opens $HOME/.gitconfig by path
+  # still can; point HOME at a cache-symlink tree if one shows up.
+}
+
+if [ "${1:-}" = "--isolate-probe" ]; then
+  cd "$(git rev-parse --show-toplevel)"
+  isolate_git_env
+  probe="$(mktemp -d "${TMPDIR:-/tmp}/pre-push-probe.XXXXXX")"
+  git -C "$probe" init -q
+  git -C "$probe" config user.name hostctl-test
+  git -C "$probe" config user.email hostctl@example.invalid
+  git config --global user.name hostctl-test
+  exit 0
+fi
+
+if [ "${1:-}" = "--self-check" ]; then
+  repo_root="$(git rev-parse --show-toplevel)"
+  before="$(git -C "$repo_root" config --local --list | shasum | awk '{print $1}')"
+  out=$(printf 'refs/heads/gone %s refs/heads/gone %s\n' "$zero" "$zero" | "$0") || {
+    printf 'pre-push self-check failed\n' >&2
+    exit 1
+  }
+  printf '%s\n' "$out" | grep -q 'delete-only' || {
+    printf 'pre-push self-check did not skip a delete-only push\n' >&2
+    exit 1
+  }
+  GIT_DIR="$repo_root/.git" GIT_WORK_TREE="$repo_root" GIT_INDEX_FILE="$repo_root/.git/index" \
+    "$0" --isolate-probe
+  after="$(git -C "$repo_root" config --local --list | shasum | awk '{print $1}')"
+  if [ "$before" != "$after" ]; then
+    printf 'pre-push self-check mutated local git config\n' >&2
+    exit 1
+  fi
+  printf 'pre-push self-check PASS\n'
+  exit 0
+fi
+
+has_update=0
+if [ "${1:-}" = "--ci" ] || [ -t 0 ]; then
+  has_update=1
+else
+  while read -r _local_ref local_sha _remote_ref _remote_sha; do
+    [ -n "${local_sha:-}" ] || continue
+    if [ "$local_sha" != "$zero" ]; then
+      has_update=1
+    fi
+  done
+fi
+if [ "$has_update" -eq 0 ]; then
+  printf 'pre-push: delete-only push; skipping checks\n'
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+isolate_git_env
+
+fail=0
+summary=""
+seconds_start=$SECONDS
+full=0
+if [ "${PREPUSH_FULL:-}" = 1 ] || [ "${1:-}" = "--ci" ]; then
+  full=1
+fi
+
+run_step() {
+  name=$1
+  shift
+  printf 'pre-push: RUN %s\n' "$name"
+  if "$@"; then
+    printf 'pre-push: PASS %s\n' "$name"
+    summary="${summary}PASS ${name}"$'\n'
+  else
+    status=$?
+    printf 'pre-push: FAIL %s (exit %s)\n' "$name" "$status"
+    summary="${summary}FAIL ${name}"$'\n'
+    fail=1
+  fi
+}
+
+if [ "$full" -eq 1 ]; then
+  printf 'pre-push: full tier (host-safety.yml on this Mac)\n'
+else
+  printf 'pre-push: fast tier. Full host-safety job: PREPUSH_FULL=1\n'
+fi
+
+run_step "fmt-check" make fmt-check
+run_step "vet" make vet
+run_step "test" make test
+run_step "test-scripts" make test-scripts
+run_step "check-secrets" make check-secrets
+if [ "$full" -eq 1 ]; then
+  run_step "test-race" make test-race
+  run_step "check-bundles" make check-bundles
+  if [ "$(uname -s)" = Darwin ]; then
+    run_step "release-darwin" make release-darwin DARWIN_ARCH="$(go env GOHOSTARCH)" VERSION=ci
+    run_step "reduced keychain" env CGO_ENABLED=0 go test ./internal/secrets/darwinkeychain
+  fi
+  run_step "release-linux" make release-linux VERSION=ci
+fi
+
+printf '\npre-push summary (%ss)\n%s' "$((SECONDS - seconds_start))" "$summary"
+if [ "$fail" -ne 0 ]; then
+  printf 'pre-push: FAIL\n'
+  exit 1
+fi
+printf 'pre-push: PASS\n'

@@ -1,4 +1,4 @@
-.PHONY: build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux
+.PHONY: build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux hooks
 
 GO ?= go
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
@@ -88,6 +88,9 @@ release-darwin:
 	CGO_ENABLED=1 GOOS=darwin GOARCH=$(DARWIN_ARCH) $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION) -X hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" ./cmd/hostctl
 	codesign --force --sign - "$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)"
 	"$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" version | python3 scripts/check_native_release.py
+
+hooks:
+	git config core.hooksPath .githooks
 
 release-linux:
 	mkdir -p "$(DIST_DIR)"

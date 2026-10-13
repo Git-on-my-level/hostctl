@@ -1,3 +1,4 @@
+# Disabled 2026-10-13: private-repo CI replaced by .githooks/pre-push
 name: Host safety contracts
 on:
   push:

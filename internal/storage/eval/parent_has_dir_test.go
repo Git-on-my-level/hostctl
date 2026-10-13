@@ -220,14 +220,15 @@ func TestParentHasDirReportsTheEarliestWitness(t *testing.T) {
 }
 
 func TestParentHasDirRejectsSelfAndSiblingWitness(t *testing.T) {
-	now := time.Now().Add(time.Second)
 	t.Run("self", func(t *testing.T) {
 		root, build := dotBuildTree(t)
-		refuseClass(t, dotBuildClass(root, ".build"), build, now, "project dir is the candidate")
+		// Clock after the fixture exists. A clock taken before a slow git
+		// commit makes a just-written directory look newer than "now".
+		refuseClass(t, dotBuildClass(root, ".build"), build, time.Now().Add(time.Second), "project dir is the candidate")
 	})
 	t.Run("sibling candidate", func(t *testing.T) {
 		root, build := dotBuildTree(t, "cache.build")
-		refuseClass(t, dotBuildClass(root, ".build", "cache.build"), build, now, "project dir is a sibling candidate")
+		refuseClass(t, dotBuildClass(root, ".build", "cache.build"), build, time.Now().Add(time.Second), "project dir is a sibling candidate")
 	})
 	t.Run("real directory still admits", func(t *testing.T) {
 		root, build := dotBuildTree(t, "App.build")
@@ -238,7 +239,7 @@ func TestParentHasDirRejectsSelfAndSiblingWitness(t *testing.T) {
 		runGit(t, worktree, "add", "desktop/macos/App.build")
 		runGit(t, worktree, "commit", "-qm", "add project bundle")
 		class := dotBuildClass(root, ".build")
-		report := Evaluate("xcode-products", class, now)
+		report := Evaluate("xcode-products", class, time.Now().Add(time.Second))
 		if report.EligibleCandidates != 1 {
 			t.Fatalf("a non-candidate project dir did not admit the cache: eligible=%d withheld=%+v", report.EligibleCandidates, report.Withheld)
 		}

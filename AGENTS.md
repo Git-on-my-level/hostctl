@@ -50,6 +50,8 @@ Before accepting a design change, check it against both a headed macOS host and
 a headless Linux host. A design that only works where a human can approve a GUI
 prompt is not done.
 
+GitHub Actions CI is disabled for this private repo. Checks run in `.githooks/pre-push`. Install with `make hooks`. `git push --no-verify` skips the hook. The fast tier (default) runs `make fmt-check vet test test-scripts check-secrets`. `PREPUSH_FULL=1` (or `.githooks/pre-push --ci`) adds the rest of the macOS host-safety job: `test-race`, `check-bundles`, `release-darwin`, the reduced-Keychain test, and a cross-compiled `release-linux`. `make ci` remains the broader local bar, including the Linux container suite, and does not build release archives.
+
 Run `make ci`. Do not claim parity with an existing tool without a recorded
 comparison run on a real host — and "recorded" means a comparison bundle in
 `docs/comparison/`, produced by `make bundle` from a recipe committed before the
