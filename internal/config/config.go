@@ -25,10 +25,10 @@ import (
 
 const DefaultPointer = "/etc/hostctl/config-source"
 const MaxDiagnostics = 50
-const StorageSchemaVersion = "2.4"
+const StorageSchemaVersion = "2.5"
 
 func AcceptedStorageSchemaVersions() []string {
-	return []string{"2.0", "2.1", "2.2", "2.3", StorageSchemaVersion}
+	return []string{"2.0", "2.1", "2.2", "2.3", "2.4", StorageSchemaVersion}
 }
 
 func acceptedStorageSchema(version string) bool {
@@ -79,9 +79,17 @@ type ParentFiles struct {
 	AnyOf []string `json:"any_of"`
 }
 
+// ParentDirs names project-bundle directories in a candidate's immediate parent.
+// Patterns are a leading "*" plus a literal dot-suffix, such as "*.xcodeproj".
+type ParentDirs struct {
+	AllOf []string `json:"all_of"`
+	AnyOf []string `json:"any_of"`
+}
+
 type Sentinel struct {
 	Type                   string                 `json:"type"`
 	ParentFilesByCandidate map[string]ParentFiles `json:"parent_files_by_candidate,omitempty"`
+	ParentDirsByCandidate  map[string]ParentDirs  `json:"parent_dirs_by_candidate,omitempty"`
 	ContainerNames         []string               `json:"container_names,omitempty"`
 }
 
@@ -835,7 +843,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		for _, sentinelName := range sortedKeys(sentinels) {
 			sentinelPath := joinPointer(classPath+"/sentinels", sentinelName)
 			if sentinel, ok := sentinels[sentinelName].(map[string]any); ok {
-				rejectUnknown(c, sentinel, sentinelPath, "type", "parent_files_by_candidate", "container_names")
+				rejectUnknown(c, sentinel, sentinelPath, "type", "parent_files_by_candidate", "parent_dirs_by_candidate", "container_names")
 				checkStrings(c, sentinel, sentinelPath, "type")
 				checkStringArrays(c, sentinel, sentinelPath, "container_names")
 				if candidates, ok := sentinel["parent_files_by_candidate"].(map[string]any); ok {
@@ -850,6 +858,19 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 					}
 				} else if rawCandidates, exists := sentinel["parent_files_by_candidate"]; exists {
 					c.add("config_type_invalid", fmt.Sprintf("class %s parent_files_by_candidate must be an object", className), sentinelPath+"/parent_files_by_candidate", safeValue(rawCandidates))
+				}
+				if candidates, ok := sentinel["parent_dirs_by_candidate"].(map[string]any); ok {
+					for _, candidate := range sortedKeys(candidates) {
+						if dirs, ok := candidates[candidate].(map[string]any); ok {
+							candidatePath := joinPointer(sentinelPath+"/parent_dirs_by_candidate", candidate)
+							rejectUnknown(c, dirs, candidatePath, "all_of", "any_of")
+							checkStringArrays(c, dirs, candidatePath, "all_of", "any_of")
+						} else {
+							c.add("config_type_invalid", fmt.Sprintf("class %s sentinel candidate mapping must be an object", className), joinPointer(sentinelPath+"/parent_dirs_by_candidate", candidate), safeValue(candidates[candidate]))
+						}
+					}
+				} else if rawCandidates, exists := sentinel["parent_dirs_by_candidate"]; exists {
+					c.add("config_type_invalid", fmt.Sprintf("class %s parent_dirs_by_candidate must be an object", className), sentinelPath+"/parent_dirs_by_candidate", safeValue(rawCandidates))
 				}
 			} else {
 				c.add("config_type_invalid", fmt.Sprintf("class %s sentinel must be an object", className), sentinelPath, safeValue(sentinels[sentinelName]))
@@ -1248,14 +1269,19 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			if !defined || discovery.Mode != "staged_worktrees" {
 				continue
 			}
-			if sentinel.Type != "parent_has_file" && sentinel.Type != "enclosing_container_has_file" {
-				continue
-			}
-			for j, artifact := range discovery.ArtifactNames {
-				_, mapped := sentinel.ParentFilesByCandidate[artifact]
-				check(!mapped, "config_artifact_sentinel_unmapped", fmt.Sprintf("class %s artifact name %s has no parent-file rule in required sentinel %s", name, artifact, required), fmt.Sprintf("%s/artifact_names/%d", discoveryPath, j), artifact)
-				if sentinel.Type == "enclosing_container_has_file" && stringSliceContains(sentinel.ContainerNames, artifact) {
-					check(true, "config_artifact_container_overlap", fmt.Sprintf("class %s artifact name %s is also a container name of required sentinel %s", name, artifact, required), fmt.Sprintf("%s/artifact_names/%d", discoveryPath, j), artifact)
+			switch sentinel.Type {
+			case "parent_has_file", "enclosing_container_has_file":
+				for j, artifact := range discovery.ArtifactNames {
+					_, mapped := sentinel.ParentFilesByCandidate[artifact]
+					check(!mapped, "config_artifact_sentinel_unmapped", fmt.Sprintf("class %s artifact name %s has no parent-file rule in required sentinel %s", name, artifact, required), fmt.Sprintf("%s/artifact_names/%d", discoveryPath, j), artifact)
+					if sentinel.Type == "enclosing_container_has_file" && stringSliceContains(sentinel.ContainerNames, artifact) {
+						check(true, "config_artifact_container_overlap", fmt.Sprintf("class %s artifact name %s is also a container name of required sentinel %s", name, artifact, required), fmt.Sprintf("%s/artifact_names/%d", discoveryPath, j), artifact)
+					}
+				}
+			case "parent_has_dir":
+				for j, artifact := range discovery.ArtifactNames {
+					_, mapped := sentinel.ParentDirsByCandidate[artifact]
+					check(!mapped, "config_artifact_sentinel_unmapped", fmt.Sprintf("class %s artifact name %s has no parent-dir rule in required sentinel %s", name, artifact, required), fmt.Sprintf("%s/artifact_names/%d", discoveryPath, j), artifact)
 				}
 			}
 		}
@@ -1270,8 +1296,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			switch sentinel.Type {
 			case "git_ignored", "git_tracked_empty":
 				check(len(sentinel.ContainerNames) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names is only valid on enclosing_container_has_file", name, sentinelName), sentinelPath+"/container_names", sentinel.ContainerNames)
+				check(len(sentinel.ParentDirsByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_dirs_by_candidate is only valid on parent_has_dir", name, sentinelName), sentinelPath+"/parent_dirs_by_candidate", nil)
 			case "parent_has_file":
 				check(len(sentinel.ContainerNames) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names is only valid on enclosing_container_has_file", name, sentinelName), sentinelPath+"/container_names", sentinel.ContainerNames)
+				check(len(sentinel.ParentDirsByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_dirs_by_candidate is only valid on parent_has_dir", name, sentinelName), sentinelPath+"/parent_dirs_by_candidate", nil)
 				validateParentFilesByCandidate(check, name, sentinelName, sentinelPath, sentinel.ParentFilesByCandidate)
 			case "enclosing_container_has_file":
 				check(len(sentinel.ContainerNames) == 0, "config_container_names_missing", fmt.Sprintf("class %s sentinel %s requires container_names", name, sentinelName), sentinelPath+"/container_names", nil)
@@ -1279,7 +1307,14 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 				for i, container := range sentinel.ContainerNames {
 					check(!safeName(container), "config_name_invalid", fmt.Sprintf("class %s sentinel %s container name must be a safe name", name, sentinelName), fmt.Sprintf("%s/container_names/%d", sentinelPath, i), container)
 				}
+				check(len(sentinel.ParentDirsByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_dirs_by_candidate is only valid on parent_has_dir", name, sentinelName), sentinelPath+"/parent_dirs_by_candidate", nil)
 				validateParentFilesByCandidate(check, name, sentinelName, sentinelPath, sentinel.ParentFilesByCandidate)
+			case "parent_has_dir":
+				check(s.SchemaVersion != StorageSchemaVersion, "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s parent_has_dir requires schema_version %s", name, sentinelName, StorageSchemaVersion), sentinelPath+"/type", sentinel.Type)
+				check(discovery.Mode != "staged_worktrees", "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_has_dir is only valid on staged_worktrees discovery", name, sentinelName), sentinelPath+"/type", sentinel.Type)
+				check(len(sentinel.ContainerNames) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names is only valid on enclosing_container_has_file", name, sentinelName), sentinelPath+"/container_names", sentinel.ContainerNames)
+				check(len(sentinel.ParentFilesByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_files_by_candidate is only valid on parent_has_file and enclosing_container_has_file", name, sentinelName), sentinelPath+"/parent_files_by_candidate", nil)
+				validateParentDirsByCandidate(check, name, sentinelName, sentinelPath, sentinel.ParentDirsByCandidate)
 			default:
 				check(true, "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s type is not supported", name, sentinelName), sentinelPath+"/type", sentinel.Type)
 			}
@@ -1330,6 +1365,46 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		}
 	}
 	return c.finish()
+}
+
+func validateParentDirsByCandidate(check func(bool, string, string, string, any), className, sentinelName, sentinelPath string, dirs map[string]ParentDirs) {
+	check(len(dirs) == 0, "config_candidate_mapping_missing", fmt.Sprintf("class %s sentinel %s requires a candidate mapping", className, sentinelName), sentinelPath+"/parent_dirs_by_candidate", nil)
+	candidates := make([]string, 0, len(dirs))
+	for candidate := range dirs {
+		candidates = append(candidates, candidate)
+	}
+	sort.Strings(candidates)
+	for _, candidate := range candidates {
+		mapping := dirs[candidate]
+		candidatePath := joinPointer(sentinelPath+"/parent_dirs_by_candidate", candidate)
+		check(!safeName(candidate), "config_name_invalid", fmt.Sprintf("class %s sentinel %s candidate must be a safe name", className, sentinelName), candidatePath, candidate)
+		check(len(mapping.AllOf) == 0 && len(mapping.AnyOf) == 0, "config_candidate_mapping_empty", fmt.Sprintf("class %s sentinel %s candidate mapping must name at least one project directory pattern", className, sentinelName), candidatePath, nil)
+		for i, pattern := range mapping.AllOf {
+			check(!validProjectDirPattern(pattern), "config_project_dir_pattern_invalid", fmt.Sprintf("class %s sentinel %s project directory pattern must be a leading * and a literal dot-suffix", className, sentinelName), fmt.Sprintf("%s/all_of/%d", candidatePath, i), pattern)
+		}
+		for i, pattern := range mapping.AnyOf {
+			check(!validProjectDirPattern(pattern), "config_project_dir_pattern_invalid", fmt.Sprintf("class %s sentinel %s project directory pattern must be a leading * and a literal dot-suffix", className, sentinelName), fmt.Sprintf("%s/any_of/%d", candidatePath, i), pattern)
+		}
+	}
+}
+
+// validProjectDirPattern admits "*.xcodeproj" and "*.xcworkspace" and rejects
+// bare wildcards, path separators, and suffixes that still contain globs.
+func validProjectDirPattern(pattern string) bool {
+	rest, ok := strings.CutPrefix(pattern, "*.")
+	if !ok || rest == "" {
+		return false
+	}
+	for i, r := range rest {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		case i > 0 && (r == '.' || r == '_' || r == '-'):
+		default:
+			return false
+		}
+	}
+	_, err := filepath.Match(pattern, "Name"+pattern[1:])
+	return err == nil
 }
 
 func validateParentFilesByCandidate(check func(bool, string, string, string, any), className, sentinelName, sentinelPath string, files map[string]ParentFiles) {

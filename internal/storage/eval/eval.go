@@ -1351,7 +1351,7 @@ afterVCS:
 			c.Reason = "sentinel_failed:" + name + ":" + detail
 			return c, false, false, nil
 		}
-		if class.Sentinels[name].Type == "enclosing_container_has_file" && detail != "" {
+		if detail != "" && (class.Sentinels[name].Type == "enclosing_container_has_file" || class.Sentinels[name].Type == "parent_has_dir") {
 			c.gateEvidence = append(c.gateEvidence, detail)
 		}
 	}
@@ -1396,7 +1396,14 @@ func unselectableReason(path string, class config.Class) string {
 	base := filepath.Base(path)
 	for _, name := range class.RequireSentinels {
 		sentinel := class.Sentinels[name]
-		if sentinel.Type != "parent_has_file" && sentinel.Type != "enclosing_container_has_file" {
+		switch sentinel.Type {
+		case "parent_has_dir":
+			if _, ok := sentinel.ParentDirsByCandidate[base]; !ok {
+				return "sentinel_unmapped:" + name
+			}
+			continue
+		case "parent_has_file", "enclosing_container_has_file":
+		default:
 			continue
 		}
 		if _, ok := sentinel.ParentFilesByCandidate[base]; !ok {
@@ -1485,6 +1492,8 @@ func evaluateSentinel(ctx context.Context, path string, class config.Class, sent
 		return len(strings.TrimSpace(string(out))) == 0, "tracked paths present", nil
 	case "parent_has_file":
 		return evaluateParentHasFile(path, sentinel)
+	case "parent_has_dir":
+		return evaluateParentHasDir(ctx, path, class, sentinel)
 	case "enclosing_container_has_file":
 		return evaluateEnclosingContainerHasFile(ctx, path, class, sentinel)
 	default:
@@ -1521,6 +1530,187 @@ func evaluateParentHasFile(path string, sentinel config.Sentinel) (bool, string,
 		}
 	}
 	return true, "parent files present", nil
+}
+
+// ponytail: one ReadDir of the immediate parent. Raise the cap if a real
+// project parent exceeds it; exceeding the cap is indeterminate, not a pass.
+const parentDirListLimit = 4096
+
+func evaluateParentHasDir(ctx context.Context, path string, class config.Class, sentinel config.Sentinel) (bool, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, "", err
+	}
+	if filepath.Clean(path) != path {
+		return false, "candidate path is not canonical", nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return false, "candidate is a symlink", nil
+	}
+	if !info.IsDir() {
+		return false, "candidate is not a directory", nil
+	}
+	if !underDeclaredRoots(path, class) {
+		return false, "candidate is outside declared roots", nil
+	}
+	rules, ok := sentinel.ParentDirsByCandidate[filepath.Base(path)]
+	if !ok {
+		return false, "candidate has no parent-dir rule", nil
+	}
+	if reason, err := parentDirInsideWorktree(ctx, path, class); err != nil || reason != "" {
+		return false, reason, err
+	}
+	parent := filepath.Dir(path)
+	if !literalParentPrefix(parent, path) || !underDeclaredRoots(parent, class) {
+		return false, "candidate is outside the worktree", nil
+	}
+	parentInfo, err := os.Lstat(parent)
+	if err != nil {
+		return false, "", err
+	}
+	if parentInfo.Mode()&os.ModeSymlink != 0 {
+		return false, "parent is a symlink", nil
+	}
+	if !parentInfo.IsDir() {
+		return false, "parent is not a directory", nil
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return false, "", err
+	}
+	if len(entries) > parentDirListLimit {
+		return false, "", fmt.Errorf("parent directory listing exceeded %d entries", parentDirListLimit)
+	}
+	var proved []string
+	for _, pattern := range rules.AllOf {
+		name, reason, err := projectDirForPattern(parent, entries, pattern)
+		if err != nil || name == "" {
+			if err == nil && reason == "" {
+				reason = "no project dir"
+			}
+			return false, reason, err
+		}
+		proved = append(proved, name)
+	}
+	if len(rules.AnyOf) > 0 {
+		name, reason, err := anyProjectDir(parent, entries, rules.AnyOf)
+		if err != nil || name == "" {
+			return false, reason, err
+		}
+		proved = append(proved, name)
+	}
+	return true, fmt.Sprintf("target=%s parent=%s project_dir=%s", path, parent, strings.Join(proved, ",")), nil
+}
+
+func parentDirInsideWorktree(ctx context.Context, path string, class config.Class) (string, error) {
+	if class.HandlerParameters.Discovery.Mode != "staged_worktrees" {
+		return "parent dir sentinel has no worktree bound", nil
+	}
+	marker := strings.TrimSpace(class.HandlerParameters.Discovery.WorktreeMarker)
+	if marker == "" {
+		return "parent dir sentinel has no worktree bound", nil
+	}
+	maxHops := class.HandlerParameters.Discovery.ArtifactMaxDepth
+	if maxHops <= 0 {
+		maxHops = boundedfs.MaxDepth
+	}
+	if maxHops > boundedfs.MaxDepth {
+		return "", fmt.Errorf("worktree walk budget %d exceeds boundedfs max depth", maxHops)
+	}
+	current := path
+	for hops := 0; hops < maxHops; hops++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		parent := filepath.Dir(current)
+		if parent == current || !literalParentPrefix(parent, current) || !underDeclaredRoots(parent, class) {
+			return "candidate is outside the worktree", nil
+		}
+		info, err := os.Lstat(parent)
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "worktree parent is a symlink", nil
+		}
+		if !info.IsDir() {
+			return "worktree parent is not a directory", nil
+		}
+		_, err = os.Lstat(filepath.Join(parent, marker))
+		if err == nil {
+			return "", nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		current = parent
+	}
+	return "", fmt.Errorf("worktree walk budget exceeded")
+}
+
+func anyProjectDir(parent string, entries []os.DirEntry, patterns []string) (string, string, error) {
+	fail := "no project dir"
+	for _, pattern := range patterns {
+		name, reason, err := projectDirForPattern(parent, entries, pattern)
+		if err != nil {
+			return "", "", err
+		}
+		if name != "" {
+			return name, "", nil
+		}
+		if reason == "project dir is a symlink" || (reason == "project dir is not a directory" && fail != "project dir is a symlink") {
+			fail = reason
+		}
+	}
+	return "", fail, nil
+}
+
+func projectDirForPattern(parent string, entries []os.DirEntry, pattern string) (string, string, error) {
+	sawSymlink := false
+	sawFile := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "" || name == "." || name == ".." || name != filepath.Base(name) {
+			continue
+		}
+		matched, err := filepath.Match(pattern, name)
+		if err != nil {
+			return "", "", err
+		}
+		if !matched {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return "", "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			sawSymlink = true
+			continue
+		}
+		if !info.IsDir() {
+			sawFile = true
+			continue
+		}
+		full := filepath.Join(parent, name)
+		if !literalParentPrefix(parent, full) {
+			continue
+		}
+		return name, "", nil
+	}
+	if sawSymlink {
+		return "", "project dir is a symlink", nil
+	}
+	if sawFile {
+		return "", "project dir is not a directory", nil
+	}
+	return "", "no project dir", nil
 }
 
 func evaluateEnclosingContainerHasFile(ctx context.Context, path string, class config.Class, sentinel config.Sentinel) (bool, string, error) {

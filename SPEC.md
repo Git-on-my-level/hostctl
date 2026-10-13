@@ -550,7 +550,7 @@ per-class counts and the same limit/truncation projection. Candidate counts in
 both outputs come from the same class evaluation used to build that projection.
 
 A name listed in `artifact_names` that has no corresponding rule in a required
-`parent_has_file` or `enclosing_container_has_file` sentinel is a prescription
+`parent_has_file`, `enclosing_container_has_file`, or `parent_has_dir` sentinel is a prescription
 bug: config validation MUST reject it. The same basename, if it still reaches
 evaluation, is `unselectable`: it is visible in evidence and MUST NOT count toward
 `matched_candidates`. Matches that can never pass a required sentinel must not
@@ -1104,6 +1104,23 @@ checks the evaluation deadline on each hop, treats a permission or walk-budget
 failure as indeterminate, and treats a missing, unknown, or ambiguous enclosing
 ancestor — or a walk that never reaches the worktree marker — as a failed
 sentinel, not a pass.
+`parent_has_dir` is the immediate-parent project-bundle predicate, added in
+schema 2.5. A git-ignored build directory whose parent contains a project
+bundle cannot be stated with `parent_has_file`, because those bundles are
+directories and their basenames are not one literal. Rules are keyed by the
+candidate's exact basename. Each pattern is a single leading `*` plus a
+literal dot-suffix, such as `*.xcodeproj` or `*.xcworkspace`. A path separator,
+a bare wildcard, or a wildcard after the suffix is malformed. Evaluation lists
+only the candidate's immediate parent, stops at a fixed entry budget, and
+passes only when a basename matches and `lstat` shows a directory that is not
+a symlink. A missing match, a matching file, a matching symlink, a name that
+only contains the suffix, a non-canonical path, a path outside the declared
+roots, or a path that does not reach the worktree marker inside those roots
+is a failed sentinel. A permission error, a listing or walk over budget, or a
+deadline is indeterminate. The predicate is valid only on `staged_worktrees`
+discovery. It does not replace `git_ignored`, `git_tracked_empty`, age,
+active-claim, credential-marker, or open-handle gates. Apply rechecks it on
+the frozen candidate path before deletion.
 Pass evidence names the candidate, the enclosing container, and the owner
 package directory that holds the sibling manifest. The deletion target remains
 the inspected inner directory: `Path` equals `CandidateRoot`. Exact pins are
@@ -1287,9 +1304,10 @@ schema could not say. The evidence is in
 | `entry_types` | class | select only these filesystem entry kinds |
 | `prune_at_match` | discovery | do not descend into an entry already selected |
 
-The five scope/selection members above are implemented. Storage schema is 2.4,
-which adds the `enclosing_container_has_file` sentinel; 2.0 through 2.3 are
-still accepted.
+The five scope/selection members above are implemented. Storage schema is 2.5,
+which adds the `parent_has_dir` sentinel. 2.4 added
+`enclosing_container_has_file`. 2.0 through 2.4 are still accepted.
+`parent_has_dir` is malformed on those older schema versions.
 
 `age.critical_min_age_hours` is an optional additive age-policy member. It is
 considered only for `eligibility:auto` classes that declare it, and only when
