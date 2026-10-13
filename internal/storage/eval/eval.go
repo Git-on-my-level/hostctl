@@ -1640,6 +1640,7 @@ func readParentEntries(ctx context.Context, parent string, limit int) ([]os.DirE
 			}
 		}
 		if readErr == io.EOF || (readErr == nil && len(batch) == 0) {
+			sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 			return entries, nil
 		}
 		if readErr != nil {

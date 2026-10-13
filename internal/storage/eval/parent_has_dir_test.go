@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +170,52 @@ func TestParentHasDirKeepsGitAndAgeGates(t *testing.T) {
 	recheck := RecheckCandidate(build, class, now)
 	if recheck.Passed || !strings.Contains(recheck.Reason, "age_below_minimum") {
 		t.Fatalf("age gate did not still refuse a fresh build: %+v", recheck)
+	}
+}
+
+func TestParentHasDirReportsTheEarliestWitness(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "worktree")
+	initGitWorktree(t, worktree, "build/\n")
+	parent := filepath.Join(worktree, "desktop", "macos")
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Later name first, so an unsorted directory listing would report B.
+	for _, name := range []string{"B.xcodeproj", "A.xcodeproj"} {
+		if err := os.Mkdir(filepath.Join(parent, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(parent, name, "project.pbxproj"), []byte("//\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build := filepath.Join(parent, "build")
+	if err := os.Mkdir(build, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(build, "product"), []byte("app"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := readParentEntries(context.Background(), parent, parentDirListLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
+	}
+	if !sort.StringsAreSorted(names) {
+		t.Fatalf("parent listing is not name order: %v", names)
+	}
+	now := time.Now().Add(time.Second)
+	report := Evaluate("xcode-products", xcodeProductClass(root), now)
+	if report.EligibleCandidates != 1 {
+		t.Fatalf("two project bundles did not admit the build: eligible=%d withheld=%+v", report.EligibleCandidates, report.Withheld)
+	}
+	joined := strings.Join(evidenceDetails(report, build), " ")
+	if !strings.Contains(joined, "project_dir=A.xcodeproj") || strings.Contains(joined, "B.xcodeproj") {
+		t.Fatalf("witness was not the earliest name: %s", joined)
 	}
 }
 
