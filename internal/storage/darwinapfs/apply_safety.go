@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -1088,10 +1089,90 @@ func generatedLocalProperties(full string) bool {
 // file a tool wrote. It does not admit the directory around that file.
 func generatedToolArtifact(full string) bool {
 	switch filepath.Base(full) {
+	case "actionlint":
+		return vendoredActionlint(full)
+	case "node":
+		return stagedResourceNode(full)
 	case ".lock", "pyvenv.cfg", ".gitignore", "CACHEDIR.TAG":
 		return versionedVirtualenvRootFile(full)
 	default:
 		return versionedVirtualenvBinFile(full)
+	}
+}
+
+// vendoredActionlint is the binary scripts/install-actionlint.sh installs
+// under .bin. There is no content proof that an executable is unmodified.
+// ponytail: exact name, parent .bin, and ≤ 64 MiB. A hand-edited actionlint
+// would be reclaimed; pin a hash in the setup script if that loss matters.
+// Text that looks like a secret still refuses. Unreadable or oversized refuses.
+func vendoredActionlint(full string) bool {
+	if filepath.Base(full) != "actionlint" || filepath.Base(filepath.Dir(full)) != ".bin" {
+		return false
+	}
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 64<<20 {
+		return false
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	prefix := make([]byte, 512)
+	n, err := f.Read(prefix)
+	if n < 0 || (err != nil && err != io.EOF) {
+		return false
+	}
+	prefix = prefix[:n]
+	if bytes.IndexByte(prefix, 0) >= 0 {
+		return true
+	}
+	rest, err := io.ReadAll(io.LimitReader(f, info.Size()))
+	if err != nil || int64(n+len(rest)) != info.Size() {
+		return false
+	}
+	return !ignoredTextLooksSecret(append(prefix, rest...))
+}
+
+// stagedResourceNode is the desktop runtime's checksummed node binary staged
+// at Sources/Resources/node. The live file is a regular Mach-O (~214 MiB),
+// not a symlink; symlinks are admitted separately. 256 MiB is the ceiling —
+// raise it if the pinned universal binary outgrows that.
+func stagedResourceNode(full string) bool {
+	if filepath.Base(full) != "node" || filepath.Base(filepath.Dir(full)) != "Resources" {
+		return false
+	}
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 4 || info.Size() > 256<<20 {
+		return false
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	n, err := f.Read(magic[:])
+	if n != 4 || (err != nil && err != io.EOF) {
+		return false
+	}
+	return machoOrFatMagic(magic[:])
+}
+
+func machoOrFatMagic(magic []byte) bool {
+	if len(magic) < 4 {
+		return false
+	}
+	switch {
+	case bytes.Equal(magic[:4], []byte{0xca, 0xfe, 0xba, 0xbe}),
+		bytes.Equal(magic[:4], []byte{0xbe, 0xba, 0xfe, 0xca}),
+		bytes.Equal(magic[:4], []byte{0xcf, 0xfa, 0xed, 0xfe}),
+		bytes.Equal(magic[:4], []byte{0xfe, 0xed, 0xfa, 0xcf}),
+		bytes.Equal(magic[:4], []byte{0xce, 0xfa, 0xed, 0xfe}),
+		bytes.Equal(magic[:4], []byte{0xfe, 0xed, 0xfa, 0xce}):
+		return true
+	default:
+		return false
 	}
 }
 
