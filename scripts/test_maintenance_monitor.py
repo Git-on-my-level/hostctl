@@ -452,6 +452,33 @@ class AlertNoisePolicy(unittest.TestCase):
         reescalated = self._run(["ssh_or_command_failed"], state, now+27*3600, st="UNREACHABLE")
         self.assertTrue(reescalated and "ALERT" in reescalated[0])
 
+    def test_reachable_degradation_does_not_preconfirm_dark_outage(self):
+        state = {}
+        now = 1800000000
+        for i in range(5):
+            self._run(['whole_host:partial:clear:retention:safety_retained'], state, now+i*3600)
+        for i in range(3):
+            self.assertEqual(self._run(['ssh_timeout'], state, now+(i+5)*3600, st='UNREACHABLE'), [])
+        self.assertIn('ALERT', self._run(['ssh_timeout'], state, now+8*3600, st='UNREACHABLE')[0])
+        # A reachable pending snapshot breaks transport confirmation too.
+        monitor.policy([dict(host='test-host', state='PENDING', faults=[])], state, now+9*3600)
+        self.assertEqual(state['hosts']['test-host']['dark_streak'], 0)
+        self.assertEqual(self._run(['ssh_timeout'], state, now+10*3600, st='UNREACHABLE'), [])
+
+    def test_pending_hosts_cannot_make_a_green_rollup(self):
+        pending = dict(host='pending', state='PENDING', faults=[], maintenance_state='PENDING')
+        green = dict(host='green', state='GREEN', faults=[], maintenance_state='GREEN')
+        for records, count in [([pending], '0/1'), ([green, pending], '1/2')]:
+            line = monitor.maybe_rollup(records, {}, 1800000000)
+            self.assertIn('fleet=DEGRADED', line)
+            self.assertIn(count+' hosts green', line)
+            self.assertIn('pending PENDING', line)
+
+    def test_rollup_discloses_truncated_faults(self):
+        bad = dict(host='bad', state='FAILING', faults=['scope:'+('x'*100), 'other:failed'],
+                   maintenance_state='FAILING')
+        self.assertIn('[truncated]', monitor.maybe_rollup([bad], {}, 1800000000))
+
     def test_recovery_after_escalation_announces_once(self):
         state = {}
         now = 1800000000

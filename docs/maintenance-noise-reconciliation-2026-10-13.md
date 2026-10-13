@@ -33,7 +33,8 @@ verified green-stale behavior are tested separately with receipt tests.
 This is **not a complete chronological monitor replay**: silent runs contain no
 host snapshots or previous policy state. The replay conditions each emitted
 alert on the confirmation already established by the installed policy; emitted
-transport-only alerts retain their four-check escalation. It does not fabricate
+transport-only alerts hold their recorded confirmation fixed. Silent runs
+cannot establish the actual historical consecutive-dark streak. It does not fabricate
 healthy observations for silent runs, recalculate rollup/recovery messages, or
 predict a weekly page rate.
 
@@ -98,3 +99,14 @@ and all 45 isolated wrapper tests passed; companion fix commit is `78102e4`.
 For an exact maintenance-only landing, cherry-pick `6272b27` followed by
 `78102e4` onto the coordinator's current fleetctl main. This excludes any
 unrelated ancestor content and preserves concurrent main changes.
+
+## PR landing review follow-ups
+
+GitHub review found a pending-only fleet could receive a GREEN rollup. Rollups
+now require explicit completed-green evidence and disclose truncated summaries.
+Matching exit-2 typed budget deferrals stay classified as retention; mismatched
+native exits still page. Transport escalation uses its own consecutive-dark
+counter, reset by reachable/pending observations, rather than inheriting unrelated
+maintenance failures. Targeted maintenance tests: 58 passed. The replay still
+preserves all 16 emitted alerts, with transport confirmation held fixed rather
+than inferred from silent-run history.

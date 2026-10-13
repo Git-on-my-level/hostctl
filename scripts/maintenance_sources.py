@@ -256,7 +256,7 @@ def observe_local(host, now, *, monotonic=None):
                               and receipt['skipped_gate'] > 0
                               and ((receipt.get('reason') == 'safe_skips' and native_exit_code == 0)
                                    or (receipt.get('reason') == 'budget_deferred' and native_exit_code in (2, 3))))
-            if pending_exit is not None and not (pending_exit == 3 and typed_deferral):
+            if pending_exit is not None and not (typed_deferral and pending_exit in (3, native_exit_code)):
                 faults.append(scope + ':native_last_exit:' + str(pending_exit))
             if now-completed > host['stale_after_seconds']:
                 # A stale receipt whose last run was green is schedule drift,

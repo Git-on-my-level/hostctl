@@ -71,6 +71,21 @@ class SourcesTest(unittest.TestCase):
                 self.assertEqual(result['faults'], ['cache:partial:clear:retention:'+retention])
                 self.assertEqual(result['state'], 'FAILING')  # degraded, never healthy
 
+    def test_matching_budget_exit_two_is_known_deferral(self):
+        self.payload.update(outcome='partial', ok=False, skipped_gate=1,
+                            reason='budget_deferred', native_exit_code=2)
+        self.receipt.write_text(json.dumps(self.payload))
+        with patch.object(sources, 'native_job', return_value={
+                'state': 'loaded', 'schedule': 'configured', 'last_exit_code': 2}):
+            record = sources.observe_local(self.host, self.now)
+        self.assertEqual(record['faults'], ['cache:partial:clear:retention:budget_deferred'])
+        self.payload.update(native_exit_code=3)
+        self.receipt.write_text(json.dumps(self.payload))
+        with patch.object(sources, 'native_job', return_value={
+                'state': 'loaded', 'schedule': 'configured', 'last_exit_code': 2}):
+            record = sources.observe_local(self.host, self.now)
+        self.assertIn('cache:native_last_exit:2', record['faults'])
+
     def test_untyped_post_mutation_partials_keep_fault_and_page(self):
         import copy
         import maintenance_monitor as monitor

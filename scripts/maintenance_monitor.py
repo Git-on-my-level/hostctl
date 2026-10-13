@@ -421,9 +421,17 @@ def _digest_only(faults):
 
 
 def _failing_hosts(records):
+    # A rollup may claim green only from explicit completed-green evidence.
+    # Pending/unknown observations are not execution faults, but not healthy.
     return [r for r in records
-            if r.get("state") in ("FAILING", "UNREACHABLE")
-            or r.get("maintenance_state") in ("FAILING", "UNKNOWN")]
+            if r.get("state") != "GREEN"
+            or r.get("maintenance_state", r.get("state")) != "GREEN"
+            or r.get("availability", "available") != "available"]
+
+
+def _rollup_faults(faults):
+    text = ",".join(faults)
+    return text if len(text) <= 80 else text[:80] + " [truncated]"
 
 
 def rollup(records, severity):
@@ -432,7 +440,7 @@ def rollup(records, severity):
         return f"[hostctl] ROLLUP fleet=GREEN {total}/{total} hosts green"
     failing = _failing_hosts(records)
     names = "; ".join(
-        r["host"] + " " + r["state"] + ":" + ",".join(r.get("faults", []))[:80]
+        r["host"] + " " + r["state"] + ":" + _rollup_faults(r.get("faults", []))
         for r in failing)
     return (f"[hostctl] ROLLUP fleet=DEGRADED {total-len(failing)}"
             f"/{total} hosts green; failing: {names}")
@@ -562,6 +570,8 @@ def policy(records, state, now):
                 rec["last_verified_observation"] = historical
         availability = rec.get("availability", "available")
         maintenance_state = rec.get("maintenance_state", rec.get("state"))
+        old["dark_streak"] = (old.get("dark_streak", 0)+1
+                              if availability in ("unavailable", "unknown") else 0)
         # A record can only recover when both transport and maintenance are
         # current and verified. Keep the old state field in the fallback so
         # records produced by the previous monitor remain valid.
@@ -600,7 +610,7 @@ def policy(records, state, now):
             stays_dark = rec.get("availability") in ("unavailable", "unknown")
             if stays_dark:
                 old.pop("green_stale_since", None)
-            if stays_dark and old["bad_streak"] >= 4:
+            if stays_dark and old["dark_streak"] >= 4:
                 last_alert = stamp(old.get("last_alerted_at"))
                 if not (old.get("escalated") and last_alert is not None
                         and 0 <= now-last_alert < 86400):

@@ -27,10 +27,11 @@ def replay(fixture):
             rec = {'host': host, 'state': state_name, 'faults': fault_text.split(','),
                    'availability': 'unknown' if unavailable else 'available',
                    'maintenance_state': 'UNKNOWN' if unavailable else state_name}
-            # The installed policy emitted this alert: confirmation already
-            # happened. Its transport-only alerts had reached four checks.
-            # Do not infer history/green records from intervening silent files.
-            state = {'hosts': {host: {'bad_streak': 3 if unavailable else 1}}}
+            # Hold the recorded policy's confirmation fixed. Silent files
+            # cannot prove consecutive dark observations; this is not a
+            # reconstruction of the actual historical confirmation streak.
+            state = {'hosts': {host: {'bad_streak': 3 if unavailable else 1,
+                                      'dark_streak': 3 if unavailable else 0}}}
             lines = monitor.policy([rec], state, now)
             if any(candidate.startswith('[hostctl] ALERT ') for candidate in lines):
                 after['ALERT'] += 1
