@@ -51,7 +51,7 @@ var (
 		"pattern": true, "format": true, "minLength": true,
 		"minimum": true, "maximum": true, "exclusiveMinimum": true,
 		"minItems": true, "maxItems": true, "uniqueItems": true,
-		"minProperties": true,
+		"minProperties": true, "maxProperties": true,
 	}
 )
 
@@ -463,6 +463,11 @@ func (v *Validator) checkObject(root map[string]any, schema map[string]any, valu
 	if raw, ok := schema["minProperties"]; ok {
 		if bound, ok := raw.(float64); ok && float64(len(value)) < bound {
 			errs = append(errs, fmt.Sprintf("%s: object has %d members, minProperties is %v", path, len(value), bound))
+		}
+	}
+	if raw, ok := schema["maxProperties"]; ok {
+		if bound, ok := raw.(float64); ok && float64(len(value)) > bound {
+			errs = append(errs, fmt.Sprintf("%s: object has %d members, maxProperties is %v", path, len(value), bound))
 		}
 	}
 	if raw, ok := schema["required"]; ok {

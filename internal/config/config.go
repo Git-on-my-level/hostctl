@@ -1367,8 +1367,15 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 	return c.finish()
 }
 
+const (
+	maxProjectDirCandidates = 32
+	maxProjectDirPatterns   = 8
+	maxProjectDirPatternLen = 64
+)
+
 func validateParentDirsByCandidate(check func(bool, string, string, string, any), className, sentinelName, sentinelPath string, dirs map[string]ParentDirs) {
 	check(len(dirs) == 0, "config_candidate_mapping_missing", fmt.Sprintf("class %s sentinel %s requires a candidate mapping", className, sentinelName), sentinelPath+"/parent_dirs_by_candidate", nil)
+	check(len(dirs) > maxProjectDirCandidates, "config_value_out_of_range", fmt.Sprintf("class %s sentinel %s candidate mapping exceeds %d keys", className, sentinelName, maxProjectDirCandidates), sentinelPath+"/parent_dirs_by_candidate", len(dirs))
 	candidates := make([]string, 0, len(dirs))
 	for candidate := range dirs {
 		candidates = append(candidates, candidate)
@@ -1379,11 +1386,27 @@ func validateParentDirsByCandidate(check func(bool, string, string, string, any)
 		candidatePath := joinPointer(sentinelPath+"/parent_dirs_by_candidate", candidate)
 		check(!safeName(candidate), "config_name_invalid", fmt.Sprintf("class %s sentinel %s candidate must be a safe name", className, sentinelName), candidatePath, candidate)
 		check(len(mapping.AllOf) == 0 && len(mapping.AnyOf) == 0, "config_candidate_mapping_empty", fmt.Sprintf("class %s sentinel %s candidate mapping must name at least one project directory pattern", className, sentinelName), candidatePath, nil)
-		for i, pattern := range mapping.AllOf {
-			check(!validProjectDirPattern(pattern), "config_project_dir_pattern_invalid", fmt.Sprintf("class %s sentinel %s project directory pattern must be a leading * and a literal dot-suffix", className, sentinelName), fmt.Sprintf("%s/all_of/%d", candidatePath, i), pattern)
+		check(len(mapping.AllOf) > maxProjectDirPatterns, "config_value_out_of_range", fmt.Sprintf("class %s sentinel %s all_of exceeds %d patterns", className, sentinelName, maxProjectDirPatterns), candidatePath+"/all_of", len(mapping.AllOf))
+		check(len(mapping.AnyOf) > maxProjectDirPatterns, "config_value_out_of_range", fmt.Sprintf("class %s sentinel %s any_of exceeds %d patterns", className, sentinelName, maxProjectDirPatterns), candidatePath+"/any_of", len(mapping.AnyOf))
+		reportProjectDirPatterns(check, className, sentinelName, candidatePath+"/all_of", candidates, mapping.AllOf)
+		reportProjectDirPatterns(check, className, sentinelName, candidatePath+"/any_of", candidates, mapping.AnyOf)
+	}
+}
+
+func reportProjectDirPatterns(check func(bool, string, string, string, any), className, sentinelName, listPath string, candidates, patterns []string) {
+	for i, pattern := range patterns {
+		patternPath := fmt.Sprintf("%s/%d", listPath, i)
+		check(!validProjectDirPattern(pattern), "config_project_dir_pattern_invalid", fmt.Sprintf("class %s sentinel %s project directory pattern must be a leading * and a literal dot-suffix of at most %d bytes", className, sentinelName, maxProjectDirPatternLen), patternPath, pattern)
+		if !validProjectDirPattern(pattern) {
+			continue
 		}
-		for i, pattern := range mapping.AnyOf {
-			check(!validProjectDirPattern(pattern), "config_project_dir_pattern_invalid", fmt.Sprintf("class %s sentinel %s project directory pattern must be a leading * and a literal dot-suffix", className, sentinelName), fmt.Sprintf("%s/any_of/%d", candidatePath, i), pattern)
+		for _, candidate := range candidates {
+			matched, err := filepath.Match(pattern, candidate)
+			if err != nil || !matched {
+				continue
+			}
+			check(true, "config_project_dir_candidate_overlap", fmt.Sprintf("class %s sentinel %s pattern %s matches candidate %s", className, sentinelName, pattern, candidate), patternPath, pattern)
+			break
 		}
 	}
 }
@@ -1391,6 +1414,9 @@ func validateParentDirsByCandidate(check func(bool, string, string, string, any)
 // validProjectDirPattern admits "*.xcodeproj" and "*.xcworkspace" and rejects
 // bare wildcards, path separators, and suffixes that still contain globs.
 func validProjectDirPattern(pattern string) bool {
+	if len(pattern) < 3 || len(pattern) > maxProjectDirPatternLen {
+		return false
+	}
 	rest, ok := strings.CutPrefix(pattern, "*.")
 	if !ok || rest == "" {
 		return false

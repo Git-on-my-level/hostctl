@@ -1,6 +1,8 @@
 package eval
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,6 +170,129 @@ func TestParentHasDirKeepsGitAndAgeGates(t *testing.T) {
 	if recheck.Passed || !strings.Contains(recheck.Reason, "age_below_minimum") {
 		t.Fatalf("age gate did not still refuse a fresh build: %+v", recheck)
 	}
+}
+
+func TestParentHasDirRejectsSelfAndSiblingWitness(t *testing.T) {
+	now := time.Now().Add(time.Second)
+	t.Run("self", func(t *testing.T) {
+		root, build := dotBuildTree(t)
+		refuseClass(t, dotBuildClass(root, ".build"), build, now, "project dir is the candidate")
+	})
+	t.Run("sibling candidate", func(t *testing.T) {
+		root, build := dotBuildTree(t, "cache.build")
+		refuseClass(t, dotBuildClass(root, ".build", "cache.build"), build, now, "project dir is a sibling candidate")
+	})
+	t.Run("real directory still admits", func(t *testing.T) {
+		root, build := dotBuildTree(t, "App.build")
+		worktree := filepath.Dir(filepath.Dir(filepath.Dir(build)))
+		if err := os.WriteFile(filepath.Join(filepath.Dir(build), "App.build", "project"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, worktree, "add", "desktop/macos/App.build")
+		runGit(t, worktree, "commit", "-qm", "add project bundle")
+		class := dotBuildClass(root, ".build")
+		report := Evaluate("xcode-products", class, now)
+		if report.EligibleCandidates != 1 {
+			t.Fatalf("a non-candidate project dir did not admit the cache: eligible=%d withheld=%+v", report.EligibleCandidates, report.Withheld)
+		}
+		if joined := strings.Join(evidenceDetails(report, build), " "); !strings.Contains(joined, "project_dir=App.build") {
+			t.Fatalf("evidence did not name the separate project dir: %v", report.EvidenceSample)
+		}
+	})
+}
+
+func TestParentHasDirListingStopsAtBudget(t *testing.T) {
+	root, build := xcodeProductTree(t)
+	class := xcodeProductClass(root)
+	now := time.Now().Add(time.Second)
+	entries, err := os.ReadDir(filepath.Dir(build))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) < 2 {
+		t.Fatalf("parent has %d entries, need at least 2 to prove the cap", len(entries))
+	}
+	previous := parentDirListLimit
+	t.Cleanup(func() { parentDirListLimit = previous })
+	parentDirListLimit = len(entries)
+	if recheck := RecheckCandidate(build, class, now); !recheck.Passed {
+		t.Fatalf("a parent within the listing budget was refused: %+v", recheck)
+	}
+	parentDirListLimit = len(entries) - 1
+	recheck := RecheckCandidate(build, class, now)
+	want := "parent directory listing exceeded"
+	if recheck.Passed || !strings.Contains(recheck.Reason, want) {
+		t.Fatalf("over-budget parent was not indeterminate: %+v", recheck)
+	}
+}
+
+func TestParentHasDirHonorsCancellation(t *testing.T) {
+	root, build := xcodeProductTree(t)
+	class := xcodeProductClass(root)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ok, _, err := evaluateParentHasDir(ctx, build, class, class.Sentinels["project"])
+	if ok || !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-canceled evaluation: ok=%v err=%v", ok, err)
+	}
+	if _, err := readParentEntries(ctx, filepath.Dir(build), parentDirListLimit); !errors.Is(err, context.Canceled) {
+		t.Fatalf("listing did not observe cancellation: %v", err)
+	}
+	info, err := os.Lstat(build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]struct{}{"build": {}}
+	if _, _, err := projectDirForPattern(ctx, filepath.Dir(build), build, info, names, []os.DirEntry{nil}, "*.xcodeproj"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("matching did not observe cancellation: %v", err)
+	}
+	if _, _, err := anyProjectDir(ctx, filepath.Dir(build), build, info, names, []os.DirEntry{nil}, []string{"*.xcodeproj", "*.xcworkspace"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pattern loop did not observe cancellation: %v", err)
+	}
+}
+
+func refuseClass(t *testing.T, class config.Class, build string, now time.Time, fragment string) {
+	t.Helper()
+	report := Evaluate("xcode-products", class, now)
+	if report.EligibleCandidates != 0 || !hasReasonContaining(withheldReasons(report), fragment) {
+		t.Fatalf("evaluation accepted or missed %q: eligible=%d withheld=%+v", fragment, report.EligibleCandidates, report.Withheld)
+	}
+	recheck := RecheckCandidate(build, class, now)
+	if recheck.Passed || !strings.Contains(recheck.Reason, fragment) {
+		t.Fatalf("apply recheck accepted or missed %q: %+v", fragment, recheck)
+	}
+}
+
+func dotBuildTree(t *testing.T, extra ...string) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	worktree := filepath.Join(root, "worktree")
+	initGitWorktree(t, worktree, ".build/\ncache.build/\n")
+	parent := filepath.Join(worktree, "desktop", "macos")
+	build := filepath.Join(parent, ".build")
+	if err := os.MkdirAll(build, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(build, "out"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range extra {
+		if err := os.Mkdir(filepath.Join(parent, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root, build
+}
+
+func dotBuildClass(root string, names ...string) config.Class {
+	class := xcodeProductClass(root)
+	class.HandlerParameters.Discovery.ArtifactNames = append([]string(nil), names...)
+	mapping := map[string]config.ParentDirs{}
+	for _, name := range names {
+		mapping[name] = config.ParentDirs{AnyOf: []string{"*.build"}}
+	}
+	class.Sentinels["project"] = config.Sentinel{Type: "parent_has_dir", ParentDirsByCandidate: mapping}
+	return class
 }
 
 func refuseParentDir(t *testing.T, root, build string, now time.Time, fragment string) {

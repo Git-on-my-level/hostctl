@@ -1000,6 +1000,11 @@
       "meaning": "The config source pointer file exists but could not be read.",
       "remediation": "Fix the permissions or ownership of /etc/hostctl/config-source so the invoking user can read it."
     },
+    "config_project_dir_candidate_overlap": {
+      "kind": "config_diagnostic",
+      "meaning": "A parent_has_dir pattern matches a candidate basename in the same sentinel, so that candidate or a sibling candidate would witness itself.",
+      "remediation": "Choose a project-directory pattern that matches none of the sentinel's candidate basenames."
+    },
     "config_project_dir_pattern_invalid": {
       "kind": "config_diagnostic",
       "meaning": "A parent_has_dir pattern is not a single leading * plus a literal dot-suffix such as *.xcodeproj or *.xcworkspace.",

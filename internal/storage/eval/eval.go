@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"hostctl/internal/boundedexec"
@@ -1532,9 +1534,10 @@ func evaluateParentHasFile(path string, sentinel config.Sentinel) (bool, string,
 	return true, "parent files present", nil
 }
 
-// ponytail: one ReadDir of the immediate parent. Raise the cap if a real
-// project parent exceeds it; exceeding the cap is indeterminate, not a pass.
-const parentDirListLimit = 4096
+// ponytail: tests lower this to prove a parent over the cap stops at limit+1
+// instead of reading the rest. Raise it if a real project parent exceeds it.
+// Exceeding the cap is indeterminate, not a pass.
+var parentDirListLimit = 4096
 
 func evaluateParentHasDir(ctx context.Context, path string, class config.Class, sentinel config.Sentinel) (bool, string, error) {
 	if ctx == nil {
@@ -1580,16 +1583,20 @@ func evaluateParentHasDir(ctx context.Context, path string, class config.Class, 
 	if !parentInfo.IsDir() {
 		return false, "parent is not a directory", nil
 	}
-	entries, err := os.ReadDir(parent)
+	entries, err := readParentEntries(ctx, parent, parentDirListLimit)
 	if err != nil {
 		return false, "", err
 	}
-	if len(entries) > parentDirListLimit {
-		return false, "", fmt.Errorf("parent directory listing exceeded %d entries", parentDirListLimit)
+	candidateNames := make(map[string]struct{}, len(sentinel.ParentDirsByCandidate))
+	for name := range sentinel.ParentDirsByCandidate {
+		candidateNames[name] = struct{}{}
 	}
 	var proved []string
 	for _, pattern := range rules.AllOf {
-		name, reason, err := projectDirForPattern(parent, entries, pattern)
+		if err := ctx.Err(); err != nil {
+			return false, "", err
+		}
+		name, reason, err := projectDirForPattern(ctx, parent, path, info, candidateNames, entries, pattern)
 		if err != nil || name == "" {
 			if err == nil && reason == "" {
 				reason = "no project dir"
@@ -1599,13 +1606,46 @@ func evaluateParentHasDir(ctx context.Context, path string, class config.Class, 
 		proved = append(proved, name)
 	}
 	if len(rules.AnyOf) > 0 {
-		name, reason, err := anyProjectDir(parent, entries, rules.AnyOf)
+		name, reason, err := anyProjectDir(ctx, parent, path, info, candidateNames, entries, rules.AnyOf)
 		if err != nil || name == "" {
 			return false, reason, err
 		}
 		proved = append(proved, name)
 	}
 	return true, fmt.Sprintf("target=%s parent=%s project_dir=%s", path, parent, strings.Join(proved, ",")), nil
+}
+
+// readParentEntries reads at most limit+1 names through a directory descriptor
+// and returns an error once that bound is crossed, without reading further.
+func readParentEntries(ctx context.Context, parent string, limit int) ([]os.DirEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	fd, err := syscall.Open(parent, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	dir := os.NewFile(uintptr(fd), parent)
+	defer dir.Close()
+	entries := make([]os.DirEntry, 0, 32)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		batch, readErr := dir.ReadDir(128)
+		for _, entry := range batch {
+			entries = append(entries, entry)
+			if len(entries) > limit {
+				return nil, fmt.Errorf("parent directory listing exceeded %d entries", limit)
+			}
+		}
+		if readErr == io.EOF || (readErr == nil && len(batch) == 0) {
+			return entries, nil
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+	}
 }
 
 func parentDirInsideWorktree(ctx context.Context, path string, class config.Class) (string, error) {
@@ -1654,10 +1694,13 @@ func parentDirInsideWorktree(ctx context.Context, path string, class config.Clas
 	return "", fmt.Errorf("worktree walk budget exceeded")
 }
 
-func anyProjectDir(parent string, entries []os.DirEntry, patterns []string) (string, string, error) {
+func anyProjectDir(ctx context.Context, parent, candidatePath string, candidateInfo os.FileInfo, candidateNames map[string]struct{}, entries []os.DirEntry, patterns []string) (string, string, error) {
 	fail := "no project dir"
 	for _, pattern := range patterns {
-		name, reason, err := projectDirForPattern(parent, entries, pattern)
+		if err := ctx.Err(); err != nil {
+			return "", "", err
+		}
+		name, reason, err := projectDirForPattern(ctx, parent, candidatePath, candidateInfo, candidateNames, entries, pattern)
 		if err != nil {
 			return "", "", err
 		}
@@ -1666,15 +1709,25 @@ func anyProjectDir(parent string, entries []os.DirEntry, patterns []string) (str
 		}
 		if reason == "project dir is a symlink" || (reason == "project dir is not a directory" && fail != "project dir is a symlink") {
 			fail = reason
+		} else if reason == "project dir is the candidate" && fail == "no project dir" {
+			fail = reason
+		} else if reason == "project dir is a sibling candidate" && (fail == "no project dir" || fail == "project dir is the candidate") {
+			fail = reason
 		}
 	}
 	return "", fail, nil
 }
 
-func projectDirForPattern(parent string, entries []os.DirEntry, pattern string) (string, string, error) {
+func projectDirForPattern(ctx context.Context, parent, candidatePath string, candidateInfo os.FileInfo, candidateNames map[string]struct{}, entries []os.DirEntry, pattern string) (string, string, error) {
 	sawSymlink := false
 	sawFile := false
+	sawSelf := false
+	sawSibling := false
+	candidateBase := filepath.Base(candidatePath)
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return "", "", err
+		}
 		name := entry.Name()
 		if name == "" || name == "." || name == ".." || name != filepath.Base(name) {
 			continue
@@ -1690,6 +1743,15 @@ func projectDirForPattern(parent string, entries []os.DirEntry, pattern string) 
 		if err != nil {
 			return "", "", err
 		}
+		full := filepath.Join(parent, name)
+		if name == candidateBase || full == candidatePath || os.SameFile(info, candidateInfo) {
+			sawSelf = true
+			continue
+		}
+		if _, ok := candidateNames[name]; ok {
+			sawSibling = true
+			continue
+		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			sawSymlink = true
 			continue
@@ -1698,7 +1760,6 @@ func projectDirForPattern(parent string, entries []os.DirEntry, pattern string) 
 			sawFile = true
 			continue
 		}
-		full := filepath.Join(parent, name)
 		if !literalParentPrefix(parent, full) {
 			continue
 		}
@@ -1709,6 +1770,12 @@ func projectDirForPattern(parent string, entries []os.DirEntry, pattern string) 
 	}
 	if sawFile {
 		return "", "project dir is not a directory", nil
+	}
+	if sawSibling {
+		return "", "project dir is a sibling candidate", nil
+	}
+	if sawSelf {
+		return "", "project dir is the candidate", nil
 	}
 	return "", "no project dir", nil
 }

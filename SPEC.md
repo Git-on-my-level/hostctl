@@ -1110,10 +1110,14 @@ bundle cannot be stated with `parent_has_file`, because those bundles are
 directories and their basenames are not one literal. Rules are keyed by the
 candidate's exact basename. Each pattern is a single leading `*` plus a
 literal dot-suffix, such as `*.xcodeproj` or `*.xcworkspace`. A path separator,
-a bare wildcard, or a wildcard after the suffix is malformed. Evaluation lists
-only the candidate's immediate parent, stops at a fixed entry budget, and
-passes only when a basename matches and `lstat` shows a directory that is not
-a symlink. A missing match, a matching file, a matching symlink, a name that
+a bare wildcard, or a wildcard after the suffix is malformed. Evaluation reads only the candidate's immediate parent through a directory
+descriptor and stops once a fixed entry budget is exceeded, without reading
+the rest. A pattern list is at most eight names, each at most 64 bytes, and
+a sentinel maps at most 32 candidate basenames. A match passes only when
+`lstat` shows a directory that is not a symlink and is not the candidate or
+another candidate named by the same sentinel: a pattern that matches one of
+those basenames is malformed, because deleting the candidate would destroy
+the proof that admitted it. A missing match, a matching file, a matching symlink, a name that
 only contains the suffix, a non-canonical path, a path outside the declared
 roots, or a path that does not reach the worktree marker inside those roots
 is a failed sentinel. A permission error, a listing or walk over budget, or a
