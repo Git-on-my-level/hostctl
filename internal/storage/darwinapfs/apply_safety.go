@@ -1098,7 +1098,16 @@ func generatedToolArtifact(full string) bool {
 	if underDotTmp(full) {
 		return dotTmpScratch(full)
 	}
-	switch filepath.Base(full) {
+	base := filepath.Base(full)
+	switch {
+	case strings.HasSuffix(base, ".g.dart"):
+		return generatedDartFile(full)
+	case base == "uv.lock":
+		return uvLockArtifact(full)
+	case base == "PKG-INFO":
+		return eggInfoPkgInfo(full)
+	}
+	switch base {
 	case "actionlint":
 		return vendoredActionlint(full)
 	case "node":
@@ -1108,6 +1117,121 @@ func generatedToolArtifact(full string) bool {
 	default:
 		return versionedVirtualenvBinFile(full)
 	}
+}
+
+// generatedDartFile admits build_runner output: a regular file of at most
+// 4 MiB whose first 2 KiB contains the generator banner. A hand-written
+// .g.dart without that banner refuses. Secret-shaped text refuses, including
+// an Envied field assigned a string (`apiKey = "..."`). `= null` is the
+// generator's empty template and stays.
+func generatedDartFile(full string) bool {
+	if !strings.HasSuffix(filepath.Base(full), ".g.dart") {
+		return false
+	}
+	data, ok := boundedRegular(full, 4<<20)
+	if !ok {
+		return false
+	}
+	head := data
+	if len(head) > 2<<10 {
+		head = head[:2<<10]
+	}
+	if !bytes.Contains(head, []byte("GENERATED CODE - DO NOT MODIFY")) {
+		return false
+	}
+	return !toolTextLooksSecret(data)
+}
+
+// uvLockArtifact admits a uv lockfile: a regular file of at most 16 MiB whose
+// first 64 KiB is a TOML header containing `version = ` and
+// `requires-python = `. A file that does not parse as that header, or whose
+// text looks secret, refuses.
+func uvLockArtifact(full string) bool {
+	if filepath.Base(full) != "uv.lock" {
+		return false
+	}
+	data, ok := boundedRegular(full, 16<<20)
+	if !ok {
+		return false
+	}
+	prefix := data
+	if len(prefix) > 64<<10 {
+		prefix = prefix[:64<<10]
+	}
+	return uvLockHeader(prefix) && !toolTextLooksSecret(data)
+}
+
+// uvLockHeader reports whether prefix's leading key lines are a uv header.
+// The scan stops at the first table. A non-empty line that is not a comment
+// or a `key = value` assignment refuses.
+func uvLockHeader(prefix []byte) bool {
+	sawVersion, sawPython := false, false
+	for _, line := range bytes.Split(prefix, []byte{'\n'}) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+		if line[0] == '[' {
+			break
+		}
+		if !bytes.Contains(line, []byte(" = ")) {
+			return false
+		}
+		if bytes.HasPrefix(line, []byte("version = ")) {
+			sawVersion = true
+		}
+		if bytes.HasPrefix(line, []byte("requires-python = ")) {
+			sawPython = true
+		}
+	}
+	return sawVersion && sawPython
+}
+
+// eggInfoPkgInfo admits setuptools PKG-INFO inside a *.egg-info directory.
+// The file must be regular, at most 4 MiB, and start with `Metadata-Version:`.
+// The same bytes outside that directory refuse, as does secret-shaped text.
+func eggInfoPkgInfo(full string) bool {
+	if filepath.Base(full) != "PKG-INFO" || !hasEggInfoComponent(full) {
+		return false
+	}
+	data, ok := boundedRegular(full, 4<<20)
+	if !ok {
+		return false
+	}
+	// Metadata-Version is line 1, so the marker is inside a 4 KiB prefix.
+	// The rest of the file, up to the size cap, still has to pass the secret check.
+	if !bytes.HasPrefix(data, []byte("Metadata-Version:")) {
+		return false
+	}
+	return !toolTextLooksSecret(data)
+}
+
+// hasEggInfoComponent reports a path component matching *.egg-info. The
+// component must have a name before the suffix, so a directory named
+// exactly egg-info does not qualify.
+func hasEggInfoComponent(full string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(filepath.Clean(full)), "/") {
+		name, ok := strings.CutSuffix(part, ".egg-info")
+		if ok && name != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// toolTextLooksSecret is ignoredTextLooksSecret plus the shapes tool files
+// actually write. Needles there are `api_key=` with no space; TOML and Dart
+// write `key = "value"`. CamelCase `apiKey = "..."` folds onto `api_key=`
+// only when the value is a quoted string, so the Envied null template stays.
+func toolTextLooksSecret(data []byte) bool {
+	if ignoredTextLooksSecret(data) {
+		return true
+	}
+	compact := bytes.ReplaceAll(bytes.ToLower(data), []byte(" "), nil)
+	compact = bytes.ReplaceAll(compact, []byte("\t"), nil)
+	compact = bytes.ReplaceAll(compact, []byte("apikey=\""), []byte("api_key=\""))
+	compact = bytes.ReplaceAll(compact, []byte("apikey='"), []byte("api_key='"))
+	return ignoredTextLooksSecret(compact)
 }
 
 // underDotTmp reports a .tmp directory component above the leaf. A file whose
