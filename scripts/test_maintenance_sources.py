@@ -47,7 +47,85 @@ class SourcesTest(unittest.TestCase):
                 self.assertEqual(self.observe()['state'], 'FAILING')
                 self.payload = old
         self.now += 10000
-        self.assertIn('cache:stale_receipt', self.observe()['faults'])
+        # The receipt is stale but its last run was green: tagged so the
+        # monitor treats it as digest-only schedule drift.
+        self.assertIn('cache:stale_receipt:green_receipt', self.observe()['faults'])
+
+    def test_stale_failed_receipt_stays_page_worthy(self):
+        self.payload.update(outcome='failed', failed=1, ok=False, native_exit_code=1)
+        self.now += 10000
+        faults = self.observe()['faults']
+        self.assertIn('cache:stale_receipt', faults)
+        self.assertNotIn('cache:stale_receipt:green_receipt', faults)
+
+    def test_typed_safe_deferrals_are_visible_without_native_failure(self):
+        for reason, code in [('safe_skips', 0), ('budget_deferred', 2), ('budget_deferred', 3)]:
+            with self.subTest(reason=reason, code=code):
+                self.payload.update(outcome='partial', ok=False, skipped_gate=1,
+                                    reason=reason, native_exit_code=code)
+                self.receipt.write_text(json.dumps(self.payload))
+                with patch.object(sources, 'native_job', return_value={
+                        'state': 'loaded', 'schedule': 'configured', 'last_exit_code': 3}):
+                    result = sources.observe_local(self.host, self.now)
+                retention = 'safety_retained' if reason == 'safe_skips' else 'budget_deferred'
+                self.assertEqual(result['faults'], ['cache:partial:clear:retention:'+retention])
+                self.assertEqual(result['state'], 'FAILING')  # degraded, never healthy
+
+    def test_matching_budget_exit_two_is_known_deferral(self):
+        self.payload.update(outcome='partial', ok=False, skipped_gate=1,
+                            reason='budget_deferred', native_exit_code=2)
+        self.receipt.write_text(json.dumps(self.payload))
+        with patch.object(sources, 'native_job', return_value={
+                'state': 'loaded', 'schedule': 'configured', 'last_exit_code': 2}):
+            record = sources.observe_local(self.host, self.now)
+        self.assertEqual(record['faults'], ['cache:partial:clear:retention:budget_deferred'])
+        self.payload.update(native_exit_code=3)
+        self.receipt.write_text(json.dumps(self.payload))
+        with patch.object(sources, 'native_job', return_value={
+                'state': 'loaded', 'schedule': 'configured', 'last_exit_code': 2}):
+            record = sources.observe_local(self.host, self.now)
+        self.assertIn('cache:native_last_exit:2', record['faults'])
+
+    def test_untyped_post_mutation_partials_keep_fault_and_page(self):
+        import copy
+        import maintenance_monitor as monitor
+        # These are exactly the wrapper's post-mutation failure shape;
+        # error codes do not survive in a schema-1 wrapper receipt.
+        for failure, skips, reason, native in [
+                ('ineffective_reclaim', 0, 'partial', 3),
+                ('apply_journal_failed', 0, 'partial', 3),
+                ('unclassified_skipped_gate', 1, 'partial', 3),
+                ('missing_reason', 1, None, 3),
+                ('missing_native_exit', 1, 'partial', None)]:
+            with self.subTest(failure=failure):
+                self.payload.update(outcome='partial', ok=False, applied=1,
+                                    failed=0, uncertain=0, skipped_gate=skips,
+                                    reason=reason, native_exit_code=native)
+                if failure == 'missing_reason':
+                    self.payload.pop('reason')
+                self.receipt.write_text(json.dumps(self.payload))
+                with patch.object(sources, 'native_job', return_value={
+                        'state': 'loaded', 'schedule': 'configured', 'last_exit_code': 3}):
+                    record = sources.observe_local(self.host, self.now)
+                self.assertIn('cache:partial:wrapper_outcome', record['faults'])
+                self.assertIn('cache:native_last_exit:3', record['faults'])
+                state = {'hosts': {'test': {'alerting': True, 'bad_streak': 0}}}
+                self.assertEqual(monitor.policy([copy.deepcopy(record)], state, self.now), [])
+                self.assertIn('ALERT', monitor.policy([copy.deepcopy(record)], state, self.now+3600)[0])
+                self.assertNotIn('RECOVERY', '\n'.join(monitor.policy([record], state, self.now+7200)))
+
+    def test_native_apply_failed_is_not_reinterpreted_as_safe_skips(self):
+        self.payload.update(outcome='failed', ok=False, skipped_gate=1,
+                            reason='native_apply_failed', native_exit_code=3)
+        result = self.observe()
+        self.assertIn('cache:failed:wrapper_outcome', result['faults'])
+        self.payload.update(outcome='partial')
+        self.assertIn('cache:partial:wrapper_outcome', self.observe()['faults'])
+
+    def test_inconsistent_stale_green_receipt_is_not_digest_only(self):
+        self.payload.update(failed=1)
+        self.now += 10000
+        self.assertEqual(self.observe()['faults'], ['cache:stale_receipt'])
 
     def test_unfinished_not_recovery(self):
         self.payload.update(outcome='running', completed_at=None, native_exit_code=None, ok=False)

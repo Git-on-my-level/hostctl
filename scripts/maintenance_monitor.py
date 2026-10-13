@@ -289,13 +289,28 @@ def classify(envelope, host, now):
                 pending.append(label + ":unfinished_liveness_unverified")
             continue
         completed = stamp(last.get("completed_at"))
-        if completed is None or now < completed or now-completed > host["stale_after_seconds"]:
+        if completed is None or now < completed:
             faults.append(label + ":stale_or_invalid_time")
+        elif now-completed > host["stale_after_seconds"]:
+            # Same distinction as the wrapper path: a stale receipt whose
+            # last run was green is schedule drift (digest-only downstream);
+            # stale evidence of a failing run still pages.
+            assessment = health.get("assessment", {})
+            clean_execution = (health.get("healthy") is True or
+                               isinstance(assessment, dict) and assessment.get("execution") == "clear")
+            if last.get("outcome") in ("succeeded", "no_work") and clean_execution:
+                faults.append(label + ":stale_receipt:green_receipt")
+            else:
+                faults.append(label + ":stale_or_invalid_time")
         elif health.get("healthy") is not True:
             assessment = health.get("assessment", {})
             if not isinstance(assessment, dict):
                 return _unverified_record(host, "activity_invalid_envelope", availability="available")
-            faults.append(label + ":" + health.get("status", "unknown") + ":" + assessment.get("execution", "unknown"))
+            fault = label + ":" + health.get("status", "unknown") + ":" + assessment.get("execution", "unknown")
+            retention = assessment.get("retention", "unknown")
+            if retention in ("safety_retained", "budget_deferred", "safety_and_budget"):
+                fault += ":retention:" + retention
+            faults.append(fault)
     state = "FAILING" if faults else "PENDING" if pending else "GREEN"
     record = _verified_record(host, state, faults, now)
     if not all_receipts_verified:
@@ -385,6 +400,67 @@ def _actionable_scheduler_faults(record, scheduler):
             and record.get("maintenance_state") == "GREEN"):
         return []
     return faults
+
+
+DIGEST_ONLY_FAULTS = re.compile(
+    r"^(?:.+:)?partial:clear:retention:(?:safety_retained|budget_deferred|safety_and_budget)$"
+    r"|^(?:scheduler:)?ssh_(?:or_command_failed|timeout|unavailable)$"
+    r"|^(?:.+:)?stale_receipt:green_receipt$")
+
+
+def _digest_only(faults):
+    """Degraded-but-working evidence that reports, but never pages.
+
+    Only a partial with clear execution and explicit proven retention is
+    maintenance in progress. Blocked execution, unclassified skips and
+    no-progress streaks remain actionable. A lone failed SSH probe can be
+    a sleeping laptop; confirmed long outages still escalate. Mixed or
+    unclassified faults never acquire quiet status from a neighboring retention.
+    """
+    return bool(faults) and all(DIGEST_ONLY_FAULTS.match(f) for f in faults)
+
+
+def _failing_hosts(records):
+    # A rollup may claim green only from explicit completed-green evidence.
+    # Pending/unknown observations are not execution faults, but not healthy.
+    return [r for r in records
+            if r.get("state") != "GREEN"
+            or r.get("maintenance_state", r.get("state")) != "GREEN"
+            or r.get("availability", "available") != "available"]
+
+
+def _rollup_faults(faults):
+    text = ",".join(faults)
+    return text if len(text) <= 80 else text[:80] + " [truncated]"
+
+
+def rollup(records, severity):
+    total = len(records)
+    if severity == "GREEN":
+        return f"[hostctl] ROLLUP fleet=GREEN {total}/{total} hosts green"
+    failing = _failing_hosts(records)
+    names = "; ".join(
+        r["host"] + " " + r["state"] + ":" + _rollup_faults(r.get("faults", []))
+        for r in failing)
+    return (f"[hostctl] ROLLUP fleet=DEGRADED {total-len(failing)}"
+            f"/{total} hosts green; failing: {names}")
+
+
+def maybe_rollup(records, state, now):
+    """Publish one bounded fleet line per day, or when severity changes.
+
+    After the noise policy below, hourly silence means "no page-worthy
+    change", which is indistinguishable from a dead cron job; the daily
+    line makes known-good observable without resuming per-fault chatter.
+    """
+    snapshot = state.setdefault("rollup", {})
+    severity = "DEGRADED" if _failing_hosts(records) else "GREEN"
+    last = stamp(snapshot.get("last_sent_at"))
+    if (last is not None and 0 <= now-last < 86400
+            and snapshot.get("last_severity") == severity):
+        return None
+    snapshot.update(last_sent_at=iso_at(now), last_severity=severity)
+    return rollup(records, severity)
 
 
 def _attach_supervisor(record, host):
@@ -494,6 +570,8 @@ def policy(records, state, now):
                 rec["last_verified_observation"] = historical
         availability = rec.get("availability", "available")
         maintenance_state = rec.get("maintenance_state", rec.get("state"))
+        old["dark_streak"] = (old.get("dark_streak", 0)+1
+                              if availability in ("unavailable", "unknown") else 0)
         # A record can only recover when both transport and maintenance are
         # current and verified. Keep the old state field in the fallback so
         # records produced by the previous monitor remain valid.
@@ -506,16 +584,60 @@ def policy(records, state, now):
             # Unfinished is not verified recovery and must not clear an alert.
             # It still breaks a streak of consecutive failing observations.
             old["bad_streak"] = 0
+            old.pop("green_stale_since", None)
             continue
         if not bad and maintenance_state == "GREEN" and availability == "available":
-            if old.get("alerting"):
+            if old.get("alerting") or old.get("escalated"):
                 lines.append(f"[hostctl] RECOVERY {rec['host']} -> GREEN")
-            old.update(alerting=False, bad_streak=0, failure_signature=None)
+            old.update(alerting=False, escalated=False, bad_streak=0, failure_signature=None)
+            old.pop("green_stale_since", None)
             continue
         old["bad_streak"] = old.get("bad_streak", 0)+1
         signature = rec["state"]+":"+",".join(rec["faults"])
         last_alert = stamp(old.get("last_alerted_at"))
         same = old.get("alerting") and old.get("failure_signature") == signature
+        # Digest-only evidence (a clean partial, a lone failed SSH probe)
+        # never opens an incident and silently closes a paged one -- a
+        # narrowing fault is not a recovery worth a message. It still ticks
+        # bad_streak; a mixed or page-worthy fault then needs two
+        # consecutive bad checks before it pages. Only hosts that stay
+        # unreachable (not merely partially cleared) escalate at 4+
+        # consecutive checks, once, then daily -- a sleeping laptop must
+        # not page, but a host that stays dark is the thing to surface.
+        if _digest_only(rec["faults"]):
+            if old.get("alerting"):
+                old.update(alerting=False, failure_signature=None)
+            stays_dark = rec.get("availability") in ("unavailable", "unknown")
+            if stays_dark:
+                old.pop("green_stale_since", None)
+            if stays_dark and old["dark_streak"] >= 4:
+                last_alert = stamp(old.get("last_alerted_at"))
+                if not (old.get("escalated") and last_alert is not None
+                        and 0 <= now-last_alert < 86400):
+                    lines.append(f"[hostctl] ALERT {rec['host']} {signature}")
+                    old.update(escalated=True, failure_signature=signature,
+                               last_alerted_at=datetime.fromtimestamp(now, timezone.utc).isoformat())
+                continue
+            # Use elapsed time, not invocation count: callers may poll faster
+            # than hourly or miss ticks. Only continuous green-stale evidence
+            # starts the 48-hour clock; mixed faults remain page-worthy.
+            green_stale = (not stays_dark and rec["faults"]
+                           and all(f.endswith(":stale_receipt:green_receipt") for f in rec["faults"]))
+            if green_stale:
+                since = stamp(old.get("green_stale_since"))
+                if since is None or since > now:
+                    since = now
+                    old["green_stale_since"] = iso_at(now)
+                if now-since >= 48*3600 and not (
+                        old.get("escalated") and last_alert is not None
+                        and 0 <= now-last_alert < 86400):
+                    lines.append(f"[hostctl] ALERT {rec['host']} {signature}")
+                    old.update(escalated=True, failure_signature=signature,
+                               last_alerted_at=iso_at(now))
+            else:
+                old.pop("green_stale_since", None)
+            continue
+        old.pop("green_stale_since", None)
         if old["bad_streak"] < 2 or same and last_alert is not None and 0 <= now-last_alert < 86400:
             continue
         kind = "DIGEST" if same else "ALERT"
@@ -598,6 +720,9 @@ def main():
         policy(records, state, now)
     else:
         lines = policy(records, state, now)
+        rollup_line = maybe_rollup(records, state, now)
+        if rollup_line:
+            lines.append(rollup_line)
         save_state(args.state, state)
     if args.json:
         print(json.dumps({"records": records, "alerts": lines}, indent=2))
