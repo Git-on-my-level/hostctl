@@ -306,7 +306,11 @@ def classify(envelope, host, now):
             assessment = health.get("assessment", {})
             if not isinstance(assessment, dict):
                 return _unverified_record(host, "activity_invalid_envelope", availability="available")
-            faults.append(label + ":" + health.get("status", "unknown") + ":" + assessment.get("execution", "unknown"))
+            fault = label + ":" + health.get("status", "unknown") + ":" + assessment.get("execution", "unknown")
+            retention = assessment.get("retention", "unknown")
+            if retention in ("safety_retained", "budget_deferred", "safety_and_budget"):
+                fault += ":retention:" + retention
+            faults.append(fault)
     state = "FAILING" if faults else "PENDING" if pending else "GREEN"
     record = _verified_record(host, state, faults, now)
     if not all_receipts_verified:
@@ -399,7 +403,7 @@ def _actionable_scheduler_faults(record, scheduler):
 
 
 DIGEST_ONLY_FAULTS = re.compile(
-    r"^(?:.+:)?(?:partial|no_progress):(?:clear|blocked)$"
+    r"^(?:.+:)?partial:clear:retention:(?:safety_retained|budget_deferred|safety_and_budget)$"
     r"|^(?:scheduler:)?ssh_(?:or_command_failed|timeout|unavailable)$"
     r"|^(?:.+:)?stale_receipt:green_receipt$")
 
@@ -407,10 +411,11 @@ DIGEST_ONLY_FAULTS = re.compile(
 def _digest_only(faults):
     """Degraded-but-working evidence that reports, but never pages.
 
-    A clean partial (the reaper cleared something, failed nothing) is
-    maintenance in progress, and a lone failed SSH probe is a sleeping
-    laptop. Both previously produced ALERT pages plus RECOVERY pairs on
-    every nap, which drowned the page-worthy faults.
+    Only a partial with clear execution and explicit proven retention is
+    maintenance in progress. Blocked execution, unclassified skips and
+    no-progress streaks remain actionable. A lone failed SSH probe can be
+    a sleeping laptop; confirmed long outages still escalate. Mixed or
+    unclassified faults never acquire quiet status from a neighboring retention.
     """
     return bool(faults) and all(DIGEST_ONLY_FAULTS.match(f) for f in faults)
 

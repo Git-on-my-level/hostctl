@@ -92,6 +92,31 @@ class ReceiptMonitoring(unittest.TestCase):
         for replacement in [dict(receipt_verified=False), dict(prescription_match="different")]:
             env=copy.deepcopy(self.env);env["result"]["rows"][0].update(replacement)
             self.assertEqual(monitor.classify(env,self.host,self.now)["state"],"FAILING")
+    def test_activity_retention_is_carried_to_fault_without_quieting_blockers(self):
+        for status, execution, retention in [
+                ('partial', 'clear', 'safety_retained'),
+                ('partial', 'clear', 'budget_deferred'),
+                ('partial', 'clear', 'safety_and_budget'),
+                ('partial', 'blocked', 'safety_retained'),
+                ('no_progress', 'clear', 'budget_deferred'),
+                ('partial', 'clear', 'unclassified')]:
+            with self.subTest(status=status, execution=execution, retention=retention):
+                env = copy.deepcopy(self.env)
+                env['result']['rows'] = [env['result']['rows'][0]]
+                env['result']['rows'][0]['health'].update(
+                    healthy=False, status=status, assessment={'execution': execution, 'retention': retention})
+                host = dict(self.host, scopes=['one'])
+                record = monitor.classify(env, host, self.now)
+                suffix = ':retention:'+retention if retention != 'unclassified' else ''
+                self.assertEqual(record['faults'], ['one:'+status+':'+execution+suffix])
+                state = {}
+                monitor.policy([record], state, self.now)
+                lines = monitor.policy([record], state, self.now+3600)
+                if status == 'partial' and execution == 'clear' and retention != 'unclassified':
+                    self.assertEqual(lines, [])
+                else:
+                    self.assertTrue(any('ALERT' in line for line in lines))
+
     def test_partial_with_execution_fault_is_actionable(self):
         self.row["health"].update(healthy=False,status="partial",assessment=dict(execution="failed"))
         self.assertIn("one:partial:failed",monitor.classify(self.env,self.host,self.now)["faults"])
@@ -214,13 +239,13 @@ class ReceiptMonitoring(unittest.TestCase):
         self.assertEqual(monitor.policy([dict(rec)], state, self.now), [])
         self.assertIn("ALERT", monitor.policy([dict(rec)], state, self.now + 60)[0])
 
-    def test_blocked_partial_is_digest_evidence(self):
+    def test_blocked_partial_pages_on_second_check(self):
         rec = dict(host="test-host", state="FAILING",
                    faults=["whole_host:partial:blocked"],
                    availability="available", maintenance_state="FAILING")
         state = {}
         self.assertEqual(monitor.policy([dict(rec)], state, self.now), [])
-        self.assertFalse(state["hosts"]["test-host"].get("alerting"))
+        self.assertIn("ALERT", monitor.policy([dict(rec)], state, self.now+3600)[0])
 
     def test_transport_and_command_failures_are_distinct(self):
         with mock.patch.object(monitor, "run_bounded", return_value=(None, "ssh_timeout")):
@@ -380,7 +405,7 @@ class AlertNoisePolicy(unittest.TestCase):
     def test_clean_partial_never_pages_and_closes_quietly(self):
         state = {"hosts": {"test-host": {
             "alerting": True, "failure_signature": "FAILING:whole_host:partial:failed"}}}
-        self.assertEqual(self._run(["whole_host:partial:clear"], state, 1800000000), [])
+        self.assertEqual(self._run(["whole_host:partial:clear:retention:safety_retained"], state, 1800000000), [])
         self.assertFalse(state["hosts"]["test-host"]["alerting"])
 
     def test_lone_ssh_failure_does_not_page(self):
@@ -392,8 +417,26 @@ class AlertNoisePolicy(unittest.TestCase):
         state = {}
         for i in range(8):
             self.assertEqual(
-                self._run(["whole_host:partial:clear"], state, 1800000000+i*3600), [])
+                self._run(["whole_host:partial:clear:retention:safety_retained"], state, 1800000000+i*3600), [])
         self.assertFalse(state["hosts"]["test-host"].get("escalated", False))
+
+    def test_only_explicit_retention_can_quiet_partial_execution(self):
+        for retention in ('safety_retained', 'budget_deferred', 'safety_and_budget'):
+            state = {}
+            for i in range(72):
+                self.assertEqual(self._run(['whole_host:partial:clear:retention:'+retention],
+                                           state, 1800000000+i*3600), [])
+        for fault in ('partial:blocked', 'partial:clear', 'partial:clear:retention:unclassified',
+                      'partial:blocked:retention:safety_retained',
+                      'no_progress:clear', 'no_progress:blocked',
+                      'no_progress:clear:retention:safety_retained'):
+            with self.subTest(fault=fault):
+                state = {}
+                alerts = []
+                for i in range(72):
+                    alerts.extend(self._run(['whole_host:'+fault], state, 1800000000+i*3600))
+                self.assertTrue(any('ALERT' in line for line in alerts))
+                self.assertFalse(any('RECOVERY' in line for line in alerts))
 
     def test_persistent_unreachability_escalates_once_per_day(self):
         state = {}
@@ -420,14 +463,14 @@ class AlertNoisePolicy(unittest.TestCase):
         self.assertIn("RECOVERY", " ".join(recovery))
 
     def test_mixed_fault_still_pages_after_two_checks(self):
-        faults = ["whole_host:partial:clear", "whole_host:stale_or_invalid_time"]
+        faults = ["whole_host:partial:clear:retention:safety_retained", "whole_host:stale_or_invalid_time"]
         state = {}
         self.assertEqual(self._run(faults, state, 1800000000), [])
         self.assertIn("ALERT", self._run(faults, state, 1800000600)[0])
 
     def test_daily_rollup_green_and_degraded(self):
         green = dict(host="a", state="GREEN", faults=[], maintenance_state="GREEN")
-        bad = dict(host="b", state="FAILING", faults=["whole_host:partial:clear"],
+        bad = dict(host="b", state="FAILING", faults=["whole_host:partial:clear:retention:safety_retained"],
                    maintenance_state="FAILING")
         state = {}
         self.assertIn("ROLLUP fleet=DEGRADED", monitor.maybe_rollup([green, bad], state, 1800000000))

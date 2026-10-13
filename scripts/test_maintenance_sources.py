@@ -67,8 +67,37 @@ class SourcesTest(unittest.TestCase):
                 with patch.object(sources, 'native_job', return_value={
                         'state': 'loaded', 'schedule': 'configured', 'last_exit_code': 3}):
                     result = sources.observe_local(self.host, self.now)
-                self.assertEqual(result['faults'], ['cache:partial:blocked'])
+                retention = 'safety_retained' if reason == 'safe_skips' else 'budget_deferred'
+                self.assertEqual(result['faults'], ['cache:partial:clear:retention:'+retention])
                 self.assertEqual(result['state'], 'FAILING')  # degraded, never healthy
+
+    def test_untyped_post_mutation_partials_keep_fault_and_page(self):
+        import copy
+        import maintenance_monitor as monitor
+        # These are exactly the wrapper's post-mutation failure shape;
+        # error codes do not survive in a schema-1 wrapper receipt.
+        for failure, skips, reason, native in [
+                ('ineffective_reclaim', 0, 'partial', 3),
+                ('apply_journal_failed', 0, 'partial', 3),
+                ('unclassified_skipped_gate', 1, 'partial', 3),
+                ('missing_reason', 1, None, 3),
+                ('missing_native_exit', 1, 'partial', None)]:
+            with self.subTest(failure=failure):
+                self.payload.update(outcome='partial', ok=False, applied=1,
+                                    failed=0, uncertain=0, skipped_gate=skips,
+                                    reason=reason, native_exit_code=native)
+                if failure == 'missing_reason':
+                    self.payload.pop('reason')
+                self.receipt.write_text(json.dumps(self.payload))
+                with patch.object(sources, 'native_job', return_value={
+                        'state': 'loaded', 'schedule': 'configured', 'last_exit_code': 3}):
+                    record = sources.observe_local(self.host, self.now)
+                self.assertIn('cache:partial:wrapper_outcome', record['faults'])
+                self.assertIn('cache:native_last_exit:3', record['faults'])
+                state = {'hosts': {'test': {'alerting': True, 'bad_streak': 0}}}
+                self.assertEqual(monitor.policy([copy.deepcopy(record)], state, self.now), [])
+                self.assertIn('ALERT', monitor.policy([copy.deepcopy(record)], state, self.now+3600)[0])
+                self.assertNotIn('RECOVERY', '\n'.join(monitor.policy([record], state, self.now+7200)))
 
     def test_native_apply_failed_is_not_reinterpreted_as_safe_skips(self):
         self.payload.update(outcome='failed', ok=False, skipped_gate=1,

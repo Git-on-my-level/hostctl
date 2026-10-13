@@ -6,8 +6,10 @@ fleet deployment scripts supply incumbent execution receipts. Neither the Skill
 Hub nor the fleet observer owns this reader's behavior.
 
 The reader distinguishes successful work, pending evidence, safety retention,
-budget deferral, execution faults, and transport availability. Known-clean
-partials and green-but-stale receipts remain degraded rollup evidence. Mixed
+budget deferral, execution faults, and transport availability. Only partials with clear execution and explicit `safety_retained`,
+`budget_deferred`, or `safety_and_budget` retention, plus green-but-stale
+receipts, remain degraded rollup evidence. Bare partials, blocked execution
+and every no-progress streak still page. Mixed
 faults, failed or uncertain mutations, malformed evidence, and native scheduler
 failures remain actionable. Four consecutive transport failures escalate once,
 then daily. Continuous green-stale evidence escalates after 48 elapsed hours,

@@ -20,10 +20,9 @@ class RetainedEvidenceReplay(unittest.TestCase):
         result = replay(self.fixture)
         self.assertEqual(result['runs'], 50)
         self.assertEqual(result['recorded_counts'], {'ALERT': 16, 'ROLLUP': 2, 'RECOVERY': 1})
-        self.assertEqual(result['candidate_alerts'], 13)
-        self.assertEqual(len(result['suppressed']), 3)
-        self.assertTrue(all(row['faults'] == ['whole_host:partial:blocked']
-                            for row in result['suppressed']))
+        self.assertEqual(result['candidate_alerts'], 16)
+        self.assertEqual(result['suppressed'], [])
+        # Bare blocked partials do not establish retention and must page.
         # Historical stale receipts cannot be relabeled green using today's
         # receipts. Mixed failures and transport escalations stay visible.
         air = [row for row in result['preserved'] if row['host'] == 'm4-air']

@@ -21,12 +21,14 @@ Only emitted maintenance lines were exported, plus eight separately captured
 current bounded wrapper receipts. No credentials, command output, candidate
 paths, or raw transcripts were copied.
 
-The outputs contain 16 ALERT, 2 ROLLUP, and 1 RECOVERY lines. Counterfactual
-replay of the confirmed emitted alerts keeps 13 and suppresses three standalone
-`whole_host:partial:blocked` alerts (M5 twice, Studio once). All mixed failures
-and transport escalations remain. Historical stale receipts stay actionable:
-today's green receipts cannot prove that a historical stale receipt was green.
-New typed green-stale behavior is verified separately with receipt tests.
+The outputs contain 16 ALERT, 2 ROLLUP, and 1 RECOVERY lines. After independent
+review tightened the quiet-path proof, counterfactual replay keeps **all 16
+alerts**. The original 16-to-13 reduction was incorrect: bare
+`whole_host:partial:blocked` means blocked execution, not proven retention.
+The captured messages cannot establish safe retention, so none are suppressed.
+Historical stale receipts also stay actionable: today's green receipts cannot
+prove that a historical stale receipt was green. New explicit retention and
+verified green-stale behavior are tested separately with receipt tests.
 
 This is **not a complete chronological monitor replay**: silent runs contain no
 host snapshots or previous policy state. The replay conditions each emitted
@@ -69,3 +71,30 @@ receipt and monitor result. No gateway restart is required.
   passed. The wrapper tests use a fake hostctl and temporary HOME.
 - The read-only installation identity probe reported drift for both deployed
   reader files against this candidate, as expected before deployment.
+
+## Independent review corrections
+
+- Untyped wrapper partials (including post-mutation capacity and journal faults)
+  retain both wrapper-outcome and native-exit faults. They never recover an
+  active alert merely because failed/uncertain counters are zero.
+- Only `partial:clear:retention:safety_retained|budget_deferred|safety_and_budget`
+  is digest-only. Every blocked execution and no-progress streak remains
+  actionable, even if it also carries a retention suffix.
+- The companion wrapper requires every action to account for its summary and
+  every skip reason to be proven retention. Probe failures/timeouts and missing
+  actions cannot acquire a quiet typed reason.
+- Fleetctl's branch started from remote main `3bc6c0f`, which GitHub still
+  reported as main during this review. At review start local main `672232b` was older; concurrent fleet work may
+  advance it independently. The
+  unrelated staging commit is an ancestor, not part of the maintenance diff.
+  If landing onto that older local base, cherry-pick only `6272b27` and the
+  review-fix commit; do not merge the entire branch range. No history was
+  rewritten and no unrelated staging proposal was reverted.
+
+Review-fix validation: all 54 targeted maintenance tests and all 65 script tests
+passed. `make ci` again passed every Darwin gate, then stopped solely at the
+unavailable Docker socket for Linux execution. Fleetctl's full `make check`
+and all 45 isolated wrapper tests passed; companion fix commit is `78102e4`.
+For an exact maintenance-only landing, cherry-pick `6272b27` followed by
+`78102e4` onto the coordinator's current fleetctl main. This excludes any
+unrelated ancestor content and preserves concurrent main changes.
