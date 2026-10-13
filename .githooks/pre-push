@@ -47,6 +47,9 @@ fi
 
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
+# A hook inherits GIT_DIR. Nested git init/add in tests then fails with
+# "must be run in a work tree" or locks this repo's config.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 
 fail=0
 summary=""
