@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -638,6 +639,176 @@ func TestVendoredActionlintAndStagedNode(t *testing.T) {
 		}
 		if verdict := New().ProbeApplySafety(filepath.Join(repo, "Desktop")); !verdict.Safe {
 			t.Fatalf("git node: %+v", verdict)
+		}
+	})
+}
+
+func TestDotTmpScratchAndBuiltHostctl(t *testing.T) {
+	macho := []byte{0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0}
+	write := func(t *testing.T, root, rel string, content []byte) string {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return full
+	}
+	t.Run("live dot-tmp scratch", func(t *testing.T) {
+		root := t.TempDir()
+		// Filenames from the 2026-10-13 withheld probes. review-err.txt is empty
+		// on the live trees; the others are short runner logs and notes.
+		for rel, content := range map[string]string{
+			".tmp/review-err.txt":                   "",
+			".tmp/pr223-core-contract-gen-7.log":    "./scripts/contract-gen\n",
+			".tmp/rereview-out.md":                  "# rereview\n",
+			".tmp/cursor-runner-task-6.md":          "# task\n",
+			".tmp/s7-inbox-approve-probe.mjs":       "export {}\n",
+			".tmp/hosted-smoke/run.CIhVIS/core.log": "anx-core listening\n",
+		} {
+			write(t, root, rel, []byte(content))
+		}
+		if verdict := probeIgnoredEntry(root, ".tmp"); !verdict.Safe {
+			t.Fatalf("dot-tmp scratch: %+v", verdict)
+		}
+	})
+	t.Run("secret dot-tmp text", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, ".tmp/creds.txt", []byte("API_KEY=abc\n"))
+		verdict := probeIgnoredEntry(root, ".tmp")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "creds.txt") {
+			t.Fatalf("secret dot-tmp: %+v", verdict)
+		}
+	})
+	t.Run("dot-tmp credential name", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, ".tmp/.env", []byte("MODE=test\n"))
+		verdict := probeIgnoredEntry(root, ".tmp")
+		if verdict.Safe || verdict.Code != "ignored_credential_marker" {
+			t.Fatalf("dot-tmp .env: %+v", verdict)
+		}
+	})
+	t.Run("oversized dot-tmp", func(t *testing.T) {
+		root := t.TempDir()
+		full := write(t, root, ".tmp/huge.bin", []byte("x"))
+		f, err := os.OpenFile(full, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(8<<20 + 1); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if generatedToolArtifact(full) {
+			t.Fatal("oversized dot-tmp file was admitted")
+		}
+		verdict := probeIgnoredEntry(root, ".tmp")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "huge.bin") {
+			t.Fatalf("oversized dot-tmp walk: %+v", verdict)
+		}
+	})
+	t.Run("dot-tmp symlink", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, ".tmp")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/etc/hosts", filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, ".tmp")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "link") {
+			t.Fatalf("dot-tmp symlink: %+v", verdict)
+		}
+	})
+	t.Run("dot-tmp fifo", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, ".tmp")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, ".tmp")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "pipe") {
+			t.Fatalf("dot-tmp fifo: %+v", verdict)
+		}
+	})
+	t.Run("unreadable dot-tmp", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores mode bits")
+		}
+		root := t.TempDir()
+		full := write(t, root, ".tmp/notes.txt", []byte("scratch\n"))
+		if err := os.Chmod(full, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(full, 0o644) })
+		if generatedToolArtifact(full) {
+			t.Fatal("unreadable dot-tmp file was admitted")
+		}
+	})
+	t.Run("file named dot-tmp", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, ".tmp", []byte("scratch\n"))
+		verdict := probeIgnoredEntry(root, ".tmp")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("file named .tmp: %+v", verdict)
+		}
+	})
+	t.Run("root hostctl binary", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "hostctl", macho)
+		if verdict := probeIgnoredEntry(root, "hostctl"); !verdict.Safe {
+			t.Fatalf("root hostctl: %+v", verdict)
+		}
+	})
+	t.Run("nested hostctl binary", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "out/hostctl", macho)
+		if verdict := probeIgnoredEntry(root, "out"); !verdict.Safe {
+			t.Fatalf("nested hostctl: %+v", verdict)
+		}
+	})
+	t.Run("other root binary", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "server", macho)
+		verdict := probeIgnoredEntry(root, "server")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "server") {
+			t.Fatalf("server binary: %+v", verdict)
+		}
+	})
+	t.Run("hostctl secret text", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "hostctl", []byte("API_KEY=abc\n"))
+		verdict := probeIgnoredEntry(root, "hostctl")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "hostctl") {
+			t.Fatalf("secret hostctl text: %+v", verdict)
+		}
+	})
+	t.Run("undersized hostctl", func(t *testing.T) {
+		root := t.TempDir()
+		full := write(t, root, "hostctl", macho[:3])
+		if generatedToolArtifact(full) {
+			t.Fatal("short hostctl was admitted")
+		}
+	})
+	t.Run("oversized hostctl", func(t *testing.T) {
+		root := t.TempDir()
+		full := write(t, root, "hostctl", macho)
+		f, err := os.OpenFile(full, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(128<<20 + 1); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if generatedToolArtifact(full) {
+			t.Fatal("oversized hostctl was admitted")
 		}
 	})
 }
