@@ -252,13 +252,30 @@ def observe_local(host, now, *, monotonic=None):
             # applied or skipped with failed=0 and uncertain=0 is not a crash;
             # the wrapper receipt has no gate-reason histogram, so this is the
             # evidence it can attest. failed/uncertain still page.
+            typed_deferral = (outcome == 'partial' and receipt['ok'] is False
+                              and receipt['failed'] == 0 and receipt['uncertain'] == 0
+                              and receipt['skipped_gate'] > 0
+                              and ((receipt.get('reason') == 'safe_skips' and native_exit_code == 0)
+                                   or (receipt.get('reason') == 'budget_deferred' and native_exit_code in (2, 3))))
             clean_partial = (outcome == 'partial' and receipt['failed'] == 0
                              and receipt['uncertain'] == 0
-                             and receipt.get('native_exit_code') in (None, 3))
+                             and (receipt.get('native_exit_code') in (None, 3) or typed_deferral)
+                             and receipt.get('reason') != 'native_apply_failed')
             if pending_exit is not None and not (pending_exit == 3 and clean_partial):
                 faults.append(scope + ':native_last_exit:' + str(pending_exit))
             if now-completed > host['stale_after_seconds']:
-                faults.append(scope + ':stale_receipt')
+                # A stale receipt whose last run was green is schedule drift,
+                # not an incident: the class is finishing, just less often
+                # than the monitor demands. Tag it so the monitor can treat
+                # it as digest-only evidence; an untagged stale_receipt (the
+                # last run failed or was partial) stays page-worthy.
+                green_receipt = (outcome in ('succeeded', 'no_work') and receipt['ok'] is True
+                                 and native_exit_code == 0 and receipt['failed'] == 0
+                                 and receipt['uncertain'] == 0)
+                suffix = ':green_receipt' if green_receipt else ''
+                faults.append(scope + ':stale_receipt' + suffix)
+            elif typed_deferral:
+                faults.append(scope + ':partial:' + ('clear' if receipt['applied'] else 'blocked'))
             elif clean_partial:
                 pass
             elif not (outcome in ('succeeded', 'no_work') and receipt['ok'] is True

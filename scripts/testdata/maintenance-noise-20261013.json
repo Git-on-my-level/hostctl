@@ -1,0 +1,375 @@
+{
+  "schema_version": 1,
+  "capture_date": "2026-10-13",
+  "source": "Retained cron outputs and separately captured current wrapper receipts",
+  "limitation": "Emitted messages only. Silent runs have no host snapshots or policy state. Current receipts cannot establish historical outcomes.",
+  "installed_monitor_sha256": "97fd0834b8bc91bf0e0f9b56da618181c517e7bc0084d308bb1c81394d734d9e",
+  "runs": [
+    {
+      "file": "2026-10-11_10-33-23.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-11_11-33-23.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-11_12-33-23.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-11_13-33-23.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:workspace-artifacts-swift:stale_receipt,worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3"
+      ]
+    },
+    {
+      "file": "2026-10-11_14-33-23.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-11_15-33-22.md",
+      "lines": [
+        "[hostctl] ROLLUP fleet=DEGRADED 3/5 hosts green; failing: m4-air FAILING:workspace-artifacts-swift:stale_receipt,worktree-artifacts-swift:failed:wrapper_; m5-mbp FAILING:whole_host:partial:clear"
+      ]
+    },
+    {
+      "file": "2026-10-11_16-33-24.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-11_17-36-31.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-11_19-27-47.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-11_20-02-12.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:named-apps:stale_receipt,workspace-artifacts-swift:stale_receipt,workspace-artifacts:stale_receipt,worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3"
+      ]
+    },
+    {
+      "file": "2026-10-11_21-29-37.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:named-apps:stale_receipt,worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3"
+      ]
+    },
+    {
+      "file": "2026-10-11_22-01-03.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3",
+        "[hostctl] ALERT m1-mac-studio UNREACHABLE:ssh_timeout"
+      ]
+    },
+    {
+      "file": "2026-10-11_22-33-28.md",
+      "lines": [
+        "[hostctl] RECOVERY m1-mac-studio -> GREEN"
+      ]
+    },
+    {
+      "file": "2026-10-11_23-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_00-33-29.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_01-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_02-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_03-33-29.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_04-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_05-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_06-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_07-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_08-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_09-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_10-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_11-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_12-33-28.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_13-49-18.md",
+      "lines": [
+        "[hostctl] ALERT m5-mbp UNREACHABLE:ssh_or_command_failed"
+      ]
+    },
+    {
+      "file": "2026-10-12_14-33-58.md",
+      "lines": [
+        "[hostctl] ALERT m5-mbp FAILING:whole_host:partial:blocked"
+      ]
+    },
+    {
+      "file": "2026-10-12_15-33-59.md",
+      "lines": [
+        "[hostctl] ROLLUP fleet=DEGRADED 0/5 hosts green; failing: m4-air FAILING:worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_; m5-mbp UNREACHABLE:ssh_or_command_failed; m1-mac-studio UNREACHABLE:ssh_or_command_failed; omi-mac-mini UNREACHABLE:ssh_or_command_failed; m4-mac-mini UNREACHABLE:ssh_or_command_failed"
+      ]
+    },
+    {
+      "file": "2026-10-12_16-34-00.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_17-33-18.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_19-08-57.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:omi-artifacts:stale_receipt,worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3,worktrees:failed:wrapper_outcome,worktrees:native_last_exit:3"
+      ]
+    },
+    {
+      "file": "2026-10-12_20-08-53.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:named-apps:failed:wrapper_outcome,named-apps:native_last_exit:3,workspace-artifacts-swift:stale_receipt,workspace-artifacts:stale_receipt,worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3,worktrees:failed:wrapper_outcome,worktrees:native_last_exit:3"
+      ]
+    },
+    {
+      "file": "2026-10-12_21-28-08.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:named-apps:failed:wrapper_outcome,named-apps:native_last_exit:3,workspace-artifacts:stale_receipt,worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3,worktrees:failed:wrapper_outcome,worktrees:native_last_exit:3"
+      ]
+    },
+    {
+      "file": "2026-10-12_21-58-34.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:named-apps:failed:wrapper_outcome,named-apps:native_last_exit:3,workspace-artifacts:failed:wrapper_outcome,workspace-artifacts:native_last_exit:3,worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3,worktrees:failed:wrapper_outcome,worktrees:native_last_exit:3"
+      ]
+    },
+    {
+      "file": "2026-10-12_22-34-00.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-12_23-33-59.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-13_00-33-58.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:named-apps:failed:wrapper_outcome,named-apps:native_last_exit:3,workspace-artifacts:failed:wrapper_outcome,workspace-artifacts:native_last_exit:3,worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3",
+        "[hostctl] ALERT m5-mbp FAILING:whole_host:partial:blocked"
+      ]
+    },
+    {
+      "file": "2026-10-13_01-33-59.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3"
+      ]
+    },
+    {
+      "file": "2026-10-13_02-33-59.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-13_03-33-58.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-13_04-33-59.md",
+      "lines": [
+        "[hostctl] ALERT m1-mac-studio FAILING:whole_host:partial:blocked"
+      ]
+    },
+    {
+      "file": "2026-10-13_05-33-59.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-13_06-33-59.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-13_07-33-59.md",
+      "lines": [
+        "[hostctl] ALERT m4-air FAILING:workspace-artifacts-swift:stale_receipt,workspace-artifacts:stale_receipt,worktree-artifacts-swift:failed:wrapper_outcome,worktree-artifacts-swift:native_last_exit:3"
+      ]
+    },
+    {
+      "file": "2026-10-13_08-33-58.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-13_09-33-59.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-13_10-33-59.md",
+      "lines": []
+    },
+    {
+      "file": "2026-10-13_11-34-01.md",
+      "lines": []
+    }
+  ],
+  "current_wrapper_receipts": [
+    {
+      "schema_version": 1,
+      "class": "dev-bundles",
+      "attempt_at": "2026-10-13T05:12:05Z",
+      "completed_at": "2026-10-13T05:12:10Z",
+      "outcome": "no_work",
+      "command_phase": "complete",
+      "ok": true,
+      "applied": 0,
+      "failed": 0,
+      "skipped_gate": 0,
+      "uncertain": 0,
+      "observed_reclaimed_bytes": 16384,
+      "native_exit_code": 0,
+      "reason": "no_work"
+    },
+    {
+      "schema_version": 1,
+      "class": "named-apps",
+      "attempt_at": "2026-10-13T00:06:08Z",
+      "completed_at": "2026-10-13T00:06:12Z",
+      "outcome": "no_work",
+      "command_phase": "complete",
+      "ok": true,
+      "applied": 0,
+      "failed": 0,
+      "skipped_gate": 0,
+      "uncertain": 0,
+      "observed_reclaimed_bytes": 135168,
+      "native_exit_code": 0,
+      "reason": "no_work"
+    },
+    {
+      "schema_version": 1,
+      "class": "omi-artifacts",
+      "attempt_at": "2026-10-13T05:07:05Z",
+      "completed_at": "2026-10-13T05:07:12Z",
+      "outcome": "no_work",
+      "command_phase": "complete",
+      "ok": true,
+      "applied": 0,
+      "failed": 0,
+      "skipped_gate": 0,
+      "uncertain": 0,
+      "observed_reclaimed_bytes": 110592,
+      "native_exit_code": 0,
+      "reason": "no_work"
+    },
+    {
+      "schema_version": 1,
+      "class": "workspace-artifacts-swift",
+      "attempt_at": "2026-10-12T17:48:06Z",
+      "completed_at": "2026-10-12T17:48:10Z",
+      "outcome": "no_work",
+      "command_phase": "complete",
+      "ok": true,
+      "applied": 0,
+      "failed": 0,
+      "skipped_gate": 0,
+      "uncertain": 0,
+      "observed_reclaimed_bytes": 0,
+      "native_exit_code": 0,
+      "reason": "no_work"
+    },
+    {
+      "schema_version": 1,
+      "class": "workspace-artifacts",
+      "attempt_at": "2026-10-12T17:49:05Z",
+      "completed_at": "2026-10-12T17:49:11Z",
+      "outcome": "no_work",
+      "command_phase": "complete",
+      "ok": true,
+      "applied": 0,
+      "failed": 0,
+      "skipped_gate": 0,
+      "uncertain": 0,
+      "observed_reclaimed_bytes": 180224,
+      "native_exit_code": 0,
+      "reason": "no_work"
+    },
+    {
+      "schema_version": 1,
+      "class": "worktree-artifacts-swift",
+      "attempt_at": "2026-10-13T05:06:04Z",
+      "completed_at": "2026-10-13T05:06:30Z",
+      "outcome": "failed",
+      "command_phase": "complete",
+      "ok": false,
+      "applied": 0,
+      "failed": 0,
+      "skipped_gate": 1,
+      "uncertain": 0,
+      "observed_reclaimed_bytes": 0,
+      "native_exit_code": 3,
+      "reason": "native_apply_failed"
+    },
+    {
+      "schema_version": 1,
+      "class": "worktree-artifacts",
+      "attempt_at": "2026-10-13T05:00:05Z",
+      "completed_at": "2026-10-13T05:00:28Z",
+      "outcome": "no_work",
+      "command_phase": "complete",
+      "ok": true,
+      "applied": 0,
+      "failed": 0,
+      "skipped_gate": 0,
+      "uncertain": 0,
+      "observed_reclaimed_bytes": 0,
+      "native_exit_code": 0,
+      "reason": "no_work"
+    },
+    {
+      "schema_version": 1,
+      "class": "worktrees",
+      "attempt_at": "2026-10-13T05:24:05Z",
+      "completed_at": "2026-10-13T05:26:47Z",
+      "outcome": "no_work",
+      "command_phase": "complete",
+      "ok": true,
+      "applied": 0,
+      "failed": 0,
+      "skipped_gate": 0,
+      "uncertain": 0,
+      "observed_reclaimed_bytes": 0,
+      "native_exit_code": 0,
+      "reason": "no_work"
+    }
+  ]
+}
