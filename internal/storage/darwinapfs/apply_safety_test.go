@@ -881,6 +881,8 @@ func TestGeneratedDartUvLockAndEggInfo(t *testing.T) {
 		"part of 'dev_env.dart';\n" +
 		"final class DevEnv {\n" +
 		"  static final String? apiKey = null;\n" +
+		"  static final String? apiSecret = null;\n" +
+		"  static final String? secretKey = null;\n" +
 		"  static final String? x = null;\n" +
 		"}\n"
 	const uvLive = "version = 1\nrevision = 3\nrequires-python = \">=3.11\"\n"
@@ -920,13 +922,15 @@ func TestGeneratedDartUvLockAndEggInfo(t *testing.T) {
 		}
 	})
 	t.Run("dart with quoted api key", func(t *testing.T) {
-		for _, value := range []string{`"sk-real"`, `'sk-real'`} {
-			root := t.TempDir()
-			body := "// GENERATED CODE - DO NOT MODIFY BY HAND\npart of 'dev_env.dart';\nstatic final String? apiKey = " + value + ";\n"
-			write(t, root, "app/lib/env/dev_env.g.dart", []byte(body))
-			verdict := probeIgnoredEntry(root, "app")
-			if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "dev_env.g.dart") {
-				t.Fatalf("dart apiKey %s: %+v", value, verdict)
+		for _, field := range []string{"apiKey", "apiSecret", "secretKey"} {
+			for _, value := range []string{`"sk-real"`, `'sk-real'`} {
+				root := t.TempDir()
+				body := "// GENERATED CODE - DO NOT MODIFY BY HAND\npart of 'dev_env.dart';\nstatic final String? " + field + " = " + value + ";\n"
+				write(t, root, "app/lib/env/dev_env.g.dart", []byte(body))
+				verdict := probeIgnoredEntry(root, "app")
+				if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "dev_env.g.dart") {
+					t.Fatalf("dart %s %s: %+v", field, value, verdict)
+				}
 			}
 		}
 	})
@@ -937,13 +941,31 @@ func TestGeneratedDartUvLockAndEggInfo(t *testing.T) {
 			t.Fatalf("uv.lock: %+v", verdict)
 		}
 	})
-	t.Run("uv lock with secret", func(t *testing.T) {
+	t.Run("uv lock with marker arrays", func(t *testing.T) {
 		root := t.TempDir()
-		body := uvLive + "api_key = \"sk-real\"\n"
+		body := uvLive +
+			"resolution-markers = [\n    \"python_full_version >= '3.13'\",\n    \"python_full_version < '3.13'\",\n]\n" +
+			"supported-markers = [\n    \"sys_platform == 'darwin'\",\n]\n" +
+			"required-markers = [\n    \"sys_platform == 'linux'\",\n]\n" +
+			"conflicts = [\n    [\n        { extra = \"foo\" },\n        { extra = \"bar\" },\n    ],\n]\n" +
+			"\n[[package]]\nname = \"demo\"\n"
 		write(t, root, "backend/uv.lock", []byte(body))
-		verdict := probeIgnoredEntry(root, "backend")
-		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "uv.lock") {
-			t.Fatalf("secret uv.lock: %+v", verdict)
+		if verdict := probeIgnoredEntry(root, "backend"); !verdict.Safe {
+			t.Fatalf("uv.lock with marker arrays: %+v", verdict)
+		}
+	})
+	t.Run("uv lock with secret", func(t *testing.T) {
+		for _, assign := range []string{
+			"api_key = \"sk-real\"\n",
+			"apiSecret = \"sk-real\"\n",
+			"secretKey = \"sk-real\"\n",
+		} {
+			root := t.TempDir()
+			write(t, root, "backend/uv.lock", []byte(uvLive+assign))
+			verdict := probeIgnoredEntry(root, "backend")
+			if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "uv.lock") {
+				t.Fatalf("secret uv.lock %q: %+v", assign, verdict)
+			}
 		}
 	})
 	t.Run("uv lock missing requires-python", func(t *testing.T) {
@@ -992,11 +1014,17 @@ func TestGeneratedDartUvLockAndEggInfo(t *testing.T) {
 		}
 	})
 	t.Run("pkg-info with secret", func(t *testing.T) {
-		root := t.TempDir()
-		write(t, root, "sdks/python-cli/omi_cli.egg-info/PKG-INFO", []byte(pkgLive+"api_key=sk-real\n"))
-		verdict := probeIgnoredEntry(root, "sdks")
-		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "PKG-INFO") {
-			t.Fatalf("secret PKG-INFO: %+v", verdict)
+		for _, assign := range []string{
+			"api_key=sk-real\n",
+			"apiSecret = \"sk-real\"\n",
+			"secretKey = \"sk-real\"\n",
+		} {
+			root := t.TempDir()
+			write(t, root, "sdks/python-cli/omi_cli.egg-info/PKG-INFO", []byte(pkgLive+assign))
+			verdict := probeIgnoredEntry(root, "sdks")
+			if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "PKG-INFO") {
+				t.Fatalf("secret PKG-INFO %q: %+v", assign, verdict)
+			}
 		}
 	})
 	t.Run("credential marker still precedes dart allowance", func(t *testing.T) {

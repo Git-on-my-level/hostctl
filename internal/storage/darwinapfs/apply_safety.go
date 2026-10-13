@@ -1162,26 +1162,35 @@ func uvLockArtifact(full string) bool {
 }
 
 // uvLockHeader reports whether prefix's leading key lines are a uv header.
-// The scan stops at the first table. A non-empty line that is not a comment
-// or a `key = value` assignment refuses.
+// The scan stops at the first table. A non-empty line that is not a comment,
+// a `key = value` assignment, or a line inside a multiline array refuses.
+// uv writes resolution-markers, supported-markers, and required-markers as
+// arrays in that preamble, including nested conflicts lists.
 func uvLockHeader(prefix []byte) bool {
 	sawVersion, sawPython := false, false
+	depth := 0
 	for _, line := range bytes.Split(prefix, []byte{'\n'}) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 || line[0] == '#' {
 			continue
 		}
-		if line[0] == '[' {
+		if depth == 0 && line[0] == '[' {
 			break
 		}
-		if !bytes.Contains(line, []byte(" = ")) {
+		if depth == 0 {
+			if !bytes.Contains(line, []byte(" = ")) {
+				return false
+			}
+			if bytes.HasPrefix(line, []byte("version = ")) {
+				sawVersion = true
+			}
+			if bytes.HasPrefix(line, []byte("requires-python = ")) {
+				sawPython = true
+			}
+		}
+		depth += bytes.Count(line, []byte("[")) - bytes.Count(line, []byte("]"))
+		if depth < 0 {
 			return false
-		}
-		if bytes.HasPrefix(line, []byte("version = ")) {
-			sawVersion = true
-		}
-		if bytes.HasPrefix(line, []byte("requires-python = ")) {
-			sawPython = true
 		}
 	}
 	return sawVersion && sawPython
@@ -1221,8 +1230,9 @@ func hasEggInfoComponent(full string) bool {
 
 // toolTextLooksSecret is ignoredTextLooksSecret plus the shapes tool files
 // actually write. Needles there are `api_key=` with no space; TOML and Dart
-// write `key = "value"`. CamelCase `apiKey = "..."` folds onto `api_key=`
-// only when the value is a quoted string, so the Envied null template stays.
+// write `key = "value"`. CamelCase `apiKey`, `apiSecret`, and `secretKey`
+// assigned a quoted string fold onto the snake_case needles; `= null` is
+// the Envied empty template and stays.
 func toolTextLooksSecret(data []byte) bool {
 	if ignoredTextLooksSecret(data) {
 		return true
@@ -1231,6 +1241,10 @@ func toolTextLooksSecret(data []byte) bool {
 	compact = bytes.ReplaceAll(compact, []byte("\t"), nil)
 	compact = bytes.ReplaceAll(compact, []byte("apikey=\""), []byte("api_key=\""))
 	compact = bytes.ReplaceAll(compact, []byte("apikey='"), []byte("api_key='"))
+	compact = bytes.ReplaceAll(compact, []byte("apisecret=\""), []byte("api_secret=\""))
+	compact = bytes.ReplaceAll(compact, []byte("apisecret='"), []byte("api_secret='"))
+	compact = bytes.ReplaceAll(compact, []byte("secretkey=\""), []byte("secret_key=\""))
+	compact = bytes.ReplaceAll(compact, []byte("secretkey='"), []byte("secret_key='"))
 	return ignoredTextLooksSecret(compact)
 }
 
