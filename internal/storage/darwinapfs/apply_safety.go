@@ -923,12 +923,47 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 			if entry.Type()&fs.ModeSymlink != 0 {
 				return nil
 			}
+			if generatedToolArtifact(path) {
+				return nil
+			}
 			verdict = unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", child))
 			return fs.SkipAll
 		}
 		if marker := ignoredCredentialMarker(child); marker != "" {
 			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", child, marker))
 			return fs.SkipAll
+		}
+		// uv and python -m venv name the directory venv-<version>. Exact
+		// "venv" is already a generated component; the suffixed name is not,
+		// so the walk reaches .lock before any generated match.
+		if versionedVirtualenvComponent(filepath.Base(path)) {
+			verdict = admitVersionedVirtualenv(ctx, repo, path, allow)
+			if !verdict.Safe {
+				return fs.SkipAll
+			}
+			return fs.SkipDir
+		}
+		if versionedVirtualenvBin(child) {
+			verdict = admitVersionedVirtualenvBin(ctx, repo, path)
+			if !verdict.Safe {
+				return fs.SkipAll
+			}
+			return fs.SkipDir
+		}
+		if versionedVirtualenvLib(child) {
+			// lib/ is the installed dependency store. A valid pyvenv.cfg is
+			// what proves the parent is a virtualenv; the store then gets the
+			// same shallow credential probe as an exact "venv" component.
+			// Files that merely sit beside that store stay refused.
+			if !versionedVirtualenvProven(filepath.Dir(path)) {
+				verdict = unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", child))
+				return fs.SkipAll
+			}
+			verdict = probeIgnoredDirectoryAllowing(ctx, repo, path, allow)
+			if !verdict.Safe {
+				return fs.SkipAll
+			}
+			return fs.SkipDir
 		}
 		return nil
 	})
@@ -957,7 +992,7 @@ func probeIgnoredDirectoryAllowing(ctx context.Context, repo, root string, allow
 	if err != nil {
 		return unsafeApply("credential_probe_partial", err.Error())
 	}
-	if generatedArtifactPath(rel) {
+	if generatedArtifactPath(rel) || versionedVirtualenvLib(rel) {
 		maxDepth = 2
 	}
 	err = boundedfs.Walk(ctx, root, boundedfs.MaxEntries, maxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
@@ -1047,6 +1082,265 @@ func generatedLocalProperties(full string) bool {
 		}
 	}
 	return true
+}
+
+// generatedToolArtifact is a content- or name-bounded waiver for one ignored
+// file a tool wrote. It does not admit the directory around that file.
+func generatedToolArtifact(full string) bool {
+	switch filepath.Base(full) {
+	case ".lock", "pyvenv.cfg", ".gitignore", "CACHEDIR.TAG":
+		return versionedVirtualenvRootFile(full)
+	default:
+		return versionedVirtualenvBinFile(full)
+	}
+}
+
+// versionedVirtualenvComponent matches uv's venv-<version> directory. The
+// suffix must start with a digit so a folder named venv-notes stays unique.
+func versionedVirtualenvComponent(component string) bool {
+	rest, ok := strings.CutPrefix(component, "venv-")
+	if !ok {
+		rest, ok = strings.CutPrefix(component, ".venv-")
+	}
+	if !ok || rest == "" {
+		return false
+	}
+	return rest[0] >= '0' && rest[0] <= '9'
+}
+
+func versionedVirtualenvRoot(full string) (string, bool) {
+	parent := filepath.Dir(full)
+	if !versionedVirtualenvComponent(filepath.Base(parent)) {
+		return "", false
+	}
+	return parent, true
+}
+
+func versionedVirtualenvRootFile(full string) bool {
+	if _, ok := versionedVirtualenvRoot(full); !ok {
+		return false
+	}
+	switch filepath.Base(full) {
+	case ".lock":
+		return venvLockFile(full)
+	case "pyvenv.cfg":
+		return virtualenvConfig(full)
+	case ".gitignore":
+		return venvGitignore(full)
+	case "CACHEDIR.TAG":
+		return venvCacheDirTag(full)
+	default:
+		return false
+	}
+}
+
+func boundedRegular(full string, maxSize int64) ([]byte, bool) {
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > maxSize {
+		return nil, false
+	}
+	data, err := os.ReadFile(full)
+	if err != nil || int64(len(data)) != info.Size() {
+		return nil, false
+	}
+	return data, true
+}
+
+func venvLockFile(full string) bool {
+	data, ok := boundedRegular(full, 4<<10)
+	if !ok {
+		return false
+	}
+	for _, b := range data {
+		if b != ' ' && b != '\t' && b != '\r' && b != '\n' && (b < '0' || b > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// pyvenvConfigKeys are the keys CPython's venv and uv write. Any other key
+// refuses the file, the same way local.properties refuses an API key.
+var pyvenvConfigKeys = map[string]struct{}{
+	"home": {}, "include-system-site-packages": {}, "version": {}, "version_info": {},
+	"executable": {}, "command": {}, "prompt": {}, "implementation": {}, "uv": {},
+	"base-prefix": {}, "base-exec-prefix": {}, "base-executable": {},
+}
+
+func virtualenvConfig(full string) bool {
+	data, ok := boundedRegular(full, 64<<10)
+	if !ok {
+		return false
+	}
+	seen := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, _, found := strings.Cut(line, "=")
+		if !found {
+			return false
+		}
+		if _, ok := pyvenvConfigKeys[strings.TrimSpace(key)]; !ok {
+			return false
+		}
+		seen = true
+	}
+	return seen
+}
+
+func venvGitignore(full string) bool {
+	data, ok := boundedRegular(full, 64)
+	if !ok {
+		return false
+	}
+	return strings.TrimSpace(string(data)) == "*"
+}
+
+const cacheDirTagSignature = "Signature: 8a477f597d28d172789f06886806bc55"
+
+func venvCacheDirTag(full string) bool {
+	data, ok := boundedRegular(full, 4<<10)
+	if !ok {
+		return false
+	}
+	seen := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if seen || line != cacheDirTagSignature {
+			return false
+		}
+		seen = true
+	}
+	return seen
+}
+
+func versionedVirtualenvBin(rel string) bool {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
+	return len(parts) >= 2 && parts[len(parts)-1] == "bin" && versionedVirtualenvComponent(parts[len(parts)-2])
+}
+
+func versionedVirtualenvLib(rel string) bool {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
+	return len(parts) >= 2 && parts[len(parts)-1] == "lib" && versionedVirtualenvComponent(parts[len(parts)-2])
+}
+
+func versionedVirtualenvBinFile(full string) bool {
+	dir := filepath.Dir(full)
+	// ponytail: any regular file directly in bin/, up to 1 MiB, once pyvenv.cfg
+	// proves the parent. A unique note dropped there would be reclaimed;
+	// switch to an extension allowlist if that shows up. Secret-shaped text still refuses.
+	if filepath.Base(dir) != "bin" || !versionedVirtualenvProven(filepath.Dir(dir)) {
+		return false
+	}
+	data, ok := boundedRegular(full, 1<<20)
+	if !ok {
+		return false
+	}
+	return !ignoredTextLooksSecret(data)
+}
+
+func ignoredTextLooksSecret(data []byte) bool {
+	lower := bytes.ToLower(data)
+	if bytes.Contains(lower, []byte("private key")) {
+		return true
+	}
+	for _, line := range bytes.Split(lower, []byte{'\n'}) {
+		line = bytes.TrimSpace(line)
+		for _, needle := range []string{"api_key=", "api_secret=", "password=", "secret_key="} {
+			if bytes.Contains(line, []byte(needle)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func admitVersionedVirtualenv(ctx context.Context, repo, root string, allow ignoredCopyAllowance) model.ApplySafety {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv %q could not be examined: %v", root, err))
+	}
+	relRoot, err := filepath.Rel(repo, root)
+	if err != nil {
+		return unsafeApply("credential_probe_partial", err.Error())
+	}
+	relRoot = filepath.ToSlash(relRoot)
+	proven := virtualenvConfig(filepath.Join(root, "pyvenv.cfg"))
+	for _, entry := range entries {
+		rel := relRoot + "/" + entry.Name()
+		if marker := ignoredCredentialMarker(rel); marker != "" {
+			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", rel, marker))
+		}
+		full := filepath.Join(root, entry.Name())
+		switch {
+		case entry.Type()&fs.ModeSymlink != 0:
+			continue
+		case entry.IsDir():
+			if !proven || (entry.Name() != "bin" && entry.Name() != "lib") {
+				return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", rel))
+			}
+			var verdict model.ApplySafety
+			if entry.Name() == "bin" {
+				verdict = admitVersionedVirtualenvBin(ctx, repo, full)
+			} else {
+				verdict = probeIgnoredDirectoryAllowing(ctx, repo, full, allow)
+			}
+			if !verdict.Safe {
+				return verdict
+			}
+		case entry.Type().IsRegular():
+			if !generatedToolArtifact(full) {
+				return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", rel))
+			}
+		default:
+			return unsafeApply("credential_probe_partial", fmt.Sprintf("ignored path %q is not a regular file, directory, or symlink", rel))
+		}
+	}
+	return safeApply()
+}
+
+func admitVersionedVirtualenvBin(ctx context.Context, repo, binPath string) model.ApplySafety {
+	if err := ctx.Err(); err != nil {
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv bin %q could not be examined: %v", binPath, err))
+	}
+	relBin, err := filepath.Rel(repo, binPath)
+	if err != nil {
+		return unsafeApply("credential_probe_partial", err.Error())
+	}
+	relBin = filepath.ToSlash(relBin)
+	if !versionedVirtualenvProven(filepath.Dir(binPath)) {
+		return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", relBin))
+	}
+	entries, err := os.ReadDir(binPath)
+	if err != nil {
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv bin %q could not be examined: %v", binPath, err))
+	}
+	for _, entry := range entries {
+		rel := relBin + "/" + entry.Name()
+		if marker := ignoredCredentialMarker(rel); marker != "" {
+			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", rel, marker))
+		}
+		switch {
+		case entry.Type()&fs.ModeSymlink != 0:
+			continue
+		case entry.Type().IsRegular():
+			if !generatedToolArtifact(filepath.Join(binPath, entry.Name())) {
+				return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", rel))
+			}
+		default:
+			return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", rel))
+		}
+	}
+	return safeApply()
+}
+
+func versionedVirtualenvProven(root string) bool {
+	return versionedVirtualenvComponent(filepath.Base(root)) && virtualenvConfig(filepath.Join(root, "pyvenv.cfg"))
 }
 
 // dependencyTreePath distinguishes SDK module and fixture names from secret
