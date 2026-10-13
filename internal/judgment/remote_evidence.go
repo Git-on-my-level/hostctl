@@ -247,12 +247,16 @@ func githubPullRequests(ctx context.Context, repo, head string) ([]pullRequestPr
 	endpoint := "repos/" + repo + "/commits/" + head + "/pulls?per_page=100"
 	// Only metadata enters the bounded output; descriptions, file contents,
 	// credentials and mutable title text never enter model evidence.
-	out, err := boundedexec.RunWithOutputLimit(ctx, "", append(os.Environ(), "GH_PROMPT_DISABLED=1"), 30*time.Second, 256<<10, gh, "api", "--hostname", "github.com", endpoint, "--jq", "map({number,state,merged_at,merge_commit_sha,head_sha:.head.sha})")
+	// gh writes the HTTP status on stderr and a JSON body on stdout. That body
+	// has no trailing newline, so a combined buffer glues the status line onto
+	// it and the anchored classifier cannot see it. Both streams share the
+	// 256 KiB budget.
+	stdout, stderr, err := boundedexec.RunSeparate(ctx, "", append(os.Environ(), "GH_PROMPT_DISABLED=1"), 30*time.Second, 256<<10, gh, "api", "--hostname", "github.com", endpoint, "--jq", "map({number,state,merged_at,merge_commit_sha,head_sha:.head.sha})")
 	if err != nil {
-		return nil, githubMetadataReadError(out, err)
+		return nil, githubMetadataReadError(stderr, err)
 	}
 	var proofs []pullRequestProof
-	if err := json.Unmarshal(out, &proofs); err != nil || proofs == nil {
+	if err := json.Unmarshal(stdout, &proofs); err != nil || proofs == nil {
 		return nil, errors.New("GitHub metadata response invalid")
 	}
 	if len(proofs) >= 100 {
@@ -271,7 +275,7 @@ var githubCLIHTTPError = regexp.MustCompile(`^gh: (.+) \(HTTP ([45][0-9]{2})\)$`
 // Only a finite status and a fixed unknown-commit classification may escape a
 // failed read. CLI text, response bodies, headers and credentials remain private.
 // A repository-unknown commit is still missing evidence, never an empty PR list.
-func githubMetadataReadError(output []byte, runErr error) error {
+func githubMetadataReadError(stderr []byte, runErr error) error {
 	generic := errors.New("GitHub metadata read failed")
 	var exit *exec.ExitError
 	if !errors.As(runErr, &exit) || exit.ExitCode() == 0 {
@@ -279,7 +283,7 @@ func githubMetadataReadError(output []byte, runErr error) error {
 	}
 	var status string
 	unknownCommit := false
-	for _, line := range strings.Split(string(output), "\n") {
+	for _, line := range strings.Split(string(stderr), "\n") {
 		line = strings.TrimRight(line, "\r\t ")
 		if len(line) > 1024 {
 			continue
