@@ -1198,18 +1198,19 @@ func versionedVirtualenvRoot(full string) (string, bool) {
 }
 
 func versionedVirtualenvRootFile(full string) bool {
-	if _, ok := versionedVirtualenvRoot(full); !ok {
+	parent, ok := versionedVirtualenvRoot(full)
+	if !ok {
 		return false
 	}
 	switch filepath.Base(full) {
-	case ".lock":
-		return venvLockFile(full)
 	case "pyvenv.cfg":
 		return virtualenvConfig(full)
+	case ".lock":
+		return versionedVirtualenvProven(parent) && venvLockFile(full)
 	case ".gitignore":
-		return venvGitignore(full)
+		return versionedVirtualenvProven(parent) && venvGitignore(full)
 	case "CACHEDIR.TAG":
-		return venvCacheDirTag(full)
+		return versionedVirtualenvProven(parent) && venvCacheDirTag(full)
 	default:
 		return false
 	}
@@ -1342,6 +1343,9 @@ func ignoredTextLooksSecret(data []byte) bool {
 }
 
 func admitVersionedVirtualenv(ctx context.Context, repo, root string, allow ignoredCopyAllowance) model.ApplySafety {
+	if err := ctx.Err(); err != nil {
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv %q could not be examined: %v", root, err))
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv %q could not be examined: %v", root, err))
@@ -1351,8 +1355,16 @@ func admitVersionedVirtualenv(ctx context.Context, repo, root string, allow igno
 		return unsafeApply("credential_probe_partial", err.Error())
 	}
 	relRoot = filepath.ToSlash(relRoot)
-	proven := virtualenvConfig(filepath.Join(root, "pyvenv.cfg"))
+	if err := ctx.Err(); err != nil {
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv %q could not be examined: %v", root, err))
+	}
+	if !versionedVirtualenvProven(root) {
+		return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", relRoot))
+	}
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv %q could not be examined: %v", root, err))
+		}
 		rel := relRoot + "/" + entry.Name()
 		if marker := ignoredCredentialMarker(rel); marker != "" {
 			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", rel, marker))
@@ -1362,7 +1374,7 @@ func admitVersionedVirtualenv(ctx context.Context, repo, root string, allow igno
 		case entry.Type()&fs.ModeSymlink != 0:
 			continue
 		case entry.IsDir():
-			if !proven || (entry.Name() != "bin" && entry.Name() != "lib") {
+			if entry.Name() != "bin" && entry.Name() != "lib" {
 				return unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", rel))
 			}
 			var verdict model.ApplySafety
@@ -1401,7 +1413,13 @@ func admitVersionedVirtualenvBin(ctx context.Context, repo, binPath string) mode
 	if err != nil {
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv bin %q could not be examined: %v", binPath, err))
 	}
+	if err := ctx.Err(); err != nil {
+		return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv bin %q could not be examined: %v", binPath, err))
+	}
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv bin %q could not be examined: %v", binPath, err))
+		}
 		rel := relBin + "/" + entry.Name()
 		if marker := ignoredCredentialMarker(rel); marker != "" {
 			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", rel, marker))

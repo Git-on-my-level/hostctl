@@ -388,6 +388,55 @@ func TestVersionedVirtualenvToolFiles(t *testing.T) {
 			t.Fatalf("venv-notes: %+v", verdict)
 		}
 	})
+	t.Run("unproven root files", func(t *testing.T) {
+		root := t.TempDir()
+		base := filepath.Join(root, "work", "venv-3.11.15")
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for rel, content := range map[string]string{
+			".lock":        "",
+			".gitignore":   "*",
+			"CACHEDIR.TAG": "Signature: 8a477f597d28d172789f06886806bc55",
+		} {
+			if err := os.WriteFile(filepath.Join(base, rel), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		verdict := probeIgnoredEntry(root, "work")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("unproven versioned virtualenv: %+v", verdict)
+		}
+	})
+	t.Run("unproven lock listed alone", func(t *testing.T) {
+		root := t.TempDir()
+		full := filepath.Join(root, "work", "venv-3.11.15", ".lock")
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		verdict := probeIgnoredEntry(root, "work/venv-3.11.15/.lock")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("unproven lock: %+v", verdict)
+		}
+	})
+	t.Run("deadline aborts venv admission", func(t *testing.T) {
+		root := t.TempDir()
+		writeVenv(t, root)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		venv := filepath.Join(root, "work", "venv-3.11.15")
+		verdict := admitVersionedVirtualenv(ctx, root, venv, nil)
+		if verdict.Safe || verdict.Code != "credential_probe_partial" {
+			t.Fatalf("cancelled versioned virtualenv: %+v", verdict)
+		}
+		verdict = admitVersionedVirtualenvBin(ctx, root, filepath.Join(venv, "bin"))
+		if verdict.Safe || verdict.Code != "credential_probe_partial" {
+			t.Fatalf("cancelled versioned virtualenv bin: %+v", verdict)
+		}
+	})
 	t.Run("lib without pyvenv proof", func(t *testing.T) {
 		root := t.TempDir()
 		full := filepath.Join(root, "venv-3.11.15", "lib", "pkg.py")
