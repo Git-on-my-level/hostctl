@@ -258,6 +258,36 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 	}
 }
 
+func TestParentWalkAllowsIgnoredSymlinks(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, "links"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("toolchain", filepath.Join(repo, "links", "node")); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := probeIgnoredEntry(repo, "links"); !verdict.Safe {
+		t.Fatalf("ignored symlink: %+v", verdict)
+	}
+	if err := os.Symlink("secret", filepath.Join(repo, "links", ".env")); err != nil {
+		t.Fatal(err)
+	}
+	verdict := probeIgnoredEntry(repo, "links")
+	if verdict.Safe || verdict.Code != "ignored_credential_marker" {
+		t.Fatalf("credential symlink: %+v", verdict)
+	}
+	if err := os.Remove(filepath.Join(repo, "links", ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "links", "notes.txt"), []byte("unique draft"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verdict = probeIgnoredEntry(repo, "links")
+	if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "notes.txt") {
+		t.Fatalf("unique file beside a symlink: %+v", verdict)
+	}
+}
+
 func TestWorktreeApplySafetyRequiresLiveCleanRegisteredRemoteContainedState(t *testing.T) {
 	requireDarwinProbeTools(t)
 	worktree := newLinkedWorktreeProbeFixture(t)

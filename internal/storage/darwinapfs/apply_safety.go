@@ -918,6 +918,11 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 				verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", child, marker))
 				return fs.SkipAll
 			}
+			// Same rule as a generated-artifact symlink: the link has no
+			// content of its own. Credential names are refused above.
+			if entry.Type()&fs.ModeSymlink != 0 {
+				return nil
+			}
 			verdict = unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", child))
 			return fs.SkipAll
 		}
