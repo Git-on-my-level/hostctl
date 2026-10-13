@@ -876,6 +876,227 @@ func TestDotTmpScratchAndBuiltHostctl(t *testing.T) {
 	})
 }
 
+func TestGeneratedDartUvLockAndEggInfo(t *testing.T) {
+	const dartLive = "// GENERATED CODE - DO NOT MODIFY BY HAND\n" +
+		"part of 'dev_env.dart';\n" +
+		"final class DevEnv {\n" +
+		"  static final String? apiKey = null;\n" +
+		"  static final String? apiSecret = null;\n" +
+		"  static final String? secretKey = null;\n" +
+		"  static final String? x = null;\n" +
+		"}\n"
+	const uvLive = "version = 1\nrevision = 3\nrequires-python = \">=3.11\"\n"
+	const pkgLive = "Metadata-Version: 2.1\nName: omi_cli\nVersion: 0.0.0\n"
+	write := func(t *testing.T, root, rel string, content []byte) string {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return full
+	}
+	t.Run("generated dart", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "app/lib/env/dev_env.g.dart", []byte(dartLive))
+		if verdict := probeIgnoredEntry(root, "app"); !verdict.Safe {
+			t.Fatalf("generated dart: %+v", verdict)
+		}
+	})
+	t.Run("dart without banner", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "app/lib/env/hand.g.dart", []byte("part of 'dev_env.dart';\nstatic final String? x = null;\n"))
+		verdict := probeIgnoredEntry(root, "app")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "hand.g.dart") {
+			t.Fatalf("hand-written dart: %+v", verdict)
+		}
+	})
+	t.Run("dart banner past 2 KiB", func(t *testing.T) {
+		root := t.TempDir()
+		body := strings.Repeat(" ", 2<<10) + "// GENERATED CODE - DO NOT MODIFY BY HAND\npart of 'dev_env.dart';\n"
+		full := write(t, root, "app/lib/env/late.g.dart", []byte(body))
+		if generatedToolArtifact(full) {
+			t.Fatal("dart banner past 2 KiB was admitted")
+		}
+	})
+	t.Run("dart with quoted api key", func(t *testing.T) {
+		for _, field := range []string{"apiKey", "apiSecret", "secretKey"} {
+			for _, value := range []string{`"sk-real"`, `'sk-real'`} {
+				root := t.TempDir()
+				body := "// GENERATED CODE - DO NOT MODIFY BY HAND\npart of 'dev_env.dart';\nstatic final String? " + field + " = " + value + ";\n"
+				write(t, root, "app/lib/env/dev_env.g.dart", []byte(body))
+				verdict := probeIgnoredEntry(root, "app")
+				if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "dev_env.g.dart") {
+					t.Fatalf("dart %s %s: %+v", field, value, verdict)
+				}
+			}
+		}
+	})
+	t.Run("uv lock header", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "backend/uv.lock", []byte(uvLive))
+		if verdict := probeIgnoredEntry(root, "backend"); !verdict.Safe {
+			t.Fatalf("uv.lock: %+v", verdict)
+		}
+	})
+	t.Run("uv lock with marker arrays", func(t *testing.T) {
+		root := t.TempDir()
+		body := uvLive +
+			"resolution-markers = [\n    \"python_full_version >= '3.13'\",\n    \"python_full_version < '3.13'\",\n]\n" +
+			"supported-markers = [\n    \"sys_platform == 'darwin'\",\n]\n" +
+			"required-markers = [\n    \"sys_platform == 'linux'\",\n]\n" +
+			"conflicts = [\n    [\n        { extra = \"foo\" },\n        { extra = \"bar\" },\n    ],\n]\n" +
+			"\n[[package]]\nname = \"demo\"\n"
+		write(t, root, "backend/uv.lock", []byte(body))
+		if verdict := probeIgnoredEntry(root, "backend"); !verdict.Safe {
+			t.Fatalf("uv.lock with marker arrays: %+v", verdict)
+		}
+	})
+	t.Run("uv lock with secret", func(t *testing.T) {
+		for _, assign := range []string{
+			"api_key = \"sk-real\"\n",
+			"apiSecret = \"sk-real\"\n",
+			"secretKey = \"sk-real\"\n",
+		} {
+			root := t.TempDir()
+			write(t, root, "backend/uv.lock", []byte(uvLive+assign))
+			verdict := probeIgnoredEntry(root, "backend")
+			if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "uv.lock") {
+				t.Fatalf("secret uv.lock %q: %+v", assign, verdict)
+			}
+		}
+	})
+	t.Run("uv lock missing requires-python", func(t *testing.T) {
+		root := t.TempDir()
+		full := write(t, root, "backend/uv.lock", []byte("version = 1\nrevision = 3\n"))
+		if generatedToolArtifact(full) {
+			t.Fatal("uv.lock without requires-python was admitted")
+		}
+	})
+	t.Run("uv lock header past 64 KiB", func(t *testing.T) {
+		root := t.TempDir()
+		body := strings.Repeat("\n", 64<<10) + uvLive
+		full := write(t, root, "backend/uv.lock", []byte(body))
+		if generatedToolArtifact(full) {
+			t.Fatal("uv.lock header past 64 KiB was admitted")
+		}
+	})
+	t.Run("egg-info pkg-info", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "sdks/python-cli/omi_cli.egg-info/PKG-INFO", []byte(pkgLive))
+		if verdict := probeIgnoredEntry(root, "sdks"); !verdict.Safe {
+			t.Fatalf("PKG-INFO: %+v", verdict)
+		}
+	})
+	t.Run("pkg-info without leading marker", func(t *testing.T) {
+		root := t.TempDir()
+		full := write(t, root, "sdks/omi_cli.egg-info/PKG-INFO", []byte("Name: omi_cli\nMetadata-Version: 2.1\n"))
+		if generatedToolArtifact(full) {
+			t.Fatal("PKG-INFO without a leading marker was admitted")
+		}
+	})
+	t.Run("pkg-info outside egg-info", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "sdks/python-cli/PKG-INFO", []byte(pkgLive))
+		verdict := probeIgnoredEntry(root, "sdks")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "PKG-INFO") {
+			t.Fatalf("PKG-INFO outside egg-info: %+v", verdict)
+		}
+	})
+	t.Run("pkg-info in bare egg-info dir", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "sdks/egg-info/PKG-INFO", []byte(pkgLive))
+		verdict := probeIgnoredEntry(root, "sdks")
+		if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+			t.Fatalf("bare egg-info: %+v", verdict)
+		}
+	})
+	t.Run("pkg-info with secret", func(t *testing.T) {
+		for _, assign := range []string{
+			"api_key=sk-real\n",
+			"apiSecret = \"sk-real\"\n",
+			"secretKey = \"sk-real\"\n",
+		} {
+			root := t.TempDir()
+			write(t, root, "sdks/python-cli/omi_cli.egg-info/PKG-INFO", []byte(pkgLive+assign))
+			verdict := probeIgnoredEntry(root, "sdks")
+			if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" || !strings.Contains(verdict.Detail, "PKG-INFO") {
+				t.Fatalf("secret PKG-INFO %q: %+v", assign, verdict)
+			}
+		}
+	})
+	t.Run("credential marker still precedes dart allowance", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "app/lib/env/dev_env.g.dart", []byte(dartLive))
+		write(t, root, "app/lib/env/.dev.env", []byte("MODE=test\n"))
+		verdict := probeIgnoredEntry(root, "app")
+		if verdict.Safe || verdict.Code != "ignored_credential_marker" || !strings.Contains(verdict.Detail, ".dev.env") {
+			t.Fatalf("dev.env beside generated dart: %+v", verdict)
+		}
+	})
+	t.Run("oversized", func(t *testing.T) {
+		cases := []struct {
+			rel  string
+			size int64
+			body string
+		}{
+			{"app/dev_env.g.dart", 4<<20 + 1, dartLive},
+			{"backend/uv.lock", 16<<20 + 1, uvLive},
+			{"sdks/omi_cli.egg-info/PKG-INFO", 4<<20 + 1, pkgLive},
+		}
+		for _, tc := range cases {
+			root := t.TempDir()
+			full := write(t, root, tc.rel, []byte(tc.body))
+			f, err := os.OpenFile(full, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Truncate(tc.size); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
+			f.Close()
+			if generatedToolArtifact(full) {
+				t.Fatalf("oversized %s was admitted", tc.rel)
+			}
+			parent := filepath.ToSlash(filepath.Dir(tc.rel))
+			verdict := probeIgnoredEntry(root, parent)
+			if verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+				t.Fatalf("oversized %s walk: %+v", tc.rel, verdict)
+			}
+		}
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores mode bits")
+		}
+		root := t.TempDir()
+		for _, rel := range []string{
+			"app/dev_env.g.dart",
+			"backend/uv.lock",
+			"sdks/omi_cli.egg-info/PKG-INFO",
+		} {
+			body := dartLive
+			switch {
+			case strings.HasSuffix(rel, "uv.lock"):
+				body = uvLive
+			case strings.HasSuffix(rel, "PKG-INFO"):
+				body = pkgLive
+			}
+			full := write(t, root, rel, []byte(body))
+			if err := os.Chmod(full, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(full, 0o644) })
+			if generatedToolArtifact(full) {
+				t.Fatalf("unreadable %s was admitted", rel)
+			}
+		}
+	})
+}
+
 func TestAnxImportInventoryStaysVetoed(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "cli", "internal", "app", ".anx-import", "input")
