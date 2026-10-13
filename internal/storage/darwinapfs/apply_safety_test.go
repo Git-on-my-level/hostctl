@@ -860,10 +860,10 @@ func TestDotTmpScratchAndBuiltHostctl(t *testing.T) {
 	})
 	t.Run("dot-tmp go package archive", func(t *testing.T) {
 		root := t.TempDir()
-		archive := []byte("!<arch>\n__.PKGDEF       0           0     0     644     4096      `\npackage payload\n")
+		archive := []byte("!<arch>\n__.PKGDEF       0           0     0     644     4096      `\n-----BEGIN RSA PRIVATE KEY-----\n")
 		full := write(t, root, ".tmp/gocache/61/6194c212c1c4d4afc65b34e64d09fbea3711829958238a0ae65a4f0051e97f63-d", archive)
 		if !generatedToolArtifact(full) {
-			t.Fatal("go package archive was refused")
+			t.Fatal("go package archive with testcert literal was refused")
 		}
 	})
 	t.Run("dot-tmp arbitrary ar archive without pkgdef", func(t *testing.T) {

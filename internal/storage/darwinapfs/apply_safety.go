@@ -1138,11 +1138,11 @@ func dotTmpScratch(full string) bool {
 	info, err := os.Lstat(full)
 	if err == nil && info.Mode().IsRegular() && info.Size() >= 4 && info.Size() <= 128<<20 {
 		if f, err := os.Open(full); err == nil {
-			var magic [16]byte
+			var magic [17]byte
 			n, readErr := f.Read(magic[:])
 			closer := func() { f.Close() }
 			isMacho := n >= 4 && (readErr == nil || readErr == io.EOF) && machoOrFatMagic(magic[:n])
-			isPkgArchive := n >= 16 && (readErr == nil || readErr == io.EOF) &&
+			isPkgArchive := n >= 17 && (readErr == nil || readErr == io.EOF) &&
 				bytes.HasPrefix(magic[:], []byte("!<arch>\n")) && bytes.HasPrefix(magic[8:], []byte("__.PKGDEF"))
 			if isMacho || isPkgArchive {
 				closer()
