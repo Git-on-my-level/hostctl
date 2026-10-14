@@ -834,6 +834,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 											}
 											return a.finalWorktreeGates(ctx, held, fresh, action)
 										}
+										salvageOpts.FinalContentActivity = func(ctx context.Context, path string) error {
+											return a.finalWorktreeContentActivity(ctx, current, action)
+										}
 										if salvageRoot != "" {
 											doRemove = func(path string) error {
 												salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now(), salvageOpts)
@@ -852,7 +855,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									} else {
 										doRemove = func(path string) error {
 											c := current.Storage.Classes[action.Class]
-											opts := vcs.SalvageOptions{Remote: c.VcsSynced.Remote, BeforeRemove: func(ctx context.Context, path string) error { return a.finalWorktreeGates(ctx, held, current, action) }}
+											opts := vcs.SalvageOptions{Remote: c.VcsSynced.Remote, BeforeRemove: func(ctx context.Context, path string) error { return a.finalWorktreeGates(ctx, held, current, action) }, FinalContentActivity: func(ctx context.Context, path string) error {
+												return a.finalWorktreeContentActivity(ctx, current, action)
+											}}
 											removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, opts)
 											removalPin = removed.Pin
 											return err
@@ -1134,6 +1139,46 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 	}
 	if verdict := applyTimeClaimVerdict(source, action.Class, action.Path, a.Now()); !verdict.safe {
 		return fmt.Errorf("%s", verdict.reason)
+	}
+	return ctx.Err()
+}
+
+// finalWorktreeContentActivity is intentionally local: no config resolution,
+// completion proof, archive writes or ref publication follows these gates.
+func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.Source, action storageplan.Action) error {
+	if source.Storage == nil {
+		return fmt.Errorf("final content policy unavailable")
+	}
+	class, ok := source.Storage.Classes[action.Class]
+	if !ok || class.Destroy == nil {
+		return fmt.Errorf("final content policy unavailable")
+	}
+	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree"}
+	expected := action.ExpectedAdministrativeRoot
+	if expected == "" {
+		var err error
+		expected, err = vcs.AdminDirContext(ctx, action.Path)
+		if err != nil {
+			return err
+		}
+	}
+	var safety model.ApplySafety
+	if prober, ok := a.Storage.(StorageWorktreeFinalContentActivityProber); ok {
+		safety = prober.ProbeWorktreeContentActivity(ctx, action.Path, options)
+	} else if prober, ok := a.Storage.(StorageWorktreeSafetyOptionsProber); ok {
+		safety = prober.ProbeWorktreeApplySafetyOptions(ctx, action.Path, options)
+	} else if prober, ok := a.Storage.(interface {
+		ProbeJudgedWorktreeApplySafety(string) model.ApplySafety
+	}); ok && !options.IgnoredCopiesOfPrimary {
+		safety = prober.ProbeJudgedWorktreeApplySafety(action.Path)
+	} else {
+		return fmt.Errorf("final ignored-content and activity probe unavailable")
+	}
+	if !safety.Safe {
+		return fmt.Errorf("%s: %s", safety.Code, safety.Detail)
+	}
+	if safety.AdministrativeRoot != expected {
+		return fmt.Errorf("final administrative identity changed")
 	}
 	return ctx.Err()
 }

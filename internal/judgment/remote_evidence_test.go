@@ -126,7 +126,8 @@ func TestConcludedEvidenceRequiresExactMergedAndPreservedProofs(t *testing.T) {
 			e := Evidence{Path: "/work", Head: head, StateDigest: Digest([]byte("state")), Status: "## topic", RemoteEvidence: []string{"origin contains topic"}}
 			collectCompletionOpts(context.Background(), e.Path, "origin", &e, read, pulls, CompletionOptions{GitHubPulls: true})
 			v, decided := HostVerdict(e)
-			want := kind == "merged_squash" || kind == "default_ancestor"
+			// Exact merged heads remain preserved even when the default tip moves or reverts.
+			want := kind == "merged_squash" || kind == "default_ancestor" || kind == "merge_not_in_default"
 			if (e.Completion == "concluded") != want || !decided || (v.Decision == "reclaim") != want {
 				t.Fatalf("%+v verdict=%+v", e, v)
 			}

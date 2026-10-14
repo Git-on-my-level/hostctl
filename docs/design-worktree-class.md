@@ -925,8 +925,9 @@ verifies preservation or fails closed.
    When prescribed, a candidate whose head fails containment may still pass
    the sync gate on live delivered-work proof: exact HEAD-tree
    equality with the prescribed remote's live default tip, and
-   optionally a merged GitHub pull request with an exact advertised head
-   and identical live tip tree. Admission never
+   optionally a merged GitHub pull request whose recorded and advertised head
+   equal local HEAD exactly. The PR-head preservation proof remains valid
+   after later mainline changes or reverts and requires no tip-tree equality. Admission never
    fetches; proofs needing absent local objects answer "not delivered" and
    the tree stays kept. A detached head is no longer an automatic sync
    failure: containment decides it, because a detached review tree at a
@@ -948,8 +949,10 @@ Delivered clean trees now use native non-force removal after final host gates
 and a permanent `refs/hostctl/reclaimed/` HEAD pin. Holding native `HEAD.lock`
 protects detached HEAD publication during pinning and removal. Ignored build
 output is removed with the tree. Literal artifact-only trees first publish a
-verified bundle and archive the actual artifact inodes, then use the same
-non-force removal. Unknown content causes native refusal. Unique or dirty trees
+verified bundle and archive the actual artifact inodes, then repeat local
+ignored-content/credential and open-handle/cwd probes immediately before the
+same non-force removal. No archive or remote IO follows those final probes.
+Merged PR identities and proven heads are recorded in verified pin reflogs. Unknown content causes native refusal. Unique or dirty trees
 retain the full registered recovery behavior and report zero reclaimed bytes;
 artifact deletion reports measured bytes less retained archive bytes. Pins are
 never automatically pruned; retention needs a later reviewed change.

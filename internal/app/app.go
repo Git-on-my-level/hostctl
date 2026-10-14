@@ -79,6 +79,12 @@ type StorageWorktreeSafetyOptionsProber interface {
 	ProbeWorktreeApplySafetyOptions(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety
 }
 
+// StorageWorktreeFinalContentActivityProber rechecks local ignored content and
+// activity after archival, without re-running network or private-lock probes.
+type StorageWorktreeFinalContentActivityProber interface {
+	ProbeWorktreeContentActivity(context.Context, string, model.WorktreeSafetyOptions) model.ApplySafety
+}
+
 // StorageWorktreeIgnoredContentProber supplies a fresh read-only admission
 // check before whole-worktree candidates spend planning quotas. Final native
 // removal independently repeats its full safety conjunction.

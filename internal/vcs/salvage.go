@@ -142,7 +142,11 @@ type SalvageOptions struct {
 	Remote string
 	// BeforeRemove re-verifies host activity, claims and admission under the
 	// caller's already-held storage lock, after slow salvage publication.
-	BeforeRemove          func(context.Context, string) error
+	BeforeRemove func(context.Context, string) error
+	// FinalContentActivity runs local ignored-content and activity checks after
+	// all archiving, while native HEAD.lock is held but its descriptor is closed.
+	FinalContentActivity  func(context.Context, string) error
+	pinMessage            string
 	AllowDeliveredRemoval bool
 	IgnorableUntracked    []string
 	beforeRemove          func(string) error
@@ -822,11 +826,12 @@ func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, 
 
 func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string, now time.Time, syncFile func(*os.File) error, opts SalvageOptions) (SalvageResult, error) {
 	if opts.AllowDeliveredRemoval {
-		proof := DeliveredContext(ctx, path, opts.Remote)
+		proof := deliveryContext(ctx, path, opts.Remote)
 		if proof.Status == SyncIndeterminate {
 			return SalvageResult{}, errors.New(proof.Reason)
 		}
 		if proof.Status == SyncPassed {
+			opts.pinMessage = proof.pinMessage()
 			if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
 				return SalvageResult{}, err
 			}

@@ -1608,8 +1608,8 @@ pushed branch. Ignored content does not dirty status and is removed with the tre
 After final host gates, apply MUST hold the native detached `HEAD.lock`, capture
 current HEAD and publish and verify a non-overwriting
 `refs/hostctl/reclaimed/<tree-id>` pin in the common repository before removal.
-The pin includes HEAD in its identity: reuse of a worktree path never overwrites
-an older pin. A commit arriving before lock acquisition is pinned; a detached
+The pin includes HEAD and its recovery citation in its identity: reuse of a
+worktree path or a different proof never overwrites an older pin or its metadata. A commit arriving before lock acquisition is pinned; a detached
 commit after acquisition cannot update HEAD. Pins have no automatic expiry or
 pruning policy; a future retention change requires separate review.
 
@@ -1621,7 +1621,13 @@ artifacts refuse removal and preserve their actual inode. Any other untracked
 file or tracked modification found by native Git refuses removal. Native Git's
 status check and directory deletion are not a filesystem transaction; activity
 and claim checks remain mandatory and no general writer exclusion is claimed.
-Reports deduct retained archive bytes from measured reclaimed content.
+After artifact archival and all fsync and pin IO, apply MUST repeat the local
+ignored-content/credential and open-handle/cwd probes as its final step before
+native removal. No archive or network IO may follow those probes. Their failure
+or timeout keeps the active tree and the protected archive. The remover keeps
+its native HEAD lock file but closes its descriptor before these probes, so it
+does not classify its own lock as an open handle. Reports deduct retained
+archive bytes from measured reclaimed content.
 
 Unique commits, tracked modifications and unknown untracked content MUST NOT
 be deleted. When patch recovery is configured, native `git worktree move` may
@@ -1651,8 +1657,15 @@ setting now requires exact HEAD-tree equality with the live default tip tree.
 History patch IDs are not evidence: reverts, whitespace changes and merge
 resolutions can falsify them. The conservative equality proof may retain
 otherwise delivered work when the default tip has additional edits.
-`github_pulls` additionally requires the PR's advertised head to equal local
-HEAD exactly, preserved merge ancestry, and the same live tip-tree equality.
+`github_pulls` instead proves permanent committed-work preservation through a
+merged GitHub PR whose recorded head equals local HEAD exactly and whose live
+`refs/pull/<number>/head` advertisement still equals that HEAD. This independent
+proof requires neither merge ancestry nor default-tip tree equality: later
+mainline changes and reverts do not erase the PR head or the local recovery pin.
+Closed-unmerged and differing-head PRs never satisfy it. Metadata or network
+failure keeps the tree. The pin reflog MUST record and verify the repository,
+PR number and initial proven HEAD before removal. Reused pins must have the
+same verified citation; a different citation publishes a separate pin.
 Any tip-tree probe failure stops proof collection without falling through to
 GitHub. Apply repeats live completion after salvage IO; local state digests
 never substitute for current remote evidence.

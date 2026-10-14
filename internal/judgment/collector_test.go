@@ -54,7 +54,7 @@ func TestCollectorSharesCompletePRAdvertisementAcrossCandidateHeads(t *testing.T
 	for _, head := range []string{first, second, prhead} {
 		e := Evidence{Head: head, RemoteEvidence: []string{}}
 		collectCompletionOpts(ctx, "/tree", "origin", &e, reader, pulls, CompletionOptions{GitHubPulls: true})
-		want := fmt.Sprintf("origin merged pull request owner/repo#42 exact head %s advertised via refs/pull/42/head equals candidate HEAD %s; tip tree identical; merge %s contained in refs/heads/main %s; merged_at 2026-09-06T08:28:09Z", prhead, head, merge, tip)
+		want := fmt.Sprintf("origin merged pull request owner/repo#42 exact head %s advertised via refs/pull/42/head equals candidate HEAD %s; merged_at 2026-09-06T08:28:09Z", prhead, head)
 		if head != prhead {
 			if e.Completion == "concluded" {
 				t.Fatal("descendant PR head concluded earlier candidate")
