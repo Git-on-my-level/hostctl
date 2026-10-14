@@ -163,7 +163,7 @@ func (c *Collector) gitReader(repository string) func(context.Context, string, .
 
 func (c *Collector) gitReaderWith(repository string, readGit func(context.Context, string, ...string) (string, error), readPullRefs func(context.Context, string, string) (string, error)) func(context.Context, string, ...string) (string, error) {
 	return func(ctx context.Context, path string, args ...string) (string, error) {
-		if len(args) == 5 && args[0] == "ls-remote" && args[1] == "--symref" && args[4] == "HEAD" {
+		if len(args) == 6 && args[0] == "ls-remote" && args[1] == "--symref" && args[4] == "refs/heads/*" && args[5] == "HEAD" {
 			key := repository + ":" + args[3]
 			return c.gitObservation(c.defaults, key, func() (string, error) {
 				return readGit(ctx, path, args...)

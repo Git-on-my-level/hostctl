@@ -28,7 +28,7 @@ func TestCollectorSharesCompletePRAdvertisementAcrossCandidateHeads(t *testing.T
 	readGit := func(_ context.Context, _ string, args ...string) (string, error) {
 		switch args[0] {
 		case "ls-remote":
-			if len(args) == 5 {
+			if len(args) == 6 && args[len(args)-1] == "HEAD" {
 				return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD", nil
 			}
 			plainReads++

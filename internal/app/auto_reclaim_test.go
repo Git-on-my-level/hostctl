@@ -71,7 +71,7 @@ func TestApplyTimeSyncAcceptsOnlyVerifiedUnregisteredLeftover(t *testing.T) {
 
 // Exercise real planning, claims, VCS, and removal; only host storage accounting
 // and open handles use the fixture adapter. No origin exists for the leftover.
-func TestStorageAutoRetainsUnbundledRegisteredAndLeftoverUnits(t *testing.T) {
+func TestStorageAutoDeletesDeliveredButRetainsUnregisteredAndClaimedUnits(t *testing.T) {
 	f := newApplyFixture(t)
 	run := func(dir string, args ...string) string {
 		t.Helper()
@@ -182,13 +182,13 @@ func TestStorageAutoRetainsUnbundledRegisteredAndLeftoverUnits(t *testing.T) {
 			t.Fatalf("expanded unit: %+v", action)
 		}
 	}
-	for _, path := range []string{linked, leftover} {
+	for _, path := range []string{leftover} {
 		if _, err := os.Lstat(path); err != nil {
 			t.Fatalf("unbundled work lost %s: %v", path, err)
 		}
 	}
-	if result.Summary.Applied != 0 {
-		t.Fatal("unbundled cleanup applied mutations")
+	if result.Summary.Applied != 1 {
+		t.Fatal("expected only the delivered registered tree to be deleted")
 	}
 	if len(units) != 0 {
 		t.Fatalf("leftover rm calls=%v", units)
@@ -196,8 +196,11 @@ func TestStorageAutoRetainsUnbundledRegisteredAndLeftoverUnits(t *testing.T) {
 	if _, err := os.Lstat(claimed); err != nil {
 		t.Fatalf("claimed candidate lost: %v", err)
 	}
-	if registry := run(main, "worktree", "list", "--porcelain"); !strings.Contains(registry, linked) {
-		t.Fatalf("refusal damaged registration: %s", registry)
+	if _, err := os.Stat(linked); !os.IsNotExist(err) {
+		t.Fatal("delivered clean tree was not removed")
+	}
+	if registry := run(main, "worktree", "list", "--porcelain"); strings.Contains(registry, linked) {
+		t.Fatalf("removed tree still registered: %s", registry)
 	}
 }
 

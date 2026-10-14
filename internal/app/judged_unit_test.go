@@ -105,11 +105,11 @@ func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T
 				if _, err := os.Stat(path); !os.IsNotExist(err) {
 					t.Fatalf("tree remains: %v", err)
 				}
-				if _, err := os.Stat(artifact.Actions[0].ExpectedAdministrativeRoot); err != nil {
-					t.Fatalf("recovery registration lost: %v", err)
+				if _, err := os.Stat(artifact.Actions[0].ExpectedAdministrativeRoot); !os.IsNotExist(err) {
+					t.Fatalf("removed administration still present: %v", err)
 				}
-				if r.Summary.MeasuredBytes != 0 || !strings.Contains(r.Actions[0].Reason, "no disk bytes reclaimed") {
-					t.Fatalf("retention misreported as disk reclaim: %+v", r)
+				if r.Summary.MeasuredBytes <= 0 || !strings.Contains(r.Actions[0].Reason, "without force") {
+					t.Fatalf("delivered deletion did not report disk reclaim: %+v", r)
 				}
 				return
 			}

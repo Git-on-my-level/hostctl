@@ -239,14 +239,16 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"failure_mode":          "closed",
 	}, "implementation", "hostctl-claims-apply-recheck@3", "guarantee")
 	capability.Constraints["reclaim_recoverability"] = constraint(map[string]any{
-		"mechanism":            "verified_patch_bundle_and_complete_registered_recovery_worktree",
-		"requires":             "reviewed_destroy_salvage_root_on_same_filesystem",
+		"delivered_removal":    "live_delivery_proof_verified_permanent_HEAD_pin_native_HEAD_lock_non_force_git_remove",
+		"artifact_recovery":    "verified_bundle_rooted_inode_archive_before_non_force_removal",
+		"unique_recovery":      "complete_registered_recovery_worktree_same_filesystem_or_keep_in_place",
 		"force_removal":        false,
-		"late_writes":          "retained_with_original_inodes_and_detached_HEAD_registration",
-		"disk_bytes_reclaimed": 0,
-		"retention":            "protected_from_automatic_deletion",
+		"writer_exclusion":     "detached_HEAD_update_lock_only_native_status_check_is_not_a_filesystem_transaction",
+		"disk_bytes_reclaimed": "deleted_content_less_retained_archive_bytes_relocation_zero",
+		"retention":            "pins_and_recovery_protected_from_automatic_deletion",
 		"failure_mode":         "closed_or_reported_native_mutation_uncertainty",
-	}, "implementation", "hostctl-retained-worktree-recovery@1", "guarantee")
+	}, "implementation", "hostctl-pinned-nonforce-reclaim@2", "guarantee")
+
 	capability.Constraints["ignored_copies_of_primary"] = constraint(map[string]any{
 		"opt_in":          "destroy.ignored_copies_of: primary_worktree",
 		"reference":       "verified_primary_checkout_of_the_shared_repository",

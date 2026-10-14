@@ -118,13 +118,14 @@ type SalvageManifest struct {
 }
 
 type salvageCapture struct {
-	head       string
-	patch      []byte
-	untracked  map[string][]byte
-	order      []string
-	rootInfo   fs.FileInfo
-	bundleInfo fs.FileInfo
-	commits    commitCapture
+	head          string
+	candidateInfo fs.FileInfo
+	patch         []byte
+	untracked     map[string][]byte
+	order         []string
+	rootInfo      fs.FileInfo
+	bundleInfo    fs.FileInfo
+	commits       commitCapture
 }
 
 type commitCapture struct {
@@ -141,7 +142,11 @@ type SalvageOptions struct {
 	Remote string
 	// BeforeRemove re-verifies host activity, claims and admission under the
 	// caller's already-held storage lock, after slow salvage publication.
-	BeforeRemove func(context.Context, string) error
+	BeforeRemove          func(context.Context, string) error
+	AllowDeliveredRemoval bool
+	IgnorableUntracked    []string
+	beforeRemove          func(string) error
+	afterPin              func(string) error
 	// Deterministic regression seam for a write after the final recapture.
 	beforeMove func(string) error
 }
@@ -160,6 +165,11 @@ func salvageGit(ctx context.Context, path string, args ...string) ([]byte, error
 // types are refused, because a bundle could not restore them faithfully.
 func captureLocalContent(ctx context.Context, path string) (salvageCapture, error) {
 	c := salvageCapture{untracked: map[string][]byte{}}
+	candidateInfo, err := os.Lstat(path)
+	if err != nil || !candidateInfo.IsDir() {
+		return c, errors.New("candidate directory unavailable")
+	}
+	c.candidateInfo = candidateInfo
 	head, err := salvageGit(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return c, err
@@ -620,7 +630,7 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		PatchSHA256: digestHex(capture.patch),
 		PatchSize:   int64(len(capture.patch)),
 		Untracked:   []SalvageFile{},
-		Restore:     "If worktree/ exists, keep its registration and use git worktree move to restore the complete tree, including later writes. Otherwise: git worktree add <dir> " + headText + " && git -C <dir> apply --index tracked.patch && cp -R untracked/. <dir>/",
+		Restore:     "If worktree/ exists, keep its registration and use git worktree move to restore the complete tree, including later writes. Otherwise: keep refs/hostctl/reclaimed/ pins; removed-artifacts/ holds the original artifact inodes and may include later writes. Restore those alongside the verified snapshot: git worktree add <dir> " + headText + " && git -C <dir> apply --index tracked.patch && cp -R untracked/. <dir>/",
 	}
 	if len(capture.commits.commits) != 0 {
 		manifest.Remote = opts.Remote
@@ -797,20 +807,57 @@ func shortHead(head string) string {
 
 // SalvageResult reports the bundle written before a judged removal, if any.
 type SalvageResult struct {
-	Bundle string
+	Bundle  string
+	Removed bool
+	Pin     string
 }
 
 // RemoveLinkedJudgedSalvagingContext publishes and verifies a patch bundle,
-// rechecks host gates and content, then moves the complete registered tree into
-// that bundle. It never recursively deletes a live tree: writers need not honor
-// hostctl's lock, and a last check cannot make a subsequent --force safe. The
-// retained registration roots detached commits, including commits made after
-// recapture. The active path is reclaimed; no disk bytes are reclaimed.
+// rechecks host gates and content. Explicitly enabled delivered trees use plain
+// native removal after pinning HEAD and archiving literal artifacts. Unique or
+// dirty trees move intact into registered recovery, reclaiming zero disk bytes.
 func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, now time.Time, opts SalvageOptions) (SalvageResult, error) {
 	return removeLinkedJudgedSalvagingWithSync(ctx, path, root, now, (*os.File).Sync, opts)
 }
 
 func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string, now time.Time, syncFile func(*os.File) error, opts SalvageOptions) (SalvageResult, error) {
+	if opts.AllowDeliveredRemoval {
+		proof := DeliveredContext(ctx, path, opts.Remote)
+		if proof.Status == SyncIndeterminate {
+			return SalvageResult{}, errors.New(proof.Reason)
+		}
+		if proof.Status == SyncPassed {
+			if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
+				return SalvageResult{}, err
+			}
+			content, err := captureLocalContent(ctx, path)
+			if err != nil {
+				return SalvageResult{}, err
+			}
+			if len(content.patch) == 0 && CompileUntrackedMatcher(opts.IgnorableUntracked).AllIgnorable(content.order) {
+				if len(content.order) == 0 {
+					return RemoveLinkedDeliveredContext(ctx, path, opts)
+				}
+				artifactOpts := opts
+				artifactOpts.Remote = ""
+				bundle, captured, err := salvageWithSync(ctx, path, root, now, syncFile, artifactOpts)
+				if err != nil {
+					return SalvageResult{Bundle: bundle}, err
+				}
+				if len(captured.patch) != 0 || !CompileUntrackedMatcher(opts.IgnorableUntracked).AllIgnorable(captured.order) {
+					return SalvageResult{Bundle: bundle}, errors.New("new unique content entered artifact capture; tree kept")
+				}
+				// HEAD and file bytes must still agree before any artifact is moved.
+				again, err := captureLocalContent(ctx, path)
+				if err != nil || !again.equal(captured) {
+					return SalvageResult{Bundle: bundle}, errors.New("tree changed after artifact capture; tree kept")
+				}
+				pin, err := removeDelivered(ctx, path, opts, &captured, bundle)
+				return SalvageResult{Bundle: bundle, Removed: err == nil, Pin: pin}, err
+			}
+		}
+	}
+
 	if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
 		return SalvageResult{}, err
 	}

@@ -114,6 +114,90 @@ func TestSixtyFourDayDetachedArtifactTreeReclaimsActivePathSafely(t *testing.T) 
 	}
 }
 
+func TestSixtyFourDayDeliveredArtifactTreeFreesDisk(t *testing.T) {
+	f, a, path, cl, d := appJudgmentFixture(t)
+	judgeFixtureOrigin(t, f.root)
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command(gittool.Path, append([]string{"-C", path, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("restore", "tracked.txt")
+	run("switch", "--detach")
+	head := run("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(path, "agent-brief.md"), []byte("agent artifact"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Ignored build output models the large disposable caches in old trees.
+	common := run("rev-parse", "--git-common-dir")
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(path, common)
+	}
+	if err := os.WriteFile(filepath.Join(common, "info", "exclude"), []byte("node_modules/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "node_modules"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "node_modules", "large-cache"), make([]byte, 128*1024), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, f.now.Add(-64*24*time.Hour), f.now.Add(-64*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	cl.Destroy.Salvage = "patch"
+	cl.Destroy.SalvageRoot = filepath.Join(f.root, "salvage")
+	cl.Destroy.IgnorableUntracked = []string{"agent-brief.md"}
+	cl.Destroy.UniqueWorkSalvageAfterHours = 336
+	cl.VcsSynced.MergedWork = &config.MergedWork{PatchEquivalence: true}
+	writeReclaimClass(t, f, cl)
+	e := judgment.NewCollector().CollectRemote(context.Background(), path, "origin")
+	v, decided := judgment.HostVerdictForPolicy(e, hostPolicyForClass(cl, f.now))
+	if !decided || v.Decision != "reclaim" {
+		t.Fatalf("old artifact-only detached tree kept: %+v %+v", e, v)
+	}
+	d.Publisher = judgment.HostPublisher
+	d.Verdicts = []judgment.Verdict{v}
+	if err := judgment.Write(cl.Judgment.Document, d); err != nil {
+		t.Fatal(err)
+	}
+	a.Storage = &judgmentTestStorage{}
+	provisionApplyLock(t)
+	artifact := f.planWithApp(t, a)
+	if len(artifact.Actions) != 1 {
+		t.Fatalf("old review not planned: %+v", artifact.Actions)
+	}
+	env, exit := a.Run(Request{Command: "storage.apply", ConfigPath: f.configDir, PlanPath: writePlanFile(t, artifact)})
+	r := mutatingResultOf(t, env)
+	if exit != contract.ExitOK || r.Summary.Applied != 1 || r.Summary.MeasuredBytes <= 0 {
+		t.Fatalf("real reclamation failed: %d %+v", exit, r)
+	}
+	entries, err := os.ReadDir(cl.Destroy.SalvageRoot)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("missing recovery: %v", err)
+	}
+	bundle := filepath.Join(cl.Destroy.SalvageRoot, entries[0].Name())
+	if _, err := os.Stat(filepath.Join(bundle, "worktree")); !os.IsNotExist(err) {
+		t.Fatal("delivered tree was relocated instead of deleted")
+	}
+	data, err := os.ReadFile(filepath.Join(bundle, "removed-artifacts", "agent-brief.md"))
+	if err != nil || string(data) != "agent artifact" {
+		t.Fatalf("artifact lost: %q %v", data, err)
+	}
+	cmd := exec.Command(gittool.Path, "--git-dir", common, "for-each-ref", "--format=%(objectname)", "refs/hostctl/reclaimed/")
+	pins, err := cmd.Output()
+	if err != nil || strings.TrimSpace(string(pins)) != head {
+		t.Fatalf("HEAD not pinned: %s %v", pins, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("old active path was not reclaimed")
+	}
+}
+
 func TestApplyRepeatsDeliveryAfterRemoteRevert(t *testing.T) {
 	f, a, path, cl, d := appJudgmentFixture(t)
 	judgeFixtureOrigin(t, f.root)

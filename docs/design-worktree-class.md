@@ -910,7 +910,7 @@ Scheduled as dogfood, not assumed:
 Four additive, host-agnostic rules unclog classes whose candidates are kept
 forever by shapes that are not unique work. All are vocabulary members under
 §10: no host branch, no executable hook, and every destructive path still
-salvages first or fails closed.
+verifies preservation or fails closed.
 
 1. **Ignorable untracked artifacts** (`destroy.ignorable_untracked`). A
    destroy-scoped candidate whose untracked set consists entirely of paths
@@ -944,6 +944,16 @@ salvages first or fails closed.
    `commits_patch_sha256`, and `commits_patch_size`; the complete registered tree is then retained under the bundle as
    `worktree/`, so late writes survive. This reclaims the active path, not disk
    space; recovery worktrees have no automatic deletion policy.
+Delivered clean trees now use native non-force removal after final host gates
+and a permanent `refs/hostctl/reclaimed/` HEAD pin. Holding native `HEAD.lock`
+protects detached HEAD publication during pinning and removal. Ignored build
+output is removed with the tree. Literal artifact-only trees first publish a
+verified bundle and archive the actual artifact inodes, then use the same
+non-force removal. Unknown content causes native refusal. Unique or dirty trees
+retain the full registered recovery behavior and report zero reclaimed bytes;
+artifact deletion reports measured bytes less retained archive bytes. Pins are
+never automatically pruned; retention needs a later reviewed change.
+
 4. **Throughput scales with backlog.** One `git worktree list` enumeration
    per repository is shared across a class's discovery and candidate gates
    (an invocation-scoped cache; apply-time rechecks keep probing live), so a

@@ -17,8 +17,8 @@ import (
 	"hostctl/internal/boundedexec"
 )
 
-// collectCompletion separates remote recovery from concluded work. A topic
-// branch remaining on a remote is not proof that its task has finished.
+// collectCompletion proves either default-branch delivery or exact live pushed
+// preservation. Both still require local-content, idle, and activity gates.
 // This runs only from the explicit writable judge, never from admission/apply.
 func collectCompletion(ctx context.Context, path string, e *Evidence) {
 	collectCompletionWith(ctx, path, "origin", e, git, githubPullRequests)
@@ -31,7 +31,7 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence, readGit func(context.Context, string, ...string) (string, error), readPulls func(context.Context, string, string) ([]pullRequestProof, error), opts CompletionOptions) {
 	e.Completion = "unresolved"
 	e.CompletionReason = "HEAD is not in the live prescribed remote default branch and no supported concluded-work proof is available"
-	advertised, err := readGit(ctx, path, "ls-remote", "--symref", "--quiet", remote, "HEAD")
+	advertised, err := readGit(ctx, path, "ls-remote", "--symref", "--quiet", remote, "refs/heads/*", "HEAD")
 	if err != nil {
 		e.Problem = "prescribed remote default branch evidence unavailable"
 		return
@@ -49,6 +49,17 @@ func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence
 	if defaultRef == "" || defaultHead == "" {
 		e.Problem = "prescribed remote did not identify a live default branch"
 		return
+	}
+	// An exact live pushed branch preserves this HEAD even when the default
+	// branch has not incorporated it. Idle/claim and local-content gates remain.
+	for _, line := range strings.Split(advertised, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == e.Head && strings.HasPrefix(fields[1], "refs/heads/") {
+			e.Completion = "concluded"
+			e.CompletionReason = "HEAD exactly equals a live prescribed remote branch"
+			e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s exact pushed branch %s preserves HEAD %s", remote, fields[1], e.Head))
+			return
+		}
 	}
 	// Resolving the live tip locally prevents a cached default branch from
 	// satisfying completion after a remote movement or failed fetch.

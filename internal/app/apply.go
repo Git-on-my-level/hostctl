@@ -729,6 +729,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						doRemove := remove
 						judgedRemoval := false
 						salvageBundle := ""
+						retainedRecovery := false
+						removalPin := ""
 						var cancelRemove context.CancelFunc
 						if directoryUnit {
 							removeTimeout := applyStageTimeout(true, budget.Deadline.Sub(a.Now()))
@@ -815,7 +817,10 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									if judged {
 										judgedRemoval = true
 										salvageRoot := ""
-										salvageOpts := vcs.SalvageOptions{}
+										salvageOpts := vcs.SalvageOptions{AllowDeliveredRemoval: true, IgnorableUntracked: current.Storage.Classes[action.Class].Destroy.IgnorableUntracked}
+										if c := current.Storage.Classes[action.Class]; c.VcsSynced != nil {
+											salvageOpts.Remote = c.VcsSynced.Remote
+										}
 										if c := current.Storage.Classes[action.Class]; c.Destroy != nil && c.Destroy.Salvage == "patch" {
 											salvageRoot = c.Destroy.SalvageRoot
 											if c.VcsSynced != nil {
@@ -833,15 +838,25 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 											doRemove = func(path string) error {
 												salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now(), salvageOpts)
 												salvageBundle = salvaged.Bundle
+												retainedRecovery = !salvaged.Removed
+												removalPin = salvaged.Pin
 												return err
 											}
 										} else {
 											doRemove = func(path string) error {
-												return vcs.RemoveLinkedJudgedContext(removeCtx, path)
+												removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, salvageOpts)
+												removalPin = removed.Pin
+												return err
 											}
 										}
 									} else {
-										doRemove = func(path string) error { return vcs.RemoveLinkedContext(removeCtx, path) }
+										doRemove = func(path string) error {
+											c := current.Storage.Classes[action.Class]
+											opts := vcs.SalvageOptions{Remote: c.VcsSynced.Remote, BeforeRemove: func(ctx context.Context, path string) error { return a.finalWorktreeGates(ctx, held, current, action) }}
+											removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, opts)
+											removalPin = removed.Pin
+											return err
+										}
 									}
 								}
 							}
@@ -908,9 +923,23 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							result.Mutated = true
 							report.MeasuredBytes = measuredBytes
 							report.Result = string(apply.ResultApplied)
-							if salvageBundle != "" {
+							if removalPin != "" {
+								report.Reason = "delivered tree removed without force; HEAD retained at " + removalPin
+							}
+							if salvageBundle != "" && retainedRecovery {
 								report.MeasuredBytes = 0
 								report.Reason = "active path reclaimed; complete registered recovery worktree retained at " + filepath.Join(salvageBundle, "worktree") + "; no disk bytes reclaimed"
+							}
+							if salvageBundle != "" && !retainedRecovery {
+								info, err := os.Lstat(salvageBundle)
+								if err != nil {
+									report.MeasuredBytes = 0
+								} else if preserved, err := a.measureReclaimable(applyParent, salvageBundle, info, true); err != nil {
+									report.MeasuredBytes = 0
+								} else {
+									report.MeasuredBytes = max(0, measuredBytes-preserved)
+								}
+								report.Reason += "; verified artifact archive retained at " + salvageBundle
 							}
 							if judgedRemoval {
 								_ = judgment.UpdateRefusal(action.Path, nil)
@@ -1060,8 +1089,10 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 	if !gate.Passed {
 		return fmt.Errorf("%s", gate.Reason)
 	}
-	if verdict := liveJudgedCompletion(ctx, class, action.Path, a.Now()); !verdict.safe {
-		return fmt.Errorf("%s", verdict.reason)
+	if class.Judgment != nil {
+		if verdict := liveJudgedCompletion(ctx, class, action.Path, a.Now()); !verdict.safe {
+			return fmt.Errorf("%s", verdict.reason)
+		}
 	}
 	// Enumerate expanded untracked paths even for a salvage class. Recapture
 	// below binds their bytes; unbundled admission may ignore only artifacts.
@@ -1091,7 +1122,11 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 	if !safety.Safe {
 		return fmt.Errorf("%s: %s", safety.Code, safety.Detail)
 	}
-	if safety.AdministrativeRoot != action.ExpectedAdministrativeRoot {
+	expectedAdmin := action.ExpectedAdministrativeRoot
+	if expectedAdmin == "" {
+		expectedAdmin, _ = vcs.AdminDirContext(ctx, action.Path)
+	}
+	if safety.AdministrativeRoot != expectedAdmin {
 		return fmt.Errorf("worktree administrative root changed")
 	}
 	if verdict := applyWorkspaceVerdict(held, source, action.Path, a.Now()); !verdict.safe {
@@ -1106,6 +1141,13 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 func liveJudgedCompletion(ctx context.Context, class config.Class, candidate string, now time.Time) applySafetyVerdict {
 	if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
 		return applySafetyVerdict{reason: "live completion remote is absent"}
+	}
+	delivery := vcs.DeliveredContext(ctx, candidate, class.VcsSynced.Remote)
+	if delivery.Status == vcs.SyncPassed {
+		return applySafetyVerdict{safe: true}
+	}
+	if delivery.Status == vcs.SyncIndeterminate {
+		return applySafetyVerdict{reason: "live delivery unavailable: " + delivery.Reason}
 	}
 	head, err := vcs.HeadCommitContext(ctx, candidate)
 	if err != nil {

@@ -176,15 +176,12 @@ func commonGitDirContext(ctx context.Context, gitDir string) (string, error) {
 	return filepath.Clean(common), nil
 }
 
-// RemoveLinked keeps the legacy API but refuses irreversible deletion. A host
-// storage lock does not exclude ordinary filesystem or Git writers. Callers
-// need a retained recovery destination to safely reclaim an active path.
+// RemoveLinked keeps the legacy API and removes only status-clean trees whose
+// HEAD is preserved by the live remote. Native non-force removal checks content.
 func RemoveLinked(path string) error { return RemoveLinkedContext(context.Background(), path) }
 func RemoveLinkedContext(ctx context.Context, path string) error {
-	if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
-		return err
-	}
-	return errors.New("worktree removal requires a retained recovery destination; worktree kept")
+	_, err := RemoveLinkedDeliveredContext(ctx, path, SalvageOptions{Remote: "origin"})
+	return err
 }
 
 // Judged admission never authorizes force-removal of an unbundled tree.

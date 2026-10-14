@@ -426,3 +426,22 @@ func TestCollectorCollectRemoteConcurrently(t *testing.T) {
 		t.Fatalf("unique=%+v", results[2])
 	}
 }
+
+func TestCompletionExactLivePushedBranch(t *testing.T) {
+	head, tip := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	e := Evidence{Head: head}
+	read := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[0] != "ls-remote" {
+			t.Fatalf("exact live pushed head needed no ancestry/API fallback: %v", args)
+		}
+		return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD\n" + head + "\trefs/heads/review", nil
+	}
+	pulls := func(context.Context, string, string) ([]pullRequestProof, error) {
+		t.Fatal("pushed preservation needed no GitHub fallback")
+		return nil, nil
+	}
+	collectCompletionOpts(t.Context(), "tree", "origin", &e, read, pulls, CompletionOptions{})
+	if e.Problem != "" || e.Completion != "concluded" {
+		t.Fatalf("exact pushed head withheld: %+v", e)
+	}
+}

@@ -1600,25 +1600,41 @@ recapture HEAD as well as untracked and tracked content and compare them with
 the bundle capture. A failed probe, timeout, changed HEAD or changed content
 keeps the active tree and reports the published recovery path.
 
-A storage lock does not exclude ordinary filesystem or Git writers. A final
-recapture therefore MUST NOT authorize recursive deletion or `--force` removal
-of a live registered worktree. After successful final gates and recapture,
-`git worktree move` relocates the complete tree to the bundle's `worktree/`
-child, retaining its registration and detached HEAD. Late files, index state,
-commits and writes through existing descriptors survive in that recovery tree.
-The destination MUST be absent, inside the private verified bundle; native
-move failure or timeout is reported as uncertain mutation with the recovery
-path. Cross-filesystem moves are refused by Git; no copy-and-delete fallback
-is permitted. No disk bytes are reported reclaimed by relocation. The report
-MUST distinguish reclamation of the active path from reclamation of disk space.
-Recovery trees MUST remain registered and MUST NOT be automatically deleted by
-salvage retention. Each published bundle contains the derived
-`.hostctl-retained-worktree` marker. Every storage removal MUST refuse a target
-within such a bundle or containing that marker, under a bounded filesystem
-probe; an incomplete probe keeps the target. Restoring them uses the native
-worktree move operation.
-Classes without a configured recovery destination keep their registered trees;
-judgment alone never authorizes forced removal.
+A storage lock does not exclude ordinary filesystem or Git writers. Delivered,
+status-clean trees MAY be deleted using plain `git worktree remove -- <path>`,
+never `--force`. Delivery means authoritative HEAD ancestry in the live default
+tip, exact HEAD-tree equality with that tip, or HEAD exactly matching a live
+pushed branch. Ignored content does not dirty status and is removed with the tree.
+After final host gates, apply MUST hold the native detached `HEAD.lock`, capture
+current HEAD and publish and verify a non-overwriting
+`refs/hostctl/reclaimed/<tree-id>` pin in the common repository before removal.
+The pin includes HEAD in its identity: reuse of a worktree path never overwrites
+an older pin. A commit arriving before lock acquisition is pinned; a detached
+commit after acquisition cannot update HEAD. Pins have no automatic expiry or
+pruning policy; a future retention change requires separate review.
+
+For delivered trees containing only prescribed literal untracked artifacts,
+apply MUST first durably publish and read back a verified bundle. It then moves
+exact artifact inodes into a protected archive using rooted directory descriptors,
+verifies their bytes, and uses the same pinned, non-force removal. Changed
+artifacts refuse removal and preserve their actual inode. Any other untracked
+file or tracked modification found by native Git refuses removal. Native Git's
+status check and directory deletion are not a filesystem transaction; activity
+and claim checks remain mandatory and no general writer exclusion is claimed.
+Reports deduct retained archive bytes from measured reclaimed content.
+
+Unique commits, tracked modifications and unknown untracked content MUST NOT
+be deleted. When patch recovery is configured, native `git worktree move` may
+relocate the complete tree to the verified bundle's `worktree/` child, retaining
+registration and detached HEAD. Late files, index state, commits and writes
+through existing descriptors survive there. Native move failure or timeout is
+reported as uncertain mutation with the recovery path. Cross-filesystem moves
+are refused; no copy-and-delete fallback is permitted. Relocation reports zero
+disk bytes reclaimed. Without a recovery destination these trees stay in place.
+Recovery trees MUST remain registered and MUST NOT be automatically deleted.
+Each published bundle contains `.hostctl-retained-worktree`; every storage
+removal refuses targets within such a bundle or containing that marker under a
+bounded probe. Restoring recovery trees uses native worktree move.
 
 Untracked status MUST enumerate individual files (`--untracked-files=all`). A
 literal directory pattern ending in `/` matches descendants of that directory,
@@ -1626,7 +1642,7 @@ never a same-named file; a file pattern never matches a collapsed directory.
 Config admits literal relative artifact paths and the narrow `*.marker` glob,
 not general source-matching globs. Every unbundled apply-time untracked probe
 fails closed. Patch bundles still refuse oversized, nonregular, hidden,
-filtered or distinct staged-and-unstaged content before relocation.
+filtered or distinct staged-and-unstaged content before artifact removal or relocation.
 
 Every authoritative ancestry probe MUST disable replace objects and grafts.
 Only symbolic-ref exit 1 proves a detached HEAD; all other errors are
