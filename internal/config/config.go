@@ -831,6 +831,16 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		}
 		rejectUnknown(c, object, path, item.allowed...)
 		switch item.key {
+		case "destroy":
+			// The decoded integer uses zero for omission; inspect presence here so
+			// explicit zero cannot silently disable a prescribed salvage age.
+			if raw, present := object["unique_work_salvage_after_hours"]; present {
+				if raw == nil {
+					c.add("config_type_invalid", "unique_work_salvage_after_hours must be an integer", path+"/unique_work_salvage_after_hours", nil)
+				} else if raw == float64(0) || raw == int64(0) {
+					c.add("config_value_out_of_range", "unique_work_salvage_after_hours must be at least 1 when present", path+"/unique_work_salvage_after_hours", raw)
+				}
+			}
 		case "judgment":
 			requireKeys(c, object, path, "authority_id", "document", "policy")
 			checkStrings(c, object, path, "authority_id", "document", "policy")

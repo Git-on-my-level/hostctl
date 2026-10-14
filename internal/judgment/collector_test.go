@@ -209,7 +209,7 @@ func TestCollectorGitReaderDoesNotSerializeRemoteReads(t *testing.T) {
 	started := make(chan struct{}, 2)
 	proceed := make(chan struct{})
 	readGit := func(_ context.Context, _ string, args ...string) (string, error) {
-		if len(args) == 5 && args[0] == "ls-remote" {
+		if len(args) == 6 && args[0] == "ls-remote" {
 			started <- struct{}{}
 			select {
 			case <-proceed:
@@ -229,7 +229,7 @@ func TestCollectorGitReaderDoesNotSerializeRemoteReads(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			reader := c.gitReaderWith(repo, readGit, nil)
-			if _, err := reader(context.Background(), "/tree", "ls-remote", "--symref", "--quiet", "origin", "HEAD"); err != nil {
+			if _, err := reader(context.Background(), "/tree", "ls-remote", "--symref", "--quiet", "origin", "refs/heads/*", "HEAD"); err != nil {
 				t.Errorf("reader: %v", err)
 			}
 		}()

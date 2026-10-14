@@ -173,7 +173,7 @@ func ageDays(at time.Time, now time.Time) int {
 	if at.IsZero() {
 		return 0
 	}
-	return int(now.Sub(at).Hours() / 24)
+	return max(0, int(now.Sub(at).Hours()/24))
 }
 
 func previewAgeDays(e judgment.Evidence) int {
@@ -181,7 +181,7 @@ func previewAgeDays(e judgment.Evidence) int {
 	if err != nil {
 		return 0
 	}
-	return int(time.Since(mtime).Hours() / 24)
+	return ageDays(mtime, time.Now())
 }
 
 // previewEvidence assembles the judgment evidence shape from read-only

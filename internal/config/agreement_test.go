@@ -549,3 +549,69 @@ func TestSupervisorUserPrescriptionRoundTripPreservesBytes(t *testing.T) {
 		t.Fatalf("round-trip reintroduced owner: %v", supervisor)
 	}
 }
+
+func TestUniqueWorkSalvageAgePresenceAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name           string
+		present        bool
+		value          any
+		withoutSalvage bool
+		valid          bool
+	}{
+		{name: "omitted", valid: true},
+		{name: "omitted_without_salvage", withoutSalvage: true, valid: true},
+		{name: "explicit_zero", present: true, value: 0},
+		{name: "explicit_zero_without_salvage", present: true, value: 0, withoutSalvage: true},
+		{name: "explicit_null", present: true},
+		{name: "positive", present: true, value: 1, valid: true},
+		{name: "positive_without_salvage", present: true, value: 1, withoutSalvage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				destroy := raw.(map[string]any)["destroy"].(map[string]any)
+				if tc.present {
+					destroy["unique_work_salvage_after_hours"] = tc.value
+				} else {
+					delete(destroy, "unique_work_salvage_after_hours")
+				}
+				if tc.withoutSalvage {
+					delete(destroy, "salvage")
+					delete(destroy, "salvage_root")
+				}
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagnostics := goVerdict(data)
+			ga := len(diagnostics) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, diagnostics)
+			}
+			if tc.present && tc.value == 0 && !hasDiagnosticCode(diagnostics, "config_value_out_of_range") {
+				t.Fatalf("explicit zero not diagnosed: %v", diagnostics)
+			}
+		})
+	}
+}
+
+func TestYAMLUniqueWorkSalvageAgeZeroDiagnostic(t *testing.T) {
+	// Exercise the real YAML decoder's integer representation. Other missing
+	// fields are irrelevant to this exact field-presence diagnostic.
+	_, diagnostics := decodeStorage([]byte("classes:\n  review:\n    destroy:\n      unique_work_salvage_after_hours: 0\n"))
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Code == "config_value_out_of_range" && diagnostic.Path == "/classes/review/destroy/unique_work_salvage_after_hours" {
+			return
+		}
+	}
+	t.Fatalf("YAML explicit zero lacks its range diagnostic: %v", diagnostics)
+}
