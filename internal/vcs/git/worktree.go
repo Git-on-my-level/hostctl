@@ -69,7 +69,7 @@ func run(dir string, args ...string) (string, error) {
 
 func runContext(ctx context.Context, dir string, args ...string) (string, error) {
 	// A repository hook or config that prompts would hang an unattended run.
-	out, err := boundedexec.Run(ctx, dir, append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), probeTimeout, gittool.Path, args...)
+	out, err := boundedexec.Run(ctx, dir, gittool.ReadEnv(), probeTimeout, gittool.Path, gittool.ReadArgs(args...)...)
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}

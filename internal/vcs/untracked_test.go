@@ -13,7 +13,7 @@ func TestUntrackedMatcherPatterns(t *testing.T) {
 		path      string
 		ignorable bool
 	}{
-		{".agent-brief", true},         // collapsed dir without slash
+		{".agent-brief", false},        // same-named file is not the artifact directory
 		{".agent-brief/", true},        // collapsed dir form porcelain prints
 		{".agent-brief/task.md", true}, // file inside the artifact directory
 		{"agent-brief.md", true},       // exact file
@@ -29,7 +29,7 @@ func TestUntrackedMatcherPatterns(t *testing.T) {
 			t.Errorf("Ignorable(%q)=%v want %v", tc.path, got, tc.ignorable)
 		}
 	}
-	if m.AllIgnorable([]string{".agent-brief", "agent-brief.md"}) != true {
+	if m.AllIgnorable([]string{".agent-brief/task.md", "agent-brief.md"}) != true {
 		t.Fatal("all-artifact set must be ignorable")
 	}
 	if m.AllIgnorable([]string{".agent-brief", "real-notes.md"}) != false {
@@ -43,7 +43,7 @@ func TestUntrackedMatcherPatterns(t *testing.T) {
 	}
 }
 
-func TestUntrackedPathsContextListsCollapsedDirectories(t *testing.T) {
+func TestUntrackedPathsContextExpandsDirectories(t *testing.T) {
 	clone, _ := syncedFixture(t)
 	if err := os.MkdirAll(filepath.Join(clone, ".agent-brief"), 0o755); err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestUntrackedPathsContextListsCollapsedDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{".agent-brief": true, "scratch.txt": true}
+	want := map[string]bool{".agent-brief/task.md": true, "scratch.txt": true}
 	if len(paths) != len(want) {
 		t.Fatalf("untracked paths %v want keys of %v", paths, want)
 	}
@@ -72,5 +72,34 @@ func TestUntrackedPathsContextListsCollapsedDirectories(t *testing.T) {
 func TestUntrackedPathsContextFailsClosed(t *testing.T) {
 	if _, err := UntrackedPathsContext(context.Background(), filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Fatal("a probe outside any repository must fail, not report empty")
+	}
+}
+
+func TestArtifactFilePatternNeverHidesCollapsedSourceDirectory(t *testing.T) {
+	clone, _ := syncedFixture(t)
+	if err := os.Mkdir(filepath.Join(clone, "build"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clone, "build", "main.go"), []byte("unique source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clone, ".agent-brief"), []byte("unique same-named file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := UntrackedPathsContext(context.Background(), clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := CompileUntrackedMatcher([]string{"build", ".agent-brief/"})
+	if len(paths) != 2 || m.AllIgnorable(paths) {
+		t.Fatalf("source hidden by artifact patterns: %v", paths)
+	}
+	for _, path := range paths {
+		if m.Ignorable(path) {
+			t.Fatalf("unique path %q ignored", path)
+		}
+	}
+	if CompileUntrackedMatcher([]string{"build"}).Ignorable("build/") {
+		t.Fatal("file pattern matched directory")
 	}
 }

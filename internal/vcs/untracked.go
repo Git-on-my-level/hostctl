@@ -12,14 +12,13 @@ import (
 )
 
 // UntrackedPathsContext lists the untracked, non-ignored paths Git reports for
-// the worktree at path, in the collapsed form `git status --porcelain` prints:
-// a wholly untracked directory appears once as "dir/", never per file. The
+// the worktree at path, expanding directories into their individual files. The
 // probe is read-only and bounded; a failure is an error, never an empty list.
 func UntrackedPathsContext(ctx context.Context, path string) ([]string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 10*time.Second, gittool.Path, "-C", path, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames")
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 10*time.Second, gittool.Path, "-C", path, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +33,7 @@ func UntrackedPathsContext(ctx context.Context, path string) ([]string, error) {
 		if len(entry) < 4 || entry[0] != '?' || entry[1] != '?' || entry[2] != ' ' {
 			continue
 		}
-		rel := strings.TrimSuffix(entry[3:], "/")
+		rel := entry[3:]
 		if rel == "" {
 			continue
 		}
@@ -48,7 +47,7 @@ func UntrackedPathsContext(ctx context.Context, path string) ([]string, error) {
 //
 //   - a pattern ending in "/" matches that directory and everything under it;
 //   - any other pattern is a single-segment-aware filepath.Match against the
-//     collapsed untracked path ("*" and "?" never cross "/").
+//     untracked file path ("*" and "?" never cross "/").
 //
 // An untracked path that matches nothing is unique content and still keeps a
 // destroy-scoped worktree.
@@ -65,25 +64,26 @@ func CompileUntrackedMatcher(patterns []string) *UntrackedMatcher {
 // Empty reports whether no allowlist is configured.
 func (m *UntrackedMatcher) Empty() bool { return m == nil || len(m.patterns) == 0 }
 
-// Ignorable reports whether one collapsed untracked path matches the allowlist.
+// Ignorable reports whether one untracked file path matches the allowlist.
 func (m *UntrackedMatcher) Ignorable(rel string) bool {
 	if m.Empty() {
 		return false
 	}
-	rel = strings.TrimSuffix(rel, "/")
 	if rel == "" {
 		return false
 	}
 	for _, pattern := range m.patterns {
 		if strings.HasSuffix(pattern, "/") {
 			dir := strings.TrimSuffix(pattern, "/")
-			if dir != "" && (rel == dir || strings.HasPrefix(rel, dir+"/")) {
+			if dir != "" && strings.HasPrefix(rel, dir+"/") {
 				return true
 			}
 			continue
 		}
-		if ok, err := filepath.Match(pattern, rel); err == nil && ok {
-			return true
+		if !strings.HasSuffix(rel, "/") {
+			if ok, err := filepath.Match(pattern, rel); err == nil && ok {
+				return true
+			}
 		}
 	}
 	return false

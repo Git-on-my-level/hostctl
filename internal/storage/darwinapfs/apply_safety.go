@@ -233,11 +233,20 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 	}, "implementation", "darwin-git-worktree-apply-recheck@1", "guarantee")
 	capability.Constraints["active_claim_apply_recheck"] = constraint(map[string]any{
 		"protocol":              "claims-v1",
-		"read_scope":            "once_per_candidate_immediately_before_apply",
+		"read_scope":            "per_candidate_and_again_after_salvage_before_mutation",
 		"admission":             "fresh_covering_unclaimed_answer",
 		"coordination_required": false,
 		"failure_mode":          "closed",
-	}, "implementation", "hostctl-claims-apply-recheck@2", "guarantee")
+	}, "implementation", "hostctl-claims-apply-recheck@3", "guarantee")
+	capability.Constraints["reclaim_recoverability"] = constraint(map[string]any{
+		"mechanism":            "verified_patch_bundle_and_complete_registered_recovery_worktree",
+		"requires":             "reviewed_destroy_salvage_root_on_same_filesystem",
+		"force_removal":        false,
+		"late_writes":          "retained_with_original_inodes_and_detached_HEAD_registration",
+		"disk_bytes_reclaimed": 0,
+		"retention":            "protected_from_automatic_deletion",
+		"failure_mode":         "closed_or_reported_native_mutation_uncertainty",
+	}, "implementation", "hostctl-retained-worktree-recovery@1", "guarantee")
 	capability.Constraints["ignored_copies_of_primary"] = constraint(map[string]any{
 		"opt_in":          "destroy.ignored_copies_of: primary_worktree",
 		"reference":       "verified_primary_checkout_of_the_shared_repository",

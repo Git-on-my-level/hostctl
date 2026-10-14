@@ -63,13 +63,18 @@ func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence
 		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s default branch %s %s contains %s", remote, defaultRef, defaultHead, e.Head))
 		return
 	}
-	// Squash and rebase merges do not preserve HEAD. A patch-id match against
-	// the live default tip is concluded work; a unique patch is not. This does
-	// not consult GitHub, so a metadata outage cannot hide a landed squash.
+	// History patch IDs do not prove delivery at the current tip: they ignore
+	// whitespace, skip merge resolutions, and survive reverts. Conservatively
+	// admit rewritten history only when the complete trees are byte-identical.
 	if opts.PatchEquivalence {
-		if equivalent, citation, err := patchEquivalent(ctx, path, remote, defaultRef, defaultHead, e.Head, readGit); err == nil && equivalent {
+		equivalent, citation, err := tipTreeEquivalent(ctx, path, remote, defaultRef, defaultHead, e.Head, readGit)
+		if err != nil {
+			e.Problem = "live default branch tip-tree evidence unavailable: " + err.Error()
+			return
+		}
+		if equivalent {
 			e.Completion = "concluded"
-			e.CompletionReason = "every unique commit is patch-equivalent to the live prescribed remote default branch"
+			e.CompletionReason = "HEAD tree is identical to the live prescribed remote default branch tip tree"
 			e.RemoteEvidence = append(e.RemoteEvidence, citation)
 			return
 		}
@@ -109,7 +114,7 @@ func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence
 		}
 	}
 	for _, p := range proofs {
-		if p.State != "closed" || p.MergedAt == "" || !objectID(p.MergeSHA) {
+		if p.State != "closed" || p.MergedAt == "" || !objectID(p.MergeSHA) || p.HeadSHA != e.Head {
 			continue
 		}
 		if _, err := time.Parse(time.RFC3339, p.MergedAt); err != nil {
@@ -127,16 +132,6 @@ func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence
 		if len(fields) != 2 || fields[0] != p.HeadSHA || fields[1] != ref {
 			continue
 		}
-		if p.HeadSHA != e.Head {
-			preserved, err := ancestorWith(ctx, path, e.Head, p.HeadSHA, readGit)
-			if err != nil {
-				e.Problem = "merged pull request original head ancestry unavailable"
-				return
-			}
-			if !preserved {
-				continue
-			}
-		}
 		merged, err := ancestorWith(ctx, path, p.MergeSHA, defaultHead, readGit)
 		if err != nil {
 			e.Problem = "merged pull request ancestry unavailable"
@@ -145,47 +140,44 @@ func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence
 		if !merged {
 			continue
 		}
+		equal, _, err := tipTreeEquivalent(ctx, path, remote, defaultRef, defaultHead, e.Head, readGit)
+		if err != nil {
+			e.Problem = "merged pull request tip-tree evidence unavailable: " + err.Error()
+			return
+		}
+		if !equal {
+			continue
+		}
 		e.Completion = "concluded"
-		e.CompletionReason = "HEAD is preserved by a merged pull request whose merge is in the live default branch"
-		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s merged pull request %s#%d head %s advertised via %s contains candidate HEAD %s; merge %s contained in %s %s; merged_at %s", remote, repo, p.Number, p.HeadSHA, ref, e.Head, p.MergeSHA, defaultRef, defaultHead, p.MergedAt))
+		e.CompletionReason = "exact HEAD is preserved by a merged pull request and its tree equals the live default tip"
+		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s merged pull request %s#%d exact head %s advertised via %s equals candidate HEAD %s; tip tree identical; merge %s contained in %s %s; merged_at %s", remote, repo, p.Number, p.HeadSHA, ref, e.Head, p.MergeSHA, defaultRef, defaultHead, p.MergedAt))
 		return
 	}
-	e.CompletionReason = "no merged pull request with an advertised head preserving this HEAD and a preserved merge"
+	e.CompletionReason = "no merged pull request with exact advertised HEAD, preserved merge, and identical live tip tree"
 }
 
-func patchEquivalent(ctx context.Context, path, remote, defaultRef, defaultHead, head string, readGit func(context.Context, string, ...string) (string, error)) (bool, string, error) {
+// tipTreeEquivalent deliberately requires whole-tree equality rather than
+// inferring patch inclusion. Extra tip edits may retain a delivered tree; a
+// revert, whitespace difference, or unique merge resolution cannot pass.
+func tipTreeEquivalent(ctx context.Context, path, remote, defaultRef, defaultHead, head string, readGit func(context.Context, string, ...string) (string, error)) (bool, string, error) {
 	if !objectID(defaultHead) || !objectID(head) {
 		return false, "", errors.New("invalid Git object identity")
 	}
-	out, err := readGit(ctx, path, "cherry", defaultHead, head)
+	local, err := readGit(ctx, path, "rev-parse", "--verify", head+"^{tree}")
 	if err != nil {
 		return false, "", err
 	}
-	equivalent, unique := 0, 0
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "hint:") {
-			// Apple Git leaks graft-deprecation advice onto stdout even with
-			// advice.graftFileDeprecated=false; it is machinery noise, not a
-			// cherry verdict. Every other line stays strictly parsed.
-			continue
-		}
-		switch line[0] {
-		case '-':
-			equivalent++
-		case '+':
-			unique++
-		default:
-			return false, "", errors.New("unrecognized cherry line")
-		}
+	tip, err := readGit(ctx, path, "rev-parse", "--verify", defaultHead+"^{tree}")
+	if err != nil {
+		return false, "", err
 	}
-	// Empty output is not proof. Ancestry already failed, so a silent cherry
-	// is an incomplete object graph, not a landed squash.
-	if unique > 0 || equivalent == 0 {
+	if !objectID(local) || !objectID(tip) {
+		return false, "", errors.New("invalid Git tree identity")
+	}
+	if local != tip {
 		return false, "", nil
 	}
-	citation := fmt.Sprintf("%s patch-equivalent: %d commit(s) reachable from %s and not from %s %s are patch-equivalent to that tip and none are unique", remote, equivalent, head, defaultRef, defaultHead)
-	return true, citation, nil
+	return true, fmt.Sprintf("%s tip-tree equality: HEAD %s and live %s %s have identical tree %s", remote, head, defaultRef, defaultHead, tip), nil
 }
 
 func ancestorWith(ctx context.Context, path, head, tip string, readGit func(context.Context, string, ...string) (string, error)) (bool, error) {

@@ -128,3 +128,44 @@ func TestInspectReportsUntrackedWithoutDirtying(t *testing.T) {
 		t.Fatalf("untracked file should leave the tree clean but be reported: %+v", state)
 	}
 }
+
+func TestSyncedNeverUsesReplacementOrGraftContainment(t *testing.T) {
+	for _, kind := range []string{"replacement", "graft"} {
+		t.Run(kind, func(t *testing.T) {
+			clone, _ := syncedFixture(t)
+			base, err := gitOut(clone, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gitFixture(t, clone, "checkout", "-q", "--orphan", "unique")
+			gitFixture(t, clone, "commit", "--allow-empty", "-qm", "unpublished orphan")
+			head, err := gitOut(clone, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gitFixture(t, clone, "checkout", "-q", "--detach", head)
+			gitFixture(t, clone, "branch", "-D", "unique")
+			if kind == "replacement" {
+				gitFixture(t, clone, "replace", "--graft", base, head)
+			} else {
+				if err := os.WriteFile(filepath.Join(clone, ".git", "info", "grafts"), []byte(base+" "+head+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gitFixture(t, clone, "merge-base", "--is-ancestor", head, base)
+			if v := Synced(clone, "origin"); v.Status != SyncFailed {
+				t.Fatalf("fabricated containment passed: %+v", v)
+			}
+		})
+	}
+}
+
+func TestSymbolicRefFailureIsNotDetached(t *testing.T) {
+	clone, _ := syncedFixture(t)
+	if err := os.WriteFile(filepath.Join(clone, ".git", "HEAD"), []byte("broken HEAD\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if v := Synced(clone, "origin"); v.Status != SyncIndeterminate {
+		t.Fatalf("failed symbolic-ref misclassified: %+v", v)
+	}
+}

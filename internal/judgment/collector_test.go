@@ -34,14 +34,14 @@ func TestCollectorSharesCompletePRAdvertisementAcrossCandidateHeads(t *testing.T
 			plainReads++
 			return "uncached", nil
 		case "merge-base":
-			if (args[2] == first || args[2] == second) && args[3] == tip {
+			if (args[2] == first || args[2] == second || args[2] == prhead) && args[3] == tip {
 				return "", negativeAncestry(t)
 			}
 			return "", nil
 		case "remote":
 			return "git@github.com:owner/repo.git", nil
-		case "cherry":
-			return "+ " + strings.Repeat("e", 40), nil
+		case "rev-parse":
+			return strings.Repeat("f", 40), nil
 		}
 		t.Fatalf("unexpected read %v", args)
 		return "", nil
@@ -51,10 +51,16 @@ func TestCollectorSharesCompletePRAdvertisementAcrossCandidateHeads(t *testing.T
 	}
 	c := NewCollector()
 	reader := c.gitReaderWith("common:origin:url-digest", readGit, readRefs)
-	for _, head := range []string{first, second} {
+	for _, head := range []string{first, second, prhead} {
 		e := Evidence{Head: head, RemoteEvidence: []string{}}
-		collectCompletionWith(ctx, "/tree", "origin", &e, reader, pulls)
-		want := fmt.Sprintf("origin merged pull request owner/repo#42 head %s advertised via refs/pull/42/head contains candidate HEAD %s; merge %s contained in refs/heads/main %s; merged_at 2026-09-06T08:28:09Z", prhead, head, merge, tip)
+		collectCompletionOpts(ctx, "/tree", "origin", &e, reader, pulls, CompletionOptions{GitHubPulls: true})
+		want := fmt.Sprintf("origin merged pull request owner/repo#42 exact head %s advertised via refs/pull/42/head equals candidate HEAD %s; tip tree identical; merge %s contained in refs/heads/main %s; merged_at 2026-09-06T08:28:09Z", prhead, head, merge, tip)
+		if head != prhead {
+			if e.Completion == "concluded" {
+				t.Fatal("descendant PR head concluded earlier candidate")
+			}
+			continue
+		}
 		if e.Completion != "concluded" || len(e.RemoteEvidence) != 1 || e.RemoteEvidence[0] != want {
 			t.Fatalf("completion/citation changed: %+v", e)
 		}
@@ -144,9 +150,9 @@ func TestCollectorAdvertisementFailuresNeverBecomeCompletion(t *testing.T) {
 			}
 			reader := NewCollector().gitReaderWith("authority", read, readRefs)
 			e := Evidence{Head: head, StateDigest: strings.Repeat("0", 64), Status: "## topic", RemoteEvidence: []string{}}
-			collectCompletionWith(context.Background(), "/tree", "origin", &e, reader, func(context.Context, string, string) ([]pullRequestProof, error) {
+			collectCompletionOpts(context.Background(), "/tree", "origin", &e, reader, func(context.Context, string, string) ([]pullRequestProof, error) {
 				return []pullRequestProof{{Number: 42, State: "closed", HeadSHA: head, MergeSHA: merge, MergedAt: "2026-09-06T08:28:09Z"}}, nil
-			})
+			}, CompletionOptions{GitHubPulls: true})
 			v, _ := HostVerdict(e)
 			if e.Completion == "concluded" || v.Decision == "reclaim" || strings.Contains(e.Problem, "provider diagnostic") {
 				t.Fatalf("invalid advertisement admitted or leaked: %+v %+v", e, v)

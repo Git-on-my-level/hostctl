@@ -609,9 +609,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						break
 					}
 				}
-				if action.Scope == storageplan.ScopeAdministrative && current.Storage != nil && current.Storage.Classes[action.Class].Judgment != nil {
+				if action.Scope == storageplan.ScopeAdministrative {
 					report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-					report.Reason = "worktree_admin_owned: judged worktree administrative state is owned by non-force git worktree remove; it is never unlinked separately"
+					report.Reason = "worktree_admin_owned: registered worktree administrative state is owned by native Git; it is never unlinked separately"
 					break
 				}
 				stat, ok := info.Sys().(*syscall.Stat_t)
@@ -802,7 +802,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 										report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
 										break
 									}
-									// Leftover worktree_reclaim: keep directory-unit rm. Never git worktree remove.
+									// Missing registration cannot establish recoverable work. Never
+									// let an old plan authorize rm of an unregistered tree.
+									doRemove = func(string) error { return fmt.Errorf("worktree registration is absent; worktree kept") }
 								} else {
 									judged := false
 									if current.Storage != nil {
@@ -819,6 +821,13 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 											if c.VcsSynced != nil {
 												salvageOpts.Remote = c.VcsSynced.Remote
 											}
+										}
+										salvageOpts.BeforeRemove = func(ctx context.Context, path string) error {
+											fresh, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+											if configChanged(source, fresh) {
+												return fmt.Errorf("prescription changed during salvage")
+											}
+											return a.finalWorktreeGates(ctx, held, fresh, action)
 										}
 										if salvageRoot != "" {
 											doRemove = func(path string) error {
@@ -881,7 +890,10 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								refusalDigest = snap.StateDigest
 							}
 						}
-						removeErr := doRemove(action.Path)
+						removeErr := vcs.CheckRetainedRecoveryContext(applyParent, action.Path)
+						if removeErr == nil {
+							removeErr = doRemove(action.Path)
+						}
 						if cancelRemove != nil {
 							cancelRemove()
 						}
@@ -897,7 +909,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							report.MeasuredBytes = measuredBytes
 							report.Result = string(apply.ResultApplied)
 							if salvageBundle != "" {
-								report.Reason = "unique local content salvaged to " + salvageBundle
+								report.MeasuredBytes = 0
+								report.Reason = "active path reclaimed; complete registered recovery worktree retained at " + filepath.Join(salvageBundle, "worktree") + "; no disk bytes reclaimed"
 							}
 							if judgedRemoval {
 								_ = judgment.UpdateRefusal(action.Path, nil)
@@ -1005,7 +1018,10 @@ func applyTimeSyncVerdictAt(class config.Class, candidate string, now time.Time)
 	}
 	if class.Judgment != nil {
 		gate := storageeval.RecheckCandidate(candidate, class, now)
-		return applySafetyVerdict{safe: gate.Passed, reason: gate.Reason}
+		if !gate.Passed {
+			return applySafetyVerdict{reason: gate.Reason}
+		}
+		return liveJudgedCompletion(context.Background(), class, candidate, now)
 	}
 	leftover, err := vcs.UnregisteredLeftover(candidate)
 	if err != nil {
@@ -1025,6 +1041,95 @@ func applyTimeSyncVerdictAt(class config.Class, candidate string, now time.Time)
 		return applySafetyVerdict{safe: false, reason: fmt.Sprintf("apply_time_vcs_synced_%s: %s", verdict.Status, verdict.Reason)}
 	}
 	return applySafetyVerdict{safe: true}
+}
+
+// finalWorktreeGates runs after bundle IO under the same held storage lock as
+// admission. No earlier candidate cache may substitute for these live reads.
+func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, source config.Source, action storageplan.Action) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if source.Storage == nil {
+		return fmt.Errorf("storage prescription is absent")
+	}
+	class, ok := source.Storage.Classes[action.Class]
+	if !ok || class.Destroy == nil {
+		return fmt.Errorf("worktree class or destroy policy is absent")
+	}
+	gate := storageeval.RecheckCandidate(action.Path, class, a.Now())
+	if !gate.Passed {
+		return fmt.Errorf("%s", gate.Reason)
+	}
+	if verdict := liveJudgedCompletion(ctx, class, action.Path, a.Now()); !verdict.safe {
+		return fmt.Errorf("%s", verdict.reason)
+	}
+	// Enumerate expanded untracked paths even for a salvage class. Recapture
+	// below binds their bytes; unbundled admission may ignore only artifacts.
+	paths, err := vcs.UntrackedPathsContext(ctx, action.Path)
+	if err != nil {
+		return err
+	}
+	if class.Destroy.Salvage != "patch" {
+		if !vcs.CompileUntrackedMatcher(class.Destroy.IgnorableUntracked).AllIgnorable(paths) {
+			return fmt.Errorf("unique untracked content; worktree kept")
+		}
+	}
+	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree"}
+	if class.VcsSynced != nil {
+		options.Remote = class.VcsSynced.Remote
+	}
+	var safety model.ApplySafety
+	if prober, ok := a.Storage.(StorageWorktreeSafetyOptionsProber); ok {
+		safety = prober.ProbeWorktreeApplySafetyOptions(ctx, action.Path, options)
+	} else if prober, ok := a.Storage.(interface {
+		ProbeJudgedWorktreeApplySafety(string) model.ApplySafety
+	}); ok && !options.IgnoredCopiesOfPrimary {
+		safety = prober.ProbeJudgedWorktreeApplySafety(action.Path)
+	} else {
+		return fmt.Errorf("final worktree activity probe unavailable")
+	}
+	if !safety.Safe {
+		return fmt.Errorf("%s: %s", safety.Code, safety.Detail)
+	}
+	if safety.AdministrativeRoot != action.ExpectedAdministrativeRoot {
+		return fmt.Errorf("worktree administrative root changed")
+	}
+	if verdict := applyWorkspaceVerdict(held, source, action.Path, a.Now()); !verdict.safe {
+		return fmt.Errorf("%s", verdict.reason)
+	}
+	if verdict := applyTimeClaimVerdict(source, action.Class, action.Path, a.Now()); !verdict.safe {
+		return fmt.Errorf("%s", verdict.reason)
+	}
+	return ctx.Err()
+}
+
+func liveJudgedCompletion(ctx context.Context, class config.Class, candidate string, now time.Time) applySafetyVerdict {
+	if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
+		return applySafetyVerdict{reason: "live completion remote is absent"}
+	}
+	head, err := vcs.HeadCommitContext(ctx, candidate)
+	if err != nil {
+		return applySafetyVerdict{reason: "live completion head unavailable: " + err.Error()}
+	}
+	opts := judgment.CompletionOptions{}
+	if class.VcsSynced.MergedWork != nil {
+		opts.PatchEquivalence = class.VcsSynced.MergedWork.PatchEquivalence
+		opts.GitHubPulls = class.VcsSynced.MergedWork.GitHubPulls
+	}
+	completion := judgment.NewCollector().Completion(ctx, candidate, class.VcsSynced.Remote, head, opts)
+	if completion.Problem != "" {
+		return applySafetyVerdict{reason: "live completion unavailable: " + completion.Problem}
+	}
+	if completion.State == "concluded" {
+		return applySafetyVerdict{safe: true}
+	}
+	if completion.State == "unresolved" && class.Destroy != nil && class.Destroy.Salvage == "patch" && class.Destroy.UniqueWorkSalvageAfterHours > 0 {
+		info, err := os.Lstat(candidate)
+		if err == nil && now.Sub(info.ModTime()) >= time.Duration(class.Destroy.UniqueWorkSalvageAfterHours)*time.Hour {
+			return applySafetyVerdict{safe: true}
+		}
+	}
+	return applySafetyVerdict{reason: "live completion is " + completion.State + "; worktree kept"}
 }
 
 func ensureJournalDirectory(path string) error {

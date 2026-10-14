@@ -110,10 +110,10 @@ func TestConcludedEvidenceRequiresExactMergedAndPreservedProofs(t *testing.T) {
 						return "", negativeAncestry(t)
 					}
 					return "", nil
-				case "cherry":
+				case "rev-parse":
 					// Existing cases must not conclude via patch-id. A landed
 					// squash is covered by TestPatchEquivalentSquashConcludes.
-					return "+ " + strings.Repeat("e", 40), nil
+					return strings.Repeat("e", 40), nil
 				case "remote":
 					if kind == "unsupported_host" {
 						return "ssh://git@enterprise.example/owner/repo.git", nil
@@ -124,9 +124,9 @@ func TestConcludedEvidenceRequiresExactMergedAndPreservedProofs(t *testing.T) {
 				return "", nil
 			}
 			e := Evidence{Path: "/work", Head: head, StateDigest: Digest([]byte("state")), Status: "## topic", RemoteEvidence: []string{"origin contains topic"}}
-			collectCompletionWith(context.Background(), e.Path, "origin", &e, read, pulls)
+			collectCompletionOpts(context.Background(), e.Path, "origin", &e, read, pulls, CompletionOptions{GitHubPulls: true})
 			v, decided := HostVerdict(e)
-			want := kind == "merged_squash" || kind == "ancestor_head" || kind == "default_ancestor"
+			want := kind == "merged_squash" || kind == "default_ancestor"
 			if (e.Completion == "concluded") != want || !decided || (v.Decision == "reclaim") != want {
 				t.Fatalf("%+v verdict=%+v", e, v)
 			}
@@ -147,7 +147,7 @@ func TestConcludedEvidenceRequiresExactMergedAndPreservedProofs(t *testing.T) {
 	}
 }
 
-func TestPatchEquivalentSquashConcludesWithoutPreservingHEAD(t *testing.T) {
+func TestIdenticalTipTreeConcludesWithoutPreservingHEAD(t *testing.T) {
 	head := strings.Repeat("a", 40)
 	tip := strings.Repeat("c", 40)
 	read := func(_ context.Context, _ string, args ...string) (string, error) {
@@ -156,11 +156,8 @@ func TestPatchEquivalentSquashConcludesWithoutPreservingHEAD(t *testing.T) {
 			return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD", nil
 		case "merge-base":
 			return "", negativeAncestry(t)
-		case "cherry":
-			if args[1] != tip || args[2] != head {
-				t.Fatalf("cherry args %v", args)
-			}
-			return "- " + head, nil
+		case "rev-parse":
+			return strings.Repeat("e", 40), nil
 		default:
 			t.Fatalf("unexpected git args %v", args)
 		}
@@ -176,7 +173,7 @@ func TestPatchEquivalentSquashConcludesWithoutPreservingHEAD(t *testing.T) {
 	if e.Completion != "concluded" || !decided || v.Decision != "reclaim" {
 		t.Fatalf("%+v verdict=%+v", e, v)
 	}
-	if len(e.RemoteEvidence) != 1 || !strings.Contains(e.RemoteEvidence[0], "patch-equivalent") {
+	if len(e.RemoteEvidence) != 1 || !strings.Contains(e.RemoteEvidence[0], "tip-tree equality") {
 		t.Fatalf("citation %v", e.RemoteEvidence)
 	}
 }
@@ -190,8 +187,11 @@ func TestUniquePatchIsNotASquash(t *testing.T) {
 			return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD", nil
 		case "merge-base":
 			return "", negativeAncestry(t)
-		case "cherry":
-			return "+ " + head, nil
+		case "rev-parse":
+			if args[2] == head+"^{tree}" {
+				return strings.Repeat("e", 40), nil
+			}
+			return strings.Repeat("f", 40), nil
 		case "remote":
 			return "git@github.com:owner/repo.git", nil
 		default:
@@ -318,7 +318,9 @@ func TestCollectorCachesRemoteFactsButSnapshotsEachLocalTree(t *testing.T) {
 	for _, path := range []string{one, two, unique} {
 		run(main, "worktree", "add", "-qb", filepath.Base(path), path)
 	}
-	run(unique, "commit", "--allow-empty", "-qm", "unique unpublished task")
+	os.WriteFile(filepath.Join(unique, "unique.txt"), []byte("unpublished\n"), 0600)
+	run(unique, "add", "unique.txt")
+	run(unique, "commit", "-qm", "unique unpublished task")
 	c := NewCollector()
 	first := c.CollectRemote(context.Background(), one, "authority")
 	if first.Completion != "concluded" || first.Problem != "" {
@@ -399,7 +401,9 @@ func TestCollectorCollectRemoteConcurrently(t *testing.T) {
 	for _, path := range []string{one, two, unique} {
 		run(main, "worktree", "add", "-qb", filepath.Base(path), path)
 	}
-	run(unique, "commit", "--allow-empty", "-qm", "unique unpublished task")
+	os.WriteFile(filepath.Join(unique, "unique.txt"), []byte("unpublished\n"), 0600)
+	run(unique, "add", "unique.txt")
+	run(unique, "commit", "-qm", "unique unpublished task")
 	c := NewCollector()
 	paths := []string{one, two, unique}
 	results := make([]Evidence, len(paths))

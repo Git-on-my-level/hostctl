@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"hostctl/internal/vcs/gittool"
 )
@@ -41,15 +42,18 @@ func TestWorktreeRegistrationAndRemovalUsePinnedGit(t *testing.T) {
 	if err != nil || !registered {
 		t.Fatalf("pinned registration check = %v, %v", registered, err)
 	}
-	if err := RemoveLinked(linked); err != nil {
-		t.Fatalf("pinned no-force worktree removal failed: %v", err)
+	if err := RemoveLinked(linked); err == nil {
+		t.Fatal("unretained tree was deleted")
+	}
+	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), linked, filepath.Join(root, "salvage"), time.Now(), SalvageOptions{}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Lstat(linked); !os.IsNotExist(err) {
 		t.Fatalf("linked worktree still exists after removal: %v", err)
 	}
 }
 
-func TestRemoveLinkedJudgedForcesUntrackedOnly(t *testing.T) {
+func TestRemoveLinkedJudgedNeverForcesWithoutRecovery(t *testing.T) {
 	if _, err := os.Stat(gittool.Path); err != nil {
 		t.Skipf("pinned Git is unavailable: %v", err)
 	}
@@ -87,11 +91,11 @@ func TestRemoveLinkedJudgedForcesUntrackedOnly(t *testing.T) {
 	if err := RemoveLinked(untracked); err == nil {
 		t.Fatal("no-force remove deleted an untracked leftover")
 	}
-	if err := RemoveLinkedJudgedContext(context.Background(), untracked); err != nil {
-		t.Fatalf("judged remove should force untracked leftover: %v", err)
+	if err := RemoveLinkedJudgedContext(context.Background(), untracked); err == nil {
+		t.Fatal("untracked content removed without recovery")
 	}
-	if _, err := os.Lstat(untracked); !os.IsNotExist(err) {
-		t.Fatalf("untracked leftover still exists: %v", err)
+	if _, err := os.Stat(filepath.Join(untracked, "scratch.txt")); err != nil {
+		t.Fatal(err)
 	}
 	if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
 		t.Fatal("judged remove forced a tracked dirty tree")
@@ -99,8 +103,8 @@ func TestRemoveLinkedJudgedForcesUntrackedOnly(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dirty, "tracked.txt")); err != nil {
 		t.Fatal("tracked dirty content lost")
 	}
-	if err := RemoveLinkedJudgedContext(context.Background(), clean); err != nil {
-		t.Fatalf("judged remove of a clean tree: %v", err)
+	if err := RemoveLinkedJudgedContext(context.Background(), clean); err == nil {
+		t.Fatal("clean tree removed without recovery destination")
 	}
 }
 

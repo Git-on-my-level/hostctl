@@ -29,7 +29,13 @@ func TestStoragePreviewReportsDecisionsAndReasons(t *testing.T) {
 	}
 	clean := add("clean")
 	unpushed := add("unpushed")
-	cmd := exec.Command(gittool.Path, "-C", unpushed, "commit", "-q", "--allow-empty", "-m", "local only")
+	if err := os.WriteFile(filepath.Join(unpushed, "unique.txt"), []byte("unique unpublished work\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(gittool.Path, "-C", unpushed, "add", "unique.txt").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v %s", err, out)
+	}
+	cmd := exec.Command(gittool.Path, "-C", unpushed, "commit", "-q", "-m", "local only")
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatalf("%v %s", e, b)

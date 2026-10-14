@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -63,6 +63,10 @@ func SyncedContext(ctx context.Context, path, remote string) SyncVerdict {
 	if _, err := gitOutContext(ctx, path, "symbolic-ref", "-q", "HEAD"); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return SyncVerdict{SyncIndeterminate, "the symbolic-ref probe did not complete before the deadline"}
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return SyncVerdict{SyncIndeterminate, "the symbolic-ref probe failed: " + err.Error()}
 		}
 		// A detached head is still a commit whose remote preservation containment
 		// can prove: review worktrees sit at exactly such commits. Only a head
@@ -144,7 +148,7 @@ func resolvableCommitsContext(ctx context.Context, path string, tips map[string]
 	}
 	// The query set is derived from one bounded ls-remote response, and the
 	// shared runner bounds both its input-driven execution and output.
-	out, err := boundedexec.RunWithInput(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0"), remoteQueryTimeout, boundedexec.MaxOutput, strings.NewReader(queries.String()), gittool.Path, "-C", path, "cat-file", "--batch-check", "--buffer")
+	out, err := boundedexec.RunWithInput(ctx, "", gittool.ReadEnv(), remoteQueryTimeout, boundedexec.MaxOutput, strings.NewReader(queries.String()), gittool.Path, gittool.ReadArgs("-C", path, "cat-file", "--batch-check", "--buffer")...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("git cat-file: %w", err)
 	}
@@ -175,11 +179,7 @@ func gitOut(path string, args ...string) (string, error) {
 }
 
 func gitOutContext(ctx context.Context, path string, args ...string) (string, error) {
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(),
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_SSH_COMMAND=ssh -oBatchMode=yes",
-	), remoteQueryTimeout, gittool.Path, append([]string{"-C", path}, args...)...)
+	out, err := boundedexec.Run(ctx, "", append(gittool.ReadEnv(), "GIT_SSH_COMMAND=ssh -oBatchMode=yes"), remoteQueryTimeout, gittool.Path, gittool.ReadArgs(append([]string{"-C", path}, args...)...)...)
 	if err != nil {
 		detail := strings.TrimSpace(string(out))
 		if detail == "" {

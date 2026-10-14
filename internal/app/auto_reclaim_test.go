@@ -71,7 +71,7 @@ func TestApplyTimeSyncAcceptsOnlyVerifiedUnregisteredLeftover(t *testing.T) {
 
 // Exercise real planning, claims, VCS, and removal; only host storage accounting
 // and open handles use the fixture adapter. No origin exists for the leftover.
-func TestStorageAutoReclaimsUnclaimedRegisteredAndLeftoverUnits(t *testing.T) {
+func TestStorageAutoRetainsUnbundledRegisteredAndLeftoverUnits(t *testing.T) {
 	f := newApplyFixture(t)
 	run := func(dir string, args ...string) string {
 		t.Helper()
@@ -159,8 +159,8 @@ func TestStorageAutoReclaimsUnclaimedRegisteredAndLeftoverUnits(t *testing.T) {
 		return os.RemoveAll(path)
 	}
 	envelope, exit := a.Run(Request{Command: "storage.auto", ConfigPath: f.configDir})
-	if exit != contract.ExitOK {
-		t.Fatalf("exit=%d envelope=%+v result=%+v", exit, envelope, envelope.Result)
+	if exit != contract.ExitPartial {
+		t.Fatalf("unsafe unbundled reclaim admitted: exit=%d envelope=%+v", exit, envelope)
 	}
 	result := autoResultOf(t, envelope)
 	var treeActions []storageplan.Action
@@ -183,18 +183,21 @@ func TestStorageAutoReclaimsUnclaimedRegisteredAndLeftoverUnits(t *testing.T) {
 		}
 	}
 	for _, path := range []string{linked, leftover} {
-		if _, err := os.Lstat(path); !os.IsNotExist(err) {
-			t.Fatalf("not reclaimed %s: %v", path, err)
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("unbundled work lost %s: %v", path, err)
 		}
 	}
-	if len(units) != 1 {
+	if result.Summary.Applied != 0 {
+		t.Fatal("unbundled cleanup applied mutations")
+	}
+	if len(units) != 0 {
 		t.Fatalf("leftover rm calls=%v", units)
 	}
 	if _, err := os.Lstat(claimed); err != nil {
 		t.Fatalf("claimed candidate lost: %v", err)
 	}
-	if registry := run(main, "worktree", "list", "--porcelain"); strings.Contains(registry, linked) {
-		t.Fatalf("registered removal did not deregister: %s", registry)
+	if registry := run(main, "worktree", "list", "--porcelain"); !strings.Contains(registry, linked) {
+		t.Fatalf("refusal damaged registration: %s", registry)
 	}
 }
 

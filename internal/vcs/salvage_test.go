@@ -1,9 +1,11 @@
 package vcs
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -456,16 +458,199 @@ func TestSalvageRefusesOversizedContentAndKeepsTheTree(t *testing.T) {
 	}
 }
 
-func TestSalvageOfACleanTreeIsAnOrdinaryJudgedRemoval(t *testing.T) {
+func TestSalvageOfACleanTreeRetainsARegisteredRecovery(t *testing.T) {
 	root, repo, run := salvageFixture(t)
 	clean := filepath.Join(root, "clean")
 	run("-C", repo, "worktree", "add", "-q", clean, "-b", "clean")
 	salvageRoot := filepath.Join(root, "salvage")
 	result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), clean, salvageRoot, time.Now(), SalvageOptions{})
-	if err != nil || result.Bundle != "" {
+	if err != nil || result.Bundle == "" {
 		t.Fatalf("clean tree: bundle=%q err=%v", result.Bundle, err)
 	}
 	if _, err := os.Lstat(clean); !os.IsNotExist(err) {
 		t.Fatalf("clean tree still exists: %v", err)
+	}
+	if registered, err := IsRegisteredLinked(filepath.Join(result.Bundle, "worktree")); err != nil || !registered {
+		t.Fatalf("recovery not registered: %v %v", registered, err)
+	}
+}
+
+func TestSalvageFinalGateAndRecaptureFailuresKeepSource(t *testing.T) {
+	for _, kind := range []string{"active_cwd", "new_claim", "new_untracked", "new_detached_commit", "timeout"} {
+		t.Run(kind, func(t *testing.T) {
+			root, repo, run := salvageFixture(t)
+			path := filepath.Join(root, "tree")
+			run("-C", repo, "worktree", "add", "-q", "--detach", path)
+			err := os.WriteFile(filepath.Join(path, "agent-brief.md"), []byte("artifact"), 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			opts := SalvageOptions{BeforeRemove: func(ctx context.Context, candidate string) error {
+				calls++
+				// The callback must run after durable bundle publication, not before IO.
+				entries, err := os.ReadDir(filepath.Join(root, "salvage"))
+				if err != nil || len(entries) != 1 {
+					t.Fatal("final gates preceded salvage publication")
+				}
+				switch kind {
+				case "active_cwd", "new_claim":
+					return errors.New(kind + " observed after salvage")
+				case "timeout":
+					return context.DeadlineExceeded
+				case "new_untracked":
+					return os.WriteFile(filepath.Join(candidate, "new-source.go"), []byte("unique source"), 0600)
+				case "new_detached_commit":
+					run("-C", candidate, "commit", "--allow-empty", "-qm", "late detached commit")
+				}
+				return nil
+			}}
+			result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), path, filepath.Join(root, "salvage"), time.Now(), opts)
+			if err == nil || calls != 1 || result.Bundle == "" {
+				t.Fatalf("late gate/content change accepted: %s %+v %v calls=%d", kind, result, err, calls)
+			}
+			if registered, err := IsRegisteredLinked(path); err != nil || !registered {
+				t.Fatalf("source lost: %v %v", registered, err)
+			}
+		})
+	}
+}
+
+func TestWritesAfterFinalRecaptureSurviveInRegisteredRecovery(t *testing.T) {
+	for _, kind := range []string{"new_untracked", "new_detached_commit", "open_descriptor"} {
+		t.Run(kind, func(t *testing.T) {
+			root, repo, run := salvageFixture(t)
+			path := filepath.Join(root, "tree")
+			run("-C", repo, "worktree", "add", "-q", "--detach", path)
+			if err := os.WriteFile(filepath.Join(path, "agent-brief.md"), []byte("artifact"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var descriptor *os.File
+			var lateHead string
+			opts := SalvageOptions{beforeMove: func(candidate string) error {
+				switch kind {
+				case "new_untracked":
+					return os.WriteFile(filepath.Join(candidate, "new-source.go"), []byte("unique late source"), 0600)
+				case "new_detached_commit":
+					run("-C", candidate, "commit", "--allow-empty", "-qm", "late detached commit")
+					lateHead = strings.TrimSpace(run("-C", candidate, "rev-parse", "HEAD"))
+				case "open_descriptor":
+					var err error
+					descriptor, err = os.OpenFile(filepath.Join(candidate, "agent-brief.md"), os.O_WRONLY|os.O_APPEND, 0600)
+					return err
+				}
+				return nil
+			}}
+			result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), path, filepath.Join(root, "salvage"), time.Now(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recovery := filepath.Join(result.Bundle, "worktree")
+			if registered, err := IsRegisteredLinked(recovery); err != nil || !registered {
+				t.Fatalf("recovery not rooted: %v %v", registered, err)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("active path not reclaimed")
+			}
+			switch kind {
+			case "new_untracked":
+				data, err := os.ReadFile(filepath.Join(recovery, "new-source.go"))
+				if err != nil || string(data) != "unique late source" {
+					t.Fatalf("late file lost: %q %v", data, err)
+				}
+			case "new_detached_commit":
+				run("-C", repo, "reflog", "expire", "--expire=now", "--all")
+				run("-C", repo, "gc", "--prune=now")
+				if head := strings.TrimSpace(run("-C", recovery, "rev-parse", "HEAD")); head != lateHead {
+					t.Fatalf("late detached head lost: %s want %s", head, lateHead)
+				}
+				run("-C", repo, "cat-file", "-e", lateHead+"^{commit}")
+			case "open_descriptor":
+				if _, err := descriptor.WriteString(" late write"); err != nil {
+					t.Fatal(err)
+				}
+				descriptor.Close()
+				data, err := os.ReadFile(filepath.Join(recovery, "agent-brief.md"))
+				if err != nil || string(data) != "artifact late write" {
+					t.Fatalf("open writer's bytes lost: %q %v", data, err)
+				}
+			}
+		})
+	}
+}
+
+func TestProcessEnteringAfterRecaptureCanWriteInRetainedTree(t *testing.T) {
+	root, repo, run := salvageFixture(t)
+	path := filepath.Join(root, "tree")
+	run("-C", repo, "worktree", "add", "-q", "--detach", path)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var child *exec.Cmd
+	var input io.WriteCloser
+	opts := SalvageOptions{beforeMove: func(candidate string) error {
+		child = exec.CommandContext(ctx, "/bin/sh", "-c", "printf 'ready\\n'; read release; printf 'unique process work' > process.txt")
+		child.Dir = candidate
+		var err error
+		input, err = child.StdinPipe()
+		if err != nil {
+			return err
+		}
+		output, err := child.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		if err := child.Start(); err != nil {
+			return err
+		}
+		t.Cleanup(func() {
+			if child.Process != nil {
+				child.Process.Kill()
+			}
+		})
+		ready, err := bufio.NewReader(output).ReadString('\n')
+		if err != nil {
+			return err
+		}
+		if ready != "ready\n" {
+			return errors.New("writer did not enter candidate")
+		}
+		return nil
+	}}
+	result, err := RemoveLinkedJudgedSalvagingContext(ctx, path, filepath.Join(root, "salvage"), time.Now(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := input.Write([]byte("release\n")); err != nil {
+		t.Fatal(err)
+	}
+	input.Close()
+	if err := child.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(result.Bundle, "worktree", "process.txt"))
+	if err != nil || string(data) != "unique process work" {
+		t.Fatalf("late process write lost: %q %v", data, err)
+	}
+}
+
+func TestRecaptureDetectsSubstitutionOfEmptyUntrackedFiles(t *testing.T) {
+	root, repo, run := salvageFixture(t)
+	path := filepath.Join(root, "tree")
+	run("-C", repo, "worktree", "add", "-q", "--detach", path)
+	old := filepath.Join(path, "old.marker")
+	if err := os.WriteFile(old, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts := SalvageOptions{BeforeRemove: func(context.Context, string) error {
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(path, "unique-empty-source.go"), nil, 0600)
+	}}
+	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), path, filepath.Join(root, "salvage"), time.Now(), opts); err == nil {
+		t.Fatal("changed empty-file path set passed recapture")
+	}
+	if _, err := os.Stat(filepath.Join(path, "unique-empty-source.go")); err != nil {
+		t.Fatal("empty source work lost")
 	}
 }

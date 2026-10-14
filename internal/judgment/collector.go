@@ -3,7 +3,6 @@ package judgment
 import (
 	"context"
 	"errors"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -143,8 +142,8 @@ type Completion struct {
 
 // CompletionOptions selects which concluded-work proofs may run.
 type CompletionOptions struct {
-	// PatchEquivalence allows the git cherry patch-id proof against the live
-	// prescribed default branch tip.
+	// PatchEquivalence allows exact whole-tree equality against the live
+	// prescribed default branch tip. The legacy config name is retained.
 	PatchEquivalence bool
 	// GitHubPulls allows the merged-pull-request proof for GitHub remotes.
 	GitHubPulls bool
@@ -243,8 +242,8 @@ func exactRef(ref string) bool {
 func readPullRefAdvertisements(ctx context.Context, path, remote string) (string, error) {
 	// This reader is reachable only from explicit writable judge collection.
 	// One complete advertisement replaces serial handshakes for each PR head.
-	args := []string{"--no-replace-objects", "-c", "advice.graftFileDeprecated=false", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", path, "ls-remote", "--quiet", remote, "refs/pull/*/head"}
-	out, _, err := boundedexec.RunSeparate(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_GRAFT_FILE=/dev/null"), 30*time.Second, boundedexec.MaxOutput, gittool.Path, args...)
+	args := gittool.ReadArgs("-C", path, "ls-remote", "--quiet", remote, "refs/pull/*/head")
+	out, _, err := boundedexec.RunSeparate(ctx, "", gittool.ReadEnv(), 30*time.Second, boundedexec.MaxOutput, gittool.Path, args...)
 	return string(out), err
 }
 

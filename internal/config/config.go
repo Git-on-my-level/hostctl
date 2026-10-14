@@ -163,14 +163,14 @@ type VcsSynced struct {
 	// commits were delivered to the default branch by a squash or rebase
 	// merge: the branch's commits never appear in a remote ref again, so
 	// containment alone would keep such trees forever. When set, a candidate
-	// whose head fails containment may still pass by patch-id equivalence
+	// whose head fails containment may still pass by exact tip-tree equality
 	// against the live default branch, and optionally by a merged GitHub
 	// pull request for its head. Delivered work counts as pushed.
 	MergedWork *MergedWork `json:"merged_work,omitempty"`
 }
 
 type MergedWork struct {
-	// PatchEquivalence enables the git cherry patch-id proof against the live
+	// PatchEquivalence enables exact whole-tree equality against the live
 	// default branch tip. It uses only prescribed-remote evidence.
 	PatchEquivalence bool `json:"patch_equivalence,omitempty"`
 	// GitHubPulls enables the merged-pull-request proof (head preserved by an
@@ -1265,7 +1265,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignorable_untracked applies only to whole-worktree reclaim", name), classPath+"/destroy/ignorable_untracked", nil)
 			check(hasDuplicates(class.Destroy.IgnorableUntracked), "config_value_invalid", fmt.Sprintf("class %s destroy.ignorable_untracked entries must be unique", name), classPath+"/destroy/ignorable_untracked", nil)
 			for i, pattern := range class.Destroy.IgnorableUntracked {
-				check(!validUntrackedPattern(pattern), "config_value_invalid", fmt.Sprintf("class %s destroy.ignorable_untracked entry must be a relative path pattern without .. or absolute form", name), fmt.Sprintf("%s/destroy/ignorable_untracked/%d", classPath, i), pattern)
+				check(!validUntrackedPattern(pattern), "config_value_invalid", fmt.Sprintf("class %s destroy.ignorable_untracked entry must be a literal relative artifact path or *.marker, without .. or absolute form", name), fmt.Sprintf("%s/destroy/ignorable_untracked/%d", classPath, i), pattern)
 			}
 		}
 		if class.Destroy != nil && class.Destroy.UniqueWorkSalvageAfterHours != 0 {
@@ -1749,6 +1749,11 @@ func validUntrackedPattern(pattern string) bool {
 		return false
 	}
 	if filepath.IsAbs(pattern) {
+		return false
+	}
+	// Only literal artifact paths and the narrow marker-file glob are admitted.
+	// General globs cannot distinguish agent artifacts from unique source.
+	if strings.ContainsAny(pattern, "*?[]\\") && pattern != "*.marker" {
 		return false
 	}
 	clean := filepath.Clean(pattern)

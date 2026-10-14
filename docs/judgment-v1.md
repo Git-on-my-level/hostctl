@@ -81,7 +81,11 @@ untracked paths matching `destroy.ignorable_untracked` are known artifacts
 rather than unique work, and a clean unresolved tree that no advertised remote
 ref preserves, idle past `destroy.unique_work_salvage_after_hours` on a class
 with patch salvage, is reclaimable because removal preserves its unique
-commits and local content in a verified bundle first. That branch never fires
+commits and local content in a verified bundle first, then retains the
+complete registered worktree under `worktree/`. Reclaim frees the active path,
+not disk space; a last recapture cannot exclude noncooperating writers.
+Rewritten-history completion requires exact live tip-tree equality, and merged
+PR evidence also requires the exact local head. Apply repeats that live proof. That branch never fires
 without a salvage prescription: unique work is never dropped without a
 salvage artifact. Only trees with completion and the prescribed remote
 evidence and local changes are judged by the model, and a model outage stops

@@ -430,6 +430,9 @@ func harnessExpectedConfigState(fixture string) string { return fixture }
 // enforces is therefore the weaker pair: errors non-empty iff ok is false, and a
 // result present whenever ok is true.
 func TestDoctorDriftFailureKeepsItsResult(t *testing.T) {
+	// Doctor takes a shared runtime lock; isolate it from host maintenance.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	table := harnessLoadContract(t)
 	command := table.Commands["storage.doctor"]
 	validator, err := schema.NewValidator()
@@ -488,6 +491,9 @@ func TestDoctorDriftFailureKeepsItsResult(t *testing.T) {
 // floors with every class healthy — the exact live-host state that used to
 // produce ok:false, exit 2 and an empty next_actions array.
 func TestStorageDoctorWarningIsASuccessfulEnvelope(t *testing.T) {
+	// Doctor takes a shared runtime lock; isolate it from host maintenance.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	table := harnessLoadContract(t)
 	command := table.Commands["storage.doctor"]
 	now := harnessNow()

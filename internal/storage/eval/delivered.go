@@ -10,7 +10,7 @@ import (
 
 // deliveredProbe answers "is this head's work already in the default branch"
 // for the sync gate, from live prescribed-remote evidence: containment,
-// patch-id equivalence, and optionally a merged GitHub pull request. It never
+// exact whole-tree equality, and optionally a merged GitHub pull request. It never
 // fetches and never writes, so it is safe in read-only evaluation; the price
 // is that proofs needing absent local objects answer "not delivered" and the
 // candidate stays kept — fail closed, exactly like containment itself.

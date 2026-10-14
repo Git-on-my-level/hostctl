@@ -67,9 +67,9 @@ func TestSalvageBundlesUniqueCommitsBeforeRemoval(t *testing.T) {
 	}
 }
 
-// A clean tree whose commits the remote already contains takes the fast path:
-// no bundle, no commits.patch, plain removal.
-func TestSalvageSkipsCommitBundleWhenWorkIsPublished(t *testing.T) {
+// Even a published clean tree retains a registered recovery: later writers
+// do not honor hostctl locks. It needs no committed patch.
+func TestPublishedTreeRetainsRecoveryWithoutUniqueCommitPatch(t *testing.T) {
 	root, _, main, run := salvageRemoteFixture(t)
 	published := filepath.Join(root, "published")
 	run(main, "worktree", "add", "-q", "-b", "wt-published", published)
@@ -79,8 +79,11 @@ func TestSalvageSkipsCommitBundleWhenWorkIsPublished(t *testing.T) {
 	if err != nil {
 		t.Fatalf("published clean tree removal failed: %v", err)
 	}
-	if result.Bundle != "" {
-		t.Fatalf("published clean tree must not write a bundle: %s", result.Bundle)
+	if result.Bundle == "" {
+		t.Fatal("published tree has no retained recovery")
+	}
+	if _, err := os.Stat(filepath.Join(result.Bundle, "commits.patch")); !os.IsNotExist(err) {
+		t.Fatal("published tree has a unique commit patch")
 	}
 	if _, err := os.Stat(published); !os.IsNotExist(err) {
 		t.Fatal("worktree still exists after removal")
@@ -106,9 +109,9 @@ func TestSalvageCommitCaptureFailsClosedWithoutRemote(t *testing.T) {
 	}
 }
 
-// Without a prescribed remote the remover keeps its exact legacy behaviour:
-// untracked-only trees are bundled, porcelain-clean trees take the fast path.
-func TestSalvageWithoutRemoteKeepsLegacyBehaviour(t *testing.T) {
+// Without a remote, no committed patch is inferred; full registration and
+// content are still retained.
+func TestSalvageWithoutRemoteStillRetainsCompleteTree(t *testing.T) {
 	root, _, main, run := salvageRemoteFixture(t)
 	clean := filepath.Join(root, "clean")
 	run(main, "worktree", "add", "-q", "-b", "wt-clean", clean)
@@ -118,7 +121,10 @@ func TestSalvageWithoutRemoteKeepsLegacyBehaviour(t *testing.T) {
 	if err != nil {
 		t.Fatalf("legacy removal failed: %v", err)
 	}
-	if result.Bundle != "" {
-		t.Fatalf("legacy policy must not bundle commits: %s", result.Bundle)
+	if result.Bundle == "" {
+		t.Fatal("clean tree has no retained recovery")
+	}
+	if _, err := os.Stat(filepath.Join(result.Bundle, "commits.patch")); !os.IsNotExist(err) {
+		t.Fatal("unprescribed commit patch")
 	}
 }

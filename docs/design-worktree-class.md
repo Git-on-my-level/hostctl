@@ -923,9 +923,10 @@ salvages first or fails closed.
    or rebase merge delivers a branch's changes to the default branch without
    preserving its commits, so containment alone keeps such trees forever.
    When prescribed, a candidate whose head fails containment may still pass
-   the sync gate on live delivered-work proof: `git cherry` patch-id
-   equivalence against the prescribed remote's live default tip, and
-   optionally a merged GitHub pull request for the head. Admission never
+   the sync gate on live delivered-work proof: exact HEAD-tree
+   equality with the prescribed remote's live default tip, and
+   optionally a merged GitHub pull request with an exact advertised head
+   and identical live tip tree. Admission never
    fetches; proofs needing absent local objects answer "not delivered" and
    the tree stays kept. A detached head is no longer an automatic sync
    failure: containment decides it, because a detached review tree at a
@@ -940,8 +941,9 @@ salvages first or fails closed.
    listed in the manifest) plus uncommitted content, and a removal that
    cannot produce that bundle fails closed and keeps the tree. The salvage
    bundle schema grows `remote`, `unique_commits`, `commits_base`,
-   `commits_patch_sha256`, and `commits_patch_size`; the porcelain-empty
-   fast path now also requires that no unique commits exist.
+   `commits_patch_sha256`, and `commits_patch_size`; the complete registered tree is then retained under the bundle as
+   `worktree/`, so late writes survive. This reclaims the active path, not disk
+   space; recovery worktrees have no automatic deletion policy.
 4. **Throughput scales with backlog.** One `git worktree list` enumeration
    per repository is shared across a class's discovery and candidate gates
    (an invocation-scoped cache; apply-time rechecks keep probing live), so a

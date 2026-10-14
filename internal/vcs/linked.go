@@ -1,7 +1,6 @@
 package vcs
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -177,56 +176,20 @@ func commonGitDirContext(ctx context.Context, gitDir string) (string, error) {
 	return filepath.Clean(common), nil
 }
 
-// RemoveLinked deregisters and deletes a registered linked worktree through
-// Git. It never uses --force: dirty, locked, or in-use trees must fail closed.
+// RemoveLinked keeps the legacy API but refuses irreversible deletion. A host
+// storage lock does not exclude ordinary filesystem or Git writers. Callers
+// need a retained recovery destination to safely reclaim an active path.
 func RemoveLinked(path string) error { return RemoveLinkedContext(context.Background(), path) }
 func RemoveLinkedContext(ctx context.Context, path string) error {
-	return removeLinked(ctx, path, false)
-}
-
-// RemoveLinkedJudgedContext is the judged-admission remover. --force is used
-// only when Git reports no tracked modifications, so untracked/ignored agent
-// leftovers can leave. Tracked dirty trees still fail closed without --force.
-func RemoveLinkedJudgedContext(ctx context.Context, path string) error {
-	return removeLinked(ctx, path, true)
-}
-
-func removeLinked(ctx context.Context, path string, judged bool) error {
-	gitDir, err := resolveGitDirContext(ctx, path)
-	if err != nil {
-		return fmt.Errorf("worktree gitdir: %w", err)
-	}
-	common, err := commonGitDirContext(ctx, gitDir)
-	if err != nil {
-		return fmt.Errorf("worktree common gitdir: %w", err)
-	}
 	if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
 		return err
 	}
-	args := []string{"-c", "core.fsmonitor=false", "--git-dir", common, "worktree", "remove"}
-	if judged {
-		tracked, err := trackedModifications(ctx, path)
-		if err != nil {
-			return err
-		}
-		if !tracked {
-			args = append(args, "--force")
-		}
-	}
-	args = append(args, "--", path)
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), nativeRemovalTimeout(ctx), gittool.Path, args...)
-	if err != nil {
-		return nativeRemovalFailure(fmt.Errorf("git worktree remove -- %s: %w\n%s", path, err, strings.TrimSpace(string(out))))
-	}
-	return nil
+	return errors.New("worktree removal requires a retained recovery destination; worktree kept")
 }
 
-func trackedModifications(ctx context.Context, path string) (bool, error) {
-	out, err := salvageGit(ctx, path, "status", "--porcelain=v1", "--untracked-files=no")
-	if err != nil {
-		return false, fmt.Errorf("git status -- %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
-	}
-	return len(bytes.TrimSpace(out)) > 0, nil
+// Judged admission never authorizes force-removal of an unbundled tree.
+func RemoveLinkedJudgedContext(ctx context.Context, path string) error {
+	return RemoveLinkedContext(ctx, path)
 }
 
 // ListRegistered returns every worktree path the repository currently claims.

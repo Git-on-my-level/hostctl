@@ -37,8 +37,8 @@ type Evidence struct {
 }
 
 func git(ctx context.Context, path string, args ...string) (string, error) {
-	args = append([]string{"--no-replace-objects", "-c", "advice.graftFileDeprecated=false", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", path}, args...)
-	out, err := boundedexec.RunWithOutputLimit(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_GRAFT_FILE=/dev/null"), 30*time.Second, 256<<10, gittool.Path, args...)
+	args = gittool.ReadArgs(append([]string{"-C", path}, args...)...)
+	out, err := boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), 30*time.Second, 256<<10, gittool.Path, args...)
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -83,7 +83,7 @@ func Snapshot(ctx context.Context, path string) (Evidence, error) {
 	if err != nil {
 		return e, err
 	}
-	statusText, err := snapshotGit(ctx, path, "status", "-sb", "--untracked-files=normal")
+	statusText, err := snapshotGit(ctx, path, "status", "-sb", "--untracked-files=all")
 	e.Status = strings.TrimSpace(string(statusText))
 	if err != nil {
 		return e, err
@@ -109,7 +109,7 @@ func Snapshot(ctx context.Context, path string) (Evidence, error) {
 	if content != againContent {
 		return e, snapshotFail("local content or staging changed during capture")
 	}
-	againStatusText, err := snapshotGit(ctx, path, "status", "-sb", "--untracked-files=normal")
+	againStatusText, err := snapshotGit(ctx, path, "status", "-sb", "--untracked-files=all")
 	if err != nil || !bytes.Equal(statusText, againStatusText) {
 		return e, snapshotFail("local summary status changed during capture")
 	}
