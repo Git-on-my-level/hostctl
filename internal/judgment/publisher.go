@@ -170,16 +170,23 @@ func collect(ctx context.Context, path, remote string, fetched map[string]error,
 	// Worktree-local Git config may select a different origin even when the
 	// object store is shared. Never reuse its fetch or completion evidence.
 	repositoryKey := common + ":" + remote + ":" + Digest([]byte(identity))
-	if _, seen := fetched[repositoryKey]; !seen {
-		_, fetched[repositoryKey] = git(ctx, path, "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--prune", remote, "+refs/heads/*:refs/remotes/"+remote+"/*")
-	}
-	if fetched[repositoryKey] != nil {
-		e.Problem = remote + " fetch failed"
-		return e
+	if collector != nil {
+		if err := collector.fetchOnce(ctx, path, remote, repositoryKey); err != nil {
+			e.Problem = remote + " fetch failed"
+			return e
+		}
+	} else {
+		if _, seen := fetched[repositoryKey]; !seen {
+			_, fetched[repositoryKey] = git(ctx, path, "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--prune", remote, "+refs/heads/*:refs/remotes/"+remote+"/*")
+		}
+		if fetched[repositoryKey] != nil {
+			e.Problem = remote + " fetch failed"
+			return e
+		}
 	}
 	observationKey := repositoryKey + ":" + e.Head
 	if collector != nil {
-		if observed, ok := collector.observations[observationKey]; ok {
+		if observed, ok := collector.rememberedObservation(observationKey); ok {
 			observed.apply(&e)
 			collectAheadBehind(ctx, path, &e)
 			return e
@@ -209,7 +216,7 @@ func collect(ctx context.Context, path, remote string, fetched map[string]error,
 		e.RemoteEvidence = []string{}
 	}
 	if collector != nil {
-		collector.observations[observationKey] = observationOf(e)
+		collector.rememberObservation(observationKey, observationOf(e))
 	}
 	collectAheadBehind(ctx, path, &e)
 	return e

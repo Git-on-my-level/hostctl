@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -371,5 +372,53 @@ func TestNativeAncestryPreservesEarlierPRCommitsButRejectsLaterLocalWork(t *test
 		if err != nil || yes != tc.want {
 			t.Fatalf("candidate=%s => %v,%v want %v", tc.candidate, yes, err, tc.want)
 		}
+	}
+}
+
+func TestCollectorCollectRemoteConcurrently(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	origin := filepath.Join(root, "origin.git")
+	one := filepath.Join(root, "one")
+	two := filepath.Join(root, "two")
+	unique := filepath.Join(root, "unique")
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(gittool.Path, append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	run(root, "init", "--bare", "-q", origin)
+	run(root, "init", "-q", main)
+	run(main, "commit", "--allow-empty", "-qm", "base")
+	run(main, "remote", "add", "authority", origin)
+	run(main, "push", "-q", "authority", "HEAD:main")
+	run(origin, "symbolic-ref", "HEAD", "refs/heads/main")
+	for _, path := range []string{one, two, unique} {
+		run(main, "worktree", "add", "-qb", filepath.Base(path), path)
+	}
+	run(unique, "commit", "--allow-empty", "-qm", "unique unpublished task")
+	c := NewCollector()
+	paths := []string{one, two, unique}
+	results := make([]Evidence, len(paths))
+	var wg sync.WaitGroup
+	wg.Add(len(paths))
+	for i, path := range paths {
+		go func(i int, path string) {
+			defer wg.Done()
+			results[i] = c.CollectRemote(context.Background(), path, "authority")
+		}(i, path)
+	}
+	wg.Wait()
+	if results[0].Completion != "concluded" || results[0].Problem != "" {
+		t.Fatalf("one=%+v", results[0])
+	}
+	if results[1].Completion != "concluded" || results[1].Problem != "" || results[1].StateDigest == results[0].StateDigest {
+		t.Fatalf("two=%+v", results[1])
+	}
+	if results[2].Problem != "" || results[2].Completion == "concluded" {
+		t.Fatalf("unique=%+v", results[2])
 	}
 }

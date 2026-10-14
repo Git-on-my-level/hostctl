@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"hostctl/internal/boundedexec"
 	"hostctl/internal/vcs/gittool"
@@ -195,4 +197,44 @@ func TestNativePRAdvertisementRefreshesOnlyAcrossRuns(t *testing.T) {
 	if changed, err := fresh(context.Background(), main, args...); err != nil || !strings.HasPrefix(changed, second+"\t") {
 		t.Fatalf("new run reused stale advertisement %q %v", changed, err)
 	}
+}
+
+func TestCollectorGitReaderDoesNotSerializeRemoteReads(t *testing.T) {
+	started := make(chan struct{}, 2)
+	proceed := make(chan struct{})
+	readGit := func(_ context.Context, _ string, args ...string) (string, error) {
+		if len(args) == 5 && args[0] == "ls-remote" {
+			started <- struct{}{}
+			select {
+			case <-proceed:
+			case <-time.After(5 * time.Second):
+				t.Error("remote read was not released")
+			}
+			return "ref: refs/heads/main\tHEAD\n" + strings.Repeat("a", 40) + "\tHEAD", nil
+		}
+		t.Errorf("unexpected read %v", args)
+		return "", nil
+	}
+	c := NewCollector()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for i := 0; i < 2; i++ {
+		repo := fmt.Sprintf("repo-%d", i)
+		go func() {
+			defer wg.Done()
+			reader := c.gitReaderWith(repo, readGit, nil)
+			if _, err := reader(context.Background(), "/tree", "ls-remote", "--symref", "--quiet", "origin", "HEAD"); err != nil {
+				t.Errorf("reader: %v", err)
+			}
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("collector lock serialized remote reads across workers")
+		}
+	}
+	close(proceed)
+	wg.Wait()
 }

@@ -1,10 +1,13 @@
 package app
 
 import (
+	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"hostctl/internal/config"
+	"hostctl/internal/judgment"
 )
 
 func TestJudgeHostPassScalesWithBacklog(t *testing.T) {
@@ -15,6 +18,25 @@ func TestJudgeHostPassScalesWithBacklog(t *testing.T) {
 		if got := judgeHostPass(tc.backlog); got != tc.want {
 			t.Errorf("judgeHostPass(%d)=%d want %d", tc.backlog, got, tc.want)
 		}
+	}
+}
+
+func TestCollectPassEvidenceDoesNotHangAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	pass := make([]string, judgeCollectWorkers+4)
+	for i := range pass {
+		pass[i] = fmt.Sprintf("/no-such-worktree/%d", i)
+	}
+	done := make(chan struct{})
+	go func() {
+		collectPassEvidence(ctx, judgment.NewCollector(), pass, "origin")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("evidence pool deadlocked after cancellation")
 	}
 }
 

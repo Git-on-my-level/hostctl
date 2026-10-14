@@ -216,30 +216,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// scaled window inside the run deadline. Verdicts and model-slot
 		// accounting stay sequential in pass order, so publication is
 		// deterministic and the cursor is stable.
-		collected := make([]judgment.Evidence, len(pass))
-		collectJobs := make(chan int)
-		var collectWG sync.WaitGroup
-		collectWorkers := judgeCollectWorkers
-		if collectWorkers > len(pass) {
-			collectWorkers = len(pass)
-		}
-		for n := 0; n < collectWorkers; n++ {
-			collectWG.Add(1)
-			go func() {
-				defer collectWG.Done()
-				for i := range collectJobs {
-					if ctx.Err() != nil {
-						return
-					}
-					collected[i] = collector.CollectRemote(ctx, pass[i], remote)
-				}
-			}()
-		}
-		for i := range pass {
-			collectJobs <- i
-		}
-		close(collectJobs)
-		collectWG.Wait()
+		collected := collectPassEvidence(ctx, collector, pass, remote)
 		for i, e := range collected {
 			if ctx.Err() != nil {
 				break
@@ -330,6 +307,37 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		envelope.Limits.Reason = &reason
 	}
 	return envelope, contract.ExitOK
+}
+
+// collectPassEvidence gathers host evidence for pass with a bounded worker
+// pool. Workers keep draining jobs after cancellation so the sender cannot
+// block forever on an unbuffered channel once every receiver has exited.
+func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pass []string, remote string) []judgment.Evidence {
+	collected := make([]judgment.Evidence, len(pass))
+	collectJobs := make(chan int)
+	var collectWG sync.WaitGroup
+	collectWorkers := judgeCollectWorkers
+	if collectWorkers > len(pass) {
+		collectWorkers = len(pass)
+	}
+	for n := 0; n < collectWorkers; n++ {
+		collectWG.Add(1)
+		go func() {
+			defer collectWG.Done()
+			for i := range collectJobs {
+				if ctx.Err() != nil {
+					continue
+				}
+				collected[i] = collector.CollectRemote(ctx, pass[i], remote)
+			}
+		}()
+	}
+	for i := range pass {
+		collectJobs <- i
+	}
+	close(collectJobs)
+	collectWG.Wait()
+	return collected
 }
 
 // carriedVerdicts returns every previous unexpired decision, stamped with its
