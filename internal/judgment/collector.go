@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"hostctl/internal/boundedexec"
@@ -15,7 +16,10 @@ import (
 // Collector owns only one explicit judge invocation's remote observations.
 // Nothing survives a run or renews a remote fact without another live read.
 // Local state is always snapshotted independently for each candidate path.
+// Its methods are safe for concurrent use: the judge collects evidence for a
+// rotating window in parallel, and admission previews share one collector.
 type Collector struct {
+	mu                sync.Mutex
 	fetched           map[string]error
 	defaults          map[string]gitObservation
 	pulls             map[string]pullObservation
@@ -50,7 +54,50 @@ func (c *Collector) Collect(ctx context.Context, path string) Evidence {
 }
 
 func (c *Collector) CollectRemote(ctx context.Context, path, remote string) Evidence {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return collect(ctx, path, remote, c.fetched, c)
+}
+
+// Completion is the completed-work verdict for one head, from live
+// prescribed-remote evidence alone: no fetch, no document write, no local
+// mutation. It is the admission-safe counterpart of judge evidence
+// collection, and it never consults cached prior answers — only this
+// collector's in-run dedup of remote reads. opts selects which proofs may
+// run; the zero value runs containment only.
+func (c *Collector) Completion(ctx context.Context, path, remote, head string, opts CompletionOptions) Completion {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := Evidence{Path: path, Head: head, RemoteEvidence: []string{}}
+	if !remoteName.MatchString(remote) {
+		return Completion{State: "unresolved", Reason: "prescribed remote name is unsupported", Problem: "prescribed remote name is unsupported"}
+	}
+	identity, err := git(ctx, path, "remote", "get-url", remote)
+	if err != nil {
+		return Completion{State: "unresolved", Reason: remote + " identity unavailable", Problem: remote + " identity unavailable"}
+	}
+	repositoryKey := "admission:" + remote + ":" + Digest([]byte(identity))
+	collectCompletionOpts(ctx, path, remote, &e, c.gitReader(repositoryKey), c.pullReader, opts)
+	return Completion{State: e.Completion, Reason: e.CompletionReason, Citations: e.RemoteEvidence, Problem: e.Problem}
+}
+
+// Completion is the completed-work answer for one head. State is concluded,
+// open, or unresolved; Problem non-empty means the evidence is incomplete and
+// the verdict must not be read as "looked and found nothing".
+type Completion struct {
+	State     string
+	Reason    string
+	Citations []string
+	Problem   string
+}
+
+// CompletionOptions selects which concluded-work proofs may run.
+type CompletionOptions struct {
+	// PatchEquivalence allows the git cherry patch-id proof against the live
+	// prescribed default branch tip.
+	PatchEquivalence bool
+	// GitHubPulls allows the merged-pull-request proof for GitHub remotes.
+	GitHubPulls bool
 }
 
 func observationOf(e Evidence) remoteObservation {

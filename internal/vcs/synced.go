@@ -35,6 +35,12 @@ type SyncVerdict struct {
 // Timeout is indeterminate, never passed.
 const remoteQueryTimeout = 30 * time.Second
 
+// HeadCommitContext resolves the commit HEAD points at, under the caller's
+// bound. Read-only; detached and attached heads answer identically.
+func HeadCommitContext(ctx context.Context, path string) (string, error) {
+	return gitOutContext(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
+}
+
 // Synced reports whether the worktree's head is contained in a ref the named
 // remote serves now. Verification is live: the remote's advertised refs are
 // queried, and a ref passes only when, resolved in the local object store, it
@@ -53,11 +59,15 @@ func SyncedContext(ctx context.Context, path, remote string) SyncVerdict {
 	if strings.TrimSpace(remote) == "" {
 		return SyncVerdict{SyncIndeterminate, "no remote was named"}
 	}
+	detached := false
 	if _, err := gitOutContext(ctx, path, "symbolic-ref", "-q", "HEAD"); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return SyncVerdict{SyncIndeterminate, "the symbolic-ref probe did not complete before the deadline"}
 		}
-		return SyncVerdict{SyncFailed, "detached head identifies no line of work"}
+		// A detached head is still a commit whose remote preservation containment
+		// can prove: review worktrees sit at exactly such commits. Only a head
+		// that no advertised ref contains is unrecoverable.
+		detached = true
 	}
 	head, err := gitOutContext(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
@@ -85,6 +95,9 @@ func SyncedContext(ctx context.Context, path, remote string) SyncVerdict {
 		return SyncVerdict{SyncFailed, fmt.Sprintf("remote %s advertises no refs", remote)}
 	}
 	if _, ok := tips[head]; ok {
+		if detached {
+			return SyncVerdict{SyncPassed, "detached head is an advertised remote tip"}
+		}
 		return SyncVerdict{SyncPassed, "head is an advertised remote tip"}
 	}
 	resolvable, unresolvable, err := resolvableCommitsContext(ctx, path, tips)
@@ -98,11 +111,17 @@ func SyncedContext(ctx context.Context, path, remote string) SyncVerdict {
 			return SyncVerdict{SyncIndeterminate, fmt.Sprintf("containment could not be computed: %v", err)}
 		}
 		if strings.TrimSpace(out) == "" {
+			if detached {
+				return SyncVerdict{SyncPassed, "detached head is contained in an advertised remote ref"}
+			}
 			return SyncVerdict{SyncPassed, "head is contained in an advertised remote ref"}
 		}
 	}
 	if unresolvable > 0 {
 		return SyncVerdict{SyncIndeterminate, fmt.Sprintf("%d advertised refs are absent from the local object store; containment is unanswerable without fetching", unresolvable)}
+	}
+	if detached {
+		return SyncVerdict{SyncFailed, "detached head is not present in any advertised remote ref"}
 	}
 	return SyncVerdict{SyncFailed, "no advertised remote ref contains the head"}
 }

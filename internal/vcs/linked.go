@@ -59,40 +59,68 @@ func IsRegisteredLinkedContext(ctx context.Context, path string) (bool, error) {
 		}
 		return false, nil
 	}
-	if _, err := os.Stat(gitDir); err != nil {
+	present, err := statGitDir(ctx, gitDir)
+	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
+		return false, err
+	}
+	if !present {
 		return false, nil
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", gitDir, "worktree", "list", "--porcelain")
+	set, err := enumerateRegistry(ctx, gitDir)
 	if err != nil {
 		return false, err
 	}
-	want := filepath.Clean(path)
-	wantResolved, err := filepath.EvalSymlinks(want)
-	if err != nil {
-		wantResolved = want
+	return registryContains(set, path), nil
+}
+
+// statGitDir is the readable-registry existence check shared by every
+// registration probe; a missing gitdir is unregistered, not an error.
+func statGitDir(ctx context.Context, gitDir string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
+	if _, err := os.Stat(gitDir); err != nil {
+		return false, nil
+	}
+	return true, nil
+}
+
+// enumerateRegistry lists the worktree paths one repository registry claims.
+// The common git directory is preferred so every linked worktree of one
+// repository maps to one enumeration; a repository that cannot resolve one
+// still answers from its worktree-private git directory.
+func enumerateRegistry(ctx context.Context, gitDir string) (map[string]struct{}, error) {
+	dir, err := commonGitDirContext(ctx, gitDir)
+	if err != nil {
+		dir = gitDir
+	}
+	return enumerateRegistryAt(ctx, dir)
+}
+
+func enumerateRegistryAt(ctx context.Context, dir string) (map[string]struct{}, error) {
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	set := map[string]struct{}{}
 	for _, line := range strings.Split(string(out), "\n") {
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return nil, err
 		}
 		const prefix = "worktree "
 		if !strings.HasPrefix(line, prefix) {
 			continue
 		}
-		got := filepath.Clean(strings.TrimPrefix(line, prefix))
-		gotResolved, err := filepath.EvalSymlinks(got)
-		if err != nil {
-			gotResolved = got
-		}
-		if got == want || gotResolved == wantResolved {
-			return true, nil
-		}
+		set[filepath.Clean(strings.TrimPrefix(line, prefix))] = struct{}{}
 	}
-	return false, nil
+	return set, nil
 }
+
+func cleanPath(path string) string            { return filepath.Clean(path) }
+func resolvePath(path string) (string, error) { return filepath.EvalSymlinks(path) }
 
 // UnregisteredLeftover is a linked-worktree-shaped directory (`.git` is a
 // file) that the live registry does not claim. A nested clone whose `.git`

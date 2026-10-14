@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-preview-result/1.0",
+  "description": "Result of `hostctl storage preview [--class NAME]`. One row per discovered worktree candidate with the decision the current prescription would take and the reason. Rows marked predicted are the mechanical host verdicts the next judge run would publish from live evidence alone; rows without it are this evaluation's own gates. Nothing here mutates a candidate.",
+  "type": "object", "additionalProperties": false,
+  "required": ["classes"],
+  "properties": {
+    "classes": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["class", "judged", "matched_candidates", "eligible_candidates", "candidates", "summary"],
+        "properties": {
+          "class": {"type": "string", "minLength": 1},
+          "judged": {"type": "boolean", "description": "whether the class prescribes judgment; predicted rows appear only for judged classes"},
+          "matched_candidates": {"type": "integer", "minimum": 0},
+          "eligible_candidates": {"type": "integer", "minimum": 0},
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["path", "age_days", "decision", "reason"],
+              "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "age_days": {"type": "integer", "minimum": 0},
+                "decision": {"enum": ["reclaim", "keep", "needs_model"], "description": "reclaim is a preview, never an action; keep withholds the candidate; needs_model names the trees only the publisher can judge"},
+                "reason": {"type": "string", "description": "the gate or predicted verdict that produced the decision"},
+                "predicted": {"type": "boolean", "description": "the decision came from the predicted host pass of the next judge run"}
+              }
+            }
+          },
+          "summary": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "candidate counts by decision"}
+        }
+      }
+    }
+  }
+}

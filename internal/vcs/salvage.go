@@ -105,6 +105,16 @@ type SalvageManifest struct {
 	PatchSize   int64         `json:"patch_size"`
 	Untracked   []SalvageFile `json:"untracked"`
 	Restore     string        `json:"restore"`
+	// Remote names the prescribed remote whose live advertisement decided
+	// which committed work is unique. Empty when commit capture was disabled.
+	Remote string `json:"remote,omitempty"`
+	// UniqueCommits lists the head commits no live advertised branch or tag
+	// contained at capture time; CommitsPatchSHA256/Size describe the
+	// aggregate binary patch of that work relative to CommitsBase.
+	UniqueCommits      []string `json:"unique_commits,omitempty"`
+	CommitsBase        string   `json:"commits_base,omitempty"`
+	CommitsPatchSHA256 string   `json:"commits_patch_sha256,omitempty"`
+	CommitsPatchSize   int64    `json:"commits_patch_size,omitempty"`
 }
 
 type salvageCapture struct {
@@ -113,6 +123,21 @@ type salvageCapture struct {
 	order      []string
 	rootInfo   fs.FileInfo
 	bundleInfo fs.FileInfo
+	commits    commitCapture
+}
+
+type commitCapture struct {
+	base    string
+	commits []string
+	patch   []byte
+}
+
+// SalvageOptions carries the class prescription into salvage. Remote names
+// the prescribed remote whose live advertisement decides which committed work
+// is unique; when empty, commit capture is disabled and removal preserves
+// uncommitted content exactly as before.
+type SalvageOptions struct {
+	Remote string
 }
 
 func salvageGit(ctx context.Context, path string, args ...string) ([]byte, error) {
@@ -351,7 +376,7 @@ func (r *salvageContextReader) Read(p []byte) (int, error) {
 }
 
 func (c salvageCapture) equal(other salvageCapture) bool {
-	if !bytes.Equal(c.patch, other.patch) || len(c.order) != len(other.order) {
+	if !bytes.Equal(c.patch, other.patch) || len(c.order) != len(other.order) || !c.commits.equal(other.commits) {
 		return false
 	}
 	for _, rel := range c.order {
@@ -360,6 +385,104 @@ func (c salvageCapture) equal(other salvageCapture) bool {
 		}
 	}
 	return true
+}
+
+func (c commitCapture) equal(other commitCapture) bool {
+	if c.base != other.base || !bytes.Equal(c.patch, other.patch) || len(c.commits) != len(other.commits) {
+		return false
+	}
+	for i, sha := range c.commits {
+		if sha != other.commits[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// captureUniqueCommits reads the committed work removal would strand: the
+// head commits no live advertised branch or tag contains, patched relative to
+// the prescribed remote's default branch. Every probe is a live read; a
+// remote that cannot be asked, or a baseline that cannot be resolved locally,
+// is an error so removal fails closed rather than guessing. Branch and tag
+// advertisements bound the read; a head preserved only through a pull request
+// ref is conservatively treated as unique and bundled.
+func captureUniqueCommits(ctx context.Context, path, remote string) (commitCapture, error) {
+	if strings.TrimSpace(remote) == "" {
+		return commitCapture{}, nil
+	}
+	headOut, err := salvageGit(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return commitCapture{}, err
+	}
+	head := strings.TrimSpace(string(headOut))
+	symref, err := salvageGit(ctx, path, "ls-remote", "--symref", "--quiet", remote, "HEAD")
+	if err != nil {
+		return commitCapture{}, fmt.Errorf("prescribed remote default branch unavailable: %w", err)
+	}
+	var defaultHead string
+	for _, line := range strings.Split(string(symref), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[1] == "HEAD" && len(fields[0]) >= 40 {
+			defaultHead = fields[0]
+		}
+	}
+	if defaultHead == "" {
+		return commitCapture{}, errors.New("prescribed remote did not identify a default branch head")
+	}
+	advertised, err := salvageGit(ctx, path, "ls-remote", "--quiet", remote, "refs/heads/*", "refs/tags/*")
+	if err != nil {
+		return commitCapture{}, fmt.Errorf("prescribed remote advertisement unavailable: %w", err)
+	}
+	tips := map[string]struct{}{}
+	for _, line := range strings.Split(string(advertised), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 {
+			tips[fields[0]] = struct{}{}
+		}
+	}
+	resolvable, _, err := resolvableCommitsContext(ctx, path, tips)
+	if err != nil {
+		return commitCapture{}, fmt.Errorf("advertised tips could not be resolved locally: %w", err)
+	}
+	if len(resolvable) == 0 {
+		return commitCapture{}, errors.New("no advertised branch or tag resolves locally; unique committed work cannot be bounded")
+	}
+	args := append([]string{"rev-list", "HEAD", "--not"}, resolvable...)
+	unique, err := salvageGit(ctx, path, args...)
+	if err != nil {
+		return commitCapture{}, err
+	}
+	var commits []string
+	for _, line := range strings.Split(strings.TrimSpace(string(unique)), "\n") {
+		// Apple Git leaks graft-deprecation advice onto stdout; accept only
+		// object-identity lines so the manifest never records noise.
+		if len(line) == 40 || len(line) == 64 {
+			if _, err := hex.DecodeString(line); err == nil {
+				commits = append(commits, line)
+			}
+		}
+	}
+	if len(commits) == 0 {
+		return commitCapture{}, nil
+	}
+	// The default branch is the natural baseline for the branch's net change;
+	// when the advertised default tip is not present locally, fall back to the
+	// best common ancestor of the resolvable tips. No baseline at all is a
+	// fail-closed error: the patch cannot be bounded to the unique work.
+	var base string
+	if baseOut, err := salvageGit(ctx, path, "merge-base", "HEAD", defaultHead); err == nil {
+		base = strings.TrimSpace(string(baseOut))
+	} else if baseOut, err := salvageGit(ctx, path, append([]string{"merge-base", "HEAD"}, resolvable...)...); err == nil {
+		base = strings.TrimSpace(string(baseOut))
+	}
+	if base == "" {
+		return commitCapture{}, errors.New("unique committed work has no resolvable baseline")
+	}
+	patch, err := salvageGit(ctx, path, "diff", "--no-ext-diff", "--no-textconv", "--binary", base, head, "--")
+	if err != nil {
+		return commitCapture{}, err
+	}
+	return commitCapture{base: base, commits: commits, patch: patch}, nil
 }
 
 func digestHex(b []byte) string {
@@ -407,12 +530,12 @@ func verifySalvageFile(ctx context.Context, root, rel, want string, size int64) 
 // digest that was written. The caller must re-check the worktree against the
 // returned capture before destroying it (see RemoveLinkedJudgedSalvagingContext).
 func salvage(ctx context.Context, path, root string, now time.Time) (string, salvageCapture, error) {
-	return salvageWithSync(ctx, path, root, now, (*os.File).Sync)
+	return salvageWithSync(ctx, path, root, now, (*os.File).Sync, SalvageOptions{})
 }
 
 // syncFile is operation-local so tests can prove every durability refusal keeps
 // the source without changing process-global filesystem behavior.
-func salvageWithSync(ctx context.Context, path, root string, now time.Time, syncFile func(*os.File) error) (string, salvageCapture, error) {
+func salvageWithSync(ctx context.Context, path, root string, now time.Time, syncFile func(*os.File) error, opts SalvageOptions) (string, salvageCapture, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 		return "", salvageCapture{}, errors.New("salvage root must be a canonical absolute path")
 	}
@@ -442,6 +565,20 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 	capture, err := captureLocalContent(ctx, path)
 	if err != nil {
 		return "", capture, err
+	}
+	if opts.Remote != "" {
+		commits, commitErr := captureUniqueCommits(ctx, path, opts.Remote)
+		if commitErr != nil {
+			return "", capture, fmt.Errorf("unique committed work could not be captured: %w", commitErr)
+		}
+		capture.commits = commits
+	}
+	total := int64(len(capture.patch)) + int64(len(capture.commits.patch))
+	for _, rel := range capture.order {
+		total += int64(len(capture.untracked[rel]))
+	}
+	if total > MaxSalvageBytes {
+		return "", capture, errSalvageByteLimit
 	}
 	head, err := salvageGit(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
@@ -473,8 +610,21 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		Untracked:   []SalvageFile{},
 		Restore:     "git worktree add <dir> " + headText + " && git -C <dir> apply --index tracked.patch && cp -R untracked/. <dir>/",
 	}
+	if len(capture.commits.commits) != 0 {
+		manifest.Remote = opts.Remote
+		manifest.UniqueCommits = capture.commits.commits
+		manifest.CommitsBase = capture.commits.base
+		manifest.CommitsPatchSHA256 = digestHex(capture.commits.patch)
+		manifest.CommitsPatchSize = int64(len(capture.commits.patch))
+		manifest.Restore += " (unique commits: git apply commits.patch from " + capture.commits.base + ")"
+	}
 	if err := writeSalvageSynced(filepath.Join(tmp, "tracked.patch"), capture.patch, syncFile); err != nil {
 		return "", capture, err
+	}
+	if len(capture.commits.commits) != 0 {
+		if err := writeSalvageSynced(filepath.Join(tmp, "commits.patch"), capture.commits.patch, syncFile); err != nil {
+			return "", capture, err
+		}
 	}
 	for _, rel := range capture.order {
 		data := capture.untracked[rel]
@@ -500,6 +650,11 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 	}
 	if err := verifySalvageFile(ctx, tmp, "tracked.patch", manifest.PatchSHA256, manifest.PatchSize); err != nil {
 		return "", capture, err
+	}
+	if len(capture.commits.commits) != 0 {
+		if err := verifySalvageFile(ctx, tmp, "commits.patch", manifest.CommitsPatchSHA256, manifest.CommitsPatchSize); err != nil {
+			return "", capture, err
+		}
 	}
 	for _, f := range manifest.Untracked {
 		if err := verifySalvageFile(ctx, tmp, filepath.Join("untracked", filepath.FromSlash(f.Path)), f.SHA256, f.Size); err != nil {
@@ -627,17 +782,17 @@ type SalvageResult struct {
 }
 
 // RemoveLinkedJudgedSalvagingContext is the judged remover for a class that
-// declares salvage. A tree without tracked modifications is removed exactly as
-// RemoveLinkedJudgedContext would, except that its untracked, non-ignored files
-// are bundled first. A tree with tracked modifications is bundled, the bundle
-// is verified, the worktree's local content is captured again and must equal
-// what was bundled, and only then is it removed with --force. Any failure
-// leaves the worktree untouched.
-func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, now time.Time) (SalvageResult, error) {
-	return removeLinkedJudgedSalvagingWithSync(ctx, path, root, now, (*os.File).Sync)
+// declares salvage. A tree without tracked modifications, untracked files, or
+// (when a prescribed remote is named) unique commits is removed exactly as
+// RemoveLinkedJudgedContext would. Otherwise the tree's unique content is
+// bundled, the bundle is verified, the worktree's local content is captured
+// again and must equal what was bundled, and only then is it removed with
+// --force. Any failure leaves the worktree untouched.
+func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, now time.Time, opts SalvageOptions) (SalvageResult, error) {
+	return removeLinkedJudgedSalvagingWithSync(ctx, path, root, now, (*os.File).Sync, opts)
 }
 
-func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string, now time.Time, syncFile func(*os.File) error) (SalvageResult, error) {
+func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string, now time.Time, syncFile func(*os.File) error, opts SalvageOptions) (SalvageResult, error) {
 	if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
 		return SalvageResult{}, err
 	}
@@ -645,14 +800,28 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	if err != nil {
 		return SalvageResult{}, err
 	}
-	if len(bytes.TrimSpace(listing)) == 0 {
+	var commits commitCapture
+	if opts.Remote != "" {
+		// Committed work removal would strand is decided first: a clean tree
+		// with unique commits still needs its bundle before --force removal.
+		commits, err = captureUniqueCommits(ctx, path, opts.Remote)
+		if err != nil {
+			return SalvageResult{}, fmt.Errorf("salvage before removal failed; worktree kept: %w", err)
+		}
+	}
+	if len(bytes.TrimSpace(listing)) == 0 && len(commits.commits) == 0 {
 		return SalvageResult{}, RemoveLinkedJudgedContext(ctx, path)
 	}
-	bundle, captured, err := salvageWithSync(ctx, path, root, now, syncFile)
+	bundle, captured, err := salvageWithSync(ctx, path, root, now, syncFile, opts)
 	if err != nil {
 		return SalvageResult{Bundle: bundle}, fmt.Errorf("salvage before removal failed; worktree kept: %w", err)
 	}
 	again, err := captureLocalContent(ctx, path)
+	if err == nil && opts.Remote != "" {
+		var commitsErr error
+		again.commits, commitsErr = captureUniqueCommits(ctx, path, opts.Remote)
+		err = commitsErr
+	}
 	if err != nil || !again.equal(captured) {
 		return SalvageResult{Bundle: bundle}, fmt.Errorf("worktree changed after salvage to %s; worktree kept", bundle)
 	}

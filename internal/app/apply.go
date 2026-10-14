@@ -813,12 +813,16 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									if judged {
 										judgedRemoval = true
 										salvageRoot := ""
+										salvageOpts := vcs.SalvageOptions{}
 										if c := current.Storage.Classes[action.Class]; c.Destroy != nil && c.Destroy.Salvage == "patch" {
 											salvageRoot = c.Destroy.SalvageRoot
+											if c.VcsSynced != nil {
+												salvageOpts.Remote = c.VcsSynced.Remote
+											}
 										}
 										if salvageRoot != "" {
 											doRemove = func(path string) error {
-												salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now())
+												salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now(), salvageOpts)
 												salvageBundle = salvaged.Bundle
 												return err
 											}

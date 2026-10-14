@@ -96,7 +96,7 @@ func TestSalvagePreflightFreshReadAndFinalCapture(t *testing.T) {
 		t.Fatal("stale preflight reused")
 	}
 	archive := filepath.Join(root, "salvage")
-	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, archive, time.Now()); err == nil {
+	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, archive, time.Now(), SalvageOptions{}); err == nil {
 		t.Fatal("growth after preflight reached removal")
 	}
 	if _, err := os.Stat(path); err != nil {

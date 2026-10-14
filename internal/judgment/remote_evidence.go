@@ -25,6 +25,10 @@ func collectCompletion(ctx context.Context, path string, e *Evidence) {
 }
 
 func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence, readGit func(context.Context, string, ...string) (string, error), readPulls func(context.Context, string, string) ([]pullRequestProof, error)) {
+	collectCompletionOpts(ctx, path, remote, e, readGit, readPulls, CompletionOptions{PatchEquivalence: true, GitHubPulls: true})
+}
+
+func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence, readGit func(context.Context, string, ...string) (string, error), readPulls func(context.Context, string, string) ([]pullRequestProof, error), opts CompletionOptions) {
 	e.Completion = "unresolved"
 	e.CompletionReason = "HEAD is not in the live prescribed remote default branch and no supported concluded-work proof is available"
 	advertised, err := readGit(ctx, path, "ls-remote", "--symref", "--quiet", remote, "HEAD")
@@ -62,11 +66,13 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 	// Squash and rebase merges do not preserve HEAD. A patch-id match against
 	// the live default tip is concluded work; a unique patch is not. This does
 	// not consult GitHub, so a metadata outage cannot hide a landed squash.
-	if equivalent, citation, err := patchEquivalent(ctx, path, remote, defaultRef, defaultHead, e.Head, readGit); err == nil && equivalent {
-		e.Completion = "concluded"
-		e.CompletionReason = "every unique commit is patch-equivalent to the live prescribed remote default branch"
-		e.RemoteEvidence = append(e.RemoteEvidence, citation)
-		return
+	if opts.PatchEquivalence {
+		if equivalent, citation, err := patchEquivalent(ctx, path, remote, defaultRef, defaultHead, e.Head, readGit); err == nil && equivalent {
+			e.Completion = "concluded"
+			e.CompletionReason = "every unique commit is patch-equivalent to the live prescribed remote default branch"
+			e.RemoteEvidence = append(e.RemoteEvidence, citation)
+			return
+		}
 	}
 	remoteURL, err := readGit(ctx, path, "remote", "get-url", remote)
 	if err != nil {
@@ -74,7 +80,7 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 		return
 	}
 	repo, supported := githubRepository(remoteURL)
-	if !supported {
+	if !supported || !opts.GitHubPulls {
 		return
 	}
 	proofs, err := readPulls(ctx, repo, e.Head)
@@ -158,7 +164,10 @@ func patchEquivalent(ctx context.Context, path, remote, defaultRef, defaultHead,
 	equivalent, unique := 0, 0
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || strings.HasPrefix(line, "hint:") {
+			// Apple Git leaks graft-deprecation advice onto stdout even with
+			// advice.graftFileDeprecated=false; it is machinery noise, not a
+			// cherry verdict. Every other line stays strictly parsed.
 			continue
 		}
 		switch line[0] {

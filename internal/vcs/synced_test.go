@@ -82,12 +82,21 @@ func TestSyncedFailsOnLocalOnlyCommit(t *testing.T) {
 	}
 }
 
-func TestSyncedFailsOnDetachedHead(t *testing.T) {
+func TestSyncedDetachedHeadFollowsAdvertisedContainment(t *testing.T) {
 	clone, _ := syncedFixture(t)
+	// Detached at the pushed tip: the commit is an advertised remote tip, so
+	// removal loses nothing and the gate passes.
+	gitFixture(t, clone, "checkout", "-q", "--detach", "HEAD")
+	if verdict := Synced(clone, "origin"); verdict.Status != SyncPassed {
+		t.Fatalf("a detached head at an advertised tip did not pass: %+v", verdict)
+	}
+	// Detached at a commit no advertised ref contains: the gate fails.
+	gitFixture(t, clone, "checkout", "-q", "--detach", "HEAD")
+	gitFixture(t, clone, "commit", "--allow-empty", "-qm", "detached-local-only")
 	gitFixture(t, clone, "checkout", "-q", "--detach", "HEAD")
 	verdict := Synced(clone, "origin")
 	if verdict.Status != SyncFailed {
-		t.Fatalf("a detached head did not fail the gate: %+v", verdict)
+		t.Fatalf("a detached local-only head did not fail the gate: %+v", verdict)
 	}
 }
 

@@ -251,6 +251,42 @@ func Available() bool { return ompPath() != "" }
 //   - origin contains HEAD and status is empty (no tracked change, no
 //     untracked file): reclaim, citing the host's own containment evidence.
 func HostVerdict(e Evidence) (Verdict, bool) {
+	return HostVerdictForPolicy(e, HostPolicy{})
+}
+
+// HostPolicy carries the class prescription into host-only verdicts. The zero
+// value keeps the legacy behaviour exactly.
+type HostPolicy struct {
+	// IgnorableUntracked mirrors destroy.ignorable_untracked: untracked paths
+	// matching these patterns are known agent or tooling artifacts, not unique
+	// work, and do not keep a tree otherwise proven reclaimable.
+	IgnorableUntracked []string
+	// SalvageUniqueAfter lets a clean tree whose completion is unresolved be
+	// reclaimed once its directory mtime is at least this old: its unique
+	// commits and local content are preserved by the class's verified salvage
+	// bundle before removal. Zero disables the rule.
+	SalvageUniqueAfter time.Duration
+	// SalvageConfigured reports a destroy.salvage patch prescription with a
+	// salvage root; the salvage rule never fires without one, because unique
+	// work is never dropped without a salvage artifact.
+	SalvageConfigured bool
+	// Now stamps the salvage age comparison. A zero time disables the rule.
+	Now time.Time
+}
+
+// HostVerdictForPolicy is HostVerdict under a class prescription. Two rules
+// extend the legacy host decisions mechanically, so they never consume model
+// slots:
+//
+//   - untracked paths matching the allowlist do not make an otherwise clean
+//     tree unclean;
+//   - a clean tree with unresolved completion past the salvage age is
+//     reclaimable when the class salvages, because removal preserves the
+//     unique commits and local content in a verified bundle first.
+//
+// A tree with tracked modifications, non-ignorable untracked content, or an
+// open pull request at its head still needs the model or stays retained.
+func HostVerdictForPolicy(e Evidence, p HostPolicy) (Verdict, bool) {
 	v := Verdict{Path: e.Path, RemoteEvidence: []string{}, StateDigest: e.StateDigest, Source: SourceHost}
 	switch {
 	case e.Problem != "" || len(e.StateDigest) != 64:
@@ -260,18 +296,72 @@ func HostVerdict(e Evidence) (Verdict, bool) {
 		}
 		v.Decision, v.Reason = "uncertain", "host evidence incomplete: "+reason
 		return v, true
-	case e.Completion != "" && e.Completion != "concluded":
+	case e.Completion == "open":
+		v.Decision, v.Reason = "retain", "work completion not established: "+e.CompletionReason
+		return v, true
+	case e.Completion != "" && e.Completion != "concluded" && e.Completion != "unresolved":
+		v.Decision, v.Reason = "retain", "work completion not established: "+e.CompletionReason
+		return v, true
+	case salvageReclaimApplicable(e, p):
+		v.Decision = "reclaim"
+		v.Reason = fmt.Sprintf("host-verified: tree is clean and its unique undelivered work is older than the prescribed salvage age (%s); removal preserves it in a verified salvage bundle", p.SalvageUniqueAfter)
+		v.RemoteEvidence = []string{"salvage: unique commits and local content are bundled to the prescribed salvage root before removal"}
+		return v, true
+	case e.Completion == "unresolved":
 		v.Decision, v.Reason = "retain", "work completion not established: "+e.CompletionReason
 		return v, true
 	case len(e.RemoteEvidence) == 0:
 		v.Decision, v.Reason = "retain", "no verified prescribed-remote preservation citation; unrecoverable work is never reclaimed"
 		return v, true
-	case cleanStatus(e.Status):
+	case cleanStatusFor(e.Status, p.IgnorableUntracked):
 		v.Decision, v.Reason = "reclaim", "host-verified: tree is clean and prescribed remote preserves concluded work"
 		v.RemoteEvidence = []string{e.RemoteEvidence[0]}
 		return v, true
 	}
 	return Verdict{}, false
+}
+
+// salvageReclaimApplicable reports whether the salvage rule decides this
+// candidate: completion is explicitly unresolved, no verified remote evidence
+// preserves the head (a live branch still holding the work is not unique
+// work), the tree is clean ignoring configured artifacts, the class salvages,
+// and the directory has been idle past the prescribed age. Every input
+// missing fails closed to another branch.
+func salvageReclaimApplicable(e Evidence, p HostPolicy) bool {
+	if p.SalvageUniqueAfter <= 0 || !p.SalvageConfigured || p.Now.IsZero() || e.Completion != "unresolved" || len(e.RemoteEvidence) != 0 {
+		return false
+	}
+	if !cleanStatusFor(e.Status, p.IgnorableUntracked) {
+		return false
+	}
+	mtime, err := time.Parse(time.RFC3339Nano, e.DirectoryMtime)
+	if err != nil {
+		return false
+	}
+	return p.Now.Sub(mtime) >= p.SalvageUniqueAfter
+}
+
+// cleanStatusFor reports whether `git status -sb` shows only its branch header
+// plus untracked entries the allowlist covers.
+func cleanStatusFor(status string, ignorable []string) bool {
+	if len(ignorable) == 0 {
+		return cleanStatus(status)
+	}
+	matcher := vcs.CompileUntrackedMatcher(ignorable)
+	lines := strings.Split(strings.TrimSpace(status), "\n")
+	for i, line := range lines {
+		if line == "" {
+			continue
+		}
+		if i == 0 && strings.HasPrefix(line, "## ") {
+			continue
+		}
+		if strings.HasPrefix(line, "?? ") && matcher.Ignorable(strings.TrimPrefix(line, "?? ")) {
+			continue
+		}
+		return false
+	}
+	return len(lines) > 0 && strings.HasPrefix(lines[0], "## ")
 }
 
 // cleanStatus reports whether `git status -sb` shows only its branch header.

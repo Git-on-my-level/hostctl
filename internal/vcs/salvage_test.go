@@ -189,7 +189,7 @@ func TestSalvageSyncFailuresAlwaysKeepTheWorktree(t *testing.T) {
 					return errors.New("injected durability failure")
 				}
 				return f.Sync()
-			})
+			}, SalvageOptions{})
 			if !failed || err == nil || !strings.Contains(err.Error(), "worktree kept") {
 				t.Fatalf("sync refusal: injected=%v result=%+v err=%v", failed, result, err)
 			}
@@ -224,7 +224,7 @@ func TestSalvageRefusesDestinationInsideSourceOrThroughAnAlias(t *testing.T) {
 			}
 			salvageRoot = filepath.Join(link, "recovery")
 		}
-		if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, salvageRoot, time.Now()); err == nil {
+		if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, salvageRoot, time.Now(), SalvageOptions{}); err == nil {
 			t.Fatal("unsafe destination was accepted")
 		}
 		if _, err := os.Stat(filepath.Join(dirty, "draft")); err != nil {
@@ -246,7 +246,7 @@ func TestSalvageAndJudgedRemovalRefuseHiddenTrackedChanges(t *testing.T) {
 			if got := run("-C", dirty, "status", "--porcelain=v1"); strings.TrimSpace(got) != "" {
 				t.Fatalf("fixture did not hide status: %q", got)
 			}
-			if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now()); err == nil {
+			if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now(), SalvageOptions{}); err == nil {
 				t.Fatal("hidden change bypassed clean salvage fast-path")
 			}
 			if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
@@ -274,7 +274,7 @@ func TestSalvageDisablesExternalDiffAndTextconv(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("unique raw edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now())
+	result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now(), SalvageOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestSalvageAndJudgedRemovalKeepDistinctStagedContent(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte(working), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now()); err == nil || !strings.Contains(err.Error(), "staged") {
+		if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now(), SalvageOptions{}); err == nil || !strings.Contains(err.Error(), "staged") {
 			t.Fatalf("distinct staged content was not refused: %v", err)
 		}
 		if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
@@ -321,7 +321,7 @@ func TestSalvageAndJudgedRemovalRefuseTrackedFiltersBeforeExecution(t *testing.T
 	if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("unique raw edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now()); err == nil || !strings.Contains(err.Error(), "filter") {
+	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now(), SalvageOptions{}); err == nil || !strings.Contains(err.Error(), "filter") {
 		t.Fatalf("tracked filter was not refused: %v", err)
 	}
 	if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
@@ -389,7 +389,7 @@ func TestSalvagePreservesUniqueContentThenRemovesTheTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	salvageRoot := filepath.Join(root, "salvage")
-	result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, salvageRoot, time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC))
+	result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, salvageRoot, time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC), SalvageOptions{})
 	if err != nil {
 		t.Fatalf("salvaging removal failed: %v", err)
 	}
@@ -444,7 +444,7 @@ func TestSalvageRefusesOversizedContentAndKeepsTheTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	salvageRoot := filepath.Join(root, "salvage")
-	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), big, salvageRoot, time.Now()); err == nil || !strings.Contains(err.Error(), "worktree kept") {
+	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), big, salvageRoot, time.Now(), SalvageOptions{}); err == nil || !strings.Contains(err.Error(), "worktree kept") {
 		t.Fatalf("oversized salvage = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(big, "tracked.txt")); err != nil {
@@ -461,7 +461,7 @@ func TestSalvageOfACleanTreeIsAnOrdinaryJudgedRemoval(t *testing.T) {
 	clean := filepath.Join(root, "clean")
 	run("-C", repo, "worktree", "add", "-q", clean, "-b", "clean")
 	salvageRoot := filepath.Join(root, "salvage")
-	result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), clean, salvageRoot, time.Now())
+	result, err := RemoveLinkedJudgedSalvagingContext(context.Background(), clean, salvageRoot, time.Now(), SalvageOptions{})
 	if err != nil || result.Bundle != "" {
 		t.Fatalf("clean tree: bundle=%q err=%v", result.Bundle, err)
 	}

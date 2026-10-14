@@ -904,3 +904,54 @@ Scheduled as dogfood, not assumed:
 5. **Whether `gate_indeterminate_saturation` generalises** to non-worktree
    classes with external gates (it should, as a §7 rule rather than a class
    rule) — proposed here narrowly to avoid amending §7 from a class design.
+
+## 16. Stale-worktree rules (2026-10)
+
+Four additive, host-agnostic rules unclog classes whose candidates are kept
+forever by shapes that are not unique work. All are vocabulary members under
+§10: no host branch, no executable hook, and every destructive path still
+salvages first or fails closed.
+
+1. **Ignorable untracked artifacts** (`destroy.ignorable_untracked`). A
+   destroy-scoped candidate whose untracked set consists entirely of paths
+   matching the configured patterns — an agent brief directory, a marker
+   file — is not kept by them. Any other untracked or dirty content still
+   blocks or salvages exactly as before, and a probe failure keeps the tree.
+   The judge's host pass honours the same list, so an artifact-only tree with
+   concluded work is decided mechanically, without a model slot.
+2. **Delivered work counts as pushed** (`vcs_synced.merged_work`). A squash
+   or rebase merge delivers a branch's changes to the default branch without
+   preserving its commits, so containment alone keeps such trees forever.
+   When prescribed, a candidate whose head fails containment may still pass
+   the sync gate on live delivered-work proof: `git cherry` patch-id
+   equivalence against the prescribed remote's live default tip, and
+   optionally a merged GitHub pull request for the head. Admission never
+   fetches; proofs needing absent local objects answer "not delivered" and
+   the tree stays kept. A detached head is no longer an automatic sync
+   failure: containment decides it, because a detached review tree at a
+   commit a live ref contains is provably preserved.
+3. **Old unique work is salvaged, then reclaimed**
+   (`destroy.unique_work_salvage_after_hours`, judged classes with patch
+   salvage only). A clean tree whose completion is unresolved, that no
+   advertised remote ref preserves, and that has been idle past the
+   prescribed age, is decided `reclaim` by the host pass: removal first
+   writes a verified bundle containing the unique commits (an aggregate
+   binary patch against the prescribed remote's default-branch merge base,
+   listed in the manifest) plus uncommitted content, and a removal that
+   cannot produce that bundle fails closed and keeps the tree. The salvage
+   bundle schema grows `remote`, `unique_commits`, `commits_base`,
+   `commits_patch_sha256`, and `commits_patch_size`; the porcelain-empty
+   fast path now also requires that no unique commits exist.
+4. **Throughput scales with backlog.** One `git worktree list` enumeration
+   per repository is shared across a class's discovery and candidate gates
+   (an invocation-scoped cache; apply-time rechecks keep probing live), so a
+   class with hundreds of linked worktrees stops spending its deadline on
+   duplicate subprocesses. The judge's evidence pass scales from its 150
+   floor to the whole backlog up to a 600 ceiling, collects with a small
+   worker pool, and host-decided verdicts still never consume `max_items`
+   slots; the `max_items` protocol bound rose to 200 for the model batch.
+
+`storage preview` is the read-only companion: one row per candidate with the
+decision the current prescription would take, the reason, and — for judged
+classes — the mechanical verdicts the next judge run would publish, predicted
+from live evidence without fetching or writing.

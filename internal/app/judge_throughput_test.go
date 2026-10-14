@@ -1,0 +1,47 @@
+package app
+
+import (
+	"testing"
+	"time"
+
+	"hostctl/internal/config"
+)
+
+func TestJudgeHostPassScalesWithBacklog(t *testing.T) {
+	cases := []struct{ backlog, want int }{
+		{0, 0}, {50, 50}, {150, 150}, {151, 151}, {600, 600}, {601, 600}, {5000, 600},
+	}
+	for _, tc := range cases {
+		if got := judgeHostPass(tc.backlog); got != tc.want {
+			t.Errorf("judgeHostPass(%d)=%d want %d", tc.backlog, got, tc.want)
+		}
+	}
+}
+
+func TestHostPolicyForClass(t *testing.T) {
+	now := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
+	if p := hostPolicyForClass(config.Class{}, now); p.SalvageConfigured || p.SalvageUniqueAfter != 0 || len(p.IgnorableUntracked) != 0 {
+		t.Fatalf("a class without the new members must derive the legacy policy: %+v", p)
+	}
+	class := config.Class{
+		Destroy: &config.Destroy{
+			Scope:                       "worktree",
+			Salvage:                     "patch",
+			SalvageRoot:                 "/var/lib/salvage",
+			IgnorableUntracked:          []string{".agent-brief/"},
+			UniqueWorkSalvageAfterHours: 336,
+		},
+	}
+	p := hostPolicyForClass(class, now)
+	if !p.SalvageConfigured || p.SalvageUniqueAfter != 336*time.Hour {
+		t.Fatalf("salvage policy not derived: %+v", p)
+	}
+	if len(p.IgnorableUntracked) != 1 || p.IgnorableUntracked[0] != ".agent-brief/" {
+		t.Fatalf("allowlist not derived: %v", p.IgnorableUntracked)
+	}
+	noRoot := class
+	noRoot.Destroy.SalvageRoot = ""
+	if p := hostPolicyForClass(noRoot, now); p.SalvageConfigured {
+		t.Fatalf("salvage without a root must not be treated as configured: %+v", p)
+	}
+}

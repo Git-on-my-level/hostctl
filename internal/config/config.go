@@ -159,6 +159,24 @@ type Class struct {
 
 type VcsSynced struct {
 	Remote string `json:"remote"`
+	// MergedWork extends the sync gate for destroy-scoped candidates whose
+	// commits were delivered to the default branch by a squash or rebase
+	// merge: the branch's commits never appear in a remote ref again, so
+	// containment alone would keep such trees forever. When set, a candidate
+	// whose head fails containment may still pass by patch-id equivalence
+	// against the live default branch, and optionally by a merged GitHub
+	// pull request for its head. Delivered work counts as pushed.
+	MergedWork *MergedWork `json:"merged_work,omitempty"`
+}
+
+type MergedWork struct {
+	// PatchEquivalence enables the git cherry patch-id proof against the live
+	// default branch tip. It uses only prescribed-remote evidence.
+	PatchEquivalence bool `json:"patch_equivalence,omitempty"`
+	// GitHubPulls enables the merged-pull-request proof (head preserved by an
+	// advertised pull ref whose merge is contained in the live default branch)
+	// for GitHub-hosted remotes. It reads bounded `gh api` metadata.
+	GitHubPulls bool `json:"github_pulls,omitempty"`
 }
 
 type Destroy struct {
@@ -176,6 +194,22 @@ type Destroy struct {
 	// a tree with tracked modifications be removed. Omission keeps such trees.
 	Salvage     string `json:"salvage,omitempty"`
 	SalvageRoot string `json:"salvage_root,omitempty"`
+	// IgnorableUntracked lists untracked path patterns that are known agent or
+	// tooling artifacts rather than unique work: a brief directory, a marker
+	// file, build output ignored elsewhere. An untracked set in which every
+	// path matches does not keep a destroy-scoped worktree; any other
+	// untracked or dirty content still blocks or salvages exactly as before.
+	// Patterns are relative to the worktree root; one ending in "/" matches a
+	// directory and everything under it, any other is a filepath.Match that
+	// never crosses "/".
+	IgnorableUntracked []string `json:"ignorable_untracked,omitempty"`
+	// UniqueWorkSalvageAfterHours, when positive on a salvaging class, lets a
+	// clean worktree whose committed work is provably neither on the remote
+	// nor delivered to the default branch be reclaimed past this age: its
+	// unique commits and local content are bundled to SalvageRoot first, and
+	// a removal that cannot produce that bundle fails closed and keeps the
+	// tree. Zero (the default) keeps such trees forever, as before.
+	UniqueWorkSalvageAfterHours int `json:"unique_work_salvage_after_hours,omitempty"`
 }
 
 type ActiveClaim struct {
@@ -779,9 +813,9 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
-		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "salvage", "salvage_root"}},
+		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "salvage", "salvage_root", "ignorable_untracked", "unique_work_salvage_after_hours"}},
 		{"active_claim", []string{"authority_id", "document"}},
-		{"vcs_synced", []string{"remote"}},
+		{"vcs_synced", []string{"remote", "merged_work"}},
 		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds"}},
 	}
 	for _, item := range objects {
@@ -1192,7 +1226,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			judgmentDocuments[j.Document] = true
 			check(class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" || class.Age.Source != "self", "config_value_invalid", "judgment requires whole-worktree reclaim with self age", classPath+"/judgment", nil)
 			check(strings.TrimSpace(j.AuthorityID) == "" || !filepath.IsAbs(j.Document) || filepath.Clean(j.Document) != j.Document || !filepath.IsLocal(j.Policy) || j.Policy == "." || filepath.Clean(j.Policy) != j.Policy, "config_value_invalid", "judgment requires an authority, canonical absolute document and checkout-relative policy", classPath+"/judgment", nil)
-			check(j.MaxItems < 0 || j.MaxItems > 20 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600, "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
+			check(j.MaxItems < 0 || j.MaxItems > 200 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600, "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
 		}
 		discovery := class.HandlerParameters.Discovery
 		discoveryPath := classPath + "/handler_parameters/discovery"
@@ -1225,6 +1259,22 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			for _, root := range class.Roots {
 				check(root.Path == d.SalvageRoot || strings.HasPrefix(d.SalvageRoot, strings.TrimSuffix(root.Path, "/")+"/"), "config_value_invalid", fmt.Sprintf("class %s destroy.salvage_root must not lie inside a root it reclaims", name), classPath+"/destroy/salvage_root", d.SalvageRoot)
 			}
+			check(d.Salvage != "patch" || d.SalvageRoot == "", "config_value_required", fmt.Sprintf("class %s destroy.salvage patch requires salvage_root", name), classPath+"/destroy/salvage_root", nil)
+		}
+		if class.Destroy != nil && len(class.Destroy.IgnorableUntracked) != 0 {
+			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignorable_untracked applies only to whole-worktree reclaim", name), classPath+"/destroy/ignorable_untracked", nil)
+			check(hasDuplicates(class.Destroy.IgnorableUntracked), "config_value_invalid", fmt.Sprintf("class %s destroy.ignorable_untracked entries must be unique", name), classPath+"/destroy/ignorable_untracked", nil)
+			for i, pattern := range class.Destroy.IgnorableUntracked {
+				check(!validUntrackedPattern(pattern), "config_value_invalid", fmt.Sprintf("class %s destroy.ignorable_untracked entry must be a relative path pattern without .. or absolute form", name), fmt.Sprintf("%s/destroy/ignorable_untracked/%d", classPath, i), pattern)
+			}
+		}
+		if class.Destroy != nil && class.Destroy.UniqueWorkSalvageAfterHours != 0 {
+			check(class.Destroy.UniqueWorkSalvageAfterHours < 0 || class.Destroy.UniqueWorkSalvageAfterHours > 8760, "config_value_out_of_range", fmt.Sprintf("class %s destroy.unique_work_salvage_after_hours must be between 1 and 8760", name), classPath+"/destroy/unique_work_salvage_after_hours", class.Destroy.UniqueWorkSalvageAfterHours)
+			check(class.Destroy.Salvage != "patch" || class.Destroy.SalvageRoot == "", "config_value_invalid", fmt.Sprintf("class %s destroy.unique_work_salvage_after_hours requires patch salvage: unique work is never dropped without a salvage artifact", name), classPath+"/destroy/unique_work_salvage_after_hours", nil)
+			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree" || class.Judgment == nil, "config_value_invalid", fmt.Sprintf("class %s destroy.unique_work_salvage_after_hours applies only to judged whole-worktree reclaim", name), classPath+"/destroy/unique_work_salvage_after_hours", nil)
+		}
+		if mw := class.VcsSynced; mw != nil && mw.MergedWork != nil {
+			check(!mw.MergedWork.PatchEquivalence && !mw.MergedWork.GitHubPulls, "config_value_invalid", fmt.Sprintf("class %s vcs_synced.merged_work must enable patch_equivalence or github_pulls", name), classPath+"/vcs_synced/merged_work", nil)
 		}
 		if class.VcsSynced != nil && (class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree") {
 			check(true, "config_value_invalid", fmt.Sprintf("class %s declares vcs_synced but only destroy-scope worktree_reclaim evaluates it", name), classPath+"/vcs_synced", nil)
@@ -1689,6 +1739,31 @@ func pathComponentCount(path string) int {
 
 func safeName(name string) bool {
 	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
+}
+
+// validUntrackedPattern accepts a relative worktree-root pattern for the
+// ignorable-untracked allowlist: no absolute form, no parent traversal, no
+// empty or dot entries, and no malformed glob.
+func validUntrackedPattern(pattern string) bool {
+	if pattern == "" || pattern == "." || pattern == ".." || strings.HasSuffix(pattern, "/") && strings.TrimSuffix(pattern, "/") == "" {
+		return false
+	}
+	if filepath.IsAbs(pattern) {
+		return false
+	}
+	clean := filepath.Clean(pattern)
+	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return false
+	}
+	for _, segment := range strings.Split(strings.TrimSuffix(clean, string(filepath.Separator)), string(filepath.Separator)) {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+		if _, err := filepath.Match(segment, "probe"); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func supervisorEffectiveScope(scope *string) string {
