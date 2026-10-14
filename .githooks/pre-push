@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Pre-push checks for this private repo. GitHub Actions CI is disabled.
+# Pre-push checks for this private repo. Pre-push is the gate.
 # Install: make hooks
 # Escape hatch: git push --no-verify
 #
 # Fast tier (default; target under 4 minutes):
 #   make fmt-check vet test test-scripts check-secrets
-# Full tier (macOS host-safety.yml, including the cross-compiled Linux release):
+# Full tier (local macOS checks, including the cross-compiled Linux release):
 #   PREPUSH_FULL=1 git push
 #   or .githooks/pre-push --ci
 #   adds test-race, check-bundles, release-darwin, the reduced-Keychain test,
 #   and release-linux.
-# make ci is the broader local bar: it adds the Linux container suite
-# (test-linux) and does not build release archives.
+# The Linux container suite (make test-linux) is in neither tier.
+# run: gh workflow run host-safety.yml
 set -euo pipefail
 
 zero=0000000000000000000000000000000000000000
@@ -120,9 +120,9 @@ run_step() {
 }
 
 if [ "$full" -eq 1 ]; then
-  printf 'pre-push: full tier (host-safety.yml on this Mac)\n'
+  printf 'pre-push: full tier (race, bundles, release builds). Linux container suite: run: gh workflow run host-safety.yml\n'
 else
-  printf 'pre-push: fast tier. Full host-safety job: PREPUSH_FULL=1\n'
+  printf 'pre-push: fast tier. Full local tier: PREPUSH_FULL=1. Linux container suite: run: gh workflow run host-safety.yml\n'
 fi
 
 run_step "fmt-check" make fmt-check
