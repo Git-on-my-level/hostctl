@@ -3,31 +3,32 @@ package judgment
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
+	"hostctl/internal/vcs/githubproof"
 )
 
-// collectCompletion separates remote recovery from concluded work. A topic
-// branch remaining on a remote is not proof that its task has finished.
-// This runs only from the explicit writable judge, never from admission/apply.
+// collectCompletion proves either default-branch delivery or exact live pushed
+// preservation. Both still require local-content, idle, and activity gates.
+// This metadata-only proof also runs in admission/apply; only the explicit
+// writable judge fetches objects.
 func collectCompletion(ctx context.Context, path string, e *Evidence) {
 	collectCompletionWith(ctx, path, "origin", e, git, githubPullRequests)
 }
 
 func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence, readGit func(context.Context, string, ...string) (string, error), readPulls func(context.Context, string, string) ([]pullRequestProof, error)) {
+	collectCompletionOpts(ctx, path, remote, e, readGit, readPulls, CompletionOptions{PatchEquivalence: true, GitHubPulls: true})
+}
+
+func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence, readGit func(context.Context, string, ...string) (string, error), readPulls func(context.Context, string, string) ([]pullRequestProof, error), opts CompletionOptions) {
 	e.Completion = "unresolved"
 	e.CompletionReason = "HEAD is not in the live prescribed remote default branch and no supported concluded-work proof is available"
-	advertised, err := readGit(ctx, path, "ls-remote", "--symref", "--quiet", remote, "HEAD")
+	advertised, err := readGit(ctx, path, "ls-remote", "--symref", "--quiet", remote, "refs/heads/*", "HEAD")
 	if err != nil {
 		e.Problem = "prescribed remote default branch evidence unavailable"
 		return
@@ -46,6 +47,17 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 		e.Problem = "prescribed remote did not identify a live default branch"
 		return
 	}
+	// An exact live pushed branch preserves this HEAD even when the default
+	// branch has not incorporated it. Idle/claim and local-content gates remain.
+	for _, line := range strings.Split(advertised, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == e.Head && strings.HasPrefix(fields[1], "refs/heads/") {
+			e.Completion = "concluded"
+			e.CompletionReason = "HEAD exactly equals a live prescribed remote branch"
+			e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s exact pushed branch %s preserves HEAD %s", remote, fields[1], e.Head))
+			return
+		}
+	}
 	// Resolving the live tip locally prevents a cached default branch from
 	// satisfying completion after a remote movement or failed fetch.
 	contained, err := ancestorWith(ctx, path, e.Head, defaultHead, readGit)
@@ -59,14 +71,21 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s default branch %s %s contains %s", remote, defaultRef, defaultHead, e.Head))
 		return
 	}
-	// Squash and rebase merges do not preserve HEAD. A patch-id match against
-	// the live default tip is concluded work; a unique patch is not. This does
-	// not consult GitHub, so a metadata outage cannot hide a landed squash.
-	if equivalent, citation, err := patchEquivalent(ctx, path, remote, defaultRef, defaultHead, e.Head, readGit); err == nil && equivalent {
-		e.Completion = "concluded"
-		e.CompletionReason = "every unique commit is patch-equivalent to the live prescribed remote default branch"
-		e.RemoteEvidence = append(e.RemoteEvidence, citation)
-		return
+	// History patch IDs do not prove delivery at the current tip: they ignore
+	// whitespace, skip merge resolutions, and survive reverts. Conservatively
+	// admit rewritten history only when the complete trees are byte-identical.
+	if opts.PatchEquivalence {
+		equivalent, citation, err := tipTreeEquivalent(ctx, path, remote, defaultRef, defaultHead, e.Head, readGit)
+		if err != nil {
+			e.Problem = "live default branch tip-tree evidence unavailable: " + err.Error()
+			return
+		}
+		if equivalent {
+			e.Completion = "concluded"
+			e.CompletionReason = "HEAD tree is identical to the live prescribed remote default branch tip tree"
+			e.RemoteEvidence = append(e.RemoteEvidence, citation)
+			return
+		}
 	}
 	remoteURL, err := readGit(ctx, path, "remote", "get-url", remote)
 	if err != nil {
@@ -74,7 +93,7 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 		return
 	}
 	repo, supported := githubRepository(remoteURL)
-	if !supported {
+	if !supported || !opts.GitHubPulls {
 		return
 	}
 	proofs, err := readPulls(ctx, repo, e.Head)
@@ -103,7 +122,7 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 		}
 	}
 	for _, p := range proofs {
-		if p.State != "closed" || p.MergedAt == "" || !objectID(p.MergeSHA) {
+		if p.State != "closed" || p.MergedAt == "" || !objectID(p.MergeSHA) || p.HeadSHA != e.Head {
 			continue
 		}
 		if _, err := time.Parse(time.RFC3339, p.MergedAt); err != nil {
@@ -121,62 +140,36 @@ func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence
 		if len(fields) != 2 || fields[0] != p.HeadSHA || fields[1] != ref {
 			continue
 		}
-		if p.HeadSHA != e.Head {
-			preserved, err := ancestorWith(ctx, path, e.Head, p.HeadSHA, readGit)
-			if err != nil {
-				e.Problem = "merged pull request original head ancestry unavailable"
-				return
-			}
-			if !preserved {
-				continue
-			}
-		}
-		merged, err := ancestorWith(ctx, path, p.MergeSHA, defaultHead, readGit)
-		if err != nil {
-			e.Problem = "merged pull request ancestry unavailable"
-			return
-		}
-		if !merged {
-			continue
-		}
 		e.Completion = "concluded"
-		e.CompletionReason = "HEAD is preserved by a merged pull request whose merge is in the live default branch"
-		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s merged pull request %s#%d head %s advertised via %s contains candidate HEAD %s; merge %s contained in %s %s; merged_at %s", remote, repo, p.Number, p.HeadSHA, ref, e.Head, p.MergeSHA, defaultRef, defaultHead, p.MergedAt))
+		e.CompletionReason = "exact HEAD is permanently preserved by a merged GitHub pull request"
+		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s merged pull request %s#%d exact head %s advertised via %s equals candidate HEAD %s; merged_at %s", remote, repo, p.Number, p.HeadSHA, ref, e.Head, p.MergedAt))
 		return
 	}
-	e.CompletionReason = "no merged pull request with an advertised head preserving this HEAD and a preserved merge"
+	e.CompletionReason = "no merged pull request with exact recorded and advertised HEAD"
 }
 
-func patchEquivalent(ctx context.Context, path, remote, defaultRef, defaultHead, head string, readGit func(context.Context, string, ...string) (string, error)) (bool, string, error) {
+// tipTreeEquivalent deliberately requires whole-tree equality rather than
+// inferring patch inclusion. Extra tip edits may retain a delivered tree; a
+// revert, whitespace difference, or unique merge resolution cannot pass.
+func tipTreeEquivalent(ctx context.Context, path, remote, defaultRef, defaultHead, head string, readGit func(context.Context, string, ...string) (string, error)) (bool, string, error) {
 	if !objectID(defaultHead) || !objectID(head) {
 		return false, "", errors.New("invalid Git object identity")
 	}
-	out, err := readGit(ctx, path, "cherry", defaultHead, head)
+	local, err := readGit(ctx, path, "rev-parse", "--verify", head+"^{tree}")
 	if err != nil {
 		return false, "", err
 	}
-	equivalent, unique := 0, 0
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		switch line[0] {
-		case '-':
-			equivalent++
-		case '+':
-			unique++
-		default:
-			return false, "", errors.New("unrecognized cherry line")
-		}
+	tip, err := readGit(ctx, path, "rev-parse", "--verify", defaultHead+"^{tree}")
+	if err != nil {
+		return false, "", err
 	}
-	// Empty output is not proof. Ancestry already failed, so a silent cherry
-	// is an incomplete object graph, not a landed squash.
-	if unique > 0 || equivalent == 0 {
+	if !objectID(local) || !objectID(tip) {
+		return false, "", errors.New("invalid Git tree identity")
+	}
+	if local != tip {
 		return false, "", nil
 	}
-	citation := fmt.Sprintf("%s patch-equivalent: %d commit(s) reachable from %s and not from %s %s are patch-equivalent to that tip and none are unique", remote, equivalent, head, defaultRef, defaultHead)
-	return true, citation, nil
+	return true, fmt.Sprintf("%s tip-tree equality: HEAD %s and live %s %s have identical tree %s", remote, head, defaultRef, defaultHead, tip), nil
 }
 
 func ancestorWith(ctx context.Context, path, head, tip string, readGit func(context.Context, string, ...string) (string, error)) (bool, error) {
@@ -204,120 +197,13 @@ func objectID(value string) bool {
 
 var remoteName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-var repositoryPart = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+// Keep the judgment reader's existing interfaces over the shared metadata reader.
+type pullRequestProof = githubproof.PullRequest
 
-// The GitHub adapter accepts credential-free effective GitHub fetch identities.
-// Enterprise/custom hosts are unsupported and remain visibly unresolved;
-// credentials and arbitrary hosts never reach gh or the evidence document.
-func githubRepository(remote string) (string, bool) {
-	var path string
-	if strings.HasPrefix(remote, "git@github.com:") {
-		path = strings.TrimPrefix(remote, "git@github.com:")
-	} else {
-		u, err := url.Parse(remote)
-		if err != nil || u.Host != "github.com" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "ssh") {
-			return "", false
-		}
-		if u.User != nil && (u.Scheme != "ssh" || u.User.String() != "git") {
-			return "", false
-		}
-		path = strings.TrimPrefix(u.Path, "/")
-	}
-	path = strings.TrimSuffix(path, ".git")
-	parts := strings.Split(path, "/")
-	if len(parts) != 2 || !repositoryPart.MatchString(parts[0]) || !repositoryPart.MatchString(parts[1]) || parts[0] == "." || parts[0] == ".." || parts[1] == "." || parts[1] == ".." {
-		return "", false
-	}
-	return path, true
-}
-
-type pullRequestProof struct {
-	Number   int    `json:"number"`
-	State    string `json:"state"`
-	MergedAt string `json:"merged_at"`
-	MergeSHA string `json:"merge_commit_sha"`
-	HeadSHA  string `json:"head_sha"`
-}
-
+func githubRepository(remote string) (string, bool) { return githubproof.Repository(remote) }
 func githubPullRequests(ctx context.Context, repo, head string) ([]pullRequestProof, error) {
-	gh, err := ghPath()
-	if err != nil {
-		return nil, errors.New("GitHub reader gh is unavailable")
-	}
-	endpoint := "repos/" + repo + "/commits/" + head + "/pulls?per_page=100"
-	// Only metadata enters the bounded output; descriptions, file contents,
-	// credentials and mutable title text never enter model evidence.
-	// gh writes the HTTP status on stderr and a JSON body on stdout. That body
-	// has no trailing newline, so a combined buffer glues the status line onto
-	// it and the anchored classifier cannot see it. Both streams share the
-	// 256 KiB budget.
-	stdout, stderr, err := boundedexec.RunSeparate(ctx, "", append(os.Environ(), "GH_PROMPT_DISABLED=1"), 30*time.Second, 256<<10, gh, "api", "--hostname", "github.com", endpoint, "--jq", "map({number,state,merged_at,merge_commit_sha,head_sha:.head.sha})")
-	if err != nil {
-		return nil, githubMetadataReadError(stderr, err)
-	}
-	var proofs []pullRequestProof
-	if err := json.Unmarshal(stdout, &proofs); err != nil || proofs == nil {
-		return nil, errors.New("GitHub metadata response invalid")
-	}
-	if len(proofs) >= 100 {
-		return nil, errors.New("GitHub metadata page limit reached; completion coverage is incomplete")
-	}
-	for _, p := range proofs {
-		if p.Number <= 0 || (p.State != "open" && p.State != "closed") || !objectID(p.HeadSHA) {
-			return nil, errors.New("GitHub metadata row invalid")
-		}
-	}
-	return proofs, nil
+	return githubproof.PullRequests(ctx, repo, head)
 }
-
-var githubCLIHTTPError = regexp.MustCompile(`^gh: (.+) \(HTTP ([45][0-9]{2})\)$`)
-
-// Only a finite status and a fixed unknown-commit classification may escape a
-// failed read. CLI text, response bodies, headers and credentials remain private.
-// A repository-unknown commit is still missing evidence, never an empty PR list.
-func githubMetadataReadError(stderr []byte, runErr error) error {
-	generic := errors.New("GitHub metadata read failed")
-	var exit *exec.ExitError
-	if !errors.As(runErr, &exit) || exit.ExitCode() == 0 {
-		return generic
-	}
-	var status string
-	unknownCommit := false
-	for _, line := range strings.Split(string(stderr), "\n") {
-		line = strings.TrimRight(line, "\r\t ")
-		if len(line) > 1024 {
-			continue
-		}
-		fields := githubCLIHTTPError.FindStringSubmatch(line)
-		if len(fields) != 3 {
-			continue
-		}
-		if status != "" && status != fields[2] {
-			return generic
-		}
-		status = fields[2]
-		unknownCommit = unknownCommit || (status == "422" && strings.HasPrefix(fields[1], "No commit found for SHA: "))
-	}
-	if status == "" {
-		return generic
-	}
-	if unknownCommit {
-		return errors.New("GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository")
-	}
-	return fmt.Errorf("GitHub metadata read failed: HTTP %s", status)
-}
-
-// Native supervisors intentionally have a small PATH. Resolve the installed
-// reader in standard package-manager locations too, without changing that
-// environment or copying credentials into a unit.
-func ghPath() (string, error) {
-	if path, err := exec.LookPath("gh"); err == nil {
-		return path, nil
-	}
-	for _, path := range []string{"/opt/homebrew/bin/gh", "/usr/local/bin/gh"} {
-		if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 {
-			return filepath.Clean(path), nil
-		}
-	}
-	return "", errors.New("GitHub reader gh is unavailable")
+func githubMetadataReadError(stderr []byte, err error) error {
+	return githubproof.MetadataReadError(stderr, err)
 }

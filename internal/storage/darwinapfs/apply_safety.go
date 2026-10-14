@@ -233,11 +233,24 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 	}, "implementation", "darwin-git-worktree-apply-recheck@1", "guarantee")
 	capability.Constraints["active_claim_apply_recheck"] = constraint(map[string]any{
 		"protocol":              "claims-v1",
-		"read_scope":            "once_per_candidate_immediately_before_apply",
+		"read_scope":            "per_candidate_and_again_after_salvage_before_mutation",
 		"admission":             "fresh_covering_unclaimed_answer",
 		"coordination_required": false,
 		"failure_mode":          "closed",
-	}, "implementation", "hostctl-claims-apply-recheck@2", "guarantee")
+	}, "implementation", "hostctl-claims-apply-recheck@3", "guarantee")
+	capability.Constraints["reclaim_recoverability"] = constraint(map[string]any{
+		"delivered_removal":      "live_delivery_proof_verified_permanent_HEAD_pin_native_HEAD_lock_non_force_git_remove",
+		"artifact_recovery":      "verified_bundle_rooted_inode_archive_before_non_force_removal",
+		"final_local_gates":      "ignored_content_credentials_handles_cwd_after_archival_and_fsync_no_following_remote_IO",
+		"merged_PR_preservation": "exact_recorded_advertised_PR_head_verified_repository_number_and_HEAD_in_pin_reflog",
+		"unique_recovery":        "complete_registered_recovery_worktree_same_filesystem_or_keep_in_place",
+		"force_removal":          false,
+		"writer_exclusion":       "detached_HEAD_update_lock_only_native_status_check_is_not_a_filesystem_transaction",
+		"disk_bytes_reclaimed":   "deleted_content_less_retained_archive_bytes_relocation_zero",
+		"retention":              "pins_and_recovery_protected_from_automatic_deletion",
+		"failure_mode":           "closed_or_reported_native_mutation_uncertainty",
+	}, "implementation", "hostctl-pinned-nonforce-reclaim@3", "guarantee")
+
 	capability.Constraints["ignored_copies_of_primary"] = constraint(map[string]any{
 		"opt_in":          "destroy.ignored_copies_of: primary_worktree",
 		"reference":       "verified_primary_checkout_of_the_shared_repository",
@@ -558,6 +571,32 @@ func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote s
 		return verdict
 	}
 	return model.ApplySafety{Safe: true, Code: "worktree_apply_safety_complete", Detail: "registration, private state, live remote containment, tree and admin handles, and ignored credential probes passed", AdministrativeRoot: registration.AdminDir}
+}
+
+// ProbeWorktreeContentActivity runs only the final local gates. The remover
+// already owns HEAD.lock; repeating private-state checks would reject that lock.
+// Handles/cwd are checked first; the ignored-content/credential probe is last,
+// so recursive handle scanning does not widen the ignored-file check window.
+func (a *Adapter) ProbeWorktreeContentActivity(parent context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
+	registration, answer := vcsgit.RegisteredContext(ctx, path)
+	if answer.Verdict != vcsgit.Yes {
+		return unsafeApply("worktree_registration_indeterminate", answer.Reason)
+	}
+	if verdict := a.probeOpenHandlesContext(ctx, path, true); !verdict.Safe {
+		return verdict
+	}
+	if verdict := a.probeOpenHandlesContext(ctx, registration.AdminDir, true); !verdict.Safe {
+		return verdict
+	}
+	if verdict := a.probeWorktreeIgnoredContent(ctx, path, registration, options.IgnoredCopiesOfPrimary); !verdict.Safe {
+		return verdict
+	}
+	if err := ctx.Err(); err != nil {
+		return unsafeApply("worktree_probe_timeout", "final local probe exceeded its deadline")
+	}
+	return model.ApplySafety{Safe: true, AdministrativeRoot: registration.AdminDir, Detail: "final ignored-content, credential, open-handle and cwd probes passed after archival"}
 }
 
 // ProbeWorktreeIgnoredContent is a read-only admission probe, independent of

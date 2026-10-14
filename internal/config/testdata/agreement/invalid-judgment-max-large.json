@@ -67,7 +67,7 @@
         "authority_id": "reclaim",
         "document": "/var/tmp/judgment.json",
         "policy": "policies/reclaim.md",
-        "max_items": 21
+        "max_items": 201
       }
     }
   }

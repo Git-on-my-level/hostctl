@@ -55,6 +55,8 @@ func TestPublisherWithStub(t *testing.T) {
 				v.RemoteEvidence = []string{"fabricated origin ref"}
 			}
 			if kind == "missing_omp" {
+				// Isolate home fallbacks as well as PATH; never launch a real publisher.
+				t.Setenv("HOME", t.TempDir())
 				t.Setenv("PATH", t.TempDir())
 			}
 			b := stream(t, "zai", model, []Verdict{v})

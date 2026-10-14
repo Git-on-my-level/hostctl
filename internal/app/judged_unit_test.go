@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/judgment"
 	"hostctl/internal/storage/model"
@@ -44,6 +45,24 @@ func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T
 	for _, scenario := range []string{"missing_capability", "changed_administration", "native_success"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, a, path, cl, d := appJudgmentFixture(t)
+			judgeFixtureOrigin(t, f.root)
+			cl.Destroy.Salvage, cl.Destroy.SalvageRoot = "patch", filepath.Join(f.root, "salvage")
+			file := filepath.Join(f.configDir, "storage", "ephemeral.yaml")
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg map[string]any
+			json.Unmarshal(raw, &cfg)
+			cfg["classes"] = map[string]config.Class{"targets": cl}
+			raw, err = json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, raw, 0644); err != nil {
+				t.Fatal(err)
+			}
+			appInitGit(t, f.configDir)
 			if err := os.WriteFile(filepath.Join(path, "tracked.txt"), []byte("base\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +106,10 @@ func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T
 					t.Fatalf("tree remains: %v", err)
 				}
 				if _, err := os.Stat(artifact.Actions[0].ExpectedAdministrativeRoot); !os.IsNotExist(err) {
-					t.Fatalf("registration remains: %v", err)
+					t.Fatalf("removed administration still present: %v", err)
+				}
+				if r.Summary.MeasuredBytes <= 0 || !strings.Contains(r.Actions[0].Reason, "without force") {
+					t.Fatalf("delivered deletion did not report disk reclaim: %+v", r)
 				}
 				return
 			}

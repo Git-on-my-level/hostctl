@@ -10,6 +10,7 @@ import (
 	"hostctl/internal/supervisor"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -47,10 +48,47 @@ type judgeClassResult struct {
 	ModelDeferred int `json:"model_deferred"`
 }
 
-// judgeHostPassMax bounds how many candidates one judge run collects host
-// evidence for. Collection runs bounded git status and containment probes, so
-// the window rotates across runs rather than sweeping every tree each tick.
-const judgeHostPassMax = 150
+// judgeHostPassMax is the floor of how many candidates one judge run collects
+// host evidence for. Collection runs bounded git status and containment
+// probes, so a small window rotates across runs rather than sweeping every
+// tree each tick. When the backlog exceeds the floor, the pass scales up to
+// judgeHostPassCeiling so mechanically-decidable candidates do not queue for
+// days behind a fixed window: host decisions never consume model slots, and
+// the run deadline still bounds the sweep.
+const (
+	judgeHostPassMax     = 150
+	judgeHostPassCeiling = 600
+)
+
+// judgeHostPass scales the evidence window with the backlog: the floor while
+// the backlog is small, the whole backlog up to the ceiling once it is not.
+func judgeHostPass(backlog int) int {
+	if backlog <= judgeHostPassMax {
+		return backlog
+	}
+	if backlog > judgeHostPassCeiling {
+		return judgeHostPassCeiling
+	}
+	return backlog
+}
+
+// judgeCollectWorkers bounds parallel evidence collection. Probes are
+// subprocess- and network-bound, not CPU-bound; a small pool keeps a scaled
+// host pass inside the run deadline without loading a busy host.
+const judgeCollectWorkers = 4
+
+// hostPolicyForClass derives the host-verdict prescription from the class.
+func hostPolicyForClass(cl config.Class, now time.Time) judgment.HostPolicy {
+	p := judgment.HostPolicy{Now: now}
+	if cl.Destroy != nil {
+		p.IgnorableUntracked = append([]string{}, cl.Destroy.IgnorableUntracked...)
+		if cl.Destroy.Salvage == "patch" && cl.Destroy.SalvageRoot != "" && cl.Destroy.UniqueWorkSalvageAfterHours > 0 {
+			p.SalvageUniqueAfter = time.Duration(cl.Destroy.UniqueWorkSalvageAfterHours) * time.Hour
+			p.SalvageConfigured = true
+		}
+	}
+	return p
+}
 
 func (a *App) runStorageJudge(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {
 	envelope.SideEffectClass = "local_operational_write"
@@ -150,14 +188,17 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 			max = 20
 		}
 		// Host evidence decides most candidates without the model: no origin
-		// citation (retain), incomplete evidence (uncertain), or clean and
-		// contained in origin (reclaim). One pass collects a bounded rotating
-		// window; only candidates with origin evidence and local changes need
-		// the model, and max_items bounds that set alone.
+		// citation (retain), incomplete evidence (uncertain), clean and
+		// contained in origin (reclaim), or — under the class prescription —
+		// a clean tree whose only untracked content is configured known
+		// artifacts, or past the salvage age with undelivered unique work.
+		// One pass collects a scaled rotating window; only candidates whose
+		// work is genuinely ambiguous need the model, and max_items bounds
+		// that set alone.
 		total := len(paths)
 		pass := paths
-		if len(pass) > judgeHostPassMax {
-			pass = pass[:judgeHostPassMax]
+		if len(pass) > judgeHostPass(total) {
+			pass = pass[:judgeHostPass(total)]
 		}
 		host := []judgment.Verdict{}
 		evidence := []judgment.Evidence{}
@@ -166,17 +207,22 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// model slot, so the next run starts there instead of rotating past it.
 		firstDeferred := -1
 		visited := 0
-		for i, p := range pass {
+		hostRules := hostPolicyForClass(cl, a.Now())
+		remote := "origin"
+		if cl.VcsSynced != nil {
+			remote = cl.VcsSynced.Remote
+		}
+		// Evidence collection is subprocess-bound: a small worker pool keeps a
+		// scaled window inside the run deadline. Verdicts and model-slot
+		// accounting stay sequential in pass order, so publication is
+		// deterministic and the cursor is stable.
+		collected := collectPassEvidence(ctx, collector, pass, remote)
+		for i, e := range collected {
 			if ctx.Err() != nil {
 				break
 			}
 			visited = i + 1
-			remote := "origin"
-			if cl.VcsSynced != nil {
-				remote = cl.VcsSynced.Remote
-			}
-			e := collector.CollectRemote(ctx, p, remote)
-			if v, decided := judgment.HostVerdict(e); decided {
+			if v, decided := judgment.HostVerdictForPolicy(e, hostRules); decided {
 				host = append(host, v)
 				continue
 			}
@@ -261,6 +307,37 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		envelope.Limits.Reason = &reason
 	}
 	return envelope, contract.ExitOK
+}
+
+// collectPassEvidence gathers host evidence for pass with a bounded worker
+// pool. Workers keep draining jobs after cancellation so the sender cannot
+// block forever on an unbuffered channel once every receiver has exited.
+func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pass []string, remote string) []judgment.Evidence {
+	collected := make([]judgment.Evidence, len(pass))
+	collectJobs := make(chan int)
+	var collectWG sync.WaitGroup
+	collectWorkers := judgeCollectWorkers
+	if collectWorkers > len(pass) {
+		collectWorkers = len(pass)
+	}
+	for n := 0; n < collectWorkers; n++ {
+		collectWG.Add(1)
+		go func() {
+			defer collectWG.Done()
+			for i := range collectJobs {
+				if ctx.Err() != nil {
+					continue
+				}
+				collected[i] = collector.CollectRemote(ctx, pass[i], remote)
+			}
+		}()
+	}
+	for i := range pass {
+		collectJobs <- i
+	}
+	close(collectJobs)
+	collectWG.Wait()
+	return collected
 }
 
 // carriedVerdicts returns every previous unexpired decision, stamped with its

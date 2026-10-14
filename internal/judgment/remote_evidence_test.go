@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -109,10 +110,10 @@ func TestConcludedEvidenceRequiresExactMergedAndPreservedProofs(t *testing.T) {
 						return "", negativeAncestry(t)
 					}
 					return "", nil
-				case "cherry":
+				case "rev-parse":
 					// Existing cases must not conclude via patch-id. A landed
 					// squash is covered by TestPatchEquivalentSquashConcludes.
-					return "+ " + strings.Repeat("e", 40), nil
+					return strings.Repeat("e", 40), nil
 				case "remote":
 					if kind == "unsupported_host" {
 						return "ssh://git@enterprise.example/owner/repo.git", nil
@@ -123,9 +124,10 @@ func TestConcludedEvidenceRequiresExactMergedAndPreservedProofs(t *testing.T) {
 				return "", nil
 			}
 			e := Evidence{Path: "/work", Head: head, StateDigest: Digest([]byte("state")), Status: "## topic", RemoteEvidence: []string{"origin contains topic"}}
-			collectCompletionWith(context.Background(), e.Path, "origin", &e, read, pulls)
+			collectCompletionOpts(context.Background(), e.Path, "origin", &e, read, pulls, CompletionOptions{GitHubPulls: true})
 			v, decided := HostVerdict(e)
-			want := kind == "merged_squash" || kind == "ancestor_head" || kind == "default_ancestor"
+			// Exact merged heads remain preserved even when the default tip moves or reverts.
+			want := kind == "merged_squash" || kind == "default_ancestor" || kind == "merge_not_in_default"
 			if (e.Completion == "concluded") != want || !decided || (v.Decision == "reclaim") != want {
 				t.Fatalf("%+v verdict=%+v", e, v)
 			}
@@ -146,7 +148,7 @@ func TestConcludedEvidenceRequiresExactMergedAndPreservedProofs(t *testing.T) {
 	}
 }
 
-func TestPatchEquivalentSquashConcludesWithoutPreservingHEAD(t *testing.T) {
+func TestIdenticalTipTreeConcludesWithoutPreservingHEAD(t *testing.T) {
 	head := strings.Repeat("a", 40)
 	tip := strings.Repeat("c", 40)
 	read := func(_ context.Context, _ string, args ...string) (string, error) {
@@ -155,11 +157,8 @@ func TestPatchEquivalentSquashConcludesWithoutPreservingHEAD(t *testing.T) {
 			return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD", nil
 		case "merge-base":
 			return "", negativeAncestry(t)
-		case "cherry":
-			if args[1] != tip || args[2] != head {
-				t.Fatalf("cherry args %v", args)
-			}
-			return "- " + head, nil
+		case "rev-parse":
+			return strings.Repeat("e", 40), nil
 		default:
 			t.Fatalf("unexpected git args %v", args)
 		}
@@ -175,7 +174,7 @@ func TestPatchEquivalentSquashConcludesWithoutPreservingHEAD(t *testing.T) {
 	if e.Completion != "concluded" || !decided || v.Decision != "reclaim" {
 		t.Fatalf("%+v verdict=%+v", e, v)
 	}
-	if len(e.RemoteEvidence) != 1 || !strings.Contains(e.RemoteEvidence[0], "patch-equivalent") {
+	if len(e.RemoteEvidence) != 1 || !strings.Contains(e.RemoteEvidence[0], "tip-tree equality") {
 		t.Fatalf("citation %v", e.RemoteEvidence)
 	}
 }
@@ -189,8 +188,11 @@ func TestUniquePatchIsNotASquash(t *testing.T) {
 			return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD", nil
 		case "merge-base":
 			return "", negativeAncestry(t)
-		case "cherry":
-			return "+ " + head, nil
+		case "rev-parse":
+			if args[2] == head+"^{tree}" {
+				return strings.Repeat("e", 40), nil
+			}
+			return strings.Repeat("f", 40), nil
 		case "remote":
 			return "git@github.com:owner/repo.git", nil
 		default:
@@ -317,7 +319,9 @@ func TestCollectorCachesRemoteFactsButSnapshotsEachLocalTree(t *testing.T) {
 	for _, path := range []string{one, two, unique} {
 		run(main, "worktree", "add", "-qb", filepath.Base(path), path)
 	}
-	run(unique, "commit", "--allow-empty", "-qm", "unique unpublished task")
+	os.WriteFile(filepath.Join(unique, "unique.txt"), []byte("unpublished\n"), 0600)
+	run(unique, "add", "unique.txt")
+	run(unique, "commit", "-qm", "unique unpublished task")
 	c := NewCollector()
 	first := c.CollectRemote(context.Background(), one, "authority")
 	if first.Completion != "concluded" || first.Problem != "" {
@@ -371,5 +375,74 @@ func TestNativeAncestryPreservesEarlierPRCommitsButRejectsLaterLocalWork(t *test
 		if err != nil || yes != tc.want {
 			t.Fatalf("candidate=%s => %v,%v want %v", tc.candidate, yes, err, tc.want)
 		}
+	}
+}
+
+func TestCollectorCollectRemoteConcurrently(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	origin := filepath.Join(root, "origin.git")
+	one := filepath.Join(root, "one")
+	two := filepath.Join(root, "two")
+	unique := filepath.Join(root, "unique")
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(gittool.Path, append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	run(root, "init", "--bare", "-q", origin)
+	run(root, "init", "-q", main)
+	run(main, "commit", "--allow-empty", "-qm", "base")
+	run(main, "remote", "add", "authority", origin)
+	run(main, "push", "-q", "authority", "HEAD:main")
+	run(origin, "symbolic-ref", "HEAD", "refs/heads/main")
+	for _, path := range []string{one, two, unique} {
+		run(main, "worktree", "add", "-qb", filepath.Base(path), path)
+	}
+	os.WriteFile(filepath.Join(unique, "unique.txt"), []byte("unpublished\n"), 0600)
+	run(unique, "add", "unique.txt")
+	run(unique, "commit", "-qm", "unique unpublished task")
+	c := NewCollector()
+	paths := []string{one, two, unique}
+	results := make([]Evidence, len(paths))
+	var wg sync.WaitGroup
+	wg.Add(len(paths))
+	for i, path := range paths {
+		go func(i int, path string) {
+			defer wg.Done()
+			results[i] = c.CollectRemote(context.Background(), path, "authority")
+		}(i, path)
+	}
+	wg.Wait()
+	if results[0].Completion != "concluded" || results[0].Problem != "" {
+		t.Fatalf("one=%+v", results[0])
+	}
+	if results[1].Completion != "concluded" || results[1].Problem != "" || results[1].StateDigest == results[0].StateDigest {
+		t.Fatalf("two=%+v", results[1])
+	}
+	if results[2].Problem != "" || results[2].Completion == "concluded" {
+		t.Fatalf("unique=%+v", results[2])
+	}
+}
+
+func TestCompletionExactLivePushedBranch(t *testing.T) {
+	head, tip := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	e := Evidence{Head: head}
+	read := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[0] != "ls-remote" {
+			t.Fatalf("exact live pushed head needed no ancestry/API fallback: %v", args)
+		}
+		return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD\n" + head + "\trefs/heads/review", nil
+	}
+	pulls := func(context.Context, string, string) ([]pullRequestProof, error) {
+		t.Fatal("pushed preservation needed no GitHub fallback")
+		return nil, nil
+	}
+	collectCompletionOpts(t.Context(), "tree", "origin", &e, read, pulls, CompletionOptions{})
+	if e.Problem != "" || e.Completion != "concluded" {
+		t.Fatalf("exact pushed head withheld: %+v", e)
 	}
 }

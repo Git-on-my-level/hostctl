@@ -76,8 +76,20 @@ Most candidates never reach the model. Host evidence retains every tree with
 unresolved completion, marks incomplete evidence uncertain, and reclaims a
 spotless tree with concluded work and verified remote preservation. Unresolved
 completion is an outstanding evidence category, not proof of real work in
-progress. Only trees with completion and the prescribed remote evidence and
-local changes are judged by the model, and a model outage stops those alone
+progress. The class prescription can extend the host decisions mechanically:
+untracked paths matching `destroy.ignorable_untracked` are known artifacts
+rather than unique work, and a clean unresolved tree that no advertised remote
+ref preserves, idle past `destroy.unique_work_salvage_after_hours` on a class
+with patch salvage, is reclaimable because removal preserves its unique
+commits and local content in a verified bundle first, then retains the
+complete registered worktree under `worktree/`. Reclaim frees the active path,
+not disk space; a last recapture cannot exclude noncooperating writers.
+Rewritten-history completion requires exact live tip-tree equality, and merged
+PR evidence also requires the exact local head. Apply repeats that live proof. That branch never fires
+without a salvage prescription: unique work is never dropped without a
+salvage artifact. Only trees with completion and the prescribed remote
+evidence and local changes are judged by the model, and a model outage stops
+those alone
 (`model_failure` in the document, `judgment_publisher_unavailable` in doctor).
 
 When upgrading from preservation-only judgments, change the enrolled policy
@@ -85,7 +97,12 @@ bytes before re-enabling automatic cleanup. Its digest invalidates old carried
 admissions, so an earlier remote-backed open branch cannot keep admission under
 the strengthened completion requirement.
 
-The default model batch is at most 20 candidates per class. Result and envelope report
+The default model batch is at most 20 candidates per class and never more
+than 200; host-decided verdicts never consume a model slot. The evidence pass
+scales with the backlog: the rotating window grows from its 150-candidate
+floor to the whole backlog up to 600, collected by a small worker pool inside
+the run deadline, so a large stale backlog is swept by mechanical decisions
+in ticks rather than weeks. Result and envelope report
 limits, and a cursor rotates the next fresh tick past the previous batch. Slots
 go only where a verdict can be used: a tree too young to pass the age gate before
 a verdict issued now would expire is skipped (`deferred_young`). A tree already

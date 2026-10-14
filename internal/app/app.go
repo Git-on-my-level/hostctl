@@ -79,6 +79,12 @@ type StorageWorktreeSafetyOptionsProber interface {
 	ProbeWorktreeApplySafetyOptions(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety
 }
 
+// StorageWorktreeFinalContentActivityProber rechecks local ignored content and
+// activity after archival, without re-running network or private-lock probes.
+type StorageWorktreeFinalContentActivityProber interface {
+	ProbeWorktreeContentActivity(context.Context, string, model.WorktreeSafetyOptions) model.ApplySafety
+}
+
 // StorageWorktreeIgnoredContentProber supplies a fresh read-only admission
 // check before whole-worktree candidates spend planning quotas. Final native
 // removal independently repeats its full safety conjunction.
@@ -297,6 +303,8 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 		return a.runStorageApply(request, source, envelope)
 	case "storage.judge":
 		return a.runStorageJudge(request, source, envelope)
+	case "storage.preview":
+		return a.runStoragePreview(request, source, envelope)
 	case "storage.auto":
 		return a.runStorageAuto(request, source, envelope)
 	case "workspace.status", "workspace.acquire", "workspace.renew", "workspace.release":
@@ -1719,7 +1727,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "services." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
 		request.Command = "supervisor." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "census" || positionals[1] == "activity" || positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "judge" || positionals[1] == "review"):
+	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "census" || positionals[1] == "activity" || positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "judge" || positionals[1] == "review" || positionals[1] == "preview"):
 		request.Command = "storage." + positionals[1]
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
 		request.Command = "config.source." + positionals[2]
@@ -1739,7 +1747,7 @@ func (a *App) Parse(args []string) (Request, error) {
 			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
 			"  install:       install check\n"+
 			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n"+
-			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | review | activity | census}\n"+
+			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | review | activity | census | preview}\n"+
 			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n"+
 			"  packages:      packages {status | inventory | doctor}\n"+
 			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n"+
@@ -1776,8 +1784,8 @@ func (a *App) Parse(args []string) (Request, error) {
 	if request.Command == "storage.census" && request.Class == "" {
 		return Request{}, fmt.Errorf("storage census requires --class NAME")
 	}
-	if request.Class != "" && request.Command != "storage.census" && request.Command != "storage.activity" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.judge" && request.Command != "storage.inventory" && request.Command != "storage.review" {
-		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, storage inventory, and storage review")
+	if request.Class != "" && request.Command != "storage.census" && request.Command != "storage.activity" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.judge" && request.Command != "storage.inventory" && request.Command != "storage.review" && request.Command != "storage.preview" {
+		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, storage inventory, storage review, and storage preview")
 	}
 	// A review sheet is issued for one named class. Issuing one document
 	// covering several classes would make a single signature approve work in

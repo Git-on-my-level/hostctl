@@ -1581,6 +1581,26 @@
         4
       ],
       "result_schema": "storage-census.schema.json"
+    },
+    "storage.preview": {
+      "argv": [
+        "storage",
+        "preview"
+      ],
+      "description": "Read-only reclaim preview for worktree classes: for every discovered candidate, the decision the current prescription would take and why, including the mechanical decisions the next judge run would make from host evidence alone. Never fetches, never writes a judgment document, never mutates a candidate; proofs that would need a fetch report keep, fail-closed.",
+      "side_effect_class": "read_only",
+      "requires_ready_config": true,
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--class"
+      ],
+      "result_schema": "storage-preview.schema.json"
     }
   }
 }

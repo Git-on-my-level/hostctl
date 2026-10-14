@@ -268,6 +268,15 @@ type Report struct {
 	// spend their whole evaluation deadline on duplicate subprocesses.
 	candidateWorktrees map[string]string
 	trackedStates      map[string]vcs.TrackedState
+	// registry shares one `git worktree list` enumeration per repository
+	// across discovery and candidate gates. Classes whose roots hold hundreds
+	// of linked worktrees share one administrative repository; enumerating it
+	// per directory spent the class deadline before any gate could run.
+	registry *vcs.RegistryCache
+	// delivered answers merged-work containment for the sync gate, from live
+	// prescribed-remote evidence, without fetching. Nil unless the class
+	// prescribes vcs_synced.merged_work.
+	delivered *deliveredProbe
 }
 
 type evaluatedCandidate struct {
@@ -393,6 +402,15 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 	ctx, cancel := context.WithTimeout(parent, evaluationTimeout(class))
 	defer cancel()
 	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}, candidateWorktrees: map[string]string{}, trackedStates: map[string]vcs.TrackedState{}}
+	if class.Handler == "worktree_reclaim" {
+		report.registry = vcs.NewRegistryCache()
+		if class.VcsSynced != nil && class.VcsSynced.MergedWork != nil {
+			report.delivered = newDeliveredProbe(class.VcsSynced.Remote, judgment.CompletionOptions{
+				PatchEquivalence: class.VcsSynced.MergedWork.PatchEquivalence,
+				GitHubPulls:      class.VcsSynced.MergedWork.GitHubPulls,
+			})
+		}
+	}
 	ageSelection := SelectAge(class, pressure)
 	if pressure != nil {
 		report.Pressure = pressure
@@ -563,7 +581,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 				path := selectable[index]
 				// candidateWorktrees and trackedStates are read-only after
 				// prefetch; vanishedPaths and ActiveClaim outcomes stay worker-local.
-				local := Report{judgment: report.judgment, ActiveClaim: cloneClaimProbeReport(report.ActiveClaim), candidateWorktrees: report.candidateWorktrees, trackedStates: report.trackedStates, vanishedPaths: map[string]struct{}{}}
+				local := Report{judgment: report.judgment, ActiveClaim: cloneClaimProbeReport(report.ActiveClaim), candidateWorktrees: report.candidateWorktrees, trackedStates: report.trackedStates, vanishedPaths: map[string]struct{}{}, registry: report.registry, delivered: report.delivered}
 				candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &local)
 				if err == nil && safe && len(class.GeneratedFixtureProofs) != 0 {
 					if fixtureGate == nil {
@@ -579,7 +597,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 				if err == nil && safe && !pinned && oldEnough(candidate.AgeTime, now, admissionAge) && nativeAdmission && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 					// A known leftover has no registered Git ignored-file authority.
 					// Its separate final leftover safety path remains unchanged.
-					leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
+					leftover, leftoverErr := report.registry.LeftoverContext(ctx, path)
 					switch {
 					case leftoverErr != nil:
 						safe, candidate.Reason = false, "indeterminate:worktree_registration_indeterminate:"+leftoverErr.Error()
@@ -958,7 +976,7 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 			return nil
 		}
 		report.DiscoveredCandidates++
-		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
+		registered, err := report.registry.ContainsContext(ctx, path)
 		if err != nil {
 			// One unreadable registry must not refuse every sibling. The path
 			// is not matched, so it cannot be planned.
@@ -1256,7 +1274,7 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		potentialAdmission = report.judgment.Evaluate(path).Decision == "reclaim"
 	}
 	if potentialAdmission && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
-		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
+		registered, err := report.registry.ContainsContext(ctx, path)
 		if err != nil {
 			c.Reason = "worktree_registration_indeterminate:" + err.Error()
 			return c, false, false, nil
@@ -1288,7 +1306,7 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			}
 			goto afterVCS
 		}
-		leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
+		leftover, leftoverErr := report.registry.LeftoverContext(ctx, path)
 		if leftoverErr != nil {
 			return c, false, false, leftoverErr
 		}
@@ -1327,10 +1345,25 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		if class.Destroy != nil && class.Destroy.Scope == "worktree" {
 			// Destroying the worktree destroys what git never recorded, so
 			// untracked files block here even though artifact reclaim
-			// rightly ignores them.
+			// rightly ignores them — unless every untracked path is a
+			// configured known artifact (an agent brief, a marker file),
+			// which is not unique work and must not keep the tree forever.
 			if untracked {
-				c.Reason = "vcs_clean:untracked_present"
-				return c, false, false, nil
+				matcher := vcs.CompileUntrackedMatcher(class.Destroy.IgnorableUntracked)
+				if matcher.Empty() {
+					c.Reason = "vcs_clean:untracked_present"
+					return c, false, false, nil
+				}
+				paths, untrackedErr := vcs.UntrackedPathsContext(ctx, path)
+				if untrackedErr != nil {
+					c.Reason = "vcs_clean:untracked_indeterminate:" + untrackedErr.Error()
+					return c, false, false, nil
+				}
+				if !matcher.AllIgnorable(paths) {
+					c.Reason = "vcs_clean:untracked_present"
+					return c, false, false, nil
+				}
+				c.gateEvidence = append(c.gateEvidence, fmt.Sprintf("ignorable untracked: %d path(s) matched the configured allowlist", len(paths)))
 			}
 			remote := ""
 			if class.VcsSynced != nil {
@@ -1338,8 +1371,21 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			}
 			verdict := vcs.SyncedContext(ctx, path, remote)
 			if verdict.Status != vcs.SyncPassed {
-				c.Reason = "vcs_synced:" + string(verdict.Status) + ":" + verdict.Reason
-				return c, false, false, nil
+				// A squash or rebase merge delivers the branch's changes to the
+				// default branch without preserving its commits, so containment
+				// alone keeps such a tree forever. When the class prescribes
+				// merged-work detection, a failed containment may still pass on
+				// live delivered-work proof; an indeterminate probe never does.
+				if verdict.Status != vcs.SyncFailed || report.delivered == nil {
+					c.Reason = "vcs_synced:" + string(verdict.Status) + ":" + verdict.Reason
+					return c, false, false, nil
+				}
+				delivered := report.delivered.check(ctx, path)
+				if !delivered.ok {
+					c.Reason = "vcs_synced:" + string(verdict.Status) + ":" + verdict.Reason + "; merged-work checked: not delivered" + delivered.detail
+					return c, false, false, nil
+				}
+				c.gateEvidence = append(c.gateEvidence, "delivered work: "+delivered.citation)
 			}
 		}
 	}

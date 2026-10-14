@@ -21,6 +21,8 @@ import (
 func ignoredAdmissionFixture(t *testing.T, copies bool) (*applyFixture, *App, string, string, config.Class, int64) {
 	t.Helper()
 	f, a, big, cl, d := appJudgmentFixture(t)
+	judgeFixtureOrigin(t, f.root)
+	cl.Destroy.Salvage, cl.Destroy.SalvageRoot = "patch", filepath.Join(f.root, "salvage")
 	a.Storage = &judgmentTestStorage{}
 	provisionApplyLock(t)
 	if err := os.WriteFile(filepath.Join(big, "tracked.txt"), []byte("base\n"), 0600); err != nil {

@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"hostctl/internal/boundedexec"
 	"hostctl/internal/vcs/gittool"
@@ -26,20 +28,20 @@ func TestCollectorSharesCompletePRAdvertisementAcrossCandidateHeads(t *testing.T
 	readGit := func(_ context.Context, _ string, args ...string) (string, error) {
 		switch args[0] {
 		case "ls-remote":
-			if len(args) == 5 {
+			if len(args) == 6 && args[len(args)-1] == "HEAD" {
 				return "ref: refs/heads/main\tHEAD\n" + tip + "\tHEAD", nil
 			}
 			plainReads++
 			return "uncached", nil
 		case "merge-base":
-			if (args[2] == first || args[2] == second) && args[3] == tip {
+			if (args[2] == first || args[2] == second || args[2] == prhead) && args[3] == tip {
 				return "", negativeAncestry(t)
 			}
 			return "", nil
 		case "remote":
 			return "git@github.com:owner/repo.git", nil
-		case "cherry":
-			return "+ " + strings.Repeat("e", 40), nil
+		case "rev-parse":
+			return strings.Repeat("f", 40), nil
 		}
 		t.Fatalf("unexpected read %v", args)
 		return "", nil
@@ -49,10 +51,16 @@ func TestCollectorSharesCompletePRAdvertisementAcrossCandidateHeads(t *testing.T
 	}
 	c := NewCollector()
 	reader := c.gitReaderWith("common:origin:url-digest", readGit, readRefs)
-	for _, head := range []string{first, second} {
+	for _, head := range []string{first, second, prhead} {
 		e := Evidence{Head: head, RemoteEvidence: []string{}}
-		collectCompletionWith(ctx, "/tree", "origin", &e, reader, pulls)
-		want := fmt.Sprintf("origin merged pull request owner/repo#42 head %s advertised via refs/pull/42/head contains candidate HEAD %s; merge %s contained in refs/heads/main %s; merged_at 2026-09-06T08:28:09Z", prhead, head, merge, tip)
+		collectCompletionOpts(ctx, "/tree", "origin", &e, reader, pulls, CompletionOptions{GitHubPulls: true})
+		want := fmt.Sprintf("origin merged pull request owner/repo#42 exact head %s advertised via refs/pull/42/head equals candidate HEAD %s; merged_at 2026-09-06T08:28:09Z", prhead, head)
+		if head != prhead {
+			if e.Completion == "concluded" {
+				t.Fatal("descendant PR head concluded earlier candidate")
+			}
+			continue
+		}
 		if e.Completion != "concluded" || len(e.RemoteEvidence) != 1 || e.RemoteEvidence[0] != want {
 			t.Fatalf("completion/citation changed: %+v", e)
 		}
@@ -142,9 +150,9 @@ func TestCollectorAdvertisementFailuresNeverBecomeCompletion(t *testing.T) {
 			}
 			reader := NewCollector().gitReaderWith("authority", read, readRefs)
 			e := Evidence{Head: head, StateDigest: strings.Repeat("0", 64), Status: "## topic", RemoteEvidence: []string{}}
-			collectCompletionWith(context.Background(), "/tree", "origin", &e, reader, func(context.Context, string, string) ([]pullRequestProof, error) {
+			collectCompletionOpts(context.Background(), "/tree", "origin", &e, reader, func(context.Context, string, string) ([]pullRequestProof, error) {
 				return []pullRequestProof{{Number: 42, State: "closed", HeadSHA: head, MergeSHA: merge, MergedAt: "2026-09-06T08:28:09Z"}}, nil
-			})
+			}, CompletionOptions{GitHubPulls: true})
 			v, _ := HostVerdict(e)
 			if e.Completion == "concluded" || v.Decision == "reclaim" || strings.Contains(e.Problem, "provider diagnostic") {
 				t.Fatalf("invalid advertisement admitted or leaked: %+v %+v", e, v)
@@ -195,4 +203,44 @@ func TestNativePRAdvertisementRefreshesOnlyAcrossRuns(t *testing.T) {
 	if changed, err := fresh(context.Background(), main, args...); err != nil || !strings.HasPrefix(changed, second+"\t") {
 		t.Fatalf("new run reused stale advertisement %q %v", changed, err)
 	}
+}
+
+func TestCollectorGitReaderDoesNotSerializeRemoteReads(t *testing.T) {
+	started := make(chan struct{}, 2)
+	proceed := make(chan struct{})
+	readGit := func(_ context.Context, _ string, args ...string) (string, error) {
+		if len(args) == 6 && args[0] == "ls-remote" {
+			started <- struct{}{}
+			select {
+			case <-proceed:
+			case <-time.After(5 * time.Second):
+				t.Error("remote read was not released")
+			}
+			return "ref: refs/heads/main\tHEAD\n" + strings.Repeat("a", 40) + "\tHEAD", nil
+		}
+		t.Errorf("unexpected read %v", args)
+		return "", nil
+	}
+	c := NewCollector()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for i := 0; i < 2; i++ {
+		repo := fmt.Sprintf("repo-%d", i)
+		go func() {
+			defer wg.Done()
+			reader := c.gitReaderWith(repo, readGit, nil)
+			if _, err := reader(context.Background(), "/tree", "ls-remote", "--symref", "--quiet", "origin", "refs/heads/*", "HEAD"); err != nil {
+				t.Errorf("reader: %v", err)
+			}
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("collector lock serialized remote reads across workers")
+		}
+	}
+	close(proceed)
+	wg.Wait()
 }

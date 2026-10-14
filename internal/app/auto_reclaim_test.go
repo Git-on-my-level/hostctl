@@ -71,7 +71,7 @@ func TestApplyTimeSyncAcceptsOnlyVerifiedUnregisteredLeftover(t *testing.T) {
 
 // Exercise real planning, claims, VCS, and removal; only host storage accounting
 // and open handles use the fixture adapter. No origin exists for the leftover.
-func TestStorageAutoReclaimsUnclaimedRegisteredAndLeftoverUnits(t *testing.T) {
+func TestStorageAutoDeletesDeliveredButRetainsUnregisteredAndClaimedUnits(t *testing.T) {
 	f := newApplyFixture(t)
 	run := func(dir string, args ...string) string {
 		t.Helper()
@@ -159,8 +159,8 @@ func TestStorageAutoReclaimsUnclaimedRegisteredAndLeftoverUnits(t *testing.T) {
 		return os.RemoveAll(path)
 	}
 	envelope, exit := a.Run(Request{Command: "storage.auto", ConfigPath: f.configDir})
-	if exit != contract.ExitOK {
-		t.Fatalf("exit=%d envelope=%+v result=%+v", exit, envelope, envelope.Result)
+	if exit != contract.ExitPartial {
+		t.Fatalf("unsafe unbundled reclaim admitted: exit=%d envelope=%+v", exit, envelope)
 	}
 	result := autoResultOf(t, envelope)
 	var treeActions []storageplan.Action
@@ -182,19 +182,25 @@ func TestStorageAutoReclaimsUnclaimedRegisteredAndLeftoverUnits(t *testing.T) {
 			t.Fatalf("expanded unit: %+v", action)
 		}
 	}
-	for _, path := range []string{linked, leftover} {
-		if _, err := os.Lstat(path); !os.IsNotExist(err) {
-			t.Fatalf("not reclaimed %s: %v", path, err)
+	for _, path := range []string{leftover} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("unbundled work lost %s: %v", path, err)
 		}
 	}
-	if len(units) != 1 {
+	if result.Summary.Applied != 1 {
+		t.Fatal("expected only the delivered registered tree to be deleted")
+	}
+	if len(units) != 0 {
 		t.Fatalf("leftover rm calls=%v", units)
 	}
 	if _, err := os.Lstat(claimed); err != nil {
 		t.Fatalf("claimed candidate lost: %v", err)
 	}
+	if _, err := os.Stat(linked); !os.IsNotExist(err) {
+		t.Fatal("delivered clean tree was not removed")
+	}
 	if registry := run(main, "worktree", "list", "--porcelain"); strings.Contains(registry, linked) {
-		t.Fatalf("registered removal did not deregister: %s", registry)
+		t.Fatalf("removed tree still registered: %s", registry)
 	}
 }
 
@@ -208,6 +214,12 @@ func (s *autoReclaimStorage) ProbeWorktreeApplySafetyOptions(ctx context.Context
 	a := darwinapfs.New()
 	a.ApplyRunner = autoReclaimRunner{}
 	return a.ProbeWorktreeApplySafetyOptions(ctx, path, options)
+}
+
+func (s *autoReclaimStorage) ProbeWorktreeContentActivity(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
+	a := darwinapfs.New()
+	a.ApplyRunner = autoReclaimRunner{}
+	return a.ProbeWorktreeContentActivity(ctx, path, options)
 }
 
 func (s *autoReclaimStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {

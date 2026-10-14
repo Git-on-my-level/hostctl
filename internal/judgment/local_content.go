@@ -33,8 +33,8 @@ func (f *snapshotFailure) Error() string { return f.reason }
 func snapshotFail(reason string) error   { return &snapshotFailure{reason} }
 
 func snapshotGit(ctx context.Context, path string, args ...string) ([]byte, error) {
-	base := []string{"--no-replace-objects", "-c", "advice.graftFileDeprecated=false", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.trustctime=true", "-c", "core.checkStat=default", "-c", "core.ignorestat=false", "-C", path}
-	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_GRAFT_FILE=/dev/null")
+	base := gittool.ReadArgs("-c", "core.trustctime=true", "-c", "core.checkStat=default", "-c", "core.ignorestat=false", "-C", path)
+	env := gittool.ReadEnv()
 	// Status itself may run attribute clean filters. Neutralise each configured
 	// filter through fixed config arguments, without invoking or mutating it.
 	listing, _, err := boundedexec.RunSeparate(ctx, "", env, 30*time.Second, maxSnapshotMetadata, gittool.Path, append(base, "config", "--null", "--name-only", "--get-regexp", `^filter\..*\.(clean|smudge|process|required)$`)...)

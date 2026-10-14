@@ -1563,8 +1563,8 @@ a judged reclaim would otherwise have treated as unknown drafts
 
 A judged whole-worktree class MAY declare `destroy.salvage: patch` with an
 absolute `destroy.salvage_root` that lies outside every root the class reclaims.
-Salvage preserves content before removing a judged tree whose `git status` is
-not empty. The worktree's unique local content is written into a new bundle
+Salvage preserves content before reclaiming the active path of a judged tree,
+including a status-clean tree. The worktree's unique local content is written into a new bundle
 under the salvage root:
 - the tracked diff against HEAD (`git diff --binary HEAD`, staged and unstaged,
   at most 4 MiB);
@@ -1581,7 +1581,8 @@ After judgment, claim, pin, age and applicable ignored-content admission gates,
 registered patch-salvage candidates MUST pass a fresh read-only capture preflight
 before selection quotas. It uses the same 4 MiB Git transcript and 64 MiB combined
 patch-plus-untracked bounds as final capture, within a 30-second child deadline.
-Clean status uses the same guarded fast path as removal. Unsupported, oversized,
+Clean status may avoid payload reads in preflight; final publication has no
+status-clean bypass. Unsupported, oversized,
 changed or unavailable content is visibly withheld; no source bytes enter the
 report and no bundle or refusal-cache entry is written. Final capture, durable
 publication and byte-identical recapture remain mandatory after this preflight.
@@ -1592,16 +1593,82 @@ reading; a changed file identity or metadata refuses salvage. Every file is read
 back and matched against its written digest. Publication requires checked file
 and directory synchronization and an atomic rename. The resolved salvage root
 must remain outside the candidate, including through ancestor aliases, and its
-identity is rechecked before removal. The worktree's local content is then captured again. Only if it is
-byte-identical to what was bundled is the tree removed with
-`git worktree remove --force`. An oversized bundle, a symlink or special file
-among the untracked entries, a write or verification failure, or a tree that
-changed after capture keeps the worktree, and the action is a failure. Ignored
-content is never bundled; the ignored-allowlist and credential probes still
-gate it. Private operation state, locks and private refs still refuse before
-salvage. Retention of the salvage root belongs to an ordinary class over it.
-Omission keeps today's behaviour: a tree with tracked modifications is never
-removed.
+identity is rechecked before mutation. After bundle publication, apply MUST
+repeat claim, workspace, admission, live completion, registration, private-state,
+open-handle/cwd and ignored-content gates under the same storage lock. It MUST
+recapture HEAD as well as untracked and tracked content and compare them with
+the bundle capture. A failed probe, timeout, changed HEAD or changed content
+keeps the active tree and reports the published recovery path.
+
+A storage lock does not exclude ordinary filesystem or Git writers. Delivered,
+status-clean trees MAY be deleted using plain `git worktree remove -- <path>`,
+never `--force`. Delivery means authoritative HEAD ancestry in the live default
+tip, exact HEAD-tree equality with that tip, or HEAD exactly matching a live
+pushed branch. Ignored content does not dirty status and is removed with the tree.
+After final host gates, apply MUST hold the native detached `HEAD.lock`, capture
+current HEAD and publish and verify a non-overwriting
+`refs/hostctl/reclaimed/<tree-id>` pin in the common repository before removal.
+The pin includes HEAD and its recovery citation in its identity: reuse of a
+worktree path or a different proof never overwrites an older pin or its metadata. A commit arriving before lock acquisition is pinned; a detached
+commit after acquisition cannot update HEAD. Pins have no automatic expiry or
+pruning policy; a future retention change requires separate review.
+
+For delivered trees containing only prescribed literal untracked artifacts,
+apply MUST first durably publish and read back a verified bundle. It then moves
+exact artifact inodes into a protected archive using rooted directory descriptors,
+verifies their bytes, and uses the same pinned, non-force removal. Changed
+artifacts refuse removal and preserve their actual inode. Any other untracked
+file or tracked modification found by native Git refuses removal. Native Git's
+status check and directory deletion are not a filesystem transaction; activity
+and claim checks remain mandatory and no general writer exclusion is claimed.
+After artifact archival and all fsync and pin IO, apply MUST repeat the local
+ignored-content/credential and open-handle/cwd probes as its final step before
+native removal. No archive or network IO may follow those probes. Their failure
+or timeout keeps the active tree and the protected archive. The remover keeps
+its native HEAD lock file but closes its descriptor before these probes, so it
+does not classify its own lock as an open handle. Reports deduct retained
+archive bytes from measured reclaimed content.
+
+Unique commits, tracked modifications and unknown untracked content MUST NOT
+be deleted. When patch recovery is configured, native `git worktree move` may
+relocate the complete tree to the verified bundle's `worktree/` child, retaining
+registration and detached HEAD. Late files, index state, commits and writes
+through existing descriptors survive there. Native move failure or timeout is
+reported as uncertain mutation with the recovery path. Cross-filesystem moves
+are refused; no copy-and-delete fallback is permitted. Relocation reports zero
+disk bytes reclaimed. Without a recovery destination these trees stay in place.
+Recovery trees MUST remain registered and MUST NOT be automatically deleted.
+Each published bundle contains `.hostctl-retained-worktree`; every storage
+removal refuses targets within such a bundle or containing that marker under a
+bounded probe. Restoring recovery trees uses native worktree move.
+
+Untracked status MUST enumerate individual files (`--untracked-files=all`). A
+literal directory pattern ending in `/` matches descendants of that directory,
+never a same-named file; a file pattern never matches a collapsed directory.
+Config admits literal relative artifact paths and the narrow `*.marker` glob,
+not general source-matching globs. Every unbundled apply-time untracked probe
+fails closed. Patch bundles still refuse oversized, nonregular, hidden,
+filtered or distinct staged-and-unstaged content before artifact removal or relocation.
+
+Every authoritative ancestry probe MUST disable replace objects and grafts.
+Only symbolic-ref exit 1 proves a detached HEAD; all other errors are
+indeterminate. For rewritten-history delivery, the legacy `patch_equivalence`
+setting now requires exact HEAD-tree equality with the live default tip tree.
+History patch IDs are not evidence: reverts, whitespace changes and merge
+resolutions can falsify them. The conservative equality proof may retain
+otherwise delivered work when the default tip has additional edits.
+`github_pulls` instead proves permanent committed-work preservation through a
+merged GitHub PR whose recorded head equals local HEAD exactly and whose live
+`refs/pull/<number>/head` advertisement still equals that HEAD. This independent
+proof requires neither merge ancestry nor default-tip tree equality: later
+mainline changes and reverts do not erase the PR head or the local recovery pin.
+Closed-unmerged and differing-head PRs never satisfy it. Metadata or network
+failure keeps the tree. The pin reflog MUST record and verify the repository,
+PR number and initial proven HEAD before removal. Reused pins must have the
+same verified citation; a different citation publishes a separate pin.
+Any tip-tree probe failure stops proof collection without falling through to
+GitHub. Apply repeats live completion after salvage IO; local state digests
+never substitute for current remote evidence.
 
 Patch salvage does not preserve a distinct index and working-file version of
 the same tracked path. Judged removal MUST refuse such staged-and-unstaged
@@ -1623,21 +1690,19 @@ still refused. The tree-root removal precedes every administrative action, and
 the administrative expansion ends at that exact root.
 
 A judged whole-worktree candidate MUST be one tree-root directory action,
-carrying `expected_administrative_root`; native Git owns registration removal,
+carrying `expected_administrative_root`; native Git owns registration changes,
 so redundant administrative actions MUST NOT consume its item budget. The root
 action conservatively charges both tree and administrative expansion bytes.
 The administrative-root binding is valid only on a whole-worktree root action,
 and the worktree reclaim capability and native final registration, private-state,
 handle and preservation checks remain mandatory. Legacy administrative plans
 retain their existing validation.
-A nonjudged whole-worktree candidate MUST be planned as a directory unit for the tree,
-followed by the same, still fully expanded, deregistration actions. Per-entry
-expansion of the worktree itself is not used. A run
-that stops between the two leaves a stale registration for an absent directory:
-benign, visible, prunable by the version control system, and reported by the
-next doctor. The reverse order would manufacture an *unregistered*
-worktree-shaped directory, which this class can then never touch again — a
-crash would strand precisely what the class exists to remove.
+Legacy nonjudged plans retain their directory-unit and administrative expansion
+shape for compatibility, but apply MUST never unlink existing administrative
+entries separately, including after a refused tree-root action. Native Git
+owns the registration. Without a configured reviewed recovery destination the
+registered tree remains untouched. An unregistered leftover has no confirmed
+private state or HEAD and MUST also be kept rather than recursively removed.
 
 Gating is candidate-atomic (§6): the verdict is computed once per candidate and
 MUST NOT be invalidated by the same run's own removals. A sibling that is
