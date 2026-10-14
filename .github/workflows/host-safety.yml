@@ -1,31 +1,16 @@
-# Disabled 2026-10-13: private-repo CI replaced by .githooks/pre-push
+# Private repos run no CI on push or pull request. Pre-push is the gate.
+# This file covers only the Linux container suite (make test-linux), which
+# the pre-push hook skips. Run it manually with `gh workflow run host-safety.yml`.
 name: Host safety contracts
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  test-linux:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: make fmt-check vet test test-scripts test-race check-bundles check-secrets
-      - name: Native macOS release feature smoke test
-        if: runner.os == 'macOS'
-        run: make release-darwin DARWIN_ARCH="$(go env GOHOSTARCH)" VERSION=ci
-      - name: Linux release
-        if: runner.os == 'Linux'
-        run: make release-linux VERSION=ci
-      - name: Reduced Darwin build must report unavailable Keychain
-        if: runner.os == 'macOS'
-        run: CGO_ENABLED=0 go test ./internal/secrets/darwinkeychain
+      - run: make test-linux
