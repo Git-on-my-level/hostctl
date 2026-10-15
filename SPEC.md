@@ -2832,11 +2832,12 @@ artifact is never renewed. Every other refusal stops. A held storage lock yields
 exit 0, `outcome: skipped`, `reason: already running`, and a completed `skipped`
 admission receipt; it cannot refresh the maintenance execution receipt.
 
-Each eligible automatic attempt appends a durable loop-standard JSONL receipt
+Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records
 free bytes before/after (null if not observed), observed reclaimed bytes, applied
-items, numeric exit, outcome, and next action. Native maintenance completions
-also carry measured capacity and next action. Scoped receipts never refresh
+items, numeric exit, outcome, and next action. Configuration and eligibility refusals carry unknown capacity and cannot create
+execution freshness. Native maintenance completions also carry measured capacity
+and next action. Scoped receipts never refresh
 whole-host freshness. The `storage_slo_met` receipt metric requires configured
 target headroom, a successful whole-scope run within two hours, and no more than
 two consecutive failed/refused runs. Unknown measurements fail that SLO. An

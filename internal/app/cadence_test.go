@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"encoding/json"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 	"hostctl/internal/maintenance"
@@ -162,5 +163,39 @@ func TestPressureCadenceStopsAfterDurabilityOrActionFailures(t *testing.T) {
 	result.Summary.Uncertain = 0
 	if !ContinueStorageAuto(contract.Envelope{Result: result, Errors: []contract.Message{{Code: "apply_budget_limited"}}}, contract.ExitPartial) {
 		t.Fatal("safe budget-limited progress stopped")
+	}
+}
+
+func TestConfigRefusedAutoStillRecordsLoopReceipt(t *testing.T) {
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(testHome, "state"))
+	a := New()
+	a.Storage = nil // A not-ready source must never reach storage probes.
+	env, exit := a.Run(Request{Command: "storage.auto", ConfigPath: filepath.Join(testHome, "absent")})
+	if exit != contract.ExitConfig || env.OK {
+		t.Fatal(exit, env.Errors)
+	}
+	path, err := maintenanceLoopPath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt loopReceipt
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Outcome != "infra_error" || receipt.Effects[0].Before != nil || receipt.NextAction != "inspect_failure" {
+		t.Fatal(receipt)
+	}
+	store, err := maintenance.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Read(); !os.IsNotExist(err) {
+		t.Fatal("configuration refusal created execution freshness", err)
 	}
 }

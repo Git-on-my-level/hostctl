@@ -52,6 +52,21 @@ type autoCapabilityEvidence struct {
 }
 
 func (a *App) runStorageAuto(request Request, source config.Source, envelope contract.Envelope) (returned contract.Envelope, returnExit int) {
+	var freeBefore, freeAfter *int64
+	defer func() {
+		if result, ok := returned.Result.(autoResult); ok && result.NextAction == "continue" && !ContinueStorageAuto(returned, returnExit) {
+			result.NextAction = "inspect_no_progress"
+			returned.Result = result
+		}
+		receipt := storageLoopReceipt(returned, returnExit, freeBefore, freeAfter, a.Now())
+		if err := recordStorageLoop(request.Class, receipt); err != nil {
+			returned.OK = false
+			returned.Errors = append(returned.Errors, contract.Message{Code: "maintenance_state_unavailable", Message: "storage loop receipt could not be persisted", Details: map[string]any{"error": err.Error()}})
+			if returnExit == contract.ExitOK {
+				returnExit = contract.ExitOperational
+			}
+		}
+	}()
 	// SPEC §8: the class is declared by the command shape, including on refusals
 	// that never reach a write. auto is a mutating command.
 	envelope.SideEffectClass = "local_operational_write"
@@ -87,21 +102,6 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "storage-auto admission could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error()})
 	}
-	var freeBefore, freeAfter *int64
-	defer func() {
-		if result, ok := returned.Result.(autoResult); ok && result.NextAction == "continue" && !ContinueStorageAuto(returned, returnExit) {
-			result.NextAction = "inspect_no_progress"
-			returned.Result = result
-		}
-		receipt := storageLoopReceipt(returned, returnExit, freeBefore, freeAfter, a.Now())
-		if err := recordStorageLoop(request.Class, receipt); err != nil {
-			returned.OK = false
-			returned.Errors = append(returned.Errors, contract.Message{Code: "maintenance_state_unavailable", Message: "storage loop receipt could not be persisted", Details: map[string]any{"error": err.Error()}})
-			if returnExit == contract.ExitOK {
-				returnExit = contract.ExitOperational
-			}
-		}
-	}()
 	admissionOutcome := "attempted"
 	admissionCode := ""
 	// Registered before the storage-lock defers, so it runs after the lock is
