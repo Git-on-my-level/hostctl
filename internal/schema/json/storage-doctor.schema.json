@@ -108,6 +108,7 @@
           "matched_candidates": {
             "type": "integer"
           },
+          "admission_rejections": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
           "eligible_candidates": {
             "type": "integer"
           },

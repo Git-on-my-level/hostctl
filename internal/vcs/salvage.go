@@ -19,13 +19,15 @@ import (
 	"time"
 
 	"hostctl/internal/boundedexec"
+	"hostctl/internal/storage/model"
 	"hostctl/internal/vcs/gittool"
 )
 
 // SalvageSchema identifies the manifest written into every salvage bundle.
 const SalvageSchema = "hostctl-salvage/1"
 
-// MaxSalvageBytes bounds one bundle: the tracked patch plus untracked files.
+// MaxSalvageBytes bounds the tracked patch plus non-ignored untracked files.
+// Opt-in ignored payloads have their own prescribed aggregate bound.
 // A worktree whose unique local content is larger is not salvaged and keeps
 // failing closed; unique work of that size is not debris.
 const MaxSalvageBytes = 64 << 20
@@ -104,6 +106,7 @@ type SalvageManifest struct {
 	PatchSHA256 string        `json:"patch_sha256"`
 	PatchSize   int64         `json:"patch_size"`
 	Untracked   []SalvageFile `json:"untracked"`
+	Ignored     []SalvageFile `json:"ignored,omitempty"`
 	Restore     string        `json:"restore"`
 	// Remote names the prescribed remote whose live advertisement decided
 	// which committed work is unique. Empty when commit capture was disabled.
@@ -122,6 +125,7 @@ type salvageCapture struct {
 	candidateInfo fs.FileInfo
 	patch         []byte
 	untracked     map[string][]byte
+	ignored       map[string][]byte
 	order         []string
 	rootInfo      fs.FileInfo
 	bundleInfo    fs.FileInfo
@@ -140,6 +144,9 @@ type commitCapture struct {
 // registered recovery tree still preserves committed and uncommitted state.
 type SalvageOptions struct {
 	Remote string
+	// CaptureIgnored returns only bounded, non-generated regular-file payloads
+	// admitted by the prescribed native reader. Credential markers are excluded.
+	CaptureIgnored func(context.Context, string) (map[string][]byte, error)
 	// BeforeRemove re-verifies host activity, claims and admission under the
 	// caller's already-held storage lock, after slow salvage publication.
 	BeforeRemove func(context.Context, string) error
@@ -592,6 +599,12 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 	if err != nil {
 		return "", capture, err
 	}
+	if opts.CaptureIgnored != nil {
+		capture.ignored, err = opts.CaptureIgnored(ctx, path)
+		if err != nil {
+			return "", capture, err
+		}
+	}
 	if opts.Remote != "" {
 		commits, commitErr := captureUniqueCommits(ctx, path, opts.Remote)
 		if commitErr != nil {
@@ -670,6 +683,23 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		}
 		manifest.Untracked = append(manifest.Untracked, SalvageFile{Path: rel, Size: int64(len(data)), SHA256: digestHex(data)})
 	}
+	for _, rel := range sortedIgnored(capture.ignored) {
+		data := capture.ignored[rel]
+		dest := filepath.Join(tmp, "ignored", filepath.FromSlash(rel))
+		if !filepath.IsLocal(filepath.FromSlash(rel)) {
+			return "", capture, errors.New("ignored salvage path escapes tree")
+		}
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return "", capture, err
+		}
+		if err := writeSalvageSynced(dest, data, syncFile); err != nil {
+			return "", capture, err
+		}
+		manifest.Ignored = append(manifest.Ignored, SalvageFile{Path: rel, Size: int64(len(data)), SHA256: digestHex(data)})
+	}
+	if len(manifest.Ignored) != 0 {
+		manifest.Restore += " && cp -R ignored/. <dir>/"
+	}
 	encoded, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return "", capture, err
@@ -691,6 +721,11 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 	}
 	for _, f := range manifest.Untracked {
 		if err := verifySalvageFile(ctx, tmp, filepath.Join("untracked", filepath.FromSlash(f.Path)), f.SHA256, f.Size); err != nil {
+			return "", capture, err
+		}
+	}
+	for _, f := range manifest.Ignored {
+		if err := verifySalvageFile(ctx, tmp, filepath.Join("ignored", filepath.FromSlash(f.Path)), f.SHA256, f.Size); err != nil {
 			return "", capture, err
 		}
 	}
@@ -840,7 +875,7 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 				return SalvageResult{}, err
 			}
 			if len(content.patch) == 0 && CompileUntrackedMatcher(opts.IgnorableUntracked).AllIgnorable(content.order) {
-				if len(content.order) == 0 {
+				if len(content.order) == 0 && opts.CaptureIgnored == nil {
 					return RemoveLinkedDeliveredContext(ctx, path, opts)
 				}
 				artifactOpts := opts
@@ -857,7 +892,7 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 				if err != nil || !again.equal(captured) {
 					return SalvageResult{Bundle: bundle}, errors.New("tree changed after artifact capture; tree kept")
 				}
-				pin, err := removeDelivered(ctx, path, opts, &captured, bundle)
+				pin, err := removeDelivered(archivedIgnoredContext(ctx, captured), path, opts, &captured, bundle)
 				return SalvageResult{Bundle: bundle, Removed: err == nil, Pin: pin}, err
 			}
 		}
@@ -870,9 +905,16 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	if err != nil {
 		return SalvageResult{Bundle: bundle}, fmt.Errorf("salvage before removal failed; worktree kept: %w", err)
 	}
+	ctx = archivedIgnoredContext(ctx, captured)
 	if opts.BeforeRemove != nil {
 		if err := opts.BeforeRemove(ctx, path); err != nil {
 			return SalvageResult{Bundle: bundle}, fmt.Errorf("final worktree gates refused; worktree kept: %w", err)
+		}
+	}
+	if opts.CaptureIgnored != nil {
+		current, err := opts.CaptureIgnored(ctx, path)
+		if err != nil || !sameIgnoredPayload(current, captured.ignored) {
+			return SalvageResult{Bundle: bundle}, errors.New("ignored content changed after archival; tree kept")
 		}
 	}
 	again, err := captureLocalContent(ctx, path)
@@ -918,4 +960,38 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 		return SalvageResult{Bundle: bundle}, nativeRemovalFailure(fmt.Errorf("git worktree move to retained recovery %s: %w\n%s", recovery, err, strings.TrimSpace(string(out))))
 	}
 	return SalvageResult{Bundle: bundle}, nil
+}
+
+func sortedIgnored(files map[string][]byte) []string {
+	keys := make([]string, 0, len(files))
+	for rel := range files {
+		keys = append(keys, rel)
+	}
+	sort.Strings(keys)
+	return keys
+}
+func archivedIgnoredContext(ctx context.Context, capture salvageCapture) context.Context {
+	if capture.ignored == nil {
+		return ctx
+	}
+	policy := model.IgnoredSalvage(ctx)
+	policy.Enabled = true
+	policy.Archived = map[string]string{}
+	for rel, data := range capture.ignored {
+		policy.Archived[rel] = digestHex(data)
+	}
+	return model.WithIgnoredSalvage(ctx, policy)
+}
+
+func sameIgnoredPayload(a, b map[string][]byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for rel, data := range a {
+		other, ok := b[rel]
+		if !ok || !bytes.Equal(data, other) {
+			return false
+		}
+	}
+	return true
 }

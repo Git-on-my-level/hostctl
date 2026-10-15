@@ -1512,9 +1512,9 @@ open handles over the tree *and* the administrative directory, the
 {registered, clean, synced} set re-checked at the candidate root immediately
 before acting, any declared `active_claim_absent` authority re-asked at that
 same boundary, and the ignored-allowlist and credential probes retained
-unchanged. Judgment never waives an unknown ignored draft: remote containment
-proves only committed history, and salvage does not preserve ignored content.
-Only known generated artifacts or the explicit verified-primary-copy rule below
+unchanged unless the explicit ignored-salvage policy below preserves unknown
+ignored drafts. Remote containment proves only committed history. Only known
+generated artifacts, verified primary copies, or verified opt-in ignored salvage
 may pass that gate. An ignored `.env` inside a fully synced worktree is exactly
 the content that exists nowhere else. A paused operation, a live CWD, a new
 execution claim, an unavailable claims authority, or a remote-containment
@@ -1564,6 +1564,35 @@ credential-marker set also names dotted `.<profile>.env` spellings (`.dev.env`),
 a judged reclaim would otherwise have treated as unknown drafts
 (`darwin-git-ignored-content@8`).
 
+A whole-worktree patch-salvage class MAY opt into `destroy.salvage_ignored:
+true`. For a candidate already admitted by judgment or host-verified delivery,
+non-generated ignored regular files are preserved in the same verified private
+salvage bundle under `ignored/`, with path, size and SHA-256 entries in the
+manifest's optional `ignored` array. Generated allowlisted stores retain their
+existing probes and deletion behavior; they are not archived. Credential markers
+MUST NOT enter salvage: with this opt-in, only regular files byte-identical to
+verified primary-worktree copies may pass the prescribed primary-copy rule.
+Symlinks and special files in the scratch selection keep the candidate.
+
+`destroy.salvage_ignored_max_bytes` bounds the aggregate ignored payload per
+candidate, independently of the existing patch-plus-untracked bound. Omission
+means 268435456 bytes (256 MiB); an explicit value MUST be an integer from 1 to
+1073741824 and requires `salvage_ignored: true`. The opt-in requires whole-worktree
+patch salvage and its existing private root. Admission is read-only and checks
+the same selection, cap, credential rules and stable descriptor-rooted reads.
+Exceeding the bound or any read, archive, sync or read-back failure keeps the tree.
+After publication, final gates MUST repeat ignored selection against the verified
+archived path-and-digest set. New or changed scratch keeps the tree, including
+writes after artifact archival; no archive, fsync or remote IO follows the final
+local ignored-content, credential and activity gate. This does not exclude
+ordinary writers after that gate; native non-force removal retains its existing
+race and uncertainty semantics.
+
+Doctor class reports and automatic receipt plan class counts expose optional
+`admission_rejections` objects mapping rejection codes to candidate counts.
+Counts are collected before planning quotas, independently of bounded evidence
+samples, so a reclaim verdict withheld by native admission remains visible.
+
 A judged whole-worktree class MAY declare `destroy.salvage: patch` with an
 absolute `destroy.salvage_root` that lies outside every root the class reclaims.
 Salvage preserves content before reclaiming the active path of a judged tree,
@@ -1571,7 +1600,7 @@ including a status-clean tree. The worktree's unique local content is written in
 under the salvage root:
 - the tracked diff against HEAD (`git diff --binary HEAD`, staged and unstaged,
   at most 4 MiB);
-- every untracked, non-ignored regular file (the whole bundle at most 64 MiB);
+- every untracked, non-ignored regular file (patch plus non-ignored payload at most 64 MiB);
 - a `hostctl-salvage/1` manifest naming the worktree, branch, HEAD, and every
   file's size and SHA-256.
 

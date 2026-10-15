@@ -262,6 +262,16 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"missing_primary": "waives_nothing",
 		"failure_mode":    "closed",
 	}, "implementation", "darwin-ignored-copies-of-primary@2", "guarantee")
+	capability.Constraints["ignored_salvage"] = constraint(map[string]any{
+		"opt_in":              "destroy.salvage_ignored_with_patch_salvage",
+		"default_max_bytes":   256 << 20,
+		"max_bytes_parameter": "destroy.salvage_ignored_max_bytes",
+		"content":             "non_generated_regular_ignored_files_no_symlink_components",
+		"credentials":         "never_archived_regular_primary_copy_proof_only",
+		"publication":         "private_salvage_bundle_fsync_atomic_publication_sha256_readback",
+		"final_gate":          "fresh_ignored_selection_bound_to_verified_archived_digests_after_all_archiving",
+		"failure_mode":        "closed",
+	}, "implementation", "hostctl-ignored-salvage@1", "guarantee")
 	capability.Constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
 	return capability
 }
@@ -578,6 +588,9 @@ func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote s
 // Handles/cwd are checked first; the ignored-content/credential probe is last,
 // so recursive handle scanning does not widen the ignored-file check window.
 func (a *Adapter) ProbeWorktreeContentActivity(parent context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
+	policy := model.IgnoredSalvage(parent)
+	policy.Enabled, policy.MaxBytes = options.SalvageIgnored, options.SalvageIgnoredMaxBytes
+	parent = model.WithIgnoredSalvage(parent, policy)
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	registration, answer := vcsgit.RegisteredContext(ctx, path)
@@ -632,10 +645,15 @@ func (a *Adapter) probeWorktreeIgnoredAdmission(parent context.Context, path str
 }
 
 func (a *Adapter) probeWorktreeIgnoredContent(ctx context.Context, path string, registration vcsgit.Registration, ignoredCopies bool) model.ApplySafety {
+	return a.probeWorktreeIgnoredContentCollect(ctx, path, registration, ignoredCopies, nil)
+}
+func (a *Adapter) probeWorktreeIgnoredContentCollect(ctx context.Context, path string, registration vcsgit.Registration, ignoredCopies bool, files map[string][]byte) model.ApplySafety {
 	var allow ignoredCopyAllowance
 	if ignoredCopies {
 		allow = primaryCopyAllowance(ctx, path, registration)
 	}
+	salvageFailure := safeApply()
+	allow = salvageAllowance(ctx, path, allow, files, &salvageFailure)
 	ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
 	if !verdict.Safe {
 		return verdict
@@ -646,8 +664,10 @@ func (a *Adapter) probeWorktreeIgnoredContent(ctx context.Context, path string, 
 			return unsafeApply("git_ignored_scope_ambiguous", "git returned an ignored path outside the worktree")
 		}
 		if verdict := probeIgnoredEntryAllowing(ctx, path, cleaned, allow); !verdict.Safe {
-			// Remote containment covers committed history only. Judgment cannot
-			// waive unique ignored drafts that salvage does not preserve.
+			if !salvageFailure.Safe {
+				return salvageFailure
+			}
+			// Remote containment alone never waives unique ignored drafts.
 			return verdict
 		}
 	}
@@ -951,6 +971,16 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 			return nil
 		}
 		if !entry.IsDir() {
+			if model.IgnoredSalvage(ctx).Enabled && !entry.Type().IsRegular() {
+				verdict = unsafeApply("ignored_content_not_allowlisted", "ignored salvage refuses symlinks and special files")
+				return fs.SkipAll
+			}
+			// Keep content-qualified generated files outside the salvage budget,
+			// just like generated directory boundaries above. Credential markers
+			// are never eligible for this generated-file shortcut.
+			if model.IgnoredSalvage(ctx).Enabled && ignoredCredentialMarker(child) == "" && (generatedLocalProperties(path) || generatedToolArtifact(path)) {
+				return nil
+			}
 			if allow.covers(child) || generatedLocalProperties(path) {
 				return nil
 			}
@@ -961,7 +991,7 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 			// A link has no content of its own. Credential names are refused above.
 			// Scratch under .tmp admits regular files only, so a symlink there
 			// stays refused: its target may sit outside the tree.
-			if entry.Type()&fs.ModeSymlink != 0 && !underDotTmp(child) {
+			if entry.Type()&fs.ModeSymlink != 0 && !underDotTmp(child) && !model.IgnoredSalvage(ctx).Enabled {
 				return nil
 			}
 			if generatedToolArtifact(path) {

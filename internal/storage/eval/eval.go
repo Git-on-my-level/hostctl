@@ -23,6 +23,7 @@ import (
 	"hostctl/internal/claims"
 	"hostctl/internal/config"
 	"hostctl/internal/judgment"
+	"hostctl/internal/storage/model"
 	"hostctl/internal/vcs"
 	"hostctl/internal/vcs/gittool"
 )
@@ -146,7 +147,7 @@ func checkJudgedSalvageContent(ctx context.Context, path string, class config.Cl
 	}
 	registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 	if err != nil {
-		return false, "indeterminate:local salvage registration unavailable"
+		return false, "indeterminate:worktree_registration_indeterminate: local salvage registration unavailable"
 	}
 	if !registered { // Leftovers use their separate native removal protocol.
 		return true, ""
@@ -232,6 +233,7 @@ type Report struct {
 	State                string            `json:"state"`
 	DiscoveredCandidates int               `json:"discovered_candidates"`
 	MatchedCandidates    int               `json:"matched_candidates"`
+	AdmissionRejections  map[string]int    `json:"admission_rejections,omitempty"`
 	EligibleCandidates   int               `json:"eligible_candidates"`
 	PlannedCandidates    int               `json:"planned_candidates"`
 	PlannedActions       int               `json:"planned_actions"`
@@ -286,9 +288,10 @@ type evaluatedCandidate struct {
 }
 
 type candidateResult struct {
-	candidate evaluatedCandidate
-	err       error
-	report    Report
+	admissionCode string
+	candidate     evaluatedCandidate
+	err           error
+	report        Report
 }
 
 // TrackedStateCache shares the immutable tracked-content result for a
@@ -616,11 +619,15 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 				// prefetch; vanishedPaths and ActiveClaim outcomes stay worker-local.
 				local := Report{judgment: report.judgment, ActiveClaim: cloneClaimProbeReport(report.ActiveClaim), candidateWorktrees: report.candidateWorktrees, trackedStates: report.trackedStates, vanishedPaths: map[string]struct{}{}, registry: report.registry, delivered: report.delivered}
 				candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &local)
+				admissionCode := ""
 				if err == nil && safe && len(class.GeneratedFixtureProofs) != 0 {
 					if fixtureGate == nil {
 						safe, candidate.Reason = false, "indeterminate:apply_safety_probe_unavailable: adapter cannot verify generated_fixture_proofs"
 					} else {
 						safe, candidate.Reason = fixtureGate(ctx, path, class.GeneratedFixtureProofs)
+					}
+					if !safe {
+						admissionCode = admissionRejectionCode(candidate.Reason)
 					}
 				}
 				admissionAge := ageSelection.SelectedMinAgeHours
@@ -634,21 +641,25 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 					switch {
 					case leftoverErr != nil:
 						safe, candidate.Reason = false, "indeterminate:worktree_registration_indeterminate:"+leftoverErr.Error()
+						admissionCode = "worktree_registration_indeterminate"
 					case leftover:
 					case ignoredGate == nil:
 						safe, candidate.Reason = false, "indeterminate:worktree_apply_probe_unavailable: adapter cannot inspect ignored worktree content before planning"
+						admissionCode = "worktree_apply_probe_unavailable"
 					default:
-						if passed, reason := ignoredGate(ctx, path, class.Destroy.IgnoredCopiesOf == "primary_worktree"); !passed {
+						if passed, reason := ignoredGate(model.WithIgnoredSalvage(ctx, model.IgnoredSalvagePolicy{Enabled: class.Destroy.SalvageIgnored, MaxBytes: class.Destroy.SalvageIgnoredMaxBytes}), path, class.Destroy.IgnoredCopiesOf == "primary_worktree"); !passed {
 							safe, candidate.Reason = false, reason
+							admissionCode = admissionRejectionCode(reason)
 						}
 					}
 				}
 				if err == nil && safe && !pinned && oldEnough(candidate.AgeTime, now, admissionAge) {
 					if passed, reason := checkJudgedSalvageContent(ctx, path, class); !passed {
 						safe, candidate.Reason = false, reason
+						admissionCode = admissionRejectionCode(reason)
 					}
 				}
-				results[index] = candidateResult{candidate: evaluatedCandidate{candidate, safe, pinned}, err: err, report: local}
+				results[index] = candidateResult{admissionCode: admissionCode, candidate: evaluatedCandidate{candidate, safe, pinned}, err: err, report: local}
 			}
 		}()
 	}
@@ -660,6 +671,12 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 
 	items := make([]evaluatedCandidate, 0, len(selectable))
 	for index, path := range selectable {
+		if code := results[index].admissionCode; code != "" {
+			if report.AdmissionRejections == nil {
+				report.AdmissionRejections = map[string]int{}
+			}
+			report.AdmissionRejections[code]++
+		}
 		item, keep := absorbEvaluatedCandidate(&report, path, results[index])
 		if keep {
 			items = append(items, item)
@@ -2511,4 +2528,8 @@ func candidateEvidence(candidate Candidate, class config.Class) []string {
 		fmt.Sprintf("size_bytes=%d", candidate.SizeBytes),
 	}
 	return append(details, candidate.gateEvidence...)
+}
+
+func admissionRejectionCode(reason string) string {
+	return strings.TrimSpace(strings.SplitN(strings.TrimPrefix(reason, "indeterminate:"), ":", 2)[0])
 }

@@ -15,6 +15,7 @@ import (
 	"hostctl/internal/judgment"
 	storageeval "hostctl/internal/storage/eval"
 	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/vcs"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -101,6 +102,9 @@ func TestIgnoredAdmissionLetsSafeSmallerPassByteBound(t *testing.T) {
 		}
 		r := autoResultOf(t, env)
 		assertAutoResultMatchesSchema(t, r)
+		if r.Plan.ClassCounts["targets"].AdmissionRejections["ignored_content_not_allowlisted"] != 1 {
+			t.Fatalf("admission rejection counts missing: %+v", r.Plan.ClassCounts)
+		}
 		if r.Plan.Limits.PlannedActionBytes > budget {
 			t.Fatal("ignored admission weakened byte ceiling")
 		}
@@ -225,5 +229,71 @@ func TestMissingIgnoredAdmissionReaderIsVisibleAndFailClosed(t *testing.T) {
 		if !strings.HasPrefix(c.Reason, "indeterminate:worktree_apply_probe_unavailable:") {
 			t.Fatalf("missing admission reader reason lost: %+v", c)
 		}
+	}
+}
+
+func TestIgnoredSalvageAutoWithoutPrimaryCopyWaiver(t *testing.T) {
+	f, a, big, _, cl, _ := ignoredAdmissionFixture(t, false)
+	cl.Destroy.SalvageIgnored = true
+	configPath := filepath.Join(f.configDir, "storage", "ephemeral.yaml")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["classes"] = map[string]config.Class{"targets": cl}
+	data, _ = json.Marshal(cfg)
+	if err := os.WriteFile(configPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	commitFixtureConfig(t, f.configDir)
+	env, exit := a.Run(Request{Command: "storage.auto", ConfigPath: f.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("exit %d: %+v", exit, env.Errors)
+	}
+	r := autoResultOf(t, env)
+	assertAutoResultMatchesSchema(t, r)
+	if r.Summary.Applied != 1 || len(r.Plan.Actions) != 1 || r.Plan.Actions[0].Path != big {
+		t.Fatalf("scratch candidate not removed: %+v", r)
+	}
+	if _, err := os.Stat(big); !os.IsNotExist(err) {
+		t.Fatalf("candidate still exists: %v", err)
+	}
+	entries, err := os.ReadDir(cl.Destroy.SalvageRoot)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("bundles %v %v", entries, err)
+	}
+	data, err = os.ReadFile(filepath.Join(cl.Destroy.SalvageRoot, entries[0].Name(), "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest vcs.SalvageManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Ignored) != 1 || manifest.Ignored[0].Path != "private.local" {
+		t.Fatalf("ignored inventory %+v", manifest.Ignored)
+	}
+}
+
+func TestDoctorReportsIgnoredAdmissionCounts(t *testing.T) {
+	f, a, _, _, _, _ := ignoredAdmissionFixture(t, false)
+	env, _ := a.Run(Request{Command: "storage.doctor", ConfigPath: f.configDir})
+	data, err := json.Marshal(env.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var result struct {
+		Classes []storageeval.Report `json:"classes"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Classes) != 1 || result.Classes[0].AdmissionRejections["ignored_content_not_allowlisted"] != 1 {
+		t.Fatalf("missing rejection counts: %s", data)
 	}
 }

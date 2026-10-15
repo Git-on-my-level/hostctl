@@ -620,3 +620,54 @@ func TestYAMLUniqueWorkSalvageAgeZeroDiagnostic(t *testing.T) {
 	}
 	t.Fatalf("YAML explicit zero lacks its range diagnostic: %v", diagnostics)
 }
+
+func TestIgnoredSalvageConfigAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		enabled   any
+		cap       any
+		noSalvage bool
+		valid     bool
+	}{
+		{name: "default", enabled: true, valid: true},
+		{name: "bounded", enabled: true, cap: 268435456, valid: true},
+		{name: "disabled", enabled: false, valid: true},
+		{name: "zero", enabled: true, cap: 0},
+		{name: "negative", enabled: true, cap: -1},
+		{name: "oversized", enabled: true, cap: 1073741825},
+		{name: "fraction", enabled: true, cap: 1.5},
+		{name: "string", enabled: true, cap: "256"},
+		{name: "bad-bool", enabled: "true"},
+		{name: "cap-without-enabled", enabled: false, cap: 100},
+		{name: "no-bundle", enabled: true, noSalvage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				d := raw.(map[string]any)["destroy"].(map[string]any)
+				d["salvage_ignored"] = tc.enabled
+				if tc.cap != nil {
+					d["salvage_ignored_max_bytes"] = tc.cap
+				}
+				if tc.noSalvage {
+					delete(d, "salvage")
+					delete(d, "salvage_root")
+				}
+			}
+			data, _ := json.Marshal(doc)
+			diagnostics := goVerdict(data)
+			ga := len(diagnostics) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, diagnostics)
+			}
+		})
+	}
+}

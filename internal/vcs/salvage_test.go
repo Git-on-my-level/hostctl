@@ -654,3 +654,34 @@ func TestRecaptureDetectsSubstitutionOfEmptyUntrackedFiles(t *testing.T) {
 		t.Fatal("empty source work lost")
 	}
 }
+
+func TestIgnoredSalvagePublicationFailureKeepsTree(t *testing.T) {
+	for _, corrupt := range []bool{false, true} {
+		t.Run(map[bool]string{false: "sync", true: "readback"}[corrupt], func(t *testing.T) {
+			root, repo, run := salvageFixture(t)
+			tree := filepath.Join(root, "ignored-tree")
+			run("-C", repo, "worktree", "add", "-q", tree, "-b", "ignored-tree")
+			opts := SalvageOptions{CaptureIgnored: func(context.Context, string) (map[string][]byte, error) {
+				return map[string][]byte{"scratch.txt": []byte("preserve this")}, nil
+			}}
+			syncFile := func(f *os.File) error {
+				if strings.Contains(filepath.ToSlash(f.Name()), "/ignored/") {
+					if !corrupt {
+						return errors.New("fixture ignored-file sync failure")
+					}
+					if err := os.WriteFile(f.Name(), []byte("corrupt"), 0600); err != nil {
+						return err
+					}
+				}
+				return f.Sync()
+			}
+			result, err := removeLinkedJudgedSalvagingWithSync(t.Context(), tree, filepath.Join(root, "salvage"), time.Now(), syncFile, opts)
+			if err == nil || result.Removed {
+				t.Fatalf("failed archive allowed removal: %+v %v", result, err)
+			}
+			if _, err := os.Stat(tree); err != nil {
+				t.Fatal("tree lost on archive failure")
+			}
+		})
+	}
+}

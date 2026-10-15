@@ -854,11 +854,12 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 		}
 		sort.Slice(retained, func(i, j int) bool { return retained[i]["path"].(string) < retained[j]["path"].(string) })
 		entry := map[string]any{
-			"name":                name,
-			"matched_candidates":  report.MatchedCandidates,
-			"eligible_candidates": report.EligibleCandidates,
-			"matched_paths":       matchedPaths,
-			"eligible_paths":      eligiblePaths,
+			"name":                 name,
+			"matched_candidates":   report.MatchedCandidates,
+			"eligible_candidates":  report.EligibleCandidates,
+			"admission_rejections": report.AdmissionRejections,
+			"matched_paths":        matchedPaths,
+			"eligible_paths":       eligiblePaths,
 			// paths is the storage-inventory/1.0 compatibility alias. New
 			// consumers use the explicitly named populations above.
 			"paths":    append([]string{}, matchedPaths...),
