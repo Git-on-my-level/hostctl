@@ -26,6 +26,17 @@ func TestStorageAutoRecordsAlreadyRunningSkipWithoutCreatingExecutionReceipt(t *
 	if exit != contract.ExitOK || !envelope.OK || len(envelope.Errors) != 0 {
 		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
 	}
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(envelope.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if violations := validator.ValidateJSON("hostctl/storage-auto-result/1.0", data); len(violations) > 0 {
+		t.Fatalf("skip result violates its declared shape: %+v", violations)
+	}
 	store, err := maintenance.ScopedAdmissionStore("targets")
 	if err != nil {
 		t.Fatal(err)
