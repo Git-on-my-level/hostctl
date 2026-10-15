@@ -8,6 +8,9 @@ import (
 	"hostctl/internal/storage/model"
 	vcsgit "hostctl/internal/vcs/git"
 	"io"
+	"io/fs"
+	"math"
+	"syscall"
 	"time"
 )
 
@@ -44,7 +47,7 @@ func salvageAllowance(ctx context.Context, path string, primary ignoredCopyAllow
 				return false
 			}
 			defer f.close()
-			if !f.before.Mode().IsRegular() {
+			if _, ok := ignoredSalvageAllocatedBytes(f.before); !ok {
 				return false
 			}
 			return primary.covers(rel) && f.stable()
@@ -55,8 +58,9 @@ func salvageAllowance(ctx context.Context, path string, primary ignoredCopyAllow
 			return false
 		}
 		defer f.close()
-		if !f.before.Mode().IsRegular() || f.before.Size() > policy.MaxBytes-total {
-			*failure = unsafeApply("ignored_content_not_allowlisted", "ignored salvage byte cap exceeded or entry is not regular")
+		allocated, ok := ignoredSalvageAllocatedBytes(f.before)
+		if !ok || allocated > policy.MaxBytes-total {
+			*failure = unsafeApply("ignored_content_not_allowlisted", "ignored salvage allocated-byte cap exceeded or entry is sparse, multiply linked, or lacks native allocation metadata")
 			return false
 		}
 		data, err := io.ReadAll(io.LimitReader(&ignoredCopyContextReader{ctx, f.file}, f.before.Size()+1))
@@ -69,10 +73,25 @@ func salvageAllowance(ctx context.Context, path string, primary ignoredCopyAllow
 			*failure = unsafeApply("ignored_content_not_allowlisted", "ignored content is new or changed since verified archival")
 			return false
 		}
-		total += int64(len(data))
+		total += allocated
 		if files != nil {
 			files[rel] = data
 		}
 		return true
 	}
+}
+
+// Both supported native platforms report st_blocks in 512-byte units. Unknown
+// metadata and overflow cannot prove a safe, bounded payload. Sparse files and
+// hardlinks need preservation semantics this snapshot format does not provide.
+func ignoredSalvageAllocatedBytes(info fs.FileInfo) (int64, bool) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || info.Size() < 0 || stat.Nlink != 1 || stat.Blocks < 0 || stat.Blocks > math.MaxInt64/512 {
+		return 0, false
+	}
+	allocated := stat.Blocks * 512
+	if allocated < info.Size() {
+		return 0, false
+	}
+	return allocated, true
 }

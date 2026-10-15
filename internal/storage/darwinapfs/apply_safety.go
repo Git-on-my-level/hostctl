@@ -266,12 +266,13 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"opt_in":              "destroy.salvage_ignored_with_patch_salvage",
 		"default_max_bytes":   256 << 20,
 		"max_bytes_parameter": "destroy.salvage_ignored_max_bytes",
-		"content":             "non_generated_regular_ignored_files_no_symlink_components",
+		"byte_accounting":     "native_st_blocks_times_512_aggregate_stable_allocation_and_link_count",
+		"content":             "non_generated_single_link_non_sparse_regular_ignored_files_no_symlink_components",
 		"credentials":         "never_archived_regular_primary_copy_proof_only",
 		"publication":         "private_salvage_bundle_fsync_atomic_publication_sha256_readback",
-		"final_gate":          "fresh_ignored_selection_bound_to_verified_archived_digests_after_all_archiving",
+		"final_gate":          "fresh_ignored_selection_then_published_ignored_size_sha256_and_root_bundle_identity_reverification_immediately_before_removal",
 		"failure_mode":        "closed",
-	}, "implementation", "hostctl-ignored-salvage@1", "guarantee")
+	}, "implementation", "hostctl-ignored-salvage@2", "guarantee")
 	capability.Constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
 	return capability
 }

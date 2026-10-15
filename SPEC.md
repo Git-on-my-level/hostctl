@@ -1572,10 +1572,13 @@ manifest's optional `ignored` array. Generated allowlisted stores retain their
 existing probes and deletion behavior; they are not archived. Credential markers
 MUST NOT enter salvage: with this opt-in, only regular files byte-identical to
 verified primary-worktree copies may pass the prescribed primary-copy rule.
-Symlinks and special files in the scratch selection keep the candidate.
+Symlinks, special files, multiply linked files (`st_nlink > 1`), and files
+whose allocated bytes are smaller than their logical size keep the candidate.
+Native allocation and link-count metadata MUST be available and stable across
+the descriptor-rooted read; unknown metadata fails closed.
 
-`destroy.salvage_ignored_max_bytes` bounds the aggregate ignored payload per
-candidate, independently of the existing patch-plus-untracked bound. Omission
+`destroy.salvage_ignored_max_bytes` bounds aggregate allocated bytes of ignored
+payloads per candidate (`st_blocks` in 512-byte units), independently of the existing patch-plus-untracked bound. Omission
 means 268435456 bytes (256 MiB); an explicit value MUST be an integer from 1 to
 1073741824 and requires `salvage_ignored: true`. The opt-in requires whole-worktree
 patch salvage and its existing private root. Admission is read-only and checks
@@ -1584,7 +1587,12 @@ Exceeding the bound or any read, archive, sync or read-back failure keeps the tr
 After publication, final gates MUST repeat ignored selection against the verified
 archived path-and-digest set. New or changed scratch keeps the tree, including
 writes after artifact archival; no archive, fsync or remote IO follows the final
-local ignored-content, credential and activity gate. This does not exclude
+local ignored-content, credential and activity gate. Immediately before every
+delivered removal, including status-clean trees with no untracked artifacts,
+apply MUST re-read every published `ignored/` file and match its size and SHA-256
+to the capture. Publication root and bundle identities MUST match before and
+after these local, read-only checks. Any missing, replaced or changed archive
+keeps the tree. This does not exclude
 ordinary writers after that gate; native non-force removal retains its existing
 race and uncertainty semantics.
 

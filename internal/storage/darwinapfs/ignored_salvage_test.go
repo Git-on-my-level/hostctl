@@ -18,7 +18,7 @@ import (
 )
 
 func TestIgnoredScratchSalvage(t *testing.T) {
-	for _, tc := range []string{"scratch", "scratch-artifact", "cap-exact", "generated-over-cap", "aggregate-cap", "cap", "credential-different", "credential-identical", "late-file", "late-edit", "symlink", "fifo", "gate-failure"} {
+	for _, tc := range []string{"scratch", "scratch-artifact", "cap-exact", "generated-over-cap", "aggregate-cap", "cap", "credential-different", "credential-identical", "late-file", "late-edit", "late-hardlink", "symlink", "fifo", "sparse", "hardlink", "gate-failure"} {
 		t.Run(tc, func(t *testing.T) {
 			primary, tree := ignoredCopiesFixture(t)
 			writeFixtureFile(t, filepath.Join(primary, ".git", "info", "exclude"), ".local/\nnode_modules/\n")
@@ -30,7 +30,7 @@ func TestIgnoredScratchSalvage(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(tree, "node_modules", "dependency"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			writeFixtureFile(t, filepath.Join(tree, "node_modules", "dependency", "generated.js"), strings.Repeat("g", 4096))
+			writeFixtureFile(t, filepath.Join(tree, "node_modules", "dependency", "generated.js"), strings.Repeat("g", 16384))
 			if tc == "credential-different" || tc == "credential-identical" {
 				if err := os.MkdirAll(filepath.Join(tree, "app"), 0700); err != nil {
 					t.Fatal(err)
@@ -56,6 +56,31 @@ func TestIgnoredScratchSalvage(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			scratchInfo, err := os.Lstat(scratch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			allocated := scratchInfo.Sys().(*syscall.Stat_t).Blocks * 512
+			if scratchInfo.Mode().IsRegular() && allocated < scratchInfo.Size() {
+				t.Fatal("ordinary fixture unexpectedly sparse")
+			}
+			if tc == "hardlink" {
+				if err := os.Link(scratch, filepath.Join(filepath.Dir(tree), "scratch-alias")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "sparse" {
+				if err := os.Truncate(scratch, 64<<10); err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Lstat(scratch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Sys().(*syscall.Stat_t).Blocks*512 >= info.Size() {
+					t.Fatal("fixture did not create a sparse file")
+				}
+			}
 			if tc == "generated-over-cap" {
 				writeFixtureFile(t, filepath.Join(tree, ".local", "agent-tasks", "local.properties"), "sdk.dir=x\n")
 			}
@@ -64,17 +89,20 @@ func TestIgnoredScratchSalvage(t *testing.T) {
 			}
 			cap := int64(256 << 20)
 			if tc == "cap-exact" || tc == "generated-over-cap" {
-				cap = int64(len("agent scratch payload"))
+				cap = allocated
 			}
 			if tc == "aggregate-cap" {
-				cap = 30
+				cap = allocated
 			}
 			if tc == "cap" {
-				cap = 4
+				cap = allocated - 1
+				if cap < scratchInfo.Size() {
+					t.Fatal("cap fixture must fit logical bytes but exceed allocated-byte cap")
+				}
 			}
 			ctx := model.WithIgnoredSalvage(context.Background(), model.IgnoredSalvagePolicy{Enabled: true, MaxBytes: cap})
 			files, err := CaptureNativeIgnoredSalvage(ctx, tree, true)
-			blocked := tc == "cap" || tc == "aggregate-cap" || tc == "credential-different" || tc == "symlink" || tc == "fifo"
+			blocked := tc == "cap" || tc == "aggregate-cap" || tc == "credential-different" || tc == "symlink" || tc == "fifo" || tc == "sparse" || tc == "hardlink"
 			if blocked {
 				if err == nil {
 					t.Fatal("unsafe content admitted")
@@ -97,12 +125,13 @@ func TestIgnoredScratchSalvage(t *testing.T) {
 			if len(files) != 1 || string(files[".local/agent-tasks/review/request.json"]) != "agent scratch payload" {
 				t.Fatalf("unexpected archive payload set: %v", sortedKeys(files))
 			}
-			withArtifact := tc == "scratch-artifact" || tc == "late-file" || tc == "late-edit"
+			withArtifact := tc == "scratch-artifact" || tc == "late-file" || tc == "late-edit" || tc == "late-hardlink"
 			if withArtifact {
 				writeFixtureFile(t, filepath.Join(tree, "agent-brief.md"), "untracked artifact")
 			}
 			requireDarwinProbeTools(t)
 			adapter := New()
+			adapter.ApplyRunner = ignoredSalvageDiagnosticRunner{t}
 			options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: true, SalvageIgnored: true, SalvageIgnoredMaxBytes: cap}
 			opts := vcs.SalvageOptions{Remote: "origin", AllowDeliveredRemoval: true, IgnorableUntracked: []string{"agent-brief.md"}, CaptureIgnored: func(ctx context.Context, path string) (map[string][]byte, error) {
 				return CaptureNativeIgnoredSalvage(model.WithIgnoredSalvage(ctx, model.IgnoredSalvagePolicy{Enabled: true, MaxBytes: cap}), path, true)
@@ -125,6 +154,11 @@ func TestIgnoredScratchSalvage(t *testing.T) {
 				if tc == "late-file" {
 					writeFixtureFile(t, filepath.Join(filepath.Dir(scratch), "late.txt"), "new draft")
 				}
+				if tc == "late-hardlink" {
+					if err := os.Link(scratch, filepath.Join(filepath.Dir(tree), "late-alias")); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if tc == "late-edit" {
 					writeFixtureFile(t, scratch, "changed draft")
 				}
@@ -135,7 +169,7 @@ func TestIgnoredScratchSalvage(t *testing.T) {
 				return nil
 			}}
 			result, err := vcs.RemoveLinkedJudgedSalvagingContext(ctx, tree, filepath.Join(filepath.Dir(tree), "salvage"), time.Now(), opts)
-			kept := tc == "late-file" || tc == "late-edit" || tc == "gate-failure"
+			kept := tc == "late-file" || tc == "late-edit" || tc == "late-hardlink" || tc == "gate-failure"
 			if kept {
 				if err == nil || result.Removed {
 					t.Fatalf("expected kept: %+v %v", result, err)
@@ -176,4 +210,16 @@ func sortedKeys(files map[string][]byte) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+// Preserve native probe behavior and identify the actual holder when a live
+// host process races a fixture. Output contains lsof metadata, never file bytes.
+type ignoredSalvageDiagnosticRunner struct{ t *testing.T }
+
+func (r ignoredSalvageDiagnosticRunner) Run(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
+	out, err := (ExecApplyProbeRunner{}).Run(ctx, name, args...)
+	if name == lsofPath && len(out.Stdout) != 0 {
+		r.t.Logf("native fixture handles: %q", out.Stdout)
+	}
+	return out, err
 }

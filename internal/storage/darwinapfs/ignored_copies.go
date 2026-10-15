@@ -211,6 +211,11 @@ func openIgnoredCopyBounded(rootPath, rel string, maxBytes int64) (_ *ignoredCop
 
 func sameIgnoredCopyState(before, after fs.FileInfo) bool {
 	beforeChange, afterChange := ignoredCopyChangeTime(before), ignoredCopyChangeTime(after)
+	beforeStat, beforeOK := before.Sys().(*syscall.Stat_t)
+	afterStat, afterOK := after.Sys().(*syscall.Stat_t)
+	if !beforeOK || !afterOK || beforeStat.Blocks != afterStat.Blocks || beforeStat.Nlink != afterStat.Nlink {
+		return false
+	}
 	return os.SameFile(before, after) && before.Size() == after.Size() && before.Mode() == after.Mode() && before.ModTime().Equal(after.ModTime()) && !beforeChange.IsZero() && beforeChange.Equal(afterChange)
 }
 func (f *ignoredCopyFile) stable() bool {

@@ -195,7 +195,7 @@ type Destroy struct {
 	Salvage     string `json:"salvage,omitempty"`
 	SalvageRoot string `json:"salvage_root,omitempty"`
 	// SalvageIgnored preserves non-generated ignored regular files in the same
-	// verified bundle, excluding credentials. Its independent aggregate cap
+	// verified bundle, excluding credentials. Its independent allocated-byte cap
 	// defaults to 256 MiB; explicit bounds are positive and at most 1 GiB.
 	SalvageIgnored         bool  `json:"salvage_ignored,omitempty"`
 	SalvageIgnoredMaxBytes int64 `json:"salvage_ignored_max_bytes,omitempty"`

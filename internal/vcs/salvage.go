@@ -995,3 +995,31 @@ func sameIgnoredPayload(a, b map[string][]byte) bool {
 	}
 	return true
 }
+
+// verifyPublishedIgnoredCapture is local and read-only. It is required on every
+// delivered bundle path, including ignored-only trees where archiveArtifact
+// never runs. Recheck publication identity on both sides of the bounded reads.
+func verifyPublishedIgnoredCapture(ctx context.Context, candidate, bundle string, captured salvageCapture) error {
+	root := filepath.Dir(bundle)
+	if err := checkSalvageRoot(candidate, root); err != nil {
+		return fmt.Errorf("salvage root changed; tree kept: %w", err)
+	}
+	checkIdentity := func() error {
+		rootInfo, rootErr := os.Lstat(root)
+		bundleInfo, bundleErr := os.Lstat(bundle)
+		if rootErr != nil || bundleErr != nil || captured.rootInfo == nil || captured.bundleInfo == nil || !rootInfo.IsDir() || !bundleInfo.IsDir() || !os.SameFile(captured.rootInfo, rootInfo) || !os.SameFile(captured.bundleInfo, bundleInfo) {
+			return errors.New("salvage publication identity changed; tree kept")
+		}
+		return nil
+	}
+	if err := checkIdentity(); err != nil {
+		return err
+	}
+	for _, rel := range sortedIgnored(captured.ignored) {
+		data := captured.ignored[rel]
+		if err := verifySalvageFile(ctx, bundle, filepath.Join("ignored", filepath.FromSlash(rel)), digestHex(data), int64(len(data))); err != nil {
+			return fmt.Errorf("published ignored archive verification failed; tree kept: %w", err)
+		}
+	}
+	return checkIdentity()
+}
