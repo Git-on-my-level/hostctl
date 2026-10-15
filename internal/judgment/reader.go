@@ -36,10 +36,12 @@ type Publisher struct {
 	Model    string `json:"model"`
 }
 type Verdict struct {
-	Path           string   `json:"path"`
-	Decision       string   `json:"decision"`
-	RemoteEvidence []string `json:"remote_evidence"`
-	Reason         string   `json:"reason"`
+	TransientFailures int      `json:"transient_failures,omitempty"`
+	RetryAfter        string   `json:"retry_after,omitempty"`
+	Path              string   `json:"path"`
+	Decision          string   `json:"decision"`
+	RemoteEvidence    []string `json:"remote_evidence"`
+	Reason            string   `json:"reason"`
 	// StateDigest binds admission to the exact local HEAD/status observed by judge.
 	StateDigest string `json:"state_digest"`
 	// JudgedAt is when this verdict was produced. A verdict carried forward
@@ -128,6 +130,19 @@ func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Pro
 		}
 		if !filepath.IsAbs(v.Path) || filepath.Clean(v.Path) != v.Path || seen[v.Path] || strings.TrimSpace(v.Reason) == "" || (v.Decision != "reclaim" && v.Decision != "retain" && v.Decision != "uncertain") || v.RemoteEvidence == nil {
 			return fail("judgment_document_invalid", "invalid or duplicate candidate verdict")
+		}
+		if v.TransientFailures < 0 || v.TransientFailures > 16 || ((v.TransientFailures > 0 || v.RetryAfter != "") && !TransientVerdict(v)) {
+			return fail("judgment_document_invalid", "retry metadata is not a bounded host evidence failure")
+		}
+		if v.RetryAfter != "" {
+			retry, err := time.Parse(time.RFC3339Nano, v.RetryAfter)
+			judged := at
+			if v.JudgedAt != "" {
+				judged, _ = time.Parse(time.RFC3339Nano, v.JudgedAt)
+			}
+			if err != nil || v.TransientFailures < 2 || retry.After(judged.Add(15*time.Minute)) {
+				return fail("judgment_document_invalid", "candidate evidence retry deadline is invalid or excessive")
+			}
 		}
 		seen[v.Path] = true
 		if v.Source != "" && v.Source != SourceHost && v.Source != SourceModel {

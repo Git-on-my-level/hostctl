@@ -224,7 +224,7 @@ print(json.dumps(dict(type="message_end", message=msg)))
 			t.Fatalf("exit=%d env=%+v", exit, env)
 		}
 		r := env.Result.(judgeResult)
-		if !r.Limited || !env.Limits.Limited || r.Classes[0].Published != 1 {
+		if r.Limited != (i == 0) || env.Limits.Limited != (i == 0) || r.Classes[0].Published != 1 {
 			t.Fatalf("silent cap: %+v %+v", env.Limits, r)
 		}
 		p := storageeval.JudgmentProbe(cl, f.now)
@@ -452,6 +452,15 @@ func TestJudgeCountsOnlyActuallyPublishedAndCarriedRows(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			f, a, path, cl, d := appJudgmentFixture(t)
 			judgeFixtureOrigin(t, f.root)
+			// A separate uncovered dirty tree still needs the publisher; the
+			// unchanged retain must now be carried without consuming its slot.
+			second := filepath.Join(filepath.Dir(path), "uncovered")
+			cmd := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", "uncovered", second)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+			dirtyTracked(t, second)
+			os.Chtimes(second, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour))
 			d.TTLSeconds = judgment.DefaultTTL
 			d.Verdicts[0].Decision = "retain"
 			d.Verdicts[0].JudgedAt = f.now.Add(-time.Hour).Format(time.RFC3339Nano)
@@ -510,16 +519,16 @@ func TestCarriedVerdictsPreserveRetentionWithoutRenewingItsLifetime(t *testing.T
 		t.Fatal(err)
 	}
 	p := judgment.Read(path, "test", d.PolicyDigest, now, 0)
-	carry, held := carriedVerdicts(p)
-	if len(carry) != 3 || !held["/work/reclaim"] || held["/work/retain"] || held["/work/uncertain"] {
-		t.Fatalf("carry=%+v held=%v", carry, held)
+	carry := carriedVerdicts(p)
+	if len(carry) != 3 {
+		t.Fatalf("carry=%+v", carry)
 	}
 	for _, v := range carry {
 		if v.JudgedAt != earlier {
 			t.Fatal("carrying renewed a verdict")
 		}
 	}
-	if got, _ := carriedVerdicts(judgment.Read(path, "test", d.PolicyDigest, now.Add(6*time.Hour), 0)); len(got) != 0 {
+	if got := carriedVerdicts(judgment.Read(path, "test", d.PolicyDigest, now.Add(6*time.Hour), 0)); len(got) != 0 {
 		t.Fatal("expired decisions were carried")
 	}
 }

@@ -36,7 +36,7 @@ func TestJudgeModelLimitCannotCapDeterministicHostProofs(t *testing.T) {
 	}
 }
 
-func TestJudgeReportsDiscoveryEvaluationWindowCapEvenWithoutModelWork(t *testing.T) {
+func TestJudgeDiscoversPinnedCandidatesBeyondEvidencePassCeiling(t *testing.T) {
 	f, a, path, _, _ := appJudgmentFixture(t)
 	root := filepath.Dir(path)
 	for i := 0; i < judgeHostPassCeiling+1; i++ {
@@ -52,7 +52,7 @@ func TestJudgeReportsDiscoveryEvaluationWindowCapEvenWithoutModelWork(t *testing
 	}
 	env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
 	result, ok := env.Result.(judgeResult)
-	if exit != contract.ExitOK || !ok || !result.Limited || !env.Limits.Limited || len(result.Classes) != 1 || !result.Classes[0].Limited {
-		t.Fatal("hidden evaluation window cap", exit, env)
+	if exit != contract.ExitOK || !ok || result.Limited || env.Limits.Limited || len(result.Classes) != 1 || result.Classes[0].Limited || result.Classes[0].Matched != judgeHostPassCeiling+2 {
+		t.Fatal("discovery silently omitted matched pinned candidates", exit, env)
 	}
 }

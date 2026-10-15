@@ -45,9 +45,17 @@ type judgeClassResult struct {
 	// ModelJudged counts candidates submitted to the publisher phase this run.
 	ModelJudged int `json:"model_judged"`
 	// ModelDeferred counts candidates that needed the model beyond max_items.
-	ModelDeferred      int    `json:"model_deferred"`
-	SkippedRateLimited int    `json:"skipped_rate_limited"`
-	ResetAt            string `json:"reset_at,omitempty"`
+	ModelDeferred              int    `json:"model_deferred"`
+	SkippedRateLimited         int    `json:"skipped_rate_limited"`
+	ResetAt                    string `json:"reset_at,omitempty"`
+	Matched                    int    `json:"matched"`
+	CoverageKnown              bool   `json:"coverage_known"`
+	UnevaluatedRemaining       int    `json:"unevaluated_remaining"`
+	TransientRemaining         int    `json:"transient_remaining"`
+	TransientRetries           int    `json:"transient_retries"`
+	TransientDeferred          int    `json:"transient_deferred"`
+	UnchangedCarried           int    `json:"unchanged_carried"`
+	SizeMeasurementsIncomplete int    `json:"size_measurements_incomplete"`
 }
 
 // judgeHostPassMax is the floor of how many candidates one judge run collects
@@ -121,7 +129,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment cursor could not be read", nil)
 	}
-	schedule.Window = judgeHostPassCeiling
+	schedule.Window = -1
 	result := judgeResult{Classes: []judgeClassResult{}}
 	envelope.Result = result
 	// The publisher is needed only for candidates host evidence cannot decide;
@@ -160,9 +168,11 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				return envelope, envelope.Fail(contract.ExitRefusal, "judgment_document_invalid", "judgment discovery or scope coverage is incomplete", map[string]any{"class": name, "assertion": assertion.Name})
 			}
 		}
-		// Discovery and gates are bounded; candidate evidence never recursively sizes trees.
+		// Discovery gates and evidence binding remain bounded. Size ranking below
+		// is scheduling evidence only, separate from admission and model input.
 		previous := storageeval.JudgmentProbe(cl, a.Now())
-		carry, held := carriedVerdicts(previous)
+		carry := carriedVerdicts(previous)
+		prior := verdictsByPath(carry)
 		horizon := judgmentAgeHorizon(cl, report, a.Now())
 		paths := []string{}
 		seen := map[string]bool{}
@@ -171,11 +181,6 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		for _, c := range all {
 			if !seen[c.Path] && (c.Reason == "" || strings.HasPrefix(c.Reason, "needs_judgment:") || strings.HasPrefix(c.Reason, "judgment_state_changed:") || c.Reason == "eligible") {
 				seen[c.Path] = true
-				// A fresh reclaim verdict is carried, not re-judged: re-judging
-				// spends a slot and can only replace an admission with another.
-				if held[c.Path] && !strings.HasPrefix(c.Reason, "judgment_state_changed:") {
-					continue
-				}
 				// A verdict expires before a tree this young can pass the age
 				// gate, so judging it now spends a slot on an admission that
 				// can never be used.
@@ -186,17 +191,20 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				paths = append(paths, c.Path)
 			}
 		}
-		sort.Strings(paths)
-		// Rotate past the previous batch even after TTL expiry: this is scheduling
-		// evidence only, never admission. A fresh readable batch supplies the cursor.
-		last := previous.Document.LastPath
-		if last != "" {
-			i := sort.SearchStrings(paths, last)
-			for i < len(paths) && paths[i] <= last {
-				i++
+		orderJudgePaths(paths, previous, nil)
+		sizes, sizeIncomplete := judgeSizes(ctx, paths)
+		orderJudgePaths(paths, previous, sizes)
+		ready := paths[:0]
+		transientDeferred := 0
+		for _, path := range paths {
+			if v, ok := prior[path]; ok && judgment.TransientVerdict(v) && !judgment.RetryDue(v, a.Now()) {
+				transientDeferred++
+				continue
 			}
-			paths = append(append([]string{}, paths[i:]...), paths[:i]...)
+			ready = append(ready, path)
 		}
+		paths = ready
+		last := previous.Document.LastPath
 		max := j.MaxItems
 		if max == 0 {
 			max = 20
@@ -206,7 +214,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// contained in origin (reclaim), or — under the class prescription —
 		// a clean tree whose only untracked content is configured known
 		// artifacts, or past the salvage age with undelivered unique work.
-		// One pass collects a scaled rotating window; only candidates whose
+		// One pass collects a scaled priority window; only candidates whose
 		// work is genuinely ambiguous need the model, and max_items bounds
 		// that set alone.
 		total := len(paths)
@@ -224,12 +232,26 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// accounting stay sequential in pass order, so publication is
 		// deterministic and the cursor is stable.
 		collectCtx, stopCollect := context.WithTimeout(ctx, 7*time.Minute)
-		collected := collectPassEvidence(collectCtx, collector, pass, remote)
+		collected := collectPassEvidenceWithPrevious(collectCtx, collector, pass, remote, prior)
 		stopCollect()
 		window := judgeEvidenceWindow(ctx, collected, hostRules, max)
 		host, evidence := window.Host, window.Model
 		modelDeferred, firstDeferred, visited := window.ModelDeferred, window.FirstDeferred, window.Visited
-		limited := schedule.Deferred || visited < total || modelDeferred > 0 || window.Missing > 0
+		transientRetries := 0
+		unchanged := 0
+		for _, e := range collected {
+			if e.Unchanged {
+				unchanged++
+				continue
+			}
+			if v, ok := prior[e.Path]; ok && judgment.TransientVerdict(v) {
+				transientRetries++
+			}
+		}
+		for i, v := range host {
+			host[i] = judgment.StampTransientRetry(v, prior[v.Path], a.Now())
+		}
+		limited := schedule.Deferred || visited < total || modelDeferred > 0 || window.Missing > 0 || transientDeferred > 0 || sizeIncomplete > 0
 
 		if limited {
 			reason := "judgment host pass or max_items capped this run; remaining candidates await the next tick"
@@ -247,6 +269,11 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		live := map[string]bool{}
 		for _, c := range all {
 			live[c.Path] = !strings.HasPrefix(c.Reason, "judgment_state_changed:")
+		}
+		for _, e := range collected {
+			if e.Path != "" {
+				live[e.Path] = e.Unchanged
+			}
 		}
 		kept := carry[:0]
 		for _, v := range carry {
@@ -293,6 +320,9 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		}
 		classResult := judgeClassResult{Class: name, Document: j.Document, Candidates: total, Limited: limited, DeferredYoung: deferred, HostDecided: len(host), ModelJudged: len(evidence) - published.SkippedRateLimited, ModelDeferred: modelDeferred}
 		classResult.SkippedRateLimited = published.SkippedRateLimited
+		classResult.TransientRetries, classResult.TransientDeferred = transientRetries, transientDeferred
+		classResult.UnchangedCarried, classResult.SizeMeasurementsIncomplete = unchanged, sizeIncomplete
+		judgeCoverage(&classResult, report.MatchedPaths, storageeval.JudgmentProbe(cl, a.Now()))
 		if backoff.Active(a.Now()) && (attemptID == "" || (provider != nil && provider.RateLimited) || backoffErr != nil) {
 			classResult.ResetAt = backoff.ResetAt
 		}
@@ -381,6 +411,14 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 // pool. Workers keep draining jobs after cancellation so the sender cannot
 // block forever on an unbuffered channel once every receiver has exited.
 func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pass []string, remote string) []judgment.Evidence {
+	return collectPassEvidenceWithPrevious(ctx, collector, pass, remote, nil)
+}
+
+func collectPassEvidenceWithPrevious(ctx context.Context, collector *judgment.Collector, pass []string, remote string, previous map[string]judgment.Verdict) []judgment.Evidence {
+	return collectPassEvidenceUsing(ctx, pass, remote, previous, collector.CollectRemote, judgment.Snapshot)
+}
+
+func collectPassEvidenceUsing(ctx context.Context, pass []string, remote string, previous map[string]judgment.Verdict, collect func(context.Context, string, string) judgment.Evidence, snapshot func(context.Context, string) (judgment.Evidence, error)) []judgment.Evidence {
 	collected := make([]judgment.Evidence, len(pass))
 	collectJobs := make(chan int)
 	var collectWG sync.WaitGroup
@@ -397,7 +435,15 @@ func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pas
 					continue
 				}
 				candidateCtx, stopCandidate := context.WithTimeout(ctx, 45*time.Second)
-				collected[i] = collector.CollectRemote(candidateCtx, pass[i], remote)
+				if v, ok := previous[pass[i]]; ok && !judgment.TransientVerdict(v) && len(v.StateDigest) == 64 {
+					if current, err := snapshot(candidateCtx, pass[i]); err == nil && current.StateDigest == v.StateDigest {
+						current.Unchanged = true
+						collected[i] = current
+						stopCandidate()
+						continue
+					}
+				}
+				collected[i] = collect(candidateCtx, pass[i], remote)
 				stopCandidate()
 			}
 		}()
@@ -410,15 +456,13 @@ func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pas
 	return collected
 }
 
-// carriedVerdicts returns every previous unexpired decision, stamped with its
-// original judgment time, and the set of reclaim paths to skip re-judging. An
-// unreadable or stale document carries nothing.
-func carriedVerdicts(previous judgment.Probe) ([]judgment.Verdict, map[string]bool) {
-	held := map[string]bool{}
+// carriedVerdicts preserves original verdict times, never renewing evidence.
+// An unreadable, stale or shorter-lived document carries nothing.
+func carriedVerdicts(previous judgment.Probe) []judgment.Verdict {
 	// Publish always writes DefaultTTL. A verdict issued under a shorter TTL
 	// would outlive it once carried, so such a document carries nothing.
 	if !previous.Answering || previous.Document.TTLSeconds < judgment.DefaultTTL {
-		return nil, held
+		return nil
 	}
 	carry := []judgment.Verdict{}
 	for _, v := range previous.Document.Verdicts {
@@ -429,9 +473,8 @@ func carriedVerdicts(previous judgment.Probe) ([]judgment.Verdict, map[string]bo
 			v.JudgedAt = previous.Document.GeneratedAt
 		}
 		carry = append(carry, v)
-		held[v.Path] = v.Decision == "reclaim"
 	}
-	return carry, held
+	return carry
 }
 
 // judgmentAgeHorizon is the newest age a candidate may have and still pass
@@ -535,6 +578,9 @@ func judgeEvidenceWindow(ctx context.Context, collected []judgment.Evidence, rul
 			continue
 		}
 		out.Visited = i + 1
+		if e.Unchanged {
+			continue
+		}
 		if verdict, decided := judgment.HostVerdictForPolicy(e, rules); decided {
 			out.Host = append(out.Host, verdict)
 			continue

@@ -23,6 +23,7 @@ import (
 )
 
 type Evidence struct {
+	Unchanged        bool     `json:"-"` // Scheduling only; never model or admission evidence.
 	Path             string   `json:"path"`
 	DirectoryMtime   string   `json:"directory_mtime"`
 	ApparentSize     int64    `json:"inode_apparent_size"`
@@ -672,6 +673,8 @@ func judgeWithModel(ctx context.Context, policy []byte, evidence []Evidence, rea
 	}
 	for i := range accepted {
 		accepted[i].Source = SourceModel
+		accepted[i].TransientFailures = 0
+		accepted[i].RetryAfter = ""
 	}
 	return accepted, observed, "", nil
 }
