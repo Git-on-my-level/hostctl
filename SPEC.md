@@ -2786,3 +2786,76 @@ Deferred actions caused solely by a known apply budget carry the existing
 `apply_budget_limited` reason. Receipt retention distinguishes budget deferral,
 safety retention and their combination. Missing or null outcome-detail members
 are invalid evidence; they cannot be decoded as zero failures.
+
+### Resumable unattended reclaim and target headroom
+
+`headroom.target_free_gib` is optional (zero disables pressure cadence), is
+bounded to 8388607 GiB, and when nonzero exceeds `critical_free_gib`. It is a
+throughput target, not an age or deletion authorization. Under target, the
+automatic byte ceiling is the larger of `automatic.max_bytes_gib` and the
+observed target deficit. Item limits, final gates, and candidate atomicity still
+apply. The prescribed critical threshold alone selects critical age policy.
+
+Unattended candidate-local evaluation uses a persisted rotating window of 64
+candidates per class. The cursor advances past started candidates, including
+ones whose probes time out, rather than past jobs never started. It wraps, is
+invalidated by a config digest change, and contains names, never gate verdicts.
+Retention policies and retained-candidate sub-actions continue to require their
+complete set evaluation. Deferred evaluation is explicit in envelope limits and
+withheld reasons and cannot establish whole-host backlog completeness.
+
+Unattended discovery uses an operational directory queue, with at most a
+third of each class deadline divided across its roots. Discovery reads markers;
+registry and preservation checks remain fresh candidate/final gates. An unfinished
+queue is persisted, is not plannable, and resumes on the next invocation. A
+completed scan starts anew on the following invocation. This queue is scheduling
+evidence and is not a desired-state store. Bounded and staged-artifact discovery use the same queue with their existing
+selectors, exclusions, depth limits, and pruning policies. Automatic cursor writes hold the existing storage lock;
+the non-destructive judge uses the short admission-receipt lock for cursor I/O.
+
+The judge performs a discovery-only evaluation before its independent host
+collector, without repeating admission preservation or ignored-content probes.
+Fresh carried reclaim verdicts still require unchanged local state and preserve
+their original expiry. Host verdicts for contained/delivered work and exact-head
+merged-PR proof do not consume model slots. Host collection has a seven-minute
+phase budget, 45 seconds per candidate, and a separate two-minute publication
+budget. Completed host observations survive a later collection timeout. Missing
+or ambiguous observations remain closed to admission.
+
+The CLI repeats automatic ticks serially while below target only when the last
+tick verified increased free bytes and applied at least one action, with no
+uncertain mutation. Each tick finishes and releases the same storage lock before
+the next acquires it and recomputes all gates. No progress or refusal stops the
+pressure loop. Above target the prescribed supervisor cadence remains unchanged.
+An expired-only, unmutated automatic plan may trigger one fresh invocation; its
+artifact is never renewed. Every other refusal stops. A held storage lock yields
+exit 0, `outcome: skipped`, `reason: already running`, and a completed `skipped`
+admission receipt; it cannot refresh the maintenance execution receipt.
+
+Each eligible automatic attempt appends a durable loop-standard JSONL receipt
+alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records
+free bytes before/after (null if not observed), observed reclaimed bytes, applied
+items, numeric exit, outcome, and next action. Native maintenance completions
+also carry measured capacity and next action. Scoped receipts never refresh
+whole-host freshness. The `storage_slo_met` receipt metric requires configured
+target headroom, a successful whole-scope run within two hours, and no more than
+two consecutive failed/refused runs. Unknown measurements fail that SLO. An
+external monitor must detect absent/old receipts independently of this process;
+formerly green receipts cannot suppress a prescribed health-SLO page.
+
+Preview has a two-minute total deadline, reserving half for evaluation and half
+for predicted verdicts. It streams discovery events and completed rows on stderr;
+stdout remains one final envelope. Partial evaluation sets `limits.limited` and
+undecided matched paths remain withheld. Preview creates no cursor, fetch, ledger,
+or other filesystem mutation. Kernel filesystem I/O retains the platform's
+cooperative deadline limitations.
+
+On Darwin, the installer re-bootstraps enrolled user launchd units bearing the
+hostctl derivation marker and exact installed binary path. It never adopts an
+incumbent or enables an absent/unloaded unit. It takes the existing storage lock
+before reload and refuses active jobs. A verification kickstart of storage-auto
+therefore skips while the installer holds that lock. `launchctl print` must show
+a running process or a completed successful spawn, with no spawn/LWCR failure,
+before installation reports success. Failure is loud; an idempotent retry also
+performs this verification. System-owned units still require their incumbent
+administrative installation authority.

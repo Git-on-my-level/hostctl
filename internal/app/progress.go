@@ -1,0 +1,67 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"hostctl/internal/localstate"
+	"hostctl/internal/lock"
+	storageeval "hostctl/internal/storage/eval"
+)
+
+type evaluationCursor struct {
+	ConfigDigest string                                 `json:"config_digest"`
+	Last         map[string]string                      `json:"last"`
+	Discovery    map[string]*storageeval.DiscoveryQueue `json:"discovery,omitempty"`
+}
+
+// Automatic cursor writes require the existing storage lock. The judge owns
+// separate scheduling names under the short admission lock, without holding up
+// cleanup. Config changes invalidate names, never gate evidence.
+func evaluationSchedule(held *lock.Exclusive, scope, digest string) (*storageeval.Schedule, func() error, error) {
+	guard := func() (func(), error) {
+		if held != nil {
+			return func() {}, held.Verify()
+		}
+		short, err := lock.AcquireAdmission()
+		if err != nil {
+			return nil, err
+		}
+		return func() { _ = short.Close() }, nil
+	}
+	unlock, err := guard()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
+	dir, err := lock.RuntimeDir()
+	if err != nil {
+		return nil, nil, err
+	}
+	path := filepath.Join(dir, fmt.Sprintf("storage-cursor-%x.json", sha256.Sum256([]byte(scope))))
+	cursor := evaluationCursor{}
+	if err := localstate.Read(path, &cursor); err != nil && !os.IsNotExist(err) {
+		return nil, nil, err
+	}
+	if cursor.ConfigDigest != digest {
+		cursor = evaluationCursor{ConfigDigest: digest}
+	}
+	schedule := &storageeval.Schedule{Last: cursor.Last, Window: 64, Discovery: cursor.Discovery}
+	save := func() error {
+		unlock, err := guard()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		cursor.Last = schedule.Last
+		cursor.Discovery = schedule.Discovery
+		return localstate.Write(path, cursor)
+	}
+	return schedule, save, nil
+}
+func scheduledContext(ctx context.Context, schedule *storageeval.Schedule) context.Context {
+	return storageeval.WithSchedule(ctx, schedule)
+}

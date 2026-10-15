@@ -19,6 +19,8 @@
     "capability_evidence"
   ],
   "properties": {
+ "target_free_bytes": {"type":"integer","minimum":0},
+ "next_action": {"enum":["continue","hourly","inspect_no_progress"]},
     "dry_run": {"const": false},
     "mutated": {"type": "boolean"},
     "mutation_uncertain": {"type": "boolean", "description": "Directory removal failed after it was issued; partial target tree or native worktree registration mutation remains possible. Absent means false."},

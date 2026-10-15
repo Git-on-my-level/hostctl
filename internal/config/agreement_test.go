@@ -39,6 +39,7 @@ const storageConfigSchemaID = "hostctl/storage-config/2.0"
 // own normative schema forbids. They are recorded, not papered over, and need
 // human review.
 var knownDivergences = map[string]string{
+	"divergent-target-below-critical":               "go-stricter: Go compares target_free_gib with critical_free_gib; JSON Schema cannot compare two numeric property values",
 	"divergent-generated-fixture-duplicate-path":    "go-stricter: uniqueness of one path member across proof objects with different hashes is not expressible in the supported JSON Schema vocabulary",
 	"divergent-valid-until-before-reviewed-at":      "go-stricter: valid_until > reviewed_at is a cross-field ordering rule; JSON Schema cannot compare two instance values",
 	"divergent-root-not-canonical":                  "go-stricter: filepath.Clean(path) == path is not expressible as an ECMA-262 pattern without negative lookahead",
@@ -63,6 +64,10 @@ type agreementCase struct {
 }
 
 var agreementCorpus = []agreementCase{
+	{fixture: "valid-target-headroom", accept: true},
+	{fixture: "invalid-target-negative", code: "config_value_out_of_range"},
+	{fixture: "invalid-target-overflow", code: "config_value_out_of_range"},
+	{fixture: "divergent-target-below-critical", code: "config_value_out_of_range"},
 	{fixture: "valid-generated-fixture-proof", accept: true},
 	{fixture: "divergent-generated-fixture-duplicate-path", code: "config_value_invalid"},
 	{fixture: "invalid-generated-fixture-handler", code: "config_value_invalid"},

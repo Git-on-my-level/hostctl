@@ -14,6 +14,9 @@ func autoOutcomeDetails(envelope contract.Envelope) *maintenance.OutcomeDetails 
 		d.Failed = result.Summary.Failed
 		d.Uncertain = result.Summary.Uncertain
 		d.Skipped = result.Summary.SkippedGate
+		for _, refusal := range result.Validation.Refusals {
+			d.ErrorCodes = append(d.ErrorCodes, refusal.Code)
+		}
 	}
 	if result, ok := envelope.Result.(autoResult); ok {
 		for _, action := range result.Actions {

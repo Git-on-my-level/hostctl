@@ -450,7 +450,11 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 			continue
 		}
 		var found []string
-		if class.HandlerParameters.Discovery.Mode == "staged_worktrees" {
+		if schedule := scheduleFrom(parent); schedule != nil {
+			discoveryCtx, stop := context.WithTimeout(ctx, evaluationTimeout(class)/3/time.Duration(max(1, len(class.Roots))))
+			found, err = schedule.discover(discoveryCtx, root, class, &report)
+			stop()
+		} else if class.HandlerParameters.Discovery.Mode == "staged_worktrees" {
 			found, err = discoverStaged(ctx, root, class, &report)
 		} else if class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
 			found, err = discoverLinked(ctx, root, class, &report)
@@ -489,7 +493,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 			}
 		}
 	}
-	if class.HandlerParameters.Discovery.Mode == "linked_worktrees" {
+	if class.HandlerParameters.Discovery.Mode == "linked_worktrees" && scheduleFrom(parent) == nil {
 		reportOutsideScope(ctx, class, &report)
 	}
 	sort.Strings(matched)
@@ -533,6 +537,19 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 	}
 	report.MatchedCandidates = len(selectable)
 	report.MatchedPaths = selectable
+
+	if schedule := scheduleFrom(parent); schedule != nil && class.Retention == nil && len(class.HandlerParameters.SubActions) == 0 {
+		selectable = schedule.Select(name, selectable)
+		selected := make(map[string]bool, len(selectable))
+		for _, path := range selectable {
+			selected[path] = true
+		}
+		for _, path := range report.MatchedPaths {
+			if !selected[path] {
+				retain(&report, Candidate{Path: path, Identifier: filepath.Base(path), Reason: "evaluation_deferred: resumable candidate window"})
+			}
+		}
+	}
 
 	// One document per class evaluation, not one per candidate: gating is
 	// candidate-atomic, so the run must not be able to see the authority change
@@ -579,6 +596,11 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 			defer wg.Done()
 			for index := range jobs {
 				path := selectable[index]
+				if ctx.Err() == nil {
+					if schedule := scheduleFrom(parent); schedule != nil {
+						schedule.Started(name, path)
+					}
+				}
 				// candidateWorktrees and trackedStates are read-only after
 				// prefetch; vanishedPaths and ActiveClaim outcomes stay worker-local.
 				local := Report{judgment: report.judgment, ActiveClaim: cloneClaimProbeReport(report.ActiveClaim), candidateWorktrees: report.candidateWorktrees, trackedStates: report.trackedStates, vanishedPaths: map[string]struct{}{}, registry: report.registry, delivered: report.delivered}
@@ -630,6 +652,12 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		item, keep := absorbEvaluatedCandidate(&report, path, results[index])
 		if keep {
 			items = append(items, item)
+		}
+	}
+	if ctx.Err() != nil {
+		report.Truncated = true
+		if schedule := scheduleFrom(parent); schedule != nil {
+			schedule.MarkLimited()
 		}
 	}
 	if err := ctx.Err(); err != nil && !anyCandidateEvaluated(results) {
@@ -976,6 +1004,7 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 			return nil
 		}
 		report.DiscoveredCandidates++
+		reportProgress(ctx, "discovered", path)
 		registered, err := report.registry.ContainsContext(ctx, path)
 		if err != nil {
 			// One unreadable registry must not refuse every sibling. The path
@@ -1262,6 +1291,18 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 	}
 	if class.Judgment != nil && contains(class.ExactPins, c.Identifier) {
 		c.Reason = "exact_pin"
+		return c, false, false, nil
+	}
+	if discoveryOnly(ctx) && class.Judgment != nil {
+		c.AgeTime = pathInfo.ModTime()
+		c.Reason = "needs_judgment: host evidence refresh"
+		if report.judgment != nil && report.judgment.Evaluate(path).Decision == "reclaim" {
+			if ok, reason := judgmentGate(ctx, path, *report.judgment); ok {
+				c.Reason = "eligible"
+			} else {
+				c.Reason = reason
+			}
+		}
 		return c, false, false, nil
 	}
 	// Preservation probes cannot admit a tree whose judgment already withholds

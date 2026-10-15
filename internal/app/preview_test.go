@@ -1,10 +1,15 @@
 package app
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"hostctl/internal/config"
+	storageeval "hostctl/internal/storage/eval"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +22,8 @@ import (
 // keep, and genuinely ambiguous trees as needs_model.
 func TestStoragePreviewReportsDecisionsAndReasons(t *testing.T) {
 	f, a, path, cl, _ := appJudgmentFixture(t)
+	var progress bytes.Buffer
+	a.Progress = &progress
 	judgeFixtureOrigin(t, f.root)
 	add := func(name string) string {
 		t.Helper()
@@ -48,6 +55,9 @@ func TestStoragePreviewReportsDecisionsAndReasons(t *testing.T) {
 	env, exit := a.Run(Request{Command: "storage.preview", ConfigPath: f.configDir, Class: "targets"})
 	if exit != contract.ExitOK {
 		t.Fatalf("preview exit=%d errors=%+v", exit, env.Errors)
+	}
+	if !strings.Contains(progress.String(), `"phase":"discovered"`) || !strings.Contains(progress.String(), `"decision":`) {
+		t.Fatalf("preview did not stream partial discovery and rows: %s", progress.String())
 	}
 	raw, err := json.Marshal(env.Result)
 	if err != nil {
@@ -88,5 +98,34 @@ func TestStoragePreviewReportsDecisionsAndReasons(t *testing.T) {
 	before, err := os.Stat(cl.Judgment.Document)
 	if err != nil || before.IsDir() {
 		t.Fatalf("preview must leave the judgment document untouched: %v", err)
+	}
+}
+
+func TestPreviewPreservesClassDeadlineBeforeParentExpires(t *testing.T) {
+	parent, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	report := storageeval.Report{State: "indeterminate", Truncated: true, Roots: []storageeval.RootReport{{Path: "/trees", Status: "indeterminate", Error: "discovery: deadline_exhausted", DiscoveryComplete: false}}, Assertions: []storageeval.Assertion{{Name: "evaluation_complete", Status: "failed"}}}
+	coverage := previewCoverageFrom(report, 1)
+	if parent.Err() != nil || coverage.EvaluationComplete || coverage.DiscoveryComplete || len(coverage.Reasons) == 0 {
+		t.Fatal(coverage, parent.Err())
+	}
+}
+func TestPreviewPredictionDeadlineKeepsUndecidedRows(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	a := New()
+	a.Now = time.Now
+	cl := config.Class{Judgment: &config.Judgment{}}
+	report := storageeval.Report{MatchedPaths: []string{"/never-probe-this"}, Withheld: []storageeval.Candidate{{Path: "/never-probe-this"}}}
+	rows, summary := a.previewRows(ctx, cl, report)
+	if len(rows) != 1 || rows[0].Decision != "keep" || !strings.Contains(rows[0].Reason, "deadline") || summary["keep"] != 1 {
+		t.Fatal(rows, summary)
+	}
+}
+
+func TestPreviewDoesNotClaimUnvisitedRootsWereDiscovered(t *testing.T) {
+	report := storageeval.Report{State: "indeterminate", Roots: []storageeval.RootReport{{Path: "/first", Status: "present", DiscoveryComplete: true}}}
+	if coverage := previewCoverageFrom(report, 2); coverage.DiscoveryComplete || coverage.EvaluationComplete {
+		t.Fatal(coverage)
 	}
 }

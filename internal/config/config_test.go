@@ -17,6 +17,7 @@ import (
 	"hostctl/internal/contract"
 	packageconfig "hostctl/internal/packages/config"
 	serviceconfig "hostctl/internal/services/config"
+	"hostctl/internal/vcs/gittool"
 )
 
 func TestResolveWithManagedSelectsHostAndPreservesExplicitOverride(t *testing.T) {
@@ -980,7 +981,7 @@ func initGit(t *testing.T, root string) {
 	t.Helper()
 	commands := [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "commit", "-qm", "fixture"}}
 	for _, args := range commands {
-		cmd := exec.Command("git", append([]string{"-C", root, "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)...)
+		cmd := exec.Command(gittool.Path, append([]string{"-C", root, "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
@@ -990,7 +991,7 @@ func initGit(t *testing.T, root string) {
 
 func gitRun(t *testing.T, root string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	cmd := exec.Command(gittool.Path, append([]string{"-C", root}, args...)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
@@ -998,7 +999,7 @@ func gitRun(t *testing.T, root string, args ...string) {
 
 func gitValue(t *testing.T, root string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	cmd := exec.Command(gittool.Path, append([]string{"-C", root}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)

@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"hostctl/internal/config"
@@ -16,7 +19,7 @@ import (
 // previewBudget bounds one preview run: the evaluation pass plus the predicted
 // host verdicts. It mirrors the judge's run budget so a preview on a large
 // class cannot outlast the tick it is previewing.
-const previewBudget = 25 * time.Minute
+const previewBudget = 2 * time.Minute
 
 type previewCandidate struct {
 	Path     string `json:"path"`
@@ -29,6 +32,7 @@ type previewCandidate struct {
 }
 
 type previewClassResult struct {
+	Coverage   previewCoverage    `json:"coverage"`
 	Class      string             `json:"class"`
 	Judged     bool               `json:"judged"`
 	Matched    int                `json:"matched_candidates"`
@@ -75,7 +79,30 @@ func (a *App) runStoragePreview(request Request, source config.Source, envelope 
 	for _, name := range names {
 		selected.Classes[name] = source.Storage.Classes[name]
 	}
-	reports := evaluateClassesContext(ctx, &selected, a.Now(), nil, a.Storage)
+	if a.Progress != nil {
+		fmt.Fprintln(a.Progress, "storage preview: discovering and evaluating (120s total deadline)")
+	}
+	evalCtx, stopEval := context.WithTimeout(ctx, previewBudget/2)
+	var progressMu sync.Mutex
+	evalCtx = storageeval.WithProgress(evalCtx, func(phase, path string) {
+		if a.Progress != nil {
+			progressMu.Lock()
+			defer progressMu.Unlock()
+			data, _ := json.Marshal(map[string]string{"phase": phase, "path": path})
+			fmt.Fprintln(a.Progress, string(data))
+		}
+	})
+	reports := evaluateClassesContext(evalCtx, &selected, a.Now(), nil, a.Storage)
+	stopEval()
+	if a.Progress != nil {
+		fmt.Fprintln(a.Progress, "storage preview: evaluation returned; streaming candidate rows")
+	}
+	incomplete := false
+	for name, report := range reports {
+		if !previewCoverageFrom(report, len(selected.Classes[name].Roots)).EvaluationComplete {
+			incomplete = true
+		}
+	}
 	result := struct {
 		Classes []previewClassResult `json:"classes"`
 	}{Classes: []previewClassResult{}}
@@ -84,6 +111,7 @@ func (a *App) runStoragePreview(request Request, source config.Source, envelope 
 		report := reports[name]
 		rows, summary := a.previewRows(ctx, class, report)
 		result.Classes = append(result.Classes, previewClassResult{
+			Coverage:   previewCoverageFrom(report, len(class.Roots)),
 			Class:      name,
 			Judged:     class.Judgment != nil,
 			Matched:    report.MatchedCandidates,
@@ -93,7 +121,7 @@ func (a *App) runStoragePreview(request Request, source config.Source, envelope 
 		})
 	}
 	envelope.Result = result
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || incomplete {
 		reason := "preview stopped at its run budget before every candidate was decided"
 		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
 	}
@@ -115,6 +143,10 @@ func (a *App) previewRows(ctx context.Context, class config.Class, report storag
 		seen[path] = true
 		summary[decision]++
 		rows = append(rows, previewCandidate{Path: path, AgeDays: ageDays, Decision: decision, Reason: reason, Predicted: predicted})
+		if a.Progress != nil {
+			data, _ := json.Marshal(rows[len(rows)-1])
+			fmt.Fprintln(a.Progress, string(data))
+		}
 	}
 	eligible := map[string]bool{}
 	for _, candidate := range report.Candidates {
@@ -158,6 +190,11 @@ func (a *App) previewRows(ctx context.Context, class config.Class, report storag
 			continue
 		}
 		appendRow(path, "predicted host verdict: evidence is complete and ambiguous; the model judges this tree", previewAgeDays(e), "needs_model", true)
+	}
+	for _, path := range report.MatchedPaths {
+		if !seen[path] {
+			appendRow(path, "indeterminate: preview deadline exhausted before a decision", 0, "keep", false)
+		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
 	return rows, summary
@@ -210,4 +247,35 @@ func previewEvidence(ctx context.Context, collector *judgment.Collector, path, r
 		e.CompletionReason = "completion was not established"
 	}
 	return e
+}
+
+// Preview must preserve a class timeout even when its longer parent is live.
+type previewCoverage struct {
+	State              string   `json:"state"`
+	DiscoveryComplete  bool     `json:"discovery_complete"`
+	EvaluationComplete bool     `json:"evaluation_complete"`
+	Reasons            []string `json:"reasons"`
+}
+
+func previewCoverageFrom(report storageeval.Report, expectedRoots int) previewCoverage {
+	c := previewCoverage{State: report.State, DiscoveryComplete: len(report.Roots) > 0 && len(report.Roots) == expectedRoots, EvaluationComplete: report.State == "healthy" && !report.Truncated, Reasons: []string{}}
+	for _, root := range report.Roots {
+		if !root.DiscoveryComplete {
+			c.DiscoveryComplete = false
+			c.Reasons = append(c.Reasons, root.Path+": "+root.Status+": "+root.Error)
+		}
+	}
+	for _, assertion := range report.Assertions {
+		if assertion.Status == "failed" {
+			c.EvaluationComplete = false
+			c.Reasons = append(c.Reasons, assertion.Name)
+		}
+	}
+	if report.Truncated {
+		c.Reasons = append(c.Reasons, "evaluation or discovery budget exhausted")
+	}
+	if !c.DiscoveryComplete {
+		c.EvaluationComplete = false
+	}
+	return c
 }

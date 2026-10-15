@@ -1,0 +1,114 @@
+package app
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"hostctl/internal/contract"
+	"hostctl/internal/lock"
+	"hostctl/internal/maintenance"
+)
+
+func TestPressureCadenceRequiresVerifiedProgress(t *testing.T) {
+	r := autoResult{NextAction: "continue", Summary: mutatingApplySummary{Applied: 2}, Effectiveness: applyEffectiveness{FreeBytesBefore: 100, FreeBytesAfter: 200}}
+	for _, exit := range []int{contract.ExitOK, contract.ExitPartial} {
+		if !ContinueStorageAuto(contract.Envelope{Result: r}, exit) {
+			t.Fatal(exit)
+		}
+	}
+	for _, change := range []func(*autoResult){func(r *autoResult) { r.NextAction = "hourly" }, func(r *autoResult) { r.MutationUncertain = true }, func(r *autoResult) { r.Effectiveness.FreeBytesAfter = 99 }, func(r *autoResult) { r.Summary.Applied = 0 }} {
+		bad := r
+		change(&bad)
+		if ContinueStorageAuto(contract.Envelope{Result: bad}, 0) {
+			t.Fatal(bad)
+		}
+	}
+	if ContinueStorageAuto(contract.Envelope{Result: r}, contract.ExitRefusal) {
+		t.Fatal("refusal continued")
+	}
+	r.Validation.Refusals = []applyRefusal{{Code: "plan_expired"}}
+	if !RetryExpiredStorageAuto(contract.Envelope{Result: r}, contract.ExitRefusal) {
+		t.Fatal("expiry did not request fresh plan")
+	}
+	r.Validation.Refusals = append(r.Validation.Refusals, applyRefusal{Code: "plan_digest_mismatch"})
+	if RetryExpiredStorageAuto(contract.Envelope{Result: r}, contract.ExitRefusal) {
+		t.Fatal("non-expiry refusal retried")
+	}
+}
+func TestLoopReceiptPersistsMeasuredEffectsAndFailures(t *testing.T) {
+	f, _ := newMixedEligibilityFixture(t)
+	a := f.mutatingApp()
+	provisionApplyLock(t)
+	env, exit := a.Run(Request{Command: "storage.auto", ConfigPath: f.configDir, Class: "targets"})
+	if exit != 0 {
+		t.Fatal(exit, env.Errors)
+	}
+	path, err := maintenanceLoopPath("targets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"loop":"storage-auto"`) || !strings.Contains(string(data), `"metric_before":`) {
+		t.Fatal(string(data))
+	}
+	unknown := storageLoopReceipt(contract.Envelope{}, contract.ExitRefusal, nil, nil, time.Now())
+	if unknown.Outcome != "infra_error" || unknown.Effects[0].Before != nil || unknown.NextAction != "inspect_failure" {
+		t.Fatal(unknown)
+	}
+}
+
+func TestEvaluationCursorPersistsAndInvalidatesWithConfig(t *testing.T) {
+	provisionApplyLock(t)
+	held, err := lock.AcquireExclusive("storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	s, save, err := evaluationSchedule(held, "auto:trees", "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Select("trees", []string{"/a", "/b"})
+	s.Started("trees", "/a")
+	if err := save(); err != nil {
+		t.Fatal(err)
+	}
+	next, _, err := evaluationSchedule(held, "auto:trees", "one")
+	if err != nil || next.Last["trees"] != "/a" {
+		t.Fatal(next, err)
+	}
+	changed, _, err := evaluationSchedule(held, "auto:trees", "two")
+	if err != nil || len(changed.Last) != 0 {
+		t.Fatal(changed, err)
+	}
+}
+func TestStorageLoopHealthMetricUsesAllSLOs(t *testing.T) {
+	now := time.Now()
+	free := int64(500 * (1 << 30))
+	result := autoResult{TargetFreeBytes: free, Maintenance: &maintenance.State{LastSuccessAt: now.Add(-time.Hour).Format(time.RFC3339Nano), ConsecutiveFailures: 2}}
+	receipt := func(r autoResult) loopReceipt {
+		return storageLoopReceipt(contract.Envelope{Result: r}, 0, &free, &free, now)
+	}
+	if receipt(result).Metrics["storage_slo_met"] != 1 {
+		t.Fatal(receipt(result))
+	}
+	result.Maintenance.ConsecutiveFailures = 3
+	if receipt(result).Metrics["storage_slo_met"] != 0 {
+		t.Fatal("failed streak accepted")
+	}
+	result.Maintenance.ConsecutiveFailures = 0
+	result.Maintenance.LastSuccessAt = now.Add(-3 * time.Hour).Format(time.RFC3339Nano)
+	if receipt(result).Metrics["storage_slo_met"] != 0 {
+		t.Fatal("stale success accepted")
+	}
+	result.Maintenance.LastSuccessAt = now.Format(time.RFC3339Nano)
+	free--
+	if receipt(result).Metrics["storage_slo_met"] != 0 {
+		t.Fatal("below-target sample accepted")
+	}
+}

@@ -129,7 +129,7 @@ func (s AdmissionStore) Complete(attempt Admission, outcome string, exitCode int
 	if err := validateAdmission(attempt); err != nil {
 		return err
 	}
-	if outcome != "admitted" && outcome != "refused" {
+	if outcome != "admitted" && outcome != "refused" && outcome != "skipped" {
 		return fmt.Errorf("unknown admission outcome %q", outcome)
 	}
 	if completed.Before(parseAdmissionTime(attempt.StartedAt)) {
@@ -214,7 +214,7 @@ func validateAdmission(attempt Admission) error {
 		if attempt.CompletedAt != "" || attempt.ExitCode != nil {
 			return errors.New("unfinished admission has a completion")
 		}
-	case "admitted", "refused":
+	case "admitted", "refused", "skipped":
 		if attempt.CompletedAt == "" || attempt.ExitCode == nil {
 			return errors.New("completed admission has no completion")
 		}

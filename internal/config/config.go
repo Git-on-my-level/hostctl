@@ -253,6 +253,7 @@ type Storage struct {
 	ReviewedAt    string `json:"reviewed_at"`
 	ValidUntil    string `json:"valid_until"`
 	Headroom      struct {
+		TargetFreeGiB       float64 `json:"target_free_gib,omitempty"`
 		WarnFreeGiB         float64 `json:"warn_free_gib"`
 		CriticalFreeGiB     float64 `json:"critical_free_gib"`
 		ProtectedReserveGiB float64 `json:"protected_reserve_gib"`
@@ -633,8 +634,8 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		}
 	} else {
 		requireKeys(c, headroom, "/headroom", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
-		rejectUnknown(c, headroom, "/headroom", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
-		checkNumbers(c, headroom, "/headroom", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
+		rejectUnknown(c, headroom, "/headroom", "target_free_gib", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
+		checkNumbers(c, headroom, "/headroom", "target_free_gib", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
 	}
 	plans, ok := top["plans"].(map[string]any)
 	if !ok {
@@ -1192,6 +1193,8 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		}
 		validateSupervisorPlacementStruct(check, s.Supervisor)
 	}
+	check(s.Headroom.TargetFreeGiB < 0 || s.Headroom.TargetFreeGiB > 8_388_607, "config_value_out_of_range", "target_free_gib must be between 0 and 8388607", "/headroom/target_free_gib", s.Headroom.TargetFreeGiB)
+	check(s.Headroom.TargetFreeGiB > 0 && s.Headroom.TargetFreeGiB <= s.Headroom.CriticalFreeGiB, "config_value_out_of_range", "target_free_gib must exceed critical_free_gib when configured", "/headroom/target_free_gib", s.Headroom.TargetFreeGiB)
 	check(s.Headroom.WarnFreeGiB < 0, "config_value_out_of_range", "warn_free_gib must not be negative", "/headroom/warn_free_gib", s.Headroom.WarnFreeGiB)
 	check(s.Headroom.CriticalFreeGiB < 0, "config_value_out_of_range", "critical_free_gib must not be negative", "/headroom/critical_free_gib", s.Headroom.CriticalFreeGiB)
 	check(s.Headroom.ProtectedReserveGiB < 0, "config_value_out_of_range", "protected_reserve_gib must not be negative", "/headroom/protected_reserve_gib", s.Headroom.ProtectedReserveGiB)

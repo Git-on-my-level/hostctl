@@ -115,11 +115,16 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	if len(names) == 0 {
 		return envelope, envelope.Fail(contract.ExitRefusal, "judgment_not_configured", "no selected auto class declares judgment", nil)
 	}
+	schedule, saveCursor, err := evaluationSchedule(nil, "judge:"+request.Class, pointerValue(source.Identity.Digest))
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment cursor could not be read", nil)
+	}
+	schedule.Window = judgeHostPassCeiling
 	result := judgeResult{Classes: []judgeClassResult{}}
 	envelope.Result = result
 	// The publisher is needed only for candidates host evidence cannot decide;
 	// its absence is reported after host verdicts are published.
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	collector := judgment.NewCollector()
 	for _, name := range names {
@@ -129,7 +134,10 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if err != nil {
 			return envelope, envelope.Fail(contract.ExitRefusal, "judgment_document_invalid", "the policy could not be read within the config checkout", nil)
 		}
-		report := storageeval.EvaluateContext(ctx, name, cl, a.Now())
+		report := storageeval.EvaluateContext(storageeval.WithDiscoveryOnly(scheduledContext(ctx, schedule)), name, cl, a.Now())
+		if err := saveCursor(); err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment cursor could not be saved", nil)
+		}
 		if report.Truncated || ctx.Err() != nil {
 			reason := "judgment discovery did not complete within its bounds"
 			envelope.Limits.Limited = true
@@ -216,9 +224,11 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// scaled window inside the run deadline. Verdicts and model-slot
 		// accounting stay sequential in pass order, so publication is
 		// deterministic and the cursor is stable.
-		collected := collectPassEvidence(ctx, collector, pass, remote)
+		collectCtx, stopCollect := context.WithTimeout(ctx, 7*time.Minute)
+		collected := collectPassEvidence(collectCtx, collector, pass, remote)
+		stopCollect()
 		for i, e := range collected {
-			if ctx.Err() != nil {
+			if e.Path == "" {
 				break
 			}
 			visited = i + 1
@@ -226,7 +236,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				host = append(host, v)
 				continue
 			}
-			if len(evidence) >= max {
+			if len(evidence) >= max || ctx.Err() != nil {
 				modelDeferred++
 				if firstDeferred < 0 {
 					firstDeferred = i
@@ -259,7 +269,9 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				kept = append(kept, v)
 			}
 		}
-		published, code, err := judgment.Publish(ctx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil)
+		publishCtx, stopPublish := context.WithTimeout(context.Background(), 2*time.Minute)
+		published, code, err := judgment.Publish(publishCtx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil)
+		stopPublish()
 		classResult := judgeClassResult{Class: name, Document: j.Document, Candidates: total, Limited: limited, DeferredYoung: deferred, HostDecided: len(host), ModelJudged: len(evidence), ModelDeferred: modelDeferred}
 		hostPaths, modelPaths := map[string]bool{}, map[string]bool{}
 		for _, v := range host {
@@ -328,7 +340,9 @@ func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pas
 				if ctx.Err() != nil {
 					continue
 				}
-				collected[i] = collector.CollectRemote(ctx, pass[i], remote)
+				candidateCtx, stopCandidate := context.WithTimeout(ctx, 45*time.Second)
+				collected[i] = collector.CollectRemote(candidateCtx, pass[i], remote)
+				stopCandidate()
 			}
 		}()
 	}

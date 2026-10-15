@@ -100,6 +100,7 @@ type StorageLeftoverWorktreeProber interface {
 }
 
 type App struct {
+	Progress                  io.Writer
 	Now                       func() time.Time
 	Sleep                     func(time.Duration)
 	Storage                   StorageAdapter

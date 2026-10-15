@@ -24,6 +24,8 @@ const inProcessPlanOrigin = "in-process"
 // does not fit: it names a plan by file path and identity fields, and SPEC §5
 // requires the full plan artifact plus per-action outcomes in one envelope.
 type autoResult struct {
+	TargetFreeBytes    int64                  `json:"target_free_bytes,omitempty"`
+	NextAction         string                 `json:"next_action,omitempty"`
 	Maintenance        *maintenance.State     `json:"maintenance,omitempty"`
 	DryRun             bool                   `json:"dry_run"`
 	Mutated            bool                   `json:"mutated"`
@@ -85,6 +87,17 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "storage-auto admission could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error()})
 	}
+	var freeBefore, freeAfter *int64
+	defer func() {
+		receipt := storageLoopReceipt(returned, returnExit, freeBefore, freeAfter, a.Now())
+		if err := recordStorageLoop(request.Class, receipt); err != nil {
+			returned.OK = false
+			returned.Errors = append(returned.Errors, contract.Message{Code: "maintenance_state_unavailable", Message: "storage loop receipt could not be persisted", Details: map[string]any{"error": err.Error()}})
+			if returnExit == contract.ExitOK {
+				returnExit = contract.ExitOperational
+			}
+		}
+	}()
 	admissionOutcome := "attempted"
 	admissionCode := ""
 	// Registered before the storage-lock defers, so it runs after the lock is
@@ -111,7 +124,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		admissionCode = "apply_lock_unavailable"
 		lockMessage := "the exclusive storage class lock could not be acquired"
 		if errors.Is(err, lock.ErrLockHeld) {
-			lockMessage = "another process holds the storage class lock; auto refuses rather than waits"
+			admissionOutcome, admissionCode = "skipped", ""
+			envelope.Result = map[string]any{"outcome": "skipped", "reason": "already running", "next_action": "wait_for_running_apply"}
+			return envelope, contract.ExitOK
 		}
 		path, _ := lock.LockPath("storage")
 		return envelope, envelope.Fail(contract.ExitRefusal, "apply_lock_unavailable", lockMessage, map[string]any{"error": err.Error(), "path": path})
@@ -130,6 +145,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	}()
 	// A valid plan for a subset cannot establish whole-host backlog coverage.
 	backlogCoverageComplete := false
+	evaluationDeferred := false
 	// Scoped runs use separate receipts; only unscoped runs establish whole-host freshness.
 	{
 		store, err := maintenance.ScopedStore(request.Class)
@@ -140,14 +156,17 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance start could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error()})
 		}
 		defer func() {
-			completion := maintenance.Completion{ExitCode: returnExit, Details: autoOutcomeDetails(returned)}
+			completion := maintenance.Completion{ExitCode: returnExit, Details: autoOutcomeDetails(returned), NextAction: "inspect_failure", FreeBytesBefore: freeBefore, FreeBytesAfter: freeAfter, TargetFreeBytes: gibBytes(source.Storage.Headroom.TargetFreeGiB)}
 			mutationPossible := false
 			if result, ok := returned.Result.(autoResult); ok {
 				mutationPossible = result.Mutated || result.MutationUncertain
 				completion.Applied = result.Summary.Applied
 				completion.ObservedBytes = result.Summary.ObservedBytes
+				completion.FreeBytesBefore = &result.Effectiveness.FreeBytesBefore
+				completion.FreeBytesAfter = &result.Effectiveness.FreeBytesAfter
+				completion.NextAction = result.NextAction
 				completion.BacklogKnown = backlogCoverageComplete && result.Validation.Passed
-				completion.BacklogRemaining = (result.Plan.Batch != nil && result.Plan.Batch.BacklogRemaining) || result.Summary.SkippedGate > 0 || result.Summary.Failed > 0 || result.Summary.Uncertain > 0
+				completion.BacklogRemaining = evaluationDeferred || (result.Plan.Batch != nil && result.Plan.Batch.BacklogRemaining) || result.Summary.SkippedGate > 0 || result.Summary.Failed > 0 || result.Summary.Uncertain > 0
 			}
 			state, err := store.Finish(held, envelope.RequestID, completion, a.Now())
 			if err != nil {
@@ -178,6 +197,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	if probeErr != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "storage capacity facts could not be verified", map[string]any{"adapter": a.Storage.AdapterID(), "error": probeErr.Error()})
 	}
+	freeBefore = &observation.FreeBytes
 	capabilities := a.Storage.Capabilities(&observation, nil, a.Now())
 	if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
@@ -189,9 +209,21 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	if err := phase("evaluate"); err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 	}
-	reports := evaluateClassesContext(evalCtx, storage, a.Now(), &pressure, a.Storage)
+	schedule, saveCursor, err := evaluationSchedule(held, "auto:"+request.Class, pointerValue(source.Identity.Digest))
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "evaluation cursor could not be read", map[string]any{"error": err.Error()})
+	}
+	reports := evaluateClassesContext(scheduledContext(evalCtx, schedule), storage, a.Now(), &pressure, a.Storage)
+	if err := saveCursor(); err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "evaluation cursor could not be saved; no cleanup attempted", map[string]any{"error": err.Error()})
+	}
+	evaluationDeferred = schedule.Deferred
+	if schedule.Deferred {
+		reason := "evaluation window exhausted; next run resumes from the persisted cursor"
+		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
+	}
 	storage, skipped := autoPlannableStorage(storage, reports)
-	backlogCoverageComplete = len(skipped) == 0
+	backlogCoverageComplete = len(skipped) == 0 && !schedule.Deferred
 	if len(skipped) > 0 && storage == nil {
 		exit := envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", unplannableClassDetails(skipped[0], reports[skipped[0]]))
 		for _, name := range skipped[1:] {
@@ -242,7 +274,18 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 	}
 	envelope, exit := a.applyStorageArtifact(request, source, envelope, planning.Artifact, inProcessPlanOrigin, true, held)
-	envelope.Result = autoResultFrom(planning.Artifact, envelope.Result, capabilities)
+	result := autoResultFrom(planning.Artifact, envelope.Result, capabilities)
+	result.TargetFreeBytes = gibBytes(source.Storage.Headroom.TargetFreeGiB)
+	result.NextAction = "hourly"
+	if result.TargetFreeBytes > 0 && result.Effectiveness.FreeBytesAfter < result.TargetFreeBytes {
+		result.NextAction = "inspect_no_progress"
+		if (exit == contract.ExitOK || exit == contract.ExitPartial) && result.Summary.Applied > 0 && !result.MutationUncertain && result.Effectiveness.FreeBytesAfter > result.Effectiveness.FreeBytesBefore {
+			result.NextAction = "continue"
+		}
+	}
+	envelope.Result = result
+	freeBefore = &result.Effectiveness.FreeBytesBefore
+	freeAfter = &result.Effectiveness.FreeBytesAfter
 	enrichAutoCapabilityRefusal(&envelope, capabilities)
 	if len(skipped) > 0 {
 		for _, name := range skipped {

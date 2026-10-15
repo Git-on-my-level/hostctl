@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 
+
 usage() {
   echo "usage: install.sh --binary PATH [--prefix DIR] [--runtime-dir DIR] [--plan | --check]" >&2
   exit 1
@@ -154,6 +155,85 @@ provision_runtime() {
   chmod 0600 "$managed_files_lock"
 }
 
+# Kept inline so the reviewed installer checksum also covers reload behavior.
+rebootstrap_launchd() {
+  [ "$(uname -s)" = Darwin ] || return 0
+  python3 - "$link" "$storage_lock" <<'HOSTCTL_LAUNCHD_PY'
+#!/usr/bin/env python3
+"""Reload only installed, explicitly hostctl-derived user LaunchAgents.
+
+A binary inode/symlink change invalidates launchd's cached launch constraints.
+Re-bootstrap even when plist bytes are unchanged; kickstart alone cannot repair
+that cache. Never enable a disabled or absent unit or touch an incumbent.
+"""
+import os
+import fcntl
+import stat
+import re
+import time
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+
+LABELS = ("dev.hostctl.storage-auto", "dev.hostctl.storage-judge", "dev.hostctl.config-source-update")
+
+
+def reload_agents(home, binary, run=subprocess.run):
+    domain = f"gui/{os.getuid()}"
+    for label in LABELS:
+        path = Path(home) / "Library/LaunchAgents" / (label + ".plist")
+        if not path.exists():
+            continue
+        if path.is_symlink():
+            raise RuntimeError(f"refusing symlinked agent: {path}")
+        raw = path.read_bytes()
+        doc = plistlib.loads(raw)
+        args = doc.get("ProgramArguments", [])
+        if (b"<!-- hostctl-derived-v1 -->" not in raw or doc.get("Label") != label
+                or not args or args[0] != str(binary)):
+            raise RuntimeError(f"installed agent does not match hostctl ownership/binary: {path}")
+        unit = domain + "/" + label
+        before = run(["/bin/launchctl", "print", unit], capture_output=True, text=True, timeout=15)
+        if before.returncode:
+            # A disabled/unloaded unit is not ours to enable as an install side effect.
+            raise RuntimeError(f"cannot verify enrolled agent {unit}: {before.stderr.strip()}")
+        if "state = running" in before.stdout:
+            raise RuntimeError(f"agent {unit} is running; retry installation after its tick finishes")
+        run(["/bin/launchctl", "bootout", unit], check=True, capture_output=True, text=True, timeout=15)
+        run(["/bin/launchctl", "bootstrap", domain, str(path)], check=True, capture_output=True, text=True, timeout=15)
+        run(["/bin/launchctl", "kickstart", unit], check=True, capture_output=True, text=True, timeout=15)
+        for attempt in range(25):
+            after = run(["/bin/launchctl", "print", unit], check=True, capture_output=True, text=True, timeout=15)
+            if any(s in after.stdout.lower() for s in ("spawn failed", "needs lwcr update", "last exit code = 78")):
+                raise RuntimeError(f"agent {unit} still has a spawn failure after re-bootstrap")
+            if "state = running" in after.stdout or (re.search(r"\bruns = [1-9][0-9]*", after.stdout) and "last exit code = 0" in after.stdout):
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError(f"agent {unit} did not prove a successful spawn within 5s")
+        print(f"install: re-bootstrapped and verified {unit}")
+
+
+if __name__ == "__main__":
+    try:
+        # The installer uses the very same existing lock inode as cleanup.
+        # Never stop an apply, and let the verification auto tick skip safely.
+        fd = os.open(sys.argv[2], os.O_RDWR | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != os.geteuid():
+                raise RuntimeError("insecure storage lock inode")
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            reload_agents(Path.home(), Path(sys.argv[1]))
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"install: launchd re-bootstrap FAILED: {exc}", file=sys.stderr)
+        sys.exit(2)
+HOSTCTL_LAUNCHD_PY
+}
+
 # Admit a candidate by running its own read-only `install check`. Exit 0 with
 # command=install.check and ok=true is the only proof. Older binaries that
 # lack the command cannot prove compatibility and must not be activated.
@@ -196,6 +276,7 @@ fi
 if [ -f "$sentinel" ] && [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ] && [ -f "$target" ]; then
   if [ "$plan" = false ]; then
     provision_runtime
+    rebootstrap_launchd
   fi
   echo "install: already installed $version at $target"
   exit 0
@@ -215,6 +296,7 @@ if [ "$plan" = true ]; then
   fi
   echo "  atomically replace $link with a symlink to $target"
   echo "  write sentinel $sentinel"
+  echo "  re-bootstrap enrolled hostctl-derived user launchd agents and verify no spawn failures (Darwin)"
   echo "  create owner-only runtime lock directory $lockdir (mode 0700)"
   echo "  provision storage class lock inode $storage_lock (mode 0600)"
   echo "  provision secrets class lock inode $secrets_lock (mode 0600)"
@@ -282,4 +364,5 @@ chmod 0600 "$sentinel_stage"
 mv -f "$sentinel_stage" "$sentinel"
 sentinel_stage=
 trap - EXIT HUP INT TERM
+rebootstrap_launchd
 echo "install: installed $version at $target"

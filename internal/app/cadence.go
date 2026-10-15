@@ -1,0 +1,32 @@
+package app
+
+import "hostctl/internal/contract"
+
+// ContinueStorageAuto is deliberately limited to verified reclaim progress.
+// The next invocation reacquires the same lock and recomputes every gate.
+// A refused, uncertain, skipped, or ineffective tick cannot spin under pressure.
+func ContinueStorageAuto(envelope contract.Envelope, exit int) bool {
+	if exit != contract.ExitOK && exit != contract.ExitPartial {
+		return false
+	}
+	r, ok := envelope.Result.(autoResult)
+	return ok && r.NextAction == "continue" && r.Summary.Applied > 0 && !r.MutationUncertain && r.Effectiveness.FreeBytesAfter > r.Effectiveness.FreeBytesBefore
+}
+
+// RetryExpiredStorageAuto permits one caller-bounded fresh attempt after an
+// automatic plan expires. It never renews a plan or skips a validation gate.
+func RetryExpiredStorageAuto(envelope contract.Envelope, exit int) bool {
+	if exit != contract.ExitRefusal {
+		return false
+	}
+	r, ok := envelope.Result.(autoResult)
+	if !ok || r.Mutated || r.MutationUncertain || len(r.Validation.Refusals) == 0 {
+		return false
+	}
+	for _, reason := range r.Validation.Refusals {
+		if reason.Code != "plan_expired" {
+			return false
+		}
+	}
+	return true
+}
