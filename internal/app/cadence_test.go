@@ -141,3 +141,26 @@ func TestLoopReceiptRejectsFIFOWithoutHanging(t *testing.T) {
 		t.Fatal("FIFO ledger blocked the loop instead of failing closed")
 	}
 }
+
+func TestPressureCadenceStopsAfterDurabilityOrActionFailures(t *testing.T) {
+	result := autoResult{NextAction: "continue", Summary: mutatingApplySummary{Applied: 3}, Effectiveness: applyEffectiveness{FreeBytesBefore: 100, FreeBytesAfter: 200}}
+	for _, code := range []string{"apply_journal_failed", "maintenance_state_unavailable", "apply_lock_unavailable", "apply_operation_timeout", "unknown_failure"} {
+		env := contract.Envelope{Result: result, Errors: []contract.Message{{Code: code}}}
+		if ContinueStorageAuto(env, contract.ExitPartial) {
+			t.Fatalf("cadence ignored %s", code)
+		}
+	}
+	result.Summary.Failed = 1
+	if ContinueStorageAuto(contract.Envelope{Result: result}, contract.ExitPartial) {
+		t.Fatal("failed action continued")
+	}
+	result.Summary.Failed = 0
+	result.Summary.Uncertain = 1
+	if ContinueStorageAuto(contract.Envelope{Result: result}, contract.ExitPartial) {
+		t.Fatal("uncertain action continued")
+	}
+	result.Summary.Uncertain = 0
+	if !ContinueStorageAuto(contract.Envelope{Result: result, Errors: []contract.Message{{Code: "apply_budget_limited"}}}, contract.ExitPartial) {
+		t.Fatal("safe budget-limited progress stopped")
+	}
+}

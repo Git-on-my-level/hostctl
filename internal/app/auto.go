@@ -89,6 +89,10 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	}
 	var freeBefore, freeAfter *int64
 	defer func() {
+		if result, ok := returned.Result.(autoResult); ok && result.NextAction == "continue" && !ContinueStorageAuto(returned, returnExit) {
+			result.NextAction = "inspect_no_progress"
+			returned.Result = result
+		}
 		receipt := storageLoopReceipt(returned, returnExit, freeBefore, freeAfter, a.Now())
 		if err := recordStorageLoop(request.Class, receipt); err != nil {
 			returned.OK = false
@@ -281,6 +285,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		result.NextAction = "inspect_no_progress"
 		if (exit == contract.ExitOK || exit == contract.ExitPartial) && result.Summary.Applied > 0 && !result.MutationUncertain && result.Effectiveness.FreeBytesAfter > result.Effectiveness.FreeBytesBefore {
 			result.NextAction = "continue"
+			if !ContinueStorageAuto(contract.Envelope{Result: result, Errors: envelope.Errors}, exit) {
+				result.NextAction = "inspect_no_progress"
+			}
 		}
 	}
 	envelope.Result = result

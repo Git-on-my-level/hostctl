@@ -10,6 +10,20 @@ func ContinueStorageAuto(envelope contract.Envelope, exit int) bool {
 		return false
 	}
 	r, ok := envelope.Result.(autoResult)
+	if !ok || r.Summary.Failed > 0 || r.Summary.Uncertain > 0 {
+		return false
+	}
+	for _, message := range envelope.Errors {
+		switch message.Code {
+		case "apply_budget_limited", "storage_class_not_plannable":
+		case "apply_partial":
+			if r.Summary.SkippedGate == 0 {
+				return false
+			}
+		default:
+			return false // journal, receipt, lock, probe, and unknown failures stop cadence
+		}
+	}
 	return ok && r.NextAction == "continue" && r.Summary.Applied > 0 && !r.MutationUncertain && r.Effectiveness.FreeBytesAfter > r.Effectiveness.FreeBytesBefore
 }
 
