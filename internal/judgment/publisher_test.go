@@ -554,9 +554,15 @@ func TestPublishLargeCandidateSetUsesBoundedDurableBatches(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "verdicts.json")
 	writes := 0
-	writer := func(path string, d Document) error { writes++; return Write(path, d) }
-	d, code, err := publish(context.Background(), path, "test", []byte("policy"), evidence, nil, nil, Publisher{}, "", time.Now(), hook, writer)
-	if err != nil || code != "" || len(d.Verdicts) != 80 || calls != 20 || writes != 20 {
+	writer := func(path string, d Document) error {
+		writes++
+		if len(d.Verdicts) < 80 && d.LastPath != d.Verdicts[len(d.Verdicts)-1].Path {
+			t.Fatal("checkpoint cursor skipped unpublished models", d.LastPath)
+		}
+		return Write(path, d)
+	}
+	d, code, err := publish(context.Background(), path, "test", []byte("policy"), evidence, nil, nil, Publisher{}, evidence[79].Path, time.Now(), hook, writer)
+	if err != nil || code != "" || len(d.Verdicts) != 80 || calls != 20 || writes != 20 || d.LastPath != evidence[79].Path {
 		t.Fatal(code, err, len(d.Verdicts), calls, writes)
 	}
 	if p := Read(path, "test", Digest([]byte("policy")), time.Now(), 0); !p.Answering {
@@ -607,12 +613,18 @@ func TestPublishLaterBatchFailurePreservesEarlierModelProgress(t *testing.T) {
 		return stream(t, "zai", "glm-5.3-flash", rows)
 	}
 	path := filepath.Join(t.TempDir(), "verdicts.json")
-	d, code, err := Publish(context.Background(), path, "test", []byte("policy"), evidence, nil, nil, Publisher{}, "", time.Now(), hook)
-	if err == nil || code != "judgment_publisher_unavailable" || len(d.Verdicts) != 4 || d.ModelFailure != code {
+	d, code, err := Publish(context.Background(), path, "test", []byte("policy"), evidence, nil, nil, Publisher{}, evidence[7].Path, time.Now(), hook)
+	if err == nil || code != "judgment_publisher_unavailable" || len(d.Verdicts) != 4 || d.ModelFailure != code || d.LastPath != evidence[3].Path {
 		t.Fatal(code, err, d)
 	}
 	p := Read(path, "test", Digest([]byte("policy")), time.Now(), 0)
 	if !p.Answering || len(p.Document.Verdicts) != 4 || p.Document.Publisher != (Publisher{"zai", "glm-5.3-flash"}) {
 		t.Fatal("partial progress lost attestation", p)
 	}
+	calls = 0
+	resumed, code, err := Publish(context.Background(), path, "test", []byte("policy"), evidence[4:], nil, d.Verdicts, d.Publisher, evidence[7].Path, time.Now(), hook)
+	if err != nil || code != "" || len(resumed.Verdicts) != 8 || resumed.LastPath != evidence[7].Path {
+		t.Fatal("partial cursor did not converge", code, err, resumed)
+	}
+
 }

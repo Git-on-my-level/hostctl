@@ -2839,7 +2839,8 @@ Model prompts contain at most four candidates and 64 KiB of encoded evidence
 (unless a single candidate exceeds that input size). Each transcript retains
 the 4 MiB output bound; output overflow halves only the unfinished batch down
 to individual candidates. Every completed sub-batch is durably published with
-verified model provenance. Later transport/output failure retains those rows
+verified model provenance. A partial checkpoint advances the cursor only through
+completed model work; interruption cannot skip unpublished model candidates. Later transport/output failure retains those rows
 and reports partial progress (exit 3); no completed verdict is re-attested as a
 host decision. Missing, malformed and substituted output remains fail-closed.
 

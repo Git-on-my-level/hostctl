@@ -453,6 +453,16 @@ func publish(ctx context.Context, path, authority string, policy []byte, evidenc
 			model = nil
 		}
 		final := composePublication(d, model, host, carry, attested, modelPublisher, code)
+		final.LastPath = last
+		if len(evidence) > 0 && (len(batches) > 0 || modelErr != nil) {
+			// The caller's planned cursor covers the whole evidence window.
+			// Until it is complete, never checkpoint past unpublished model
+			// candidates, even if the process dies before the next batch.
+			final.LastPath = ""
+			if len(model) > 0 {
+				final.LastPath = model[len(model)-1].Path
+			}
+		}
 		if writeErr := write(path, final); writeErr != nil {
 			failure := publicationFailure(writeErr, "final", checkpointWritten)
 			var current *PublicationFailure
