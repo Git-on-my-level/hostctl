@@ -2785,6 +2785,31 @@ unknown gates and other errors remain non-healthy. Historical receipts without
 these details cannot prove fault-free partial progress. Exit 3 remains partial;
 partial progress never updates the last-success timestamp.
 
+Directory-unit sizing and whole-worktree safety traversals permit up to five
+million descendants per walk, with the existing hard depth limit and caller's
+cooperative deadline. Traversal streams bounded directory batches rather than
+retaining all entries. Per-entry action expansion and diagnostic census retain
+their smaller independent bounds. Generated dependency descendants pruned by the
+ignored-content policy are outside that probe's required scope and do not consume
+its entry budget; no required safety scope may return success after overflow,
+I/O error or deadline expiry. Retained-recovery marker detection still walks the
+complete tree and fails closed, including inside generated stores.
+
+Directory-unit admission requires complete apparent-byte sizing. An entry-limit
+overflow defers the whole candidate as `candidate_exceeds_limit`; a measured
+lower bound must never be charged as its complete size under `max_bytes_gib`.
+This tightens the earlier directory-unit partial-sizing behavior. Ranking may
+use a partial size because it grants no removal authority. Apply-time accounting
+may use a partial count after entry overflow without vetoing an already admitted
+removal: the action receipt sets `measurement_estimated:true` and its reason and
+durable journal detail label `measured_bytes` as an estimated lower bound. This
+estimate never replaces the complete plan byte charge. Accounting I/O errors,
+depth overflow and deadline expiry retain their explicit skip behavior. Every
+final identity, liveness, content, credential and preservation gate still runs
+immediately before mutation; inability to finish retains the candidate for a
+fresh run. These traversal rules apply on headed macOS and headless Linux;
+they do not add an executable Linux worktree-removal capability.
+
 Discovery budget failures identify phase, limit kind, configured limit,
 consumed count, traversal unit and exact stopped path, with `complete:false`.
 An entry count includes the first entry refused beyond the limit. The stopped

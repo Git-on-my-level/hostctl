@@ -255,7 +255,7 @@ func TestWorktreeSelfAgeLargestSelectionUsesTreeBytes(t *testing.T) {
 	}
 }
 
-func TestDirectoryUnitPlanSurvivesEntryLimit(t *testing.T) {
+func TestDirectoryUnitIncompleteMeasurementCannotUnderchargeBudget(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "fat")
 	if err := os.Mkdir(target, 0o755); err != nil {
@@ -280,8 +280,8 @@ func TestDirectoryUnitPlanSurvivesEntryLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(artifact.Actions) != 1 || artifact.Actions[0].Path != target || artifact.Actions[0].Operation != "remove_directory" {
-		t.Fatalf("incomplete measure must still plan the directory unit: %+v", artifact.Actions)
+	if len(artifact.Actions) != 0 || !artifact.Limits.Truncated || artifact.Limits.Reasons[0] != "candidate_exceeds_limit" {
+		t.Fatalf("unknown total must defer the whole directory rather than undercharge its budget: %+v", artifact)
 	}
 }
 

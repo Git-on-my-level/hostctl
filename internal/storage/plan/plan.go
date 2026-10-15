@@ -352,6 +352,12 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			} else {
 				actions, err = expandContext(ctx, className, path, &report)
 			}
+			if boundedfs.EntryLimit(err) {
+				// Unknown total bytes cannot fit a finite byte ceiling. Defer
+				// this whole candidate and keep planning its smaller siblings.
+				limitClass(&artifact, className, "candidate_exceeds_limit")
+				continue
+			}
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
 			}
@@ -578,9 +584,11 @@ func selectionSizes(ctx context.Context, candidates []eval.Candidate, class conf
 		size := candidate.SizeBytes
 		if measureTree {
 			measured, err := apparentTreeBytesContext(ctx, candidate.Path)
-			if err != nil {
+			if err != nil && !boundedfs.EntryLimit(err) {
 				return nil, fmt.Errorf("measure %s: %w", candidate.Path, err)
 			}
+			// A lower bound may rank candidates, but admission below requires
+			// a complete measurement before charging the byte budget.
 			size = measured
 		}
 		sizes[candidate.Path] = size
@@ -635,9 +643,9 @@ func apparentTreeBytes(root string) (int64, error) {
 	return apparentTreeBytesContext(context.Background(), root)
 }
 
-// ponytail: production stays MaxEntries; tests lower this to prove a complete
-// directory unit can still be planned when the walk is incomplete.
-var directoryUnitMeasureLimit = boundedfs.MaxEntries
+// Tests lower this to prove an incomplete measurement cannot undercharge
+// the automatic byte budget.
+var directoryUnitMeasureLimit = boundedfs.MaxWorktreeEntries
 
 func apparentTreeBytesContext(ctx context.Context, root string) (int64, error) {
 	var total int64
@@ -658,12 +666,9 @@ func apparentTreeBytesContext(ctx context.Context, root string) (int64, error) {
 		total += info.Size()
 		return nil
 	})
-	if boundedfs.EntryLimit(err) {
-		return total, nil
-	}
 	if err != nil {
 		if errors.Is(err, boundedfs.ErrLimit) {
-			return 0, fmt.Errorf("measure directory unit %s: traversal_limit_exceeded: %w", root, err)
+			return total, fmt.Errorf("measure directory unit %s: traversal_limit_exceeded: %w", root, err)
 		}
 		return 0, fmt.Errorf("measure directory unit %s: %w", root, err)
 	}

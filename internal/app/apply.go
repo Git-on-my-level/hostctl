@@ -195,13 +195,14 @@ type mutatingJournalReport struct {
 }
 
 type mutatingActionReport struct {
-	Index         int    `json:"index"`
-	Path          string `json:"path"`
-	Operation     string `json:"operation"`
-	Decision      string `json:"decision"`
-	Result        string `json:"result"`
-	MeasuredBytes int64  `json:"measured_bytes"`
-	Reason        string `json:"reason"`
+	Index                int    `json:"index"`
+	Path                 string `json:"path"`
+	Operation            string `json:"operation"`
+	Decision             string `json:"decision"`
+	Result               string `json:"result"`
+	MeasuredBytes        int64  `json:"measured_bytes"`
+	MeasurementEstimated bool   `json:"measurement_estimated,omitempty"`
+	Reason               string `json:"reason"`
 }
 
 type mutatingApplySummary struct {
@@ -577,7 +578,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 				measureCtx, cancelMeasure := applyDeadlineContext(applyParent, measureTimeout)
 				measuredBytes, measureErr := a.measureReclaimable(measureCtx, action.Path, info, directoryUnit)
 				cancelMeasure()
-				if measureErr != nil {
+				measurementEstimated := boundedfs.EntryLimit(measureErr)
+				if measureErr != nil && !measurementEstimated {
 					report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
 					if isApplyTimeout(measureErr) {
 						report.Reason = applyTimeoutReason("bounded measurement", measureErr)
@@ -896,6 +898,20 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								}
 							}
 						}
+						// This complete safety walk is a gate, not an attempted
+						// removal. Budget/deadline exhaustion keeps the whole tree.
+						if err := vcs.CheckRetainedRecoveryContext(applyParent, action.Path); err != nil {
+							if cancelRemove != nil {
+								cancelRemove()
+							}
+							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+							if isApplyTimeout(err) {
+								report.Reason = applyTimeoutReason("retained recovery safety probe", err)
+							} else {
+								report.Reason = "retained recovery safety probe incomplete: " + err.Error()
+							}
+							break
+						}
 						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
 						if recordErr == nil {
 							recordErr = journal.Append(started)
@@ -918,10 +934,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								refusalDigest = snap.StateDigest
 							}
 						}
-						removeErr := vcs.CheckRetainedRecoveryContext(applyParent, action.Path)
-						if removeErr == nil {
-							removeErr = doRemove(action.Path)
-						}
+						removeErr := doRemove(action.Path)
 						if cancelRemove != nil {
 							cancelRemove()
 						}
@@ -935,6 +948,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						} else {
 							result.Mutated = true
 							report.MeasuredBytes = measuredBytes
+							report.MeasurementEstimated = measurementEstimated
 							report.Result = string(apply.ResultApplied)
 							if removalPin != "" {
 								report.Reason = "delivered tree removed without force; HEAD retained at " + removalPin
@@ -966,6 +980,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		}
 		if report.Result == string(apply.ResultSkippedGate) && knownInUseReason(report.Reason) {
 			report.Result = string(apply.ResultSkippedInUse)
+		}
+		if report.MeasurementEstimated {
+			report.Reason += "; measured_bytes estimated lower bound: entry limit reached"
 		}
 		outcome, recordErr := apply.OutcomeRecord(artifact.Digest, index, action, apply.Result(report.Result), report.MeasuredBytes, report.Reason, a.Now())
 		if recordErr == nil {
@@ -1999,10 +2016,11 @@ func measureReclaimable(ctx context.Context, path string, info os.FileInfo, dire
 	if empty {
 		return 0, nil
 	}
-	total, err := boundedfs.Measure(ctx, path, boundedfs.MaxEntries)
+	total, err := boundedfs.Measure(ctx, path, boundedfs.MaxWorktreeEntries)
 	if boundedfs.EntryLimit(err) {
-		// Incomplete measure is a journal lower bound, not a destroy veto.
-		return total, nil
+		// Preserve the typed overflow so the caller labels this lower bound
+		// in both the receipt and the durable outcome journal.
+		return total, err
 	}
 	if err != nil {
 		return 0, err

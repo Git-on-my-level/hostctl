@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"hostctl/internal/boundedfs"
+	"hostctl/internal/storage/apply"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +45,7 @@ func (s *judgedUnitStorage) ProbeJudgedWorktreeApplySafety(path string) model.Ap
 }
 
 func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T) {
-	for _, scenario := range []string{"missing_capability", "changed_administration", "native_success"} {
+	for _, scenario := range []string{"missing_capability", "changed_administration", "native_success", "native_estimated"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, a, path, cl, d := appJudgmentFixture(t)
 			judgeFixtureOrigin(t, f.root)
@@ -66,6 +69,26 @@ func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T
 			if err := os.WriteFile(filepath.Join(path, "tracked.txt"), []byte("base\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
+			if scenario == "native_success" {
+				// Real dependency store exceeds the old cumulative ceiling.
+				// Keep shallow safety scope small while exercising complete
+				// sizing, retained-recovery safety and native Git removal.
+				generated := filepath.Join(path, "node_modules", "store", "objects")
+				if err := os.MkdirAll(generated, 0700); err != nil {
+					t.Fatal(err)
+				}
+				for i := 0; i < 100_100; i++ {
+					if err := os.WriteFile(filepath.Join(generated, fmt.Sprint(i)), []byte("x"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(f.root, "main", ".git", "info", "exclude"), []byte("node_modules/\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chtimes(path, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
 			evidence, err := judgment.Snapshot(context.Background(), path)
 			if err != nil {
 				t.Fatal(err)
@@ -82,6 +105,11 @@ func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T
 				t.Fatalf("not a bound root unit: %+v", artifact.Actions)
 			}
 			storage.changedAdmin = scenario == "changed_administration"
+			if scenario == "native_estimated" {
+				a.ApplyMeasure = func(ctx context.Context, path string, _ os.FileInfo, _ bool) (int64, error) {
+					return boundedfs.Measure(ctx, path, 1)
+				}
+			}
 			a.ApplyRemoveDirectory = func(context.Context, string) error { t.Fatal("native unit reached generic removal"); return nil }
 			env, exit := a.Run(Request{Command: "storage.apply", ConfigPath: f.configDir, PlanPath: writePlanFile(t, artifact)})
 			r := mutatingResultOf(t, env)
@@ -98,7 +126,7 @@ func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T
 				if exit != contract.ExitPartial || r.Summary.SkippedGate != 1 || !strings.Contains(r.Actions[0].Reason, "worktree_administrative_scope_changed") {
 					t.Fatalf("changed registration admitted: %d %+v", exit, r)
 				}
-			case "native_success":
+			case "native_success", "native_estimated":
 				if exit != contract.ExitOK || r.Summary.Applied != 1 || r.MutationUncertain {
 					t.Fatalf("native root unit failed: %d %+v", exit, r)
 				}
@@ -108,7 +136,22 @@ func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T
 				if _, err := os.Stat(artifact.Actions[0].ExpectedAdministrativeRoot); !os.IsNotExist(err) {
 					t.Fatalf("removed administration still present: %v", err)
 				}
-				if r.Summary.MeasuredBytes <= 0 || !strings.Contains(r.Actions[0].Reason, "without force") {
+				if scenario == "native_estimated" {
+					if !r.Actions[0].MeasurementEstimated || !strings.Contains(r.Actions[0].Reason, "estimated lower bound") {
+						t.Fatalf("unlabelled estimate: %+v", r.Actions[0])
+					}
+					journal, err := apply.ReplayJournal(r.Journal.Path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !strings.Contains(journal.Records[len(journal.Records)-1].Detail, "estimated lower bound") {
+						t.Fatalf("journal lost estimate: %+v", journal)
+					}
+				}
+				if scenario == "native_success" && r.Summary.MeasuredBytes < 100_100 {
+					t.Fatalf("dependency bytes disappeared: %+v", r.Summary)
+				}
+				if (scenario != "native_estimated" && r.Summary.MeasuredBytes <= 0) || !strings.Contains(r.Actions[0].Reason, "without force") {
 					t.Fatalf("delivered deletion did not report disk reclaim: %+v", r)
 				}
 				return

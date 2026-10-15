@@ -74,3 +74,36 @@ func TestServiceAccountPluralIsNotACredentialBasename(t *testing.T) {
 		}
 	}
 }
+
+// Lower the real safety walk's bound: overflow is never an allowance, even
+// inside the required shallow scope of an otherwise generated directory.
+func TestCredentialEntryBudgetFailsClosedAndPrunesDependencies(t *testing.T) {
+	previous := worktreeSafetyEntryLimit
+	worktreeSafetyEntryLimit = 2
+	t.Cleanup(func() { worktreeSafetyEntryLimit = previous })
+	repo := t.TempDir()
+	generated := filepath.Join(repo, "parent", "node_modules")
+	deep := filepath.Join(generated, "package", "objects")
+	if err := os.MkdirAll(deep, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(filepath.Join(deep, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only node_modules is charged in the parent walk. Its own required
+	// shallow scope charges package + objects, never the object leaves.
+	if v := probeIgnoredEntry(repo, "parent"); !v.Safe {
+		t.Fatalf("pruned entries consumed safety budget: %+v", v)
+	}
+	if err := os.WriteFile(filepath.Join(generated, "extra"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if v := probeIgnoredEntry(repo, "parent"); v.Safe || v.Code != "credential_probe_partial" {
+		t.Fatalf("incomplete required scope admitted: %+v", v)
+	}
+	if _, err := os.Stat(deep); err != nil {
+		t.Fatalf("refused tree lost: %v", err)
+	}
+}

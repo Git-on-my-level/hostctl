@@ -948,11 +948,14 @@ func probeIgnoredEntryAllowing(ctx context.Context, repo, ignoredRel string, all
 	return safeApply()
 }
 
+// Tests lower this to prove that incomplete required scopes fail closed.
+var worktreeSafetyEntryLimit = boundedfs.MaxWorktreeEntries
+
 // probeIgnoredParentContext resolves compact non-generated parents without
 // asking Git for a transcript of every dependency leaf.
 func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow ignoredCopyAllowance) model.ApplySafety {
 	verdict := safeApply()
-	err := boundedfs.Walk(ctx, filepath.Join(repo, filepath.FromSlash(rel)), boundedfs.MaxEntries, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := boundedfs.Walk(ctx, filepath.Join(repo, filepath.FromSlash(rel)), worktreeSafetyEntryLimit, boundedfs.MaxDepth, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -1067,7 +1070,7 @@ func probeIgnoredDirectoryAllowing(ctx context.Context, repo, root string, allow
 	if generatedArtifactPath(rel) || versionedVirtualenvLib(rel) {
 		maxDepth = 2
 	}
-	err = boundedfs.Walk(ctx, root, boundedfs.MaxEntries, maxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
+	err = boundedfs.Walk(ctx, root, worktreeSafetyEntryLimit, maxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}

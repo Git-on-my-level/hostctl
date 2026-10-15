@@ -217,6 +217,7 @@
               "skipped_in_use"
             ]
           },
+          "measurement_estimated": {"type": "boolean", "description": "measured_bytes is an estimated lower bound after entry-limit overflow; journal detail carries the same label"},
           "measured_bytes": {
             "type": "integer",
             "minimum": 0
