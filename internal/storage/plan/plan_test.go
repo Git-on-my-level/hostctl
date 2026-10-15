@@ -280,7 +280,7 @@ func TestDirectoryUnitIncompleteMeasurementCannotUnderchargeBudget(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(artifact.Actions) != 0 || !artifact.Limits.Truncated || artifact.Limits.Reasons[0] != "candidate_exceeds_limit" {
+	if len(artifact.Actions) != 0 || !artifact.Limits.Truncated || artifact.Limits.Reasons[0] != CandidateMeasurementOverflow {
 		t.Fatalf("unknown total must defer the whole directory rather than undercharge its budget: %+v", artifact)
 	}
 }

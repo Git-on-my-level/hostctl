@@ -122,6 +122,8 @@ type App struct {
 	ApplyBeforeAction func(int, storageplan.Action)
 	// ApplyMeasure and ApplyRemoveDirectory are test seams for directory-unit
 	// measurement and recursive removal. Production leaves them nil.
+	// PlanMeasure is the matching planning-accounting seam; nil in production.
+	PlanMeasure          func(context.Context, string) (int64, error)
 	ApplyMeasure         func(context.Context, string, os.FileInfo, bool) (int64, error)
 	ApplyRemoveDirectory func(context.Context, string) error
 	// ApplyBudget is an optional invocation budget used by fault-injection tests.
@@ -581,7 +583,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 		}
 		pressure := storageeval.SelectPressure(first, storage)
-		planning = projectStoragePlan(storageplan.BuildInput{HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements, a.Storage)
+		planning = projectStoragePlan(storageplan.BuildInput{MeasureDirectory: a.PlanMeasure, HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements, a.Storage)
 		if planning.AckErr != nil {
 			return envelope, acknowledgementRefusal(&envelope, planning.AckErr)
 		}

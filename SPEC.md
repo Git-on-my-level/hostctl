@@ -2796,8 +2796,13 @@ I/O error or deadline expiry. Retained-recovery marker detection still walks the
 complete tree and fails closed, including inside generated stores.
 
 Directory-unit admission requires complete apparent-byte sizing. An entry-limit
-overflow defers the whole candidate as `candidate_exceeds_limit`; a measured
+overflow defers the whole candidate as `candidate_measurement_overflow`; a measured
 lower bound must never be charged as its complete size under `max_bytes_gib`.
+Measurement overflow does not prevent promotion of a bounded batch containing
+complete smaller siblings. Its reason remains in batch stop reasons, per-class
+`deferred_reasons` counts and maintenance receipt gate counts. This is bounded
+budget deferral, distinct from `candidate_exceeds_limit`, which still refuses
+promotion for candidates that cannot fit the configured action budget.
 This tightens the earlier directory-unit partial-sizing behavior. Ranking may
 use a partial size because it grants no removal authority. Apply-time accounting
 may use a partial count after entry overflow without vetoing an already admitted

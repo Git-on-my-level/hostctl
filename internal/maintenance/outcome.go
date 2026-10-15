@@ -82,7 +82,7 @@ func (r Run) Assess() *Assessment {
 	for reason, n := range d.GateReasons {
 		count += n
 		switch reason {
-		case "apply_budget_limited":
+		case "apply_budget_limited", "candidate_measurement_overflow":
 			budgetDeferred += n
 		case "open_handle_present", "active_claim_present", "protected_path", "age_below_minimum", "worktree_admin_owned":
 		default:

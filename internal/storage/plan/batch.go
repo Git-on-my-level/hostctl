@@ -115,8 +115,14 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 			}
 		}
 		for _, reason := range progress.StopReasons {
-			if reason == "candidate_exceeds_limit" {
+			switch reason {
+			case "max_action_items", "max_action_bytes", CandidateMeasurementOverflow:
+				// Complete siblings can make progress while these candidates
+				// wait for a fresh, independently bounded run.
+			case "candidate_exceeds_limit":
 				return Artifact{}, fmt.Errorf("storage class %q contains a candidate that cannot fit in any configured batch", className)
+			default:
+				return Artifact{}, fmt.Errorf("storage class %q has unknown batch deferral %q", className, reason)
 			}
 		}
 		for path, candidate := range eligible {

@@ -77,3 +77,18 @@ func boundedBatchFixture(t *testing.T, reason string) (Artifact, *config.Storage
 	}}
 	return artifact, storage, reports
 }
+
+func TestPromoteBoundedBatchDefersMeasurementOverflowButRejectsUnknownReason(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, CandidateMeasurementOverflow)
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.Batch.SelectedCandidates != 1 || batch.Batch.DeferredCandidates != 1 || len(batch.Batch.StopReasons) != 1 || batch.Batch.StopReasons[0] != CandidateMeasurementOverflow {
+		t.Fatalf("overflow blocked siblings or lost reason: %+v", batch.Batch)
+	}
+	artifact, storage, reports = boundedBatchFixture(t, "unknown_deferral")
+	if _, err := PromoteBoundedBatch(artifact, storage, reports); err == nil {
+		t.Fatal("unknown deferral must fail closed")
+	}
+}
