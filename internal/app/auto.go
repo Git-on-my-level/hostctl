@@ -278,6 +278,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", unplannableClassDetails(name, report))
 		}
 	}
+	addPlanningBlockers(eligibility, planning.Artifact)
 	if planning.Artifact.Limits.Truncated {
 		batch, batchErr := storageplan.PromoteBoundedBatch(planning.Artifact, storage, planning.Reports)
 		if batchErr != nil {

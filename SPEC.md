@@ -1871,8 +1871,10 @@ indistinguishable from one answering now. A document declaring more is
 malformed.
 
 Planning MUST read the document **once per class evaluation**, not once per
-candidate, so one plan is derived from one frozen answer set. Mutating apply is
-stricter: it MUST re-read the document immediately before the first destructive
+candidate, so one plan is derived from one frozen answer set. Freshness MUST
+use the time of that read, including time spent waiting for earlier classes or
+discovering candidates; the run's frozen policy-age timestamp is not a clock for
+external evidence. Mutating apply is stricter: it MUST re-read the document immediately before the first destructive
 action for each candidate, because ownership can start after planning or after
 an earlier candidate in the same apply was checked. The resulting verdict is
 candidate-atomic and may be reused only for that candidate's contiguous action
@@ -2987,8 +2989,16 @@ free bytes before/after (null if not observed), observed reclaimed bytes, applie
 items, numeric exit, outcome, next action, and per-class eligibility counts.
 Eligibility counts group the full withheld set by stable blocking reason, with
 the top twenty reasons and an explicit remainder, independently of evidence
-sampling. Unknown or unfinished evaluation is explicit. Configuration and eligibility refusals carry unknown capacity and cannot create
-execution freshness. Native maintenance completions also carry measured capacity
+sampling. Claim blockers distinguish a positive `active_claim_claimed` verdict
+from `active_claim_indeterminate` or the specific authority failure code, such
+as `active_claim_document_stale`. `eligible` remains the count passing evaluation
+before planning; `blocking_reasons` also counts eligible candidates deferred by
+planning, under `max_action_items`, `max_action_bytes`,
+`candidate_exceeds_limit`, or `candidate_measurement_overflow`, separately from
+safety refusals. These counts describe evaluation and planning, not successful
+removals; per-action results describe execution. Unknown or unfinished
+evaluation is explicit. Configuration and eligibility refusals carry unknown
+capacity and cannot create execution freshness. Native maintenance completions also carry measured capacity
 and next action. Scoped receipts never refresh
 whole-host freshness. The `storage_slo_met` receipt metric requires configured
 target headroom, a successful whole-scope run within two hours, and no more than

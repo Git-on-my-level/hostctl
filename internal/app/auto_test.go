@@ -137,6 +137,11 @@ func TestStorageAutoMakesBoundedProgressAcrossTruncatedPlans(t *testing.T) {
 			if !envelope.Limits.Limited || envelope.Limits.Reason == nil || *envelope.Limits.Reason != "max_action_items" {
 				t.Fatalf("top-level limits did not report the remaining backlog: %+v", envelope.Limits)
 			}
+			for name, progress := range result.Plan.Batch.Classes {
+				if got := result.Eligibility[name].BlockingReasons["max_action_items"]; got != progress.DeferredCandidates {
+					t.Fatalf("receipt lost budget deferrals for %s: got %d, want %d", name, got, progress.DeferredCandidates)
+				}
+			}
 			previousBacklog = result.Plan.Batch.DeferredCandidates
 		} else if result.Plan.Batch != nil {
 			if result.Plan.Batch.DeferredCandidates >= previousBacklog {

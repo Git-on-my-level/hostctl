@@ -9,6 +9,7 @@ import (
 	"hostctl/internal/maintenance"
 	"hostctl/internal/storage/apply"
 	storageeval "hostctl/internal/storage/eval"
+	storageplan "hostctl/internal/storage/plan"
 	"hostctl/internal/vcs"
 )
 
@@ -62,5 +63,35 @@ func TestReceiptsCountAllEligibilityBlockersPerClass(t *testing.T) {
 	receipt := storageLoopReceipt(contract.Envelope{Result: autoResult{Eligibility: counts}}, 0, nil, nil, time.Now())
 	if receipt.Eligibility["trees"].BlockingReasons["judgment_state_changed"] != 120 {
 		t.Fatal(receipt)
+	}
+}
+
+func TestReceiptSeparatesClaimsFromPlanningBudgets(t *testing.T) {
+	reports := map[string]storageeval.Report{"trees": {State: "healthy", MatchedCandidates: 5, EligibleCandidates: 3, Withheld: []storageeval.Candidate{
+		{Path: "/busy", Reason: "active_claim:claimed:owner"},
+		{Path: "/unknown", Reason: "active_claim:indeterminate:active_claim_document_stale:expired"},
+	}}}
+	counts := eligibilityCounts(reports)
+	addPlanningBlockers(counts, storageplan.Artifact{ClassCounts: map[string]storageplan.ClassCounts{"trees": {DeferredReasons: map[string]int{"max_action_items": 1, "max_action_bytes": 1}}}})
+	receipt := storageLoopReceipt(contract.Envelope{Result: autoResult{Eligibility: counts}}, 0, nil, nil, time.Now())
+	got := receipt.Eligibility["trees"]
+	if got.Eligible != 3 || got.BlockingReasons["active_claim_claimed"] != 1 || got.BlockingReasons["active_claim_document_stale"] != 1 || got.BlockingReasons["max_action_items"] != 1 || got.BlockingReasons["max_action_bytes"] != 1 || len(got.BlockingReasons) != 4 {
+		t.Fatal(got)
+	}
+}
+
+func TestReceiptReasonLimitPreservesCountsAfterPlanning(t *testing.T) {
+	report := storageeval.Report{State: "healthy", MatchedCandidates: 121, EligibleCandidates: 100}
+	for i := 0; i < 21; i++ {
+		report.Withheld = append(report.Withheld, storageeval.Candidate{Path: fmt.Sprintf("/work/%d", i), Reason: fmt.Sprintf("a%02d:detail", i)})
+	}
+	counts := eligibilityCounts(map[string]storageeval.Report{"trees": report})
+	addPlanningBlockers(counts, storageplan.Artifact{ClassCounts: map[string]storageplan.ClassCounts{"trees": {DeferredReasons: map[string]int{"max_action_items": 100}}}})
+	total := 0
+	for _, count := range counts["trees"].BlockingReasons {
+		total += count
+	}
+	if total != 121 || counts["trees"].BlockingReasons["max_action_items"] != 100 || counts["trees"].BlockingReasons["other"] != 2 {
+		t.Fatal(counts)
 	}
 }

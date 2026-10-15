@@ -1,4 +1,4 @@
-.PHONY: build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux hooks
+.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux hooks
 
 GO ?= go
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
@@ -10,6 +10,9 @@ DARWIN_ARCH ?= arm64
 
 build:
 	GOOS=darwin GOARCH=arm64 $(GO_RUN) build ./cmd/hostctl
+
+# The fast pre-push gates, available as a single local check.
+check: fmt-check vet test test-scripts check-secrets
 
 build-linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -o $${TMPDIR:-/tmp}/hostctl-linux-amd64 ./cmd/hostctl
