@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,9 @@ func TestLoopReceiptPersistsMeasuredEffectsAndFailures(t *testing.T) {
 }
 
 func TestEvaluationCursorPersistsAndInvalidatesWithConfig(t *testing.T) {
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(testHome, "state"))
 	provisionApplyLock(t)
 	held, err := lock.AcquireExclusive("storage")
 	if err != nil {
