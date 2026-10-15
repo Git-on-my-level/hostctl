@@ -243,7 +243,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 		ExpiresAt:        created.Add(time.Duration(input.Storage.Plans.MaxAgeMinutes) * time.Minute).Format(time.RFC3339),
 		Prescription:     ConfigBinding{Source: *input.Source.Source, Digest: *input.Source.Digest, Commit: input.Source.Commit, Clean: input.Source.Clean},
 		CapabilityDigest: capabilityDigest, StorageClasses: classNames, ClassSelectorDigests: map[string]string{}, ClassCounts: map[string]ClassCounts{}, Actions: []Action{}, Pressure: input.Pressure,
-		Limits: Limits{MaxActionItems: input.Storage.Automatic.MaxItems, MaxActionBytes: int64(input.Storage.Automatic.MaxBytesGiB * (1 << 30)), Reasons: []string{}},
+		Limits: Limits{MaxActionItems: input.Storage.Automatic.MaxItems, MaxActionBytes: AutomaticByteLimit(input.Storage, input.Pressure), Reasons: []string{}},
 	}
 	artifact.selectionOrder = effectiveSelectionOrder(input.Storage, input.Pressure)
 	if input.Pressure != nil {
@@ -835,4 +835,17 @@ func major(version string) string {
 		return version[:at]
 	}
 	return version
+}
+
+// AutomaticByteLimit scales the throughput ceiling to the observed deficit.
+// It changes neither age selection nor any candidate or final deletion gate.
+func AutomaticByteLimit(storage *config.Storage, pressure *eval.PressureEvidence) int64 {
+	limit := int64(storage.Automatic.MaxBytesGiB * (1 << 30))
+	if pressure != nil && storage.Headroom.TargetFreeGiB > 0 {
+		deficit := int64(storage.Headroom.TargetFreeGiB*(1<<30)) - pressure.FreeBytes
+		if deficit > limit {
+			limit = deficit
+		}
+	}
+	return limit
 }

@@ -100,6 +100,7 @@ type StorageLeftoverWorktreeProber interface {
 }
 
 type App struct {
+	Progress                  io.Writer
 	Now                       func() time.Time
 	Sleep                     func(time.Duration)
 	Storage                   StorageAdapter
@@ -1154,7 +1155,7 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	// Results are merged in sorted name order below, keeping evidence and plan
 	// ordering deterministic while allowing independent read-only class walks
 	// to overlap.
-	names := sortedNames(storage.Classes)
+	names := storageeval.ScheduledClasses(parent, sortedNames(storage.Classes))
 	reports := make(map[string]storageeval.Report, len(names))
 	if len(names) == 0 {
 		return reports
@@ -1196,6 +1197,7 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 		go func() {
 			defer wg.Done()
 			for name := range jobs {
+				storageeval.BeginScheduledClass(parent, name)
 				class := storage.Classes[name]
 				var report storageeval.Report
 				if pressure == nil {

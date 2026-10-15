@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hostctl/internal/vcs/gittool"
 	"os"
 	"os/exec"
@@ -532,4 +533,98 @@ func TestPublicationFailureReportsActualAtomicWriteState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPublishLargeCandidateSetUsesBoundedDurableBatches(t *testing.T) {
+	evidence := make([]Evidence, 80)
+	for i := range evidence {
+		evidence[i] = Evidence{Path: fmt.Sprintf("/work/%03d", i), StateDigest: Digest([]byte(fmt.Sprint(i)))}
+	}
+	calls := 0
+	hook := func(batch []Evidence) []byte {
+		calls++
+		if len(batch) > 4 {
+			t.Fatal("unbounded model batch", len(batch))
+		}
+		rows := make([]Verdict, len(batch))
+		for i, e := range batch {
+			rows[i] = Verdict{Path: e.Path, StateDigest: e.StateDigest, Decision: "retain", Reason: strings.Repeat("r", 32<<10), RemoteEvidence: []string{}}
+		}
+		return stream(t, "zai", "glm-5.3-flash", rows)
+	}
+	path := filepath.Join(t.TempDir(), "verdicts.json")
+	writes := 0
+	writer := func(path string, d Document) error {
+		writes++
+		if len(d.Verdicts) < 80 && d.LastPath != d.Verdicts[len(d.Verdicts)-1].Path {
+			t.Fatal("checkpoint cursor skipped unpublished models", d.LastPath)
+		}
+		return Write(path, d)
+	}
+	d, code, err := publish(context.Background(), path, "test", []byte("policy"), evidence, nil, nil, Publisher{}, evidence[79].Path, time.Now(), hook, writer)
+	if err != nil || code != "" || len(d.Verdicts) != 80 || calls != 20 || writes != 20 || d.LastPath != evidence[79].Path {
+		t.Fatal(code, err, len(d.Verdicts), calls, writes)
+	}
+	if p := Read(path, "test", Digest([]byte("policy")), time.Now(), 0); !p.Answering {
+		t.Fatal(p)
+	}
+}
+
+func TestPublishOutputLimitSplitsOnlyFailedBatch(t *testing.T) {
+	evidence := make([]Evidence, 8)
+	for i := range evidence {
+		evidence[i] = Evidence{Path: fmt.Sprintf("/work/%03d", i), StateDigest: Digest([]byte(fmt.Sprint(i)))}
+	}
+	accepted := map[string]int{}
+	hook := func(batch []Evidence) []byte {
+		if len(batch) > 1 {
+			return make([]byte, MaxDocument+1)
+		}
+		e := batch[0]
+		accepted[e.Path]++
+		return stream(t, "zai", "glm-5.3-flash", []Verdict{{Path: e.Path, StateDigest: e.StateDigest, Decision: "retain", Reason: "keep", RemoteEvidence: []string{}}})
+	}
+	d, code, err := Publish(context.Background(), filepath.Join(t.TempDir(), "verdicts.json"), "test", []byte("policy"), evidence, nil, nil, Publisher{}, "", time.Now(), hook)
+	if err != nil || code != "" || len(d.Verdicts) != 8 {
+		t.Fatal(code, err, len(d.Verdicts))
+	}
+	for _, n := range accepted {
+		if n != 1 {
+			t.Fatal("repeated a completed sub-batch")
+		}
+	}
+}
+
+func TestPublishLaterBatchFailurePreservesEarlierModelProgress(t *testing.T) {
+	evidence := make([]Evidence, 8)
+	for i := range evidence {
+		evidence[i] = Evidence{Path: fmt.Sprintf("/work/%03d", i), StateDigest: Digest([]byte(fmt.Sprint(i)))}
+	}
+	calls := 0
+	hook := func(batch []Evidence) []byte {
+		calls++
+		if calls > 1 {
+			return make([]byte, MaxDocument+1)
+		}
+		rows := []Verdict{}
+		for _, e := range batch {
+			rows = append(rows, Verdict{Path: e.Path, StateDigest: e.StateDigest, Decision: "retain", Reason: "keep", RemoteEvidence: []string{}})
+		}
+		return stream(t, "zai", "glm-5.3-flash", rows)
+	}
+	path := filepath.Join(t.TempDir(), "verdicts.json")
+	d, code, err := Publish(context.Background(), path, "test", []byte("policy"), evidence, nil, nil, Publisher{}, evidence[7].Path, time.Now(), hook)
+	if err == nil || code != "judgment_publisher_unavailable" || len(d.Verdicts) != 4 || d.ModelFailure != code || d.LastPath != evidence[3].Path {
+		t.Fatal(code, err, d)
+	}
+	p := Read(path, "test", Digest([]byte("policy")), time.Now(), 0)
+	if !p.Answering || len(p.Document.Verdicts) != 4 || p.Document.Publisher != (Publisher{"zai", "glm-5.3-flash"}) {
+		t.Fatal("partial progress lost attestation", p)
+	}
+	calls = 0
+	resumed, code, err := Publish(context.Background(), path, "test", []byte("policy"), evidence[4:], nil, d.Verdicts, d.Publisher, evidence[7].Path, time.Now(), hook)
+	if err != nil || code != "" || len(resumed.Verdicts) != 8 || resumed.LastPath != evidence[7].Path {
+		t.Fatal("partial cursor did not converge", code, err, resumed)
+	}
+
 }

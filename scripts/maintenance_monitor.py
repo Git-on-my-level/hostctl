@@ -11,6 +11,7 @@ import argparse
 import concurrent.futures
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -129,7 +130,7 @@ def _admission_observation(label, row, completed_at, now, enabled):
     started = stamp(admission.get("started_at"))
     if started is None:
         return [label + ":admission_invalid_time"], evidence
-    if outcome in ("admitted", "refused"):
+    if outcome in ("admitted", "refused", "skipped"):
         completed = stamp(admission.get("completed_at"))
         if completed is None or completed < started or completed > now:
             faults.append(label + ":admission_invalid_time")
@@ -137,7 +138,7 @@ def _admission_observation(label, row, completed_at, now, enabled):
             if outcome == "refused":
                 faults.append(label + ":admission_refused:" + code)
             receipt_completed = stamp(completed_at)
-            if receipt_completed is not None and started > receipt_completed:
+            if outcome != "skipped" and receipt_completed is not None and started > receipt_completed:
                 faults.append(label + ":admission_newer_than_receipt")
     elif outcome == "attempted":
         if admission.get("completed_at") not in (None, ""):
@@ -278,6 +279,8 @@ def classify(envelope, host, now):
         last = health_state.get("last", {})
         if not isinstance(last, dict):
             return _unverified_record(host, "activity_invalid_envelope", availability="available")
+        if scope == "" and host.get("storage_slo"):
+            faults.extend(storage_slo_faults(health_state, host["storage_slo"], now))
         # A config update is explicit drift, not permission to certify old work.
         if row.get("prescription_match") != "same":
             faults.append(label + ":prescription_not_current")
@@ -324,6 +327,26 @@ def classify(envelope, host, now):
         record["admission_coverage"] = admission_coverage
         record["admission_evidence"] = admission_evidence[:128]
     return record
+
+
+def storage_slo_faults(state, slo, now):
+    """Receipt-backed SLOs page even if the last stale receipt was green.
+
+    Unknown capacity is a breach, never zero deficit. Scoped receipts cannot
+    satisfy these checks because the caller supplies only the whole-host row.
+    """
+    faults = []
+    last = state.get("last", {})
+    free = last.get("free_bytes_after")
+    if type(free) not in (int, float) or not math.isfinite(free) or free < slo["target_free_gib"] * 2**30:
+        faults.append("storage_slo:free_below_target_or_unknown")
+    success = stamp(state.get("last_success_at"))
+    if success is None or now < success or now-success > slo["success_within_seconds"]:
+        faults.append("storage_slo:successful_run_overdue")
+    failures = state.get("consecutive_failures")
+    if type(failures) is not int or failures > slo["max_consecutive_failures"]:
+        faults.append("storage_slo:failed_run_streak_or_unknown")
+    return faults
 
 
 def _supervisor_command(host):
@@ -671,6 +694,13 @@ def load_config(path):
         for key in ("stale_after_seconds", "max_run_seconds"):
             if type(host[key]) is not int or host[key] <= 0:
                 raise ValueError("expected positive cadence/run budget")
+        if "storage_slo" in host:
+            slo = host["storage_slo"]
+            expected = {"target_free_gib", "success_within_seconds", "max_consecutive_failures"}
+            if (not isinstance(slo, dict) or set(slo) != expected
+                    or any(type(slo[k]) is not int or slo[k] <= 0 for k in expected)
+                    or "" not in scopes):
+                raise ValueError("invalid storage SLO or missing whole-host scope")
         if validate_host is not None:
             validate_host(host)
         elif host.get("receipt_source", "activity") == "wrapper_v1":

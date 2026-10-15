@@ -12,7 +12,7 @@ import (
 	"hostctl/internal/schema"
 )
 
-func TestStorageAutoRecordsLockRefusalWithoutCreatingExecutionReceipt(t *testing.T) {
+func TestStorageAutoRecordsAlreadyRunningSkipWithoutCreatingExecutionReceipt(t *testing.T) {
 	fixture, _ := newMixedEligibilityFixture(t)
 	app := fixture.mutatingApp()
 	storageLockPath := provisionApplyLock(t)
@@ -23,15 +23,26 @@ func TestStorageAutoRecordsLockRefusalWithoutCreatingExecutionReceipt(t *testing
 	defer held.Close()
 
 	envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir, Class: "targets"})
-	if exit != contract.ExitRefusal || envelope.OK || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "apply_lock_unavailable" {
+	if exit != contract.ExitOK || !envelope.OK || len(envelope.Errors) != 0 {
 		t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+	}
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(envelope.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if violations := validator.ValidateJSON("hostctl/storage-auto-result/1.0", data); len(violations) > 0 {
+		t.Fatalf("skip result violates its declared shape: %+v", violations)
 	}
 	store, err := maintenance.ScopedAdmissionStore("targets")
 	if err != nil {
 		t.Fatal(err)
 	}
 	attempt, err := store.Read()
-	if err != nil || attempt.Outcome != "refused" || attempt.Code != "apply_lock_unavailable" || attempt.ExitCode == nil || *attempt.ExitCode != contract.ExitRefusal {
+	if err != nil || attempt.Outcome != "skipped" || attempt.Code != "" || attempt.ExitCode == nil || *attempt.ExitCode != contract.ExitOK {
 		t.Fatalf("admission=%+v err=%v", attempt, err)
 	}
 	execution, err := maintenance.ScopedStore("targets")

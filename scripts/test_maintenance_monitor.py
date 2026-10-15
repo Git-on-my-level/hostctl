@@ -507,3 +507,36 @@ class AlertNoisePolicy(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class StorageSLOTests(unittest.TestCase):
+    def test_capacity_success_and_failure_slos_are_independent(self):
+        now = 1800000000
+        slo = dict(target_free_gib=500, success_within_seconds=7200, max_consecutive_failures=2)
+        state = dict(last=dict(free_bytes_after=500*2**30), last_success_at=datetime.fromtimestamp(now-10, timezone.utc).isoformat(), consecutive_failures=2)
+        self.assertEqual(monitor.storage_slo_faults(state, slo, now), [])
+        for field, value, fault in [("capacity", 499*2**30, "free_below_target"), ("success", None, "successful_run_overdue"), ("failures", 3, "failed_run_streak")]:
+            bad = copy.deepcopy(state)
+            if field == "capacity": bad["last"]["free_bytes_after"] = value
+            elif field == "success": bad["last_success_at"] = value
+            else: bad["consecutive_failures"] = value
+            faults = monitor.storage_slo_faults(bad, slo, now)
+            self.assertEqual(len(faults), 1)
+            self.assertIn(fault, faults[0])
+            self.assertFalse(monitor._digest_only(faults))
+
+    def test_silent_stop_with_previously_green_receipt_pages(self):
+        now = 1800000000
+        slo = dict(target_free_gib=500, success_within_seconds=7200, max_consecutive_failures=2)
+        state = dict(last=dict(free_bytes_after=600*2**30), last_success_at=datetime.fromtimestamp(now-7201, timezone.utc).isoformat(), consecutive_failures=0)
+        faults = monitor.storage_slo_faults(state, slo, now)
+        self.assertEqual(faults, ["storage_slo:successful_run_overdue"])
+        self.assertFalse(monitor._digest_only(faults))
+
+class AdmissionSkipTests(unittest.TestCase):
+    def test_already_running_skip_does_not_look_like_failure(self):
+        now = 1800000000
+        at = datetime.fromtimestamp(now-1, timezone.utc).isoformat()
+        row = dict(admission_verified=True, admission=dict(outcome="skipped", started_at=at, completed_at=at))
+        faults, evidence = monitor._admission_observation("whole_host", row, datetime.fromtimestamp(now-100, timezone.utc).isoformat(), now, True)
+        self.assertEqual(faults, [])
+        self.assertEqual(evidence["outcome"], "skipped")

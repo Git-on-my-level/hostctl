@@ -9,8 +9,18 @@
       "type": "array",
       "items": {
         "type": "object", "additionalProperties": false,
-        "required": ["class", "judged", "matched_candidates", "eligible_candidates", "candidates", "summary"],
+        "required": ["coverage", "class", "judged", "matched_candidates", "eligible_candidates", "candidates", "summary"],
         "properties": {
+          "coverage": {
+            "type":"object","additionalProperties":false,
+            "required":["state","discovery_complete","evaluation_complete","reasons"],
+            "properties":{
+              "state":{"type":"string"},
+              "discovery_complete":{"type":"boolean"},
+              "evaluation_complete":{"type":"boolean"},
+              "reasons":{"type":"array","items":{"type":"string"}}
+            }
+          },
           "class": {"type": "string", "minLength": 1},
           "judged": {"type": "boolean", "description": "whether the class prescribes judgment; predicted rows appear only for judged classes"},
           "matched_candidates": {"type": "integer", "minimum": 0},

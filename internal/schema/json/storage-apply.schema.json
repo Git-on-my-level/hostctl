@@ -233,7 +233,8 @@
             "enum": [
               "already_absent",
               "skipped_gate",
-              "uncertain"
+              "uncertain",
+              "skipped_in_use"
             ],
             "description": "The SPEC section 6 result this action would carry if the run stopped here without a syscall. An act decision is uncertain, never applied, because nothing was performed; applied and failed are unreachable in a dry run."
           },
@@ -284,7 +285,7 @@
     },
     "would_proceed": {
       "type": "boolean",
-      "description": "Whether a mutating apply, run right now, would get as far as its first destructive syscall. This is not summary.would_act, which rolls up the per-action re-check and says nothing about whether apply could start: a plan can validate cleanly and still be refused because the class lock inode was never provisioned. False whenever blockers is non-empty. True is not a promise of success — each action is re-checked again at the moment it is acted on."
+      "description": "Whether a mutating apply, run right now, would get as far as its first destructive syscall. This is not summary.would_act, which rolls up the per-action re-check and says nothing about whether apply could start: a plan can validate cleanly and still be refused because the class lock inode was never provisioned. False whenever blockers is non-empty. True is not a promise of success \u2014 each action is re-checked again at the moment it is acted on."
     },
     "blockers": {
       "type": "array",

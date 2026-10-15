@@ -19,6 +19,10 @@ const SchemaVersion = "1.0"
 const FreshFor = 26 * time.Hour
 
 type Run struct {
+	FreeBytesBefore  *int64          `json:"free_bytes_before,omitempty"`
+	FreeBytesAfter   *int64          `json:"free_bytes_after,omitempty"`
+	TargetFreeBytes  int64           `json:"target_free_bytes,omitempty"`
+	NextAction       string          `json:"next_action,omitempty"`
 	ID               string          `json:"id"`
 	Scope            string          `json:"scope,omitempty"`
 	Phase            string          `json:"phase,omitempty"`
@@ -44,11 +48,14 @@ type State struct {
 	InterruptedRuns       int    `json:"interrupted_runs"`
 }
 type Completion struct {
-	ExitCode                       int
-	BacklogKnown, BacklogRemaining bool
-	Applied                        int
-	ObservedBytes                  int64
-	Details                        *OutcomeDetails
+	FreeBytesBefore, FreeBytesAfter *int64
+	TargetFreeBytes                 int64
+	NextAction                      string
+	ExitCode                        int
+	BacklogKnown, BacklogRemaining  bool
+	Applied                         int
+	ObservedBytes                   int64
+	Details                         *OutcomeDetails
 }
 type Store struct{ Path, LockPath string }
 
@@ -209,6 +216,10 @@ func (s Store) Finish(held *lock.Exclusive, id string, c Completion, now time.Ti
 	state.Last.BacklogRemaining = c.BacklogRemaining
 	state.Last.Applied = c.Applied
 	state.Last.ObservedBytes = c.ObservedBytes
+	state.Last.FreeBytesBefore = c.FreeBytesBefore
+	state.Last.FreeBytesAfter = c.FreeBytesAfter
+	state.Last.TargetFreeBytes = c.TargetFreeBytes
+	state.Last.NextAction = c.NextAction
 	state.Last.Details = c.Details
 	if d := state.Last.Details; d != nil {
 		if d.GateReasons == nil {

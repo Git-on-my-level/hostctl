@@ -20,6 +20,8 @@ const (
 	ResultAlreadyAbsent Result = "already_absent"
 	// SkippedGate: a gate failed at re-check. Never escalated into a deletion.
 	ResultSkippedGate Result = "skipped_gate"
+	// SkippedInUse: a fresh positive activity/claim probe retained the path.
+	ResultSkippedInUse Result = "skipped_in_use"
 	// Uncertain: the journal says the syscall was started but recorded no
 	// outcome. Never assumed applied.
 	ResultUncertain Result = "uncertain"

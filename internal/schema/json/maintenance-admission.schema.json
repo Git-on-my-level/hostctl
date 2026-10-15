@@ -13,14 +13,14 @@
     "config_digest": {"type": "string"},
     "started_at": {"type": "string", "format": "date-time"},
     "completed_at": {"type": "string", "format": "date-time"},
-    "outcome": {"enum": ["attempted", "admitted", "refused"]},
+    "outcome": {"enum": ["attempted", "admitted", "refused", "skipped"]},
     "exit_code": {"type": "integer"},
     "code": {"type": "string", "minLength": 1},
     "storage_lock_path": {"type": "string", "pattern": "^/"}
   },
   "allOf": [
     {
-      "if": {"properties": {"outcome": {"enum": ["admitted", "refused"]}}},
+      "if": {"properties": {"outcome": {"enum": ["admitted", "refused", "skipped"]}}},
       "then": {"required": ["completed_at", "exit_code"]}
     }
   ]

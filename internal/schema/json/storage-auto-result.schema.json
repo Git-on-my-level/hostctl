@@ -2,147 +2,418 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "hostctl/storage-auto-result/1.0",
   "title": "hostctl storage auto result",
-  "description": "Unattended plan-and-apply result. Carries the complete plan artifact (not a file-path identity) plus the same per-action outcomes as a mutating apply. Chosen instead of storage-apply-result.schema.json because that schema requires plan.path as a file and does not include the artifact SPEC §5 requires an unattended run to emit.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "dry_run",
-    "mutated",
-    "plan_origin",
-    "plan",
-    "validation",
-    "lock",
-    "journal",
-    "actions",
-    "summary",
-    "effectiveness",
-    "capability_evidence"
-  ],
-  "properties": {
-    "dry_run": {"const": false},
-    "mutated": {"type": "boolean"},
-    "mutation_uncertain": {"type": "boolean", "description": "Directory removal failed after it was issued; partial target tree or native worktree registration mutation remains possible. Absent means false."},
-    "plan_origin": {"const": "in-process"},
-    "plan": {"$ref": "hostctl/storage-plan/2.0"},
-    "validation": {
+  "description": "Unattended plan-and-apply result. Carries the complete plan artifact (not a file-path identity) plus the same per-action outcomes as a mutating apply. Chosen instead of storage-apply-result.schema.json because that schema requires plan.path as a file and does not include the artifact SPEC \u00a75 requires an unattended run to emit.",
+  "anyOf": [
+    {
       "type": "object",
       "additionalProperties": false,
-      "required": ["passed", "refusals"],
+      "required": [
+        "dry_run",
+        "mutated",
+        "plan_origin",
+        "plan",
+        "validation",
+        "lock",
+        "journal",
+        "actions",
+        "summary",
+        "effectiveness",
+        "capability_evidence"
+      ],
       "properties": {
-        "passed": {"type": "boolean"},
-        "refusals": {
+        "target_free_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next_action": {
+          "enum": [
+            "continue",
+            "hourly",
+            "inspect_no_progress"
+          ]
+        },
+        "dry_run": {
+          "const": false
+        },
+        "mutated": {
+          "type": "boolean"
+        },
+        "mutation_uncertain": {
+          "type": "boolean",
+          "description": "Directory removal failed after it was issued; partial target tree or native worktree registration mutation remains possible. Absent means false."
+        },
+        "plan_origin": {
+          "const": "in-process"
+        },
+        "plan": {
+          "$ref": "hostctl/storage-plan/2.0"
+        },
+        "validation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "passed",
+            "refusals"
+          ],
+          "properties": {
+            "passed": {
+              "type": "boolean"
+            },
+            "refusals": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "code",
+                  "message",
+                  "action_index",
+                  "path"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "action_index": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "path": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "lock": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "acquired",
+            "detail"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "acquired": {
+              "type": "boolean"
+            },
+            "detail": {
+              "type": "string"
+            }
+          }
+        },
+        "journal": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "opened",
+            "closed",
+            "detail",
+            "rotated",
+            "uncertain_prior_actions"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "opened": {
+              "type": "boolean"
+            },
+            "closed": {
+              "type": "boolean"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "rotated": {
+              "type": "boolean"
+            },
+            "retained_path": {
+              "type": "string"
+            },
+            "uncertain_prior_actions": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "actions": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["code", "message", "action_index", "path"],
+            "required": [
+              "index",
+              "path",
+              "operation",
+              "decision",
+              "result",
+              "measured_bytes",
+              "reason"
+            ],
             "properties": {
-              "code": {"type": "string", "minLength": 1},
-              "message": {"type": "string", "minLength": 1},
-              "action_index": {"type": ["integer", "null"], "minimum": 0},
-              "path": {"type": ["string", "null"]}
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "operation": {
+                "enum": [
+                  "remove_file",
+                  "remove_directory"
+                ]
+              },
+              "decision": {
+                "enum": [
+                  "act",
+                  "already_absent",
+                  "skip_gate",
+                  "indeterminate"
+                ]
+              },
+              "result": {
+                "enum": [
+                  "applied",
+                  "already_absent",
+                  "skipped_gate",
+                  "uncertain",
+                  "failed",
+                  "skipped_in_use"
+                ]
+              },
+              "measured_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
-        }
-      }
-    },
-    "lock": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path", "acquired", "detail"],
-      "properties": {
-        "path": {"type": "string"},
-        "acquired": {"type": "boolean"},
-        "detail": {"type": "string"}
-      }
-    },
-    "journal": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path", "opened", "closed", "detail", "rotated", "uncertain_prior_actions"],
-      "properties": {
-        "path": {"type": "string"},
-        "opened": {"type": "boolean"},
-        "closed": {"type": "boolean"},
-        "detail": {"type": "string"},
-        "rotated": {"type": "boolean"},
-        "retained_path": {"type": "string"},
-        "uncertain_prior_actions": {"type": "integer", "minimum": 0}
-      }
-    },
-    "actions": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["index", "path", "operation", "decision", "result", "measured_bytes", "reason"],
-        "properties": {
-          "index": {"type": "integer", "minimum": 0},
-          "path": {"type": "string", "pattern": "^/"},
-          "operation": {"enum": ["remove_file", "remove_directory"]},
-          "decision": {"enum": ["act", "already_absent", "skip_gate", "indeterminate"]},
-          "result": {"enum": ["applied", "already_absent", "skipped_gate", "uncertain", "failed"]},
-          "measured_bytes": {"type": "integer", "minimum": 0},
-          "reason": {"type": "string", "minLength": 1}
-        }
-      }
-    },
-    "summary": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["applied", "already_absent", "skipped_gate", "uncertain", "failed", "measured_reclaimed_bytes", "observed_reclaimed_bytes", "reclaim_tolerance_bytes"],
-      "properties": {
-        "applied": {"type": "integer", "minimum": 0},
-        "already_absent": {"type": "integer", "minimum": 0},
-        "skipped_gate": {"type": "integer", "minimum": 0},
-        "uncertain": {"type": "integer", "minimum": 0},
-        "failed": {"type": "integer", "minimum": 0},
-        "measured_reclaimed_bytes": {"type": "integer", "minimum": 0},
-        "observed_reclaimed_bytes": {"type": "integer", "minimum": 0},
-        "reclaim_tolerance_bytes": {"type": "integer", "minimum": 0}
-      }
-    },
-    "effectiveness": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["free_bytes_before", "free_bytes_after", "protected_reserve_bytes", "below_reserve", "effective"],
-      "properties": {
-        "free_bytes_before": {"type": "integer", "minimum": 0},
-        "free_bytes_after": {"type": "integer", "minimum": 0},
-        "protected_reserve_bytes": {"type": "integer", "minimum": 0},
-        "below_reserve": {"type": "boolean"},
-        "effective": {"type": "boolean"}
-      }
-    },
-    "capability_evidence": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["name", "status", "executable", "probe_state", "probed_at", "valid_until", "constraints"],
-      "properties": {
-        "name": {"const": "class_apply"},
-        "status": {"type": "string", "minLength": 1},
-        "executable": {"type": "boolean"},
-        "probe_state": {"type": "string", "minLength": 1},
-        "probed_at": {"type": "string"},
-        "valid_until": {"type": "string"},
-        "constraints": {
+        },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applied",
+            "already_absent",
+            "skipped_gate",
+            "uncertain",
+            "failed",
+            "measured_reclaimed_bytes",
+            "observed_reclaimed_bytes",
+            "reclaim_tolerance_bytes"
+          ],
+          "properties": {
+            "applied": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "already_absent": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skipped_gate": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uncertain": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "measured_reclaimed_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "observed_reclaimed_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "reclaim_tolerance_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skipped_in_use": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "effectiveness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "free_bytes_before",
+            "free_bytes_after",
+            "protected_reserve_bytes",
+            "below_reserve",
+            "effective"
+          ],
+          "properties": {
+            "free_bytes_before": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "free_bytes_after": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "protected_reserve_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "below_reserve": {
+              "type": "boolean"
+            },
+            "effective": {
+              "type": "boolean"
+            }
+          }
+        },
+        "capability_evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "status",
+            "executable",
+            "probe_state",
+            "probed_at",
+            "valid_until",
+            "constraints"
+          ],
+          "properties": {
+            "name": {
+              "const": "class_apply"
+            },
+            "status": {
+              "type": "string",
+              "minLength": 1
+            },
+            "executable": {
+              "type": "boolean"
+            },
+            "probe_state": {
+              "type": "string",
+              "minLength": 1
+            },
+            "probed_at": {
+              "type": "string"
+            },
+            "valid_until": {
+              "type": "string"
+            },
+            "constraints": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "basis",
+                  "evidence",
+                  "evidence_kind"
+                ],
+                "properties": {
+                  "value": {},
+                  "basis": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "evidence_kind": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "maintenance": {
+          "$ref": "hostctl/maintenance-state/1.0"
+        },
+        "eligibility": {
           "type": "object",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["value", "basis", "evidence", "evidence_kind"],
+            "required": [
+              "state",
+              "matched",
+              "eligible",
+              "blocking_reasons"
+            ],
             "properties": {
-              "value": {},
-              "basis": {"type": "string"},
-              "evidence": {"type": ["string", "null"]},
-              "evidence_kind": {"type": "string"}
+              "state": {
+                "type": "string"
+              },
+              "matched": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "eligible": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "blocking_reasons": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
             }
           }
         }
       }
     },
-    "maintenance": {
-      "$ref": "hostctl/maintenance-state/1.0"
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "reason",
+        "next_action"
+      ],
+      "properties": {
+        "outcome": {
+          "const": "skipped"
+        },
+        "reason": {
+          "const": "already running"
+        },
+        "next_action": {
+          "const": "wait_for_running_apply"
+        }
+      }
     }
-  }
+  ]
 }

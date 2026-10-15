@@ -115,21 +115,32 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	if len(names) == 0 {
 		return envelope, envelope.Fail(contract.ExitRefusal, "judgment_not_configured", "no selected auto class declares judgment", nil)
 	}
+	schedule, saveCursor, err := evaluationSchedule(nil, "judge:"+request.Class, pointerValue(source.Identity.Digest))
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment cursor could not be read", nil)
+	}
+	schedule.Window = judgeHostPassCeiling
 	result := judgeResult{Classes: []judgeClassResult{}}
 	envelope.Result = result
 	// The publisher is needed only for candidates host evidence cannot decide;
 	// its absence is reported after host verdicts are published.
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
+	ctx = scheduledContext(ctx, schedule)
+	names = storageeval.ScheduledClasses(ctx, names)
 	collector := judgment.NewCollector()
 	for _, name := range names {
+		storageeval.BeginScheduledClass(ctx, name)
 		cl := storage.Classes[name]
 		j := cl.Judgment
 		policy, err := judgment.Policy(j.PolicyRoot, j.Policy)
 		if err != nil {
 			return envelope, envelope.Fail(contract.ExitRefusal, "judgment_document_invalid", "the policy could not be read within the config checkout", nil)
 		}
-		report := storageeval.EvaluateContext(ctx, name, cl, a.Now())
+		report := storageeval.EvaluateContext(storageeval.WithDiscoveryOnly(ctx), name, cl, a.Now())
+		if err := saveCursor(); err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment cursor could not be saved", nil)
+		}
 		if report.Truncated || ctx.Err() != nil {
 			reason := "judgment discovery did not complete within its bounds"
 			envelope.Limits.Limited = true
@@ -200,13 +211,6 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if len(pass) > judgeHostPass(total) {
 			pass = pass[:judgeHostPass(total)]
 		}
-		host := []judgment.Verdict{}
-		evidence := []judgment.Evidence{}
-		modelDeferred := 0
-		// The cursor stops before the first candidate deferred for want of a
-		// model slot, so the next run starts there instead of rotating past it.
-		firstDeferred := -1
-		visited := 0
 		hostRules := hostPolicyForClass(cl, a.Now())
 		remote := "origin"
 		if cl.VcsSynced != nil {
@@ -216,26 +220,14 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// scaled window inside the run deadline. Verdicts and model-slot
 		// accounting stay sequential in pass order, so publication is
 		// deterministic and the cursor is stable.
-		collected := collectPassEvidence(ctx, collector, pass, remote)
-		for i, e := range collected {
-			if ctx.Err() != nil {
-				break
-			}
-			visited = i + 1
-			if v, decided := judgment.HostVerdictForPolicy(e, hostRules); decided {
-				host = append(host, v)
-				continue
-			}
-			if len(evidence) >= max {
-				modelDeferred++
-				if firstDeferred < 0 {
-					firstDeferred = i
-				}
-				continue
-			}
-			evidence = append(evidence, e)
-		}
-		limited := visited < total || modelDeferred > 0
+		collectCtx, stopCollect := context.WithTimeout(ctx, 7*time.Minute)
+		collected := collectPassEvidence(collectCtx, collector, pass, remote)
+		stopCollect()
+		window := judgeEvidenceWindow(ctx, collected, hostRules, max)
+		host, evidence := window.Host, window.Model
+		modelDeferred, firstDeferred, visited := window.ModelDeferred, window.FirstDeferred, window.Visited
+		limited := schedule.Deferred || visited < total || modelDeferred > 0 || window.Missing > 0
+
 		if limited {
 			reason := "judgment host pass or max_items capped this run; remaining candidates await the next tick"
 			envelope.Limits.Limited = true
@@ -259,7 +251,9 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				kept = append(kept, v)
 			}
 		}
-		published, code, err := judgment.Publish(ctx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil)
+		publishCtx, stopPublish := context.WithTimeout(context.Background(), 2*time.Minute)
+		published, code, err := judgment.Publish(publishCtx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil)
+		stopPublish()
 		classResult := judgeClassResult{Class: name, Document: j.Document, Candidates: total, Limited: limited, DeferredYoung: deferred, HostDecided: len(host), ModelJudged: len(evidence), ModelDeferred: modelDeferred}
 		hostPaths, modelPaths := map[string]bool{}, map[string]bool{}
 		for _, v := range host {
@@ -269,7 +263,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 			modelPaths[e.Path] = true
 		}
 		for _, v := range published.Verdicts {
-			if hostPaths[v.Path] || (modelPaths[v.Path] && v.Source == judgment.SourceModel && published.ModelFailure == "") {
+			if hostPaths[v.Path] || (modelPaths[v.Path] && v.Source == judgment.SourceModel && v.JudgedAt == published.GeneratedAt) {
 				classResult.Published++
 			} else {
 				classResult.Carried++
@@ -277,7 +271,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		}
 		if err != nil {
 			details := map[string]any{"class": name, "reason": err.Error(), "host_decided": len(host), "model_judged": classResult.ModelJudged, "published": classResult.Published, "carried": classResult.Carried, "document_written": true}
-			message := "the model run failed closed; host verdicts were published"
+			message := "the model run stopped; verified host and completed model sub-batches were published"
 			var publication *judgment.PublicationFailure
 			if errors.As(err, &publication) {
 				if publication.Stage == "checkpoint" {
@@ -293,9 +287,20 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 			if errors.As(err, &failure) {
 				details["publisher_failure"] = failure
 			}
+			classResult.Limited = true
+			result.Limited = true
 			result.Classes = append(result.Classes, classResult)
 			envelope.Result = result
-			return envelope, envelope.Fail(contract.ExitRefusal, code, message, details)
+			exit := contract.ExitRefusal
+			// A transport/output failure in a later sub-batch does not undo
+			// verified model verdicts already written in this run.
+			for _, v := range published.Verdicts {
+				if modelPaths[v.Path] && v.Source == judgment.SourceModel && v.JudgedAt == published.GeneratedAt {
+					exit = contract.ExitPartial
+					break
+				}
+			}
+			return envelope, envelope.Fail(exit, code, message, details)
 		}
 		result.Classes = append(result.Classes, classResult)
 		result.Limited = result.Limited || limited
@@ -328,7 +333,9 @@ func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pas
 				if ctx.Err() != nil {
 					continue
 				}
-				collected[i] = collector.CollectRemote(ctx, pass[i], remote)
+				candidateCtx, stopCandidate := context.WithTimeout(ctx, 45*time.Second)
+				collected[i] = collector.CollectRemote(candidateCtx, pass[i], remote)
+				stopCandidate()
 			}
 		}()
 	}
@@ -440,4 +447,41 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 	}
 	result["findings"] = findings
 	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_judge", Message: "Run hostctl storage judge to publish fresh verified verdicts", Details: map[string]any{"argv": []string{"hostctl", "storage", "judge"}}}, contract.Message{Code: "next_judgment_supervisor", Message: "Use hostctl supervisor plan --operation install, then hostctl supervisor apply --plan PATH; repeat with enable", Details: map[string]any{"argv": []string{"hostctl", "supervisor", "plan", "--operation", "install"}}})
+}
+
+type judgeCollectedWindow struct {
+	Host                                           []judgment.Verdict
+	Model                                          []judgment.Evidence
+	ModelDeferred, FirstDeferred, Visited, Missing int
+}
+
+// Worker cancellation can leave holes: a receiver may be descheduled before
+// its context check while later receivers finish. Preserve every completed
+// observation, and keep the cursor before the earliest hole or model deferral.
+func judgeEvidenceWindow(ctx context.Context, collected []judgment.Evidence, rules judgment.HostPolicy, maxItems int) judgeCollectedWindow {
+	out := judgeCollectedWindow{Host: []judgment.Verdict{}, Model: []judgment.Evidence{}, FirstDeferred: -1}
+	deferAt := func(i int) {
+		if out.FirstDeferred < 0 {
+			out.FirstDeferred = i
+		}
+	}
+	for i, e := range collected {
+		if e.Path == "" {
+			out.Missing++
+			deferAt(i)
+			continue
+		}
+		out.Visited = i + 1
+		if verdict, decided := judgment.HostVerdictForPolicy(e, rules); decided {
+			out.Host = append(out.Host, verdict)
+			continue
+		}
+		if len(out.Model) >= maxItems || ctx.Err() != nil {
+			out.ModelDeferred++
+			deferAt(i)
+			continue
+		}
+		out.Model = append(out.Model, e)
+	}
+	return out
 }

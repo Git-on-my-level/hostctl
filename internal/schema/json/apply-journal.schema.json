@@ -93,7 +93,7 @@
         "type": "object",
         "properties": {
           "result": {
-            "enum": ["applied", "already_absent", "skipped_gate", "uncertain", "failed"]
+            "enum": ["applied", "already_absent", "skipped_gate", "skipped_in_use", "uncertain", "failed"]
           }
         }
       }
