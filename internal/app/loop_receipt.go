@@ -88,7 +88,7 @@ func recordStorageLoop(scope string, r loopReceipt) error {
 		return err
 	}
 	defer held.Close()
-	fd, err := syscall.Open(store, syscall.O_WRONLY|syscall.O_APPEND|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	fd, err := syscall.Open(store, syscall.O_WRONLY|syscall.O_APPEND|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0600)
 	if err != nil {
 		return err
 	}

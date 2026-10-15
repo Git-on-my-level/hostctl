@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -114,5 +115,29 @@ func TestStorageLoopHealthMetricUsesAllSLOs(t *testing.T) {
 	free--
 	if receipt(result).Metrics["storage_slo_met"] != 0 {
 		t.Fatal("below-target sample accepted")
+	}
+}
+
+func TestLoopReceiptRejectsFIFOWithoutHanging(t *testing.T) {
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(testHome, "state"))
+	provisionApplyLock(t)
+	path, err := maintenanceLoopPath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- recordStorageLoop("", loopReceipt{}) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("FIFO accepted as durable ledger")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("FIFO ledger blocked the loop instead of failing closed")
 	}
 }
