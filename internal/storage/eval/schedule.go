@@ -10,13 +10,16 @@ import (
 // The caller persists Last under the existing storage lock before acting on
 // results. Read-only callers can use an ephemeral Schedule without writing.
 type Schedule struct {
-	mu        sync.Mutex
-	orders    map[string]map[string]int
-	started   map[string]int
-	Last      map[string]string
-	Window    int
-	Discovery map[string]*DiscoveryQueue
-	Deferred  bool
+	LastClass    string
+	classOrder   map[string]int
+	classStarted int
+	mu           sync.Mutex
+	orders       map[string]map[string]int
+	started      map[string]int
+	Last         map[string]string
+	Window       int
+	Discovery    map[string]*DiscoveryQueue
+	Deferred     bool
 }
 type scheduleKey struct{}
 
@@ -94,3 +97,39 @@ func reportProgress(ctx context.Context, phase, path string) {
 }
 
 func (s *Schedule) MarkLimited() { s.mu.Lock(); defer s.mu.Unlock(); s.Deferred = true }
+
+// ScheduledClasses rotates the class pool too: a parent deadline must not keep
+// later classes behind the same expensive prefix on every unattended run.
+func ScheduledClasses(ctx context.Context, names []string) []string {
+	s := scheduleFrom(ctx)
+	if s == nil || len(names) == 0 {
+		return names
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ordered := append([]string{}, names...)
+	sort.Strings(ordered)
+	i := sort.Search(len(ordered), func(i int) bool { return ordered[i] > s.LastClass })
+	ordered = append(ordered[i:], ordered[:i]...)
+	s.classOrder = map[string]int{}
+	s.classStarted = -1
+	for i, name := range ordered {
+		s.classOrder[name] = i
+	}
+	return ordered
+}
+func BeginScheduledClass(ctx context.Context, name string) {
+	if ctx.Err() != nil {
+		return
+	}
+	s := scheduleFrom(ctx)
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i, ok := s.classOrder[name]; ok && i > s.classStarted {
+		s.LastClass = name
+		s.classStarted = i
+	}
+}

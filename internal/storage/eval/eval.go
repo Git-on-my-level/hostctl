@@ -570,7 +570,18 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		p := JudgmentProbe(class, now)
 		report.judgment = &p
 	}
-	prefetchTrackedStates(ctx, class, selectable, &report, trackedCache)
+	if schedule := scheduleFrom(parent); schedule != nil {
+		prefetchCtx, stopPrefetch := context.WithTimeout(ctx, evaluationTimeout(class)/3)
+		prefetchTrackedStates(prefetchCtx, class, selectable, &report, trackedCache)
+		prefetchErr := prefetchCtx.Err()
+		stopPrefetch()
+		if prefetchErr != nil {
+			report.Truncated = true
+			schedule.MarkLimited()
+		}
+	} else {
+		prefetchTrackedStates(ctx, class, selectable, &report, trackedCache)
+	}
 
 	// Candidate gates are independent after the one class-wide claim probe. A
 	// bounded worker pool keeps large generated-directory classes from spending
@@ -1203,12 +1214,18 @@ func prefetchTrackedStates(ctx context.Context, class config.Class, selectable [
 	}
 	seen := map[string]struct{}{}
 	for _, path := range selectable {
+		if ctx.Err() != nil {
+			break
+		}
 		probePath := trackedProbePath(path, report)
 		if _, ok := seen[probePath]; ok {
 			continue
 		}
 		seen[probePath] = struct{}{}
 		if _, ok := report.trackedStates[probePath]; !ok {
+			if schedule := scheduleFrom(ctx); schedule != nil {
+				schedule.Started(report.Name, path)
+			}
 			report.trackedStates[probePath] = cache.inspect(ctx, probePath)
 		}
 	}

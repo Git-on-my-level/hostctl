@@ -13,6 +13,7 @@ import (
 )
 
 type evaluationCursor struct {
+	LastClass    string                                 `json:"last_class,omitempty"`
 	ConfigDigest string                                 `json:"config_digest"`
 	Last         map[string]string                      `json:"last"`
 	Discovery    map[string]*storageeval.DiscoveryQueue `json:"discovery,omitempty"`
@@ -49,13 +50,14 @@ func evaluationSchedule(held *lock.Exclusive, scope, digest string) (*storageeva
 	if cursor.ConfigDigest != digest {
 		cursor = evaluationCursor{ConfigDigest: digest}
 	}
-	schedule := &storageeval.Schedule{Last: cursor.Last, Window: 64, Discovery: cursor.Discovery}
+	schedule := &storageeval.Schedule{Last: cursor.Last, Window: 64, Discovery: cursor.Discovery, LastClass: cursor.LastClass}
 	save := func() error {
 		unlock, err := guard()
 		if err != nil {
 			return err
 		}
 		defer unlock()
+		cursor.LastClass = schedule.LastClass
 		cursor.Last = schedule.Last
 		cursor.Discovery = schedule.Discovery
 		return localstate.Write(path, cursor)

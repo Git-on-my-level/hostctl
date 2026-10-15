@@ -79,17 +79,18 @@ func TestEvaluationCursorPersistsAndInvalidatesWithConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.LastClass = "trees"
 	s.Select("trees", []string{"/a", "/b"})
 	s.Started("trees", "/a")
 	if err := save(); err != nil {
 		t.Fatal(err)
 	}
 	next, _, err := evaluationSchedule(held, "auto:trees", "one")
-	if err != nil || next.Last["trees"] != "/a" {
+	if err != nil || next.Last["trees"] != "/a" || next.LastClass != "trees" {
 		t.Fatal(next, err)
 	}
 	changed, _, err := evaluationSchedule(held, "auto:trees", "two")
-	if err != nil || len(changed.Last) != 0 {
+	if err != nil || len(changed.Last) != 0 || changed.LastClass != "" {
 		t.Fatal(changed, err)
 	}
 }

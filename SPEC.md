@@ -2797,7 +2797,11 @@ observed target deficit. Item limits, final gates, and candidate atomicity still
 apply. The prescribed critical threshold alone selects critical age policy.
 
 Unattended candidate-local evaluation uses a persisted rotating window of 64
-candidates per class. The cursor advances past started candidates, including
+candidates per class. The class pool also rotates from its persisted last
+started class, so a whole-run deadline cannot starve later classes behind an
+expensive prefix. Tracked-state prefetch gets at most a third of a class budget,
+reserving time for candidate gates. Starting a prefetch advances scheduling even
+if that probe times out; cancelled probe results never authorize admission. The cursor advances past started candidates, including
 ones whose probes time out, rather than past jobs never started. It wraps, is
 invalidated by a config digest change, and contains names, never gate verdicts.
 Retention policies and retained-candidate sub-actions continue to require their

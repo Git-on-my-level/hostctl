@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+	"time"
 
 	"hostctl/internal/config"
 )
@@ -146,5 +147,45 @@ func TestQueuedDiscoveryMatchesExistingSelectors(t *testing.T) {
 				t.Fatal(new.candidateWorktrees, old.candidateWorktrees)
 			}
 		})
+	}
+}
+
+func TestClassPoolResumesPastStartedClassesAfterParentDeadline(t *testing.T) {
+	s := &Schedule{}
+	ctx, cancel := context.WithCancel(WithSchedule(context.Background(), s))
+	names := []string{"a", "b", "c", "d"}
+	if got := ScheduledClasses(ctx, names); !reflect.DeepEqual(got, names) {
+		t.Fatal(got)
+	}
+	BeginScheduledClass(ctx, "b")
+	BeginScheduledClass(ctx, "a") // concurrent start order
+	cancel()
+	BeginScheduledClass(ctx, "c") // assigned after expiry is not started
+	next := WithSchedule(context.Background(), &Schedule{LastClass: s.LastClass})
+	if got := ScheduledClasses(next, names); !reflect.DeepEqual(got, []string{"c", "d", "a", "b"}) {
+		t.Fatal("class prefix starved later work", got)
+	}
+}
+func TestPrefetchTimeoutAdvancesCandidateAndPreservesGateBudget(t *testing.T) {
+	s := &Schedule{Window: 2}
+	paths := s.Select("artifacts", []string{"/a", "/b"})
+	parent, stop := context.WithTimeout(WithSchedule(context.Background(), s), 5*time.Second)
+	defer stop()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Millisecond)
+	defer cancel()
+	cache := NewTrackedStateCache()
+	cache.pending["/a"] = &trackedStateProbe{done: make(chan struct{})}
+	report := Report{Name: "artifacts"}
+	cl := config.Class{HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "linked_worktrees"}}}
+	prefetchTrackedStates(ctx, cl, paths, &report, cache)
+	if parent.Err() != nil || s.Last["artifacts"] != "/a" {
+		t.Fatal("prefetch consumed gate budget or lost cursor", parent.Err(), s.Last)
+	}
+	if _, ok := report.trackedStates["/b"]; ok {
+		t.Fatal("prefetch visited an unstarted candidate after its deadline")
+	}
+	next := s.Select("artifacts", paths)
+	if next[0] != "/b" {
+		t.Fatal("prefetch restarted the same timed-out path", next)
 	}
 }
