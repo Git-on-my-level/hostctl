@@ -980,6 +980,7 @@ func TestInventoryMatchedSetIsOptInAndPreBudget(t *testing.T) {
 	if exit != contract.ExitOK {
 		t.Fatalf("matched-set inventory exit=%d errors=%v", exit, got.Errors)
 	}
+	validateInventoryResultSchema(t, got.Result)
 	result := got.Result.(map[string]any)
 	raw, ok := result["matched_set"]
 	if !ok {

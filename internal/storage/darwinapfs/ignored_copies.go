@@ -25,6 +25,9 @@ type ignoredCopyAllowance func(rel string) bool
 func (allow ignoredCopyAllowance) covers(rel string) bool { return allow != nil && allow(rel) }
 
 func (a *Adapter) ProbeWorktreeApplySafetyOptions(parent context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
+	policy := model.IgnoredSalvage(parent)
+	policy.Enabled, policy.MaxBytes = options.SalvageIgnored, options.SalvageIgnoredMaxBytes
+	parent = model.WithIgnoredSalvage(parent, policy)
 	return a.probeWorktreeSafetyWith(parent, path, options.Remote, options.Judged, options.IgnoredCopiesOfPrimary)
 }
 
@@ -141,7 +144,10 @@ func (f *ignoredCopyFile) close() {
 // Each component is opened relative to an already-held root and checked after
 // opening. os.Root confines traversal; final O_NOFOLLOW/nonblocking flags also
 // prevent a replaced link or FIFO from becoming a followed/blocking read.
-func openIgnoredCopy(rootPath, rel string) (_ *ignoredCopyFile, ok bool) {
+func openIgnoredCopy(rootPath, rel string) (*ignoredCopyFile, bool) {
+	return openIgnoredCopyBounded(rootPath, rel, maxIgnoredCopyBytes)
+}
+func openIgnoredCopyBounded(rootPath, rel string, maxBytes int64) (_ *ignoredCopyFile, ok bool) {
 	if !filepath.IsAbs(rootPath) || !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return nil, false
 	}
@@ -189,7 +195,7 @@ func openIgnoredCopy(rootPath, rel string) (_ *ignoredCopyFile, ok bool) {
 	if result.before.Mode()&fs.ModeSymlink != 0 {
 		return result, true
 	}
-	if !result.before.Mode().IsRegular() || result.before.Size() < 0 || result.before.Size() > maxIgnoredCopyBytes {
+	if !result.before.Mode().IsRegular() || result.before.Size() < 0 || result.before.Size() > maxBytes {
 		return nil, false
 	}
 	result.file, err = result.parent.OpenFile(result.name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -205,6 +211,11 @@ func openIgnoredCopy(rootPath, rel string) (_ *ignoredCopyFile, ok bool) {
 
 func sameIgnoredCopyState(before, after fs.FileInfo) bool {
 	beforeChange, afterChange := ignoredCopyChangeTime(before), ignoredCopyChangeTime(after)
+	beforeStat, beforeOK := before.Sys().(*syscall.Stat_t)
+	afterStat, afterOK := after.Sys().(*syscall.Stat_t)
+	if !beforeOK || !afterOK || beforeStat.Blocks != afterStat.Blocks || beforeStat.Nlink != afterStat.Nlink {
+		return false
+	}
 	return os.SameFile(before, after) && before.Size() == after.Size() && before.Mode() == after.Mode() && before.ModTime().Equal(after.ModTime()) && !beforeChange.IsZero() && beforeChange.Equal(afterChange)
 }
 func (f *ignoredCopyFile) stable() bool {

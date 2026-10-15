@@ -194,6 +194,11 @@ type Destroy struct {
 	// a tree with tracked modifications be removed. Omission keeps such trees.
 	Salvage     string `json:"salvage,omitempty"`
 	SalvageRoot string `json:"salvage_root,omitempty"`
+	// SalvageIgnored preserves non-generated ignored regular files in the same
+	// verified bundle, excluding credentials. Its independent allocated-byte cap
+	// defaults to 256 MiB; explicit bounds are positive and at most 1 GiB.
+	SalvageIgnored         bool  `json:"salvage_ignored,omitempty"`
+	SalvageIgnoredMaxBytes int64 `json:"salvage_ignored_max_bytes,omitempty"`
 	// IgnorableUntracked lists untracked path patterns that are known agent or
 	// tooling artifacts rather than unique work: a brief directory, a marker
 	// file, build output ignored elsewhere. An untracked set in which every
@@ -814,7 +819,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
-		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "salvage", "salvage_root", "ignorable_untracked", "unique_work_salvage_after_hours"}},
+		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote", "merged_work"}},
 		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds"}},
@@ -835,6 +840,11 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		case "destroy":
 			// The decoded integer uses zero for omission; inspect presence here so
 			// explicit zero cannot silently disable a prescribed salvage age.
+			checkBools(c, object, path, "salvage_ignored")
+			checkIntegers(c, object, path, "salvage_ignored_max_bytes")
+			if raw, present := object["salvage_ignored_max_bytes"]; present && (raw == float64(0) || raw == int64(0) || raw == nil) {
+				c.add("config_value_out_of_range", "salvage_ignored_max_bytes must be positive when present", path+"/salvage_ignored_max_bytes", raw)
+			}
 			if raw, present := object["unique_work_salvage_after_hours"]; present {
 				if raw == nil {
 					c.add("config_type_invalid", "unique_work_salvage_after_hours must be an integer", path+"/unique_work_salvage_after_hours", nil)
@@ -1264,6 +1274,12 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(class.Destroy.IgnoredCopiesOf != "primary_worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignored_copies_of must be primary_worktree", name), classPath+"/destroy/ignored_copies_of", class.Destroy.IgnoredCopiesOf)
 			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignored_copies_of applies only to whole-worktree reclaim", name), classPath+"/destroy/ignored_copies_of", nil)
 		}
+		if d := class.Destroy; d != nil {
+			check(d.SalvageIgnoredMaxBytes < 0 || d.SalvageIgnoredMaxBytes > 1<<30, "config_value_out_of_range", "salvage_ignored_max_bytes must be between 1 and 1073741824 when present", classPath+"/destroy/salvage_ignored_max_bytes", d.SalvageIgnoredMaxBytes)
+			check(d.SalvageIgnoredMaxBytes != 0 && !d.SalvageIgnored, "config_value_invalid", "salvage_ignored_max_bytes requires salvage_ignored", classPath+"/destroy/salvage_ignored_max_bytes", nil)
+			check(d.SalvageIgnored && (d.Salvage != "patch" || d.Scope != "worktree" || class.Handler != "worktree_reclaim"), "config_value_invalid", "salvage_ignored requires whole-worktree patch salvage", classPath+"/destroy/salvage_ignored", nil)
+		}
+
 		if class.Destroy != nil && (class.Destroy.Salvage != "" || class.Destroy.SalvageRoot != "") {
 			d := class.Destroy
 			check(d.Salvage != "patch", "config_value_invalid", fmt.Sprintf("class %s destroy.salvage must be patch", name), classPath+"/destroy/salvage", d.Salvage)

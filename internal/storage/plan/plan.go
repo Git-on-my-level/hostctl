@@ -93,13 +93,14 @@ type ConfigBinding struct {
 }
 
 type ClassCounts struct {
-	MatchedCandidates  int      `json:"matched_candidates"`
-	EligibleCandidates int      `json:"eligible_candidates"`
-	PlannedCandidates  int      `json:"planned_candidates"`
-	PlannedActions     int      `json:"planned_actions"`
-	VanishedCandidates int      `json:"vanished_candidates"`
-	Truncated          bool     `json:"truncated"`
-	TruncationReasons  []string `json:"truncation_reasons"`
+	AdmissionRejections map[string]int `json:"admission_rejections,omitempty"`
+	MatchedCandidates   int            `json:"matched_candidates"`
+	EligibleCandidates  int            `json:"eligible_candidates"`
+	PlannedCandidates   int            `json:"planned_candidates"`
+	PlannedActions      int            `json:"planned_actions"`
+	VanishedCandidates  int            `json:"vanished_candidates"`
+	Truncated           bool           `json:"truncated"`
+	TruncationReasons   []string       `json:"truncation_reasons"`
 }
 
 // BoundedBatch is present only on an unattended bounded-progress artifact.
@@ -264,7 +265,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			return Artifact{}, fmt.Errorf("class %s evaluation is indeterminate", className)
 		}
 		artifact.ClassSelectorDigests[className] = report.SelectorDigest
-		artifact.ClassCounts[className] = ClassCounts{MatchedCandidates: report.MatchedCandidates, EligibleCandidates: report.EligibleCandidates, VanishedCandidates: report.VanishedCandidates, TruncationReasons: []string{}}
+		artifact.ClassCounts[className] = ClassCounts{AdmissionRejections: report.AdmissionRejections, MatchedCandidates: report.MatchedCandidates, EligibleCandidates: report.EligibleCandidates, VanishedCandidates: report.VanishedCandidates, TruncationReasons: []string{}}
 		if input.Pressure != nil {
 			artifact.AgeSelections[className] = eval.SelectAge(input.Storage.Classes[className], input.Pressure)
 		}

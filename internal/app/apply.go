@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hostctl/internal/judgment"
+	"hostctl/internal/storage/darwinapfs"
 	"io"
 	"io/fs"
 	"os"
@@ -661,14 +662,14 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 											safety := prober.ProbeLeftoverWorktreeApplySafety(action.CandidateRoot)
 											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
 										}
-									} else if class.Destroy.IgnoredCopiesOf != "" {
-										options := model.WorktreeSafetyOptions{Judged: class.Judgment != nil, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree"}
+									} else if class.Destroy.IgnoredCopiesOf != "" || class.Destroy.SalvageIgnored {
+										options := model.WorktreeSafetyOptions{Judged: class.Judgment != nil, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
 										if class.VcsSynced != nil {
 											options.Remote = class.VcsSynced.Remote
 										}
 										if prober, available := a.Storage.(StorageWorktreeSafetyOptionsProber); !available {
-											verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter cannot apply destroy.ignored_copies_of"}
-										} else if !options.IgnoredCopiesOfPrimary {
+											verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter cannot apply the prescribed ignored-content safety options"}
+										} else if class.Destroy.IgnoredCopiesOf != "" && !options.IgnoredCopiesOfPrimary {
 											verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: destroy.ignored_copies_of names an unsupported reference"}
 										} else if !options.Judged && options.Remote == "" {
 											verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
@@ -826,6 +827,12 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 											salvageRoot = c.Destroy.SalvageRoot
 											if c.VcsSynced != nil {
 												salvageOpts.Remote = c.VcsSynced.Remote
+											}
+										}
+										if d := current.Storage.Classes[action.Class].Destroy; d.SalvageIgnored {
+											salvageOpts.CaptureIgnored = func(ctx context.Context, path string) (map[string][]byte, error) {
+												ctx = model.WithIgnoredSalvage(ctx, model.IgnoredSalvagePolicy{Enabled: true, MaxBytes: d.SalvageIgnoredMaxBytes})
+												return darwinapfs.CaptureNativeIgnoredSalvage(ctx, path, d.IgnoredCopiesOf == "primary_worktree")
 											}
 										}
 										salvageOpts.BeforeRemove = func(ctx context.Context, path string) error {
@@ -1114,7 +1121,7 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 			return fmt.Errorf("unique untracked content; worktree kept")
 		}
 	}
-	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree"}
+	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
 	if class.VcsSynced != nil {
 		options.Remote = class.VcsSynced.Remote
 	}
@@ -1123,7 +1130,7 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 		safety = prober.ProbeWorktreeApplySafetyOptions(ctx, action.Path, options)
 	} else if prober, ok := a.Storage.(interface {
 		ProbeJudgedWorktreeApplySafety(string) model.ApplySafety
-	}); ok && !options.IgnoredCopiesOfPrimary {
+	}); ok && !options.IgnoredCopiesOfPrimary && !options.SalvageIgnored {
 		safety = prober.ProbeJudgedWorktreeApplySafety(action.Path)
 	} else {
 		return fmt.Errorf("final worktree activity probe unavailable")
@@ -1157,7 +1164,7 @@ func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.So
 	if !ok || class.Destroy == nil {
 		return fmt.Errorf("final content policy unavailable")
 	}
-	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree"}
+	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
 	expected := action.ExpectedAdministrativeRoot
 	if expected == "" {
 		var err error
@@ -1173,7 +1180,7 @@ func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.So
 		safety = prober.ProbeWorktreeApplySafetyOptions(ctx, action.Path, options)
 	} else if prober, ok := a.Storage.(interface {
 		ProbeJudgedWorktreeApplySafety(string) model.ApplySafety
-	}); ok && !options.IgnoredCopiesOfPrimary {
+	}); ok && !options.IgnoredCopiesOfPrimary && !options.SalvageIgnored {
 		safety = prober.ProbeJudgedWorktreeApplySafety(action.Path)
 	} else {
 		return fmt.Errorf("final ignored-content and activity probe unavailable")

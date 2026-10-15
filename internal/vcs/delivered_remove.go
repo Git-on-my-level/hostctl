@@ -139,9 +139,24 @@ func removeDelivered(ctx context.Context, path string, opts SalvageOptions, capt
 		}
 	}
 
+	// Re-read the selected ignored set even when the caller has no adapter
+	// callback. Admission cannot stand in for a post-publication snapshot.
+	if captured != nil && opts.CaptureIgnored != nil {
+		current, err := opts.CaptureIgnored(ctx, path)
+		if err != nil || !sameIgnoredPayload(current, captured.ignored) {
+			return pin, errors.New("ignored content changed after archival; tree kept")
+		}
+	}
 	// No archive, fsync or remote IO follows this final local gate.
 	if opts.FinalContentActivity != nil {
 		if err := opts.FinalContentActivity(ctx, path); err != nil {
+			return pin, err
+		}
+	}
+	// Re-verify the published recovery bytes after the final callback as well:
+	// source agreement with an in-memory capture does not prove its archive exists.
+	if captured != nil {
+		if err := verifyPublishedIgnoredCapture(ctx, path, bundle, *captured); err != nil {
 			return pin, err
 		}
 	}
