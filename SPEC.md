@@ -2105,11 +2105,21 @@ Rate limits persist a shared publisher `reset_at` in owner-only judgment runtime
 state, atomically written under the short admission lock. This is quota evidence,
 not desired state or reclaim admission. Offset-free provider reset timestamps use
 the host local zone; explicit offsets are preserved. A missing, invalid or past
-reset uses a one-hour retry deadline. Concurrent state updates never shorten an
-existing deadline. Until that deadline, every selected class still collects host
+reset uses a one-hour retry deadline. Every stored deadline is bounded to at most
+six hours from the current host clock, including after a backward clock step;
+a newer provider reset replaces the previous deadline even when earlier. Invalid
+persisted state is atomically rewritten to a one-hour deadline with a warning.
+State failures defer model work and surface an operational error while host
+verdict publication continues. Before a model attempt, a one-hour fallback with
+an ownership token is durably armed under the admission lock. Only that attempt
+may clear its fallback; a provider reset supersedes it. A failed reset write or
+crash therefore leaves bounded backoff for later processes. Until that deadline, every selected class still collects host
 evidence and publishes host verdicts, but skips model calls. Results and judgment
 receipts report `skipped_rate_limited` and RFC3339 `reset_at`; skipped candidates
-receive no new model verdict. A skipped needed model pass exits as a refusal and
+receive no new model verdict. Unsubmitted batches after a rate-limit response
+also count as skipped and are excluded from `model_judged`. A deferred model
+pass never advances the publication cursor beyond completed model verdicts.
+A skipped needed model pass exits as a refusal and
 records `model_failure: judgment_publisher_rate_limited`. Host-only work continues
 across selected classes. At the deadline, the next tick may try the model again.
 

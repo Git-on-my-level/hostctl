@@ -399,6 +399,7 @@ func Publish(ctx context.Context, path, authority string, policy []byte, evidenc
 
 func publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, host []Verdict, carry []Verdict, attested Publisher, last string, now time.Time, readStream func([]Evidence) []byte, write func(string, Document) error, options ...PublishOptions) (Document, string, error) {
 	d := Document{Protocol: Protocol, AuthorityID: authority, GeneratedAt: now.UTC().Format(time.RFC3339Nano), TTLSeconds: DefaultTTL, PolicyDigest: Digest(policy), Verdicts: []Verdict{}, LastPath: last}
+	modelPending := len(evidence) > 0
 	skipped := 0
 	if len(options) > 0 && options[0].RateLimitResetAt != "" {
 		skipped = len(evidence)
@@ -445,7 +446,9 @@ func publish(ctx context.Context, path, authority string, policy []byte, evidenc
 				rows, observed, code, modelErr = judgeWithModel(ctx, policy, batch, readStream)
 				var provider *ProviderError
 				if errors.As(modelErr, &provider) && provider.RateLimited && len(options) > 0 && options[0].OnRateLimit != nil {
-					options[0].OnRateLimit(provider)
+					if persistErr := options[0].OnRateLimit(provider); persistErr != nil {
+						modelErr = errors.Join(modelErr, &BackoffPersistenceFailure{Err: persistErr})
+					}
 				}
 			}
 			var failure *PublisherFailure
@@ -469,10 +472,17 @@ func publish(ctx context.Context, path, authority string, policy []byte, evidenc
 		var provider *ProviderError
 		if errors.As(modelErr, &provider) && provider.RateLimited {
 			d.ResetAt = provider.ResetAt
+			for _, abandoned := range batches {
+				d.SkippedRateLimited += len(abandoned)
+			}
+		}
+		var persistence *BackoffPersistenceFailure
+		if errors.As(modelErr, &persistence) {
+			code = "maintenance_state_unavailable"
 		}
 		final := composePublication(d, model, host, carry, attested, modelPublisher, code)
 		final.LastPath = last
-		if len(evidence) > 0 && (len(batches) > 0 || modelErr != nil) {
+		if modelPending && (len(batches) > 0 || modelErr != nil) {
 			// The caller's planned cursor covers the whole evidence window.
 			// Until it is complete, never checkpoint past unpublished model
 			// candidates, even if the process dies before the next batch.

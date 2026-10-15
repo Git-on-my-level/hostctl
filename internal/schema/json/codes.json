@@ -10,7 +10,8 @@
         "judgment_publisher_unavailable",
         "judgment_document_invalid",
         "judgment_publisher_model_mismatch",
-        "judgment_publisher_rate_limited"
+        "judgment_publisher_rate_limited",
+        "maintenance_state_unavailable"
       ]
     },
     "judgment_doctor_failures": {
@@ -1657,6 +1658,11 @@
       "kind": "error",
       "meaning": "The expected publisher reported a rate limit, or the model pass was skipped during a persisted quota backoff. Host verdicts remain publishable. reset_at is the next attempt deadline; skipped_rate_limited counts candidates not submitted.",
       "remediation": "Wait until reset_at before retrying the publisher. A missing or unusable provider reset uses a one-hour backoff."
+    },
+    "judgment_publisher_state_recovered": {
+      "kind": "warning",
+      "meaning": "Invalid persisted publisher quota state or an excessive deadline was replaced with a bounded deadline; host verdict publication continues.",
+      "remediation": "Inspect judgment publisher runtime state and host clock if recovery repeats."
     }
   }
 }

@@ -599,3 +599,74 @@ func TestJudgeRateLimitBackoffKeepsPublishingHostVerdicts(t *testing.T) {
 		}
 	}
 }
+
+func TestJudgeBackoffStateProblemsStillPublishHost(t *testing.T) {
+	for _, kind := range []string{"corrupt", "insecure"} {
+		t.Run(kind, func(t *testing.T) {
+			f, a, path, cl, _ := appJudgmentFixture(t)
+			judgeFixtureOrigin(t, f.root)
+			if err := os.Remove(cl.Judgment.Document); err != nil {
+				t.Fatal(err)
+			}
+			clean := filepath.Join(filepath.Dir(path), "clean")
+			if out, err := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", "clean", clean).CombinedOutput(); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+			if err := os.Chtimes(clean, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := judgment.PublisherBackoff(f.now, nil); err != nil {
+				t.Fatal(err)
+			}
+			dir, err := lock.RuntimeDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			statePath := filepath.Join(dir, "judgment-publisher.json")
+			if kind == "corrupt" {
+				err = os.WriteFile(statePath, []byte(`{"reset_at":`), 0600)
+			} else {
+				err = os.Mkdir(statePath, 0700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			stubDir := t.TempDir()
+			calls := filepath.Join(stubDir, "calls")
+			t.Setenv("JUDGE_CALLS", calls)
+			if err := os.WriteFile(filepath.Join(stubDir, "omp"), []byte("#!/bin/sh\n/usr/bin/printf 'called' > \"$JUDGE_CALLS\"\nexit 1\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", stubDir)
+			for tick := 0; tick < 2; tick++ {
+				env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
+				want := contract.ExitRefusal
+				if kind == "insecure" {
+					want = contract.ExitOperational
+				}
+				if exit != want {
+					t.Fatalf("kind=%s tick=%d exit=%d env=%+v", kind, tick, exit, env)
+				}
+				result, ok := env.Result.(judgeResult)
+				if !ok || len(result.Classes) != 1 || result.Classes[0].SkippedRateLimited != 1 || result.Classes[0].ModelJudged != 0 {
+					t.Fatalf("missing skipped result: %+v", env.Result)
+				}
+				probe := storageeval.JudgmentProbe(cl, f.now)
+				if !probe.Answering || probe.Evaluate(clean).Decision != "reclaim" || probe.Evaluate(path).Decision == "reclaim" {
+					t.Fatalf("host publication blocked: %+v", probe)
+				}
+				if _, err := os.Stat(calls); !os.IsNotExist(err) {
+					t.Fatal("model ran despite state failure")
+				}
+				warned := false
+				for _, w := range env.Warnings {
+					warned = warned || w.Code == "judgment_publisher_state_recovered"
+				}
+				if warned != (kind == "corrupt" && tick == 0) {
+					t.Fatalf("incorrect recovery warning: %+v", env.Warnings)
+				}
+				f.now = f.now.Add(20 * time.Minute)
+			}
+		})
+	}
+}

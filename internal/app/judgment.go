@@ -255,34 +255,48 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 			}
 		}
 		backoff, backoffErr := judgment.PublisherBackoff(a.Now(), nil)
-		if backoffErr != nil {
-			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment publisher backoff could not be read", nil)
-		}
-		options := judgment.PublishOptions{OnRateLimit: func(provider *judgment.ProviderError) {
-			backoff, backoffErr = judgment.PublisherBackoff(a.Now(), provider)
-			if backoffErr == nil {
-				provider.ResetAt = backoff.ResetAt
+		recovered := backoff.Recovered
+		attemptID := ""
+		if backoffErr == nil && !backoff.Active(a.Now()) && len(evidence) > 0 {
+			var allowed bool
+			backoff, allowed, backoffErr = judgment.BeginPublisherAttempt(a.Now())
+			recovered = recovered || backoff.Recovered
+			if allowed {
+				attemptID = backoff.AttemptID
 			}
+		}
+		if recovered && backoffErr == nil {
+			envelope.Warnings = append(envelope.Warnings, contract.Warn("judgment_publisher_state_recovered", "invalid or excessive publisher backoff was bounded and atomically rewritten", map[string]any{"class": name, "reset_at": backoff.ResetAt}))
+		}
+		options := judgment.PublishOptions{OnRateLimit: func(provider *judgment.ProviderError) error {
+			backoff, backoffErr = judgment.PublisherBackoff(a.Now(), provider)
+			provider.ResetAt = backoff.ResetAt
+			return backoffErr
 		}}
-		if backoff.Active(a.Now()) {
+		// Our own pre-armed fallback permits this attempt; any other active
+		// deadline (including a failed state transaction) defers model work.
+		if attemptID == "" && backoff.Active(a.Now()) {
 			options.RateLimitResetAt = backoff.ResetAt
 		}
 		publishCtx, stopPublish := context.WithTimeout(context.Background(), 2*time.Minute)
 		published, code, err := judgment.Publish(publishCtx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil, options)
 		stopPublish()
+		failureCode := code
 		var provider *judgment.ProviderError
 		_ = errors.As(err, &provider)
-		if backoffErr != nil {
-			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment publisher backoff could not be saved after rate limiting", nil)
+		if attemptID != "" && backoffErr == nil {
+			backoffErr = judgment.FinishPublisherAttempt(a.Now(), attemptID)
 		}
-		classResult := judgeClassResult{Class: name, Document: j.Document, Candidates: total, Limited: limited, DeferredYoung: deferred, HostDecided: len(host), ModelJudged: len(evidence), ModelDeferred: modelDeferred}
+		if backoffErr != nil {
+			failureCode = "maintenance_state_unavailable"
+			err = errors.Join(err, &judgment.BackoffPersistenceFailure{Err: backoffErr})
+		}
+		classResult := judgeClassResult{Class: name, Document: j.Document, Candidates: total, Limited: limited, DeferredYoung: deferred, HostDecided: len(host), ModelJudged: len(evidence) - published.SkippedRateLimited, ModelDeferred: modelDeferred}
 		classResult.SkippedRateLimited = published.SkippedRateLimited
-		if backoff.Active(a.Now()) {
+		if backoff.Active(a.Now()) && (attemptID == "" || (provider != nil && provider.RateLimited) || backoffErr != nil) {
 			classResult.ResetAt = backoff.ResetAt
 		}
-		if classResult.SkippedRateLimited > 0 {
-			classResult.ModelJudged = 0
-		}
+
 		hostPaths, modelPaths := map[string]bool{}, map[string]bool{}
 		for _, v := range host {
 			hostPaths[v.Path] = true
@@ -335,14 +349,18 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 					break
 				}
 			}
-			if code == "judgment_publisher_rate_limited" {
-				reportedExit := envelope.Fail(exit, code, message, details)
+			if failureCode == "judgment_publisher_rate_limited" || backoffErr != nil {
+				if backoffErr != nil {
+					exit = contract.ExitOperational
+					message = "publisher backoff state failed; model work stopped"
+				}
+				reportedExit := envelope.Fail(exit, failureCode, message, details)
 				if reportedExit > publisherExit {
 					publisherExit = reportedExit
 				}
 				continue
 			}
-			return envelope, envelope.Fail(exit, code, message, details)
+			return envelope, envelope.Fail(exit, failureCode, message, details)
 		}
 		result.Classes = append(result.Classes, classResult)
 		result.Limited = result.Limited || limited
@@ -351,7 +369,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	if result.Limited {
 		reason := "judgment host pass or max_items capped this run; remaining candidates await the next tick"
 		if publisherExit != contract.ExitOK {
-			reason = "judgment model pass rate limited; host verdicts published and remaining model candidates await reset_at"
+			reason = "judgment model pass deferred by quota or state failure; host verdicts published and remaining model candidates await reset_at"
 		}
 		envelope.Limits.Limited = true
 		envelope.Limits.Reason = &reason
