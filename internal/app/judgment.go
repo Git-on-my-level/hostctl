@@ -208,13 +208,6 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if len(pass) > judgeHostPass(total) {
 			pass = pass[:judgeHostPass(total)]
 		}
-		host := []judgment.Verdict{}
-		evidence := []judgment.Evidence{}
-		modelDeferred := 0
-		// The cursor stops before the first candidate deferred for want of a
-		// model slot, so the next run starts there instead of rotating past it.
-		firstDeferred := -1
-		visited := 0
 		hostRules := hostPolicyForClass(cl, a.Now())
 		remote := "origin"
 		if cl.VcsSynced != nil {
@@ -227,25 +220,11 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		collectCtx, stopCollect := context.WithTimeout(ctx, 7*time.Minute)
 		collected := collectPassEvidence(collectCtx, collector, pass, remote)
 		stopCollect()
-		for i, e := range collected {
-			if e.Path == "" {
-				break
-			}
-			visited = i + 1
-			if v, decided := judgment.HostVerdictForPolicy(e, hostRules); decided {
-				host = append(host, v)
-				continue
-			}
-			if len(evidence) >= max || ctx.Err() != nil {
-				modelDeferred++
-				if firstDeferred < 0 {
-					firstDeferred = i
-				}
-				continue
-			}
-			evidence = append(evidence, e)
-		}
-		limited := visited < total || modelDeferred > 0
+		window := judgeEvidenceWindow(ctx, collected, hostRules, max)
+		host, evidence := window.Host, window.Model
+		modelDeferred, firstDeferred, visited := window.ModelDeferred, window.FirstDeferred, window.Visited
+		limited := visited < total || modelDeferred > 0 || window.Missing > 0
+
 		if limited {
 			reason := "judgment host pass or max_items capped this run; remaining candidates await the next tick"
 			envelope.Limits.Limited = true
@@ -454,4 +433,41 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 	}
 	result["findings"] = findings
 	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_judge", Message: "Run hostctl storage judge to publish fresh verified verdicts", Details: map[string]any{"argv": []string{"hostctl", "storage", "judge"}}}, contract.Message{Code: "next_judgment_supervisor", Message: "Use hostctl supervisor plan --operation install, then hostctl supervisor apply --plan PATH; repeat with enable", Details: map[string]any{"argv": []string{"hostctl", "supervisor", "plan", "--operation", "install"}}})
+}
+
+type judgeCollectedWindow struct {
+	Host                                           []judgment.Verdict
+	Model                                          []judgment.Evidence
+	ModelDeferred, FirstDeferred, Visited, Missing int
+}
+
+// Worker cancellation can leave holes: a receiver may be descheduled before
+// its context check while later receivers finish. Preserve every completed
+// observation, and keep the cursor before the earliest hole or model deferral.
+func judgeEvidenceWindow(ctx context.Context, collected []judgment.Evidence, rules judgment.HostPolicy, maxItems int) judgeCollectedWindow {
+	out := judgeCollectedWindow{Host: []judgment.Verdict{}, Model: []judgment.Evidence{}, FirstDeferred: -1}
+	deferAt := func(i int) {
+		if out.FirstDeferred < 0 {
+			out.FirstDeferred = i
+		}
+	}
+	for i, e := range collected {
+		if e.Path == "" {
+			out.Missing++
+			deferAt(i)
+			continue
+		}
+		out.Visited = i + 1
+		if verdict, decided := judgment.HostVerdictForPolicy(e, rules); decided {
+			out.Host = append(out.Host, verdict)
+			continue
+		}
+		if len(out.Model) >= maxItems || ctx.Err() != nil {
+			out.ModelDeferred++
+			deferAt(i)
+			continue
+		}
+		out.Model = append(out.Model, e)
+	}
+	return out
 }
