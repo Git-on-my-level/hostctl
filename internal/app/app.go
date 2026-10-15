@@ -854,12 +854,11 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 		}
 		sort.Slice(retained, func(i, j int) bool { return retained[i]["path"].(string) < retained[j]["path"].(string) })
 		entry := map[string]any{
-			"name":                 name,
-			"matched_candidates":   report.MatchedCandidates,
-			"eligible_candidates":  report.EligibleCandidates,
-			"admission_rejections": report.AdmissionRejections,
-			"matched_paths":        matchedPaths,
-			"eligible_paths":       eligiblePaths,
+			"name":                name,
+			"matched_candidates":  report.MatchedCandidates,
+			"eligible_candidates": report.EligibleCandidates,
+			"matched_paths":       matchedPaths,
+			"eligible_paths":      eligiblePaths,
 			// paths is the storage-inventory/1.0 compatibility alias. New
 			// consumers use the explicitly named populations above.
 			"paths":    append([]string{}, matchedPaths...),
@@ -869,6 +868,11 @@ func matchedSetResult(reports map[string]storageeval.Report) map[string]any {
 		// authority said, and "retained: active_claim:indeterminate" repeated
 		// N times does not say whether the authority is absent, stale, or
 		// simply silent about these paths.
+		// Match omitempty on the doctor/receipt projections: nil and empty
+		// counts carry no additional admission evidence.
+		if len(report.AdmissionRejections) != 0 {
+			entry["admission_rejections"] = report.AdmissionRejections
+		}
 		if report.ActiveClaim != nil {
 			entry["active_claim"] = report.ActiveClaim
 		}

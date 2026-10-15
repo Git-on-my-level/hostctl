@@ -625,6 +625,15 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 	}
 	branch, _ := salvageGit(ctx, path, "symbolic-ref", "-q", "--short", "HEAD")
 	headText := strings.TrimSpace(string(head))
+	commonOut, err := salvageGit(ctx, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", capture, err
+	}
+	common := strings.TrimSpace(string(commonOut))
+	if !filepath.IsAbs(common) || strings.ContainsAny(common, "\r\n\x00") {
+		return "", capture, errors.New("salvage restore repository path is ambiguous")
+	}
+
 	suffix := make([]byte, 4)
 	if _, err := rand.Read(suffix); err != nil {
 		return "", capture, err
@@ -647,7 +656,7 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		PatchSHA256: digestHex(capture.patch),
 		PatchSize:   int64(len(capture.patch)),
 		Untracked:   []SalvageFile{},
-		Restore:     "If worktree/ exists, keep its registration and use git worktree move to restore the complete tree, including later writes. Otherwise: keep refs/hostctl/reclaimed/ pins; removed-artifacts/ holds the original artifact inodes and may include later writes. Restore those alongside the verified snapshot: git worktree add <dir> " + headText + " && git -C <dir> apply --index tracked.patch && cp -R untracked/. <dir>/",
+		Restore:     "If worktree/ exists, keep its registration and use git worktree move to restore the complete tree, including later writes. Otherwise: keep refs/hostctl/reclaimed/ pins; removed-artifacts/ holds the original artifact inodes and may include later writes. Restore those alongside the verified snapshot.",
 	}
 	if len(capture.commits.commits) != 0 {
 		manifest.Remote = opts.Remote
@@ -655,7 +664,7 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		manifest.CommitsBase = capture.commits.base
 		manifest.CommitsPatchSHA256 = digestHex(capture.commits.patch)
 		manifest.CommitsPatchSize = int64(len(capture.commits.patch))
-		manifest.Restore += " (unique commits: git apply commits.patch from " + capture.commits.base + ")"
+		manifest.Restore += " Unique commits are also preserved in commits.patch relative to " + capture.commits.base + "; the command restores the captured HEAD directly."
 	}
 	marker := []byte("hostctl-retained-worktree/1\n")
 	if err := writeSalvageSynced(filepath.Join(tmp, RetainedRecoveryMarker), marker, syncFile); err != nil {
@@ -697,9 +706,17 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		}
 		manifest.Ignored = append(manifest.Ignored, SalvageFile{Path: rel, Size: int64(len(data)), SHA256: digestHex(data)})
 	}
-	if len(manifest.Ignored) != 0 {
-		manifest.Restore += " && cp -R ignored/. <dir>/"
+	restoreSteps := []string{salvageShellQuote(gittool.Path) + " --git-dir " + salvageShellQuote(common) + " worktree add --detach -- <dir> " + salvageShellQuote(headText)}
+	if len(capture.patch) != 0 {
+		restoreSteps = append(restoreSteps, salvageShellQuote(gittool.Path)+" -C <dir> apply --index - < tracked.patch")
 	}
+	if len(manifest.Untracked) != 0 {
+		restoreSteps = append(restoreSteps, "cp -R untracked/. <dir>/")
+	}
+	if len(manifest.Ignored) != 0 {
+		restoreSteps = append(restoreSteps, "cp -R ignored/. <dir>/")
+	}
+	manifest.Restore += " Run from this bundle directory, replacing <dir> with a shell-quoted absolute destination:\n" + strings.Join(restoreSteps, " && ")
 	encoded, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return "", capture, err
@@ -1022,4 +1039,8 @@ func verifyPublishedIgnoredCapture(ctx context.Context, candidate, bundle string
 		}
 	}
 	return checkIdentity()
+}
+
+func salvageShellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }

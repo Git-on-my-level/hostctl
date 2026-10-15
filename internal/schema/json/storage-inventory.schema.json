@@ -35,6 +35,7 @@
               "name": {"type": "string", "minLength": 1},
               "matched_candidates": {"type": "integer", "minimum": 0},
               "eligible_candidates": {"type": "integer", "minimum": 0},
+              "admission_rejections": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
               "paths": {"type": "array", "description": "Deprecated storage-inventory/1.0 compatibility alias; byte-for-byte equal to matched_paths.", "items": {"type": "string", "minLength": 1}},
               "matched_paths": {"type": "array", "description": "Complete pre-eligibility class matches; discovery coverage only, never mutation-target parity.", "items": {"type": "string", "minLength": 1}},
               "eligible_paths": {"type": "array", "description": "Complete post-gate candidates hostctl would plan; the mutation-target population used for parity.", "items": {"type": "string", "minLength": 1}},
