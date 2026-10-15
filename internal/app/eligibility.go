@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	storageeval "hostctl/internal/storage/eval"
+	storageplan "hostctl/internal/storage/plan"
 )
 
 type classEligibility struct {
@@ -26,7 +27,16 @@ func eligibilityCounts(reports map[string]storageeval.Report) map[string]classEl
 				continue
 			}
 			seen[c.Path] = true
-			code, _, _ := strings.Cut(c.Reason, ":")
+			code, detail, _ := strings.Cut(c.Reason, ":")
+			if code == "active_claim" {
+				verdict, rest, _ := strings.Cut(detail, ":")
+				code = "active_claim_" + verdict
+				if verdict == "indeterminate" {
+					if cause, _, _ := strings.Cut(rest, ":"); strings.HasPrefix(cause, "active_claim_") {
+						code = cause
+					}
+				}
+			}
 			if code == "" {
 				code = "unspecified"
 			}
@@ -35,25 +45,47 @@ func eligibilityCounts(reports map[string]storageeval.Report) map[string]classEl
 		if missing := report.MatchedCandidates - report.EligibleCandidates - len(seen); missing > 0 {
 			reasons["evaluation_not_completed"] += missing
 		}
-		// Keep the most common reasons with deterministic tie breaking. Preserve
-		// the remainder's count explicitly rather than silently dropping it.
-		keys := make([]string, 0, len(reasons))
-		for key := range reasons {
-			keys = append(keys, key)
-		}
-		sort.Slice(keys, func(i, j int) bool {
-			if reasons[keys[i]] == reasons[keys[j]] {
-				return keys[i] < keys[j]
-			}
-			return reasons[keys[i]] > reasons[keys[j]]
-		})
-		if len(keys) > 20 {
-			for _, key := range keys[20:] {
-				reasons["other"] += reasons[key]
-				delete(reasons, key)
-			}
-		}
+		limitBlockingReasons(reasons)
 		out[name] = classEligibility{report.State, report.MatchedCandidates, report.EligibleCandidates, reasons}
 	}
 	return out
+}
+
+// Eligible remains the pre-plan gate result. Budget deferrals are reported
+// separately from safety refusals and never relabel a passed claim gate.
+func addPlanningBlockers(eligibility map[string]classEligibility, artifact storageplan.Artifact) {
+	for name, counts := range artifact.ClassCounts {
+		item, ok := eligibility[name]
+		if !ok {
+			continue
+		}
+		for reason, count := range counts.DeferredReasons {
+			item.BlockingReasons[reason] += count
+		}
+		limitBlockingReasons(item.BlockingReasons)
+		eligibility[name] = item
+	}
+}
+
+func limitBlockingReasons(reasons map[string]int) {
+	// Keep the most common reasons with deterministic tie breaking. Preserve
+	// the remainder's count explicitly rather than silently dropping it.
+	keys := make([]string, 0, len(reasons))
+	for key := range reasons {
+		if key != "other" {
+			keys = append(keys, key)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if reasons[keys[i]] == reasons[keys[j]] {
+			return keys[i] < keys[j]
+		}
+		return reasons[keys[i]] > reasons[keys[j]]
+	})
+	if len(keys) > 20 {
+		for _, key := range keys[20:] {
+			reasons["other"] += reasons[key]
+			delete(reasons, key)
+		}
+	}
 }

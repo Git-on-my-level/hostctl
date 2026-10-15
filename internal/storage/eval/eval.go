@@ -407,6 +407,7 @@ func EvaluateContextWithAdmissionGates(parent context.Context, name string, clas
 }
 
 func evaluateContextWithGates(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGate GeneratedFixtureGate, ignoredGate WorktreeIgnoredContentGate, nativeAdmission bool) Report {
+	started := time.Now()
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -569,7 +570,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 	if err := ctx.Err(); err != nil {
 		markContextFailure(&report, err)
 	} else {
-		probe = askClaimAuthority(class, now, &report)
+		probe = askClaimAuthority(class, ObservationTime(parent, now.Add(time.Since(started))), &report)
 	}
 
 	// Artifact candidates in one staged worktree share their tracked-state
@@ -1330,7 +1331,11 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		answer := probe.Evaluate(path)
 		report.ActiveClaim.Outcomes[string(answer.Verdict)]++
 		if answer.Verdict != claims.Passed {
-			c.Reason = "active_claim:" + string(answer.Verdict) + ":" + answer.Reason
+			c.Reason = "active_claim:" + string(answer.Verdict) + ":"
+			if answer.Code != "" {
+				c.Reason += answer.Code + ":"
+			}
+			c.Reason += answer.Reason
 			return c, false, false, nil
 		}
 	}

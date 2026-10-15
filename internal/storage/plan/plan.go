@@ -349,7 +349,8 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 		sortPaths(paths, candidatePaths, sizes, class.Eligibility, artifact.selectionOrder)
 		classItems := 0
 		classBytes := int64(0)
-		for _, path := range unique(paths) {
+		orderedPaths := unique(paths)
+		for pathIndex, path := range orderedPaths {
 			var actions []Action
 			var err error
 			destroysWorktree := class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree"
@@ -369,12 +370,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 				// Unknown total bytes cannot fit a finite byte ceiling. Defer
 				// this whole candidate and keep planning its smaller siblings.
 				limitClass(&artifact, className, CandidateMeasurementOverflow)
-				counts := artifact.ClassCounts[className]
-				if counts.DeferredReasons == nil {
-					counts.DeferredReasons = map[string]int{}
-				}
-				counts.DeferredReasons[CandidateMeasurementOverflow]++
-				artifact.ClassCounts[className] = counts
+				countDeferredCandidates(&artifact, className, CandidateMeasurementOverflow, []string{path}, candidatePaths)
 				continue
 			}
 			if err != nil {
@@ -513,6 +509,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 					// and say so with its own reason: the budget is too small for this
 					// target rather than merely used up.
 					limitClass(&artifact, className, "candidate_exceeds_limit")
+					countDeferredCandidates(&artifact, className, "candidate_exceeds_limit", []string{path}, candidatePaths)
 					continue
 				}
 			}
@@ -526,11 +523,13 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 				}
 				if !wasCollapsed || classItems+len(actions) > artifact.Limits.MaxActionItems {
 					limitClass(&artifact, className, "max_action_items")
+					countDeferredCandidates(&artifact, className, "max_action_items", orderedPaths[pathIndex:], candidatePaths)
 					break
 				}
 			}
 			if classBytes+expansionBytes > artifact.Limits.MaxActionBytes {
 				limitClass(&artifact, className, "max_action_bytes")
+				countDeferredCandidates(&artifact, className, "max_action_bytes", orderedPaths[pathIndex:], candidatePaths)
 				break
 			}
 			artifact.Actions = append(artifact.Actions, actions...)
@@ -933,4 +932,18 @@ func orderCandidateGroupsByBytes(actions []Action, storage *config.Storage) {
 	for _, group := range groups {
 		offset += copy(actions[offset:], group.actions)
 	}
+}
+
+func countDeferredCandidates(artifact *Artifact, className, reason string, paths []string, candidates map[string]struct{}) {
+	counts := artifact.ClassCounts[className]
+	for _, path := range paths {
+		if _, ok := candidates[path]; !ok {
+			continue
+		}
+		if counts.DeferredReasons == nil {
+			counts.DeferredReasons = map[string]int{}
+		}
+		counts.DeferredReasons[reason]++
+	}
+	artifact.ClassCounts[className] = counts
 }

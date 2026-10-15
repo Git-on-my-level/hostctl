@@ -1156,6 +1156,11 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	if parent == nil {
 		parent = context.Background()
 	}
+	started := time.Now()
+	clockContext := parent
+	parent = storageeval.WithObservationClock(parent, func() time.Time {
+		return storageeval.ObservationTime(clockContext, now.Add(time.Since(started)))
+	})
 	// A class deadline is not a whole-run deadline. Automatic supplies a parent
 	// so eight classes at their permitted 10-minute evaluations cannot hold the
 	// storage lock for more than an hour. Read commands pass Background.

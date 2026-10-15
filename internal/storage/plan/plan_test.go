@@ -285,6 +285,56 @@ func TestDirectoryUnitIncompleteMeasurementCannotUnderchargeBudget(t *testing.T)
 	}
 }
 
+func TestMeasurementOverflowCountsOnlyEligibleCandidateRoots(t *testing.T) {
+	previous := directoryUnitMeasureLimit
+	directoryUnitMeasureLimit = 1
+	t.Cleanup(func() { directoryUnitMeasureLimit = previous })
+	for _, eligible := range []bool{false, true} {
+		name := "retained_sub_action"
+		if eligible {
+			name = "eligible_candidate"
+		}
+		t.Run(name, func(t *testing.T) {
+			retained := t.TempDir()
+			target := filepath.Join(retained, "build")
+			if err := os.Mkdir(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"a", "b", "c"} {
+				if err := os.WriteFile(filepath.Join(target, name), []byte("x"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{SubActions: []config.SubAction{{Type: "prune_matching_descendants", RelativeGlobs: []string{"build"}}}}}
+			report := eval.Report{Name: "cache", State: "healthy", MatchedCandidates: 1}
+			wantDeferred := 0
+			if eligible {
+				report.EligibleCandidates = 1
+				report.Candidates = []eval.Candidate{{Path: target}}
+				wantDeferred = 1
+			} else {
+				report.Retained = []eval.Candidate{{Path: retained, Reason: "active_claim:claimed:owner"}}
+			}
+			storage := &config.Storage{Classes: map[string]config.Class{"cache": class}}
+			storage.Plans.MaxAgeMinutes = 30
+			storage.Automatic.MaxItems, storage.Automatic.MaxBytesGiB = 10, 1
+			artifact, err := Build(BuildInput{HostID: "fixture", Now: time.Now(), Source: testPlanSource(), Storage: storage, Reports: map[string]eval.Report{"cache": report}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Both unknown-size targets stay deferred and visibly truncate the plan.
+			// Only the eligible root may contribute to candidate eligibility metrics.
+			if len(artifact.Actions) != 0 || !artifact.Limits.Truncated || !reflect.DeepEqual(artifact.Limits.Reasons, []string{CandidateMeasurementOverflow}) {
+				t.Fatalf("incomplete measurement must still withhold the target: %+v", artifact)
+			}
+			counts := artifact.ClassCounts["cache"]
+			if counts.DeferredReasons[CandidateMeasurementOverflow] != wantDeferred || counts.EligibleCandidates != wantDeferred || counts.PlannedCandidates != 0 {
+				t.Fatalf("sub-action counted as an eligible-candidate deferral: %+v", counts)
+			}
+		})
+	}
+}
+
 // TestRemainingBudgetNeverSlicesATargetExpansion is the regression for a plan
 // this repository actually produced: on m4-air the scratch-tmp budget ran out
 // part-way through a candidate holding several hundred descendants, so the plan
