@@ -1999,16 +1999,21 @@ The new judgment path in evaluation, apply and auto reads documents and local
 state only. It holds no destructive storage lock during publication. One fetch
 per owning common Git directory establishes containment by the prescribed remote; uncertain or
 missing remote evidence cannot produce reclaim. Evidence uses directory mtime
-and inode apparent size, bounded Git status, HEAD and ahead/behind; it never
-recursively measures a worktree or its build directories. Policy bytes and their
-digest accompany the evidence. A cap sets envelope `limits.limited` and result
-`limited`; the next run rotates past the last published batch. The complete
+and inode apparent size, bounded Git status, HEAD and ahead/behind. Separately,
+judge scheduling ranks candidates by bounded apparent regular-file bytes, using
+four workers, at most 100000 entries and one second per tree within a shared
+thirty-second sizing phase. An incomplete measurement is a lower bound, counted
+in `size_measurements_incomplete` and envelope/result limits; it never supplies
+an admission byte charge, a state binding, or model evidence. New/expired
+candidates are measured before existing answers. Policy bytes and their digest
+accompany the evidence. A cap sets envelope `limits.limited` and result `limited`;
+the next run resumes from the verdicts actually published. The complete
 successful observed provider and model must match the publisher contract;
 substitutions fail closed.
 
 Local binding is bounded to 30 seconds, 4 MiB per Git metadata read or raw
 index, 64 MiB aggregate index/file bytes and 20000 Git-reported dirty paths.
-Clean trees do not trigger a recursive filesystem walk. Dirty captures hash
+Local binding of clean trees does not trigger a recursive filesystem walk. Dirty captures hash
 raw bytes through descriptors anchored to the root and every parent directory,
 without following symlinks; index bytes distinguish staged and unstaged state.
 Two captures must agree, and descriptor identity, size, mode, mtime and ctime
@@ -2048,21 +2053,27 @@ explicit judgment publication, never in evaluation or destructive admission.
 Slots are spent only where a verdict can be used. A candidate whose self age
 cannot reach the class's age floor before a verdict issued now expires is not
 judged and is counted in result `deferred_young`. A candidate that already holds
-an unexpired reclaim verdict whose state binding still matches is not re-judged.
+an unexpired reclaim, retain, or non-transient uncertain verdict whose state
+binding still matches a fresh local snapshot is not re-judged or fetched again.
 Instead, each publication carries such verdicts, for candidates still
 discovered, into the new document unchanged, with their original per-verdict
 `judged_at`; the result counts them in `carried`. A verdict expires at its own
 `judged_at` plus the lesser of the document TTL and `max_age_seconds`, even
 inside a fresh document, so carrying never renews admission; a document whose
 TTL is shorter than the one being written carries nothing. All fresh decisions
-are carried for coverage; only reclaim skips re-judging. Changed local state
-invalidates retained and uncertain diagnostics too. A failed model run publishes
+are carried for coverage. A failed local snapshot cannot establish an unchanged
+state, and changed local state invalidates retained and uncertain diagnostics too. A failed model run publishes
 no new model reclaim, while host decisions and previously attested decisions
 may survive with their original lifetime. A model mismatch drops every carried
 model decision. A `judged_at` later than its document is invalid.
 
 Host evidence decides what needs no judgment. Each run collects host evidence
-for a bounded rotating window of at most 150 candidates. From that evidence
+for a priority window that scales with the backlog from 150 to at most 600
+candidates. Missing and expired verdicts precede transient evidence retries,
+which precede existing valid decisions; ties use descending observed apparent
+bytes, then canonical path. Discovery-only gate evaluation does not impose a
+separate candidate count window before this ordering. Pins, claims and all
+other discovery/admission gates remain unchanged. From that evidence
 alone, and marked `source: host`:
 - incomplete evidence (a fetch, containment or local probe failed) is
   `uncertain`, because a reclaim could not be reconciled against it anyway;
@@ -2074,11 +2085,50 @@ alone, and marked `source: host`:
 
 Only candidates with concluded work, prescribed-remote evidence and local
 changes go to the publisher, and
-`max_items` bounds that set alone. The rotation cursor stops before the first
-candidate deferred for want of a model slot. A document whose every verdict is
+`max_items` bounds that set alone. Completed host and model verdicts are the
+durable coverage checkpoint: a publisher deadline leaves unfinished candidates
+ahead of completed rows in the next run, irrespective of legacy `last_path`.
+Under unchanged state and successful evidence/publication, N model candidates
+converge in ceil(N / max_items) runs, subject to the explicit collection and
+publication deadlines. A document whose every verdict is
 host-decided is attested by the publisher `hostctl`/`host-evidence-v1`. When
 model verdicts are present, the attested model publisher must match, either
 from this run or, for carried model verdicts, from the run that produced them.
+
+Incomplete host evidence is a retryable diagnostic, never reclaim, including
+local reads, remote fetches, default-branch and pull-request probes, ancestry,
+and remote identity changes during collection. The unsupported-prescribed-name
+diagnostic requires a configuration change and is not retryable. Legacy host
+rows with those controlled reasons are recognized too. The first failure is
+retried on the next eligible invocation without waiting for verdict TTL.
+Optional per-verdict `transient_failures` (1 through 16) and `retry_after`
+record scheduling evidence in the existing judgment document. Only repeat
+failures on the same path with equal non-empty state digests back off: one
+minute, doubling to a fifteen-minute ceiling. A changed or unknown binding
+resets both the failure count and cooldown; absence of a binding cannot prove
+that a path still names the same tree. A success
+clears both fields; no expired retry deadline or old failure can establish
+reclaim without a fresh complete evidence collection. Missing retry metadata
+permits retry; malformed or excessive metadata refuses the document. Model
+output cannot set host retry metadata. Retry state never renews a carried
+verdict's original `judged_at`, and no new desired-state store is introduced.
+Four collection workers bound concurrent fetch/evidence work, with at most one
+fetch per common repository and effective remote identity per invocation.
+
+Judge class results add `matched`, `coverage_known`, `unevaluated_remaining`,
+`transient_remaining`, `transient_retries`, `transient_deferred`,
+`unchanged_carried`, and `size_measurements_incomplete`. `matched` covers the
+selector's entire matched set, including candidates withheld by other gates.
+`unevaluated_remaining` counts paths absent or expired in the readable written
+judgment document; `transient_remaining` counts unexpired retryable host rows.
+Unavailable publication evidence sets `coverage_known: false` and counts every
+matched path as unevaluated. `transient_retries` counts prior failures actually
+collected again; `transient_deferred` counts paths skipped by their own repeat
+failure cooldown. These metrics survive publisher failure and describe the
+actual readable document, including partial checkpoints. Pins and age gates
+may leave unevaluated paths intentionally; zero unevaluated alone is not a
+health verdict while transient failures remain. Existing refusal/partial exit
+semantics and per-row safety gates are unchanged.
 
 Before waiting for the model, the publisher atomically checkpoints any fresh
 and carried host decisions with host attestation. Carried host timestamps stay
@@ -2958,7 +3008,7 @@ readable. Missing or malformed referenced parts refuse admission.
 
 The judge performs a discovery-only evaluation before its independent host
 collector, without repeating admission preservation or ignored-content probes.
-Fresh carried reclaim verdicts still require unchanged local state and preserve
+Fresh carried decisions require unchanged local state to skip re-judging and preserve
 their original expiry. Host verdicts for contained/delivered work and exact-head
 merged-PR proof do not consume model slots. Host collection has a seven-minute
 phase budget, 45 seconds per candidate, and a separate two-minute publication
