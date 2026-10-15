@@ -263,6 +263,7 @@
           "type": "integer",
           "minimum": 0
         },
+        "estimated_measurements": {"type": "integer", "minimum": 0, "description": "Number of applied actions contributing estimated lower bounds; when positive measured_reclaimed_bytes is a lower bound"},
         "measured_reclaimed_bytes": {
           "type": "integer",
           "minimum": 0

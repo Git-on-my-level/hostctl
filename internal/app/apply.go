@@ -206,15 +206,16 @@ type mutatingActionReport struct {
 }
 
 type mutatingApplySummary struct {
-	Applied        int   `json:"applied"`
-	AlreadyAbsent  int   `json:"already_absent"`
-	SkippedGate    int   `json:"skipped_gate"`
-	SkippedInUse   int   `json:"skipped_in_use"`
-	Uncertain      int   `json:"uncertain"`
-	Failed         int   `json:"failed"`
-	MeasuredBytes  int64 `json:"measured_reclaimed_bytes"`
-	ObservedBytes  int64 `json:"observed_reclaimed_bytes"`
-	ToleranceBytes int64 `json:"reclaim_tolerance_bytes"`
+	Applied               int   `json:"applied"`
+	AlreadyAbsent         int   `json:"already_absent"`
+	SkippedGate           int   `json:"skipped_gate"`
+	SkippedInUse          int   `json:"skipped_in_use"`
+	Uncertain             int   `json:"uncertain"`
+	Failed                int   `json:"failed"`
+	MeasuredBytes         int64 `json:"measured_reclaimed_bytes"`
+	EstimatedMeasurements int   `json:"estimated_measurements,omitempty"`
+	ObservedBytes         int64 `json:"observed_reclaimed_bytes"`
+	ToleranceBytes        int64 `json:"reclaim_tolerance_bytes"`
 }
 
 type applyEffectiveness struct {
@@ -1531,6 +1532,9 @@ func addMutatingSummary(summary *mutatingApplySummary, report mutatingActionRepo
 	case apply.ResultApplied:
 		summary.Applied++
 		summary.MeasuredBytes += report.MeasuredBytes
+		if report.MeasurementEstimated {
+			summary.EstimatedMeasurements++
+		}
 	case apply.ResultAlreadyAbsent:
 		summary.AlreadyAbsent++
 	case apply.ResultSkippedGate:
@@ -1586,7 +1590,8 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "free space could not be re-probed after successful removals"
 		} else if result.Effectiveness.BelowReserve && (result.Summary.Applied == 0 || result.Summary.ObservedBytes == 0) && !(len(result.Actions) > 0 && result.Summary.SkippedInUse == len(result.Actions)) {
 			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "the run applied no reclaim action or reclaimed no observed free space while below the protected reserve"
-		} else if result.Summary.Applied > 0 && difference > result.Summary.ToleranceBytes {
+		} else if result.Summary.Applied > 0 && difference > result.Summary.ToleranceBytes &&
+			(result.Summary.EstimatedMeasurements == 0 || result.Summary.MeasuredBytes > result.Summary.ObservedBytes) {
 			// Journaled bytes and the free-space delta measure different things on a
 			// copy-on-write filesystem: clones share extents, purgeable space and
 			// snapshots defer release, and concurrent writers move the baseline for
@@ -1594,11 +1599,18 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 			// reclaim because those numbers disagree — the disagreement is reported,
 			// with its numbers, and the ineffective_reclaim verdict stays reserved
 			// for runs that freed nothing observable where it mattered.
+			message := "journaled reclaimed bytes and the observed free-space change disagree beyond tolerance"
+			if result.Summary.EstimatedMeasurements > 0 {
+				// Observed reclaim above a lower bound is compatible with it.
+				// Only a lower bound above the observed delta can diverge.
+				message = "estimated lower bound of reclaimed bytes exceeds the observed free-space change beyond tolerance"
+			}
 			envelope.Warnings = append(envelope.Warnings, contract.Message{
 				Code:    "reclaim_measurement_divergence",
-				Message: "journaled reclaimed bytes and the observed free-space change disagree beyond tolerance",
+				Message: message,
 				Details: map[string]any{
 					"measured_reclaimed_bytes": result.Summary.MeasuredBytes,
+					"estimated_measurements":   result.Summary.EstimatedMeasurements,
 					"observed_reclaimed_bytes": result.Summary.ObservedBytes,
 					"reclaim_tolerance_bytes":  result.Summary.ToleranceBytes,
 					"difference_bytes":         difference,
@@ -1652,6 +1664,7 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "ineffective_reclaim", Message: message, Details: map[string]any{
 				"applied":                  result.Summary.Applied,
 				"measured_reclaimed_bytes": result.Summary.MeasuredBytes,
+				"estimated_measurements":   result.Summary.EstimatedMeasurements,
 				"observed_reclaimed_bytes": result.Summary.ObservedBytes,
 				"free_bytes_before":        result.Effectiveness.FreeBytesBefore,
 				"free_bytes_after":         result.Effectiveness.FreeBytesAfter,

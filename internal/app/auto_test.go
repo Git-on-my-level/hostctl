@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
@@ -546,5 +548,72 @@ func TestPlanningUsesCompleteSuppliedEvaluationWithoutRediscovery(t *testing.T) 
 	input.Reports = map[string]storageeval.Report{"targets": {Name: "different-class", State: "healthy"}}
 	if mismatched := projectStoragePlan(input, nil); mismatched.Err == nil || mismatched.Available {
 		t.Fatalf("mismatched report accepted: %+v", mismatched)
+	}
+}
+
+func TestStorageAutoEstimatedMeasurementsMatchSchemaAndDiscloseSummaryBasis(t *testing.T) {
+	for _, observed := range []int64{0, 8 << 20} {
+		t.Run(fmt.Sprint(observed), func(t *testing.T) {
+			fixture, _ := newMixedEligibilityFixture(t)
+			app := fixture.mutatingApp()
+			provisionApplyLock(t)
+			for _, name := range []string{"keep", "gone", "swapped", "blocked"} {
+				for _, file := range []string{"leaf", "second"} {
+					if err := os.WriteFile(filepath.Join(fixture.targets, name, file), []byte(strings.Repeat("x", 1<<20)), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			free := int64(500 << 30)
+			app.Storage.(*supportedApplyStorage).freeBytes = &free
+			calls := 0
+			app.ApplyMeasure = func(ctx context.Context, path string, _ os.FileInfo, unit bool) (int64, error) {
+				if !unit {
+					t.Fatal("expected directory-unit accounting")
+				}
+				calls++
+				if calls == 4 {
+					free += observed
+				}
+				// Exercise mixed complete counts and real typed overflow, rather than
+				// constructing an estimated result after the fact.
+				bound := 1
+				if calls%2 == 0 {
+					bound = 10
+				}
+				return boundedfs.Measure(ctx, path, bound)
+			}
+			envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+			if exit != contract.ExitOK {
+				t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+			}
+			result := autoResultOf(t, envelope)
+			assertAutoResultMatchesSchema(t, result)
+			if result.Summary.Applied != 4 || result.Summary.EstimatedMeasurements != 2 || result.Summary.MeasuredBytes != 6<<20 {
+				t.Fatalf("summary lost lower-bound basis: %+v", result.Summary)
+			}
+			estimated := 0
+			for _, action := range result.Actions {
+				if action.MeasurementEstimated {
+					estimated++
+				}
+			}
+			if estimated != result.Summary.EstimatedMeasurements {
+				t.Fatalf("action/summary disagreement: %+v", result)
+			}
+			warnings := 0
+			for _, warning := range envelope.Warnings {
+				if warning.Code != "reclaim_measurement_divergence" {
+					continue
+				}
+				warnings++
+				if !strings.Contains(warning.Message, "estimated lower bound") || warning.Details["estimated_measurements"] != 2 {
+					t.Fatalf("warning presented estimate as complete: %+v", warning)
+				}
+			}
+			if (observed == 0 && warnings != 1) || (observed > 0 && warnings != 0) {
+				t.Fatalf("lower-bound divergence warnings=%d observed=%d", warnings, observed)
+			}
+		})
 	}
 }

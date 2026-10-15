@@ -2802,8 +2802,14 @@ This tightens the earlier directory-unit partial-sizing behavior. Ranking may
 use a partial size because it grants no removal authority. Apply-time accounting
 may use a partial count after entry overflow without vetoing an already admitted
 removal: the action receipt sets `measurement_estimated:true` and its reason and
-durable journal detail label `measured_bytes` as an estimated lower bound. This
-estimate never replaces the complete plan byte charge. Accounting I/O errors,
+durable journal detail label `measured_bytes` as an estimated lower bound.
+Apply and auto summaries expose `estimated_measurements`, counting applied
+estimated actions; a positive count labels `measured_reclaimed_bytes` as a lower
+bound. Divergence and ineffective-reclaim details carry this count too. A
+lower-bound divergence warning explicitly names that basis and is emitted only
+when the lower bound exceeds observed reclaim beyond tolerance, never merely
+because observed reclaim exceeds the lower bound. The accounting estimate
+never replaces the complete plan byte charge. Accounting I/O errors,
 depth overflow and deadline expiry retain their explicit skip behavior. Every
 final identity, liveness, content, credential and preservation gate still runs
 immediately before mutation; inability to finish retains the candidate for a

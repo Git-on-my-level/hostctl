@@ -137,6 +137,10 @@ func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T
 					t.Fatalf("removed administration still present: %v", err)
 				}
 				if scenario == "native_estimated" {
+					assertMutatingResultMatchesSchema(t, r)
+					if r.Summary.EstimatedMeasurements != 1 {
+						t.Fatalf("summary lost estimate: %+v", r.Summary)
+					}
 					if !r.Actions[0].MeasurementEstimated || !strings.Contains(r.Actions[0].Reason, "estimated lower bound") {
 						t.Fatalf("unlabelled estimate: %+v", r.Actions[0])
 					}
