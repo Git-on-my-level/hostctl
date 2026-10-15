@@ -203,13 +203,17 @@ def reload_agents(home, binary, run=subprocess.run):
         run(["/bin/launchctl", "bootout", unit], check=True, capture_output=True, text=True, timeout=15)
         run(["/bin/launchctl", "bootstrap", domain, str(path)], check=True, capture_output=True, text=True, timeout=15)
         run(["/bin/launchctl", "kickstart", unit], check=True, capture_output=True, text=True, timeout=15)
+        spawn_deadline = time.monotonic() + 5
         for attempt in range(25):
-            after = run(["/bin/launchctl", "print", unit], check=True, capture_output=True, text=True, timeout=15)
+            remaining = spawn_deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"agent {unit} did not prove a successful spawn within 5s")
+            after = run(["/bin/launchctl", "print", unit], check=True, capture_output=True, text=True, timeout=remaining)
             if any(s in after.stdout.lower() for s in ("spawn failed", "needs lwcr update", "last exit code = 78")):
                 raise RuntimeError(f"agent {unit} still has a spawn failure after re-bootstrap")
             if "state = running" in after.stdout or (re.search(r"\bruns = [1-9][0-9]*", after.stdout) and "last exit code = 0" in after.stdout):
                 break
-            time.sleep(0.2)
+            time.sleep(min(0.2, max(0, spawn_deadline - time.monotonic())))
         else:
             raise RuntimeError(f"agent {unit} did not prove a successful spawn within 5s")
         print(f"install: re-bootstrapped and verified {unit}")
