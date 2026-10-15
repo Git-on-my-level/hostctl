@@ -25,6 +25,11 @@ import (
 )
 
 const SchemaVersion = "2.0"
+
+// CandidateMeasurementOverflow defers an unknown-size directory unit without
+// blocking a bounded batch of completely measured siblings.
+const CandidateMeasurementOverflow = "candidate_measurement_overflow"
+
 const classPlanTimeout = 2 * time.Minute
 
 // ScopeAdministrative marks the deregistration half of a whole-worktree
@@ -93,6 +98,7 @@ type ConfigBinding struct {
 }
 
 type ClassCounts struct {
+	DeferredReasons     map[string]int `json:"deferred_reasons,omitempty"`
 	AdmissionRejections map[string]int `json:"admission_rejections,omitempty"`
 	MatchedCandidates   int            `json:"matched_candidates"`
 	EligibleCandidates  int            `json:"eligible_candidates"`
@@ -186,16 +192,19 @@ type Artifact struct {
 }
 
 type BuildInput struct {
-	HostID         string
-	AdapterID      string
-	AdapterVersion string
-	HostctlVersion string
-	Now            time.Time
-	Source         contract.Config
-	Storage        *config.Storage
-	Capabilities   contract.CapabilitySet
-	Reports        map[string]eval.Report
-	Pressure       *eval.PressureEvidence
+	// MeasureDirectory is a deterministic accounting test seam; production uses
+	// the bounded streaming measurement below. It never supplies a safety verdict.
+	MeasureDirectory func(context.Context, string) (int64, error)
+	HostID           string
+	AdapterID        string
+	AdapterVersion   string
+	HostctlVersion   string
+	Now              time.Time
+	Source           contract.Config
+	Storage          *config.Storage
+	Capabilities     contract.CapabilitySet
+	Reports          map[string]eval.Report
+	Pressure         *eval.PressureEvidence
 	// Acknowledgements are the operator confirmations presented for review
 	// classes, keyed by class name, already restricted to candidates that
 	// still pass the class's gates and still have the identity that was
@@ -221,6 +230,10 @@ func Build(input BuildInput) (Artifact, error) {
 func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 	if parent == nil {
 		parent = context.Background()
+	}
+	measure := input.MeasureDirectory
+	if measure == nil {
+		measure = apparentTreeBytesContext
 	}
 	ctx, cancel := context.WithTimeout(parent, planningTimeout(input.Storage))
 	defer cancel()
@@ -329,7 +342,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 				paths = append(paths, subPaths...)
 			}
 		}
-		sizes, err := selectionSizes(ctx, report.Candidates, class, class.Eligibility, artifact.selectionOrder)
+		sizes, err := selectionSizesUsing(ctx, report.Candidates, class, class.Eligibility, artifact.selectionOrder, measure)
 		if err != nil {
 			return Artifact{}, fmt.Errorf("class %s selection sizes: %w", className, err)
 		}
@@ -348,9 +361,21 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			// administrative actions retain their existing per-entry form.
 			planDirectoryUnit := class.Handler == "worktree_artifacts" || class.Handler == "bounded_tree" || destroysWorktree
 			if planDirectoryUnit {
-				actions, err = expandRootContext(ctx, className, path, &report)
+				actions, err = expandRootContextUsing(ctx, className, path, &report, measure)
 			} else {
 				actions, err = expandContext(ctx, className, path, &report)
+			}
+			if planDirectoryUnit && boundedfs.EntryLimit(err) {
+				// Unknown total bytes cannot fit a finite byte ceiling. Defer
+				// this whole candidate and keep planning its smaller siblings.
+				limitClass(&artifact, className, CandidateMeasurementOverflow)
+				counts := artifact.ClassCounts[className]
+				if counts.DeferredReasons == nil {
+					counts.DeferredReasons = map[string]int{}
+				}
+				counts.DeferredReasons[CandidateMeasurementOverflow]++
+				artifact.ClassCounts[className] = counts
+				continue
 			}
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s target %s: %w", className, path, err)
@@ -428,7 +453,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 				if _, isCandidate := candidatePaths[path]; !collapsible || !isCandidate {
 					return false, nil
 				}
-				unit, unitErr := expandRootContext(ctx, className, path, &report)
+				unit, unitErr := expandRootContextUsing(ctx, className, path, &report, measure)
 				if unitErr != nil {
 					return false, fmt.Errorf("class %s target %s directory unit: %w", className, path, unitErr)
 				}
@@ -571,16 +596,22 @@ func sortPaths(paths []string, candidatePaths map[string]struct{}, sizes map[str
 // for whole-worktree self-age stores the directory inode's size, a lower
 // bound; ranking by that field ties siblings and falls back to path order.
 func selectionSizes(ctx context.Context, candidates []eval.Candidate, class config.Class, eligibility, order string) (map[string]int64, error) {
+	return selectionSizesUsing(ctx, candidates, class, eligibility, order, apparentTreeBytesContext)
+}
+
+func selectionSizesUsing(ctx context.Context, candidates []eval.Candidate, class config.Class, eligibility, order string, measure func(context.Context, string) (int64, error)) (map[string]int64, error) {
 	sizes := make(map[string]int64, len(candidates))
 	measureTree := order == selectionOrderLargest && eligibility == "auto" &&
 		class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" && class.Age.Source == "self"
 	for _, candidate := range candidates {
 		size := candidate.SizeBytes
 		if measureTree {
-			measured, err := apparentTreeBytesContext(ctx, candidate.Path)
-			if err != nil {
+			measured, err := measure(ctx, candidate.Path)
+			if err != nil && !boundedfs.EntryLimit(err) {
 				return nil, fmt.Errorf("measure %s: %w", candidate.Path, err)
 			}
+			// A lower bound may rank candidates, but admission below requires
+			// a complete measurement before charging the byte budget.
 			size = measured
 		}
 		sizes[candidate.Path] = size
@@ -593,6 +624,10 @@ func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
 }
 
 func expandRootContext(ctx context.Context, class, root string, report *eval.Report) ([]Action, error) {
+	return expandRootContextUsing(ctx, class, root, report, apparentTreeBytesContext)
+}
+
+func expandRootContextUsing(ctx context.Context, class, root string, report *eval.Report, measure func(context.Context, string) (int64, error)) ([]Action, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -614,7 +649,7 @@ func expandRootContext(ctx context.Context, class, root string, report *eval.Rep
 	device := strconv.FormatUint(uint64(stat.Dev), 10)
 	size := info.Size()
 	if info.IsDir() {
-		walked, walkErr := apparentTreeBytesContext(ctx, root)
+		walked, walkErr := measure(ctx, root)
 		if walkErr != nil {
 			return nil, walkErr
 		}
@@ -635,9 +670,9 @@ func apparentTreeBytes(root string) (int64, error) {
 	return apparentTreeBytesContext(context.Background(), root)
 }
 
-// ponytail: production stays MaxEntries; tests lower this to prove a complete
-// directory unit can still be planned when the walk is incomplete.
-var directoryUnitMeasureLimit = boundedfs.MaxEntries
+// Tests lower this to prove an incomplete measurement cannot undercharge
+// the automatic byte budget.
+var directoryUnitMeasureLimit = boundedfs.MaxWorktreeEntries
 
 func apparentTreeBytesContext(ctx context.Context, root string) (int64, error) {
 	var total int64
@@ -658,12 +693,9 @@ func apparentTreeBytesContext(ctx context.Context, root string) (int64, error) {
 		total += info.Size()
 		return nil
 	})
-	if boundedfs.EntryLimit(err) {
-		return total, nil
-	}
 	if err != nil {
 		if errors.Is(err, boundedfs.ErrLimit) {
-			return 0, fmt.Errorf("measure directory unit %s: traversal_limit_exceeded: %w", root, err)
+			return total, fmt.Errorf("measure directory unit %s: traversal_limit_exceeded: %w", root, err)
 		}
 		return 0, fmt.Errorf("measure directory unit %s: %w", root, err)
 	}

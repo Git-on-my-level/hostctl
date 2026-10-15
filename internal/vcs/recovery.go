@@ -14,6 +14,9 @@ import (
 // It protects published salvage even if a different class selects its parent.
 const RetainedRecoveryMarker = ".hostctl-retained-worktree"
 
+// Tests lower the complete safety scope budget to exercise fail-closed overflow.
+var recoveryEntryLimit = boundedfs.MaxWorktreeEntries
+
 // CheckRetainedRecoveryContext refuses deleting a recovery, anything within
 // it, or a directory containing one. Unknown filesystem state fails closed.
 func CheckRetainedRecoveryContext(ctx context.Context, path string) error {
@@ -52,7 +55,7 @@ func CheckRetainedRecoveryContext(ctx context.Context, path string) error {
 	if !info.IsDir() {
 		return nil
 	}
-	return boundedfs.Walk(ctx, path, boundedfs.MaxEntries, 128, func(_ string, entry fs.DirEntry, err error) error {
+	return boundedfs.Walk(ctx, path, recoveryEntryLimit, boundedfs.MaxDepth, func(_ string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

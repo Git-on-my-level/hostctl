@@ -2,6 +2,8 @@ package vcs
 
 import (
 	"context"
+	"errors"
+	"hostctl/internal/boundedfs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,5 +32,30 @@ func TestRetainedRecoveryCannotBeDeletedByAnotherClass(t *testing.T) {
 	safe := t.TempDir()
 	if err := CheckRetainedRecoveryContext(context.Background(), safe); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRecoverySafetyBudgetNeverAdmitsPartialTree(t *testing.T) {
+	previous := recoveryEntryLimit
+	recoveryEntryLimit = 1
+	t.Cleanup(func() { recoveryEntryLimit = previous })
+	root := t.TempDir()
+	for _, name := range []string{"one", "two"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("unique"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := CheckRetainedRecoveryContext(context.Background(), root); !boundedfs.EntryLimit(err) {
+		t.Fatalf("partial recovery probe admitted: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := CheckRetainedRecoveryContext(ctx, root); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled probe admitted: %v", err)
+	}
+	for _, name := range []string{"one", "two"} {
+		if b, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(b) != "unique" {
+			t.Fatalf("refused tree changed: %q %v", b, err)
+		}
 	}
 }

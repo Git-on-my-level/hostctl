@@ -195,25 +195,27 @@ type mutatingJournalReport struct {
 }
 
 type mutatingActionReport struct {
-	Index         int    `json:"index"`
-	Path          string `json:"path"`
-	Operation     string `json:"operation"`
-	Decision      string `json:"decision"`
-	Result        string `json:"result"`
-	MeasuredBytes int64  `json:"measured_bytes"`
-	Reason        string `json:"reason"`
+	Index                int    `json:"index"`
+	Path                 string `json:"path"`
+	Operation            string `json:"operation"`
+	Decision             string `json:"decision"`
+	Result               string `json:"result"`
+	MeasuredBytes        int64  `json:"measured_bytes"`
+	MeasurementEstimated bool   `json:"measurement_estimated,omitempty"`
+	Reason               string `json:"reason"`
 }
 
 type mutatingApplySummary struct {
-	Applied        int   `json:"applied"`
-	AlreadyAbsent  int   `json:"already_absent"`
-	SkippedGate    int   `json:"skipped_gate"`
-	SkippedInUse   int   `json:"skipped_in_use"`
-	Uncertain      int   `json:"uncertain"`
-	Failed         int   `json:"failed"`
-	MeasuredBytes  int64 `json:"measured_reclaimed_bytes"`
-	ObservedBytes  int64 `json:"observed_reclaimed_bytes"`
-	ToleranceBytes int64 `json:"reclaim_tolerance_bytes"`
+	Applied               int   `json:"applied"`
+	AlreadyAbsent         int   `json:"already_absent"`
+	SkippedGate           int   `json:"skipped_gate"`
+	SkippedInUse          int   `json:"skipped_in_use"`
+	Uncertain             int   `json:"uncertain"`
+	Failed                int   `json:"failed"`
+	MeasuredBytes         int64 `json:"measured_reclaimed_bytes"`
+	EstimatedMeasurements int   `json:"estimated_measurements,omitempty"`
+	ObservedBytes         int64 `json:"observed_reclaimed_bytes"`
+	ToleranceBytes        int64 `json:"reclaim_tolerance_bytes"`
 }
 
 type applyEffectiveness struct {
@@ -577,7 +579,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 				measureCtx, cancelMeasure := applyDeadlineContext(applyParent, measureTimeout)
 				measuredBytes, measureErr := a.measureReclaimable(measureCtx, action.Path, info, directoryUnit)
 				cancelMeasure()
-				if measureErr != nil {
+				measurementEstimated := boundedfs.EntryLimit(measureErr)
+				if measureErr != nil && !measurementEstimated {
 					report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
 					if isApplyTimeout(measureErr) {
 						report.Reason = applyTimeoutReason("bounded measurement", measureErr)
@@ -896,6 +899,20 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								}
 							}
 						}
+						// This complete safety walk is a gate, not an attempted
+						// removal. Budget/deadline exhaustion keeps the whole tree.
+						if err := vcs.CheckRetainedRecoveryContext(applyParent, action.Path); err != nil {
+							if cancelRemove != nil {
+								cancelRemove()
+							}
+							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+							if isApplyTimeout(err) {
+								report.Reason = applyTimeoutReason("retained recovery safety probe", err)
+							} else {
+								report.Reason = "retained recovery safety probe incomplete: " + err.Error()
+							}
+							break
+						}
 						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
 						if recordErr == nil {
 							recordErr = journal.Append(started)
@@ -918,10 +935,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								refusalDigest = snap.StateDigest
 							}
 						}
-						removeErr := vcs.CheckRetainedRecoveryContext(applyParent, action.Path)
-						if removeErr == nil {
-							removeErr = doRemove(action.Path)
-						}
+						removeErr := doRemove(action.Path)
 						if cancelRemove != nil {
 							cancelRemove()
 						}
@@ -935,6 +949,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						} else {
 							result.Mutated = true
 							report.MeasuredBytes = measuredBytes
+							report.MeasurementEstimated = measurementEstimated
 							report.Result = string(apply.ResultApplied)
 							if removalPin != "" {
 								report.Reason = "delivered tree removed without force; HEAD retained at " + removalPin
@@ -966,6 +981,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		}
 		if report.Result == string(apply.ResultSkippedGate) && knownInUseReason(report.Reason) {
 			report.Result = string(apply.ResultSkippedInUse)
+		}
+		if report.MeasurementEstimated {
+			report.Reason += "; measured_bytes estimated lower bound: entry limit reached"
 		}
 		outcome, recordErr := apply.OutcomeRecord(artifact.Digest, index, action, apply.Result(report.Result), report.MeasuredBytes, report.Reason, a.Now())
 		if recordErr == nil {
@@ -1514,6 +1532,9 @@ func addMutatingSummary(summary *mutatingApplySummary, report mutatingActionRepo
 	case apply.ResultApplied:
 		summary.Applied++
 		summary.MeasuredBytes += report.MeasuredBytes
+		if report.MeasurementEstimated {
+			summary.EstimatedMeasurements++
+		}
 	case apply.ResultAlreadyAbsent:
 		summary.AlreadyAbsent++
 	case apply.ResultSkippedGate:
@@ -1569,7 +1590,8 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "free space could not be re-probed after successful removals"
 		} else if result.Effectiveness.BelowReserve && (result.Summary.Applied == 0 || result.Summary.ObservedBytes == 0) && !(len(result.Actions) > 0 && result.Summary.SkippedInUse == len(result.Actions)) {
 			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "the run applied no reclaim action or reclaimed no observed free space while below the protected reserve"
-		} else if result.Summary.Applied > 0 && difference > result.Summary.ToleranceBytes {
+		} else if result.Summary.Applied > 0 && difference > result.Summary.ToleranceBytes &&
+			(result.Summary.EstimatedMeasurements == 0 || result.Summary.MeasuredBytes > result.Summary.ObservedBytes) {
 			// Journaled bytes and the free-space delta measure different things on a
 			// copy-on-write filesystem: clones share extents, purgeable space and
 			// snapshots defer release, and concurrent writers move the baseline for
@@ -1577,11 +1599,18 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 			// reclaim because those numbers disagree — the disagreement is reported,
 			// with its numbers, and the ineffective_reclaim verdict stays reserved
 			// for runs that freed nothing observable where it mattered.
+			message := "journaled reclaimed bytes and the observed free-space change disagree beyond tolerance"
+			if result.Summary.EstimatedMeasurements > 0 {
+				// Observed reclaim above a lower bound is compatible with it.
+				// Only a lower bound above the observed delta can diverge.
+				message = "estimated lower bound of reclaimed bytes exceeds the observed free-space change beyond tolerance"
+			}
 			envelope.Warnings = append(envelope.Warnings, contract.Message{
 				Code:    "reclaim_measurement_divergence",
-				Message: "journaled reclaimed bytes and the observed free-space change disagree beyond tolerance",
+				Message: message,
 				Details: map[string]any{
 					"measured_reclaimed_bytes": result.Summary.MeasuredBytes,
+					"estimated_measurements":   result.Summary.EstimatedMeasurements,
 					"observed_reclaimed_bytes": result.Summary.ObservedBytes,
 					"reclaim_tolerance_bytes":  result.Summary.ToleranceBytes,
 					"difference_bytes":         difference,
@@ -1635,6 +1664,7 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "ineffective_reclaim", Message: message, Details: map[string]any{
 				"applied":                  result.Summary.Applied,
 				"measured_reclaimed_bytes": result.Summary.MeasuredBytes,
+				"estimated_measurements":   result.Summary.EstimatedMeasurements,
 				"observed_reclaimed_bytes": result.Summary.ObservedBytes,
 				"free_bytes_before":        result.Effectiveness.FreeBytesBefore,
 				"free_bytes_after":         result.Effectiveness.FreeBytesAfter,
@@ -1999,10 +2029,11 @@ func measureReclaimable(ctx context.Context, path string, info os.FileInfo, dire
 	if empty {
 		return 0, nil
 	}
-	total, err := boundedfs.Measure(ctx, path, boundedfs.MaxEntries)
+	total, err := boundedfs.Measure(ctx, path, boundedfs.MaxWorktreeEntries)
 	if boundedfs.EntryLimit(err) {
-		// Incomplete measure is a journal lower bound, not a destroy veto.
-		return total, nil
+		// Preserve the typed overflow so the caller labels this lower bound
+		// in both the receipt and the durable outcome journal.
+		return total, err
 	}
 	if err != nil {
 		return 0, err

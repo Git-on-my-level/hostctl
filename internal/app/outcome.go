@@ -16,6 +16,14 @@ func autoOutcomeDetails(envelope contract.Envelope) *maintenance.OutcomeDetails 
 		// Positive live-use skips are neutral; unavailable probes remain in
 		// SkippedGate and continue to affect execution health.
 		d.Skipped = result.Summary.SkippedGate
+		// Planning deferrals never reach apply actions; preserve their blocker
+		// counts independently in the durable maintenance receipt.
+		for _, counts := range result.Plan.ClassCounts {
+			for reason, n := range counts.DeferredReasons {
+				d.Skipped += n
+				d.GateReasons[reason] += n
+			}
+		}
 		for _, refusal := range result.Validation.Refusals {
 			d.ErrorCodes = append(d.ErrorCodes, refusal.Code)
 		}

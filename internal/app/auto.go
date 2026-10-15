@@ -262,7 +262,8 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 	}
 	planning := projectStoragePlan(storageplan.BuildInput{
-		HostID: pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
+		MeasureDirectory: a.PlanMeasure,
+		HostID:           pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
 		HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure, Reports: reports,
 		// auto never carries an acknowledgement. SPEC §5: auto considers only
 		// eligibility:auto classes, and absence of a human is not approval —

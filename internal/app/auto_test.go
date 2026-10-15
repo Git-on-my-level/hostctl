@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/boundedfs"
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
@@ -546,5 +548,139 @@ func TestPlanningUsesCompleteSuppliedEvaluationWithoutRediscovery(t *testing.T) 
 	input.Reports = map[string]storageeval.Report{"targets": {Name: "different-class", State: "healthy"}}
 	if mismatched := projectStoragePlan(input, nil); mismatched.Err == nil || mismatched.Available {
 		t.Fatalf("mismatched report accepted: %+v", mismatched)
+	}
+}
+
+func TestStorageAutoEstimatedMeasurementsMatchSchemaAndDiscloseSummaryBasis(t *testing.T) {
+	for _, observed := range []int64{0, 8 << 20} {
+		t.Run(fmt.Sprint(observed), func(t *testing.T) {
+			fixture, _ := newMixedEligibilityFixture(t)
+			app := fixture.mutatingApp()
+			provisionApplyLock(t)
+			for _, name := range []string{"keep", "gone", "swapped", "blocked"} {
+				for _, file := range []string{"leaf", "second"} {
+					if err := os.WriteFile(filepath.Join(fixture.targets, name, file), []byte(strings.Repeat("x", 1<<20)), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			free := int64(500 << 30)
+			app.Storage.(*supportedApplyStorage).freeBytes = &free
+			calls := 0
+			app.ApplyMeasure = func(ctx context.Context, path string, _ os.FileInfo, unit bool) (int64, error) {
+				if !unit {
+					t.Fatal("expected directory-unit accounting")
+				}
+				calls++
+				if calls == 4 {
+					free += observed
+				}
+				// Exercise mixed complete counts and real typed overflow, rather than
+				// constructing an estimated result after the fact.
+				bound := 1
+				if calls%2 == 0 {
+					bound = 10
+				}
+				return boundedfs.Measure(ctx, path, bound)
+			}
+			envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
+			if exit != contract.ExitOK {
+				t.Fatalf("exit=%d envelope=%+v", exit, envelope)
+			}
+			result := autoResultOf(t, envelope)
+			assertAutoResultMatchesSchema(t, result)
+			if result.Summary.Applied != 4 || result.Summary.EstimatedMeasurements != 2 || result.Summary.MeasuredBytes != 6<<20 {
+				t.Fatalf("summary lost lower-bound basis: %+v", result.Summary)
+			}
+			estimated := 0
+			for _, action := range result.Actions {
+				if action.MeasurementEstimated {
+					estimated++
+				}
+			}
+			if estimated != result.Summary.EstimatedMeasurements {
+				t.Fatalf("action/summary disagreement: %+v", result)
+			}
+			warnings := 0
+			for _, warning := range envelope.Warnings {
+				if warning.Code != "reclaim_measurement_divergence" {
+					continue
+				}
+				warnings++
+				if !strings.Contains(warning.Message, "estimated lower bound") || warning.Details["estimated_measurements"] != 2 {
+					t.Fatalf("warning presented estimate as complete: %+v", warning)
+				}
+			}
+			if (observed == 0 && warnings != 1) || (observed > 0 && warnings != 0) {
+				t.Fatalf("lower-bound divergence warnings=%d observed=%d", warnings, observed)
+			}
+		})
+	}
+}
+
+func TestStorageAutoMeasurementOverflowDefersOnlyOversizedSibling(t *testing.T) {
+	fixture, _ := newMixedEligibilityFixture(t)
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+	oversized := filepath.Join(fixture.targets, "keep")
+	for _, name := range []string{"extra-one", "extra-two"} {
+		if err := os.WriteFile(filepath.Join(oversized, name), []byte("kept"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Lower only accounting's bound. Discovery, admission and final safety
+	// gates remain real and unchanged; three other siblings fit completely.
+	app.PlanMeasure = func(ctx context.Context, path string) (int64, error) {
+		return boundedfs.Measure(ctx, path, 2)
+	}
+	for run, wantApplied := range []int{3, 0} {
+		if run == 1 {
+			// The blocked candidate remains, and a newly eligible sibling must still
+			// be reclaimable on the next run rather than starving behind it.
+			normal := filepath.Join(fixture.targets, "new-sibling")
+			if err := os.Mkdir(normal, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(normal, "leaf"), []byte("new"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			rewriteCoverageForDrain(t, fixture)
+			wantApplied = 1
+		}
+		envelope, exit := app.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir, Class: "targets"})
+		if exit != contract.ExitOK || !envelope.OK {
+			t.Fatalf("run %d blocked siblings: exit=%d envelope=%+v", run, exit, envelope)
+		}
+		result := autoResultOf(t, envelope)
+		assertAutoResultMatchesSchema(t, result)
+		reason := storageplan.CandidateMeasurementOverflow
+		if result.Summary.Applied != wantApplied || result.Plan.Batch == nil || result.Plan.Batch.DeferredCandidates != 1 || !stringSliceContains(result.Plan.Batch.StopReasons, reason) {
+			t.Fatalf("run %d lost progress/deferral: %+v", run, result)
+		}
+		if result.Plan.ClassCounts["targets"].DeferredReasons[reason] != 1 {
+			t.Fatalf("missing blocker count: %+v", result.Plan.ClassCounts)
+		}
+		if envelope.Limits.Reason == nil || !strings.Contains(*envelope.Limits.Reason, reason) {
+			t.Fatalf("missing envelope limit: %+v", envelope.Limits)
+		}
+		if result.Maintenance == nil || result.Maintenance.Last.Details == nil || result.Maintenance.Last.Details.GateReasons[reason] != 1 || result.Maintenance.Last.Details.Skipped != 1 {
+			t.Fatalf("receipt lost overflow blocker: %+v", result.Maintenance)
+		}
+		if result.Maintenance.Last.Assess().Retention != "budget_deferred" {
+			t.Fatalf("overflow misclassified: %+v", result.Maintenance.Last.Assess())
+		}
+		for _, action := range result.Actions {
+			if action.Path == oversized {
+				t.Fatal("incompletely sized tree reached apply")
+			}
+		}
+		if b, err := os.ReadFile(filepath.Join(oversized, "extra-one")); err != nil || string(b) != "kept" {
+			t.Fatalf("overflow candidate changed: %q %v", b, err)
+		}
+		for _, name := range []string{"gone", "swapped", "blocked", "new-sibling"} {
+			if _, err := os.Stat(filepath.Join(fixture.targets, name)); !os.IsNotExist(err) {
+				t.Fatalf("normal sibling %s remains: %v", name, err)
+			}
+		}
 	}
 }

@@ -16,6 +16,11 @@ import (
 )
 
 const MaxEntries = 100000
+
+// MaxWorktreeEntries accommodates large dependency stores without making
+// per-entry action expansion unbounded. Walk still streams batches of 128
+// entries and checks its caller's deadline between entries and batches.
+const MaxWorktreeEntries = 5_000_000
 const MaxDepth = 128
 
 var ErrLimit = errors.New("directory measurement exceeded traversal limit")
@@ -68,7 +73,7 @@ type WalkFunc = fs.WalkDirFunc
 // maxDepth is a caller's pruning policy; MaxDepth remains a hard safety bound.
 // Reaching either hard limit is an error, never a successful partial walk.
 func Walk(ctx context.Context, path string, maxEntries, maxDepth int, fn WalkFunc) error {
-	if maxEntries <= 0 || maxEntries > MaxEntries {
+	if maxEntries <= 0 || maxEntries > MaxWorktreeEntries {
 		return fmt.Errorf("max entries %d is outside boundedfs limit: %w", maxEntries, ErrLimit)
 	}
 	if maxDepth < 0 || maxDepth > MaxDepth {
