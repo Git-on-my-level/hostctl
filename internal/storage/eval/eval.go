@@ -807,6 +807,7 @@ func discoverBounded(ctx context.Context, root config.Root, class config.Class, 
 			return nil
 		}
 		report.DiscoveredCandidates++
+		reportProgress(ctx, "discovered", path)
 		matched, err := selectorMatches(path, entry.Name(), entry.IsDir(), depth == 1 && root.AllChildren, class)
 		if err != nil {
 			return err
@@ -861,6 +862,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 		if entry.IsDir() {
 			if _, err := os.Lstat(filepath.Join(path, d.WorktreeMarker)); err == nil {
 				worktrees = append(worktrees, path)
+				reportProgress(ctx, "discovery_worktree", path)
 				return filepath.SkipDir
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				return err
@@ -938,6 +940,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 					}
 					if entry.IsDir() && contains(d.ArtifactNames, entry.Name()) {
 						local.DiscoveredCandidates++
+						reportProgress(ctx, "discovered", path)
 						matches = append(matches, path)
 						local.candidateWorktrees[path] = worktree
 						if d.PruneAtArtifactMatch {

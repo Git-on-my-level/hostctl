@@ -107,6 +107,7 @@ func (s *Schedule) discover(ctx context.Context, root config.Root, class config.
 				if err == nil && marker.Mode().IsRegular() {
 					q.Found = append(q.Found, path)
 					q.Discovered++
+					reportProgress(ctx, "discovered", path)
 					prune = true
 				}
 			}
@@ -124,6 +125,7 @@ func (s *Schedule) discover(ctx context.Context, root config.Root, class config.
 					q.Pending = q.Pending[1:]
 					q.Pending = append(q.Pending, path)
 					q.Worktrees[path] = path
+					reportProgress(ctx, "discovery_worktree", path)
 					continue
 				}
 			}
@@ -136,6 +138,7 @@ func (s *Schedule) discover(ctx context.Context, root config.Root, class config.
 				if entry.IsDir() && contains(d.ArtifactNames, entry.Name()) {
 					q.Found = append(q.Found, path)
 					q.Discovered++
+					reportProgress(ctx, "discovered", path)
 					q.CandidateWorktrees[path] = worktree
 					prune = d.PruneAtArtifactMatch
 				}
@@ -143,6 +146,7 @@ func (s *Schedule) discover(ctx context.Context, root config.Root, class config.
 		default:
 			if path != root.Path {
 				q.Discovered++
+				reportProgress(ctx, "discovered", path)
 				matched, err := selectorMatches(path, entry.Name(), entry.IsDir(), depth == 1 && root.AllChildren, class)
 				if err != nil {
 					return nil, err
