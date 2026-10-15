@@ -2095,15 +2095,18 @@ host-decided is attested by the publisher `hostctl`/`host-evidence-v1`. When
 model verdicts are present, the attested model publisher must match, either
 from this run or, for carried model verdicts, from the run that produced them.
 
-Host uncertainties for unavailable local evidence, failed remote fetches,
-unavailable repository/remote identity or containment, and unavailable
-pull-request evidence are retryable diagnostics, never reclaim. Legacy host
+Incomplete host evidence is a retryable diagnostic, never reclaim, including
+local reads, remote fetches, default-branch and pull-request probes, ancestry,
+and remote identity changes during collection. The unsupported-prescribed-name
+diagnostic requires a configuration change and is not retryable. Legacy host
 rows with those controlled reasons are recognized too. The first failure is
 retried on the next eligible invocation without waiting for verdict TTL.
 Optional per-verdict `transient_failures` (1 through 16) and `retry_after`
 record scheduling evidence in the existing judgment document. Only repeat
-failures on the same path and binding back off: one minute, doubling to a
-fifteen-minute ceiling. A changed known binding resets the count. A success
+failures on the same path with equal non-empty state digests back off: one
+minute, doubling to a fifteen-minute ceiling. A changed or unknown binding
+resets both the failure count and cooldown; absence of a binding cannot prove
+that a path still names the same tree. A success
 clears both fields; no expired retry deadline or old failure can establish
 reclaim without a fresh complete evidence collection. Missing retry metadata
 permits retry; malformed or excessive metadata refuses the document. Model

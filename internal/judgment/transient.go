@@ -11,10 +11,11 @@ func TransientVerdict(v Verdict) bool {
 	if v.Decision != "uncertain" || v.Source != SourceHost {
 		return false
 	}
-	problem := strings.TrimPrefix(v.Reason, "host evidence incomplete: ")
-	return strings.HasPrefix(problem, "local evidence unavailable") ||
-		strings.HasSuffix(problem, " fetch failed") || strings.Contains(problem, "pull request evidence unavailable") ||
-		strings.HasSuffix(problem, "identity unavailable") || strings.HasSuffix(problem, "containment unavailable") || problem == "local state binding unavailable"
+	const prefix = "host evidence incomplete: "
+	// HostVerdict puts all failed local/remote observations in this category.
+	// Match the category so later probe failures cannot become TTL-long carries.
+	// An unsupported prescribed name requires a config change, not another probe.
+	return strings.HasPrefix(v.Reason, prefix) && strings.TrimPrefix(v.Reason, prefix) != "prescribed remote name is unsupported"
 }
 
 func RetryDue(v Verdict, now time.Time) bool {
@@ -30,7 +31,8 @@ func StampTransientRetry(v Verdict, previous Verdict, now time.Time) Verdict {
 		return v
 	}
 	v.TransientFailures = 1
-	if previous.Path == v.Path && TransientVerdict(previous) && (previous.StateDigest == "" || v.StateDigest == "" || previous.StateDigest == v.StateDigest) {
+	v.RetryAfter = ""
+	if previous.Path == v.Path && TransientVerdict(previous) && v.StateDigest != "" && previous.StateDigest == v.StateDigest {
 		v.TransientFailures = min(16, previous.TransientFailures+1)
 		if v.TransientFailures < 2 {
 			v.TransientFailures = 2

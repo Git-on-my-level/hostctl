@@ -10,7 +10,23 @@ import (
 
 func TestTransientEvidenceRetriesNextRunAndBacksOffOnlyRepeatedTree(t *testing.T) {
 	now := time.Now().UTC()
-	for _, problem := range []string{"origin fetch failed", "prescribed remote pull request evidence unavailable", "local evidence unavailable: local status changed during capture"} {
+	for _, problem := range []string{
+		"local evidence unavailable: local status changed during capture",
+		"local state binding unavailable",
+		"repository identity unavailable",
+		"origin identity unavailable",
+		"origin fetch failed",
+		"origin containment unavailable",
+		"prescribed remote default branch evidence unavailable",
+		"prescribed remote did not identify a live default branch",
+		"live prescribed remote default branch ancestry unavailable",
+		"live default branch tip-tree evidence unavailable: object missing",
+		"prescribed remote identity unavailable",
+		"prescribed remote pull request evidence unavailable: HTTP 503",
+		"open pull request head ancestry unavailable",
+		"merged pull request head advertisement unavailable",
+		"prescribed remote fetch identity changed during evidence collection",
+	} {
 		t.Run(problem, func(t *testing.T) {
 			e := Evidence{Path: "/work/a", StateDigest: Digest([]byte("state")), Problem: problem}
 			v, ok := HostVerdict(e)
@@ -111,5 +127,49 @@ func TestModelCannotStampHostRetryScheduling(t *testing.T) {
 	}
 	if len(d.Verdicts) != 1 || d.Verdicts[0].Source != SourceModel || d.Verdicts[0].TransientFailures != 0 || d.Verdicts[0].RetryAfter != "" {
 		t.Fatal(d)
+	}
+}
+
+func TestUnknownBindingCannotInheritTransientCooldown(t *testing.T) {
+	now := time.Now().UTC()
+	known, changed := Digest([]byte("original tree")), Digest([]byte("replacement tree"))
+	for _, test := range []struct {
+		name, previous, current string
+		wantCount               int
+	}{
+		{"both_unknown", "", "", 1},
+		{"previous_unknown", "", known, 1},
+		{"current_unknown", known, "", 1},
+		{"replaced_binding", known, changed, 1},
+		{"same_known_binding", known, known, 5},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			previous := Verdict{Path: "/work/a", Decision: "uncertain", Reason: "host evidence incomplete: local evidence unavailable", Source: SourceHost, StateDigest: test.previous, TransientFailures: 4, RetryAfter: now.Add(4 * time.Minute).Format(time.RFC3339Nano)}
+			current := previous
+			current.StateDigest = test.current
+			got := StampTransientRetry(current, previous, now)
+			if got.TransientFailures != test.wantCount {
+				t.Fatal("unproven binding inherited failure count", got)
+			}
+			if test.wantCount == 1 && (got.RetryAfter != "" || !RetryDue(got, now)) {
+				t.Fatal("unknown or replaced binding inherited cooldown", got)
+			}
+			if test.wantCount > 1 && (got.RetryAfter == "" || RetryDue(got, now)) {
+				t.Fatal("proven repeat lost backoff", got)
+			}
+		})
+	}
+}
+
+func TestOnlyIncompleteHostEvidenceIsRetryable(t *testing.T) {
+	for _, v := range []Verdict{
+		{Decision: "uncertain", Source: SourceHost, Reason: "host evidence incomplete: prescribed remote name is unsupported"},
+		{Decision: "uncertain", Source: SourceModel, Reason: "host evidence incomplete: origin fetch failed"},
+		{Decision: "retain", Source: SourceHost, Reason: "host evidence incomplete: origin fetch failed"},
+		{Decision: "uncertain", Source: SourceHost, Reason: "another diagnostic"},
+	} {
+		if TransientVerdict(v) {
+			t.Fatal("non-transient verdict was retried", v)
+		}
 	}
 }

@@ -329,3 +329,33 @@ func TestJudgeCoverageUnknownNeverLooksComplete(t *testing.T) {
 		t.Fatal(metrics)
 	}
 }
+
+func TestJudgeRecollectsRemoteProbeFailuresDespiteUnchangedLocalState(t *testing.T) {
+	for _, problem := range []string{
+		"prescribed remote default branch evidence unavailable",
+		"open pull request head ancestry unavailable",
+		"prescribed remote fetch identity changed during evidence collection",
+	} {
+		t.Run(problem, func(t *testing.T) {
+			e := judgment.Evidence{Path: "/work/a", StateDigest: judgment.Digest([]byte("unchanged local state")), Status: "## topic", Completion: "concluded", RemoteEvidence: []string{"origin contains HEAD"}, Problem: problem}
+			previous, ok := judgment.HostVerdict(e)
+			if !ok || previous.Decision != "uncertain" {
+				t.Fatal(previous)
+			}
+			calls := 0
+			collected := collectPassEvidenceUsing(context.Background(), []string{e.Path}, "origin", map[string]judgment.Verdict{e.Path: previous}, func(_ context.Context, path, remote string) judgment.Evidence {
+				calls++
+				fresh := e
+				fresh.Problem = ""
+				return fresh
+			}, func(context.Context, string) (judgment.Evidence, error) {
+				t.Error("failed remote evidence was reused on an unchanged local snapshot")
+				return e, nil
+			})
+			window := judgeEvidenceWindow(context.Background(), collected, judgment.HostPolicy{}, 1)
+			if calls != 1 || collected[0].Unchanged || len(window.Host) != 1 || window.Host[0].Decision != "reclaim" || len(window.Model) != 0 {
+				t.Fatal("next run did not collect fresh remote proof", calls, collected, window)
+			}
+		})
+	}
+}
