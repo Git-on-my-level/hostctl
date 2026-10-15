@@ -223,7 +223,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		window := judgeEvidenceWindow(ctx, collected, hostRules, max)
 		host, evidence := window.Host, window.Model
 		modelDeferred, firstDeferred, visited := window.ModelDeferred, window.FirstDeferred, window.Visited
-		limited := visited < total || modelDeferred > 0 || window.Missing > 0
+		limited := schedule.Deferred || visited < total || modelDeferred > 0 || window.Missing > 0
 
 		if limited {
 			reason := "judgment host pass or max_items capped this run; remaining candidates await the next tick"

@@ -2,6 +2,10 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"hostctl/internal/contract"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,5 +33,26 @@ func TestJudgeModelLimitCannotCapDeterministicHostProofs(t *testing.T) {
 	out := judgeEvidenceWindow(context.Background(), []judgment.Evidence{proof, another, uncertain, later}, judgment.HostPolicy{}, 1)
 	if len(out.Host) != 2 || len(out.Model) != 1 || out.ModelDeferred != 1 || out.FirstDeferred != 3 {
 		t.Fatalf("model budget gated host proof: %+v", out)
+	}
+}
+
+func TestJudgeReportsDiscoveryEvaluationWindowCapEvenWithoutModelWork(t *testing.T) {
+	f, a, path, _, _ := appJudgmentFixture(t)
+	root := filepath.Dir(path)
+	for i := 0; i < judgeHostPassCeiling+1; i++ {
+		dir := filepath.Join(root, fmt.Sprintf("capped-%04d", i))
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{".git", "DISK_SPACE_KEEP"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("test marker"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
+	result, ok := env.Result.(judgeResult)
+	if exit != contract.ExitOK || !ok || !result.Limited || !env.Limits.Limited || len(result.Classes) != 1 || !result.Classes[0].Limited {
+		t.Fatal("hidden evaluation window cap", exit, env)
 	}
 }
