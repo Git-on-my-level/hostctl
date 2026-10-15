@@ -580,7 +580,7 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 			}
 		}
 	}
-	if artifact.Batch.SelectionOrder == storageplan.BoundedBatchSelectionOrderLargest {
+	if artifact.Batch.SelectionOrder == storageplan.BoundedBatchSelectionOrderLargest || artifact.Batch.SelectionOrder == storageplan.BoundedBatchSelectionOrderGlobalLargest {
 		actualOrder := map[string][]string{}
 		for _, current := range groups {
 			roots := actualOrder[current.class]
@@ -606,6 +606,14 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 	for index := 1; index < len(groups); index++ {
 		previous, current := groups[index-1], groups[index]
 		ordered := current.class > previous.class
+		if artifact.Batch.SelectionOrder == storageplan.BoundedBatchSelectionOrderGlobalLargest {
+			left, right := storageplan.CandidateGroupBytes(previous.items), storageplan.CandidateGroupBytes(current.items)
+			ordered = right < left || (right == left && (current.class > previous.class || (current.class == previous.class && current.root > previous.root)))
+			if !ordered {
+				mismatches = append(mismatches, "bounded batch candidate groups are not ordered by the declared selection order")
+			}
+			continue
+		}
 		if current.class == previous.class {
 			if artifact.Batch.SelectionOrder == storageplan.BoundedBatchSelectionOrderLargest {
 				// The planner records the selected root order in digest-bound

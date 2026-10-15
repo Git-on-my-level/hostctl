@@ -1528,9 +1528,11 @@ rule used at final removal. A refused or unavailable probe remains visible as
 withheld and consumes no planning quota; it MUST NOT disappear from the matched
 set. The probe runs only after the candidate's logical safety, pin, and age
 gates permit admission, with at most two minutes per candidate under the class
-evaluation deadline. It MUST NOT persist or reuse an ignored-content verdict
+evaluation deadline. Positive ignored-content admission MUST NOT be cached
 across invocations using the judgment state digest, which does not bind ignored
-bytes or primary-copy contents. Final apply MUST repeat the complete native
+bytes or primary-copy contents. A late removal refusal is instead a conservative
+operational veto under the removal-refusal ledger contract below: ignored-content
+and credential refusals stay sticky until the bound candidate state changes. Final apply MUST repeat the complete native
 safety conjunction immediately before removal. A confirmed unregistered
 leftover retains its separate native leftover safety path.
 This native Git/filesystem admission reader is portable across storage adapters;
@@ -2092,16 +2094,32 @@ It never publishes a new model verdict, and doctor reports
 verdict. Thus a publisher outage stops only the candidates that genuinely need
 judgment. Results report `host_decided`, `model_judged` and `model_deferred`.
 
-A judged removal that fails is recorded in a local removal-refusal ledger
+A judged removal refusal is recorded in a local removal-refusal ledger
 (`storage-removal-refusals.json` in the storage runtime directory, owner-only,
 at most 2000 entries, written only by apply under the storage lock) with the
-candidate's state digest at the moment of removal. Evaluation, and the recheck
-at apply time, withhold a candidate whose current state digest equals its
-recorded refusal as `removal_refused:<code>`, and the judge does not re-judge
-it. The tree is therefore not planned, and does not fail, on every run until
-its HEAD, status or identity changes. A successful removal clears its entry.
-An unreadable ledger withholds every judged candidate
-(`removal_refusals_unreadable`); it is never read as empty.
+candidate's state digest at the moment of removal. Evaluation and apply recheck
+withhold an unchanged candidate as `removal_refused:<code>`; the judge does not
+re-judge it. A successful removal clears its entry.
+
+Removal refusals carry typed source codes through wrapping layers. Only an
+explicit allowlist of claim/in-use, cancellation/deadline, traversal/measurement,
+missing-judgment and authority-unavailable codes is transient. Every other code,
+including unknown or uncoded errors, is persistent. Credential and ignored-content
+refusals, incomplete credential probes, patch/index/filter/salvage keepers and
+non-force Git refusals remain sticky. A wrapper or path cannot change a code.
+Pre-mutation transient refusals are skipped/deferred for the current run. Failures
+after native deletion starts retain failed/uncertain mutation evidence even when
+their code is transient.
+
+Ledger schema 2 stores the source `code` independently of bounded diagnostic
+`detail`. Reads classify by code only; truncation cannot affect persistence.
+Schema 1 remains readable: its absent or generic Git code does not identify a
+cause. Migration ignores only an unambiguously transient leading gate-code
+prefix (after known wrapper prefixes) or a specific traversal-limit diagnostic
+without any recognized persistent phrase. Unknown, ambiguous, credential and
+content rows remain sticky. Reading never rewrites the ledger; a later apply
+write upgrades it. An unreadable or unknown-schema ledger withholds every judged
+candidate (`removal_refusals_unreadable`), never an empty result.
 
 `judgment-v1.schema.json` defines the document. It is an owned mode-0600 regular
 file, atomically replaced and bounded to 4 MiB. Unknown/duplicate members,
@@ -2165,16 +2183,23 @@ A planning deadline failure returns no actionable partial artifact. The setting
 has identical semantics on desktop and headless hosts. Automatic runs reuse their
 completed class evaluation for projection; exact-target apply gates remain fresh.
 
-Prescriptions MAY set `automatic.selection_order` to
-`largest_candidate_bytes`. During critical pressure, this makes automatic
-bounded batches choose the largest eligible candidate roots first, descending by
-their complete apparent byte measurement and breaking ties by path. Omission,
-`candidate_path_lexicographic`, and every non-critical run retain the historical
-path order. The selected order is recorded in the digest-bound batch metadata;
-the per-class selected root sequence is checked against the action groups at
-apply time. Apply does not reconstruct that order from expanded byte totals,
-which may change while active producers run. This never slices a candidate
-expansion or relaxes any safety gate.
+Automatic selection defaults to `largest_candidate_bytes` at every pressure
+tier. Admission chooses the largest eligible roots within each class; whole
+worktree self-age roots use bounded tree measurements rather than directory
+inode sizes. Item and byte admission budgets remain per class. Before execution,
+complete candidate action groups are ordered across classes by their frozen
+planned byte charge, descending, then by class and path. A cache class therefore
+cannot spend the shared apply deadline on small files ahead of larger selected
+worktrees merely because its name sorts first. Candidate expansions remain
+contiguous, with their tree and administrative action order preserved.
+
+New largest-first bounded batches declare
+`candidate_planned_bytes_desc_class_path_lexicographic_v1`; apply validates the
+global byte order and digest-bound per-class selected root sequence without
+consulting mutable live sizes. Older class-first batches remain readable.
+Explicit `candidate_path_lexicographic` retains class-name then path order.
+Review candidates retain class/path ordering. No ordering extends deadlines,
+slices candidates, changes eligibility or relaxes a safety gate.
 
 Unattended class evaluation shares a 15-minute parent deadline across a
 two-worker pool so an hourly supervisor pass cannot hold the exclusive storage

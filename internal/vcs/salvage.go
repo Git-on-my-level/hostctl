@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hostctl/internal/removalrefusal"
 	"io"
 	"io/fs"
 	"os"
@@ -36,8 +37,8 @@ const MaxSalvageBytes = 64 << 20
 // the bounded executor's ceiling. A larger diff fails closed.
 const maxSalvageGitOutput = 4 << 20
 
-var errSalvageByteLimit = fmt.Errorf("unique local content exceeds the %d-byte salvage bound", MaxSalvageBytes)
-var errSalvageEntryType = errors.New("salvage entry is not a regular file")
+var errSalvageByteLimit = removalrefusal.New("salvage_byte_limit", fmt.Sprintf("unique local content exceeds the %d-byte salvage bound", MaxSalvageBytes))
+var errSalvageEntryType = removalrefusal.New("salvage_entry_type", "salvage entry is not a regular file")
 
 // SalvagePreflightError exposes only a fixed classification, never source bytes,
 // filenames, or Git diagnostics. Indeterminate distinguishes an unavailable
@@ -55,14 +56,15 @@ func (e *SalvagePreflightError) Indeterminate() bool { return e.indeterminate }
 // CheckSalvageContentContext checks the exact capture used by patch salvage
 // without publishing a bundle. Each invocation reads fresh state; it is not a
 // removal proof, and final capture and byte-identical recapture remain required.
-func CheckSalvageContentContext(ctx context.Context, path string) error {
+func CheckSalvageContentContext(ctx context.Context, path string) (err error) {
+	defer func() { err = removalrefusal.Wrap(removalrefusal.Unknown, err) }()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	// Refuse tracked filters before status can invoke a repository helper.
-	err := CheckPatchPreservabilityContext(ctx, path)
+	err = CheckPatchPreservabilityContext(ctx, path)
 	if err == nil {
 		var status []byte
 		status, err = salvageGit(ctx, path, "status", "--porcelain=v1", "--untracked-files=normal")
@@ -233,7 +235,7 @@ func CheckIndexVisibilityContext(ctx context.Context, path string) error {
 			return errors.New("cannot verify tracked index flags")
 		}
 		if entry[0] == 'S' || (entry[0] >= 'a' && entry[0] <= 'z') {
-			return errors.New("tracked index flags can hide local content; worktree kept")
+			return removalrefusal.New("salvage_index_flags", "tracked index flags can hide local content; worktree kept")
 		}
 	}
 	return nil
@@ -242,7 +244,8 @@ func CheckIndexVisibilityContext(ctx context.Context, path string) error {
 // CheckPatchPreservabilityContext is stricter than a content snapshot: the v1
 // patch protocol cannot preserve hidden, filtered, or distinct staged bytes.
 // Every judged removal checks it, including the status-clean fast path.
-func CheckPatchPreservabilityContext(ctx context.Context, path string) error {
+func CheckPatchPreservabilityContext(ctx context.Context, path string) (err error) {
+	defer func() { err = removalrefusal.Wrap(removalrefusal.Unknown, err) }()
 	if err := CheckIndexVisibilityContext(ctx, path); err != nil {
 		return err
 	}
@@ -261,7 +264,7 @@ func CheckPatchPreservabilityContext(ctx context.Context, path string) error {
 			return errors.New("cannot verify staged and unstaged content")
 		}
 		if entry[0] != ' ' && entry[1] != ' ' {
-			return errors.New("distinct staged and unstaged content is not preserved by patch salvage; worktree kept")
+			return removalrefusal.New("salvage_staged_unstaged", "distinct staged and unstaged content is not preserved by patch salvage; worktree kept")
 		}
 	}
 	return nil
@@ -282,7 +285,7 @@ func checkSalvageFilters(ctx context.Context, path string) error {
 	}
 	for i := 0; i < len(fields); i += 3 {
 		if fields[i+1] != "filter" || (fields[i+2] != "unspecified" && fields[i+2] != "unset") {
-			return errors.New("tracked content filter is not preserved by patch salvage; worktree kept")
+			return removalrefusal.New("salvage_content_filter", "tracked content filter is not preserved by patch salvage; worktree kept")
 		}
 	}
 	return nil
@@ -872,7 +875,8 @@ type SalvageResult struct {
 // rechecks host gates and content. Explicitly enabled delivered trees use plain
 // native removal after pinning HEAD and archiving literal artifacts. Unique or
 // dirty trees move intact into registered recovery, reclaiming zero disk bytes.
-func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, now time.Time, opts SalvageOptions) (SalvageResult, error) {
+func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, now time.Time, opts SalvageOptions) (result SalvageResult, err error) {
+	defer func() { err = removalrefusal.Wrap(removalrefusal.Unknown, err) }()
 	return removeLinkedJudgedSalvagingWithSync(ctx, path, root, now, (*os.File).Sync, opts)
 }
 
@@ -880,7 +884,7 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	if opts.AllowDeliveredRemoval {
 		proof := deliveryContext(ctx, path, opts.Remote)
 		if proof.Status == SyncIndeterminate {
-			return SalvageResult{}, errors.New(proof.Reason)
+			return SalvageResult{}, removalrefusal.New("authority_unavailable", proof.Reason)
 		}
 		if proof.Status == SyncPassed {
 			opts.pinMessage = proof.pinMessage()
@@ -974,7 +978,7 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path,
 		gittool.ReadArgs("--git-dir", common, "worktree", "move", "--", path, recovery)...)
 	if err != nil {
-		return SalvageResult{Bundle: bundle}, nativeRemovalFailure(fmt.Errorf("git worktree move to retained recovery %s: %w\n%s", recovery, err, strings.TrimSpace(string(out))))
+		return SalvageResult{Bundle: bundle}, nativeRemovalFailureCode("git_worktree_move_refused", fmt.Errorf("git worktree move to retained recovery %s: %w\n%s", recovery, err, strings.TrimSpace(string(out))))
 	}
 	return SalvageResult{Bundle: bundle}, nil
 }

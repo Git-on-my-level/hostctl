@@ -15,12 +15,14 @@ const (
 	// compatibility value used by plans without an explicit pressure policy.
 	BoundedBatchSelectionOrder        = "class_name_then_candidate_path_lexicographic_v1"
 	BoundedBatchSelectionOrderLargest = "class_name_then_candidate_bytes_desc_path_lexicographic_v1"
-	BoundedBatchBytesBasis            = "evaluation_apparent_candidate_bytes"
-	BoundedBatchNextRun               = "recompute_from_live_state_without_cursor"
+	// Global largest-first uses frozen expansion byte charges across classes.
+	BoundedBatchSelectionOrderGlobalLargest = "candidate_planned_bytes_desc_class_path_lexicographic_v1"
+	BoundedBatchBytesBasis                  = "evaluation_apparent_candidate_bytes"
+	BoundedBatchNextRun                     = "recompute_from_live_state_without_cursor"
 )
 
 func ValidBoundedBatchSelectionOrder(order string) bool {
-	return order == BoundedBatchSelectionOrder || order == BoundedBatchSelectionOrderLargest
+	return order == BoundedBatchSelectionOrder || order == BoundedBatchSelectionOrderLargest || order == BoundedBatchSelectionOrderGlobalLargest
 }
 
 // PromoteBoundedBatch turns the whole-candidate prefix of a truncated auto
@@ -49,7 +51,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 
 	selectionOrder := BoundedBatchSelectionOrder
 	if artifact.selectionOrder == selectionOrderLargest {
-		selectionOrder = BoundedBatchSelectionOrderLargest
+		selectionOrder = BoundedBatchSelectionOrderGlobalLargest
 	}
 	batch := &BoundedBatch{
 		Mode: BoundedBatchMode, SelectionOrder: selectionOrder,
@@ -95,7 +97,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 			SelectedCandidates: counts.PlannedCandidates,
 			StopReasons:        append([]string(nil), counts.TruncationReasons...),
 		}
-		if selectionOrder == BoundedBatchSelectionOrderLargest {
+		if selectionOrder == BoundedBatchSelectionOrderGlobalLargest {
 			seenOrder := map[string]struct{}{}
 			for _, action := range artifact.Actions {
 				if action.Class != className {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"hostctl/internal/removalrefusal"
 	"hostctl/internal/storage/model"
 	vcsgit "hostctl/internal/vcs/git"
 	"io"
@@ -22,12 +22,12 @@ func CaptureNativeIgnoredSalvage(ctx context.Context, path string, copies bool) 
 	a := &Adapter{ApplyRunner: ExecApplyProbeRunner{}}
 	reg, answer := vcsgit.RegisteredContext(ctx, path)
 	if answer.Verdict != vcsgit.Yes {
-		return nil, fmt.Errorf("ignored salvage registration unavailable")
+		return nil, removalrefusal.New("authority_unavailable", "ignored salvage registration unavailable")
 	}
 	files := map[string][]byte{}
 	verdict := a.probeWorktreeIgnoredContentCollect(ctx, path, reg, copies, files)
 	if !verdict.Safe {
-		return nil, fmt.Errorf("%s: %s", verdict.Code, verdict.Detail)
+		return nil, removalrefusal.New(verdict.Code, verdict.Code+": "+verdict.Detail)
 	}
 	return files, nil
 }

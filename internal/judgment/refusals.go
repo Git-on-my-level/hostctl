@@ -4,19 +4,21 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"hostctl/internal/localstate"
 	"hostctl/internal/lock"
+	"hostctl/internal/removalrefusal"
 )
 
 // RefusalSchema identifies the removal-refusal ledger.
-const RefusalSchema = 1
+const RefusalSchema = 2
 
 // maxRefusals bounds the ledger; the oldest entries are dropped first.
 const maxRefusals = 2000
 
-// Refusal records that removal of a judged candidate failed while the
+// Refusal records a content-based removal refusal for a judged candidate while the
 // candidate had exactly this local state. Evaluation withholds the candidate
 // until its state digest changes, so an unchanged tree is not planned, and
 // does not fail, on every run.
@@ -57,12 +59,21 @@ func ReadRefusals() (RefusalLedger, error) {
 		}
 		return ledger, err
 	}
-	if ledger.SchemaVersion != RefusalSchema {
+	if ledger.SchemaVersion != 1 && ledger.SchemaVersion != RefusalSchema {
 		return ledger, errors.New("removal refusal ledger has an unknown schema version")
 	}
 	if ledger.Refusals == nil {
 		ledger.Refusals = map[string]Refusal{}
 	}
+	// Old writers stored volatile host gates and operational failures against a
+	// content digest. Reading must not mutate runtime state, but those records
+	// must no longer veto an unchanged candidate after upgrading.
+	for path, refusal := range ledger.Refusals {
+		if (ledger.SchemaVersion == 1 && (refusal.Code == "" || refusal.Code == "git_worktree_remove_refused") && legacyTransient(refusal.Detail)) || removalrefusal.Transient(refusal.Code) {
+			delete(ledger.Refusals, path)
+		}
+	}
+	ledger.SchemaVersion = RefusalSchema
 	return ledger, nil
 }
 
@@ -73,7 +84,7 @@ func UpdateRefusal(path string, refusal *Refusal) error {
 	if err != nil {
 		return err
 	}
-	if refusal == nil {
+	if refusal == nil || removalrefusal.Transient(refusal.Code) {
 		if _, ok := ledger.Refusals[path]; !ok {
 			return nil
 		}
@@ -96,4 +107,33 @@ func UpdateRefusal(path string, refusal *Refusal) error {
 		return err
 	}
 	return localstate.Write(file, ledger)
+}
+
+// legacyTransient is migration only. Diagnostics are not a classification
+// source for schema 2. Ambiguous old records remain sticky.
+func legacyTransient(detail string) bool {
+	for _, phrase := range []string{
+		"ignored_credential_marker", "ignored_content_not_allowlisted", "ignored_secret_pattern", "credential_probe_",
+		"not a regular file", "contains modified", "contains untracked", "unique local content",
+		"tracked index flags", "distinct staged and unstaged", "tracked content filter",
+	} {
+		if strings.Contains(detail, phrase) {
+			return false
+		}
+	}
+	for _, wrapper := range []string{"salvage before removal failed; worktree kept: ", "final worktree gates refused; worktree kept: ", "worktree_candidate_recheck: "} {
+		detail = strings.TrimPrefix(detail, wrapper)
+	}
+	if strings.HasPrefix(detail, "apply_time_active_claim_") || strings.HasPrefix(detail, "active_claim:") {
+		return true
+	}
+	code := removalrefusal.GateCode(detail)
+	if removalrefusal.Transient(code) {
+		return true
+	}
+	if detail == "context deadline exceeded" || detail == "context canceled" {
+		return true
+	}
+	return strings.Contains(detail, "directory measurement exceeded traversal limit") &&
+		(strings.HasPrefix(detail, "path ") || strings.HasPrefix(detail, "measure directory unit ") || strings.HasPrefix(detail, "directory measurement exceeded traversal limit"))
 }

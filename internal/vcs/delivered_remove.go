@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hostctl/internal/removalrefusal"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,7 +91,11 @@ func removeDelivered(ctx context.Context, path string, opts SalvageOptions, capt
 	lockPath := filepath.Join(reg.AdminDir, "HEAD.lock")
 	held, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return "", fmt.Errorf("native HEAD lock unavailable; tree kept: %w", err)
+		code := "authority_unavailable"
+		if errors.Is(err, os.ErrExist) {
+			code = "in_use"
+		}
+		return "", removalrefusal.Wrap(code, fmt.Errorf("native HEAD lock unavailable; tree kept: %w", err))
 	}
 	identity, err := held.Stat()
 	if err != nil {
@@ -171,7 +176,8 @@ func removeDelivered(ctx context.Context, path string, opts SalvageOptions, capt
 }
 
 // RemoveLinkedDeliveredContext deletes only a delivered status-clean tree.
-func RemoveLinkedDeliveredContext(ctx context.Context, path string, opts SalvageOptions) (SalvageResult, error) {
+func RemoveLinkedDeliveredContext(ctx context.Context, path string, opts SalvageOptions) (result SalvageResult, err error) {
+	defer func() { err = removalrefusal.Wrap(removalrefusal.Unknown, err) }()
 	return removeLinkedDeliveredWithProof(ctx, path, opts, deliveryContext)
 }
 
@@ -184,7 +190,11 @@ func removeLinkedDeliveredWithProof(ctx context.Context, path string, opts Salva
 	}
 	proof := readProof(ctx, path, opts.Remote)
 	if proof.Status != SyncPassed {
-		return SalvageResult{}, errors.New(proof.Reason)
+		code := "delivery_not_proven"
+		if proof.Status == SyncIndeterminate {
+			code = "authority_unavailable"
+		}
+		return SalvageResult{}, removalrefusal.New(code, proof.Reason)
 	}
 	opts.pinMessage = proof.pinMessage()
 	status, err := salvageGit(ctx, path, "status", "--porcelain=v1", "--untracked-files=all")
@@ -192,7 +202,7 @@ func removeLinkedDeliveredWithProof(ctx context.Context, path string, opts Salva
 		return SalvageResult{}, err
 	}
 	if len(strings.TrimSpace(string(status))) != 0 {
-		return SalvageResult{}, errors.New("unique local content; non-force deletion withheld")
+		return SalvageResult{}, removalrefusal.New("unique_local_content", "unique local content; non-force deletion withheld")
 	}
 	pin, err := removeDelivered(ctx, path, opts, nil, "")
 	return SalvageResult{Removed: err == nil, Pin: pin}, err

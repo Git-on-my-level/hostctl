@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"hostctl/internal/contract"
+	"hostctl/internal/removalrefusal"
 	"hostctl/internal/storage/apply"
 	"hostctl/internal/vcs"
 )
@@ -121,5 +122,29 @@ func TestOutcomeJournalFailurePreservesSalvageRecoveryPath(t *testing.T) {
 		if outcome == apply.ResultApplied && (report.Result != string(apply.ResultUncertain) || !strings.Contains(report.Reason, "outcome was not durable")) {
 			t.Fatalf("failed outcome publication claimed confirmed removal: %+v", report)
 		}
+	}
+}
+
+func TestTransientPreMutationRemovalRefusalsAreDeferred(t *testing.T) {
+	for _, code := range []string{"active_claim_claimed", "measurement_limit", "authority_unavailable", "needs_judgment", "removal_deadline", "in_use"} {
+		t.Run(code, func(t *testing.T) {
+			var result mutatingApplyResult
+			var report mutatingActionReport
+			err := fmt.Errorf("final worktree gates refused; worktree kept: %w", removalrefusal.New(code, "diagnostic includes contains modified files"))
+			reportRemovalFailure(&result, &report, err, "")
+			if report.Result != string(apply.ResultSkippedGate) && report.Result != string(apply.ResultSkippedInUse) {
+				t.Fatalf("typed transient failed: %+v", report)
+			}
+			if result.Mutated || result.MutationUncertain || report.Reason != err.Error() {
+				t.Fatalf("lost evidence: %+v %+v", result, report)
+			}
+		})
+	}
+	// Uncoded text never earns a transient policy, even if it resembles a code.
+	var result mutatingApplyResult
+	var report mutatingActionReport
+	reportRemovalFailure(&result, &report, errors.New("active_claim:claimed:timeout"), "")
+	if report.Result != string(apply.ResultFailed) {
+		t.Fatal("uncoded error was classified from text", report)
 	}
 }
