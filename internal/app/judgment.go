@@ -45,7 +45,9 @@ type judgeClassResult struct {
 	// ModelJudged counts candidates submitted to the publisher phase this run.
 	ModelJudged int `json:"model_judged"`
 	// ModelDeferred counts candidates that needed the model beyond max_items.
-	ModelDeferred int `json:"model_deferred"`
+	ModelDeferred      int    `json:"model_deferred"`
+	SkippedRateLimited int    `json:"skipped_rate_limited"`
+	ResetAt            string `json:"reset_at,omitempty"`
 }
 
 // judgeHostPassMax is the floor of how many candidates one judge run collects
@@ -128,6 +130,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	defer cancel()
 	ctx = scheduledContext(ctx, schedule)
 	names = storageeval.ScheduledClasses(ctx, names)
+	publisherExit := contract.ExitOK
 	collector := judgment.NewCollector()
 	for _, name := range names {
 		storageeval.BeginScheduledClass(ctx, name)
@@ -251,10 +254,35 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				kept = append(kept, v)
 			}
 		}
+		backoff, backoffErr := judgment.PublisherBackoff(a.Now(), nil)
+		if backoffErr != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment publisher backoff could not be read", nil)
+		}
+		options := judgment.PublishOptions{OnRateLimit: func(provider *judgment.ProviderError) {
+			backoff, backoffErr = judgment.PublisherBackoff(a.Now(), provider)
+			if backoffErr == nil {
+				provider.ResetAt = backoff.ResetAt
+			}
+		}}
+		if backoff.Active(a.Now()) {
+			options.RateLimitResetAt = backoff.ResetAt
+		}
 		publishCtx, stopPublish := context.WithTimeout(context.Background(), 2*time.Minute)
-		published, code, err := judgment.Publish(publishCtx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil)
+		published, code, err := judgment.Publish(publishCtx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil, options)
 		stopPublish()
+		var provider *judgment.ProviderError
+		_ = errors.As(err, &provider)
+		if backoffErr != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment publisher backoff could not be saved after rate limiting", nil)
+		}
 		classResult := judgeClassResult{Class: name, Document: j.Document, Candidates: total, Limited: limited, DeferredYoung: deferred, HostDecided: len(host), ModelJudged: len(evidence), ModelDeferred: modelDeferred}
+		classResult.SkippedRateLimited = published.SkippedRateLimited
+		if backoff.Active(a.Now()) {
+			classResult.ResetAt = backoff.ResetAt
+		}
+		if classResult.SkippedRateLimited > 0 {
+			classResult.ModelJudged = 0
+		}
 		hostPaths, modelPaths := map[string]bool{}, map[string]bool{}
 		for _, v := range host {
 			hostPaths[v.Path] = true
@@ -287,6 +315,13 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 			if errors.As(err, &failure) {
 				details["publisher_failure"] = failure
 			}
+			if provider != nil {
+				details["provider_error"] = provider
+			}
+			if classResult.ResetAt != "" {
+				details["reset_at"] = classResult.ResetAt
+			}
+			details["skipped_rate_limited"] = classResult.SkippedRateLimited
 			classResult.Limited = true
 			result.Limited = true
 			result.Classes = append(result.Classes, classResult)
@@ -300,6 +335,13 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 					break
 				}
 			}
+			if code == "judgment_publisher_rate_limited" {
+				reportedExit := envelope.Fail(exit, code, message, details)
+				if reportedExit > publisherExit {
+					publisherExit = reportedExit
+				}
+				continue
+			}
 			return envelope, envelope.Fail(exit, code, message, details)
 		}
 		result.Classes = append(result.Classes, classResult)
@@ -307,11 +349,14 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	}
 	envelope.Result = result
 	if result.Limited {
-		reason := "judgment max_items capped this run; remaining candidates await the next tick"
+		reason := "judgment host pass or max_items capped this run; remaining candidates await the next tick"
+		if publisherExit != contract.ExitOK {
+			reason = "judgment model pass rate limited; host verdicts published and remaining model candidates await reset_at"
+		}
 		envelope.Limits.Limited = true
 		envelope.Limits.Reason = &reason
 	}
-	return envelope, contract.ExitOK
+	return envelope, publisherExit
 }
 
 // collectPassEvidence gathers host evidence for pass with a bounded worker

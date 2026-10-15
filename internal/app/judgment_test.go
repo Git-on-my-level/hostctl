@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -520,5 +521,81 @@ func TestCarriedVerdictsPreserveRetentionWithoutRenewingItsLifetime(t *testing.T
 	}
 	if got, _ := carriedVerdicts(judgment.Read(path, "test", d.PolicyDigest, now.Add(6*time.Hour), 0)); len(got) != 0 {
 		t.Fatal("expired decisions were carried")
+	}
+}
+
+func TestJudgeRateLimitBackoffKeepsPublishingHostVerdicts(t *testing.T) {
+	f, a, path, cl, _ := appJudgmentFixture(t)
+	judgeFixtureOrigin(t, f.root)
+	if err := os.Remove(cl.Judgment.Document); err != nil {
+		t.Fatal(err)
+	}
+	clean := filepath.Join(filepath.Dir(path), "clean")
+	if out, err := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", "clean", clean).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if err := os.Chtimes(clean, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	stubDir := t.TempDir()
+	calls := filepath.Join(stubDir, "calls")
+	capture := filepath.Join(stubDir, "stream")
+	t.Setenv("JUDGE_CALLS", calls)
+	t.Setenv("JUDGE_STREAM", capture)
+	if err := os.WriteFile(filepath.Join(stubDir, "omp"), []byte("#!/bin/sh\n/usr/bin/printf 'call\\n' >> \"$JUDGE_CALLS\"\n/bin/cat \"$JUDGE_STREAM\"\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", stubDir)
+	reset := f.now.Add(40 * time.Minute).Format(time.RFC3339)
+	msg, _ := json.Marshal(map[string]any{"error": map[string]any{"type": "rate_limit_error", "code": "1308", "message": "Usage limit reached. Your limit will reset at " + reset}})
+	event, _ := json.Marshal(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "provider": "zai", "model": "glm-5.3-flash", "stopReason": "error", "content": []any{}, "errorMessage": string(msg)}})
+	if err := os.WriteFile(capture, event, 0600); err != nil {
+		t.Fatal(err)
+	}
+	request := Request{Command: "storage.judge", ConfigPath: f.configDir}
+	for tick := 0; tick < 3; tick++ {
+		env, exit := a.Run(request)
+		if exit != contract.ExitRefusal || len(env.Errors) == 0 || env.Errors[0].Code != "judgment_publisher_rate_limited" {
+			t.Fatalf("tick=%d exit=%d env=%+v", tick, exit, env)
+		}
+		result, ok := env.Result.(judgeResult)
+		if !ok || len(result.Classes) != 1 {
+			t.Fatalf("%+v", env.Result)
+		}
+		c := result.Classes[0]
+		expectedReset := reset
+		if tick == 2 {
+			expectedReset = f.now.Add(time.Hour).Format(time.RFC3339)
+		}
+		if c.ResetAt != expectedReset || (tick == 1 && (c.ModelJudged != 0 || c.SkippedRateLimited != 1)) || (tick != 1 && c.SkippedRateLimited != 0) {
+			t.Fatalf("tick=%d %+v", tick, c)
+		}
+		got, err := os.ReadFile(calls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if tick == 2 {
+			want = 2
+		}
+		if strings.Count(string(got), "call\n") != want {
+			t.Fatalf("tick=%d calls=%q", tick, got)
+		}
+		p := storageeval.JudgmentProbe(cl, f.now)
+		if !p.Answering || p.Evaluate(clean).Decision != "reclaim" || p.Evaluate(path).Decision == "reclaim" || p.Document.ModelFailure != "judgment_publisher_rate_limited" {
+			t.Fatalf("tick=%d probe=%+v", tick, p)
+		}
+		if tick == 0 && p.Document.ResetAt != reset {
+			t.Fatalf("reset absent from failure receipt: %+v", p.Document)
+		}
+		if tick == 1 && p.Document.SkippedRateLimited != 1 {
+			t.Fatalf("skip absent from receipt: %+v", p.Document)
+		}
+		if tick == 0 {
+			f.now = f.now.Add(20 * time.Minute)
+		}
+		if tick == 1 {
+			f.now = f.now.Add(21 * time.Minute)
+		}
 	}
 }

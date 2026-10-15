@@ -1,0 +1,2 @@
+{"type": "message_start", "message": {"role": "assistant", "provider": "zai", "model": "substitute", "stopReason": "error", "content": [], "errorMessage": "provider failed"}}
+{"type": "message_end", "message": {"role": "assistant", "provider": "zai", "model": "substitute", "stopReason": "error", "content": [], "errorMessage": "provider failed"}}

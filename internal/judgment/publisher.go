@@ -393,12 +393,18 @@ func cleanStatus(status string) bool {
 // memory and return only through the final reconciliation.
 // The returned document is the latest replacement written by this invocation,
 // or an empty document if no replacement was written.
-func Publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, host []Verdict, carry []Verdict, attested Publisher, last string, now time.Time, readStream func([]Evidence) []byte) (Document, string, error) {
-	return publish(ctx, path, authority, policy, evidence, host, carry, attested, last, now, readStream, Write)
+func Publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, host []Verdict, carry []Verdict, attested Publisher, last string, now time.Time, readStream func([]Evidence) []byte, options ...PublishOptions) (Document, string, error) {
+	return publish(ctx, path, authority, policy, evidence, host, carry, attested, last, now, readStream, Write, options...)
 }
 
-func publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, host []Verdict, carry []Verdict, attested Publisher, last string, now time.Time, readStream func([]Evidence) []byte, write func(string, Document) error) (Document, string, error) {
+func publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, host []Verdict, carry []Verdict, attested Publisher, last string, now time.Time, readStream func([]Evidence) []byte, write func(string, Document) error, options ...PublishOptions) (Document, string, error) {
 	d := Document{Protocol: Protocol, AuthorityID: authority, GeneratedAt: now.UTC().Format(time.RFC3339Nano), TTLSeconds: DefaultTTL, PolicyDigest: Digest(policy), Verdicts: []Verdict{}, LastPath: last}
+	skipped := 0
+	if len(options) > 0 && options[0].RateLimitResetAt != "" {
+		skipped = len(evidence)
+		evidence = nil
+		d.SkippedRateLimited, d.ResetAt = skipped, options[0].RateLimitResetAt
+	}
 	checkpointWritten := false
 	var checkpoint Document
 	if len(evidence) > 0 {
@@ -437,6 +443,10 @@ func publish(ctx context.Context, path, authority string, policy []byte, evidenc
 				code, modelErr = "judgment_publisher_unavailable", publisherFailure(ctx.Err())
 			} else {
 				rows, observed, code, modelErr = judgeWithModel(ctx, policy, batch, readStream)
+				var provider *ProviderError
+				if errors.As(modelErr, &provider) && provider.RateLimited && len(options) > 0 && options[0].OnRateLimit != nil {
+					options[0].OnRateLimit(provider)
+				}
 			}
 			var failure *PublisherFailure
 			if errors.As(modelErr, &failure) && failure.Kind == "output_limit" && len(batch) > 1 && ctx.Err() == nil {
@@ -451,6 +461,14 @@ func publish(ctx context.Context, path, authority string, policy []byte, evidenc
 		model = append(model, rows...)
 		if code == "judgment_publisher_model_mismatch" {
 			model = nil
+		}
+		if skipped > 0 {
+			code = "judgment_publisher_rate_limited"
+			modelErr = &ProviderError{Message: "model pass skipped until publisher quota resets", RateLimited: true, ResetAt: d.ResetAt}
+		}
+		var provider *ProviderError
+		if errors.As(modelErr, &provider) && provider.RateLimited {
+			d.ResetAt = provider.ResetAt
 		}
 		final := composePublication(d, model, host, carry, attested, modelPublisher, code)
 		final.LastPath = last
@@ -629,9 +647,9 @@ func judgeWithModel(ctx context.Context, policy []byte, evidence []Evidence, rea
 			retryEvidence = append(retryEvidence, byPath[p])
 			retryByPath[p] = byPath[p]
 		}
-		retryVerdicts, _, _, retryErr := runPublisher(ctx, policy, retryEvidence, readStream)
+		retryVerdicts, retryObserved, retryCode, retryErr := runPublisher(ctx, policy, retryEvidence, readStream)
 		if retryErr != nil {
-			return nil, observed, "judgment_document_invalid", errors.New("publisher retry did not produce usable verdicts")
+			return nil, retryObserved, retryCode, retryErr
 		}
 		more, redo2, err := reconcileVerdicts(firstPerPath(retryVerdicts), retryByPath)
 		if err != nil {
@@ -665,8 +683,8 @@ func firstPerPath(verdicts []Verdict) []Verdict {
 
 // runPublisher packs candidates, invokes the installed publisher once, and
 // parses its stream. code is "" on success, else a closed publisher code:
-// unavailable for exec/time budget failures, model_mismatch for provenance or
-// completion failures.
+// unavailable for exec/time budget or incomplete runs, model_mismatch only for
+// substituted provenance. Provider errors retain their own classification.
 func runPublisher(ctx context.Context, policy []byte, evidence []Evidence, readStream func([]Evidence) []byte) ([]Verdict, Publisher, string, error) {
 	if readStream != nil {
 		out := readStream(evidence)
@@ -697,6 +715,15 @@ func runPublisher(ctx context.Context, policy []byte, evidence []Evidence, readS
 	}
 	out, err := boundedexec.RunWithInput(ctx, "", os.Environ(), 12*time.Minute, MaxDocument, strings.NewReader(""), ompPath(), "-p", "--mode", "json", "--model", "zai/glm-5.3-flash", "--auto-approve", "--no-tools", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--no-prewalk", "--thinking=off", "@"+promptPath)
 	if err != nil {
+		// omp can exit nonzero after emitting the attributed provider error.
+		if !errors.Is(err, boundedexec.ErrOutputLimit) && ctx.Err() == nil {
+			_, observed, streamErr := parseStream(out)
+			var provider *ProviderError
+			var mismatch *modelMismatch
+			if errors.As(streamErr, &provider) || errors.As(streamErr, &mismatch) {
+				return nil, observed, parseFailureCode(streamErr), streamErr
+			}
+		}
 		return nil, Publisher{}, "judgment_publisher_unavailable", publisherFailure(err)
 	}
 	verdicts, observed, err := parseStream(out)
@@ -705,13 +732,19 @@ func runPublisher(ctx context.Context, policy []byte, evidence []Evidence, readS
 
 func parseFailureCode(err error) string {
 	var malformed *malformedOutput
+	var provider *ProviderError
+	var mismatch *modelMismatch
 	switch {
 	case err == nil:
 		return ""
+	case errors.As(err, &provider) && provider.RateLimited:
+		return "judgment_publisher_rate_limited"
+	case errors.As(err, &mismatch):
+		return "judgment_publisher_model_mismatch"
 	case errors.As(err, &malformed):
 		return "judgment_document_invalid"
 	default:
-		return "judgment_publisher_model_mismatch"
+		return "judgment_publisher_unavailable"
 	}
 }
 
@@ -775,6 +808,10 @@ func reconcileVerdicts(verdicts []Verdict, byPath map[string]Evidence) ([]Verdic
 // malformedOutput is a completed, correctly attributed publisher run whose
 // text is not a usable verdict object. It is not a model substitution, so it
 // does not invalidate the previous document; it is retried once.
+type modelMismatch struct{}
+
+func (*modelMismatch) Error() string { return "publisher substituted provider or model" }
+
 type malformedOutput struct{ err error }
 
 func (m *malformedOutput) Error() string { return m.err.Error() }
@@ -813,11 +850,12 @@ func parseStream(data []byte) ([]Verdict, Publisher, error) {
 			continue
 		}
 		var m struct {
-			Role       string `json:"role"`
-			Provider   string `json:"provider"`
-			Model      string `json:"model"`
-			StopReason string `json:"stopReason"`
-			Content    []struct {
+			Role         string `json:"role"`
+			Provider     string `json:"provider"`
+			Model        string `json:"model"`
+			StopReason   string `json:"stopReason"`
+			ErrorMessage string `json:"errorMessage"`
+			Content      []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
@@ -830,7 +868,10 @@ func parseStream(data []byte) ([]Verdict, Publisher, error) {
 		}
 		observed = Publisher{m.Provider, m.Model}
 		if m.Provider != "zai" || m.Model != "glm-5.3-flash" {
-			return nil, observed, errors.New("publisher substituted provider or model")
+			return nil, observed, &modelMismatch{}
+		}
+		if m.StopReason == "error" {
+			return nil, observed, providerError(m.ErrorMessage)
 		}
 		if m.StopReason != "stop" {
 			continue

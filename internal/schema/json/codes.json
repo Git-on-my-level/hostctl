@@ -9,7 +9,8 @@
       "expansions": [
         "judgment_publisher_unavailable",
         "judgment_document_invalid",
-        "judgment_publisher_model_mismatch"
+        "judgment_publisher_model_mismatch",
+        "judgment_publisher_rate_limited"
       ]
     },
     "judgment_doctor_failures": {
@@ -1651,6 +1652,11 @@
       "kind": "finding",
       "meaning": "active-claim document stayed stale past apply's bounded wait",
       "remediation": "Check the claims publisher's schedule, duration and last exit (for example its launchd or systemd unit); a publisher slower than its own TTL refuses every candidate it cannot vouch for."
+    },
+    "judgment_publisher_rate_limited": {
+      "kind": "error",
+      "meaning": "The expected publisher reported a rate limit, or the model pass was skipped during a persisted quota backoff. Host verdicts remain publishable. reset_at is the next attempt deadline; skipped_rate_limited counts candidates not submitted.",
+      "remediation": "Wait until reset_at before retrying the publisher. A missing or unusable provider reset uses a one-hour backoff."
     }
   }
 }

@@ -61,7 +61,9 @@ type Document struct {
 	// ModelFailure is the closed code of a publisher run that failed while
 	// this document was written. Host verdicts were still published; the
 	// candidates that needed the model wait.
-	ModelFailure string `json:"model_failure,omitempty"`
+	ModelFailure       string `json:"model_failure,omitempty"`
+	SkippedRateLimited int    `json:"skipped_rate_limited,omitempty"`
+	ResetAt            string `json:"reset_at,omitempty"`
 }
 type Answer struct {
 	Decision    string
