@@ -370,12 +370,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 				// Unknown total bytes cannot fit a finite byte ceiling. Defer
 				// this whole candidate and keep planning its smaller siblings.
 				limitClass(&artifact, className, CandidateMeasurementOverflow)
-				counts := artifact.ClassCounts[className]
-				if counts.DeferredReasons == nil {
-					counts.DeferredReasons = map[string]int{}
-				}
-				counts.DeferredReasons[CandidateMeasurementOverflow]++
-				artifact.ClassCounts[className] = counts
+				countDeferredCandidates(&artifact, className, CandidateMeasurementOverflow, []string{path}, candidatePaths)
 				continue
 			}
 			if err != nil {
