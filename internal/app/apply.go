@@ -207,6 +207,7 @@ type mutatingApplySummary struct {
 	Applied        int   `json:"applied"`
 	AlreadyAbsent  int   `json:"already_absent"`
 	SkippedGate    int   `json:"skipped_gate"`
+	SkippedInUse   int   `json:"skipped_in_use"`
 	Uncertain      int   `json:"uncertain"`
 	Failed         int   `json:"failed"`
 	MeasuredBytes  int64 `json:"measured_reclaimed_bytes"`
@@ -956,6 +957,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 				}
 			}
 		}
+		if report.Result == string(apply.ResultSkippedGate) && knownInUseReason(report.Reason) {
+			report.Result = string(apply.ResultSkippedInUse)
+		}
 		outcome, recordErr := apply.OutcomeRecord(artifact.Digest, index, action, apply.Result(report.Result), report.MeasuredBytes, report.Reason, a.Now())
 		if recordErr == nil {
 			recordErr = journal.Append(outcome)
@@ -1092,11 +1096,11 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 	}
 	gate := storageeval.RecheckCandidate(action.Path, class, a.Now())
 	if !gate.Passed {
-		return fmt.Errorf("%s", gate.Reason)
+		return activityGateError(gate.Reason)
 	}
 	if class.Judgment != nil {
 		if verdict := liveJudgedCompletion(ctx, class, action.Path, a.Now()); !verdict.safe {
-			return fmt.Errorf("%s", verdict.reason)
+			return activityGateError(verdict.reason)
 		}
 	}
 	// Enumerate expanded untracked paths even for a salvage class. Recapture
@@ -1125,7 +1129,7 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 		return fmt.Errorf("final worktree activity probe unavailable")
 	}
 	if !safety.Safe {
-		return fmt.Errorf("%s: %s", safety.Code, safety.Detail)
+		return activityGateError(safety.Code + ": " + safety.Detail)
 	}
 	expectedAdmin := action.ExpectedAdministrativeRoot
 	if expectedAdmin == "" {
@@ -1135,10 +1139,10 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 		return fmt.Errorf("worktree administrative root changed")
 	}
 	if verdict := applyWorkspaceVerdict(held, source, action.Path, a.Now()); !verdict.safe {
-		return fmt.Errorf("%s", verdict.reason)
+		return activityGateError(verdict.reason)
 	}
 	if verdict := applyTimeClaimVerdict(source, action.Class, action.Path, a.Now()); !verdict.safe {
-		return fmt.Errorf("%s", verdict.reason)
+		return activityGateError(verdict.reason)
 	}
 	return ctx.Err()
 }
@@ -1175,7 +1179,7 @@ func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.So
 		return fmt.Errorf("final ignored-content and activity probe unavailable")
 	}
 	if !safety.Safe {
-		return fmt.Errorf("%s: %s", safety.Code, safety.Detail)
+		return activityGateError(safety.Code + ": " + safety.Detail)
 	}
 	if safety.AdministrativeRoot != expected {
 		return fmt.Errorf("final administrative identity changed")
@@ -1419,6 +1423,11 @@ func applyTimeoutReason(stage string, err error) string {
 
 func reportRemovalFailure(result *mutatingApplyResult, report *mutatingActionReport, err error, salvageBundle string) {
 	report.Result = string(apply.ResultFailed)
+	var inUse *inUseGateError
+	if errors.As(err, &inUse) {
+		report.Result = string(apply.ResultSkippedInUse)
+		report.Decision = string(apply.DecisionSkipGate)
+	}
 	if isApplyTimeout(err) {
 		report.Reason = applyTimeoutReason("directory removal", err)
 	} else {
@@ -1502,6 +1511,8 @@ func addMutatingSummary(summary *mutatingApplySummary, report mutatingActionRepo
 		summary.AlreadyAbsent++
 	case apply.ResultSkippedGate:
 		summary.SkippedGate++
+	case apply.ResultSkippedInUse:
+		summary.SkippedInUse++
 	case apply.ResultUncertain:
 		summary.Uncertain++
 	case apply.ResultFailed:
@@ -1549,7 +1560,7 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 	if exit != contract.ExitOperational && exit != contract.ExitRefusal {
 		if probeErr != nil && result.Summary.Applied > 0 {
 			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "free space could not be re-probed after successful removals"
-		} else if result.Effectiveness.BelowReserve && (result.Summary.Applied == 0 || result.Summary.ObservedBytes == 0) {
+		} else if result.Effectiveness.BelowReserve && (result.Summary.Applied == 0 || result.Summary.ObservedBytes == 0) && !(len(result.Actions) > 0 && result.Summary.SkippedInUse == len(result.Actions)) {
 			exit, code, message = contract.ExitPartial, "ineffective_reclaim", "the run applied no reclaim action or reclaimed no observed free space while below the protected reserve"
 		} else if result.Summary.Applied > 0 && difference > result.Summary.ToleranceBytes {
 			// Journaled bytes and the free-space delta measure different things on a
@@ -1662,12 +1673,13 @@ func unappliedDetails(result mutatingApplyResult) map[string]any {
 		})
 	}
 	details := map[string]any{
-		"applied":      result.Summary.Applied,
-		"skipped_gate": result.Summary.SkippedGate,
-		"uncertain":    result.Summary.Uncertain,
-		"failed":       result.Summary.Failed,
-		"reasons":      reasons,
-		"unapplied":    sample,
+		"applied":        result.Summary.Applied,
+		"skipped_gate":   result.Summary.SkippedGate,
+		"skipped_in_use": result.Summary.SkippedInUse,
+		"uncertain":      result.Summary.Uncertain,
+		"failed":         result.Summary.Failed,
+		"reasons":        reasons,
+		"unapplied":      sample,
 	}
 	if omitted > 0 {
 		// Disclose the cap rather than let a truncated sample read as the

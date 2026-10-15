@@ -263,7 +263,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 			modelPaths[e.Path] = true
 		}
 		for _, v := range published.Verdicts {
-			if hostPaths[v.Path] || (modelPaths[v.Path] && v.Source == judgment.SourceModel && published.ModelFailure == "") {
+			if hostPaths[v.Path] || (modelPaths[v.Path] && v.Source == judgment.SourceModel && v.JudgedAt == published.GeneratedAt) {
 				classResult.Published++
 			} else {
 				classResult.Carried++
@@ -271,7 +271,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		}
 		if err != nil {
 			details := map[string]any{"class": name, "reason": err.Error(), "host_decided": len(host), "model_judged": classResult.ModelJudged, "published": classResult.Published, "carried": classResult.Carried, "document_written": true}
-			message := "the model run failed closed; host verdicts were published"
+			message := "the model run stopped; verified host and completed model sub-batches were published"
 			var publication *judgment.PublicationFailure
 			if errors.As(err, &publication) {
 				if publication.Stage == "checkpoint" {
@@ -287,9 +287,20 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 			if errors.As(err, &failure) {
 				details["publisher_failure"] = failure
 			}
+			classResult.Limited = true
+			result.Limited = true
 			result.Classes = append(result.Classes, classResult)
 			envelope.Result = result
-			return envelope, envelope.Fail(contract.ExitRefusal, code, message, details)
+			exit := contract.ExitRefusal
+			// A transport/output failure in a later sub-batch does not undo
+			// verified model verdicts already written in this run.
+			for _, v := range published.Verdicts {
+				if modelPaths[v.Path] && v.Source == judgment.SourceModel && v.JudgedAt == published.GeneratedAt {
+					exit = contract.ExitPartial
+					break
+				}
+			}
+			return envelope, envelope.Fail(exit, code, message, details)
 		}
 		result.Classes = append(result.Classes, classResult)
 		result.Limited = result.Limited || limited

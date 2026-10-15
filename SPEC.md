@@ -415,7 +415,10 @@ Apply is idempotent per action: the exact target already being absent is
 `already_absent`, not an error; the target path resolving to a different object
 is `skipped_gate`, never a deletion. Successes are not rolled back when a later
 action fails. The result reports every action as `applied`, `already_absent`,
-`skipped_gate`, `uncertain`, or `failed`. Any `failed`, `skipped_gate`, or
+`skipped_gate`, `skipped_in_use`, `uncertain`, or `failed`. A fresh positive
+process activity or execution claim retains its exact target as `skipped_in_use`
+and does not count as an execution failure. Missing, stale or indeterminate
+activity evidence still fails closed. Any `failed`, `skipped_gate`, or
 `uncertain` result makes the run partial; a replay can safely finish remaining
 actions while the plan is fresh.
 
@@ -2796,8 +2799,11 @@ automatic byte ceiling is the larger of `automatic.max_bytes_gib` and the
 observed target deficit. Item limits, final gates, and candidate atomicity still
 apply. The prescribed critical threshold alone selects critical age policy.
 
-Unattended candidate-local evaluation uses a persisted rotating window of 64
-candidates per class. The class pool also rotates from its persisted last
+Unattended candidate-local evaluation uses a persisted rotating order without
+a fixed path-count cutoff. Pinned, live and otherwise ineligible entries cannot
+consume an item window ahead of reclaimable entries; the phase deadline remains
+the evaluation bound. Largest-first planning ranks all admitted candidates.
+The class pool also rotates from its persisted last
 started class, so a whole-run deadline cannot starve later classes behind an
 expensive prefix. Tracked-state prefetch gets at most a third of a class budget,
 reserving time for candidate gates. Starting a prefetch advances scheduling even
@@ -2816,6 +2822,10 @@ completed scan starts anew on the following invocation. This queue is scheduling
 evidence and is not a desired-state store. Bounded and staged-artifact discovery use the same queue with their existing
 selectors, exclusions, depth limits, and pruning policies. Automatic cursor writes hold the existing storage lock;
 the non-destructive judge uses the short admission-receipt lock for cursor I/O.
+Discovery checkpoints split scheduling names into owner-only parts below the
+unchanged 4 MiB state-file limit. Parts are durable before their manifest is
+atomically published; an interrupted write leaves the previous checkpoint
+readable. Missing or malformed referenced parts refuse admission.
 
 The judge performs a discovery-only evaluation before its independent host
 collector, without repeating admission preservation or ignored-content probes.
@@ -2825,6 +2835,13 @@ merged-PR proof do not consume model slots. Host collection has a seven-minute
 phase budget, 45 seconds per candidate, and a separate two-minute publication
 budget. Completed host observations survive a later collection timeout. Missing
 or ambiguous observations remain closed to admission.
+Model prompts contain at most four candidates and 64 KiB of encoded evidence
+(unless a single candidate exceeds that input size). Each transcript retains
+the 4 MiB output bound; output overflow halves only the unfinished batch down
+to individual candidates. Every completed sub-batch is durably published with
+verified model provenance. Later transport/output failure retains those rows
+and reports partial progress (exit 3); no completed verdict is re-attested as a
+host decision. Missing, malformed and substituted output remains fail-closed.
 
 The CLI repeats automatic ticks serially while below target only when the last
 tick verified increased free bytes and applied at least one action, with no
@@ -2839,7 +2856,10 @@ admission receipt; it cannot refresh the maintenance execution receipt.
 Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records
 free bytes before/after (null if not observed), observed reclaimed bytes, applied
-items, numeric exit, outcome, and next action. Configuration and eligibility refusals carry unknown capacity and cannot create
+items, numeric exit, outcome, next action, and per-class eligibility counts.
+Eligibility counts group the full withheld set by stable blocking reason, with
+the top twenty reasons and an explicit remainder, independently of evidence
+sampling. Unknown or unfinished evaluation is explicit. Configuration and eligibility refusals carry unknown capacity and cannot create
 execution freshness. Native maintenance completions also carry measured capacity
 and next action. Scoped receipts never refresh
 whole-host freshness. The `storage_slo_met` receipt metric requires configured
@@ -2857,7 +2877,10 @@ cooperative deadline limitations.
 
 On Darwin, the installer re-bootstraps enrolled user launchd units bearing the
 hostctl derivation marker and exact installed binary path. It never adopts an
-incumbent or enables an absent/unloaded unit. It takes the existing storage lock
+incumbent or overrides a disabled unit. An owned, marked plist remains its
+enrollment record when launchd has no loaded unit, including after interrupted
+bootout. Installation bootstraps that unit directly and retries a transient
+bootstrap failure once, so an idempotent retry can recover it. It takes the existing storage lock
 before reload and refuses active jobs. A verification kickstart of storage-auto
 therefore skips while the installer holds that lock. `launchctl print` must show
 a running process or a completed successful spawn, with no spawn/LWCR failure,

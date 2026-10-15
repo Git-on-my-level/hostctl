@@ -317,7 +317,7 @@ func TestApplyRepeatsActivityAndClaimsAfterSalvageIO(t *testing.T) {
 			}
 			env, exit := a.Run(Request{Command: "storage.apply", ConfigPath: f.configDir, PlanPath: writePlanFile(t, artifact)})
 			r := mutatingResultOf(t, env)
-			if exit != contract.ExitPartial || r.Summary.Failed != 1 || r.Summary.Applied != 0 || !r.Mutated {
+			if exit != contract.ExitOK || r.Summary.SkippedInUse != 1 || r.Summary.Failed != 0 || r.Summary.Applied != 0 || !r.Mutated {
 				t.Fatalf("late %s not caught after publication: %d %+v", kind, exit, r)
 			}
 			if registered, err := vcs.IsRegisteredLinked(path); err != nil || !registered {

@@ -164,7 +164,8 @@ rebootstrap_launchd() {
 
 A binary inode/symlink change invalidates launchd's cached launch constraints.
 Re-bootstrap even when plist bytes are unchanged; kickstart alone cannot repair
-that cache. Never enable a disabled or absent unit or touch an incumbent.
+that cache. Never enable a disabled unit or touch an incumbent. An owned plist is the
+enrollment record: an interrupted bootout must be recoverable on the next install.
 """
 import os
 import fcntl
@@ -195,13 +196,17 @@ def reload_agents(home, binary, run=subprocess.run):
             raise RuntimeError(f"installed agent does not match hostctl ownership/binary: {path}")
         unit = domain + "/" + label
         before = run(["/bin/launchctl", "print", unit], capture_output=True, text=True, timeout=15)
-        if before.returncode:
-            # A disabled/unloaded unit is not ours to enable as an install side effect.
-            raise RuntimeError(f"cannot verify enrolled agent {unit}: {before.stderr.strip()}")
-        if "state = running" in before.stdout:
+        if before.returncode == 0 and "state = running" in before.stdout:
             raise RuntimeError(f"agent {unit} is running; retry installation after its tick finishes")
-        run(["/bin/launchctl", "bootout", unit], check=True, capture_output=True, text=True, timeout=15)
-        run(["/bin/launchctl", "bootstrap", domain, str(path)], check=True, capture_output=True, text=True, timeout=15)
+        if before.returncode == 0:
+            run(["/bin/launchctl", "bootout", unit], check=True, capture_output=True, text=True, timeout=15)
+        # Also recover an owned unit left unloaded by an earlier failed or
+        # interrupted install. bootstrap preserves launchd's disabled override;
+        # do not use enable to circumvent it. Retry one transient load failure.
+        try:
+            run(["/bin/launchctl", "bootstrap", domain, str(path)], check=True, capture_output=True, text=True, timeout=15)
+        except subprocess.SubprocessError:
+            run(["/bin/launchctl", "bootstrap", domain, str(path)], check=True, capture_output=True, text=True, timeout=15)
         run(["/bin/launchctl", "kickstart", unit], check=True, capture_output=True, text=True, timeout=15)
         spawn_deadline = time.monotonic() + 5
         for attempt in range(25):

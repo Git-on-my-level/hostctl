@@ -24,21 +24,22 @@ const inProcessPlanOrigin = "in-process"
 // does not fit: it names a plan by file path and identity fields, and SPEC §5
 // requires the full plan artifact plus per-action outcomes in one envelope.
 type autoResult struct {
-	TargetFreeBytes    int64                  `json:"target_free_bytes,omitempty"`
-	NextAction         string                 `json:"next_action,omitempty"`
-	Maintenance        *maintenance.State     `json:"maintenance,omitempty"`
-	DryRun             bool                   `json:"dry_run"`
-	Mutated            bool                   `json:"mutated"`
-	MutationUncertain  bool                   `json:"mutation_uncertain,omitempty"`
-	PlanOrigin         string                 `json:"plan_origin"`
-	Plan               storageplan.Artifact   `json:"plan"`
-	Validation         applyValidation        `json:"validation"`
-	Lock               mutatingLockReport     `json:"lock"`
-	Journal            mutatingJournalReport  `json:"journal"`
-	Actions            []mutatingActionReport `json:"actions"`
-	Summary            mutatingApplySummary   `json:"summary"`
-	Effectiveness      applyEffectiveness     `json:"effectiveness"`
-	CapabilityEvidence autoCapabilityEvidence `json:"capability_evidence"`
+	Eligibility        map[string]classEligibility `json:"eligibility"`
+	TargetFreeBytes    int64                       `json:"target_free_bytes,omitempty"`
+	NextAction         string                      `json:"next_action,omitempty"`
+	Maintenance        *maintenance.State          `json:"maintenance,omitempty"`
+	DryRun             bool                        `json:"dry_run"`
+	Mutated            bool                        `json:"mutated"`
+	MutationUncertain  bool                        `json:"mutation_uncertain,omitempty"`
+	PlanOrigin         string                      `json:"plan_origin"`
+	Plan               storageplan.Artifact        `json:"plan"`
+	Validation         applyValidation             `json:"validation"`
+	Lock               mutatingLockReport          `json:"lock"`
+	Journal            mutatingJournalReport       `json:"journal"`
+	Actions            []mutatingActionReport      `json:"actions"`
+	Summary            mutatingApplySummary        `json:"summary"`
+	Effectiveness      applyEffectiveness          `json:"effectiveness"`
+	CapabilityEvidence autoCapabilityEvidence      `json:"capability_evidence"`
 }
 
 type autoCapabilityEvidence struct {
@@ -53,12 +54,18 @@ type autoCapabilityEvidence struct {
 
 func (a *App) runStorageAuto(request Request, source config.Source, envelope contract.Envelope) (returned contract.Envelope, returnExit int) {
 	var freeBefore, freeAfter *int64
+	eligibility := map[string]classEligibility{}
 	defer func() {
+		if result, ok := returned.Result.(autoResult); ok {
+			result.Eligibility = eligibility
+			returned.Result = result
+		}
 		if result, ok := returned.Result.(autoResult); ok && result.NextAction == "continue" && !ContinueStorageAuto(returned, returnExit) {
 			result.NextAction = "inspect_no_progress"
 			returned.Result = result
 		}
 		receipt := storageLoopReceipt(returned, returnExit, freeBefore, freeAfter, a.Now())
+		receipt.Eligibility = eligibility
 		if err := recordStorageLoop(request.Class, receipt); err != nil {
 			if result, ok := returned.Result.(autoResult); ok {
 				result.NextAction = "inspect_no_progress"
@@ -92,6 +99,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		default:
 			return envelope, envelope.Fail(contract.ExitRefusal, "auto_no_eligible_classes", "no eligibility:auto storage class is prescribed", map[string]any{})
 		}
+	}
+	for name := range storage.Classes {
+		eligibility[name] = classEligibility{State: "not_evaluated", BlockingReasons: map[string]int{}}
 	}
 	if name, class := worktreeAutoMissingClaim(storage); name != "" {
 		return envelope, envelope.Fail(contract.ExitRefusal, "auto_worktree_claim_required", "a worktree_reclaim class cannot run unattended without active_claim; absence of a human is not approval", map[string]any{"class": name, "handler": class.Handler})
@@ -177,7 +187,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 				completion.FreeBytesAfter = &result.Effectiveness.FreeBytesAfter
 				completion.NextAction = result.NextAction
 				completion.BacklogKnown = backlogCoverageComplete && result.Validation.Passed
-				completion.BacklogRemaining = evaluationDeferred || (result.Plan.Batch != nil && result.Plan.Batch.BacklogRemaining) || result.Summary.SkippedGate > 0 || result.Summary.Failed > 0 || result.Summary.Uncertain > 0
+				completion.BacklogRemaining = evaluationDeferred || (result.Plan.Batch != nil && result.Plan.Batch.BacklogRemaining) || result.Summary.SkippedGate > 0 || result.Summary.SkippedInUse > 0 || result.Summary.Failed > 0 || result.Summary.Uncertain > 0
 			}
 			state, err := store.Finish(held, envelope.RequestID, completion, a.Now())
 			if err != nil {
@@ -225,6 +235,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "evaluation cursor could not be read", map[string]any{"error": err.Error()})
 	}
 	reports := evaluateClassesContext(scheduledContext(evalCtx, schedule), storage, a.Now(), &pressure, a.Storage)
+	eligibility = eligibilityCounts(reports)
 	if err := saveCursor(); err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "evaluation cursor could not be saved; no cleanup attempted", map[string]any{"error": err.Error()})
 	}

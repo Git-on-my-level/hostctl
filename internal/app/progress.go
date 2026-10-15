@@ -13,10 +13,11 @@ import (
 )
 
 type evaluationCursor struct {
-	LastClass    string                                 `json:"last_class,omitempty"`
-	ConfigDigest string                                 `json:"config_digest"`
-	Last         map[string]string                      `json:"last"`
-	Discovery    map[string]*storageeval.DiscoveryQueue `json:"discovery,omitempty"`
+	LastClass      string                                 `json:"last_class,omitempty"`
+	ConfigDigest   string                                 `json:"config_digest"`
+	Last           map[string]string                      `json:"last"`
+	Discovery      map[string]*storageeval.DiscoveryQueue `json:"discovery,omitempty"`
+	DiscoveryParts []string                               `json:"discovery_parts,omitempty"`
 }
 
 // Automatic cursor writes require the existing storage lock. The judge owns
@@ -47,10 +48,13 @@ func evaluationSchedule(held *lock.Exclusive, scope, digest string) (*storageeva
 	if err := localstate.Read(path, &cursor); err != nil && !os.IsNotExist(err) {
 		return nil, nil, err
 	}
+	if err := readDiscoveryParts(path, &cursor); err != nil {
+		return nil, nil, err
+	}
 	if cursor.ConfigDigest != digest {
 		cursor = evaluationCursor{ConfigDigest: digest}
 	}
-	schedule := &storageeval.Schedule{Last: cursor.Last, Window: 64, Discovery: cursor.Discovery, LastClass: cursor.LastClass}
+	schedule := &storageeval.Schedule{Last: cursor.Last, Window: -1, Discovery: cursor.Discovery, LastClass: cursor.LastClass}
 	save := func() error {
 		unlock, err := guard()
 		if err != nil {
@@ -60,7 +64,7 @@ func evaluationSchedule(held *lock.Exclusive, scope, digest string) (*storageeva
 		cursor.LastClass = schedule.LastClass
 		cursor.Last = schedule.Last
 		cursor.Discovery = schedule.Discovery
-		return localstate.Write(path, cursor)
+		return writeEvaluationCursor(path, cursor)
 	}
 	return schedule, save, nil
 }

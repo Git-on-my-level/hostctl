@@ -1,0 +1,64 @@
+package app
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"hostctl/internal/contract"
+	"hostctl/internal/maintenance"
+	"hostctl/internal/storage/apply"
+	storageeval "hostctl/internal/storage/eval"
+	"hostctl/internal/vcs"
+)
+
+func TestFinalInUseRefusalIsNeutralAndNativeFailureIsStillUncertain(t *testing.T) {
+	for _, reason := range []string{"open_handle_present: process cwd inside target", "worktree_admin_open_handle_present: fd", "apply_time_active_claim_claimed: owner", "active_claim:claimed: owner"} {
+		result := mutatingApplyResult{}
+		action := mutatingActionReport{}
+		reportRemovalFailure(&result, &action, fmt.Errorf("final gates refused: %w", activityGateError(reason)), "/recovery/bundle")
+		addMutatingSummary(&result.Summary, action)
+		if action.Result != string(apply.ResultSkippedInUse) || result.Summary.SkippedInUse != 1 || result.Summary.Failed != 0 || result.MutationUncertain || !result.Mutated {
+			t.Fatal(reason, result, action)
+		}
+		env := contract.Envelope{Result: autoResult{Validation: applyValidation{Passed: true}, Summary: result.Summary, Actions: []mutatingActionReport{action}}}
+		details := autoOutcomeDetails(env)
+		assessment := (maintenance.Run{Outcome: "no_work", Details: details}).Assess()
+		if assessment.Execution != "clear" {
+			t.Fatal("live claim counted as execution failure", assessment)
+		}
+	}
+	for _, reason := range []string{"open_handle_probe_failed: unavailable", "open_handle_probe_timeout: timeout", "apply_time_active_claim_document_stale: stale", "active_claim:indeterminate: unknown"} {
+		result := mutatingApplyResult{}
+		action := mutatingActionReport{}
+		reportRemovalFailure(&result, &action, activityGateError(reason), "")
+		if action.Result != string(apply.ResultFailed) {
+			t.Fatal("unknown evidence made neutral", reason)
+		}
+	}
+	// An ordinary native error mentioning an activity code is never reclassified.
+	result := mutatingApplyResult{}
+	action := mutatingActionReport{}
+	reportRemovalFailure(&result, &action, &vcs.NativeRemovalError{Err: fmt.Errorf("open_handle_present: native error")}, "")
+	if action.Result != string(apply.ResultFailed) || !result.MutationUncertain {
+		t.Fatal("native uncertainty hidden", result, action)
+	}
+}
+
+func TestReceiptsCountAllEligibilityBlockersPerClass(t *testing.T) {
+	report := storageeval.Report{State: "healthy", MatchedCandidates: 125, EligibleCandidates: 1}
+	for n := 0; n < 120; n++ {
+		report.Withheld = append(report.Withheld, storageeval.Candidate{Path: fmt.Sprintf("/work/%d", n), Reason: "judgment_state_changed: candidate-specific detail"})
+	}
+	report.Withheld = append(report.Withheld, storageeval.Candidate{Path: "/pin", Reason: "protect_marker:DISK_SPACE_KEEP"})
+	report.Withheld = append(report.Withheld, report.Withheld[0]) // duplicate observation
+	counts := eligibilityCounts(map[string]storageeval.Report{"trees": report})
+	got := counts["trees"]
+	if got.BlockingReasons["judgment_state_changed"] != 120 || got.BlockingReasons["protect_marker"] != 1 || got.BlockingReasons["evaluation_not_completed"] != 3 {
+		t.Fatal(counts)
+	}
+	receipt := storageLoopReceipt(contract.Envelope{Result: autoResult{Eligibility: counts}}, 0, nil, nil, time.Now())
+	if receipt.Eligibility["trees"].BlockingReasons["judgment_state_changed"] != 120 {
+		t.Fatal(receipt)
+	}
+}

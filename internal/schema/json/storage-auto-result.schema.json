@@ -196,7 +196,8 @@
                   "already_absent",
                   "skipped_gate",
                   "uncertain",
-                  "failed"
+                  "failed",
+                  "skipped_in_use"
                 ]
               },
               "measured_bytes": {
@@ -253,6 +254,10 @@
               "minimum": 0
             },
             "reclaim_tolerance_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skipped_in_use": {
               "type": "integer",
               "minimum": 0
             }
@@ -354,6 +359,39 @@
         },
         "maintenance": {
           "$ref": "hostctl/maintenance-state/1.0"
+        },
+        "eligibility": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "matched",
+              "eligible",
+              "blocking_reasons"
+            ],
+            "properties": {
+              "state": {
+                "type": "string"
+              },
+              "matched": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "eligible": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "blocking_reasons": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
         }
       }
     },

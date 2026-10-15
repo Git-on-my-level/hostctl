@@ -17,9 +17,11 @@ type Schedule struct {
 	orders       map[string]map[string]int
 	started      map[string]int
 	Last         map[string]string
-	Window       int
-	Discovery    map[string]*DiscoveryQueue
-	Deferred     bool
+	// A negative Window evaluates until the phase deadline: ineligible paths
+	// cannot spend a fixed item window before later reclaimable candidates.
+	Window    int
+	Discovery map[string]*DiscoveryQueue
+	Deferred  bool
 }
 type scheduleKey struct{}
 
@@ -41,10 +43,10 @@ func (s *Schedule) Select(name string, paths []string) []string {
 	i := sort.Search(len(ordered), func(i int) bool { return ordered[i] > s.Last[name] })
 	ordered = append(ordered[i:], ordered[:i]...)
 	limit := s.Window
-	if limit <= 0 {
+	if limit == 0 {
 		limit = 64
 	}
-	if len(ordered) > limit {
+	if limit > 0 && len(ordered) > limit {
 		ordered = ordered[:limit]
 		s.Deferred = true
 	}

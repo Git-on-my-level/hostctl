@@ -138,7 +138,7 @@ func (r Record) Validate() error {
 			return fmt.Errorf("outcome record carries no result")
 		}
 		switch Result(*r.Result) {
-		case ResultApplied, ResultAlreadyAbsent, ResultSkippedGate, ResultUncertain, ResultFailed:
+		case ResultApplied, ResultAlreadyAbsent, ResultSkippedGate, ResultSkippedInUse, ResultUncertain, ResultFailed:
 		default:
 			return fmt.Errorf("outcome record result %q is not a known result", *r.Result)
 		}

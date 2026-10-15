@@ -13,6 +13,8 @@ func autoOutcomeDetails(envelope contract.Envelope) *maintenance.OutcomeDetails 
 		d.SummaryKnown = result.Validation.Passed
 		d.Failed = result.Summary.Failed
 		d.Uncertain = result.Summary.Uncertain
+		// Positive live-use skips are neutral; unavailable probes remain in
+		// SkippedGate and continue to affect execution health.
 		d.Skipped = result.Summary.SkippedGate
 		for _, refusal := range result.Validation.Refusals {
 			d.ErrorCodes = append(d.ErrorCodes, refusal.Code)

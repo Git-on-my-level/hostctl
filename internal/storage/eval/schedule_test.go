@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -187,5 +188,27 @@ func TestPrefetchTimeoutAdvancesCandidateAndPreservesGateBudget(t *testing.T) {
 	next := s.Select("artifacts", paths)
 	if next[0] != "/b" {
 		t.Fatal("prefetch restarted the same timed-out path", next)
+	}
+}
+
+func TestUnattendedEvaluationPassesIneligiblePrefixWithoutItemWindow(t *testing.T) {
+	root := t.TempDir()
+	for n := 0; n < 100; n++ {
+		path := filepath.Join(root, fmt.Sprintf("%03d", n))
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if n < 90 {
+			os.WriteFile(filepath.Join(path, "DISK_SPACE_KEEP"), nil, 0600)
+		}
+	}
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, ProtectMarkers: []string{"DISK_SPACE_KEEP"}, Age: config.AgePolicy{Source: "self"}}
+	schedule := &Schedule{Window: -1}
+	report := EvaluateContext(WithSchedule(context.Background(), schedule), "cache", class, time.Now())
+	if report.EligibleCandidates != 10 || report.MatchedCandidates != 100 || schedule.Deferred {
+		t.Fatalf("ineligible prefix spent the evaluation window: %+v", report)
+	}
+	if len(report.Withheld) != 90 {
+		t.Fatal("pins lost")
 	}
 }

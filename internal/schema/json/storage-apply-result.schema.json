@@ -213,7 +213,8 @@
               "already_absent",
               "skipped_gate",
               "uncertain",
-              "failed"
+              "failed",
+              "skipped_in_use"
             ]
           },
           "measured_bytes": {
@@ -270,6 +271,10 @@
           "minimum": 0
         },
         "reclaim_tolerance_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped_in_use": {
           "type": "integer",
           "minimum": 0
         }

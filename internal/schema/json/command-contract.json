@@ -1255,7 +1255,9 @@
       "allowed_exits": [
         0,
         2,
-        4
+        3,
+        4,
+        5
       ],
       "flags": [
         "--config",

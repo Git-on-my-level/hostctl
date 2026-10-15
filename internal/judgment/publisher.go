@@ -419,20 +419,90 @@ func publish(ctx context.Context, path, authority string, policy []byte, evidenc
 		}
 	}
 	var model []Verdict
-	var observed Publisher
-	code, err := "", error(nil)
-	if len(evidence) > 0 {
-		model, observed, code, err = judgeWithModel(ctx, policy, evidence, readStream)
+	var observed, modelPublisher Publisher
+	code, modelErr := "", error(nil)
+	// Bound each prompt's item count and encoded evidence. The JSON event
+	// stream repeats answer text, so 80 candidates must never share one 4 MiB
+	// output allowance. Every completed sub-batch is durably published.
+	batches := modelBatches(evidence)
+	if len(batches) == 0 {
+		batches = [][]Evidence{nil}
 	}
-	dropCarriedModel := code == "judgment_publisher_model_mismatch"
-	judgedAt := d.GeneratedAt
+	for len(batches) > 0 {
+		batch := batches[0]
+		batches = batches[1:]
+		var rows []Verdict
+		if len(batch) > 0 {
+			if ctx.Err() != nil {
+				code, modelErr = "judgment_publisher_unavailable", publisherFailure(ctx.Err())
+			} else {
+				rows, observed, code, modelErr = judgeWithModel(ctx, policy, batch, readStream)
+			}
+			var failure *PublisherFailure
+			if errors.As(modelErr, &failure) && failure.Kind == "output_limit" && len(batch) > 1 && ctx.Err() == nil {
+				mid := len(batch) / 2
+				batches = append([][]Evidence{batch[:mid], batch[mid:]}, batches...)
+				continue
+			}
+		}
+		if len(rows) > 0 {
+			modelPublisher = observed
+		}
+		model = append(model, rows...)
+		if code == "judgment_publisher_model_mismatch" {
+			model = nil
+		}
+		final := composePublication(d, model, host, carry, attested, modelPublisher, code)
+		if writeErr := write(path, final); writeErr != nil {
+			failure := publicationFailure(writeErr, "final", checkpointWritten)
+			var current *PublicationFailure
+			switch {
+			case errors.As(writeErr, &current) && current.DocumentWritten:
+				d = final // visible, but directory durability not confirmed
+			case checkpointWritten:
+				d = checkpoint
+			default:
+				d = Document{}
+			}
+			return d, "judgment_document_invalid", failure
+		}
+		checkpoint, checkpointWritten = final, true
+		if modelErr != nil {
+			return final, code, modelErr
+		}
+		d = final
+	}
+	return d, code, modelErr
+}
+
+func modelBatches(evidence []Evidence) [][]Evidence {
+	var batches [][]Evidence
+	for len(evidence) > 0 {
+		n, bytes := 0, 0
+		for n < len(evidence) && n < 4 {
+			encoded, _ := json.Marshal(evidence[n])
+			if n > 0 && bytes+len(encoded) > 64<<10 {
+				break
+			}
+			bytes += len(encoded)
+			n++
+		}
+		batches = append(batches, evidence[:n])
+		evidence = evidence[n:]
+	}
+	return batches
+}
+
+func composePublication(d Document, model, host, carry []Verdict, attested, observed Publisher, code string) Document {
+	d.Verdicts = []Verdict{}
+	d.ModelFailure = code
 	batch := map[string]bool{}
 	for _, group := range [][]Verdict{model, host} {
 		for _, v := range group {
 			if batch[v.Path] {
 				continue
 			}
-			v.JudgedAt = judgedAt
+			v.JudgedAt = d.GeneratedAt
 			if v.Source == "" {
 				v.Source = SourceModel
 			}
@@ -446,7 +516,7 @@ func publish(ctx context.Context, path, authority string, policy []byte, evidenc
 			continue
 		}
 		if v.Source != SourceHost {
-			if dropCarriedModel {
+			if code == "judgment_publisher_model_mismatch" {
 				continue
 			}
 			carriedModel = true
@@ -455,39 +525,15 @@ func publish(ctx context.Context, path, authority string, policy []byte, evidenc
 		d.Verdicts = append(d.Verdicts, v)
 	}
 	switch {
-	case err == nil && len(model) > 0:
+	case len(model) > 0:
 		d.Publisher = observed
 	case carriedModel:
 		d.Publisher = attested
 	default:
 		d.Publisher = HostPublisher
-		// A host-attested document holds host verdicts only.
-		kept := d.Verdicts[:0]
-		for _, v := range d.Verdicts {
-			if v.Source == SourceHost {
-				kept = append(kept, v)
-			}
-		}
-		d.Verdicts = kept
-	}
-	if err != nil {
-		d.ModelFailure = code
 	}
 	sort.Slice(d.Verdicts, func(i, j int) bool { return d.Verdicts[i].Path < d.Verdicts[j].Path })
-	if writeErr := write(path, d); writeErr != nil {
-		failure := publicationFailure(writeErr, "final", checkpointWritten)
-		var current *PublicationFailure
-		switch {
-		case errors.As(writeErr, &current) && current.DocumentWritten:
-			// The final document is visible, though its directory sync failed.
-		case checkpointWritten:
-			d = checkpoint
-		default:
-			d = Document{}
-		}
-		return d, "judgment_document_invalid", failure
-	}
-	return d, code, err
+	return d
 }
 
 func hostCheckpoint(d Document, host, carry []Verdict) Document {
@@ -613,7 +659,11 @@ func firstPerPath(verdicts []Verdict) []Verdict {
 // completion failures.
 func runPublisher(ctx context.Context, policy []byte, evidence []Evidence, readStream func([]Evidence) []byte) ([]Verdict, Publisher, string, error) {
 	if readStream != nil {
-		verdicts, observed, err := parseStream(readStream(evidence))
+		out := readStream(evidence)
+		if len(out) > MaxDocument {
+			return nil, Publisher{}, "judgment_publisher_unavailable", publisherFailure(boundedexec.ErrOutputLimit)
+		}
+		verdicts, observed, err := parseStream(out)
 		return verdicts, observed, parseFailureCode(err), err
 	}
 	pack, _ := json.Marshal(struct {

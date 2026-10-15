@@ -19,24 +19,26 @@ type loopEffect struct {
 	After  *int64 `json:"metric_after"`
 }
 type loopReceipt struct {
-	Reason         string             `json:"reason,omitempty"`
-	Metrics        map[string]float64 `json:"metrics,omitempty"`
-	Loop           string             `json:"loop"`
-	Run            string             `json:"run"`
-	Outcome        string             `json:"outcome"`
-	Effects        []loopEffect       `json:"effects"`
-	OpenItems      int                `json:"open_items"`
-	OldestOpenDays int                `json:"oldest_open_days"`
-	Preflight      map[string]bool    `json:"preflight"`
-	Items          int                `json:"items"`
-	BytesReclaimed int64              `json:"bytes_reclaimed"`
-	NextAction     string             `json:"next_action"`
-	ExitCode       int                `json:"exit_code"`
+	Eligibility    map[string]classEligibility `json:"eligibility"`
+	Reason         string                      `json:"reason,omitempty"`
+	Metrics        map[string]float64          `json:"metrics,omitempty"`
+	Loop           string                      `json:"loop"`
+	Run            string                      `json:"run"`
+	Outcome        string                      `json:"outcome"`
+	Effects        []loopEffect                `json:"effects"`
+	OpenItems      int                         `json:"open_items"`
+	OldestOpenDays int                         `json:"oldest_open_days"`
+	Preflight      map[string]bool             `json:"preflight"`
+	Items          int                         `json:"items"`
+	BytesReclaimed int64                       `json:"bytes_reclaimed"`
+	NextAction     string                      `json:"next_action"`
+	ExitCode       int                         `json:"exit_code"`
 }
 
 func storageLoopReceipt(envelope contract.Envelope, exit int, before, after *int64, now time.Time) loopReceipt {
 	r := loopReceipt{Loop: "storage-auto", Run: now.UTC().Format(time.RFC3339Nano), Outcome: "infra_error", Effects: []loopEffect{{Ref: "hostctl:storage/free_bytes", Before: before, After: after}}, Preflight: map[string]bool{"hostctl": true}, NextAction: "inspect_failure", ExitCode: exit}
 	if result, ok := envelope.Result.(autoResult); ok {
+		r.Eligibility = result.Eligibility
 		r.Items = result.Summary.Applied
 		r.BytesReclaimed = result.Summary.ObservedBytes
 		r.NextAction = result.NextAction
