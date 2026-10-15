@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hostctl/internal/removalrefusal"
 	"io"
 	"io/fs"
 	"math"
@@ -23,7 +24,7 @@ const MaxEntries = 100000
 const MaxWorktreeEntries = 5_000_000
 const MaxDepth = 128
 
-var ErrLimit = errors.New("directory measurement exceeded traversal limit")
+var ErrLimit = removalrefusal.New("measurement_limit", "directory measurement exceeded traversal limit")
 
 // LimitError identifies the unit whose cumulative walk exhausted its budget.
 // StoppedPath is an observation boundary, not a claim that this subtree is large.

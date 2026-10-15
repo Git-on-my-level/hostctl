@@ -1528,9 +1528,11 @@ rule used at final removal. A refused or unavailable probe remains visible as
 withheld and consumes no planning quota; it MUST NOT disappear from the matched
 set. The probe runs only after the candidate's logical safety, pin, and age
 gates permit admission, with at most two minutes per candidate under the class
-evaluation deadline. It MUST NOT persist or reuse an ignored-content verdict
+evaluation deadline. Positive ignored-content admission MUST NOT be cached
 across invocations using the judgment state digest, which does not bind ignored
-bytes or primary-copy contents. Final apply MUST repeat the complete native
+bytes or primary-copy contents. A late removal refusal is instead a conservative
+operational veto under the removal-refusal ledger contract below: ignored-content
+and credential refusals stay sticky until the bound candidate state changes. Final apply MUST repeat the complete native
 safety conjunction immediately before removal. A confirmed unregistered
 leftover retains its separate native leftover safety path.
 This native Git/filesystem admission reader is portable across storage adapters;
@@ -2092,26 +2094,32 @@ It never publishes a new model verdict, and doctor reports
 verdict. Thus a publisher outage stops only the candidates that genuinely need
 judgment. Results report `host_decided`, `model_judged` and `model_deferred`.
 
-A judged removal with a recognized content-based refusal (such as unsupported
-untracked entry types or a non-force Git refusal for dirty content) is recorded
-in a local removal-refusal ledger
+A judged removal refusal is recorded in a local removal-refusal ledger
 (`storage-removal-refusals.json` in the storage runtime directory, owner-only,
 at most 2000 entries, written only by apply under the storage lock) with the
-candidate's state digest at the moment of removal. Evaluation, and the recheck
-at apply time, withhold a candidate whose current state digest equals its
-recorded refusal as `removal_refused:<code>`, and the judge does not re-judge
-it. The tree is therefore not planned, and does not fail, on every run until
-its HEAD, status or identity changes. A successful removal clears its entry.
-Active claims, in-use/open-handle gates, deadlines, timeouts, traversal or
-measurement limits, missing judgment and unavailable authorities are transient.
-Pre-mutation transient refusals are skipped/deferred for the current run and
-never persisted against the content digest. Unknown operational errors fail the
-current run but are not persistent policy. Reads ignore legacy entries that do
-not describe recognized content refusals, without writing the ledger. Failures
-after a native deletion starts retain failed/uncertain mutation evidence, even
-when their cause is transient.
-An unreadable ledger withholds every judged candidate
-(`removal_refusals_unreadable`); it is never read as empty.
+candidate's state digest at the moment of removal. Evaluation and apply recheck
+withhold an unchanged candidate as `removal_refused:<code>`; the judge does not
+re-judge it. A successful removal clears its entry.
+
+Removal refusals carry typed source codes through wrapping layers. Only an
+explicit allowlist of claim/in-use, cancellation/deadline, traversal/measurement,
+missing-judgment and authority-unavailable codes is transient. Every other code,
+including unknown or uncoded errors, is persistent. Credential and ignored-content
+refusals, incomplete credential probes, patch/index/filter/salvage keepers and
+non-force Git refusals remain sticky. A wrapper or path cannot change a code.
+Pre-mutation transient refusals are skipped/deferred for the current run. Failures
+after native deletion starts retain failed/uncertain mutation evidence even when
+their code is transient.
+
+Ledger schema 2 stores the source `code` independently of bounded diagnostic
+`detail`. Reads classify by code only; truncation cannot affect persistence.
+Schema 1 remains readable: its absent or generic Git code does not identify a
+cause. Migration ignores only an unambiguously transient leading gate-code
+prefix (after known wrapper prefixes) or a specific traversal-limit diagnostic
+without any recognized persistent phrase. Unknown, ambiguous, credential and
+content rows remain sticky. Reading never rewrites the ledger; a later apply
+write upgrades it. An unreadable or unknown-schema ledger withholds every judged
+candidate (`removal_refusals_unreadable`), never an empty result.
 
 `judgment-v1.schema.json` defines the document. It is an owned mode-0600 regular
 file, atomically replaced and bounded to 4 MiB. Unknown/duplicate members,

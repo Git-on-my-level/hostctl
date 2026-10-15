@@ -3,6 +3,7 @@ package vcs
 import (
 	"context"
 	"errors"
+	"hostctl/internal/removalrefusal"
 	"os"
 	"os/exec"
 	"time"
@@ -20,14 +21,17 @@ func (e *NativeRemovalError) Error() string { return e.Err.Error() }
 func (e *NativeRemovalError) Unwrap() error { return e.Err }
 
 func nativeRemovalFailure(err error) error {
+	return nativeRemovalFailureCode("git_worktree_remove_refused", err)
+}
+func nativeRemovalFailureCode(code string, err error) error {
 	// These errors establish that exec could not start the deletion command.
 	// Deadline/cancellation errors alone cannot establish that fact.
 	var lookup *exec.Error
 	var start *os.PathError
 	if errors.As(err, &lookup) || (errors.As(err, &start) && (start.Op == "fork/exec" || start.Op == "chdir")) {
-		return err
+		return removalrefusal.Wrap("authority_unavailable", err)
 	}
-	return &NativeRemovalError{Err: err}
+	return &NativeRemovalError{Err: removalrefusal.Wrap(code, err)}
 }
 
 // Directory deletion consumes the caller's remaining apply budget. A caller

@@ -23,6 +23,7 @@ import (
 	"hostctl/internal/claims"
 	"hostctl/internal/config"
 	"hostctl/internal/judgment"
+	"hostctl/internal/removalrefusal"
 	"hostctl/internal/storage/model"
 	"hostctl/internal/vcs"
 	"hostctl/internal/vcs/gittool"
@@ -65,6 +66,7 @@ type Candidate struct {
 // selecting any other path. Only Passed authorises the candidate's contiguous
 // action group; every other answer is fail-closed.
 type CandidateRecheck struct {
+	Err    error `json:"-"`
 	Passed bool
 	Reason string
 }
@@ -83,7 +85,12 @@ func RecheckCandidateWithPressure(path string, class config.Class, now time.Time
 	return RecheckCandidateContext(context.Background(), path, class, now, pressure)
 }
 
-func RecheckCandidateContext(ctx context.Context, path string, class config.Class, now time.Time, pressures ...*PressureEvidence) CandidateRecheck {
+func RecheckCandidateContext(ctx context.Context, path string, class config.Class, now time.Time, pressures ...*PressureEvidence) (result CandidateRecheck) {
+	defer func() {
+		if !result.Passed && result.Err == nil {
+			result.Err = removalrefusal.New(removalrefusal.GateCode(result.Reason), result.Reason)
+		}
+	}()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -94,7 +101,7 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 	ctx, cancel := context.WithTimeout(ctx, classEvaluationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return CandidateRecheck{Reason: explainBoundError("candidate recheck", err).Error()}
+		return CandidateRecheck{Err: removalrefusal.Wrap(removalrefusal.Unknown, err), Reason: explainBoundError("candidate recheck", err).Error()}
 	}
 	if class.Retention != nil {
 		return CandidateRecheck{Reason: "retention_policy_requires_set_aware_recheck"}
@@ -102,12 +109,12 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 	if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 		if err != nil {
-			return CandidateRecheck{Reason: "worktree_registration_indeterminate:" + err.Error()}
+			return CandidateRecheck{Err: removalrefusal.Wrap("authority_unavailable", err), Reason: "worktree_registration_indeterminate:" + err.Error()}
 		}
 		if !registered {
 			leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
 			if leftoverErr != nil {
-				return CandidateRecheck{Reason: "worktree_registration_indeterminate:" + leftoverErr.Error()}
+				return CandidateRecheck{Err: removalrefusal.Wrap("authority_unavailable", leftoverErr), Reason: "worktree_registration_indeterminate:" + leftoverErr.Error()}
 			}
 			if !leftover {
 				return CandidateRecheck{Reason: "worktree_not_registered"}
@@ -122,7 +129,7 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 	}
 	candidate, safe, pinned, err := evaluateCandidate(ctx, path, class, probe, &report)
 	if err != nil {
-		return CandidateRecheck{Reason: "candidate_gate_indeterminate:" + err.Error()}
+		return CandidateRecheck{Err: removalrefusal.Wrap(removalrefusal.Unknown, err), Reason: "candidate_gate_indeterminate:" + err.Error()}
 	}
 	if !safe {
 		return CandidateRecheck{Reason: candidate.Reason}
@@ -133,33 +140,34 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 	if !oldEnough(candidate.AgeTime, now, SelectAge(class, pressure).SelectedMinAgeHours) {
 		return CandidateRecheck{Reason: "age_below_minimum"}
 	}
-	if passed, reason := checkJudgedSalvageContent(ctx, path, class); !passed {
-		return CandidateRecheck{Reason: reason}
+	if passed, reason, err := checkJudgedSalvageContent(ctx, path, class); !passed {
+		return CandidateRecheck{Reason: reason, Err: err}
 	}
 	return CandidateRecheck{Passed: true, Reason: "candidate gates rechecked against live state"}
 }
 
 // Run only after logical admission, pins, claims and age. This is a fresh read,
 // never a persisted refusal or a replacement for the remover's final capture.
-func checkJudgedSalvageContent(ctx context.Context, path string, class config.Class) (bool, string) {
+func checkJudgedSalvageContent(ctx context.Context, path string, class config.Class) (bool, string, error) {
 	if class.Judgment == nil || class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" || class.Destroy.Salvage != "patch" {
-		return true, ""
+		return true, "", nil
 	}
 	registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 	if err != nil {
-		return false, "indeterminate:worktree_registration_indeterminate: local salvage registration unavailable"
+		return false, "indeterminate:worktree_registration_indeterminate: local salvage registration unavailable", removalrefusal.Wrap("authority_unavailable", err)
 	}
 	if !registered { // Leftovers use their separate native removal protocol.
-		return true, ""
+		return true, "", nil
 	}
 	if err := vcs.CheckSalvageContentContext(ctx, path); err != nil {
 		prefix := "worktree_patch_not_preservable: "
-		if failure, ok := err.(*vcs.SalvagePreflightError); ok && failure.Indeterminate() {
+		var failure *vcs.SalvagePreflightError
+		if errors.As(err, &failure) && failure.Indeterminate() {
 			prefix = "indeterminate:" + prefix
 		}
-		return false, prefix + err.Error()
+		return false, prefix + err.Error(), err
 	}
-	return true, ""
+	return true, "", nil
 }
 
 type Assertion struct {
@@ -654,7 +662,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 					}
 				}
 				if err == nil && safe && !pinned && oldEnough(candidate.AgeTime, now, admissionAge) {
-					if passed, reason := checkJudgedSalvageContent(ctx, path, class); !passed {
+					if passed, reason, _ := checkJudgedSalvageContent(ctx, path, class); !passed {
 						safe, candidate.Reason = false, reason
 						admissionCode = admissionRejectionCode(reason)
 					}

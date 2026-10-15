@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hostctl/internal/judgment"
+	"hostctl/internal/removalrefusal"
 	"hostctl/internal/storage/darwinapfs"
 	"io"
 	"io/fs"
@@ -657,7 +658,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 									leftover, leftoverErr := vcs.UnregisteredLeftover(action.CandidateRoot)
 									if leftoverErr != nil {
-										verdict = applySafetyVerdict{reason: "worktree_registry_indeterminate: " + leftoverErr.Error()}
+										verdict = applySafetyVerdict{code: "authority_unavailable", reason: "worktree_registry_indeterminate: " + leftoverErr.Error()}
 									} else if leftover {
 										if prober, available := a.Storage.(StorageLeftoverWorktreeProber); !available {
 											verdict = applySafetyVerdict{reason: "leftover_worktree_probe_unavailable: the adapter has no leftover destroy probe"}
@@ -935,14 +936,14 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								refusalDigest = snap.StateDigest
 							}
 						}
-						removeErr := doRemove(action.Path)
+						removeErr := removalrefusal.Wrap(removalrefusal.Unknown, doRemove(action.Path))
 						if cancelRemove != nil {
 							cancelRemove()
 						}
 						if removeErr != nil {
 							reportRemovalFailure(&result, &report, removeErr, salvageBundle)
-							if judgedRemoval && refusalDigest != "" && !isApplyTimeout(removeErr) && judgment.PersistentRemovalRefusal(removeErr.Error()) {
-								if err := judgment.UpdateRefusal(action.Path, &judgment.Refusal{StateDigest: refusalDigest, Code: "git_worktree_remove_refused", Detail: truncateReason(removeErr.Error()), At: a.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+							if judgedRemoval {
+								if err := recordRemovalRefusal(action.Path, refusalDigest, removeErr, a.Now()); err != nil {
 									report.Reason += "; the refusal could not be recorded: " + err.Error()
 								}
 							}
@@ -1025,11 +1026,11 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 // and every unavailable or ambiguous answer still fail closed.
 func applyTimeClaimVerdict(source config.Source, className, candidate string, now time.Time) applySafetyVerdict {
 	if source.Storage == nil {
-		return applySafetyVerdict{safe: false, reason: "apply_time_active_claim_indeterminate: current storage prescription is unavailable"}
+		return applySafetyVerdict{safe: false, code: "apply_time_active_claim_indeterminate", reason: "apply_time_active_claim_indeterminate: current storage prescription is unavailable"}
 	}
 	class, ok := source.Storage.Classes[className]
 	if !ok {
-		return applySafetyVerdict{safe: false, reason: fmt.Sprintf("apply_time_active_claim_indeterminate: class %s is absent from the current prescription", className)}
+		return applySafetyVerdict{safe: false, code: "apply_time_active_claim_indeterminate", reason: fmt.Sprintf("apply_time_active_claim_indeterminate: class %s is absent from the current prescription", className)}
 	}
 	if class.ActiveClaim == nil || class.ActiveClaim.Document == "" {
 		return applyTimeSyncVerdictAt(class, candidate, now)
@@ -1043,7 +1044,7 @@ func applyTimeClaimVerdict(source config.Source, className, candidate string, no
 	if code == "" {
 		code = "active_claim_" + string(answer.Verdict)
 	}
-	return applySafetyVerdict{safe: false, reason: fmt.Sprintf("apply_time_%s: authority %s: %s", code, class.ActiveClaim.AuthorityID, answer.Reason)}
+	return applySafetyVerdict{safe: false, code: "apply_time_" + code, reason: fmt.Sprintf("apply_time_%s: authority %s: %s", code, class.ActiveClaim.AuthorityID, answer.Reason)}
 }
 
 // applyTimeClaimVerdictAwaitingFresh is applyTimeClaimVerdict, except that a
@@ -1082,13 +1083,13 @@ func applyTimeSyncVerdictAt(class config.Class, candidate string, now time.Time)
 	if class.Judgment != nil {
 		gate := storageeval.RecheckCandidate(candidate, class, now)
 		if !gate.Passed {
-			return applySafetyVerdict{reason: gate.Reason}
+			return applySafetyVerdict{code: removalrefusal.Code(gate.Err), reason: gate.Reason}
 		}
 		return liveJudgedCompletion(context.Background(), class, candidate, now)
 	}
 	leftover, err := vcs.UnregisteredLeftover(candidate)
 	if err != nil {
-		return applySafetyVerdict{reason: "worktree_registry_indeterminate: " + err.Error()}
+		return applySafetyVerdict{code: "authority_unavailable", reason: "worktree_registry_indeterminate: " + err.Error()}
 	}
 	if leftover {
 		// The live registry has disowned this directory. It has no line of work
@@ -1097,18 +1098,23 @@ func applyTimeSyncVerdictAt(class config.Class, candidate string, now time.Time)
 	}
 
 	if class.VcsSynced == nil || strings.TrimSpace(class.VcsSynced.Remote) == "" {
-		return applySafetyVerdict{safe: false, reason: "apply_time_vcs_synced_indeterminate: worktree destroy class names no remote"}
+		return applySafetyVerdict{safe: false, code: "authority_unavailable", reason: "apply_time_vcs_synced_indeterminate: worktree destroy class names no remote"}
 	}
 	verdict := vcs.Synced(candidate, class.VcsSynced.Remote)
 	if verdict.Status != vcs.SyncPassed {
-		return applySafetyVerdict{safe: false, reason: fmt.Sprintf("apply_time_vcs_synced_%s: %s", verdict.Status, verdict.Reason)}
+		code := "vcs_sync_refused"
+		if verdict.Status == vcs.SyncIndeterminate {
+			code = "authority_unavailable"
+		}
+		return applySafetyVerdict{safe: false, code: code, reason: fmt.Sprintf("apply_time_vcs_synced_%s: %s", verdict.Status, verdict.Reason)}
 	}
 	return applySafetyVerdict{safe: true}
 }
 
 // finalWorktreeGates runs after bundle IO under the same held storage lock as
 // admission. No earlier candidate cache may substitute for these live reads.
-func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, source config.Source, action storageplan.Action) error {
+func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, source config.Source, action storageplan.Action) (err error) {
+	defer func() { err = removalrefusal.Wrap(removalrefusal.Unknown, err) }()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1121,11 +1127,11 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 	}
 	gate := storageeval.RecheckCandidate(action.Path, class, a.Now())
 	if !gate.Passed {
-		return activityGateError(gate.Reason)
+		return activityRefusal(gate.Err)
 	}
 	if class.Judgment != nil {
 		if verdict := liveJudgedCompletion(ctx, class, action.Path, a.Now()); !verdict.safe {
-			return activityGateError(verdict.reason)
+			return codedActivityGateError(verdict.code, verdict.reason)
 		}
 	}
 	// Enumerate expanded untracked paths even for a salvage class. Recapture
@@ -1136,7 +1142,7 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 	}
 	if class.Destroy.Salvage != "patch" {
 		if !vcs.CompileUntrackedMatcher(class.Destroy.IgnorableUntracked).AllIgnorable(paths) {
-			return fmt.Errorf("unique untracked content; worktree kept")
+			return removalrefusal.New("unique_untracked_content", "unique untracked content; worktree kept")
 		}
 	}
 	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
@@ -1151,10 +1157,10 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 	}); ok && !options.IgnoredCopiesOfPrimary && !options.SalvageIgnored {
 		safety = prober.ProbeJudgedWorktreeApplySafety(action.Path)
 	} else {
-		return fmt.Errorf("final worktree activity probe unavailable")
+		return removalrefusal.New("authority_unavailable", "final worktree activity probe unavailable")
 	}
 	if !safety.Safe {
-		return activityGateError(safety.Code + ": " + safety.Detail)
+		return codedActivityGateError(safety.Code, safety.Code+": "+safety.Detail)
 	}
 	expectedAdmin := action.ExpectedAdministrativeRoot
 	if expectedAdmin == "" {
@@ -1164,23 +1170,24 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 		return fmt.Errorf("worktree administrative root changed")
 	}
 	if verdict := applyWorkspaceVerdict(held, source, action.Path, a.Now()); !verdict.safe {
-		return activityGateError(verdict.reason)
+		return codedActivityGateError(verdict.code, verdict.reason)
 	}
 	if verdict := applyTimeClaimVerdict(source, action.Class, action.Path, a.Now()); !verdict.safe {
-		return activityGateError(verdict.reason)
+		return codedActivityGateError(verdict.code, verdict.reason)
 	}
 	return ctx.Err()
 }
 
 // finalWorktreeContentActivity is intentionally local: no config resolution,
 // completion proof, archive writes or ref publication follows these gates.
-func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.Source, action storageplan.Action) error {
+func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.Source, action storageplan.Action) (err error) {
+	defer func() { err = removalrefusal.Wrap(removalrefusal.Unknown, err) }()
 	if source.Storage == nil {
-		return fmt.Errorf("final content policy unavailable")
+		return removalrefusal.New("authority_unavailable", "final content policy unavailable")
 	}
 	class, ok := source.Storage.Classes[action.Class]
 	if !ok || class.Destroy == nil {
-		return fmt.Errorf("final content policy unavailable")
+		return removalrefusal.New("authority_unavailable", "final content policy unavailable")
 	}
 	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
 	expected := action.ExpectedAdministrativeRoot
@@ -1201,10 +1208,10 @@ func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.So
 	}); ok && !options.IgnoredCopiesOfPrimary && !options.SalvageIgnored {
 		safety = prober.ProbeJudgedWorktreeApplySafety(action.Path)
 	} else {
-		return fmt.Errorf("final ignored-content and activity probe unavailable")
+		return removalrefusal.New("authority_unavailable", "final ignored-content and activity probe unavailable")
 	}
 	if !safety.Safe {
-		return activityGateError(safety.Code + ": " + safety.Detail)
+		return codedActivityGateError(safety.Code, safety.Code+": "+safety.Detail)
 	}
 	if safety.AdministrativeRoot != expected {
 		return fmt.Errorf("final administrative identity changed")
@@ -1214,18 +1221,18 @@ func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.So
 
 func liveJudgedCompletion(ctx context.Context, class config.Class, candidate string, now time.Time) applySafetyVerdict {
 	if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
-		return applySafetyVerdict{reason: "live completion remote is absent"}
+		return applySafetyVerdict{code: "authority_unavailable", reason: "live completion remote is absent"}
 	}
 	delivery := vcs.DeliveredContext(ctx, candidate, class.VcsSynced.Remote)
 	if delivery.Status == vcs.SyncPassed {
 		return applySafetyVerdict{safe: true}
 	}
 	if delivery.Status == vcs.SyncIndeterminate {
-		return applySafetyVerdict{reason: "live delivery unavailable: " + delivery.Reason}
+		return applySafetyVerdict{code: "authority_unavailable", reason: "live delivery unavailable: " + delivery.Reason}
 	}
 	head, err := vcs.HeadCommitContext(ctx, candidate)
 	if err != nil {
-		return applySafetyVerdict{reason: "live completion head unavailable: " + err.Error()}
+		return applySafetyVerdict{code: "authority_unavailable", reason: "live completion head unavailable: " + err.Error()}
 	}
 	opts := judgment.CompletionOptions{}
 	if class.VcsSynced.MergedWork != nil {
@@ -1234,7 +1241,7 @@ func liveJudgedCompletion(ctx context.Context, class config.Class, candidate str
 	}
 	completion := judgment.NewCollector().Completion(ctx, candidate, class.VcsSynced.Remote, head, opts)
 	if completion.Problem != "" {
-		return applySafetyVerdict{reason: "live completion unavailable: " + completion.Problem}
+		return applySafetyVerdict{code: "authority_unavailable", reason: "live completion unavailable: " + completion.Problem}
 	}
 	if completion.State == "concluded" {
 		return applySafetyVerdict{safe: true}
@@ -1461,16 +1468,18 @@ func reportRemovalFailure(result *mutatingApplyResult, report *mutatingActionRep
 	var native *vcs.NativeRemovalError
 	var directory *directoryRemovalError
 	if errors.As(err, &native) {
+		report.Result = string(apply.ResultFailed)
 		result.MutationUncertain = true
 		report.Reason += "; native removal may have partially changed the worktree or its registration"
 	} else if errors.As(err, &directory) {
+		report.Result = string(apply.ResultFailed)
 		result.MutationUncertain = true
 		report.Reason += "; directory removal may have partially changed the target tree"
 	}
 	// A pre-mutation transient refusal is deferred. Once a native command has
 	// started, retain the failed/uncertain result even for a timeout or busy path:
 	// skipping cannot erase evidence of possible partial deletion.
-	if !errors.As(err, &native) && !errors.As(err, &directory) && !errors.As(err, &inUse) && judgment.TransientRemovalRefusal(err.Error()) {
+	if !errors.As(err, &native) && !errors.As(err, &directory) && !errors.As(err, &inUse) && removalrefusal.Transient(removalrefusal.Code(err)) {
 		report.Result = string(apply.ResultSkippedGate)
 		report.Decision = string(apply.DecisionSkipGate)
 		if knownInUseReason(err.Error()) {
@@ -1995,6 +2004,7 @@ func capabilityStatus(set contract.CapabilitySet, name string) string {
 // reused for every action in that candidate's expansion.
 type applySafetyVerdict struct {
 	safe               bool
+	code               string
 	reason             string
 	administrativeRoot string
 }
@@ -2057,7 +2067,7 @@ func measureReclaimable(ctx context.Context, path string, info os.FileInfo, dire
 func applyWorkspaceVerdict(held *lock.Exclusive, source config.Source, candidate string, now time.Time) applySafetyVerdict {
 	store, err := workspace.DefaultStore()
 	if err != nil {
-		return applySafetyVerdict{reason: "workspace_state_unavailable: " + err.Error()}
+		return applySafetyVerdict{code: "authority_unavailable", reason: "workspace_state_unavailable: " + err.Error()}
 	}
 	enrolled := false
 	if source.Identity.Source != nil {
@@ -2065,7 +2075,7 @@ func applyWorkspaceVerdict(held *lock.Exclusive, source config.Source, candidate
 		enrolled = err == nil || !os.IsNotExist(err)
 	}
 	blocked, reason := store.Protection(held, candidate, now, enrolled)
-	return applySafetyVerdict{safe: !blocked, reason: reason}
+	return applySafetyVerdict{safe: !blocked, code: removalrefusal.GateCode(reason), reason: reason}
 }
 
 // truncateReason bounds an error recorded in operational state.
@@ -2075,4 +2085,12 @@ func truncateReason(s string) string {
 		return s[:max]
 	}
 	return s
+}
+
+// Detail is bounded for storage, but persistence depends only on the source code.
+func recordRemovalRefusal(path, digest string, err error, now time.Time) error {
+	if err == nil || digest == "" || removalrefusal.Transient(removalrefusal.Code(err)) {
+		return nil
+	}
+	return judgment.UpdateRefusal(path, &judgment.Refusal{StateDigest: digest, Code: removalrefusal.Code(err), Detail: truncateReason(err.Error()), At: now.UTC().Format(time.RFC3339Nano)})
 }

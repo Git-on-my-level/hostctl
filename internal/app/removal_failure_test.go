@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"hostctl/internal/contract"
+	"hostctl/internal/removalrefusal"
 	"hostctl/internal/storage/apply"
 	"hostctl/internal/vcs"
 )
@@ -125,21 +126,25 @@ func TestOutcomeJournalFailurePreservesSalvageRecoveryPath(t *testing.T) {
 }
 
 func TestTransientPreMutationRemovalRefusalsAreDeferred(t *testing.T) {
-	for _, reason := range []string{
-		"active_claim:claimed:owner", "final worktree gates refused; worktree kept: active_claim:claimed",
-		"directory measurement exceeded traversal limit", "authority unavailable", "needs_judgment:pending",
-		"context deadline exceeded", "in_use: open handles",
-	} {
-		t.Run(reason, func(t *testing.T) {
+	for _, code := range []string{"active_claim_claimed", "measurement_limit", "authority_unavailable", "needs_judgment", "removal_deadline", "in_use"} {
+		t.Run(code, func(t *testing.T) {
 			var result mutatingApplyResult
 			var report mutatingActionReport
-			reportRemovalFailure(&result, &report, errors.New(reason), "")
+			err := fmt.Errorf("final worktree gates refused; worktree kept: %w", removalrefusal.New(code, "diagnostic includes contains modified files"))
+			reportRemovalFailure(&result, &report, err, "")
 			if report.Result != string(apply.ResultSkippedGate) && report.Result != string(apply.ResultSkippedInUse) {
-				t.Fatalf("transient failed instead of deferring: %+v", report)
+				t.Fatalf("typed transient failed: %+v", report)
 			}
-			if result.Mutated || result.MutationUncertain || report.Reason != reason {
+			if result.Mutated || result.MutationUncertain || report.Reason != err.Error() {
 				t.Fatalf("lost evidence: %+v %+v", result, report)
 			}
 		})
+	}
+	// Uncoded text never earns a transient policy, even if it resembles a code.
+	var result mutatingApplyResult
+	var report mutatingActionReport
+	reportRemovalFailure(&result, &report, errors.New("active_claim:claimed:timeout"), "")
+	if report.Result != string(apply.ResultFailed) {
+		t.Fatal("uncoded error was classified from text", report)
 	}
 }

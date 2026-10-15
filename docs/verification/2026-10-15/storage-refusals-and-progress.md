@@ -36,9 +36,10 @@ host comparison or a claim of tool parity.
    before all worktrees and spend that deadline. This is a verified starvation
    mechanism, not a proven reconstruction of the inaccessible receipt.
 
-The fix admits only recognized content refusals to the ledger, ignores other
-legacy entries on read without filesystem mutation, and defers pre-mutation
-transient failures. Post-native-command failure retains mutation uncertainty.
+The revised fix classifies typed source codes, with an explicit transient-code
+allowlist and persistent unknowns. Ledger schema 2 never reclassifies diagnostic
+text. Schema 1 migration ignores only unambiguously transient rows, without
+filesystem mutation. Post-native-command failure retains mutation uncertainty.
 Largest-first plans now order complete action groups across classes by their
 frozen planned byte charge; per-class admission ceilings remain unchanged.
 A new batch order identifier preserves validation of historical artifacts.
@@ -47,8 +48,9 @@ No hostctl-config change is needed for these defects.
 ## Regression evidence
 
 - Legacy and new ledger records: claims, open handles, deadlines, traversal
-  limits, judgment/authority outages and unknown operational failures do not
-  persist. Unsupported untracked file types and dirty non-force Git refusals do.
+  limits and judgment/authority outages do not persist when explicitly coded.
+  Unknown codes and uncoded errors persist. Credential, ignored-content, salvage
+  keepers, unsupported untracked file types and dirty non-force Git refusals do.
 - Legacy read is byte-for-byte nonmutating. Evaluation and apply-time recheck
   admit an unchanged tree despite old transient records.
 - Actual dirty-worktree removal refusal retains content and registration and records a
@@ -79,3 +81,39 @@ suite, recorded-bundle validation and secret scan. It then failed at the Linux
 container suite because the configured Docker daemon socket was absent. Linux
 runtime validation remains outstanding; no compatibility shim was used.
 The final full pre-push result is recorded in the pull request.
+
+
+## Structured refusal redesign after review
+
+The initial text allowlist was insufficient: it dropped credential/salvage
+keepers, let words inside paths override content refusals, and reclassified
+512-byte truncated diagnostics on read. It has been replaced rather than
+extended. `internal/removalrefusal` carries typed source codes through `%w`
+wrappers and `errors.As`. Native Git removal, patch/index/filter/salvage keepers,
+ignored-content capture and final gates preserve their codes; deadline sentinels
+and bounded traversal errors retain dedicated transient codes. Existing coded
+gate-protocol results are decoded at the producer boundary, independently of
+paths or diagnostics inside their detail.
+
+Only the explicit transient-code allowlist is deferred. Unknown errors and
+unknown codes are sticky. Schema 2 stores the code independently of bounded
+human-readable detail. Schema 1's absent/generic code receives conservative
+migration: recognized persistent phrases veto expiry; only a leading transient
+gate code after known wrappers or the specific traversal-limit diagnostic may
+expire. Ambiguous or already-truncated legacy records remain sticky. No read
+rewrites the ledger.
+
+Additional regressions exercise every allowed transient code, unknown codes,
+legacy rows with absent/generic codes, wrapper preservation on delivered and
+patch-salvage paths, source codes for index/filter/staged-content keepers, and a
+real non-force Git refusal at a path longer than 512 bytes containing `timeout`
+and `open file`. An apply integration test introduces an ignored credential
+after salvage, proves the judgment digest did not change, and verifies that the
+next exact-target recheck consumes its persistent credential refusal.
+
+The follow-up native test run uses a `.noindex` temporary fixture directory.
+An earlier CI attempt's lsof diagnostic identified Spotlight's
+`mdworker_shared` holding a fixture file open; the native gate correctly kept
+the tree. The fixture directory avoids indexing without replacing native
+Git/lsof or changing any safety gate. `go test -p 4 ./...` passed there with
+the final source. Final CI/pre-push results are recorded in the pull request.

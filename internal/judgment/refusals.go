@@ -9,10 +9,11 @@ import (
 
 	"hostctl/internal/localstate"
 	"hostctl/internal/lock"
+	"hostctl/internal/removalrefusal"
 )
 
 // RefusalSchema identifies the removal-refusal ledger.
-const RefusalSchema = 1
+const RefusalSchema = 2
 
 // maxRefusals bounds the ledger; the oldest entries are dropped first.
 const maxRefusals = 2000
@@ -58,7 +59,7 @@ func ReadRefusals() (RefusalLedger, error) {
 		}
 		return ledger, err
 	}
-	if ledger.SchemaVersion != RefusalSchema {
+	if ledger.SchemaVersion != 1 && ledger.SchemaVersion != RefusalSchema {
 		return ledger, errors.New("removal refusal ledger has an unknown schema version")
 	}
 	if ledger.Refusals == nil {
@@ -68,10 +69,11 @@ func ReadRefusals() (RefusalLedger, error) {
 	// content digest. Reading must not mutate runtime state, but those records
 	// must no longer veto an unchanged candidate after upgrading.
 	for path, refusal := range ledger.Refusals {
-		if !PersistentRemovalRefusal(refusal.Detail) {
+		if (ledger.SchemaVersion == 1 && (refusal.Code == "" || refusal.Code == "git_worktree_remove_refused") && legacyTransient(refusal.Detail)) || removalrefusal.Transient(refusal.Code) {
 			delete(ledger.Refusals, path)
 		}
 	}
+	ledger.SchemaVersion = RefusalSchema
 	return ledger, nil
 }
 
@@ -82,7 +84,7 @@ func UpdateRefusal(path string, refusal *Refusal) error {
 	if err != nil {
 		return err
 	}
-	if refusal == nil || !PersistentRemovalRefusal(refusal.Detail) {
+	if refusal == nil || removalrefusal.Transient(refusal.Code) {
 		if _, ok := ledger.Refusals[path]; !ok {
 			return nil
 		}
@@ -107,39 +109,31 @@ func UpdateRefusal(path string, refusal *Refusal) error {
 	return localstate.Write(file, ledger)
 }
 
-// TransientRemovalRefusal identifies volatile gates and bounded operational
-// failures, including the wrapped diagnostic strings written by older releases.
-// These say nothing durable about the candidate's content.
-func TransientRemovalRefusal(detail string) bool {
-	detail = strings.ToLower(detail)
-	for _, marker := range []string{
-		"active_claim", "in_use", "in use", "in-use", "open_handle", "open handles", "open file", "resource busy",
-		"deadline", "timeout", "timed out", "context canceled", "context cancelled",
-		"max entries", "traversal limit", "traversal_limit", "measurement", "needs_judgment",
-		"unavailable", "indeterminate", "authority", "final worktree gates refused",
+// legacyTransient is migration only. Diagnostics are not a classification
+// source for schema 2. Ambiguous old records remain sticky.
+func legacyTransient(detail string) bool {
+	for _, phrase := range []string{
+		"ignored_credential_marker", "ignored_content_not_allowlisted", "ignored_secret_pattern", "credential_probe_",
+		"not a regular file", "contains modified", "contains untracked", "unique local content",
+		"tracked index flags", "distinct staged and unstaged", "tracked content filter",
 	} {
-		if strings.Contains(detail, marker) {
-			return true
+		if strings.Contains(detail, phrase) {
+			return false
 		}
 	}
-	return false
-}
-
-// PersistentRemovalRefusal admits only known content-based refusals. Unknown
-// operational failures still fail the current run, but cannot become permanent
-// policy keyed to a digest that does not describe their cause.
-func PersistentRemovalRefusal(detail string) bool {
-	if TransientRemovalRefusal(detail) {
-		return false
+	for _, wrapper := range []string{"salvage before removal failed; worktree kept: ", "final worktree gates refused; worktree kept: ", "worktree_candidate_recheck: "} {
+		detail = strings.TrimPrefix(detail, wrapper)
 	}
-	detail = strings.ToLower(detail)
-	for _, marker := range []string{
-		"not a regular file", "contains modified files", "contains modified or untracked files",
-		"contains untracked files", "unique local content; non-force deletion withheld",
-	} {
-		if strings.Contains(detail, marker) {
-			return true
-		}
+	if strings.HasPrefix(detail, "apply_time_active_claim_") || strings.HasPrefix(detail, "active_claim:") {
+		return true
 	}
-	return false
+	code := removalrefusal.GateCode(detail)
+	if removalrefusal.Transient(code) {
+		return true
+	}
+	if detail == "context deadline exceeded" || detail == "context canceled" {
+		return true
+	}
+	return strings.Contains(detail, "directory measurement exceeded traversal limit") &&
+		(strings.HasPrefix(detail, "path ") || strings.HasPrefix(detail, "measure directory unit ") || strings.HasPrefix(detail, "directory measurement exceeded traversal limit"))
 }

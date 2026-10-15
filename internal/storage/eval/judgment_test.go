@@ -256,7 +256,7 @@ func TestLegacyTransientRemovalRefusalDoesNotWithholdUnchangedTree(t *testing.T)
 		t.Fatal(err)
 	}
 	for _, detail := range []string{"active_claim:claimed:owner", "directory measurement exceeded traversal limit", "apply_operation_timeout: context deadline exceeded"} {
-		ledger := judgment.RefusalLedger{SchemaVersion: judgment.RefusalSchema, Refusals: map[string]judgment.Refusal{path: {StateDigest: snapshot.StateDigest, Code: "git_worktree_remove_refused", Detail: detail, At: now.Format(time.RFC3339Nano)}}}
+		ledger := judgment.RefusalLedger{SchemaVersion: 1, Refusals: map[string]judgment.Refusal{path: {StateDigest: snapshot.StateDigest, Code: "git_worktree_remove_refused", Detail: detail, At: now.Format(time.RFC3339Nano)}}}
 		if err := localstate.Write(file, ledger); err != nil {
 			t.Fatal(err)
 		}

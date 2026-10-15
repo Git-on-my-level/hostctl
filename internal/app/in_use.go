@@ -1,7 +1,7 @@
 package app
 
 import (
-	"fmt"
+	"hostctl/internal/removalrefusal"
 	"strings"
 )
 
@@ -18,12 +18,23 @@ func knownInUseReason(reason string) bool {
 	return false
 }
 
-type inUseGateError struct{ reason string }
+type inUseGateError struct {
+	reason string
+	cause  error
+}
 
+func (e *inUseGateError) Unwrap() error { return e.cause }
 func (e *inUseGateError) Error() string { return e.reason }
 func activityGateError(reason string) error {
-	if knownInUseReason(reason) {
-		return &inUseGateError{reason}
+	return codedActivityGateError(removalrefusal.GateCode(reason), reason)
+}
+func codedActivityGateError(code, reason string) error {
+	return activityRefusal(removalrefusal.New(code, reason))
+}
+func activityRefusal(err error) error {
+	switch removalrefusal.Code(err) {
+	case "open_handle_present", "worktree_admin_open_handle_present", "apply_time_active_claim_claimed", "active_claim_claimed", "in_use":
+		return &inUseGateError{reason: err.Error(), cause: err}
 	}
-	return fmt.Errorf("%s", reason)
+	return err
 }
