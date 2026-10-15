@@ -32,8 +32,10 @@ func TestFinalInUseRefusalIsNeutralAndNativeFailureIsStillUncertain(t *testing.T
 		result := mutatingApplyResult{}
 		action := mutatingActionReport{}
 		reportRemovalFailure(&result, &action, activityGateError(reason), "")
-		if action.Result != string(apply.ResultFailed) {
-			t.Fatal("unknown evidence made neutral", reason)
+		// Unavailable evidence now defers this run without entering the
+		// content ledger. It is a gate skip, never positive in-use evidence.
+		if action.Result != string(apply.ResultSkippedGate) || action.Decision != string(apply.DecisionSkipGate) || result.Mutated || result.MutationUncertain {
+			t.Fatal("unknown evidence was not deferred as a failed gate", reason, action)
 		}
 	}
 	// An ordinary native error mentioning an activity code is never reclassified.

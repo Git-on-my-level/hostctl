@@ -6,7 +6,7 @@ import (
 )
 
 // A positive, current activity observation is normal contention. An unavailable
-// or indeterminate probe remains an error; no gate or removal policy changes.
+// or indeterminate probe remains a failed gate, never positive in-use evidence.
 func knownInUseReason(reason string) bool {
 	code, _, _ := strings.Cut(reason, ":")
 	switch code {

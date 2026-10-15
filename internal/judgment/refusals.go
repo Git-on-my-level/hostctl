@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"hostctl/internal/localstate"
@@ -16,7 +17,7 @@ const RefusalSchema = 1
 // maxRefusals bounds the ledger; the oldest entries are dropped first.
 const maxRefusals = 2000
 
-// Refusal records that removal of a judged candidate failed while the
+// Refusal records a content-based removal refusal for a judged candidate while the
 // candidate had exactly this local state. Evaluation withholds the candidate
 // until its state digest changes, so an unchanged tree is not planned, and
 // does not fail, on every run.
@@ -63,6 +64,14 @@ func ReadRefusals() (RefusalLedger, error) {
 	if ledger.Refusals == nil {
 		ledger.Refusals = map[string]Refusal{}
 	}
+	// Old writers stored volatile host gates and operational failures against a
+	// content digest. Reading must not mutate runtime state, but those records
+	// must no longer veto an unchanged candidate after upgrading.
+	for path, refusal := range ledger.Refusals {
+		if !PersistentRemovalRefusal(refusal.Detail) {
+			delete(ledger.Refusals, path)
+		}
+	}
 	return ledger, nil
 }
 
@@ -73,7 +82,7 @@ func UpdateRefusal(path string, refusal *Refusal) error {
 	if err != nil {
 		return err
 	}
-	if refusal == nil {
+	if refusal == nil || !PersistentRemovalRefusal(refusal.Detail) {
 		if _, ok := ledger.Refusals[path]; !ok {
 			return nil
 		}
@@ -96,4 +105,41 @@ func UpdateRefusal(path string, refusal *Refusal) error {
 		return err
 	}
 	return localstate.Write(file, ledger)
+}
+
+// TransientRemovalRefusal identifies volatile gates and bounded operational
+// failures, including the wrapped diagnostic strings written by older releases.
+// These say nothing durable about the candidate's content.
+func TransientRemovalRefusal(detail string) bool {
+	detail = strings.ToLower(detail)
+	for _, marker := range []string{
+		"active_claim", "in_use", "in use", "in-use", "open_handle", "open handles", "open file", "resource busy",
+		"deadline", "timeout", "timed out", "context canceled", "context cancelled",
+		"max entries", "traversal limit", "traversal_limit", "measurement", "needs_judgment",
+		"unavailable", "indeterminate", "authority", "final worktree gates refused",
+	} {
+		if strings.Contains(detail, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// PersistentRemovalRefusal admits only known content-based refusals. Unknown
+// operational failures still fail the current run, but cannot become permanent
+// policy keyed to a digest that does not describe their cause.
+func PersistentRemovalRefusal(detail string) bool {
+	if TransientRemovalRefusal(detail) {
+		return false
+	}
+	detail = strings.ToLower(detail)
+	for _, marker := range []string{
+		"not a regular file", "contains modified files", "contains modified or untracked files",
+		"contains untracked files", "unique local content; non-force deletion withheld",
+	} {
+		if strings.Contains(detail, marker) {
+			return true
+		}
+	}
+	return false
 }

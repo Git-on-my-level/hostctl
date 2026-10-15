@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"hostctl/internal/config"
 	"hostctl/internal/judgment"
+	"hostctl/internal/localstate"
 	"hostctl/internal/vcs/gittool"
 	"os"
 	"os/exec"
@@ -128,7 +129,7 @@ func TestRemovalRefusalWithholdsOnlyTheUnchangedState(t *testing.T) {
 	if len(r.Candidates) != 0 || gate.Passed || !strings.HasPrefix(gate.Reason, "removal_refused:") {
 		t.Fatalf("an unchanged refused tree was admitted: report=%+v gate=%+v", r.Candidates, gate)
 	}
-	if err := judgment.UpdateRefusal(path, &judgment.Refusal{StateDigest: strings.Repeat("0", 64), Code: "git_worktree_remove_refused", At: now.Format(time.RFC3339Nano)}); err != nil {
+	if err := judgment.UpdateRefusal(path, &judgment.Refusal{StateDigest: strings.Repeat("0", 64), Code: "git_worktree_remove_refused", Detail: "contains modified files", At: now.Format(time.RFC3339Nano)}); err != nil {
 		t.Fatal(err)
 	}
 	if gate := RecheckCandidate(path, cl, now); !gate.Passed {
@@ -238,5 +239,31 @@ func TestJudgmentDefersPreservationUnlessAdmissionIsPossible(t *testing.T) {
 				t.Fatalf("apply recheck bypassed preservation: %+v", gate)
 			}
 		})
+	}
+}
+
+func TestLegacyTransientRemovalRefusalDoesNotWithholdUnchangedTree(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	path, cl, now := judgmentFixture(t)
+	snapshot, err := judgment.Snapshot(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := judgment.RefusalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, detail := range []string{"active_claim:claimed:owner", "directory measurement exceeded traversal limit", "apply_operation_timeout: context deadline exceeded"} {
+		ledger := judgment.RefusalLedger{SchemaVersion: judgment.RefusalSchema, Refusals: map[string]judgment.Refusal{path: {StateDigest: snapshot.StateDigest, Code: "git_worktree_remove_refused", Detail: detail, At: now.Format(time.RFC3339Nano)}}}
+		if err := localstate.Write(file, ledger); err != nil {
+			t.Fatal(err)
+		}
+		report := Evaluate("worktrees", cl, now)
+		gate := RecheckCandidate(path, cl, now)
+		if len(report.Candidates) != 1 || !gate.Passed {
+			t.Fatalf("legacy transient withheld unchanged tree: %s %+v %+v", detail, report.Candidates, gate)
+		}
 	}
 }

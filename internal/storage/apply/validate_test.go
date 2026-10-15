@@ -839,3 +839,23 @@ func TestCapabilityDigestExcludesProbeClocks(t *testing.T) {
 		t.Fatal("a status change did not move the stable capability digest")
 	}
 }
+
+func TestValidateGlobalLargestBatchOrder(t *testing.T) {
+	artifact := storageplan.Artifact{
+		Actions: []storageplan.Action{
+			{Class: "worktrees", CandidateRoot: "/trees/large", Path: "/trees/large", Operation: "remove_directory", Metadata: storageplan.Metadata{SizeBytes: 4096}},
+			{Class: "go-build-cache", CandidateRoot: "/cache/tiny", Path: "/cache/tiny", Operation: "remove_file", Metadata: storageplan.Metadata{SizeBytes: 1}},
+		},
+		Batch: &storageplan.BoundedBatch{SelectionOrder: storageplan.BoundedBatchSelectionOrderGlobalLargest, Classes: map[string]storageplan.BoundedBatchClass{
+			"worktrees":      {SelectedCandidates: 1, SelectedCandidateOrder: []string{"/trees/large"}},
+			"go-build-cache": {SelectedCandidates: 1, SelectedCandidateOrder: []string{"/cache/tiny"}},
+		}},
+	}
+	if mismatches := boundedBatchActionStructureMismatches(artifact); len(mismatches) != 0 {
+		t.Fatalf("global order rejected: %v", mismatches)
+	}
+	artifact.Actions[0], artifact.Actions[1] = artifact.Actions[1], artifact.Actions[0]
+	if mismatches := boundedBatchActionStructureMismatches(artifact); len(mismatches) == 0 {
+		t.Fatal("class-first starvation order accepted as global largest-first")
+	}
+}

@@ -123,3 +123,23 @@ func TestOutcomeJournalFailurePreservesSalvageRecoveryPath(t *testing.T) {
 		}
 	}
 }
+
+func TestTransientPreMutationRemovalRefusalsAreDeferred(t *testing.T) {
+	for _, reason := range []string{
+		"active_claim:claimed:owner", "final worktree gates refused; worktree kept: active_claim:claimed",
+		"directory measurement exceeded traversal limit", "authority unavailable", "needs_judgment:pending",
+		"context deadline exceeded", "in_use: open handles",
+	} {
+		t.Run(reason, func(t *testing.T) {
+			var result mutatingApplyResult
+			var report mutatingActionReport
+			reportRemovalFailure(&result, &report, errors.New(reason), "")
+			if report.Result != string(apply.ResultSkippedGate) && report.Result != string(apply.ResultSkippedInUse) {
+				t.Fatalf("transient failed instead of deferring: %+v", report)
+			}
+			if result.Mutated || result.MutationUncertain || report.Reason != reason {
+				t.Fatalf("lost evidence: %+v %+v", result, report)
+			}
+		})
+	}
+}

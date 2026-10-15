@@ -145,7 +145,7 @@ func TestCriticalLargestSelectionPrefersLargestCandidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if batch.Batch == nil || batch.Batch.SelectionOrder != BoundedBatchSelectionOrderLargest {
+	if batch.Batch == nil || batch.Batch.SelectionOrder != BoundedBatchSelectionOrderGlobalLargest {
 		t.Fatalf("bounded batch did not record largest selection order: %+v", batch.Batch)
 	}
 }

@@ -150,6 +150,10 @@ func TestJudgmentDirtyApplyPreservesGitAdministration(t *testing.T) {
 	if r.Summary.Failed != 1 {
 		t.Fatalf("expected Git refusal: %+v", r)
 	}
+	ledger, err := judgment.ReadRefusals()
+	if err != nil || ledger.Refusals[path].StateDigest == "" {
+		t.Fatalf("content refusal was not sticky: %+v %v; actions=%+v", ledger, err, r.Actions)
+	}
 	if registered, err := vcs.IsRegisteredLinked(path); err != nil || !registered {
 		t.Fatalf("failed Git removal damaged registration: %v %v", registered, err)
 	}

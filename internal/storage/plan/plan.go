@@ -549,6 +549,12 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 		artifact.ClassCounts[className] = counts
 		input.Reports[className] = report
 	}
+	// Admission budgets remain per class. Execution has one deadline, so a
+	// class-name prefix must not spend it on small files before large trees.
+	// Keep every candidate expansion intact and preserve its internal order.
+	if artifact.selectionOrder == selectionOrderLargest {
+		orderCandidateGroupsByBytes(artifact.Actions, input.Storage)
+	}
 	artifact.Limits.PlannedActionItems = len(artifact.Actions)
 	artifact.Digest, err = digestWithoutArtifactDigest(artifact)
 	if err != nil {
@@ -881,4 +887,50 @@ func AutomaticByteLimit(storage *config.Storage, pressure *eval.PressureEvidence
 		}
 	}
 	return limit
+}
+
+// CandidateGroupBytes is the conservative byte charge frozen into a complete
+// candidate expansion. It is independent of live producers at apply time.
+func CandidateGroupBytes(actions []Action) int64 {
+	var total int64
+	for _, action := range actions {
+		// Build has already checked each expansion for overflow.
+		total += action.Metadata.SizeBytes
+	}
+	return total
+}
+
+func orderCandidateGroupsByBytes(actions []Action, storage *config.Storage) {
+	type group struct {
+		actions   []Action
+		bytes     int64
+		automatic bool
+	}
+	var groups []group
+	for start := 0; start < len(actions); {
+		end := start + 1
+		for end < len(actions) && actions[end].Class == actions[start].Class && actions[end].CandidateRoot == actions[start].CandidateRoot {
+			end++
+		}
+		items := append([]Action(nil), actions[start:end]...)
+		groups = append(groups, group{items, CandidateGroupBytes(items), storage.Classes[items[0].Class].Eligibility == "auto"})
+		start = end
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		left, right := groups[i], groups[j]
+		if left.automatic != right.automatic {
+			return left.automatic
+		}
+		if left.automatic && left.bytes != right.bytes {
+			return left.bytes > right.bytes
+		}
+		if left.actions[0].Class != right.actions[0].Class {
+			return left.actions[0].Class < right.actions[0].Class
+		}
+		return left.actions[0].CandidateRoot < right.actions[0].CandidateRoot
+	})
+	offset := 0
+	for _, group := range groups {
+		offset += copy(actions[offset:], group.actions)
+	}
 }

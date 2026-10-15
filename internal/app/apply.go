@@ -941,7 +941,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						}
 						if removeErr != nil {
 							reportRemovalFailure(&result, &report, removeErr, salvageBundle)
-							if judgedRemoval && refusalDigest != "" && !isApplyTimeout(removeErr) {
+							if judgedRemoval && refusalDigest != "" && !isApplyTimeout(removeErr) && judgment.PersistentRemovalRefusal(removeErr.Error()) {
 								if err := judgment.UpdateRefusal(action.Path, &judgment.Refusal{StateDigest: refusalDigest, Code: "git_worktree_remove_refused", Detail: truncateReason(removeErr.Error()), At: a.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
 									report.Reason += "; the refusal could not be recorded: " + err.Error()
 								}
@@ -1466,6 +1466,16 @@ func reportRemovalFailure(result *mutatingApplyResult, report *mutatingActionRep
 	} else if errors.As(err, &directory) {
 		result.MutationUncertain = true
 		report.Reason += "; directory removal may have partially changed the target tree"
+	}
+	// A pre-mutation transient refusal is deferred. Once a native command has
+	// started, retain the failed/uncertain result even for a timeout or busy path:
+	// skipping cannot erase evidence of possible partial deletion.
+	if !errors.As(err, &native) && !errors.As(err, &directory) && !errors.As(err, &inUse) && judgment.TransientRemovalRefusal(err.Error()) {
+		report.Result = string(apply.ResultSkippedGate)
+		report.Decision = string(apply.DecisionSkipGate)
+		if knownInUseReason(err.Error()) {
+			report.Result = string(apply.ResultSkippedInUse)
+		}
 	}
 	if salvageBundle != "" {
 		// A returned bundle path means publication occurred, even when later
