@@ -41,6 +41,9 @@ func TestSupervisorPlanApplyRoundTripIsExplicit(t *testing.T) {
 	appWriteConfig(t, configRoot, contents)
 	appInitGit(t, configRoot)
 	home := t.TempDir()
+	// Keep ambient cleanup locks and maintenance receipts out of this fixture.
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 	fake := &commandSupervisor{}
 	hostID := "darwin:LIVE"
 	a := &App{Now: func() time.Time { return now }, Sleep: func(time.Duration) {}, Storage: &fakeStorage{}, Supervisor: fake, Host: func() contract.Host { return contract.Host{ID: &hostID, Basis: "fixture"} }, SupervisorPaths: func(config.Source) (supervisor.Paths, error) {
