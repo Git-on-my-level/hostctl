@@ -60,6 +60,16 @@
           "model_deferred": {
             "type": "integer",
             "minimum": 0
+          },
+          "skipped_rate_limited": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Candidates whose model pass was skipped during persisted quota backoff."
+          },
+          "reset_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Publisher quota reset or fallback retry deadline. Provider timestamps without an offset use the host local zone."
           }
         }
       }

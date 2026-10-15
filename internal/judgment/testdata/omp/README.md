@@ -1,0 +1,1 @@
+Sanitized minimal OMP event fixtures. The rate-limit payload and event shape reproduce the reported 2026-10-15 incident; unrelated session and usage metadata are omitted. Other fixtures pin the same protocol for completion, substitution, and provider unavailability. No live provider calls are needed.

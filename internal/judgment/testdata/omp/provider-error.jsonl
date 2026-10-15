@@ -1,0 +1,2 @@
+{"type": "message_start", "message": {"role": "assistant", "provider": "zai", "model": "glm-5.3-flash", "stopReason": "error", "content": [], "errorMessage": "{\"error\": {\"type\": \"api_error\", \"message\": \"Service temporarily unavailable\"}}"}}
+{"type": "message_end", "message": {"role": "assistant", "provider": "zai", "model": "glm-5.3-flash", "stopReason": "error", "content": [], "errorMessage": "{\"error\": {\"type\": \"api_error\", \"message\": \"Service temporarily unavailable\"}}"}}
