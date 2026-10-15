@@ -37,6 +37,11 @@ func RetryExpiredStorageAuto(envelope contract.Envelope, exit int) bool {
 	if !ok || r.Mutated || r.MutationUncertain || len(r.Validation.Refusals) == 0 {
 		return false
 	}
+	for _, message := range envelope.Errors {
+		if message.Code != "apply_refused" {
+			return false
+		}
+	}
 	for _, reason := range r.Validation.Refusals {
 		if reason.Code != "plan_expired" {
 			return false

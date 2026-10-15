@@ -199,3 +199,31 @@ func TestConfigRefusedAutoStillRecordsLoopReceipt(t *testing.T) {
 		t.Fatal("configuration refusal created execution freshness", err)
 	}
 }
+
+func TestLoopReceiptFailureAfterMutationIsPartialAndStopsCadence(t *testing.T) {
+	f, _ := newMixedEligibilityFixture(t)
+	a := f.mutatingApp()
+	provisionApplyLock(t)
+	path, err := maintenanceLoopPath("targets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	env, exit := a.Run(Request{Command: "storage.auto", ConfigPath: f.configDir, Class: "targets"})
+	result, ok := env.Result.(autoResult)
+	if exit != contract.ExitPartial || env.OK || !ok || !result.Mutated || result.Summary.Applied == 0 {
+		t.Fatal(exit, env)
+	}
+	if ContinueStorageAuto(env, exit) || result.NextAction != "inspect_no_progress" {
+		t.Fatal("receipt failure advertised or continued cleanup", result.NextAction)
+	}
+}
+func TestExpiredPlanDoesNotRetryAfterReceiptFailure(t *testing.T) {
+	result := autoResult{Validation: applyValidation{Refusals: []applyRefusal{{Code: "plan_expired"}}}}
+	env := contract.Envelope{Result: result, Errors: []contract.Message{{Code: "apply_refused"}, {Code: "maintenance_state_unavailable"}}}
+	if RetryExpiredStorageAuto(env, contract.ExitRefusal) {
+		t.Fatal("expiry retry ignored receipt failure")
+	}
+}

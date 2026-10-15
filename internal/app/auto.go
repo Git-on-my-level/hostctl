@@ -60,10 +60,17 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		}
 		receipt := storageLoopReceipt(returned, returnExit, freeBefore, freeAfter, a.Now())
 		if err := recordStorageLoop(request.Class, receipt); err != nil {
+			if result, ok := returned.Result.(autoResult); ok {
+				result.NextAction = "inspect_no_progress"
+				returned.Result = result
+			}
 			returned.OK = false
 			returned.Errors = append(returned.Errors, contract.Message{Code: "maintenance_state_unavailable", Message: "storage loop receipt could not be persisted", Details: map[string]any{"error": err.Error()}})
 			if returnExit == contract.ExitOK {
 				returnExit = contract.ExitOperational
+				if result, ok := returned.Result.(autoResult); ok && (result.Mutated || result.MutationUncertain || result.Summary.Applied > 0) {
+					returnExit = contract.ExitPartial
+				}
 			}
 		}
 	}()
