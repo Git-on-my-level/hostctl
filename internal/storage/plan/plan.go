@@ -877,6 +877,8 @@ func major(version string) string {
 
 // AutomaticByteLimit scales the throughput ceiling to the observed deficit.
 // It changes neither age selection nor any candidate or final deletion gate.
+// The cleanup goal does not raise this ceiling: above the SLO target, normal
+// ticks retain automatic.max_bytes_gib even while working toward a higher goal.
 func AutomaticByteLimit(storage *config.Storage, pressure *eval.PressureEvidence) int64 {
 	limit := int64(storage.Automatic.MaxBytesGiB * (1 << 30))
 	if pressure != nil && storage.Headroom.TargetFreeGiB > 0 {

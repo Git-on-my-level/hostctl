@@ -25,6 +25,7 @@ const inProcessPlanOrigin = "in-process"
 // requires the full plan artifact plus per-action outcomes in one envelope.
 type autoResult struct {
 	Eligibility        map[string]classEligibility `json:"eligibility"`
+	GoalFreeBytes      int64                       `json:"goal_free_bytes,omitempty"`
 	TargetFreeBytes    int64                       `json:"target_free_bytes,omitempty"`
 	NextAction         string                      `json:"next_action,omitempty"`
 	Maintenance        *maintenance.State          `json:"maintenance,omitempty"`
@@ -66,6 +67,14 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		}
 		receipt := storageLoopReceipt(returned, returnExit, freeBefore, freeAfter, a.Now())
 		receipt.Eligibility = eligibility
+		// Early ready-config exits (including the held-lock map result) do not
+		// carry an autoResult. Bind every receipt to the resolved prescription,
+		// preserving numeric zero while unknown configuration remains null.
+		if source.Identity.State == "ready" && source.Storage != nil {
+			target := gibBytes(source.Storage.Headroom.TargetFreeGiB)
+			goal := gibBytes(source.Storage.CleanupGoalFreeGiB())
+			receipt.TargetFreeBytes, receipt.GoalFreeBytes = &target, &goal
+		}
 		if err := recordStorageLoop(request.Class, receipt); err != nil {
 			if result, ok := returned.Result.(autoResult); ok {
 				result.NextAction = "inspect_no_progress"
@@ -177,7 +186,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance start could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error()})
 		}
 		defer func() {
-			completion := maintenance.Completion{ExitCode: returnExit, Details: autoOutcomeDetails(returned), NextAction: "inspect_failure", FreeBytesBefore: freeBefore, FreeBytesAfter: freeAfter, TargetFreeBytes: gibBytes(source.Storage.Headroom.TargetFreeGiB)}
+			completion := maintenance.Completion{ExitCode: returnExit, Details: autoOutcomeDetails(returned), NextAction: "inspect_failure", FreeBytesBefore: freeBefore, FreeBytesAfter: freeAfter, TargetFreeBytes: gibBytes(source.Storage.Headroom.TargetFreeGiB), GoalFreeBytes: gibBytes(source.Storage.CleanupGoalFreeGiB())}
 			mutationPossible := false
 			if result, ok := returned.Result.(autoResult); ok {
 				mutationPossible = result.Mutated || result.MutationUncertain
@@ -225,37 +234,49 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	}
 
 	pressure := storageeval.SelectPressure(observation, storage)
-	evalCtx, cancelEval := context.WithTimeout(context.Background(), automaticClassEvaluationTimeout)
-	defer cancelEval()
-	if err := phase("evaluate"); err != nil {
-		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
-	}
-	schedule, saveCursor, err := evaluationSchedule(held, "auto:"+request.Class, pointerValue(source.Identity.Digest))
-	if err != nil {
-		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "evaluation cursor could not be read", map[string]any{"error": err.Error()})
-	}
-	reports := evaluateClassesContext(scheduledContext(evalCtx, schedule), storage, a.Now(), &pressure, a.Storage)
-	eligibility = eligibilityCounts(reports)
-	if err := saveCursor(); err != nil {
-		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "evaluation cursor could not be saved; no cleanup attempted", map[string]any{"error": err.Error()})
-	}
-	evaluationDeferred = schedule.Deferred
-	if schedule.Deferred {
-		reason := "evaluation window exhausted; next run resumes from the persisted cursor"
-		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
-	}
-	storage, skipped := autoPlannableStorage(storage, reports)
-	backlogCoverageComplete = len(skipped) == 0 && !schedule.Deferred
-	if len(skipped) > 0 && storage == nil {
-		exit := envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", unplannableClassDetails(skipped[0], reports[skipped[0]]))
-		for _, name := range skipped[1:] {
-			envelope.Errors = append(envelope.Errors, contract.Message{
-				Code:    "storage_class_not_plannable",
-				Message: "class evaluation did not satisfy its coverage and safety contract",
-				Details: unplannableClassDetails(name, reports[name]),
-			})
+	goalFreeBytes := gibBytes(storage.CleanupGoalFreeGiB())
+	goalReached := goalFreeBytes > 0 && observation.FreeBytes >= goalFreeBytes
+	reports := map[string]storageeval.Report{}
+	var skipped []string
+	if goalReached {
+		// No class was evaluated: freeze an empty plan, keep eligibility as
+		// not_evaluated, and preserve the cursor and unknown backlog evidence.
+		empty := *storage
+		empty.Classes = map[string]config.Class{}
+		storage = &empty
+	} else {
+		evalCtx, cancelEval := context.WithTimeout(context.Background(), automaticClassEvaluationTimeout)
+		defer cancelEval()
+		if err := phase("evaluate"); err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 		}
-		return envelope, exit
+		schedule, saveCursor, err := evaluationSchedule(held, "auto:"+request.Class, pointerValue(source.Identity.Digest))
+		if err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "evaluation cursor could not be read", map[string]any{"error": err.Error()})
+		}
+		reports = evaluateClassesContext(scheduledContext(evalCtx, schedule), storage, a.Now(), &pressure, a.Storage)
+		eligibility = eligibilityCounts(reports)
+		if err := saveCursor(); err != nil {
+			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "evaluation cursor could not be saved; no cleanup attempted", map[string]any{"error": err.Error()})
+		}
+		evaluationDeferred = schedule.Deferred
+		if schedule.Deferred {
+			reason := "evaluation window exhausted; next run resumes from the persisted cursor"
+			envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
+		}
+		storage, skipped = autoPlannableStorage(storage, reports)
+		backlogCoverageComplete = len(skipped) == 0 && !evaluationDeferred
+		if len(skipped) > 0 && storage == nil {
+			exit := envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", unplannableClassDetails(skipped[0], reports[skipped[0]]))
+			for _, name := range skipped[1:] {
+				envelope.Errors = append(envelope.Errors, contract.Message{
+					Code:    "storage_class_not_plannable",
+					Message: "class evaluation did not satisfy its coverage and safety contract",
+					Details: unplannableClassDetails(name, reports[name]),
+				})
+			}
+			return envelope, exit
+		}
 	}
 
 	if err := phase("plan"); err != nil {
@@ -297,11 +318,18 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	if err := phase("apply"); err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 	}
-	envelope, exit := a.applyStorageArtifact(request, source, envelope, planning.Artifact, inProcessPlanOrigin, true, held)
+	applyRequest := request
+	if goalReached {
+		// The requested class was checked before admission. An empty goal-stop
+		// plan deliberately names no evaluated classes and can authorize no act.
+		applyRequest.Class = ""
+	}
+	envelope, exit := a.applyStorageArtifact(applyRequest, source, envelope, planning.Artifact, inProcessPlanOrigin, true, held)
 	result := autoResultFrom(planning.Artifact, envelope.Result, capabilities)
 	result.TargetFreeBytes = gibBytes(source.Storage.Headroom.TargetFreeGiB)
+	result.GoalFreeBytes = goalFreeBytes
 	result.NextAction = "hourly"
-	if result.TargetFreeBytes > 0 && result.Effectiveness.FreeBytesAfter < result.TargetFreeBytes {
+	if result.GoalFreeBytes > 0 && result.Effectiveness.FreeBytesAfter < result.GoalFreeBytes {
 		result.NextAction = "inspect_no_progress"
 		if (exit == contract.ExitOK || exit == contract.ExitPartial) && result.Summary.Applied > 0 && !result.MutationUncertain && result.Effectiveness.FreeBytesAfter > result.Effectiveness.FreeBytesBefore {
 			result.NextAction = "continue"

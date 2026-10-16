@@ -260,11 +260,12 @@ type Storage struct {
 	ReviewedAt    string `json:"reviewed_at"`
 	ValidUntil    string `json:"valid_until"`
 	Headroom      struct {
-		TargetFreeGiB       float64 `json:"target_free_gib,omitempty"`
-		WarnFreeGiB         float64 `json:"warn_free_gib"`
-		CriticalFreeGiB     float64 `json:"critical_free_gib"`
-		ProtectedReserveGiB float64 `json:"protected_reserve_gib"`
-		GrowthWarnGiBHour   float64 `json:"growth_warn_gib_per_hour"`
+		TargetFreeGiB       float64  `json:"target_free_gib,omitempty"`
+		GoalFreeGiB         *float64 `json:"goal_free_gib,omitempty"`
+		WarnFreeGiB         float64  `json:"warn_free_gib"`
+		CriticalFreeGiB     float64  `json:"critical_free_gib"`
+		ProtectedReserveGiB float64  `json:"protected_reserve_gib"`
+		GrowthWarnGiBHour   float64  `json:"growth_warn_gib_per_hour"`
 	} `json:"headroom"`
 	Plans struct {
 		MaxAgeMinutes int `json:"max_age_minutes"`
@@ -641,8 +642,11 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		}
 	} else {
 		requireKeys(c, headroom, "/headroom", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
-		rejectUnknown(c, headroom, "/headroom", "target_free_gib", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
-		checkNumbers(c, headroom, "/headroom", "target_free_gib", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
+		rejectUnknown(c, headroom, "/headroom", "goal_free_gib", "target_free_gib", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
+		checkNumbers(c, headroom, "/headroom", "goal_free_gib", "target_free_gib", "warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour")
+		if v, present := headroom["goal_free_gib"]; present && v == nil {
+			c.add("config_type_invalid", "goal_free_gib must be a number when present", "/headroom/goal_free_gib", nil)
+		}
 	}
 	plans, ok := top["plans"].(map[string]any)
 	if !ok {
@@ -1210,6 +1214,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(s.Supervisor.Freshness.MaxAgeSeconds > math.MaxInt64/int64(time.Second), "config_value_out_of_range", "supervisor freshness max_age_seconds is too large", "/supervisor/freshness/max_age_seconds", s.Supervisor.Freshness.MaxAgeSeconds)
 		}
 		validateSupervisorPlacementStruct(check, s.Supervisor)
+	}
+	if goal := s.Headroom.GoalFreeGiB; goal != nil {
+		check(*goal < 0 || *goal > 8_388_607, "config_value_out_of_range", "goal_free_gib must be between 0 and 8388607", "/headroom/goal_free_gib", *goal)
+		check(*goal < s.Headroom.TargetFreeGiB, "config_value_out_of_range", "goal_free_gib must be at least target_free_gib", "/headroom/goal_free_gib", *goal)
 	}
 	check(s.Headroom.TargetFreeGiB < 0 || s.Headroom.TargetFreeGiB > 8_388_607, "config_value_out_of_range", "target_free_gib must be between 0 and 8388607", "/headroom/target_free_gib", s.Headroom.TargetFreeGiB)
 	check(s.Headroom.TargetFreeGiB > 0 && s.Headroom.TargetFreeGiB <= s.Headroom.CriticalFreeGiB, "config_value_out_of_range", "target_free_gib must exceed critical_free_gib when configured", "/headroom/target_free_gib", s.Headroom.TargetFreeGiB)
@@ -2012,4 +2020,13 @@ func pointerString(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+// CleanupGoalFreeGiB separates cleanup cadence from the target SLO. Omission
+// retains the target as the cleanup threshold; zero disables threshold cadence.
+func (s *Storage) CleanupGoalFreeGiB() float64 {
+	if s.Headroom.GoalFreeGiB != nil {
+		return *s.Headroom.GoalFreeGiB
+	}
+	return s.Headroom.TargetFreeGiB
 }

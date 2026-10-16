@@ -13,6 +13,14 @@ func ContinueStorageAuto(envelope contract.Envelope, exit int) bool {
 	if !ok || r.Summary.Failed > 0 || r.Summary.Uncertain > 0 {
 		return false
 	}
+	goal := r.GoalFreeBytes
+	if goal == 0 {
+		// Legacy results use the target as their cleanup goal.
+		goal = r.TargetFreeBytes
+	}
+	if goal > 0 && r.Effectiveness.FreeBytesAfter >= goal {
+		return false
+	}
 	for _, message := range envelope.Errors {
 		switch message.Code {
 		case "apply_budget_limited", "storage_class_not_plannable":

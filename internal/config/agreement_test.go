@@ -39,6 +39,7 @@ const storageConfigSchemaID = "hostctl/storage-config/2.0"
 // own normative schema forbids. They are recorded, not papered over, and need
 // human review.
 var knownDivergences = map[string]string{
+	"divergent-goal-below-target":                   "go-stricter: goal_free_gib >= target_free_gib compares two numeric properties; JSON Schema cannot compare instance values",
 	"divergent-target-below-critical":               "go-stricter: Go compares target_free_gib with critical_free_gib; JSON Schema cannot compare two numeric property values",
 	"divergent-generated-fixture-duplicate-path":    "go-stricter: uniqueness of one path member across proof objects with different hashes is not expressible in the supported JSON Schema vocabulary",
 	"divergent-valid-until-before-reviewed-at":      "go-stricter: valid_until > reviewed_at is a cross-field ordering rule; JSON Schema cannot compare two instance values",
@@ -64,6 +65,8 @@ type agreementCase struct {
 }
 
 var agreementCorpus = []agreementCase{
+	{fixture: "valid-goal-headroom", accept: true},
+	{fixture: "divergent-goal-below-target", code: "config_value_out_of_range"},
 	{fixture: "valid-target-headroom", accept: true},
 	{fixture: "invalid-target-negative", code: "config_value_out_of_range"},
 	{fixture: "invalid-target-overflow", code: "config_value_out_of_range"},
@@ -736,4 +739,53 @@ func TestIgnoredDisposalConfigAgreement(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCleanupGoalConfigAgreement(t *testing.T) {
+	v, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		value any
+		valid bool
+	}{
+		{"equal", 500, true}, {"higher", 931, true}, {"fractional", 931.5, true},
+		{"negative", -1, false}, {"overflow", 8388608, false}, {"null", nil, false}, {"string", "931", false}, {"bool", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-target-headroom"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			doc["headroom"].(map[string]any)["goal_free_gib"] = tc.value
+			b, _ := json.Marshal(doc)
+			gd, sd := goVerdict(b), v.ValidateJSON(storageConfigSchemaID, b)
+			if (len(gd) == 0) != tc.valid || (len(sd) == 0) != tc.valid {
+				t.Fatalf("valid=%v go=%v schema=%v", tc.valid, gd, sd)
+			}
+		})
+	}
+	var s Storage
+	s.Headroom.TargetFreeGiB = 500
+	if s.CleanupGoalFreeGiB() != 500 {
+		t.Fatal("absent goal did not default to target")
+	}
+	zero := float64(0)
+	s.Headroom.GoalFreeGiB = &zero
+	found := false
+	for _, d := range validateStorage(&s) {
+		if d.Path == "/headroom/goal_free_gib" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("explicit zero goal accepted below positive target")
+	}
+	s.Headroom.TargetFreeGiB = 0
+	if s.CleanupGoalFreeGiB() != 0 {
+		t.Fatal("zero goal did not preserve disabled cadence")
+	}
+
 }
