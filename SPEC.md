@@ -1572,12 +1572,42 @@ non-generated ignored regular files are preserved in the same verified private
 salvage bundle under `ignored/`, with path, size and SHA-256 entries in the
 manifest's optional `ignored` array. Generated allowlisted stores retain their
 existing probes and deletion behavior; they are not archived. Credential markers
-MUST NOT enter salvage: with this opt-in, only regular files byte-identical to
+MUST NOT enter salvage: absent explicit ephemeral disposal below, only regular files byte-identical to
 verified primary-worktree copies may pass the prescribed primary-copy rule.
-Symlinks, special files, multiply linked files (`st_nlink > 1`), and files
+Absent explicit ephemeral disposal, symlinks, special files, multiply linked files (`st_nlink > 1`), and files
 whose allocated bytes are smaller than their logical size keep the candidate.
 Native allocation and link-count metadata MUST be available and stable across
 the descriptor-rooted read; unknown metadata fails closed.
+
+A whole-worktree reclaim class MAY declare
+`destroy.ignored_disposal: credentials_and_symlinks`. This is default-off and
+valid only when **every** class root explicitly declares `lifecycle: ephemeral`.
+Root lifecycle is reviewed operator intent, not inferred from a directory name;
+its optional values are `ephemeral` and `durable`. Omission authorizes no disposal.
+The option makes ignored credential-marker regular files and ignored symlinks
+disposable, independently of `salvage_ignored`. The regular-file-only archive
+format does not represent links: opted-in ignored symlinks are discarded, never
+followed or archived. FIFOs, sockets and devices remain refused in inspected
+ignored scopes, including credential-named entries. Credential directories are
+traversed, never waived wholesale. Existing generated-store scope bounds remain
+in effect. Disposable leaves require confined parent/root and leaf identity,
+mode, size, mtime and ctime checks; inspection opens no credential payload.
+Disposal runs before primary-copy comparisons or salvage reads. Other ignored
+drafts still require their existing preservation or generated-content proof.
+
+This option MUST NOT relax tracked content, non-ignored untracked content,
+dirty state, unique commits, claims, age, open-handle or judgment gates. If unique
+work requires whole-tree recovery, the tree stays at its original path: moving
+it into salvage would transfer the ignored credentials too. No disposable
+credential content may be written into a salvage bundle. Successful removals
+report optional `discarded_ignored_credentials` and `discarded_ignored_symlinks`
+counts in actions, summary and loop receipt. Counts describe inspected leaves
+within existing required probe scopes; symlinks (including credential-named
+links) count only as symlinks. Repeated gates replace counts, never accumulate
+them. Refused or recovery-retained candidates report no discarded entries.
+No payload or symlink target enters these count fields. The shared native
+Darwin/Linux admission probe implements the same policy without a graphical
+session; Linux worktree mutation remains unavailable.
 
 `destroy.salvage_ignored_max_bytes` bounds aggregate allocated bytes of ignored
 payloads per candidate (`st_blocks` in 512-byte units), independently of the existing patch-plus-untracked bound. Omission

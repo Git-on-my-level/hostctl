@@ -297,3 +297,96 @@ func TestDoctorReportsIgnoredAdmissionCounts(t *testing.T) {
 		t.Fatalf("missing rejection counts: %s", data)
 	}
 }
+
+func TestIgnoredDisposalAutoCountsAndArchive(t *testing.T) {
+	f, a, big, _, cl, _ := ignoredAdmissionFixture(t, false)
+	cl.Destroy.SalvageIgnored = true
+	cl.Destroy.IgnoredDisposal = "credentials_and_symlinks"
+	for i := range cl.Roots {
+		cl.Roots[i].Lifecycle = "ephemeral"
+	}
+	primary := filepath.Join(f.root, "main")
+	if err := os.WriteFile(filepath.Join(primary, ".git", "info", "exclude"), []byte("private.local\n.env\nignored-link\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(big, ".env"), []byte("disposable credential fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(primary, "tracked.txt"), filepath.Join(big, "ignored-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(big, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Ignore-rule evidence is part of the judgment binding; re-publish for the
+	// new ignored inventory rather than weakening that binding in the fixture.
+	rawDoc, err := os.ReadFile(cl.Judgment.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc judgment.Document
+	if err := json.Unmarshal(rawDoc, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for i := range doc.Verdicts {
+		snap, err := judgment.Snapshot(context.Background(), doc.Verdicts[i].Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Verdicts[i].StateDigest = snap.StateDigest
+	}
+	if err := judgment.Write(cl.Judgment.Document, doc); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(f.configDir, "storage", "ephemeral.yaml")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["classes"] = map[string]config.Class{"targets": cl}
+	cfg["automatic"].(map[string]any)["max_bytes_gib"] = 1
+	cfg["automatic"].(map[string]any)["max_items"] = 1
+	data, _ = json.Marshal(cfg)
+	if err := os.WriteFile(configPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	commitFixtureConfig(t, f.configDir)
+	env, exit := a.Run(Request{Command: "storage.auto", ConfigPath: f.configDir})
+	if exit != contract.ExitOK {
+		t.Fatalf("exit %d: %+v", exit, env.Errors)
+	}
+	r := autoResultOf(t, env)
+	assertAutoResultMatchesSchema(t, r)
+	if r.Summary.Credentials != 1 || r.Summary.Symlinks != 1 || len(r.Actions) != 1 || r.Actions[0].Credentials != 1 || r.Actions[0].Symlinks != 1 {
+		t.Fatalf("discard counts: %+v %+v", r.Summary, r.Actions)
+	}
+	receipt := storageLoopReceipt(env, exit, nil, nil, f.now)
+	if receipt.Credentials != 1 || receipt.Symlinks != 1 {
+		t.Fatalf("receipt counts: %+v", receipt)
+	}
+	if r.Summary.Applied != 1 || len(r.Plan.Actions) != 1 || r.Plan.Actions[0].Path != big {
+		t.Fatalf("scratch candidate not removed: %+v", r)
+	}
+	if _, err := os.Stat(big); !os.IsNotExist(err) {
+		t.Fatalf("candidate still exists: %v", err)
+	}
+	entries, err := os.ReadDir(cl.Destroy.SalvageRoot)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("bundles %v %v", entries, err)
+	}
+	data, err = os.ReadFile(filepath.Join(cl.Destroy.SalvageRoot, entries[0].Name(), "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest vcs.SalvageManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Ignored) != 1 || manifest.Ignored[0].Path != "private.local" {
+		t.Fatalf("ignored inventory %+v", manifest.Ignored)
+	}
+}

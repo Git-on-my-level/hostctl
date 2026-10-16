@@ -27,6 +27,7 @@ func (allow ignoredCopyAllowance) covers(rel string) bool { return allow != nil 
 func (a *Adapter) ProbeWorktreeApplySafetyOptions(parent context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
 	policy := model.IgnoredSalvage(parent)
 	policy.Enabled, policy.MaxBytes = options.SalvageIgnored, options.SalvageIgnoredMaxBytes
+	policy.DiscardDisposable = options.DiscardIgnored
 	parent = model.WithIgnoredSalvage(parent, policy)
 	return a.probeWorktreeSafetyWith(parent, path, options.Remote, options.Judged, options.IgnoredCopiesOfPrimary)
 }
@@ -147,7 +148,13 @@ func (f *ignoredCopyFile) close() {
 func openIgnoredCopy(rootPath, rel string) (*ignoredCopyFile, bool) {
 	return openIgnoredCopyBounded(rootPath, rel, maxIgnoredCopyBytes)
 }
-func openIgnoredCopyBounded(rootPath, rel string, maxBytes int64) (_ *ignoredCopyFile, ok bool) {
+func openIgnoredCopyBounded(rootPath, rel string, maxBytes int64) (*ignoredCopyFile, bool) {
+	return openIgnoredCopyHandle(rootPath, rel, maxBytes, false)
+}
+func openIgnoredDisposalMetadata(rootPath, rel string) (*ignoredCopyFile, bool) {
+	return openIgnoredCopyHandle(rootPath, rel, 0, true)
+}
+func openIgnoredCopyHandle(rootPath, rel string, maxBytes int64, metadataOnly bool) (_ *ignoredCopyFile, ok bool) {
 	if !filepath.IsAbs(rootPath) || !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return nil, false
 	}
@@ -192,7 +199,7 @@ func openIgnoredCopyBounded(rootPath, rel string, maxBytes int64) (_ *ignoredCop
 	if err != nil {
 		return nil, false
 	}
-	if result.before.Mode()&fs.ModeSymlink != 0 {
+	if result.before.Mode()&fs.ModeSymlink != 0 || (metadataOnly && result.before.Mode().IsRegular()) {
 		return result, true
 	}
 	if !result.before.Mode().IsRegular() || result.before.Size() < 0 || result.before.Size() > maxBytes {

@@ -196,6 +196,7 @@ type mutatingJournalReport struct {
 }
 
 type mutatingActionReport struct {
+	model.IgnoredDiscardCounts
 	Index                int    `json:"index"`
 	Path                 string `json:"path"`
 	Operation            string `json:"operation"`
@@ -207,6 +208,7 @@ type mutatingActionReport struct {
 }
 
 type mutatingApplySummary struct {
+	model.IgnoredDiscardCounts
 	Applied               int   `json:"applied"`
 	AlreadyAbsent         int   `json:"already_absent"`
 	SkippedGate           int   `json:"skipped_gate"`
@@ -666,8 +668,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 											safety := prober.ProbeLeftoverWorktreeApplySafety(action.CandidateRoot)
 											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
 										}
-									} else if class.Destroy.IgnoredCopiesOf != "" || class.Destroy.SalvageIgnored {
-										options := model.WorktreeSafetyOptions{Judged: class.Judgment != nil, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
+									} else if class.Destroy.IgnoredCopiesOf != "" || class.Destroy.SalvageIgnored || class.Destroy.IgnoredDisposal != "" {
+										options := model.WorktreeSafetyOptions{DiscardIgnored: class.Destroy.IgnoredDisposal == "credentials_and_symlinks", Judged: class.Judgment != nil, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
 										if class.VcsSynced != nil {
 											options.Remote = class.VcsSynced.Remote
 										}
@@ -737,11 +739,15 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						salvageBundle := ""
 						retainedRecovery := false
 						removalPin := ""
+						var discarded model.IgnoredDiscardCounts
 						var cancelRemove context.CancelFunc
 						if directoryUnit {
 							removeTimeout := applyStageTimeout(true, budget.Deadline.Sub(a.Now()))
 							var removeCtx context.Context
 							removeCtx, cancelRemove = applyDeadlineContext(applyParent, removeTimeout)
+							if c := current.Storage.Classes[action.Class]; c.Destroy != nil {
+								removeCtx = model.WithIgnoredSalvage(removeCtx, model.IgnoredSalvagePolicy{DiscardDisposable: c.Destroy.IgnoredDisposal == "credentials_and_symlinks", Discarded: &discarded, Enabled: c.Destroy.SalvageIgnored, MaxBytes: c.Destroy.SalvageIgnoredMaxBytes})
+							}
 							if a.ApplyRemoveDirectory != nil {
 								doRemove = func(path string) error { return directoryRemovalFailure(a.ApplyRemoveDirectory(removeCtx, path)) }
 							} else {
@@ -835,7 +841,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 										}
 										if d := current.Storage.Classes[action.Class].Destroy; d.SalvageIgnored {
 											salvageOpts.CaptureIgnored = func(ctx context.Context, path string) (map[string][]byte, error) {
-												ctx = model.WithIgnoredSalvage(ctx, model.IgnoredSalvagePolicy{Enabled: true, MaxBytes: d.SalvageIgnoredMaxBytes})
+												policy := model.IgnoredSalvage(ctx)
+												policy.Enabled, policy.MaxBytes = true, d.SalvageIgnoredMaxBytes
+												ctx = model.WithIgnoredSalvage(ctx, policy)
 												return darwinapfs.CaptureNativeIgnoredSalvage(ctx, path, d.IgnoredCopiesOf == "primary_worktree")
 											}
 										}
@@ -952,6 +960,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							report.MeasuredBytes = measuredBytes
 							report.MeasurementEstimated = measurementEstimated
 							report.Result = string(apply.ResultApplied)
+							if !retainedRecovery {
+								report.IgnoredDiscardCounts = discarded
+							}
 							if removalPin != "" {
 								report.Reason = "delivered tree removed without force; HEAD retained at " + removalPin
 							}
@@ -1145,7 +1156,7 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 			return removalrefusal.New("unique_untracked_content", "unique untracked content; worktree kept")
 		}
 	}
-	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
+	options := model.WorktreeSafetyOptions{DiscardIgnored: class.Destroy.IgnoredDisposal == "credentials_and_symlinks", Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
 	if class.VcsSynced != nil {
 		options.Remote = class.VcsSynced.Remote
 	}
@@ -1154,7 +1165,7 @@ func (a *App) finalWorktreeGates(ctx context.Context, held *lock.Exclusive, sour
 		safety = prober.ProbeWorktreeApplySafetyOptions(ctx, action.Path, options)
 	} else if prober, ok := a.Storage.(interface {
 		ProbeJudgedWorktreeApplySafety(string) model.ApplySafety
-	}); ok && !options.IgnoredCopiesOfPrimary && !options.SalvageIgnored {
+	}); ok && !options.IgnoredCopiesOfPrimary && !options.SalvageIgnored && !options.DiscardIgnored {
 		safety = prober.ProbeJudgedWorktreeApplySafety(action.Path)
 	} else {
 		return removalrefusal.New("authority_unavailable", "final worktree activity probe unavailable")
@@ -1189,7 +1200,7 @@ func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.So
 	if !ok || class.Destroy == nil {
 		return removalrefusal.New("authority_unavailable", "final content policy unavailable")
 	}
-	options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
+	options := model.WorktreeSafetyOptions{DiscardIgnored: class.Destroy.IgnoredDisposal == "credentials_and_symlinks", Judged: true, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
 	expected := action.ExpectedAdministrativeRoot
 	if expected == "" {
 		var err error
@@ -1205,7 +1216,7 @@ func (a *App) finalWorktreeContentActivity(ctx context.Context, source config.So
 		safety = prober.ProbeWorktreeApplySafetyOptions(ctx, action.Path, options)
 	} else if prober, ok := a.Storage.(interface {
 		ProbeJudgedWorktreeApplySafety(string) model.ApplySafety
-	}); ok && !options.IgnoredCopiesOfPrimary && !options.SalvageIgnored {
+	}); ok && !options.IgnoredCopiesOfPrimary && !options.SalvageIgnored && !options.DiscardIgnored {
 		safety = prober.ProbeJudgedWorktreeApplySafety(action.Path)
 	} else {
 		return removalrefusal.New("authority_unavailable", "final ignored-content and activity probe unavailable")
@@ -1550,6 +1561,8 @@ func addMutatingSummary(summary *mutatingApplySummary, report mutatingActionRepo
 	switch apply.Result(report.Result) {
 	case apply.ResultApplied:
 		summary.Applied++
+		summary.Credentials += report.Credentials
+		summary.Symlinks += report.Symlinks
 		summary.MeasuredBytes += report.MeasuredBytes
 		if report.MeasurementEstimated {
 			summary.EstimatedMeasurements++

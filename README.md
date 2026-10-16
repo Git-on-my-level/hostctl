@@ -235,3 +235,14 @@ native supervisor owns execution; apply only acknowledges submission. Observe
 `storage activity` for a new receipt instead of keeping a terminal attached or
 interpreting submission as success. Existing incumbent wrappers use their
 owner's native execution interface. System-scope mutation remains unavailable.
+
+Scratch worktree classes can explicitly discard ignored credential files and
+ignored symlinks by setting `destroy.ignored_disposal` to
+`"credentials_and_symlinks"` and `lifecycle: "ephemeral"` on **every** root of
+that class. This applies only to `worktree_reclaim` with `destroy.scope:
+"worktree"`; omission preserves the existing policy. Symlinks are discarded
+without following them, and credential payloads never enter salvage. Other
+special files still refuse cleanup. Other safety gates remain mandatory;
+unique work requiring an intact recovery checkout stays at its original path.
+Successful receipts report discarded credential and symlink counts. See
+[SPEC §11](SPEC.md) for probe scope and preservation semantics.
