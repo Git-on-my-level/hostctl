@@ -121,6 +121,7 @@
             "scope": {"enum": ["worktree", "artifacts"]},
             "artifact_names": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[^/]+$"}},
             "ignored_copies_of": {"enum": ["primary_worktree"]},
+            "ignored_disposal": {"enum": ["credentials_and_symlinks"]},
             "salvage": {"enum": ["patch"]},
             "salvage_ignored": {"type": "boolean"},
             "salvage_ignored_max_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824},
@@ -154,6 +155,7 @@
         }
       },
       "allOf": [
+        {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["ignored_disposal"]}}}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"properties": {"scope": {"const": "worktree"}}}, "roots": {"items": {"required": ["lifecycle"], "properties": {"lifecycle": {"const": "ephemeral"}}}}}}},
         {"if": {"required": ["generated_fixture_proofs"]}, "then": {"properties": {"handler": {"enum": ["bounded_tree", "worktree_artifacts"]}}}},
         {"if": {"required": ["judgment"]}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"properties": {"scope": {"const": "worktree"}}}, "age": {"properties": {"source": {"const": "self"}}}}}},
         {"if": {"properties": {"handler": {"const": "bounded_tree"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "bounded"}}}}}}}},
@@ -167,7 +169,7 @@
     "root": {
       "type": "object", "additionalProperties": false,
       "required": ["path", "max_depth", "all_children", "exclude_names"],
-      "properties": {"path": {"type": "string", "pattern": "^/"}, "max_depth": {"type": "integer", "minimum": 0}, "all_children": {"type": "boolean"}, "exclude_names": {"type": "array", "items": {"type": "string"}}, "exclude_globs": {"type": "array", "items": {"type": "string"}}, "exclude_markers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}}}
+      "properties": {"lifecycle": {"enum": ["ephemeral", "durable"]}, "path": {"type": "string", "pattern": "^/"}, "max_depth": {"type": "integer", "minimum": 0}, "all_children": {"type": "boolean"}, "exclude_names": {"type": "array", "items": {"type": "string"}}, "exclude_globs": {"type": "array", "items": {"type": "string"}}, "exclude_markers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}}}
     },
     "handler_parameters": {
       "type": "object", "additionalProperties": false, "required": ["discovery", "sub_actions"],

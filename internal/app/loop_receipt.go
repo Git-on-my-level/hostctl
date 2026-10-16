@@ -11,6 +11,7 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 	"hostctl/internal/maintenance"
+	"hostctl/internal/storage/model"
 )
 
 type loopEffect struct {
@@ -19,6 +20,7 @@ type loopEffect struct {
 	After  *int64 `json:"metric_after"`
 }
 type loopReceipt struct {
+	model.IgnoredDiscardCounts
 	Eligibility    map[string]classEligibility `json:"eligibility"`
 	Reason         string                      `json:"reason,omitempty"`
 	Metrics        map[string]float64          `json:"metrics,omitempty"`
@@ -40,6 +42,7 @@ func storageLoopReceipt(envelope contract.Envelope, exit int, before, after *int
 	if result, ok := envelope.Result.(autoResult); ok {
 		r.Eligibility = result.Eligibility
 		r.Items = result.Summary.Applied
+		r.IgnoredDiscardCounts = result.Summary.IgnoredDiscardCounts
 		r.BytesReclaimed = result.Summary.ObservedBytes
 		r.NextAction = result.NextAction
 		r.Metrics = map[string]float64{"storage_slo_met": 0}

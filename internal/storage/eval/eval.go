@@ -656,7 +656,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 						safe, candidate.Reason = false, "indeterminate:worktree_apply_probe_unavailable: adapter cannot inspect ignored worktree content before planning"
 						admissionCode = "worktree_apply_probe_unavailable"
 					default:
-						if passed, reason := ignoredGate(model.WithIgnoredSalvage(ctx, model.IgnoredSalvagePolicy{Enabled: class.Destroy.SalvageIgnored, MaxBytes: class.Destroy.SalvageIgnoredMaxBytes}), path, class.Destroy.IgnoredCopiesOf == "primary_worktree"); !passed {
+						if passed, reason := ignoredGate(model.WithIgnoredSalvage(ctx, model.IgnoredSalvagePolicy{DiscardDisposable: class.Destroy.IgnoredDisposal == "credentials_and_symlinks", Enabled: class.Destroy.SalvageIgnored, MaxBytes: class.Destroy.SalvageIgnoredMaxBytes}), path, class.Destroy.IgnoredCopiesOf == "primary_worktree"); !passed {
 							safe, candidate.Reason = false, reason
 							admissionCode = admissionRejectionCode(reason)
 						}

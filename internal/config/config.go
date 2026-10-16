@@ -41,6 +41,7 @@ func acceptedStorageSchema(version string) bool {
 }
 
 type Root struct {
+	Lifecycle      string   `json:"lifecycle,omitempty"`
 	Path           string   `json:"path"`
 	MaxDepth       int      `json:"max_depth"`
 	AllChildren    bool     `json:"all_children"`
@@ -180,8 +181,9 @@ type MergedWork struct {
 }
 
 type Destroy struct {
-	Scope         string   `json:"scope"`
-	ArtifactNames []string `json:"artifact_names,omitempty"`
+	IgnoredDisposal string   `json:"ignored_disposal,omitempty"`
+	Scope           string   `json:"scope"`
+	ArtifactNames   []string `json:"artifact_names,omitempty"`
 	// IgnoredCopiesOf names the reference an ignored file is compared with at
 	// apply time. The only value is "primary_worktree": an ignored file that is
 	// byte-identical to the same path in the primary checkout, or a symlink
@@ -767,8 +769,11 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 					continue
 				}
 				requireKeys(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names")
-				rejectUnknown(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names", "exclude_globs", "exclude_markers")
-				checkStrings(c, root, rootPath, "path")
+				rejectUnknown(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names", "exclude_globs", "exclude_markers", "lifecycle")
+				checkStrings(c, root, rootPath, "path", "lifecycle")
+				if v, present := root["lifecycle"]; present && v != "ephemeral" && v != "durable" {
+					c.add("config_value_invalid", "root lifecycle must be ephemeral or durable", rootPath+"/lifecycle", nil)
+				}
 				checkIntegers(c, root, rootPath, "max_depth")
 				checkBools(c, root, rootPath, "all_children")
 				checkStringArrays(c, root, rootPath, "exclude_names", "exclude_globs", "exclude_markers")
@@ -819,7 +824,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
-		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours"}},
+		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote", "merged_work"}},
 		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds"}},
@@ -838,6 +843,9 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		rejectUnknown(c, object, path, item.allowed...)
 		switch item.key {
 		case "destroy":
+			if v, present := object["ignored_disposal"]; present && v != "credentials_and_symlinks" {
+				c.add("config_value_invalid", "ignored_disposal must be credentials_and_symlinks", path+"/ignored_disposal", nil)
+			}
 			// The decoded integer uses zero for omission; inspect presence here so
 			// explicit zero cannot silently disable a prescribed salvage age.
 			checkBools(c, object, path, "salvage_ignored")
@@ -1275,6 +1283,13 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree", "config_value_invalid", fmt.Sprintf("class %s destroy.ignored_copies_of applies only to whole-worktree reclaim", name), classPath+"/destroy/ignored_copies_of", nil)
 		}
 		if d := class.Destroy; d != nil {
+			if d.IgnoredDisposal != "" {
+				check(d.IgnoredDisposal != "credentials_and_symlinks", "config_value_invalid", "ignored_disposal must be credentials_and_symlinks", classPath+"/destroy/ignored_disposal", nil)
+				check(class.Handler != "worktree_reclaim" || d.Scope != "worktree", "config_value_invalid", "ignored_disposal requires whole-worktree reclaim", classPath+"/destroy/ignored_disposal", nil)
+				for i, root := range class.Roots {
+					check(root.Lifecycle != "ephemeral", "config_value_invalid", "ignored_disposal requires explicitly ephemeral roots", fmt.Sprintf("%s/roots/%d/lifecycle", classPath, i), nil)
+				}
+			}
 			check(d.SalvageIgnoredMaxBytes < 0 || d.SalvageIgnoredMaxBytes > 1<<30, "config_value_out_of_range", "salvage_ignored_max_bytes must be between 1 and 1073741824 when present", classPath+"/destroy/salvage_ignored_max_bytes", d.SalvageIgnoredMaxBytes)
 			check(d.SalvageIgnoredMaxBytes != 0 && !d.SalvageIgnored, "config_value_invalid", "salvage_ignored_max_bytes requires salvage_ignored", classPath+"/destroy/salvage_ignored_max_bytes", nil)
 			check(d.SalvageIgnored && (d.Salvage != "patch" || d.Scope != "worktree" || class.Handler != "worktree_reclaim"), "config_value_invalid", "salvage_ignored requires whole-worktree patch salvage", classPath+"/destroy/salvage_ignored", nil)
@@ -1410,6 +1425,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		}
 		for i, root := range class.Roots {
 			rootPath := fmt.Sprintf("%s/roots/%d", classPath, i)
+			check(root.Lifecycle != "" && root.Lifecycle != "ephemeral" && root.Lifecycle != "durable", "config_value_invalid", "root lifecycle must be ephemeral or durable", rootPath+"/lifecycle", nil)
 			check(!filepath.IsAbs(root.Path), "config_root_not_absolute", fmt.Sprintf("class %s root path must be absolute", name), rootPath+"/path", root.Path)
 			check(filepath.Clean(root.Path) != root.Path, "config_root_not_canonical", fmt.Sprintf("class %s root path must be canonical", name), rootPath+"/path", root.Path)
 			check(root.MaxDepth < 0, "config_value_out_of_range", fmt.Sprintf("class %s root max_depth must not be negative", name), rootPath+"/max_depth", root.MaxDepth)

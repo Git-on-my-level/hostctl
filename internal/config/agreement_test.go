@@ -671,3 +671,69 @@ func TestIgnoredSalvageConfigAgreement(t *testing.T) {
 		})
 	}
 }
+
+func TestIgnoredDisposalConfigAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name              string
+		option, lifecycle any
+		scope             string
+		valid             bool
+	}{
+		{"omitted", nil, nil, "", true},
+		{"ephemeral", "credentials_and_symlinks", "ephemeral", "", true},
+		{"durable", "credentials_and_symlinks", "durable", "", false},
+		{"unspecified", "credentials_and_symlinks", nil, "", false},
+		{"unknown-option", "discard", "ephemeral", "", false},
+		{"mixed-roots", "credentials_and_symlinks", "ephemeral", "", false},
+		{"empty-lifecycle", "credentials_and_symlinks", "", "", false},
+		{"empty-option", "", "ephemeral", "", false},
+		{"wrong-type", true, "ephemeral", "", false},
+		{"bad-lifecycle", "credentials_and_symlinks", "scratch", "", false},
+		{"artifacts", "credentials_and_symlinks", "ephemeral", "artifacts", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				cl := raw.(map[string]any)
+				d := cl["destroy"].(map[string]any)
+				if tc.option != nil {
+					d["ignored_disposal"] = tc.option
+				}
+				if tc.scope != "" {
+					d["scope"] = tc.scope
+				}
+				for _, r := range cl["roots"].([]any) {
+					if tc.lifecycle != nil {
+						r.(map[string]any)["lifecycle"] = tc.lifecycle
+					}
+				}
+			}
+			if tc.name == "mixed-roots" {
+				for _, raw := range doc["classes"].(map[string]any) {
+					cl := raw.(map[string]any)
+					roots := cl["roots"].([]any)
+					copyRoot := map[string]any{}
+					for k, v := range roots[0].(map[string]any) {
+						copyRoot[k] = v
+					}
+					copyRoot["path"] = copyRoot["path"].(string) + "-durable"
+					copyRoot["lifecycle"] = "durable"
+					cl["roots"] = append(roots, copyRoot)
+				}
+			}
+			data, _ := json.Marshal(doc)
+			gd := goVerdict(data)
+			sd := validator.ValidateJSON(storageConfigSchemaID, data)
+			if (len(gd) == 0) != tc.valid || (len(sd) == 0) != tc.valid {
+				t.Fatalf("want valid=%v go=%v schema=%v", tc.valid, gd, sd)
+			}
+		})
+	}
+}

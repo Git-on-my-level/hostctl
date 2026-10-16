@@ -14,6 +14,7 @@ type WorktreeSafetyOptions struct {
 	Remote                 string
 	Judged                 bool
 	IgnoredCopiesOfPrimary bool
+	DiscardIgnored         bool
 	SalvageIgnored         bool
 	SalvageIgnoredMaxBytes int64
 }

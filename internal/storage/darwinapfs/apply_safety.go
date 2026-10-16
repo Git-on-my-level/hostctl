@@ -268,11 +268,21 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"max_bytes_parameter": "destroy.salvage_ignored_max_bytes",
 		"byte_accounting":     "native_st_blocks_times_512_aggregate_stable_allocation_and_link_count",
 		"content":             "non_generated_single_link_non_sparse_regular_ignored_files_no_symlink_components",
-		"credentials":         "never_archived_regular_primary_copy_proof_only",
+		"credentials":         "never_archived_primary_copy_proof_or_explicit_ephemeral_disposal",
 		"publication":         "private_salvage_bundle_fsync_atomic_publication_sha256_readback",
 		"final_gate":          "fresh_ignored_selection_then_published_ignored_size_sha256_and_root_bundle_identity_reverification_immediately_before_removal",
 		"failure_mode":        "closed",
-	}, "implementation", "hostctl-ignored-salvage@2", "guarantee")
+	}, "implementation", "hostctl-ignored-salvage@3", "guarantee")
+	capability.Constraints["ignored_disposal"] = constraint(map[string]any{
+		"opt_in":        "destroy.ignored_disposal: credentials_and_symlinks",
+		"scope":         "whole_worktree_all_roots_explicitly_ephemeral",
+		"content":       "ignored_credential_marker_regular_files_and_ignored_symlinks",
+		"inspection":    "descriptor_rooted_stable_metadata_only_no_payload_read_no_link_follow",
+		"salvage":       "disposable_entries_never_archived_whole_tree_recovery_kept_in_place",
+		"counts":        "inspected_entries_in_existing_required_ignored_probe_scopes_after_successful_removal",
+		"special_files": "refused",
+		"failure_mode":  "closed",
+	}, "implementation", "hostctl-ignored-disposal@1", "guarantee")
 	capability.Constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
 	return capability
 }
@@ -591,6 +601,7 @@ func (a *Adapter) probeWorktreeSafetyWith(parent context.Context, path, remote s
 func (a *Adapter) ProbeWorktreeContentActivity(parent context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
 	policy := model.IgnoredSalvage(parent)
 	policy.Enabled, policy.MaxBytes = options.SalvageIgnored, options.SalvageIgnoredMaxBytes
+	policy.DiscardDisposable = options.DiscardIgnored
 	parent = model.WithIgnoredSalvage(parent, policy)
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
@@ -655,6 +666,8 @@ func (a *Adapter) probeWorktreeIgnoredContentCollect(ctx context.Context, path s
 	}
 	salvageFailure := safeApply()
 	allow = salvageAllowance(ctx, path, allow, files, &salvageFailure)
+	var discarded model.IgnoredDiscardCounts
+	allow = disposalAllowance(ctx, path, allow, &salvageFailure, &discarded)
 	ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
 	if !verdict.Safe {
 		return verdict
@@ -671,6 +684,12 @@ func (a *Adapter) probeWorktreeIgnoredContentCollect(ctx context.Context, path s
 			// Remote containment alone never waives unique ignored drafts.
 			return verdict
 		}
+	}
+	if model.IgnoredSalvage(ctx).DiscardDisposable && !salvageFailure.Safe {
+		return salvageFailure
+	}
+	if sink := model.IgnoredSalvage(ctx).Discarded; sink != nil {
+		*sink = discarded
 	}
 	return model.ApplySafety{Safe: true, Detail: "ignored-content admission completed", AdministrativeRoot: registration.AdminDir}
 }
@@ -929,13 +948,19 @@ func probeIgnoredEntryAllowing(ctx context.Context, repo, ignoredRel string, all
 	}
 	// Even generated artifacts retain high-confidence marker checks at their
 	// root. Packaged application contents are exempt only under build roots.
-	if marker := ignoredCredentialMarker(ignoredRel); marker != "" && !allow.covers(ignoredRel) {
+	if marker := ignoredCredentialMarker(ignoredRel); marker != "" && !model.IgnoredSalvage(ctx).DiscardDisposable && !allow.covers(ignoredRel) {
 		return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", ignoredRel, marker))
 	}
 	full := filepath.Join(repo, filepath.FromSlash(ignoredRel))
 	entry, err := os.Lstat(full)
 	if err != nil {
 		return unsafeApply("credential_probe_lstat_failed", fmt.Sprintf("ignored path %q could not be examined: %v", ignoredRel, err))
+	}
+	if model.IgnoredSalvage(ctx).DiscardDisposable && !entry.IsDir() && (ignoredCredentialMarker(ignoredRel) != "" || entry.Mode()&fs.ModeSymlink != 0) {
+		if allow.covers(ignoredRel) {
+			return safeApply()
+		}
+		return unsafeApply("credential_probe_partial", "ignored disposal entry could not be inspected safely")
 	}
 	switch {
 	case entry.Mode()&fs.ModeSymlink != 0:
@@ -975,7 +1000,10 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 			return nil
 		}
 		if !entry.IsDir() {
-			if model.IgnoredSalvage(ctx).Enabled && !entry.Type().IsRegular() {
+			if model.IgnoredSalvage(ctx).DiscardDisposable && entry.Type()&fs.ModeSymlink != 0 && allow.covers(child) {
+				return nil
+			}
+			if (model.IgnoredSalvage(ctx).Enabled || model.IgnoredSalvage(ctx).DiscardDisposable) && !entry.Type().IsRegular() {
 				verdict = unsafeApply("ignored_content_not_allowlisted", "ignored salvage refuses symlinks and special files")
 				return fs.SkipAll
 			}
@@ -985,7 +1013,7 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 			if model.IgnoredSalvage(ctx).Enabled && ignoredCredentialMarker(child) == "" && (generatedLocalProperties(path) || generatedToolArtifact(path)) {
 				return nil
 			}
-			if allow.covers(child) || generatedLocalProperties(path) {
+			if allow.covers(child) || ((!model.IgnoredSalvage(ctx).DiscardDisposable || ignoredCredentialMarker(child) == "") && generatedLocalProperties(path)) {
 				return nil
 			}
 			if marker := ignoredCredentialMarker(child); marker != "" {
@@ -1004,7 +1032,7 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 			verdict = unsafeApply("ignored_content_not_allowlisted", fmt.Sprintf("ignored path %q is not a known generated artifact", child))
 			return fs.SkipAll
 		}
-		if marker := ignoredCredentialMarker(child); marker != "" {
+		if marker := ignoredCredentialMarker(child); marker != "" && !model.IgnoredSalvage(ctx).DiscardDisposable {
 			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", child, marker))
 			return fs.SkipAll
 		}
@@ -1019,7 +1047,7 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 			return fs.SkipDir
 		}
 		if versionedVirtualenvBin(child) {
-			verdict = admitVersionedVirtualenvBin(ctx, repo, path)
+			verdict = admitVersionedVirtualenvBin(ctx, repo, path, allow)
 			if !verdict.Safe {
 				return fs.SkipAll
 			}
@@ -1067,7 +1095,7 @@ func probeIgnoredDirectoryAllowing(ctx context.Context, repo, root string, allow
 	if err != nil {
 		return unsafeApply("credential_probe_partial", err.Error())
 	}
-	if generatedArtifactPath(rel) || versionedVirtualenvLib(rel) {
+	if (generatedArtifactPath(rel) || versionedVirtualenvLib(rel)) && !(model.IgnoredSalvage(ctx).DiscardDisposable && ignoredCredentialMarker(rel) != "") {
 		maxDepth = 2
 	}
 	err = boundedfs.Walk(ctx, root, worktreeSafetyEntryLimit, maxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
@@ -1079,9 +1107,24 @@ func probeIgnoredDirectoryAllowing(ctx context.Context, repo, root string, allow
 			return err
 		}
 		relToRepo = filepath.ToSlash(relToRepo)
-		if marker := ignoredCredentialMarker(relToRepo); marker != "" && (entry.IsDir() || !allow.covers(relToRepo)) {
+		if model.IgnoredSalvage(ctx).DiscardDisposable && entry.IsDir() && current != root && ignoredCredentialMarker(rel) == "" && ignoredCredentialMarker(relToRepo) != "" {
+			verdict = probeIgnoredParentContext(ctx, repo, relToRepo, allow)
+			if !verdict.Safe {
+				return fs.SkipAll
+			}
+			return fs.SkipDir
+		}
+		if marker := ignoredCredentialMarker(relToRepo); marker != "" && ((entry.IsDir() && !model.IgnoredSalvage(ctx).DiscardDisposable) || (!entry.IsDir() && !allow.covers(relToRepo))) {
 			verdict = unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", relToRepo, marker))
 			return fs.SkipAll
+		}
+		if model.IgnoredSalvage(ctx).DiscardDisposable && !entry.IsDir() {
+			if !entry.Type().IsRegular() && entry.Type()&fs.ModeSymlink == 0 {
+				return fs.ErrInvalid
+			}
+			if entry.Type()&fs.ModeSymlink != 0 && !allow.covers(relToRepo) {
+				return fs.ErrInvalid
+			}
 		}
 		if entry.IsDir() && compiledApplicationBundlePath(relToRepo) {
 			return fs.SkipDir
@@ -1687,6 +1730,15 @@ func admitVersionedVirtualenv(ctx context.Context, repo, root string, allow igno
 			return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv %q could not be examined: %v", root, err))
 		}
 		rel := relRoot + "/" + entry.Name()
+		if model.IgnoredSalvage(ctx).DiscardDisposable && entry.IsDir() && ignoredCredentialMarker(rel) != "" {
+			if verdict := probeIgnoredParentContext(ctx, repo, rel, allow); !verdict.Safe {
+				return verdict
+			}
+			continue
+		}
+		if model.IgnoredSalvage(ctx).DiscardDisposable && !entry.IsDir() && (ignoredCredentialMarker(rel) != "" || entry.Type()&fs.ModeSymlink != 0) && allow.covers(rel) {
+			continue
+		}
 		if marker := ignoredCredentialMarker(rel); marker != "" {
 			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", rel, marker))
 		}
@@ -1700,7 +1752,7 @@ func admitVersionedVirtualenv(ctx context.Context, repo, root string, allow igno
 			}
 			var verdict model.ApplySafety
 			if entry.Name() == "bin" {
-				verdict = admitVersionedVirtualenvBin(ctx, repo, full)
+				verdict = admitVersionedVirtualenvBin(ctx, repo, full, allow)
 			} else {
 				verdict = probeIgnoredDirectoryAllowing(ctx, repo, full, allow)
 			}
@@ -1718,7 +1770,11 @@ func admitVersionedVirtualenv(ctx context.Context, repo, root string, allow igno
 	return safeApply()
 }
 
-func admitVersionedVirtualenvBin(ctx context.Context, repo, binPath string) model.ApplySafety {
+func admitVersionedVirtualenvBin(ctx context.Context, repo, binPath string, allowances ...ignoredCopyAllowance) model.ApplySafety {
+	var allow ignoredCopyAllowance
+	if len(allowances) > 0 {
+		allow = allowances[0]
+	}
 	if err := ctx.Err(); err != nil {
 		return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv bin %q could not be examined: %v", binPath, err))
 	}
@@ -1742,6 +1798,9 @@ func admitVersionedVirtualenvBin(ctx context.Context, repo, binPath string) mode
 			return unsafeApply("credential_probe_partial", fmt.Sprintf("versioned virtualenv bin %q could not be examined: %v", binPath, err))
 		}
 		rel := relBin + "/" + entry.Name()
+		if model.IgnoredSalvage(ctx).DiscardDisposable && !entry.IsDir() && (ignoredCredentialMarker(rel) != "" || entry.Type()&fs.ModeSymlink != 0) && allow.covers(rel) {
+			continue
+		}
 		if marker := ignoredCredentialMarker(rel); marker != "" {
 			return unsafeApply("ignored_credential_marker", fmt.Sprintf("ignored path %q matches credential marker %q", rel, marker))
 		}

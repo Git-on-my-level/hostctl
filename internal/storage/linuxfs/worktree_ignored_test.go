@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/storage/model"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -58,6 +59,17 @@ func TestPortableIgnoredAdmissionUsesNativeGitAndPrimaryCopies(t *testing.T) {
 	write(filepath.Join(candidate, ".env"), "fixture credential marker\n")
 	if v := a.ProbeWorktreeIgnoredContent(context.Background(), candidate, false); v.Safe || v.Code != "ignored_credential_marker" {
 		t.Fatalf("credential veto lost: %+v", v)
+	}
+	var counts model.IgnoredDiscardCounts
+	disposable := model.WithIgnoredSalvage(context.Background(), model.IgnoredSalvagePolicy{DiscardDisposable: true, Discarded: &counts})
+	if err := os.Symlink(filepath.Join(root, "missing-external"), filepath.Join(candidate, "private.local")); err != nil {
+		t.Fatal(err)
+	}
+	if v := a.ProbeWorktreeIgnoredContent(disposable, candidate, false); !v.Safe {
+		t.Fatalf("ephemeral disposal reader refused: %+v", v)
+	}
+	if counts.Credentials != 1 || counts.Symlinks != 1 {
+		t.Fatalf("disposal counts %+v", counts)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

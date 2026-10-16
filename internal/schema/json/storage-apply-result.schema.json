@@ -217,6 +217,8 @@
               "skipped_in_use"
             ]
           },
+          "discarded_ignored_credentials": {"type": "integer", "minimum": 0},
+          "discarded_ignored_symlinks": {"type": "integer", "minimum": 0},
           "measurement_estimated": {"type": "boolean", "description": "measured_bytes is an estimated lower bound after entry-limit overflow; journal detail carries the same label"},
           "measured_bytes": {
             "type": "integer",
@@ -263,6 +265,8 @@
           "type": "integer",
           "minimum": 0
         },
+        "discarded_ignored_credentials": {"type": "integer", "minimum": 0},
+        "discarded_ignored_symlinks": {"type": "integer", "minimum": 0},
         "estimated_measurements": {"type": "integer", "minimum": 0, "description": "Number of applied actions contributing estimated lower bounds; when positive measured_reclaimed_bytes is a lower bound"},
         "measured_reclaimed_bytes": {
           "type": "integer",

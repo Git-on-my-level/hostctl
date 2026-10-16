@@ -919,6 +919,12 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 		}
 	}
 
+	// Recovery moves the entire directory, including ignored payloads. Never
+	// transfer disposable credentials into salvage; unique work stays in place.
+	if model.IgnoredSalvage(ctx).DiscardDisposable {
+		return SalvageResult{}, removalrefusal.New("ignored_content_not_allowlisted", "ignored disposal forbids whole-tree recovery transfer; unique work kept in place")
+	}
+
 	if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
 		return SalvageResult{}, err
 	}
