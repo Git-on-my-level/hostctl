@@ -3087,6 +3087,9 @@ admission receipt; it cannot refresh the maintenance execution receipt.
 Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records
 both `target_free_bytes` (SLO) and effective `goal_free_bytes` (cleanup),
+including numeric zero on every ready-config path, even an already-running
+lock skip or early refusal. Without a ready prescription these members are
+explicit null, never omitted. It also records
 free bytes before/after (null if not observed), observed reclaimed bytes, applied
 items, numeric exit, outcome, next action, and per-class eligibility counts.
 Eligibility counts group the full withheld set by stable blocking reason, with

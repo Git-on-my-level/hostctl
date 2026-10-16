@@ -185,6 +185,16 @@ func TestConfigRefusedAutoStillRecordsLoopReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var rawReceipt map[string]json.RawMessage
+	if err := json.Unmarshal(data, &rawReceipt); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"target_free_bytes", "goal_free_bytes"} {
+		value, exists := rawReceipt[key]
+		if !exists || string(value) != "null" {
+			t.Fatalf("unknown %s must be explicit null: %s", key, data)
+		}
+	}
 	var receipt loopReceipt
 	if err := json.Unmarshal(data, &receipt); err != nil {
 		t.Fatal(err)

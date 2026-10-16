@@ -67,6 +67,14 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		}
 		receipt := storageLoopReceipt(returned, returnExit, freeBefore, freeAfter, a.Now())
 		receipt.Eligibility = eligibility
+		// Early ready-config exits (including the held-lock map result) do not
+		// carry an autoResult. Bind every receipt to the resolved prescription,
+		// preserving numeric zero while unknown configuration remains null.
+		if source.Identity.State == "ready" && source.Storage != nil {
+			target := gibBytes(source.Storage.Headroom.TargetFreeGiB)
+			goal := gibBytes(source.Storage.CleanupGoalFreeGiB())
+			receipt.TargetFreeBytes, receipt.GoalFreeBytes = &target, &goal
+		}
 		if err := recordStorageLoop(request.Class, receipt); err != nil {
 			if result, ok := returned.Result.(autoResult); ok {
 				result.NextAction = "inspect_no_progress"

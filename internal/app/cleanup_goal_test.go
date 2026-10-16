@@ -98,7 +98,7 @@ func TestCleanupGoalAdmissionCadenceAndSLO(t *testing.T) {
 			if tc.free >= 500 {
 				wantSLO = 1
 			}
-			if receipt.Metrics["storage_slo_met"] != wantSLO || receipt.GoalFreeBytes != goal || receipt.TargetFreeBytes != r.TargetFreeBytes {
+			if receipt.Metrics["storage_slo_met"] != wantSLO || receipt.GoalFreeBytes == nil || *receipt.GoalFreeBytes != goal || receipt.TargetFreeBytes == nil || *receipt.TargetFreeBytes != r.TargetFreeBytes {
 				t.Fatalf("receipt %+v", receipt)
 			}
 			if tc.reclaim {

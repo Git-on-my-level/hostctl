@@ -20,8 +20,8 @@ type loopEffect struct {
 	After  *int64 `json:"metric_after"`
 }
 type loopReceipt struct {
-	TargetFreeBytes int64 `json:"target_free_bytes,omitempty"`
-	GoalFreeBytes   int64 `json:"goal_free_bytes,omitempty"`
+	TargetFreeBytes *int64 `json:"target_free_bytes"`
+	GoalFreeBytes   *int64 `json:"goal_free_bytes"`
 	model.IgnoredDiscardCounts
 	Eligibility    map[string]classEligibility `json:"eligibility"`
 	Reason         string                      `json:"reason,omitempty"`
@@ -43,7 +43,7 @@ func storageLoopReceipt(envelope contract.Envelope, exit int, before, after *int
 	r := loopReceipt{Loop: "storage-auto", Run: now.UTC().Format(time.RFC3339Nano), Outcome: "infra_error", Effects: []loopEffect{{Ref: "hostctl:storage/free_bytes", Before: before, After: after}}, Preflight: map[string]bool{"hostctl": true}, NextAction: "inspect_failure", ExitCode: exit}
 	if result, ok := envelope.Result.(autoResult); ok {
 		r.Eligibility = result.Eligibility
-		r.TargetFreeBytes, r.GoalFreeBytes = result.TargetFreeBytes, result.GoalFreeBytes
+		r.TargetFreeBytes, r.GoalFreeBytes = &result.TargetFreeBytes, &result.GoalFreeBytes
 		r.Items = result.Summary.Applied
 		r.IgnoredDiscardCounts = result.Summary.IgnoredDiscardCounts
 		r.BytesReclaimed = result.Summary.ObservedBytes
