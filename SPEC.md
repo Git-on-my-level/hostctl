@@ -2999,14 +2999,34 @@ Deferred actions caused solely by a known apply budget carry the existing
 safety retention and their combination. Missing or null outcome-detail members
 are invalid evidence; they cannot be decoded as zero failures.
 
-### Resumable unattended reclaim and target headroom
+### Resumable unattended reclaim, cleanup goal and target headroom
 
-`headroom.target_free_gib` is optional (zero disables pressure cadence), is
-bounded to 8388607 GiB, and when nonzero exceeds `critical_free_gib`. It is a
-throughput target, not an age or deletion authorization. Under target, the
-automatic byte ceiling is the larger of `automatic.max_bytes_gib` and the
-observed target deficit. Item limits, final gates, and candidate atomicity still
-apply. The prescribed critical threshold alone selects critical age policy.
+`headroom.target_free_gib` remains the storage SLO/paging threshold. It is
+optional, bounded to 8388607 GiB, and when nonzero exceeds
+`critical_free_gib`; its existing relationship to warning thresholds is unchanged.
+`headroom.goal_free_gib` is an optional cleanup goal, with the same numeric bound,
+and MUST be at least `target_free_gib`. Omission defaults the goal to the target;
+an effective zero disables threshold-based cleanup cadence. Explicit null is
+invalid. Cross-field goal/target ordering is enforced by Go config lint and
+recorded as a known JSON Schema limitation.
+
+At or above the effective goal, automatic runs skip class evaluation and emit a
+complete digested plan with no evaluated policy classes, actions or class counts.
+Eligibility remains `not_evaluated`, and backlog coverage remains unknown; this
+is not evidence of an empty matched set. Only an action-free plan may name zero
+policy classes. Admission and execution receipts are still recorded under the
+usual locks. An explicit class is checked for existence and automatic eligibility
+before this no-op. Evaluation cursors are preserved for a later below-goal tick. A successful
+completion with verified free space at goal clears an obsolete no-progress
+streak without claiming backlog coverage; below-goal and failed completions
+retain the existing no-progress brake.
+
+Between target and goal, cleanup uses the existing normal-pressure age gates
+and `automatic.max_items`/`automatic.max_bytes_gib` limits. The goal neither
+changes pressure tier nor expands per-tick budgets. Under target, the existing
+automatic byte ceiling remains the larger of `automatic.max_bytes_gib` and the
+observed **target** deficit. Item limits, final gates, and candidate atomicity
+still apply. The prescribed critical threshold alone selects critical age policy.
 
 Unattended candidate-local evaluation uses a persisted rotating order without
 a fixed path-count cutoff. Pinned, live and otherwise ineligible entries cannot
@@ -3053,11 +3073,12 @@ completed model work; interruption cannot skip unpublished model candidates. Lat
 and reports partial progress (exit 3); no completed verdict is re-attested as a
 host decision. Missing, malformed and substituted output remains fail-closed.
 
-The CLI repeats automatic ticks serially while below target only when the last
+The CLI repeats automatic ticks serially while below the effective goal only when the last
 tick verified increased free bytes and applied at least one action, with no
 uncertain mutation. Each tick finishes and releases the same storage lock before
 the next acquires it and recomputes all gates. No progress or refusal stops the
-pressure loop. Above target the prescribed supervisor cadence remains unchanged.
+cleanup loop. At or above goal the next action is `hourly`; the prescribed
+supervisor cadence remains unchanged.
 An expired-only, unmutated automatic plan may trigger one fresh invocation; its
 artifact is never renewed. Every other refusal stops. A held storage lock yields
 exit 0, `outcome: skipped`, `reason: already running`, and a completed `skipped`
@@ -3065,6 +3086,7 @@ admission receipt; it cannot refresh the maintenance execution receipt.
 
 Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records
+both `target_free_bytes` (SLO) and effective `goal_free_bytes` (cleanup),
 free bytes before/after (null if not observed), observed reclaimed bytes, applied
 items, numeric exit, outcome, next action, and per-class eligibility counts.
 Eligibility counts group the full withheld set by stable blocking reason, with

@@ -30,6 +30,7 @@
       "properties": {
  "free_bytes_before":{"type":"integer"},
  "free_bytes_after":{"type":"integer"},
+ "goal_free_bytes": {"type":"integer","minimum":0},
  "target_free_bytes":{"type":"integer","minimum":0},
  "next_action":{"type":"string"},
         "id": {

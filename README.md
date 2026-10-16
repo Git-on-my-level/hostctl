@@ -246,3 +246,11 @@ special files still refuse cleanup. Other safety gates remain mandatory;
 unique work requiring an intact recovery checkout stays at its original path.
 Successful receipts report discarded credential and symlink counts. See
 [SPEC §11](SPEC.md) for probe scope and preservation semantics.
+
+Storage cleanup can aim above its paging threshold. Keep
+`headroom.target_free_gib` at the storage SLO and set `headroom.goal_free_gib`
+to the desired cleanup headroom (at least the target). The goal defaults to the
+target when omitted. Auto keeps making bounded, verified-progress ticks below
+the goal and returns to hourly cadence at the goal; between target and goal it
+uses normal age gates and the existing per-tick limits. Receipts expose both
+thresholds. `storage_slo_met` and maintenance paging continue to use the target.

@@ -13,6 +13,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["warn_free_gib", "critical_free_gib", "protected_reserve_gib", "growth_warn_gib_per_hour"],
       "properties": {
+        "goal_free_gib": {"type": "number", "minimum": 0, "maximum": 8388607, "description": "Cleanup cutoff; defaults to target_free_gib. Go lint additionally enforces goal >= target; the SLO remains target_free_gib."},
         "target_free_gib": {"type": "number", "minimum": 0, "maximum": 8388607},
         "warn_free_gib": {"type": "number", "minimum": 0},
         "critical_free_gib": {"type": "number", "minimum": 0},

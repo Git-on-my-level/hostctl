@@ -138,3 +138,45 @@ func TestPhaseRequiresOwnershipAndHashedScopePath(t *testing.T) {
 		t.Fatal(scoped, err)
 	}
 }
+
+func TestCleanupGoalNoopClearsOnlyObsoleteNoProgressStreak(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		free        int64
+		exit        int
+		wantHealthy bool
+	}{
+		{"goal-met", 931, contract.ExitOK, true},
+		{"goal-pending", 550, contract.ExitOK, false},
+		{"failed-at-goal", 950, contract.ExitPartial, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, h, now := fixture(t)
+			for i := 0; i < 3; i++ {
+				if err := s.Begin(h, "stalled", "digest", now); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Finish(h, "stalled", Completion{ExitCode: contract.ExitPartial, BacklogKnown: true, BacklogRemaining: true}, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if s.Health(now).Status != "no_progress" {
+				t.Fatal("fixture did not establish a real stall")
+			}
+			if err := s.Begin(h, "next", "digest", now); err != nil {
+				t.Fatal(err)
+			}
+			free := tc.free * (1 << 30)
+			state, err := s.Finish(h, "next", Completion{ExitCode: tc.exit, TargetFreeBytes: 500 * (1 << 30), GoalFreeBytes: 931 * (1 << 30), FreeBytesAfter: &free}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Last.BacklogKnown {
+				t.Fatal("goal-stop fabricated backlog evidence")
+			}
+			if health := s.Health(now); health.Healthy != tc.wantHealthy {
+				t.Fatalf("unexpected health: %+v", health)
+			}
+		})
+	}
+}

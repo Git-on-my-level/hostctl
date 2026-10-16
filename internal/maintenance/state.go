@@ -21,6 +21,7 @@ const FreshFor = 26 * time.Hour
 type Run struct {
 	FreeBytesBefore  *int64          `json:"free_bytes_before,omitempty"`
 	FreeBytesAfter   *int64          `json:"free_bytes_after,omitempty"`
+	GoalFreeBytes    int64           `json:"goal_free_bytes,omitempty"`
 	TargetFreeBytes  int64           `json:"target_free_bytes,omitempty"`
 	NextAction       string          `json:"next_action,omitempty"`
 	ID               string          `json:"id"`
@@ -50,6 +51,7 @@ type State struct {
 type Completion struct {
 	FreeBytesBefore, FreeBytesAfter *int64
 	TargetFreeBytes                 int64
+	GoalFreeBytes                   int64
 	NextAction                      string
 	ExitCode                        int
 	BacklogKnown, BacklogRemaining  bool
@@ -219,6 +221,7 @@ func (s Store) Finish(held *lock.Exclusive, id string, c Completion, now time.Ti
 	state.Last.FreeBytesBefore = c.FreeBytesBefore
 	state.Last.FreeBytesAfter = c.FreeBytesAfter
 	state.Last.TargetFreeBytes = c.TargetFreeBytes
+	state.Last.GoalFreeBytes = c.GoalFreeBytes
 	state.Last.NextAction = c.NextAction
 	state.Last.Details = c.Details
 	if d := state.Last.Details; d != nil {
@@ -253,6 +256,9 @@ func (s Store) Finish(held *lock.Exclusive, id string, c Completion, now time.Ti
 	}
 	if c.Applied > 0 && c.ObservedBytes > 0 {
 		state.LastProgressAt = stamp
+		state.ConsecutiveNoProgress = 0
+	} else if c.ExitCode == contract.ExitOK && c.GoalFreeBytes > 0 && c.FreeBytesAfter != nil && *c.FreeBytesAfter >= c.GoalFreeBytes {
+		// Goal-stop is expected inactivity, not proof that backlog is empty.
 		state.ConsecutiveNoProgress = 0
 	} else if c.BacklogKnown && c.BacklogRemaining {
 		state.ConsecutiveNoProgress++

@@ -524,6 +524,16 @@ class StorageSLOTests(unittest.TestCase):
             self.assertIn(fault, faults[0])
             self.assertFalse(monitor._digest_only(faults))
 
+    def test_cleanup_goal_does_not_change_paging_target(self):
+        now = 1800000000
+        slo = dict(target_free_gib=500, success_within_seconds=7200, max_consecutive_failures=2)
+        state = dict(last=dict(free_bytes_after=550*2**30, target_free_bytes=500*2**30,
+                               goal_free_bytes=931*2**30, next_action="continue"),
+                     last_success_at=datetime.fromtimestamp(now-10, timezone.utc).isoformat(), consecutive_failures=0)
+        self.assertEqual(monitor.storage_slo_faults(state, slo, now), [])
+        state["last"]["free_bytes_after"] = 499*2**30
+        self.assertEqual(monitor.storage_slo_faults(state, slo, now), ["storage_slo:free_below_target_or_unknown"])
+
     def test_silent_stop_with_previously_green_receipt_pages(self):
         now = 1800000000
         slo = dict(target_free_gib=500, success_within_seconds=7200, max_consecutive_failures=2)
