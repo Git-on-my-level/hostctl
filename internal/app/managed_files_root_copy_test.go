@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,13 +37,7 @@ func TestManagedFilesDoctorReportsRootCopyDriftAndPlanDefersIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sourceRoot, "shell", "rc"), content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	installRoot, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(installRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	installRoot := safeFixtureRoot(t)
 	targetPath := filepath.Join(installRoot, "guard.json")
 	if err := os.WriteFile(targetPath, []byte("{\"threshold\": 0}\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -95,5 +90,50 @@ func TestManagedFilesDoctorReportsRootCopyDriftAndPlanDefersIt(t *testing.T) {
 	envelope, exit = a.runManagedFiles(Request{Command: "managed-files.doctor", ConfigPath: root}, source, contract.NewEnvelope("managed-files.doctor", now, host, source.Identity))
 	if exit != contract.ExitOK || !envelope.OK {
 		t.Fatalf("current doctor exit=%d envelope=%+v", exit, envelope)
+	}
+}
+
+// safeFixtureRoot returns a fresh resolved directory whose every ancestor
+// passes the copy parent-chain gate for the test's own uid. A sticky
+// world-writable system temporary directory, such as /tmp on Linux, fails that
+// gate by design, so the fixture falls back to the package working directory.
+func safeFixtureRoot(t *testing.T) string {
+	t.Helper()
+	for _, base := range []string{os.TempDir(), "."} {
+		absolute, err := filepath.Abs(base)
+		if err != nil {
+			continue
+		}
+		resolved, err := filepath.EvalSymlinks(absolute)
+		if err != nil || !fixtureAncestorsSafe(resolved) {
+			continue
+		}
+		dir, err := os.MkdirTemp(resolved, "root-copy-fixture-")
+		if err != nil {
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	t.Skip("no temporary directory has an ancestor chain owned by root or this uid without group or world write")
+	return ""
+}
+
+func fixtureAncestorsSafe(dir string) bool {
+	for current := dir; ; current = filepath.Dir(current) {
+		info, err := os.Lstat(current)
+		if err != nil {
+			return false
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || !info.IsDir() || (stat.Uid != 0 && int(stat.Uid) != os.Getuid()) || uint32(stat.Mode)&0o022 != 0 {
+			return false
+		}
+		if current == filepath.Dir(current) {
+			return true
+		}
 	}
 }
