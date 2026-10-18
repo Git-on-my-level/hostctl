@@ -103,8 +103,29 @@ running, failed and running map to the same `state`, `activity` and
 `service_absent` and `service_expectation_unmet` findings. The answer must
 also report `type = LaunchDaemon` and `domain = system`. A response that omits
 either, or names another, makes the whole snapshot indeterminate rather than
-counting as the prescribed daemon. Nested coalition blocks repeat `type` and
-`state` lines, and the parser reads only the first, top-level occurrence.
+counting as the prescribed daemon.
+
+Nested blocks (coalitions, event triggers, endpoints, program arguments)
+repeat `state`, `type`, `domain` and `pid` lines, sometimes before the
+top-level ones. So for every domain the adapter parses only the top-level job
+block:
+
+- The first line must be `<target> = {` for the exact target it queried.
+- A block opens only on a line ending in ` = {` or ` => {`. It closes on a
+  bare `}` or on launchctl's omitted-value form `key => <tabs>}`.
+- Program arguments and environment values are free text and may end in a
+  brace. They are content, not structure.
+- A field counts only at depth one, which launchctl indents with exactly one
+  tab. A depth-one line at any other indent is refused.
+- The block must close at column zero with nothing after it.
+- `state` must appear exactly once at the top level, and `pid`,
+  `last exit code`, `path`, `spawn type`, `type` and `domain` at most once.
+- `last exit code` is an integer or `(never exited)`; anything else is
+  refused.
+
+On a headed macOS host this parser accepted all 936 loaded gui and system
+jobs. The only jobs that `kind: daemon` refuses are the 32 system-domain jobs
+whose top-level type is `XPCService` or `Submitted`.
 
 Hostctl never starts, stops, loads, unloads or kickstarts a system daemon,
 whether through this class or the `supervisor` class. Orientation reports

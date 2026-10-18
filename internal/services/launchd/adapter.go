@@ -157,12 +157,12 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 		if result.Err != nil || len(result.Output) > services.MaxOutputBytes {
 			return services.Snapshot{}, fmt.Errorf("launchd unit %s: %w", name, services.ErrObservationIncomplete)
 		}
-		observation, err := parse(name, result.Output)
+		observation, fields, err := parse(serviceTarget, name, result.Output)
 		if err != nil {
 			return services.Snapshot{}, err
 		}
 		if target.Domain == "system" {
-			if err := requireSystemDaemon(name, result.Output); err != nil {
+			if err := requireSystemDaemon(serviceTarget, fields); err != nil {
 				return services.Snapshot{}, err
 			}
 		}
@@ -190,67 +190,170 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 	return services.Snapshot{ObservedAt: a.now().UTC(), Services: out}, nil
 }
 
-var statePattern = regexp.MustCompile(`(?m)^\s*state = ([^\r\n]+)\s*$`)
-var exitPattern = regexp.MustCompile(`(?m)^\s*last exit code = (-?[0-9]+)\s*$`)
-var pathPattern = regexp.MustCompile(`(?m)^\s*path = ([^\r\n]+)\s*$`)
-var spawnTypePattern = regexp.MustCompile(`(?m)^\s*spawn type = ([^\r\n]+)\s*$`)
 var processTypePattern = regexp.MustCompile(`(?s)<key>\s*ProcessType\s*</key>\s*<string>\s*([^<\r\n]{1,64})\s*</string>`)
-var pidPattern = regexp.MustCompile(`(?m)^[ \t]*pid = ([0-9]+)\s*$`)
-var typePattern = regexp.MustCompile(`(?m)^\s*type = ([^\r\n]+)\s*$`)
-var domainPattern = regexp.MustCompile(`(?m)^\s*domain = ([^\r\n]+)\s*$`)
+
+// jobFields holds the scalar fields of the top-level job block only. Nested
+// blocks (arguments, environment, coalitions, event triggers, endpoints) repeat
+// keys such as state and type, so a match anywhere in the output is not
+// evidence about the job.
+type jobFields map[string][]string
+
+// topLevelFields parses the block launchctl printed for exactly target. The
+// first line must be "<target> = {" and the block must close with a bare "}"
+// at depth zero with nothing after it. Structure is recognised only from
+// launchctl's own syntax: a block opens on a line ending in " = {" or " => {"
+// and closes on a bare "}" or on an omitted value ("key => <tabs>}"). Program
+// arguments and environment values are free text and may end in a brace, so
+// any other line is content. A field counts only at depth one, and launchctl
+// indents depth one with exactly one tab; a depth-one line indented any other
+// way means the structure was not understood, and the answer is refused.
+func topLevelFields(target string, output []byte) (jobFields, error) {
+	if len(output) == 0 || bytes.IndexByte(output, 0) >= 0 {
+		return nil, services.ErrObservationIncomplete
+	}
+	lines := strings.Split(strings.ReplaceAll(string(output), "\r\n", "\n"), "\n")
+	if strings.TrimRight(lines[0], " \t") != target+" = {" {
+		return nil, fmt.Errorf("launchd output is not the block for %s: %w", target, services.ErrObservationIncomplete)
+	}
+	fields := jobFields{}
+	depth, closed := 1, false
+	for _, line := range lines[1:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if closed {
+			return nil, fmt.Errorf("launchd output for %s continues after its block: %w", target, services.ErrObservationIncomplete)
+		}
+		if strings.HasSuffix(trimmed, " = {") || strings.HasSuffix(trimmed, " => {") {
+			if depth == 1 && !topLevelIndent(line) {
+				return nil, fmt.Errorf("launchd output for %s has an unrecognised block layout: %w", target, services.ErrObservationIncomplete)
+			}
+			depth++
+			continue
+		}
+		if trimmed == "}" || omittedValueCloser.MatchString(trimmed) {
+			depth--
+			if depth == 0 {
+				if trimmed != "}" || line != "}" {
+					return nil, fmt.Errorf("launchd output for %s closed its block irregularly: %w", target, services.ErrObservationIncomplete)
+				}
+				closed = true
+			}
+			continue
+		}
+		if depth != 1 {
+			continue
+		}
+		if !topLevelIndent(line) {
+			return nil, fmt.Errorf("launchd output for %s has a top-level line at an unexpected indent: %w", target, services.ErrObservationIncomplete)
+		}
+		if key, value, ok := strings.Cut(trimmed, " = "); ok {
+			fields[key] = append(fields[key], strings.TrimSpace(value))
+		}
+	}
+	if !closed {
+		return nil, fmt.Errorf("launchd output for %s is truncated: %w", target, services.ErrObservationIncomplete)
+	}
+	return fields, nil
+}
+
+var omittedValueCloser = regexp.MustCompile(`=>\s+}$`)
+
+func topLevelIndent(line string) bool {
+	return strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "\t\t")
+}
+
+// single returns a top-level field that may appear at most once.
+func (f jobFields) single(target, key string) (string, bool, error) {
+	values := f[key]
+	switch len(values) {
+	case 0:
+		return "", false, nil
+	case 1:
+		return values[0], true, nil
+	default:
+		return "", false, fmt.Errorf("launchd unit %s repeated top-level %s: %w", target, key, services.ErrObservationIncomplete)
+	}
+}
 
 // requireSystemDaemon binds a system-domain observation to the namespace the
-// prescription named. launchctl reports both the job type and its domain; an
-// answer that omits either, or names another, is not the prescribed daemon.
-func requireSystemDaemon(name string, output []byte) error {
-	typeMatch := typePattern.FindSubmatch(output)
-	domainMatch := domainPattern.FindSubmatch(output)
-	if len(typeMatch) != 2 || strings.TrimSpace(string(typeMatch[1])) != "LaunchDaemon" || len(domainMatch) != 2 || strings.TrimSpace(string(domainMatch[1])) != "system" {
-		return fmt.Errorf("launchd unit %s was not reported as a system-domain LaunchDaemon: %w", name, services.ErrObservationIncomplete)
+// prescription named. The top-level job block must report exactly one type,
+// LaunchDaemon, and exactly one domain, system; nested blocks do not count.
+func requireSystemDaemon(target string, fields jobFields) error {
+	kind, kindOK, err := fields.single(target, "type")
+	if err != nil {
+		return err
+	}
+	domain, domainOK, err := fields.single(target, "domain")
+	if err != nil {
+		return err
+	}
+	if !kindOK || kind != "LaunchDaemon" || !domainOK || domain != "system" {
+		return fmt.Errorf("launchd unit %s was not reported as a system-domain LaunchDaemon: %w", target, services.ErrObservationIncomplete)
 	}
 	return nil
 }
 
-func parse(name string, output []byte) (services.Observation, error) {
-	if len(output) == 0 || bytes.IndexByte(output, 0) >= 0 {
-		return services.Observation{}, services.ErrObservationIncomplete
+func parse(target, name string, output []byte) (services.Observation, jobFields, error) {
+	fields, err := topLevelFields(target, output)
+	if err != nil {
+		return services.Observation{}, nil, err
 	}
-	match := statePattern.FindSubmatch(output)
-	if len(match) != 2 {
-		return services.Observation{}, fmt.Errorf("launchd unit %s omitted state: %w", name, services.ErrObservationIncomplete)
+	state, ok, err := fields.single(target, "state")
+	if err != nil {
+		return services.Observation{}, nil, err
 	}
-	activity := strings.TrimSpace(string(match[1]))
+	if !ok {
+		return services.Observation{}, nil, fmt.Errorf("launchd unit %s omitted top-level state: %w", target, services.ErrObservationIncomplete)
+	}
+	activity := state
 	if activity == "not running" {
 		activity = "waiting"
 	}
 	if activity != "running" && activity != "waiting" {
-		return services.Observation{}, fmt.Errorf("launchd unit %s reported unknown state: %w", name, services.ErrObservationIncomplete)
+		return services.Observation{}, nil, fmt.Errorf("launchd unit %s reported unknown state: %w", target, services.ErrObservationIncomplete)
+	}
+	// Identity fields are consumed by domain-specific checks; a repeated one is
+	// ambiguous in every domain.
+	for _, key := range []string{"type", "domain"} {
+		if _, _, err := fields.single(target, key); err != nil {
+			return services.Observation{}, nil, err
+		}
 	}
 	observation := services.Observation{Name: name, State: "loaded", Activity: activity}
-	if match := pathPattern.FindSubmatch(output); len(match) == 2 {
-		observation.PlistPath = strings.TrimSpace(string(match[1]))
+	path, _, err := fields.single(target, "path")
+	if err != nil {
+		return services.Observation{}, nil, err
 	}
-	if match := spawnTypePattern.FindSubmatch(output); len(match) == 2 {
-		observation.SpawnType = strings.TrimSpace(string(match[1]))
+	observation.PlistPath = path
+	spawnType, _, err := fields.single(target, "spawn type")
+	if err != nil {
+		return services.Observation{}, nil, err
 	}
-	if match := pidPattern.FindSubmatch(output); len(match) == 2 {
-		value, err := strconv.Atoi(string(match[1]))
+	observation.SpawnType = spawnType
+	if raw, ok, err := fields.single(target, "pid"); err != nil {
+		return services.Observation{}, nil, err
+	} else if ok {
+		value, err := strconv.Atoi(raw)
 		if err != nil || value < 1 {
-			return services.Observation{}, services.ErrObservationIncomplete
+			return services.Observation{}, nil, fmt.Errorf("launchd unit %s reported an invalid pid: %w", target, services.ErrObservationIncomplete)
 		}
 		observation.SupervisorPID = &value
 	}
-	if match := exitPattern.FindSubmatch(output); len(match) == 2 {
-		value, err := strconv.Atoi(string(match[1]))
+	if raw, ok, err := fields.single(target, "last exit code"); err != nil {
+		return services.Observation{}, nil, err
+	} else if ok && raw != "(never exited)" {
+		value, err := strconv.Atoi(raw)
 		if err != nil {
-			return services.Observation{}, services.ErrObservationIncomplete
+			return services.Observation{}, nil, fmt.Errorf("launchd unit %s reported an unrecognised last exit code: %w", target, services.ErrObservationIncomplete)
 		}
 		observation.LastExitCode = &value
 		if observation.Activity == "waiting" && value != 0 {
 			observation.Activity = "failed"
 		}
 	}
-	return observation, nil
+	return observation, fields, nil
 }
 
 func processType(path, domain string) string {

@@ -46,8 +46,8 @@ func (r *recordingRunner) Run(_ context.Context, _ string, args []string) Result
 
 func TestObserveUsesEachExactLaunchdDomain(t *testing.T) {
 	runner := &recordingRunner{results: []Result{
-		{Output: []byte("gui/501/com.example.agent = {\n state = not running\n last exit code = 0\n}\n")},
-		{Output: []byte("user/501/ai.example.gateway = {\n state = running\n}\n")},
+		{Output: []byte("gui/501/com.example.agent = {\n\tstate = not running\n\tlast exit code = 0\n}\n")},
+		{Output: []byte("user/501/ai.example.gateway = {\n\tstate = running\n}\n")},
 	}}
 	adapter := &Adapter{Runner: runner, UID: "501", Now: func() time.Time { return time.Unix(0, 0).UTC() }}
 	snapshot, err := adapter.Observe([]services.Target{{Name: "com.example.agent", Domain: "gui"}, {Name: "ai.example.gateway", Domain: "user"}})
@@ -72,18 +72,18 @@ func TestObserveRefusesUnknownLaunchdDomain(t *testing.T) {
 
 func TestParseLoadedStates(t *testing.T) {
 	code := 0
-	got, err := parse("example", []byte("gui/501/example = {\n\tstate = not running\n\tlast exit code = 0\n}\n"))
+	got, _, err := parse("gui/501/example", "example", []byte("gui/501/example = {\n\tstate = not running\n\tlast exit code = 0\n}\n"))
 	if err != nil || got.State != "loaded" || got.Activity != "waiting" || got.LastExitCode == nil || *got.LastExitCode != code {
 		t.Fatalf("got %#v err %v", got, err)
 	}
-	got, err = parse("example", []byte("gui/501/example = {\n\tstate = running\n}\n"))
+	got, _, err = parse("gui/501/example", "example", []byte("gui/501/example = {\n\tstate = running\n}\n"))
 	if err != nil || got.Activity != "running" {
 		t.Fatalf("got %#v err %v", got, err)
 	}
 }
 
 func TestParseProjectsPlistPathAndLoadedSpawnType(t *testing.T) {
-	got, err := parse("example", []byte("gui/501/example = {\n\tpath = /Users/test/Library/LaunchAgents/com.example.plist\n\tstate = running\n\tspawn type = background (5)\n}\n"))
+	got, _, err := parse("gui/501/example", "example", []byte("gui/501/example = {\n\tpath = /Users/test/Library/LaunchAgents/com.example.plist\n\tstate = running\n\tspawn type = background (5)\n}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,20 +93,20 @@ func TestParseProjectsPlistPathAndLoadedSpawnType(t *testing.T) {
 }
 
 func TestParseRefusesMissingState(t *testing.T) {
-	if _, err := parse("example", []byte("gui/501/example = {}")); err == nil {
+	if _, _, err := parse("gui/501/example", "example", []byte("gui/501/example = {}")); err == nil {
 		t.Fatal("expected error")
 	}
 }
 
 func TestParseWaitingNonzeroExitIsFailed(t *testing.T) {
-	got, err := parse("example", []byte("gui/501/example = {\n\tstate = not running\n\tlast exit code = 7\n}\n"))
+	got, _, err := parse("gui/501/example", "example", []byte("gui/501/example = {\n\tstate = not running\n\tlast exit code = 7\n}\n"))
 	if err != nil || got.Activity != "failed" {
 		t.Fatalf("got %#v err %v", got, err)
 	}
 }
 
 func TestParseRefusesUnknownOuterState(t *testing.T) {
-	if _, err := parse("example", []byte("gui/501/example = {\n\tstate = surprising\n}\n")); err == nil {
+	if _, _, err := parse("gui/501/example", "example", []byte("gui/501/example = {\n\tstate = surprising\n}\n")); err == nil {
 		t.Fatal("expected error")
 	}
 }
