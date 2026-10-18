@@ -2,6 +2,7 @@ package plan
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 func TestBuildNeverActsOnRootOwnedCopies(t *testing.T) {
 	sourceRoot := t.TempDir()
 	host, digest, configPath := "linux:fixture", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "/config/host"
+	unsafeParent := "/opt/example"
 	copyTarget := func(path string) managedconfig.Target {
 		return managedconfig.Target{Path: path, Kind: managedconfig.TargetRootOwnedCopy, Owner: "root", Mode: "0644"}
 	}
@@ -27,8 +29,8 @@ func TestBuildNeverActsOnRootOwnedCopies(t *testing.T) {
 		Observations: map[string]managedfiles.Observation{
 			"current": {State: "current", SourcePath: filepath.Join(sourceRoot, "a")},
 			"stale":   {State: "stale_copy", SourcePath: filepath.Join(sourceRoot, "b")},
-			"owner":   {State: "wrong_owner", SourcePath: filepath.Join(sourceRoot, "c")},
-			"missing": {State: "absent", SourcePath: filepath.Join(sourceRoot, "d")},
+			"owner":   {State: "wrong_owner", SourcePath: filepath.Join(sourceRoot, "c"), Copy: &managedfiles.CopyObservation{Mismatches: []string{"owner"}}},
+			"missing": {State: "absent", SourcePath: filepath.Join(sourceRoot, "d"), Copy: &managedfiles.CopyObservation{Mismatches: []string{"parent"}, UnsafeParent: &unsafeParent}},
 			"drift":   {State: "source_drift", SourcePath: filepath.Join(sourceRoot, "e")},
 		}}
 	artifact, err := Build(input)
@@ -38,11 +40,9 @@ func TestBuildNeverActsOnRootOwnedCopies(t *testing.T) {
 	if len(artifact.Actions) != 0 || artifact.AlreadyCurrentCount != 1 || artifact.DeferredCount != 4 || len(artifact.PrivilegedInstallRequired) != 3 {
 		t.Fatalf("artifact=%+v", artifact)
 	}
-	want := []PrivilegedInstall{{Name: "missing", TargetPath: "/opt/example/d", State: "absent"}, {Name: "owner", TargetPath: "/opt/example/c", State: "wrong_owner"}, {Name: "stale", TargetPath: "/opt/example/b", State: "stale_copy"}}
-	for i := range want {
-		if artifact.PrivilegedInstallRequired[i] != want[i] {
-			t.Fatalf("privileged=%+v", artifact.PrivilegedInstallRequired)
-		}
+	want := []PrivilegedInstall{{Name: "missing", TargetPath: "/opt/example/d", State: "absent", Mismatches: []string{"parent"}, UnsafeParent: &unsafeParent}, {Name: "owner", TargetPath: "/opt/example/c", State: "wrong_owner", Mismatches: []string{"owner"}}, {Name: "stale", TargetPath: "/opt/example/b", State: "stale_copy", Mismatches: []string{}}}
+	if !reflect.DeepEqual(artifact.PrivilegedInstallRequired, want) {
+		t.Fatalf("privileged=%+v", artifact.PrivilegedInstallRequired)
 	}
 	if err := ValidateShape(artifact); err != nil {
 		t.Fatal(err)
@@ -62,5 +62,12 @@ func TestPlanWithoutCopiesKeepsItsCanonicalShape(t *testing.T) {
 	artifact.PrivilegedInstallRequired = []PrivilegedInstall{}
 	if again, _ := Digest(artifact); again != encoded {
 		t.Fatal("an empty privileged install list changed the plan digest")
+	}
+}
+
+func TestValidateShapeRefusesUnknownCopyMismatch(t *testing.T) {
+	artifact := Artifact{PrivilegedInstallRequired: []PrivilegedInstall{{Name: "x", TargetPath: "/opt/x", State: "absent", Mismatches: []string{"vibes"}}}}
+	if err := ValidateShape(artifact); err == nil {
+		t.Fatal("unknown mismatch accepted")
 	}
 }

@@ -137,3 +137,49 @@ func fixtureAncestorsSafe(dir string) bool {
 		}
 	}
 }
+
+func TestManagedFilesAbsentCopyCarriesUnsafeParentIntoDoctorAndPlan(t *testing.T) {
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	hostID := "darwin:LIVE"
+	root := t.TempDir()
+	sourceRoot := filepath.Join(t.TempDir(), "authority")
+	if err := os.MkdirAll(filepath.Join(sourceRoot, "shell"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("{\"threshold\": 1}\n")
+	if err := os.WriteFile(filepath.Join(sourceRoot, "shell", "rc"), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installRoot := filepath.Join(safeFixtureRoot(t), "libexec")
+	if err := os.Mkdir(installRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(installRoot, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	targetPath := filepath.Join(installRoot, "guard.json")
+	writeRootCopyConfigFixture(t, root, hostID, sourceRoot, targetPath, fmt.Sprintf("sha256:%x", sha256.Sum256(content)))
+	source := config.Resolve(root, &hostID, now)
+	a := &App{Now: func() time.Time { return now }, ManagedFiles: &posix.Adapter{Platform: "test", RootUID: uint32(os.Getuid())}}
+	host := contract.Host{ID: &hostID, Basis: "probe"}
+	envelope, exit := a.runManagedFiles(Request{Command: "managed-files.doctor", ConfigPath: root}, source, contract.NewEnvelope("managed-files.doctor", now, host, source.Identity))
+	if exit != contract.ExitRefusal {
+		t.Fatalf("doctor exit=%d envelope=%+v", exit, envelope)
+	}
+	findings := envelope.Result.(map[string]any)["findings"].([]finding)
+	if findings[0].Code != "managed_file_copy_absent" {
+		t.Fatalf("findings=%+v", findings)
+	}
+	evidence := findings[0].Evidence
+	if parent, _ := evidence["unsafe_parent"].(*string); parent == nil || *parent != installRoot || fmt.Sprint(evidence["mismatches"]) != "[parent]" {
+		t.Fatalf("evidence=%+v", evidence)
+	}
+	envelope, exit = a.runManagedFilesPlan(Request{Command: "managed-files.plan", ConfigPath: root}, source, contract.NewEnvelope("managed-files.plan", now, host, source.Identity))
+	if exit != contract.ExitOK {
+		t.Fatalf("plan exit=%d envelope=%+v", exit, envelope)
+	}
+	install := envelope.Result.(managedplan.Artifact).PrivilegedInstallRequired[0]
+	if install.State != "absent" || fmt.Sprint(install.Mismatches) != "[parent]" || install.UnsafeParent == nil || *install.UnsafeParent != installRoot {
+		t.Fatalf("install=%+v", install)
+	}
+}

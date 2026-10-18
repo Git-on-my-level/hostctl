@@ -1686,8 +1686,13 @@
     },
     "managed_file_copy_unsafe_parent": {
       "kind": "finding",
-      "meaning": "An ancestor directory of a root-owned copy target is a symlink, is not owned by root, or is group or world writable, so the copy could be replaced without root.",
+      "meaning": "An ancestor directory of a root-owned copy target is a symlink, is not owned by root, is group or world writable, or (on Darwin) carries an ACL entry granting a non-root principal write-class rights, so the copy could be replaced without root.",
       "remediation": "Rerun the reviewed privileged installer for this target from the current reviewed source as root, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
+    },
+    "managed_file_copy_unsafe_acl": {
+      "kind": "finding",
+      "meaning": "A root-owned copy target carries an ACL entry granting a principal other than the root user write, append, attribute, security, ownership or delete rights that its mode bits do not show (Darwin).",
+      "remediation": "Remove the ACL entry (chmod -N as root) or rerun the reviewed privileged installer, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
     },
     "managed_file_copy_wrong_type": {
       "kind": "finding",

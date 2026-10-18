@@ -230,28 +230,66 @@ drifted or missing source is reported as `source_drift` or `source_missing`,
 and the copy is not judged against a prescription that no longer matches its
 source. Then the adapter:
 
-1. `lstat`s every ancestor from `/` to the target's parent. Each must be a real
-   directory (not a symlink), owned by uid 0 or the expected owner, and
-   writable by neither group nor world. A missing ancestor is recorded as
-   `missing`, not unsafe.
-2. `lstat`s the target and records type, owner uid and mode bits.
-3. For a regular file within `max_bytes`, opens it with `O_NOFOLLOW|O_NONBLOCK`,
-   requires the opened inode to be the one `lstat` saw, hashes it, and
-   rechecks identity and size after the read. A larger file differs without
-   being read. A permission denial is `content_state: "unreadable"`.
+1. Opens `/`, then each ancestor with `openat(O_DIRECTORY|O_NOFOLLOW)`
+   relative to the previous directory it checked. It runs `fstat` and the ACL
+   check on each open descriptor. Each ancestor must be a real directory owned
+   by uid 0 or the expected owner, writable by neither group nor world, and
+   with no ACL grant (below). The first failure is recorded as `unsafe_parent`
+   with `unsafe_reason`: `symlink`, `not_directory`, `owner`,
+   `group_or_world_write` or `acl`. A missing ancestor is `missing`, not
+   unsafe. A symlinked or non-directory ancestor stops the walk, and the
+   target is then not inspected at all.
+2. Runs `fstatat(AT_SYMLINK_NOFOLLOW)` on the target, relative to its pinned
+   parent, and records type, owner uid and mode bits.
+3. Reads the target's ACL relative to the pinned parent without following it
+   or opening it, so an unreadable file's ACL is still known.
+4. For a regular file within `max_bytes`, runs `openat(O_NOFOLLOW|O_NONBLOCK)`
+   relative to the pinned parent. The opened inode must be the one `fstatat`
+   saw. The adapter hashes it and rechecks identity and size after the read. A
+   larger file differs without being read. A permission denial is
+   `content_state: "unreadable"`.
+5. Runs `lstat` again on every ancestor path and on the target path. Each must
+   still name the inode that was checked, or the observation is
+   `indeterminate` (`target_parent_raced` or
+   `target_identity_raced_after_read`).
+
+ACLs: on Darwin, mode bits do not bound ACLs. The adapter reads
+`ATTR_CMN_EXTENDED_SECURITY` (the kernel's `kauth_filesec`) with
+`getattrlist`/`fgetattrlist` and `FSOPT_NOFOLLOW`, with no cgo and no
+privilege. Any allow entry granting a principal other than the root user any of
+these rights is unsafe:
+
+- write/add_file, append/add_subdirectory, delete or delete_child;
+- writeattr, writeextattr or writesecurity;
+- chown;
+- generic all or generic write.
+
+Deny entries only restrict access and are ignored. Inherit-only entries are
+counted, deliberately strictly. Groups, including wheel and admin, are not
+exempt: hostctl does not resolve group membership, so a write grant to a
+group is unsafe. A reply that does not decode exactly makes the observation
+`indeterminate` (`target_acl_unreadable` or `target_parent_acl_unreadable`).
+It is never read as "no ACL". On Linux, a POSIX access ACL's mask is the group
+permission bits, which the gate already requires to carry no write, so every
+named entry is bounded. `acl_state` reports `bounded_by_mode_mask` there.
 
 The single state is chosen by severity: `absent`, `collision` (exists but is
-not a regular file, including a symlink), `wrong_owner`, `unsafe_parent`,
-`wrong_mode`, `stale_copy`, else `current`. `copy.mismatches` lists every
-attribute that differed (`type`, `owner`, `parent`, `mode`, `content`), so one
-state never hides a second drift. Unreadable bytes with no other drift are
-`indeterminate` (`target_unreadable`). They are never `current`.
+not a regular file, including a symlink), `wrong_owner`, `unsafe_acl`,
+`unsafe_parent`, `wrong_mode`, `stale_copy`, else `current`. `copy.mismatches`
+lists every attribute that differed (`type`, `owner`, `acl`, `parent`, `mode`,
+`content`), so one state never hides a second drift. In particular, an absent
+target behind an unsafe ancestor stays `absent` but carries the `parent`
+mismatch and `unsafe_parent`, which doctor evidence and the plan's
+`privileged_install_required` entry both report. Unreadable bytes with no
+other drift are `indeterminate` (`target_unreadable`). They are never
+`current`.
 
 `doctor` raises `managed_file_copy_absent`, `managed_file_copy_wrong_type`,
-`managed_file_copy_wrong_owner`, `managed_file_copy_unsafe_parent`,
+`managed_file_copy_wrong_owner`, `managed_file_copy_unsafe_acl`,
+`managed_file_copy_unsafe_parent`,
 `managed_file_copy_wrong_mode` or `managed_file_copy_stale`. Each finding
-carries the target path, the mismatches and `install_authority:
-"privileged_external"`. Every one has the same remediation: rerun the reviewed
+carries the target path, the mismatches, `unsafe_parent`, `unsafe_reason`,
+`acl_state` and `install_authority: "privileged_external"`. Every one has the same remediation: rerun the reviewed
 privileged installer from the current source. Current copies count toward
 `coverage.min_current`.
 
@@ -264,13 +302,21 @@ copies keep their canonical bytes). The envelope then carries the warning
 the plan, as an indeterminate symlink reference does. Apply refuses any plan
 action that names a verify-only reference before it takes the exclusive lock.
 
-Capability assurance is additive. `managed_file_status` gains
-`copy_target_identity` (`lstat_owner_mode_parent_chain_and_nofollow_sha256`) and
-`copy_privilege` (`unprivileged_read_only`). `managed_file_plan` gains
+Capability assurance is additive. `managed_file_status` gains:
+
+- `copy_target_identity` (`pinned_openat_chain_owner_mode_acl_and_nofollow_sha256`);
+- `copy_acl_inspection` (`darwin_getattrlist_extended_security_nofollow` or
+  `posix_acl_bounded_by_group_mode_mask`);
+- `copy_observation_window` (`point_in_time_pinned_chain_rechecked_after_read`);
+- `copy_privilege` (`unprivileged_read_only`). `managed_file_plan` gains
 `copy_target_policy` (`verify_only_deferred_to_privileged_install_authority`).
 `managed_file_apply` gains `copy_target_writes` (`never`).
 
 What this does not prove: the check is a point-in-time observation by an
-unprivileged reader. It cannot see a root process that rewrites the file and
-restores it between observations. It also does not establish that the running
+unprivileged reader. A swap during the observation is caught by the pinned walk
+and the final re-check, but a change after it returns is not seen. It cannot
+see a root process that rewrites the file and restores it between
+observations. On Linux it does not read the ACL xattr itself, and it does not
+consider mechanisms outside owner, mode bits and ACLs, such as Linux
+capabilities or security modules. It also does not establish that the running
 daemon loaded these bytes; the services class reports only supervisor state.

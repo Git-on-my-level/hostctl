@@ -49,14 +49,19 @@ type Action struct {
 // from the prescription. The plan never acts on it: repairing a root-owned copy
 // is the privileged install authority's job, and hostctl does not acquire root.
 type PrivilegedInstall struct {
-	Name       string `json:"name"`
-	TargetPath string `json:"target_path"`
-	State      string `json:"state"`
+	Name         string   `json:"name"`
+	TargetPath   string   `json:"target_path"`
+	State        string   `json:"state"`
+	Mismatches   []string `json:"mismatches"`
+	UnsafeParent *string  `json:"unsafe_parent"`
 }
 
 // CopyDriftStates are the observed states of a root-owned copy that a
 // privileged reinstall from the reviewed source would repair.
-var CopyDriftStates = map[string]bool{"absent": true, "stale_copy": true, "wrong_owner": true, "wrong_mode": true, "unsafe_parent": true, "collision": true}
+var CopyDriftStates = map[string]bool{"absent": true, "stale_copy": true, "wrong_owner": true, "wrong_mode": true, "unsafe_parent": true, "unsafe_acl": true, "collision": true}
+
+// CopyMismatches is the closed vocabulary of copy.mismatches.
+var CopyMismatches = map[string]bool{"type": true, "owner": true, "acl": true, "parent": true, "mode": true, "content": true}
 
 type ConfigBinding struct {
 	Source string  `json:"source"`
@@ -122,7 +127,12 @@ func Build(input BuildInput) (Artifact, error) {
 				artifact.DeferredCount++
 			case CopyDriftStates[observation.State]:
 				artifact.DeferredCount++
-				artifact.PrivilegedInstallRequired = append(artifact.PrivilegedInstallRequired, PrivilegedInstall{Name: reference.Name, TargetPath: reference.Target.Path, State: observation.State})
+				install := PrivilegedInstall{Name: reference.Name, TargetPath: reference.Target.Path, State: observation.State, Mismatches: []string{}}
+				if observation.Copy != nil {
+					install.Mismatches = append(install.Mismatches, observation.Copy.Mismatches...)
+					install.UnsafeParent = observation.Copy.UnsafeParent
+				}
+				artifact.PrivilegedInstallRequired = append(artifact.PrivilegedInstallRequired, install)
 			default:
 				return Artifact{}, fmt.Errorf("reference %s state %s is not safe to plan", reference.Name, observation.State)
 			}
@@ -221,8 +231,16 @@ func ValidateShape(artifact Artifact) error {
 		return errors.New("plan privileged installs exceed deferred count")
 	}
 	for _, install := range artifact.PrivilegedInstallRequired {
-		if !validName(install.Name) || !cleanAbsolute(install.TargetPath) || !CopyDriftStates[install.State] || seenNames[install.Name] || seenTargets[install.TargetPath] {
+		if !validName(install.Name) || !cleanAbsolute(install.TargetPath) || !CopyDriftStates[install.State] || install.Mismatches == nil || seenNames[install.Name] || seenTargets[install.TargetPath] {
 			return fmt.Errorf("plan privileged install %q is invalid", install.Name)
+		}
+		for _, mismatch := range install.Mismatches {
+			if !CopyMismatches[mismatch] {
+				return fmt.Errorf("plan privileged install %q has unknown mismatch %q", install.Name, mismatch)
+			}
+		}
+		if install.UnsafeParent != nil && !cleanAbsolute(*install.UnsafeParent) {
+			return fmt.Errorf("plan privileged install %q has an invalid unsafe parent", install.Name)
 		}
 		seenNames[install.Name], seenTargets[install.TargetPath] = true, true
 	}

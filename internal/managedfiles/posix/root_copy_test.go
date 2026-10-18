@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	managedconfig "hostctl/internal/managedfiles/config"
 )
 
@@ -220,5 +222,73 @@ func fixtureAncestorsSafe(dir string) bool {
 		if current == filepath.Dir(current) {
 			return true
 		}
+	}
+}
+
+func TestInspectAbsentCopyKeepsUnsafeParent(t *testing.T) {
+	fixture := newCopyFixture(t)
+	parent := filepath.Dir(fixture.target)
+	if err := os.Remove(fixture.target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	observed := ownAdapter().Inspect(fixture.config, fixture.reference)
+	if observed.State != "absent" || !reflect.DeepEqual(observed.Copy.Mismatches, []string{"parent"}) || observed.Copy.UnsafeParent == nil || *observed.Copy.UnsafeParent != parent || *observed.Copy.UnsafeReason != "group_or_world_write" {
+		t.Fatalf("observation=%+v copy=%+v", observed, observed.Copy)
+	}
+}
+
+func TestInspectRootOwnedCopyRefusesSymlinkedAncestor(t *testing.T) {
+	fixture := newCopyFixture(t)
+	installed := filepath.Dir(fixture.target)
+	moved := installed + "-real"
+	if err := os.Rename(installed, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, installed); err != nil {
+		t.Fatal(err)
+	}
+	observed := ownAdapter().Inspect(fixture.config, fixture.reference)
+	if observed.State != "unsafe_parent" || *observed.Copy.UnsafeParent != installed || *observed.Copy.UnsafeReason != "symlink" || observed.Copy.ObservedType != nil || observed.Copy.ContentState != "not_read" {
+		t.Fatalf("observation=%+v copy=%+v", observed, observed.Copy)
+	}
+}
+
+func TestRecheckPathsDetectsSwapsDuringObservation(t *testing.T) {
+	fixture := newCopyFixture(t)
+	adapter := ownAdapter()
+	chain, reason := adapter.walkParents(filepath.Dir(fixture.target))
+	defer chain.close()
+	if reason != "" || !chain.pinned {
+		t.Fatalf("chain=%+v reason=%s", chain, reason)
+	}
+	var stat unix.Stat_t
+	if err := unix.Lstat(fixture.target, &stat); err != nil {
+		t.Fatal(err)
+	}
+	if got := recheckPaths(chain.dirs, fixture.target, stat); got != "" {
+		t.Fatalf("unchanged paths raced: %s", got)
+	}
+	replacement := fixture.target + ".new"
+	if err := os.WriteFile(replacement, fixture.content, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, fixture.target); err != nil {
+		t.Fatal(err)
+	}
+	if got := recheckPaths(chain.dirs, fixture.target, stat); got != "target_identity_raced_after_read" {
+		t.Fatalf("replaced target was not detected: %q", got)
+	}
+	installed := filepath.Dir(fixture.target)
+	if err := os.Rename(installed, installed+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(installed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := recheckPaths(chain.dirs, fixture.target, stat); got != "target_parent_raced" {
+		t.Fatalf("replaced parent was not detected: %q", got)
 	}
 }

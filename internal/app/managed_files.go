@@ -59,7 +59,7 @@ func (a *App) runManagedFiles(request Request, source config.Source, envelope co
 	}
 	defer held.Close()
 	results := make([]managedFileReferenceResult, 0, len(prescription.References))
-	counts := map[string]int{"total": 0, "current": 0, "absent": 0, "wrong_link": 0, "collision": 0, "source_missing": 0, "source_drift": 0, "stale_copy": 0, "wrong_owner": 0, "wrong_mode": 0, "unsafe_parent": 0, "indeterminate": 0}
+	counts := map[string]int{"total": 0, "current": 0, "absent": 0, "wrong_link": 0, "collision": 0, "source_missing": 0, "source_drift": 0, "stale_copy": 0, "wrong_owner": 0, "wrong_mode": 0, "unsafe_parent": 0, "unsafe_acl": 0, "indeterminate": 0}
 	for _, reference := range managedconfig.SortedReferences(prescription) {
 		observation := a.ManagedFiles.Inspect(prescription, reference)
 		results = append(results, managedFileReferenceResult{Name: reference.Name, Description: reference.Description, Observation: observation})
@@ -102,6 +102,11 @@ func (a *App) runManagedFiles(request Request, source config.Source, envelope co
 			evidence["target_path"] = result.Observation.TargetPath
 			evidence["mismatches"] = copyObservation.Mismatches
 			evidence["install_authority"] = copyObservation.InstallAuthority
+			// An absent or otherwise drifted copy can sit behind an unsafe
+			// ancestor; the reinstall must not land there unexamined.
+			evidence["unsafe_parent"] = copyObservation.UnsafeParent
+			evidence["unsafe_reason"] = copyObservation.UnsafeReason
+			evidence["acl_state"] = copyObservation.ACLState
 			switch result.Observation.State {
 			case "absent":
 				findings = append(findings, finding{Code: "managed_file_copy_absent", Severity: "critical", Message: "root-owned copy target is absent", Evidence: evidence})
@@ -116,8 +121,10 @@ func (a *App) runManagedFiles(request Request, source config.Source, envelope co
 				findings = append(findings, finding{Code: "managed_file_copy_wrong_mode", Severity: "critical", Message: "root-owned copy target mode differs from the prescription", Evidence: evidence})
 				continue
 			case "unsafe_parent":
-				evidence["unsafe_parent"] = copyObservation.UnsafeParent
-				findings = append(findings, finding{Code: "managed_file_copy_unsafe_parent", Severity: "critical", Message: "an ancestor of the root-owned copy is a symlink, not root-owned, or group or world writable", Evidence: evidence})
+				findings = append(findings, finding{Code: "managed_file_copy_unsafe_parent", Severity: "critical", Message: "an ancestor of the root-owned copy is a symlink, not root-owned, group or world writable, or grants write through an ACL", Evidence: evidence})
+				continue
+			case "unsafe_acl":
+				findings = append(findings, finding{Code: "managed_file_copy_unsafe_acl", Severity: "critical", Message: "the root-owned copy has an ACL entry granting a non-root principal write-class rights", Evidence: evidence})
 				continue
 			case "collision":
 				findings = append(findings, finding{Code: "managed_file_copy_wrong_type", Severity: "critical", Message: "root-owned copy target exists and is not a regular file", Evidence: evidence})

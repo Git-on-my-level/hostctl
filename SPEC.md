@@ -2479,16 +2479,33 @@ world-write bits. Such a target is verify-only. A privileged install authority
 copies the reviewed source there, because a symlink into a user-writable source
 would let an unprivileged writer change what root runs. Hostctl runs
 unprivileged and MUST NOT write, chmod, chown or remove such a target, and MUST
-NOT acquire privilege to do so. The read commands lstat the target and every
-ancestor directory. The target is `current` only when it is a regular file
-owned by root, its permission bits equal the prescribed mode, every ancestor is
-a real directory owned by root (or by the expected owner) with neither group
-nor world write, and its bytes hash to the prescribed SHA-256. The bytes are
-read through a no-follow open that must be the inode lstat saw. Otherwise the
-state is `absent`, `collision` (not a regular file), `wrong_owner`,
-`unsafe_parent`, `wrong_mode` or `stale_copy`, in that order of precedence, and
-`copy.mismatches` lists every drift observed. Unreadable bytes with no other
-drift are `indeterminate`, never `current`. Planning counts a drifted copy as
+NOT acquire privilege to do so. The read commands open every ancestor
+directory without following symlinks, each relative to the last one checked,
+and examine the target relative to its pinned parent. The target is `current`
+only when all of these hold:
+
+- it is a regular file owned by root, and its permission bits equal the
+  prescribed mode;
+- no ACL entry grants a principal other than the root user write, append,
+  delete, attribute, extended-attribute, security or ownership rights;
+- every ancestor is a real directory owned by root (or by the expected owner)
+  with neither group nor world write, and with no such ACL grant (including
+  add_file, add_subdirectory or delete_child);
+- its bytes hash to the prescribed SHA-256.
+
+On Darwin, where mode bits do not bound ACLs, the adapter reads each object's
+extended security without following symlinks. On Linux, POSIX access ACLs are
+bounded by the group mode bits the gate already checks. The bytes are read
+through a no-follow open that must be the inode that was examined. After
+hashing, every ancestor path and the target path MUST still name the inodes
+that were checked, or the observation is `indeterminate`. The assurance is
+point in time: a change after the observation returns is not seen.
+
+Otherwise the state is `absent`, `collision` (not a regular file),
+`wrong_owner`, `unsafe_acl`, `unsafe_parent`, `wrong_mode` or `stale_copy`, in
+that order of precedence. `copy.mismatches` lists every drift observed,
+including an unsafe ancestor behind an absent target. Unreadable bytes or an
+unreadable ACL with no other drift are `indeterminate`, never `current`. Planning counts a drifted copy as
 deferred, lists it in `privileged_install_required` and warns
 `managed_file_privileged_install_required`. A plan never contains an action for
 a verify-only target, and apply refuses one that does.
@@ -2569,9 +2586,13 @@ an unprescribed namespace as the named authority. A missing domain in a v1
 prescription means `gui` solely for compatibility with evidence recorded before
 domain selection existed. A launchd reference of kind `daemon` MUST name the
 `system` domain, and only a daemon may. The adapter observes it with an
-unprivileged exact `launchctl print system/<label>`, and that answer MUST
-report `type = LaunchDaemon` and `domain = system` or the observation is
-indeterminate. State, activity, satisfaction and findings follow the agent
+unprivileged exact `launchctl print system/<label>`. For every domain the
+adapter parses only the top-level job block, which MUST begin with
+`<target> = {` and close at depth zero. `state` MUST appear exactly once in
+that block, and `pid`, `last exit code`, `path`, `spawn type`, `type` and
+`domain` at most once; values in nested blocks never count. A system daemon's
+block MUST report `type = LaunchDaemon` and `domain = system`, or the
+observation is indeterminate. State, activity, satisfaction and findings follow the agent
 rules exactly. Hostctl MUST NOT start, stop, load or kickstart a system daemon.
 Its orientation recovery argv names `sudo`, with `recovery_privilege: "root"`,
 and is never executed. The `system_service_state` capability states that this

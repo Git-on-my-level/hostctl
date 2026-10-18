@@ -92,7 +92,7 @@ var PackageBaselines = map[string][]string{
 
 var ManagedFileBaselines = map[string][]string{
 	"managed_file_list":    {"enumeration_scope", "source_authority", "network_access", "mutation"},
-	"managed_file_status":  {"source_identity", "target_identity", "source_confinement", "observed_symlinks", "race_detection", "copy_target_identity", "copy_privilege", "network_access", "mutation"},
+	"managed_file_status":  {"source_identity", "target_identity", "source_confinement", "observed_symlinks", "race_detection", "copy_target_identity", "copy_acl_inspection", "copy_observation_window", "copy_privilege", "network_access", "mutation"},
 	"managed_file_plan":    {"frozen_preconditions", "parent_gate", "collision_policy", "copy_target_policy", "network_access", "mutation"},
 	"managed_file_apply":   {"class_lock", "source_revalidation", "atomic_replacement", "copy_target_writes", "receipt", "network_access", "mutation"},
 	"managed_file_reverse": {"class_lock", "exact_prior_state", "receipt", "reverse_order", "network_access", "mutation"},

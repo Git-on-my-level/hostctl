@@ -10,7 +10,7 @@
     "capability_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "reference_count": {"type": "integer", "minimum": 1}, "already_current_count": {"type": "integer", "minimum": 0}, "deferred_count": {"type": "integer", "minimum": 0},
     "actions": {"type": "array", "items": {"$ref": "#/$defs/action"}},
-    "privileged_install_required": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["name", "target_path", "state"], "properties": {"name": {"type": "string"}, "target_path": {"type": "string", "pattern": "^/"}, "state": {"enum": ["absent", "stale_copy", "wrong_owner", "wrong_mode", "unsafe_parent", "collision"]}}}},
+    "privileged_install_required": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["name", "target_path", "state", "mismatches", "unsafe_parent"], "properties": {"name": {"type": "string"}, "target_path": {"type": "string", "pattern": "^/"}, "state": {"enum": ["absent", "stale_copy", "wrong_owner", "wrong_mode", "unsafe_parent", "unsafe_acl", "collision"]}, "mismatches": {"type": "array", "uniqueItems": true, "items": {"enum": ["type", "owner", "acl", "parent", "mode", "content"]}}, "unsafe_parent": {"type": ["string", "null"], "pattern": "^/"}}}},
     "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
   },
   "$defs": {
