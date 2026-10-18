@@ -65,7 +65,7 @@ func TestObserveUsesEachExactLaunchdDomain(t *testing.T) {
 
 func TestObserveRefusesUnknownLaunchdDomain(t *testing.T) {
 	adapter := &Adapter{Runner: &recordingRunner{}, UID: "501"}
-	if _, err := adapter.Observe([]services.Target{{Name: "com.example.agent", Domain: "system"}}); err == nil {
+	if _, err := adapter.Observe([]services.Target{{Name: "com.example.agent", Domain: "login"}}); err == nil {
 		t.Fatal("expected invalid domain to make the snapshot indeterminate")
 	}
 }

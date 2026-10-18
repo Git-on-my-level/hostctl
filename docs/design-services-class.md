@@ -85,12 +85,58 @@ indeterminate.
 Both adapters first probe that the relevant user supervisor domain is actually
 reachable. Finding an executable or a user id is not enough to claim support.
 
+## System-domain daemons (observe only)
+
+A host may run the privileged half of a watchdog as a launchd daemon in the
+`system` domain. A reference names it as
+`{"name": "<label>", "kind": "daemon", "domain": "system"}` under the
+`launchd_user` manager. `kind` and `domain` must agree: `daemon` goes with
+`system` and nothing else, and `agent` never takes `system`. A reviewer can
+tell the namespace and the privilege from the prescription alone.
+
+The adapter runs `launchctl print system/<label>` as the unprivileged caller.
+On a headed macOS host that answer includes the top-level `state`, `pid` and
+`last exit code` lines that a root caller sees. Exit status 113 ("Could not
+find service ... in domain for system") means absent. Absence, loaded-not-
+running, failed and running map to the same `state`, `activity` and
+`satisfied` values as agents, and `doctor` raises the same
+`service_absent` and `service_expectation_unmet` findings. The answer must
+also report `type = LaunchDaemon` and `domain = system`. A response that omits
+either, or names another, makes the whole snapshot indeterminate rather than
+counting as the prescribed daemon. Nested coalition blocks repeat `type` and
+`state` lines, and the parser reads only the first, top-level occurrence.
+
+Hostctl never starts, stops, loads, unloads or kickstarts a system daemon,
+whether through this class or the `supervisor` class. Orientation reports
+`/bin/launchctl print system/<label>` as the inspect argv and
+`/usr/bin/sudo /bin/launchctl kickstart -k system/<label>` as the recovery
+argv, with `recovery_privilege: "root"` and `recovery_executed: false`. Agent
+and systemd-user recovery argv report `recovery_privilege: "user"`.
+
+The `system_service_state` capability carries the assurance:
+
+- `authority`: `launchd_system`, from a probe of `launchctl print system`;
+- `privilege`: `unprivileged_read_only`;
+- `unit_type_check`: `launchdaemon_in_system_domain`;
+- `lifecycle_mutation`: `never`; `recovery_privilege`:
+  `root_via_sudo_not_executed`;
+- `program_integrity_verified`: false. Supervisor state proves that the root
+  job is loaded and what its pid and last exit are. It does not prove that the
+  plist or the program it runs are the reviewed bytes. A managed-files
+  `root_owned_copy` target is the assurance for that.
+
+The systemd-user adapter does not observe the system manager. Its
+unprivileged read surface has not been recorded on a real headless host, so
+`system_service_state` is declared unavailable there, and a `systemd_user`
+reference that selects any domain is refused at lint. Adding it later needs
+its own recorded comparison.
+
 ## Prescription and health
 
 The independent `services/services.json` document names one native supervisor,
 exact unit identities, an expectation of `loaded` or `running`, and a
 `coverage.min_satisfied` floor. A launchd reference also selects its exact
-`authority.domain` (`gui` or `user`); hostctl never searches namespaces and
+`authority.domain` (`gui` or `user` for an agent, `system` for a daemon); hostctl never searches namespaces and
 mistakes a same-labelled unit for the prescribed authority. Names and domains
 are data, never executable paths or hooks.
 Every reference is observed once; a missing observation invalidates the whole

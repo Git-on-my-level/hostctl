@@ -201,3 +201,76 @@ Dry runs perform all available receipt, parent, and target checks without
 creating a lock, receipt, temp link, or directory. The mutation surface does not
 acquire ownership of credential loaders, hooks, workspace routing, or
 supervisor units merely because those objects are filesystem entries.
+
+## 9. Root-owned copies (verify only)
+
+Some reviewed sources are consumed by root: a system daemon's program, its
+configuration, its launchd plist. These are installed as root-owned copies
+rather than symlinks, on purpose. A symlink into the user-writable config
+checkout would let any process running as that user change code that runs as
+root. A privileged installer from the config repository is the incumbent
+authority that writes these copies. Hostctl runs unprivileged, does not
+acquire root, and does not replace that installer. It can still assert that
+the installed copy matches the reviewed source, which closes the gap where a
+config change lands and the root copy goes stale without anyone noticing.
+
+A reference prescribes this with:
+
+```json
+"target": {"path": "<prefix>/libexec/<name>/<file>", "kind": "root_owned_copy", "owner": "root", "mode": "0755"}
+```
+
+`link_style` is not allowed on a copy, and `owner` and `mode` are not allowed
+on a symlink. `owner` must be `root`. `mode` is four octal digits with no
+setuid, setgid or sticky bit and no group or world write. A world-writable
+root-run file defeats the purpose, so lint refuses it.
+
+Observation starts with the same source checks as a symlink reference. A
+drifted or missing source is reported as `source_drift` or `source_missing`,
+and the copy is not judged against a prescription that no longer matches its
+source. Then the adapter:
+
+1. `lstat`s every ancestor from `/` to the target's parent. Each must be a real
+   directory (not a symlink), owned by uid 0 or the expected owner, and
+   writable by neither group nor world. A missing ancestor is recorded as
+   `missing`, not unsafe.
+2. `lstat`s the target and records type, owner uid and mode bits.
+3. For a regular file within `max_bytes`, opens it with `O_NOFOLLOW|O_NONBLOCK`,
+   requires the opened inode to be the one `lstat` saw, hashes it, and
+   rechecks identity and size after the read. A larger file differs without
+   being read. A permission denial is `content_state: "unreadable"`.
+
+The single state is chosen by severity: `absent`, `collision` (exists but is
+not a regular file, including a symlink), `wrong_owner`, `unsafe_parent`,
+`wrong_mode`, `stale_copy`, else `current`. `copy.mismatches` lists every
+attribute that differed (`type`, `owner`, `parent`, `mode`, `content`), so one
+state never hides a second drift. Unreadable bytes with no other drift are
+`indeterminate` (`target_unreadable`). They are never `current`.
+
+`doctor` raises `managed_file_copy_absent`, `managed_file_copy_wrong_type`,
+`managed_file_copy_wrong_owner`, `managed_file_copy_unsafe_parent`,
+`managed_file_copy_wrong_mode` or `managed_file_copy_stale`. Each finding
+carries the target path, the mismatches and `install_authority:
+"privileged_external"`. Every one has the same remediation: rerun the reviewed
+privileged installer from the current source. Current copies count toward
+`coverage.min_current`.
+
+`plan` and `apply` treat these targets as verify-only. §12A forbids the class
+from copying content, and hostctl must not acquire privilege. So a drifted copy
+is counted in `deferred_count` and listed in the plan's
+`privileged_install_required` array (omitted when empty, so plans without
+copies keep their canonical bytes). The envelope then carries the warning
+`managed_file_privileged_install_required`. An indeterminate copy refuses
+the plan, as an indeterminate symlink reference does. Apply refuses any plan
+action that names a verify-only reference before it takes the exclusive lock.
+
+Capability assurance is additive. `managed_file_status` gains
+`copy_target_identity` (`lstat_owner_mode_parent_chain_and_nofollow_sha256`) and
+`copy_privilege` (`unprivileged_read_only`). `managed_file_plan` gains
+`copy_target_policy` (`verify_only_deferred_to_privileged_install_authority`).
+`managed_file_apply` gains `copy_target_writes` (`never`).
+
+What this does not prove: the check is a point-in-time observation by an
+unprivileged reader. It cannot see a root process that rewrites the file and
+restores it between observations. It also does not establish that the running
+daemon loaded these bytes; the services class reports only supervisor state.

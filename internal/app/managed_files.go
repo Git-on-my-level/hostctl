@@ -59,7 +59,7 @@ func (a *App) runManagedFiles(request Request, source config.Source, envelope co
 	}
 	defer held.Close()
 	results := make([]managedFileReferenceResult, 0, len(prescription.References))
-	counts := map[string]int{"total": 0, "current": 0, "absent": 0, "wrong_link": 0, "collision": 0, "source_missing": 0, "source_drift": 0, "indeterminate": 0}
+	counts := map[string]int{"total": 0, "current": 0, "absent": 0, "wrong_link": 0, "collision": 0, "source_missing": 0, "source_drift": 0, "stale_copy": 0, "wrong_owner": 0, "wrong_mode": 0, "unsafe_parent": 0, "indeterminate": 0}
 	for _, reference := range managedconfig.SortedReferences(prescription) {
 		observation := a.ManagedFiles.Inspect(prescription, reference)
 		results = append(results, managedFileReferenceResult{Name: reference.Name, Description: reference.Description, Observation: observation})
@@ -98,6 +98,32 @@ func (a *App) runManagedFiles(request Request, source config.Source, envelope co
 			continue
 		}
 		evidence := map[string]any{"reference": result.Name, "state": result.Observation.State}
+		if copyObservation := result.Observation.Copy; copyObservation != nil {
+			evidence["target_path"] = result.Observation.TargetPath
+			evidence["mismatches"] = copyObservation.Mismatches
+			evidence["install_authority"] = copyObservation.InstallAuthority
+			switch result.Observation.State {
+			case "absent":
+				findings = append(findings, finding{Code: "managed_file_copy_absent", Severity: "critical", Message: "root-owned copy target is absent", Evidence: evidence})
+				continue
+			case "stale_copy":
+				findings = append(findings, finding{Code: "managed_file_copy_stale", Severity: "critical", Message: "root-owned copy bytes differ from the reviewed source", Evidence: evidence})
+				continue
+			case "wrong_owner":
+				findings = append(findings, finding{Code: "managed_file_copy_wrong_owner", Severity: "critical", Message: "root-owned copy target is not owned by root", Evidence: evidence})
+				continue
+			case "wrong_mode":
+				findings = append(findings, finding{Code: "managed_file_copy_wrong_mode", Severity: "critical", Message: "root-owned copy target mode differs from the prescription", Evidence: evidence})
+				continue
+			case "unsafe_parent":
+				evidence["unsafe_parent"] = copyObservation.UnsafeParent
+				findings = append(findings, finding{Code: "managed_file_copy_unsafe_parent", Severity: "critical", Message: "an ancestor of the root-owned copy is a symlink, not root-owned, or group or world writable", Evidence: evidence})
+				continue
+			case "collision":
+				findings = append(findings, finding{Code: "managed_file_copy_wrong_type", Severity: "critical", Message: "root-owned copy target exists and is not a regular file", Evidence: evidence})
+				continue
+			}
+		}
 		switch result.Observation.State {
 		case "absent":
 			findings = append(findings, finding{Code: "managed_file_absent", Severity: "critical", Message: "managed-file target is absent", Evidence: evidence})
@@ -157,6 +183,9 @@ func (a *App) runManagedFilesPlan(request Request, source config.Source, envelop
 		return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_plan_refused", "managed-files plan could not be frozen safely", map[string]any{"error": err.Error()})
 	}
 	envelope.Result = artifact
+	if len(artifact.PrivilegedInstallRequired) != 0 {
+		envelope.Warnings = append(envelope.Warnings, contract.Message{Code: "managed_file_privileged_install_required", Message: "root-owned copy targets differ from the prescription; hostctl verifies them and never writes them, so rerun the reviewed privileged installer", Details: map[string]any{"references": artifact.PrivilegedInstallRequired}})
+	}
 	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_managed_files_apply_dry_run", Message: "save this frozen plan, review it, then re-check it without mutation", Details: map[string]any{"argv": []string{"hostctl", "managed-files", "apply", "--plan", "<saved-plan.json>", "--dry-run"}}})
 	return envelope, contract.ExitOK
 }
@@ -262,6 +291,9 @@ func validateManagedFileActions(artifact managedplan.Artifact, prescription *man
 		reference, ok := prescription.References[action.Name]
 		if !ok {
 			return fmt.Errorf("reference %s is absent", action.Name)
+		}
+		if reference.Target.VerifyOnly() {
+			return fmt.Errorf("reference %s is a verify-only root-owned copy and is never written", action.Name)
 		}
 		if managedconfig.ExpectedSourcePath(prescription, reference) != action.SourcePath || reference.Source.SHA256 != action.SourceSHA256 || reference.Target.Path != action.TargetPath || action.DesiredLinkText != action.SourcePath {
 			return fmt.Errorf("reference %s mapping differs", action.Name)

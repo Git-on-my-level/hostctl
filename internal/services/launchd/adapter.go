@@ -41,7 +41,8 @@ func (*Adapter) Manager() string { return "launchd_user" }
 
 func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	uid, uidErr := a.uid()
-	available := uidErr == nil && probeDomain("user", uid, a.timeout())
+	available := uidErr == nil && probeDomain("user/"+uid, a.timeout())
+	systemAvailable := probeDomain("system", a.timeout())
 	status, state, proof := "supported", "complete", "launchctl-user-domain:"+uid
 	if !available {
 		status, state, proof = "unavailable", "failed", "launchctl-user-domain-unavailable"
@@ -52,6 +53,27 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	bounded := func(constraints map[string]contract.Constraint) map[string]contract.Constraint {
 		return services.WithBoundedness(constraints, a.timeout(), "launchd-boundedexec@1")
 	}
+	systemStatus, systemState, systemProof := "supported", "complete", "launchctl-system-domain-unprivileged-read"
+	if !systemAvailable {
+		systemStatus, systemState, systemProof = "unavailable", "failed", "launchctl-system-domain-unavailable"
+	}
+	systemCapability := contract.Capability{Status: systemStatus, Executable: systemAvailable, ProbedAt: now.UTC().Format(time.RFC3339), ValidUntil: now.Add(30 * time.Second).UTC().Format(time.RFC3339), ProbeState: systemState,
+		Constraints: services.WithSupervisorStateBoundary(bounded(map[string]contract.Constraint{
+			"authority":         services.Probe("launchd_system", systemProof),
+			"privilege":         services.Implementation("unprivileged_read_only", "launchctl-print-system-unprivileged@1"),
+			"attribute_source":  services.Implementation("launchctl_print_system_exact_label", "launchctl-print-exact-unit@1"),
+			"unit_type_check":   services.Implementation("launchdaemon_in_system_domain", "launchctl-system-type-check@1"),
+			"absence_semantics": services.Implementation("launchctl_esrch", "launchctl-esrch-absent@1"),
+			// Loaded state, pid and last exit come from the root supervisor. They
+			// do not prove that the plist or the program it runs are the reviewed
+			// bytes; managed-files root-owned copy targets carry that assurance.
+			"program_integrity_verified": services.Implementation(false, "service-state-boundary@1"),
+			"lifecycle_mutation":         services.Implementation("never", "launchctl-print-read-only@1"),
+			"recovery_privilege":         services.Implementation("root_via_sudo_not_executed", "service-recovery-argv@1"),
+			"prompt_risk":                services.Implementation(false, "launchctl-print-noninteractive@1"),
+			"network_access":             services.Implementation(false, "launchctl-local-read@1"),
+			"mutation":                   services.Implementation(false, "launchctl-print-read-only@1"),
+		}))}
 	return contract.CapabilitySet{
 		"service_list": capability(bounded(map[string]contract.Constraint{
 			"authority":         services.Probe("launchd_user", proof),
@@ -67,6 +89,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":     services.Implementation(false, "launchctl-local-read@1"),
 			"mutation":           services.Implementation(false, "launchctl-print-read-only@1"),
 		}))),
+		"system_service_state":  systemCapability,
 		"application_readiness": services.ApplicationReadinessCapability(now),
 		"service_diagnostics": capability(bounded(map[string]contract.Constraint{
 			"identity_source":   services.Implementation("per_host_local_health_document", "service-health-contract@1"),
@@ -79,11 +102,24 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 	}
 }
 
-func probeDomain(domain, uid string, timeout time.Duration) bool {
+func probeDomain(domain string, timeout time.Duration) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	_, err := boundedexec.Run(ctx, "", nil, timeout, "/bin/launchctl", "print", domain+"/"+uid)
+	_, err := boundedexec.Run(ctx, "", nil, timeout, "/bin/launchctl", "print", domain)
 	return err == nil
+}
+
+// serviceTarget is the exact launchctl service target for one prescribed
+// reference. The system domain has no per-user component.
+func serviceTarget(domain, uid, name string) (string, bool) {
+	switch domain {
+	case "gui", "user":
+		return domain + "/" + uid + "/" + name, true
+	case "system":
+		return "system/" + name, true
+	default:
+		return "", false
+	}
 }
 
 func (a *Adapter) Observe(targets []services.Target) (services.Snapshot, error) {
@@ -102,12 +138,13 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 	defer classCancel()
 	out := make(map[string]services.Observation, len(targets))
 	for _, target := range targets {
-		if target.Domain != "gui" && target.Domain != "user" {
+		serviceTarget, ok := serviceTarget(target.Domain, uid, target.Name)
+		if !ok {
 			return services.Snapshot{}, fmt.Errorf("launchd unit %s selected an invalid domain: %w", target.Name, services.ErrObservationIncomplete)
 		}
 		name := target.Name
 		ctx, cancel := context.WithTimeout(classCtx, a.timeout())
-		result := a.runner().Run(ctx, "/bin/launchctl", []string{"print", target.Domain + "/" + uid + "/" + name})
+		result := a.runner().Run(ctx, "/bin/launchctl", []string{"print", serviceTarget})
 		ctxErr := ctx.Err()
 		cancel()
 		if result.Err != nil && result.ExitCode == 113 {
@@ -124,6 +161,11 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 		if err != nil {
 			return services.Snapshot{}, err
 		}
+		if target.Domain == "system" {
+			if err := requireSystemDaemon(name, result.Output); err != nil {
+				return services.Snapshot{}, err
+			}
+		}
 		if target.Diagnostics != nil {
 			observation.Diagnostics = &services.DiagnosticObservation{}
 			if target.Diagnostics.HealthURL != "" {
@@ -134,7 +176,7 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 				}
 			}
 			if target.Diagnostics.ExpectedProcessType != "" {
-				observation.ProcessType = processType(observation.PlistPath)
+				observation.ProcessType = processType(observation.PlistPath, target.Domain)
 				if observation.ProcessType != "" {
 					observation.Diagnostics.ProcessType = services.StringPointer(observation.ProcessType)
 					observation.Diagnostics.ProcessProof = "launchd ProcessType read from the exact native plist path"
@@ -154,6 +196,20 @@ var pathPattern = regexp.MustCompile(`(?m)^\s*path = ([^\r\n]+)\s*$`)
 var spawnTypePattern = regexp.MustCompile(`(?m)^\s*spawn type = ([^\r\n]+)\s*$`)
 var processTypePattern = regexp.MustCompile(`(?s)<key>\s*ProcessType\s*</key>\s*<string>\s*([^<\r\n]{1,64})\s*</string>`)
 var pidPattern = regexp.MustCompile(`(?m)^[ \t]*pid = ([0-9]+)\s*$`)
+var typePattern = regexp.MustCompile(`(?m)^\s*type = ([^\r\n]+)\s*$`)
+var domainPattern = regexp.MustCompile(`(?m)^\s*domain = ([^\r\n]+)\s*$`)
+
+// requireSystemDaemon binds a system-domain observation to the namespace the
+// prescription named. launchctl reports both the job type and its domain; an
+// answer that omits either, or names another, is not the prescribed daemon.
+func requireSystemDaemon(name string, output []byte) error {
+	typeMatch := typePattern.FindSubmatch(output)
+	domainMatch := domainPattern.FindSubmatch(output)
+	if len(typeMatch) != 2 || strings.TrimSpace(string(typeMatch[1])) != "LaunchDaemon" || len(domainMatch) != 2 || strings.TrimSpace(string(domainMatch[1])) != "system" {
+		return fmt.Errorf("launchd unit %s was not reported as a system-domain LaunchDaemon: %w", name, services.ErrObservationIncomplete)
+	}
+	return nil
+}
 
 func parse(name string, output []byte) (services.Observation, error) {
 	if len(output) == 0 || bytes.IndexByte(output, 0) >= 0 {
@@ -197,15 +253,18 @@ func parse(name string, output []byte) (services.Observation, error) {
 	return observation, nil
 }
 
-func processType(path string) string {
+func processType(path, domain string) string {
 	if path == "" {
 		return ""
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
+	root := "/Library/LaunchDaemons"
+	if domain != "system" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		root = filepath.Join(home, "Library", "LaunchAgents")
 	}
-	root := filepath.Join(home, "Library", "LaunchAgents")
 	rel, err := filepath.Rel(root, path)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return ""

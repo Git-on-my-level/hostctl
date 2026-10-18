@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,10 +33,30 @@ type Source struct {
 	MaxBytes  int64  `json:"max_bytes"`
 }
 
+// Target is either a symlink this class may create, or a root-owned copy it
+// only verifies. A copy is installed by a privileged incumbent authority from
+// the reviewed source; hostctl runs unprivileged and never writes it.
 type Target struct {
 	Path      string `json:"path"`
 	Kind      string `json:"kind"`
-	LinkStyle string `json:"link_style"`
+	LinkStyle string `json:"link_style,omitempty"`
+	Owner     string `json:"owner,omitempty"`
+	Mode      string `json:"mode,omitempty"`
+}
+
+const (
+	TargetSymlink       = "symlink"
+	TargetRootOwnedCopy = "root_owned_copy"
+)
+
+// VerifyOnly reports whether the class may observe but never write the target.
+func (t Target) VerifyOnly() bool { return t.Kind == TargetRootOwnedCopy }
+
+// PermissionBits returns the prescribed permission bits of a copy target. It
+// is meaningful only after validation.
+func (t Target) PermissionBits() uint32 {
+	value, _ := strconv.ParseUint(t.Mode, 8, 32)
+	return uint32(value)
 }
 
 type Reference struct {
@@ -183,8 +204,8 @@ func validate(config *Config) error {
 		if _, exists := config.Authorities[reference.Source.Authority]; !exists || !safeRelative(reference.Source.Path) || reference.Source.Kind != "regular_file" || !validDigest(reference.Source.SHA256) || reference.Source.MaxBytes < 1 || reference.Source.MaxBytes > MaxSourceBytes {
 			return configError("managed_files_config_source_invalid", path+"/source", fmt.Errorf("source authority, safe relative path, regular_file kind, SHA-256, and max_bytes up to %d are required", MaxSourceBytes))
 		}
-		if !cleanAbsolute(reference.Target.Path) || reference.Target.Kind != "symlink" || reference.Target.LinkStyle != "absolute" {
-			return configError("managed_files_config_target_invalid", path+"/target", errors.New("target requires a clean absolute path, symlink kind, and absolute link style"))
+		if err := validateTarget(reference.Target, path+"/target"); err != nil {
+			return err
 		}
 		if previous, exists := targets[reference.Target.Path]; exists {
 			return configError("managed_files_config_target_duplicate", path+"/target/path", fmt.Errorf("target duplicates reference %s", previous))
@@ -195,6 +216,45 @@ func validate(config *Config) error {
 		}
 	}
 	return nil
+}
+
+func validateTarget(target Target, path string) error {
+	if !cleanAbsolute(target.Path) || target.Path == "/" {
+		return configError("managed_files_config_target_invalid", path+"/path", errors.New("target requires a clean absolute path"))
+	}
+	switch target.Kind {
+	case TargetSymlink:
+		if target.LinkStyle != "absolute" || target.Owner != "" || target.Mode != "" {
+			return configError("managed_files_config_target_invalid", path, errors.New("symlink target requires absolute link style and takes no owner or mode"))
+		}
+	case TargetRootOwnedCopy:
+		if target.LinkStyle != "" || target.Owner != "root" {
+			return configError("managed_files_config_target_invalid", path, errors.New("root_owned_copy target requires owner root and takes no link style"))
+		}
+		if !validMode(target.Mode) {
+			return configError("managed_files_config_target_mode_invalid", path+"/mode", errors.New("root_owned_copy mode must be four octal digits from 0000 through 0755 with no special bits and no group or world write"))
+		}
+	default:
+		return configError("managed_files_config_target_invalid", path+"/kind", errors.New("target kind must be symlink or root_owned_copy"))
+	}
+	return nil
+}
+
+// validMode admits only plain permission bits. Group or world write on a file
+// that root executes or reads would let an unprivileged writer change it, which
+// is the hazard a root-owned copy exists to avoid; setuid, setgid and sticky
+// bits are outside this class.
+func validMode(value string) bool {
+	if len(value) != 4 || value[0] != '0' {
+		return false
+	}
+	for _, character := range value {
+		if character < '0' || character > '7' {
+			return false
+		}
+	}
+	bits, err := strconv.ParseUint(value, 8, 32)
+	return err == nil && bits&0o022 == 0
 }
 
 func configError(code, path string, err error) error { return &Error{Code: code, Path: path, Err: err} }

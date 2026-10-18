@@ -50,6 +50,20 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"network_access":     services.Implementation(false, "systemctl-local-read@1"),
 			"mutation":           services.Implementation(false, "systemctl-show-read-only@1"),
 		}))),
+		// The system manager is not observed by this adapter. Its unprivileged
+		// read surface has not been recorded on a real host, so the capability
+		// is declared unavailable rather than inferred from the user manager.
+		"system_service_state": {Status: "unavailable", Executable: false, ProbedAt: now.UTC().Format(time.RFC3339), ValidUntil: now.Add(30 * time.Second).UTC().Format(time.RFC3339), ProbeState: "failed", Constraints: map[string]contract.Constraint{
+			"authority":                  services.Implementation("systemd_system_not_observed", "systemd-system-scope@1"),
+			"privilege":                  services.Implementation("not_applicable", "systemd-system-scope@1"),
+			"attribute_source":           services.Implementation("not_supported_for_systemd_user", "systemd-system-scope@1"),
+			"absence_semantics":          services.Implementation("not_supported_for_systemd_user", "systemd-system-scope@1"),
+			"program_integrity_verified": services.Implementation(false, "service-state-boundary@1"),
+			"lifecycle_mutation":         services.Implementation("never", "systemctl-show-read-only@1"),
+			"recovery_privilege":         services.Implementation("not_applicable", "systemd-system-scope@1"),
+			"network_access":             services.Implementation(false, "systemctl-local-read@1"),
+			"mutation":                   services.Implementation(false, "systemctl-show-read-only@1"),
+		}},
 		"application_readiness": services.ApplicationReadinessCapability(now),
 		"service_diagnostics": capability(bounded(map[string]contract.Constraint{
 			"identity_source":   services.Implementation("per_host_local_health_document", "service-health-contract@1"),

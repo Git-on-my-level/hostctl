@@ -38,11 +38,12 @@ type serviceOrientationResult struct {
 }
 
 type serviceNativeInspection struct {
-	State            string   `json:"state"`
-	InspectArgv      []string `json:"inspect_argv"`
-	RecoveryArgv     []string `json:"recovery_argv"`
-	RecoveryExecuted bool     `json:"recovery_executed"`
-	Evidence         string   `json:"evidence"`
+	State             string   `json:"state"`
+	InspectArgv       []string `json:"inspect_argv"`
+	RecoveryArgv      []string `json:"recovery_argv"`
+	RecoveryExecuted  bool     `json:"recovery_executed"`
+	RecoveryPrivilege string   `json:"recovery_privilege"`
+	Evidence          string   `json:"evidence"`
 }
 
 type serviceOrientationFile struct {
@@ -394,7 +395,7 @@ func projectServiceOrientation(reference serviceconfig.Reference, manager, uid s
 		add("receipt", reference.Readiness.ReceiptPath)
 	}
 	return serviceOrientationResult{
-		NativeInspection: serviceNativeInspection{State: inspection.State, InspectArgv: nonNilStrings(inspection.InspectArgv), RecoveryArgv: nonNilStrings(inspection.RecoveryArgv), RecoveryExecuted: false, Evidence: inspection.Evidence},
+		NativeInspection: serviceNativeInspection{State: inspection.State, InspectArgv: nonNilStrings(inspection.InspectArgv), RecoveryArgv: nonNilStrings(inspection.RecoveryArgv), RecoveryExecuted: false, RecoveryPrivilege: inspection.RecoveryPrivilege, Evidence: inspection.Evidence},
 		Files:            files,
 	}
 }
