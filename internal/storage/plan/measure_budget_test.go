@@ -84,3 +84,68 @@ func TestSelectionRankingFallsBackToLowerBoundWhenTooSlow(t *testing.T) {
 		t.Fatal("ranking consumed the whole planning deadline")
 	}
 }
+
+// A tree that outlasts the whole planning deadline defers itself and every
+// candidate after it; what was already planned survives. This is the live
+// failure where each run died at the same tree and reclaimed nothing.
+func TestPlanningDeadlineDefersRemainingCandidatesAndKeepsPlannedOnes(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a-fast", "b-slow", "c-fast"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name, "payload"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := config.Class{Eligibility: "auto", Handler: "bounded_tree", HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "bounded"}, SubActions: []config.SubAction{}}, Roots: []config.Root{{Path: root, MaxDepth: 1, AllChildren: true}}, NameGlobs: []string{}, ProtectMarkers: []string{}, DisposableMarkers: []string{}, Sentinels: map[string]config.Sentinel{}, RequireSentinels: []string{}, Age: config.AgePolicy{Source: "self", ExcludeGlobs: []string{}}, ExactPins: []string{}, Coverage: config.Coverage{MinDiscoveredItems: 3, MinMatchedItems: 3}}
+	report := eval.Evaluate("cache", class, time.Now().Add(time.Second))
+	storage := &config.Storage{Classes: map[string]config.Class{"cache": class}}
+	storage.Plans.MaxAgeMinutes = 30
+	storage.Automatic.MaxItems = 10
+	storage.Automatic.MaxBytesGiB = 1
+	planning := 1
+	storage.Automatic.PlanningTimeoutSeconds = &planning
+	slow := filepath.Join(root, "b-slow")
+	measure := func(ctx context.Context, path string) (int64, error) {
+		if path == slow {
+			// Ignore the unit budget, as a walk stuck in one huge directory
+			// read does, until the build's own deadline has passed.
+			time.Sleep(1200 * time.Millisecond)
+			return 0, context.DeadlineExceeded
+		}
+		return 1, nil
+	}
+	sourcePath, sourceDigest := "/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	artifact, err := Build(BuildInput{MeasureDirectory: measure, HostID: "darwin:LIVE", AdapterID: "storage/darwin-apfs", AdapterVersion: "2.1.0", HostctlVersion: "0.5.0", Now: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC), Source: contract.Config{Source: &sourcePath, Digest: &sourceDigest}, Storage: storage, Capabilities: contract.CapabilitySet{}, Pressure: &eval.PressureEvidence{Tier: eval.PressureTierNormal}, Reports: map[string]eval.Report{"cache": report}})
+	if err != nil {
+		t.Fatalf("the planning deadline failed the whole plan: %v", err)
+	}
+	planned := map[string]bool{}
+	for _, action := range artifact.Actions {
+		planned[action.CandidateRoot] = true
+	}
+	if !planned[filepath.Join(root, "a-fast")] || planned[slow] || planned[filepath.Join(root, "c-fast")] {
+		t.Fatalf("planned = %v", planned)
+	}
+	counts := artifact.ClassCounts["cache"]
+	if !counts.Truncated || counts.DeferredReasons[CandidateMeasurementOverflow] != 2 {
+		t.Fatalf("deadline deferrals not reported: %+v", counts)
+	}
+}
+
+// A cancelled caller is not a planning budget: the build still fails.
+func TestCallerCancellationStillFailsThePlan(t *testing.T) {
+	if measurementDeferrable(canceledContext(), context.DeadlineExceeded) {
+		t.Fatal("a cancelled caller made a deadline deferrable")
+	}
+	if !measurementDeferrable(context.Background(), context.DeadlineExceeded) {
+		t.Fatal("a build deadline under a live caller must defer")
+	}
+}
+
+func canceledContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
