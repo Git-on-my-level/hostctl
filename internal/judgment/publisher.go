@@ -43,6 +43,28 @@ func git(ctx context.Context, path string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// fetchTimeout bounds one remote-evidence fetch. A fetch killed mid-transfer
+// leaves its received pack behind as object-store garbage, and the next run
+// downloads the same objects again, so the bound must let a full transfer of a
+// busy repository finish once; later fetches are incremental.
+const fetchTimeout = 4 * time.Minute
+
+// fetchRemote updates remote-tracking heads for evidence. Git's automatic
+// maintenance and commit-graph writes are disabled for this one process:
+// they would run inside a process group hostctl may kill at its deadline, and
+// a killed repack leaves its temp packs behind. Repacking stays with Git's own
+// maintenance, which hostctl does not own.
+// fetchRemote is a test seam.
+var fetchRemote = func(ctx context.Context, path, remote string) error {
+	_, err := boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), fetchTimeout, 256<<10, gittool.Path, fetchArgs(path, remote)...)
+	return err
+}
+
+func fetchArgs(path, remote string) []string {
+	return gittool.ReadArgs("-C", path, "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "fetch.writeCommitGraph=false",
+		"fetch", "--no-tags", "--prune", "--no-auto-gc", "--no-auto-maintenance", remote, "+refs/heads/*:refs/remotes/"+remote+"/*")
+}
+
 // Snapshot never fetches. The digest also binds to the directory inode and mtime.
 func Snapshot(ctx context.Context, path string) (Evidence, error) {
 	if ctx == nil {
@@ -178,7 +200,7 @@ func collect(ctx context.Context, path, remote string, fetched map[string]error,
 		}
 	} else {
 		if _, seen := fetched[repositoryKey]; !seen {
-			_, fetched[repositoryKey] = git(ctx, path, "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--prune", remote, "+refs/heads/*:refs/remotes/"+remote+"/*")
+			fetched[repositoryKey] = fetchRemote(ctx, path, remote)
 		}
 		if fetched[repositoryKey] != nil {
 			e.Problem = remote + " fetch failed"

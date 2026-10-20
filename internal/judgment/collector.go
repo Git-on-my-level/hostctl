@@ -28,6 +28,11 @@ type Collector struct {
 	observations      map[string]remoteObservation
 	refAdvertisements map[string]gitObservation
 	pullRefs          map[string]referenceObservation
+	// fetchContext, when set, is the whole pass's context. A fetch is shared
+	// by every candidate of one repository, so it must not inherit the first
+	// candidate's short budget: killed mid-transfer, it leaves its pack behind
+	// and the next run downloads the same objects again.
+	fetchContext context.Context
 }
 
 // fetchCall coordinates one in-flight git fetch so concurrent CollectRemote
@@ -58,6 +63,16 @@ func NewCollector() *Collector {
 	return &Collector{fetched: map[string]error{}, fetching: map[string]*fetchCall{}, defaults: map[string]gitObservation{}, pulls: map[string]pullObservation{}, observations: map[string]remoteObservation{}, refAdvertisements: map[string]gitObservation{}, pullRefs: map[string]referenceObservation{}}
 }
 
+// WithFetchContext runs this collector's shared fetches under ctx, the pass's
+// own deadline, rather than under whichever candidate asked first. Callers
+// still stop waiting at their own deadline.
+func (c *Collector) WithFetchContext(ctx context.Context) *Collector {
+	c.mu.Lock()
+	c.fetchContext = ctx
+	c.mu.Unlock()
+	return c
+}
+
 func (c *Collector) Collect(ctx context.Context, path string) Evidence {
 	return c.CollectRemote(ctx, path, "origin")
 }
@@ -83,15 +98,26 @@ func (c *Collector) fetchOnce(ctx context.Context, path, remote, repositoryKey s
 	}
 	call := &fetchCall{done: make(chan struct{})}
 	c.fetching[repositoryKey] = call
+	fetchCtx := c.fetchContext
 	c.mu.Unlock()
-	_, err := git(ctx, path, "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--prune", remote, "+refs/heads/*:refs/remotes/"+remote+"/*")
-	c.mu.Lock()
-	c.fetched[repositoryKey] = err
-	call.err = err
-	delete(c.fetching, repositoryKey)
-	close(call.done)
-	c.mu.Unlock()
-	return err
+	if fetchCtx == nil {
+		fetchCtx = ctx
+	}
+	go func() {
+		err := fetchRemote(fetchCtx, path, remote)
+		c.mu.Lock()
+		c.fetched[repositoryKey] = err
+		call.err = err
+		delete(c.fetching, repositoryKey)
+		close(call.done)
+		c.mu.Unlock()
+	}()
+	select {
+	case <-call.done:
+		return call.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (c *Collector) rememberedObservation(key string) (remoteObservation, bool) {
