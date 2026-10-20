@@ -1,7 +1,9 @@
 package plan
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"sort"
 
@@ -139,11 +141,13 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 				}
 				continue
 			}
-			// Candidate roots are the accounting unit. A vanished descendant may
-			// increment the planner's diagnostic counter, but it does not remove
-			// an eligible candidate from this backlog. A vanished root forces a
-			// fresh evaluation rather than being inferred from that mixed counter.
-			if _, err := os.Lstat(path); err != nil {
+			// Candidate roots are the accounting unit. A deferred root that has
+			// since vanished stays in this run's backlog: nothing here acts on
+			// it, and the next run's fresh evaluation, not this count, decides
+			// what remains. Failing instead discarded every complete candidate
+			// on a host whose other users delete files while a run plans. Any
+			// other error still fails closed.
+			if _, err := os.Lstat(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return Artifact{}, fmt.Errorf("storage class %q recheck deferred candidate %q: %w", className, path, err)
 			}
 			progress.DeferredCandidates++

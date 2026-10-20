@@ -92,3 +92,37 @@ func TestPromoteBoundedBatchDefersMeasurementOverflowButRejectsUnknownReason(t *
 		t.Fatal("unknown deferral must fail closed")
 	}
 }
+
+// Other users of the host delete files while a run plans. A deferred root
+// that vanished stays backlog for the next fresh evaluation; it must not
+// fail promotion and discard the complete candidates already selected.
+func TestPromoteBoundedBatchKeepsAVanishedDeferredRootAsBacklog(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	deferred := reports["cache"].Candidates[1].Path
+	if err := os.Remove(deferred); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatalf("a vanished deferred root failed promotion: %v", err)
+	}
+	if batch.Batch == nil || batch.Batch.SelectedCandidates != 1 || batch.Batch.DeferredCandidates != 1 || len(batch.Actions) != 1 {
+		t.Fatalf("bounded accounting = %+v", batch.Batch)
+	}
+}
+
+func TestPromoteBoundedBatchStillFailsOnAnUnreadableDeferredRoot(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	deferred := reports["cache"].Candidates[1].Path
+	parent := filepath.Dir(deferred)
+	if err := os.Chmod(parent, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(parent, 0o755)
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	if _, err := PromoteBoundedBatch(artifact, storage, reports); err == nil {
+		t.Fatal("an unreadable deferred root was accepted")
+	}
+}
