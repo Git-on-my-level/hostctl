@@ -2059,6 +2059,20 @@ the next run resumes from the verdicts actually published. The complete
 successful observed provider and model must match the publisher contract;
 substitutions fail closed.
 
+`judgment.publisher` prescribes that contract. `adapter: agentctl` passes a
+reviewed `selector` (`family` or `model`, optionally `harness` and `version`;
+plain identifiers only) to the agent supervisor, which chooses harness, model
+and provider; hostctl names no model. Every request asks for `read_only`
+access, and an envelope that does not report `read_only`, a completed outcome
+and an untruncated final assistant result is refused. The attested identity is
+`agentctl:<harness>`/`<model>` as the supervisor resolved it, and must satisfy
+any harness or model the selector pins. That identity is the supervisor's
+resolution of the request, not a provider attestation; a prescription that
+needs a specific model pins it. The supervisor's own timeout is kept inside the
+publish deadline. Omitting `publisher`, or `adapter: omp`, is the legacy
+adapter with its fixed provider and model and no selector. A document attested
+by one adapter never answers for a class prescribing another.
+
 Local binding is bounded to 30 seconds, 4 MiB per Git metadata read or raw
 index, 64 MiB aggregate index/file bytes and 20000 Git-reported dirty paths.
 Local binding of clean trees does not trigger a recursive filesystem walk. Dirty captures hash

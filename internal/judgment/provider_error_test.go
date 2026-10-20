@@ -134,7 +134,7 @@ func TestReconciliationRetryPreservesProviderFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	_, _, code, err := judgeWithModel(context.Background(), []byte("policy"), []Evidence{{Path: "/model"}}, func([]Evidence) []byte {
+	_, _, code, err := judgeWithModel(context.Background(), Contract{}, []byte("policy"), []Evidence{{Path: "/model"}}, func([]Evidence) []byte {
 		calls++
 		if calls == 1 {
 			return stream(t, "zai", "glm-5.3-flash", []Verdict{})

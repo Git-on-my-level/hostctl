@@ -307,7 +307,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if recovered && backoffErr == nil {
 			envelope.Warnings = append(envelope.Warnings, contract.Warn("judgment_publisher_state_recovered", "invalid or excessive publisher backoff was bounded and atomically rewritten", map[string]any{"class": name, "reset_at": backoff.ResetAt}))
 		}
-		options := judgment.PublishOptions{OnRateLimit: func(provider *judgment.ProviderError) error {
+		options := judgment.PublishOptions{Contract: storageeval.PublisherContract(j), OnRateLimit: func(provider *judgment.ProviderError) error {
 			backoff, backoffErr = judgment.PublisherBackoff(a.Now(), provider)
 			provider.ResetAt = backoff.ResetAt
 			return backoffErr
@@ -537,8 +537,8 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 		}
 		// PATH and environment are necessary but insufficient proof of usable model
 		// access: require a fresh successful publisher document as runtime evidence.
-		if !judgment.Available() || !p.Answering {
-			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", "publisher readiness needs omp on PATH and a fresh verified judge run", details})
+		if publisher := storageeval.PublisherContract(cl.Judgment); !publisher.Available() || !p.Answering {
+			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", publisher.MissingReason(), details})
 		} else if p.Document.ModelFailure != "" {
 			// Host verdicts kept flowing, so the document is fresh; candidates
 			// that need the model are waiting on a failed publisher.

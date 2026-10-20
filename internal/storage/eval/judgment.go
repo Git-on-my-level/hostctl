@@ -16,7 +16,7 @@ func JudgmentProbe(class config.Class, now time.Time) judgment.Probe {
 	if err != nil {
 		return judgment.Probe{Code: "judgment_document_invalid", Reason: "the prescribed policy cannot be read within the config checkout"}
 	}
-	probe := judgment.Read(j.Document, j.AuthorityID, judgment.Digest(policy), now, j.MaxAgeSeconds)
+	probe := judgment.ReadContract(j.Document, j.AuthorityID, judgment.Digest(policy), now, j.MaxAgeSeconds, PublisherContract(j))
 	if ledger, err := judgment.ReadRefusals(); err != nil {
 		probe.RefusalsUnreadable = err.Error()
 	} else {
@@ -24,6 +24,20 @@ func JudgmentProbe(class config.Class, now time.Time) judgment.Probe {
 	}
 	return probe
 }
+
+// PublisherContract is the publisher contract a class's judgment prescribes.
+// No publisher block means the legacy omp adapter.
+func PublisherContract(j *config.Judgment) judgment.Contract {
+	if j == nil || j.Publisher == nil {
+		return judgment.Contract{}
+	}
+	c := judgment.Contract{Adapter: j.Publisher.Adapter}
+	if s := j.Publisher.Selector; s != nil {
+		c.Selector = judgment.Selector{Family: s.Family, Model: s.Model, Harness: s.Harness, Version: s.Version}
+	}
+	return c
+}
+
 func judgmentGate(ctx context.Context, path string, p judgment.Probe) (bool, string) {
 	answer := p.Evaluate(path)
 	// A retained/uncertain diagnostic is evidence about a particular local

@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -120,7 +121,30 @@ type Judgment struct {
 	Policy        string `json:"policy"`
 	MaxItems      int    `json:"max_items,omitempty"`
 	MaxAgeSeconds int64  `json:"max_age_seconds,omitempty"`
-	PolicyRoot    string `json:"-"`
+	// Publisher names the adapter that publishes model verdicts. Omission is
+	// the legacy omp adapter, unchanged.
+	Publisher  *JudgmentPublisher `json:"publisher,omitempty"`
+	PolicyRoot string             `json:"-"`
+}
+
+// publisherSelectorToken matches the bundled schema's selector value pattern.
+var publisherSelectorToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
+
+// JudgmentPublisher selects a shipped publisher adapter. With agentctl the
+// selector is passed through and agentctl resolves harness, model and
+// provider; hostctl names no model.
+type JudgmentPublisher struct {
+	Adapter  string             `json:"adapter"`
+	Selector *PublisherSelector `json:"selector,omitempty"`
+}
+
+// PublisherSelector is an agent-supervisor selector; family or model is
+// required.
+type PublisherSelector struct {
+	Family  string `json:"family,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Version string `json:"version,omitempty"`
 }
 
 type GeneratedFixtureProof = fixtureproof.Proof
@@ -873,7 +897,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours", "recovery_review"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote", "merged_work"}},
-		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds"}},
+		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds", "publisher"}},
 	}
 	for _, item := range objects {
 		raw, exists := class[item.key]
@@ -924,6 +948,25 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 				}
 			}
 		case "judgment":
+			if raw, present := object["publisher"]; present {
+				pub, ok := raw.(map[string]any)
+				pubPath := path + "/publisher"
+				if !ok {
+					c.add("config_type_invalid", "judgment publisher must be an object", pubPath, safeValue(raw))
+				} else {
+					rejectUnknown(c, pub, pubPath, "adapter", "selector")
+					requireKeys(c, pub, pubPath, "adapter")
+					checkStrings(c, pub, pubPath, "adapter")
+					if sel, present := pub["selector"]; present {
+						if selector, ok := sel.(map[string]any); !ok {
+							c.add("config_type_invalid", "judgment publisher selector must be an object", pubPath+"/selector", safeValue(sel))
+						} else {
+							rejectUnknown(c, selector, pubPath+"/selector", "family", "model", "harness", "version")
+							checkStrings(c, selector, pubPath+"/selector", "family", "model", "harness", "version")
+						}
+					}
+				}
+			}
 			requireKeys(c, object, path, "authority_id", "document", "policy")
 			checkStrings(c, object, path, "authority_id", "document", "policy")
 			checkIntegers(c, object, path, "max_items", "max_age_seconds")
@@ -1333,6 +1376,17 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" || class.Age.Source != "self", "config_value_invalid", "judgment requires whole-worktree reclaim with self age", classPath+"/judgment", nil)
 			check(strings.TrimSpace(j.AuthorityID) == "" || !filepath.IsAbs(j.Document) || filepath.Clean(j.Document) != j.Document || !filepath.IsLocal(j.Policy) || j.Policy == "." || filepath.Clean(j.Policy) != j.Policy, "config_value_invalid", "judgment requires an authority, canonical absolute document and checkout-relative policy", classPath+"/judgment", nil)
 			check(j.MaxItems < 0 || j.MaxItems > 200 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600, "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
+			if p := j.Publisher; p != nil {
+				pubPath := classPath + "/judgment/publisher"
+				check(p.Adapter != "agentctl" && p.Adapter != "omp", "config_value_invalid", fmt.Sprintf("class %s judgment publisher adapter must be agentctl or omp", name), pubPath+"/adapter", p.Adapter)
+				check(p.Adapter == "agentctl" && (p.Selector == nil || (p.Selector.Family == "" && p.Selector.Model == "")), "config_value_required", fmt.Sprintf("class %s agentctl publisher needs a selector naming a family or model", name), pubPath+"/selector", nil)
+				check(p.Adapter == "omp" && p.Selector != nil, "config_value_invalid", fmt.Sprintf("class %s legacy omp publisher takes no selector", name), pubPath+"/selector", nil)
+				if sel := p.Selector; sel != nil {
+					for field, value := range map[string]string{"family": sel.Family, "model": sel.Model, "harness": sel.Harness, "version": sel.Version} {
+						check(value != "" && !publisherSelectorToken.MatchString(value), "config_value_invalid", fmt.Sprintf("class %s publisher selector %s must be a plain identifier", name, field), pubPath+"/selector/"+field, value)
+					}
+				}
+			}
 		}
 		discovery := class.HandlerParameters.Discovery
 		discoveryPath := classPath + "/handler_parameters/discovery"
