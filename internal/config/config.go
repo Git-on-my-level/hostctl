@@ -121,6 +121,9 @@ type Judgment struct {
 	Policy        string `json:"policy"`
 	MaxItems      int    `json:"max_items,omitempty"`
 	MaxAgeSeconds int64  `json:"max_age_seconds,omitempty"`
+	// RunTimeoutSeconds is the judge run's deadline in seconds (60–3600);
+	// zero means the default ten minutes.
+	RunTimeoutSeconds int64 `json:"run_timeout_seconds,omitempty"`
 	// Publisher names the adapter that publishes model verdicts. Omission is
 	// the legacy omp adapter, unchanged.
 	Publisher  *JudgmentPublisher `json:"publisher,omitempty"`
@@ -897,7 +900,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours", "recovery_review"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote", "merged_work"}},
-		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds", "publisher"}},
+		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds", "run_timeout_seconds", "publisher"}},
 	}
 	for _, item := range objects {
 		raw, exists := class[item.key]
@@ -969,8 +972,8 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 			}
 			requireKeys(c, object, path, "authority_id", "document", "policy")
 			checkStrings(c, object, path, "authority_id", "document", "policy")
-			checkIntegers(c, object, path, "max_items", "max_age_seconds")
-			for _, key := range []string{"max_items", "max_age_seconds"} {
+			checkIntegers(c, object, path, "max_items", "max_age_seconds", "run_timeout_seconds")
+			for _, key := range []string{"max_items", "max_age_seconds", "run_timeout_seconds"} {
 				if n, ok := object[key].(float64); ok && n <= 0 {
 					c.add("config_value_out_of_range", "judgment limits must be positive", path+"/"+key, n)
 				}
@@ -1375,7 +1378,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			judgmentDocuments[j.Document] = true
 			check(class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" || class.Age.Source != "self", "config_value_invalid", "judgment requires whole-worktree reclaim with self age", classPath+"/judgment", nil)
 			check(strings.TrimSpace(j.AuthorityID) == "" || !filepath.IsAbs(j.Document) || filepath.Clean(j.Document) != j.Document || !filepath.IsLocal(j.Policy) || j.Policy == "." || filepath.Clean(j.Policy) != j.Policy, "config_value_invalid", "judgment requires an authority, canonical absolute document and checkout-relative policy", classPath+"/judgment", nil)
-			check(j.MaxItems < 0 || j.MaxItems > 200 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600, "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
+			check(j.MaxItems < 0 || j.MaxItems > 200 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600 || (j.RunTimeoutSeconds != 0 && (j.RunTimeoutSeconds < 60 || j.RunTimeoutSeconds > 3600)), "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
 			if p := j.Publisher; p != nil {
 				pubPath := classPath + "/judgment/publisher"
 				check(p.Adapter != "agentctl" && p.Adapter != "omp", "config_value_invalid", fmt.Sprintf("class %s judgment publisher adapter must be agentctl or omp", name), pubPath+"/adapter", p.Adapter)
