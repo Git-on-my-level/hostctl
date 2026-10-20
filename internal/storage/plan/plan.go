@@ -622,13 +622,16 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			artifact.ClassCounts[className] = counts
 		}
 		authorised := map[string]bool{}
-		for _, target := range input.Recoveries[className] {
+		recoveries := input.Recoveries[className]
+		for targetIndex, target := range recoveries {
 			unitCtx, cancelUnit := measureBudget(ctx, admissionMeasureCap, 2)
 			actions, err := expandRootContextUsing(unitCtx, className, target.Path, &report, measure)
 			cancelUnit()
 			if measurementDeferrable(parent, err) {
+				// A recovery target is not an evaluated candidate, so its
+				// deferral is counted as a recovery, never as candidate backlog.
 				limitClass(&artifact, className, CandidateMeasurementOverflow)
-				countDeferredCandidates(&artifact, className, CandidateMeasurementOverflow, []string{target.Path}, map[string]struct{}{target.Path: {}})
+				countRecoveriesDeferred(&artifact, className, 1)
 				continue
 			}
 			if err != nil {
@@ -641,10 +644,12 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			bytes := actions[0].Metadata.SizeBytes
 			if classItems+1 > artifact.Limits.MaxActionItems {
 				limitClass(&artifact, className, "max_action_items")
+				countRecoveriesDeferred(&artifact, className, len(recoveries)-targetIndex)
 				break
 			}
 			if classBytes+bytes > artifact.Limits.MaxActionBytes {
 				limitClass(&artifact, className, "max_action_bytes")
+				countRecoveriesDeferred(&artifact, className, 1)
 				continue
 			}
 			artifact.Actions = append(artifact.Actions, actions...)
@@ -1063,6 +1068,18 @@ func orderCandidateGroupsByBytes(actions []Action, storage *config.Storage) {
 	for _, group := range groups {
 		offset += copy(actions[offset:], group.actions)
 	}
+}
+
+func countRecoveriesDeferred(artifact *Artifact, className string, n int) {
+	if n <= 0 {
+		return
+	}
+	counts := artifact.ClassCounts[className]
+	if counts.DeferredReasons == nil {
+		counts.DeferredReasons = map[string]int{}
+	}
+	counts.DeferredReasons[RecoveryOutsideBatch] += n
+	artifact.ClassCounts[className] = counts
 }
 
 func countDeferredCandidates(artifact *Artifact, className, reason string, paths []string, candidates map[string]struct{}) {

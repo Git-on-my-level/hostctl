@@ -163,7 +163,9 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		if progress.DeferredCandidates != counts.EligibleCandidates-counts.PlannedCandidates {
 			return Artifact{}, fmt.Errorf("storage class %q deferred candidates are %d, expected %d", className, progress.DeferredCandidates, counts.EligibleCandidates-counts.PlannedCandidates)
 		}
-		if counts.Truncated && progress.DeferredCandidates == 0 {
+		// A class truncated only by deferred recoveries has no candidate
+		// backlog; its recoveries are counted under recovery_outside_batch.
+		if counts.Truncated && progress.DeferredCandidates == 0 && counts.DeferredReasons[RecoveryOutsideBatch] == 0 {
 			return Artifact{}, fmt.Errorf("storage class %q is truncated but has no deferred candidates", className)
 		}
 		for _, reason := range progress.StopReasons {

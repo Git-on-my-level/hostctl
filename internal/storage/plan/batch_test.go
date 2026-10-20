@@ -224,3 +224,33 @@ func TestPromoteBoundedBatchDefersRecoveryActions(t *testing.T) {
 		t.Fatal("promotion mutated its source artifact")
 	}
 }
+
+// A class whose only truncation is a deferred recovery has no candidate
+// backlog and must still promote; its recoveries are counted, not lost.
+func TestPromoteBoundedBatchAcceptsAClassTruncatedOnlyByRecoveries(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	tree := filepath.Join(t.TempDir(), "w")
+	if err := os.Mkdir(tree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	artifact.StorageClasses = append(artifact.StorageClasses, "worktrees")
+	artifact.ClassCounts["worktrees"] = ClassCounts{MatchedCandidates: 1, EligibleCandidates: 1, PlannedCandidates: 1, PlannedActions: 1,
+		Truncated: true, TruncationReasons: []string{CandidateMeasurementOverflow}, DeferredReasons: map[string]int{RecoveryOutsideBatch: 1}}
+	artifact.Actions = append(artifact.Actions, Action{Class: "worktrees", CandidateRoot: tree, Path: tree, Operation: "remove_directory", Metadata: Metadata{SizeBytes: 3}})
+	artifact.Limits.PlannedActionItems++
+	artifact.Limits.PlannedActionBytes += 3
+	digest, err := digestWithoutArtifactDigest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Digest = digest
+	storage.Classes["worktrees"] = config.Class{Handler: "worktree_reclaim", HandlerParameters: config.HandlerParameters{SubActions: []config.SubAction{}}}
+	reports["worktrees"] = eval.Report{State: "healthy", Candidates: []eval.Candidate{{Path: tree, SizeBytes: 3}}}
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatalf("a class truncated only by deferred recoveries failed promotion: %v", err)
+	}
+	if got := batch.ClassCounts["worktrees"].DeferredReasons[RecoveryOutsideBatch]; got != 1 || batch.Batch.Classes["worktrees"].DeferredCandidates != 0 {
+		t.Fatalf("recovery deferral lost: %+v", batch.Batch.Classes["worktrees"])
+	}
+}
