@@ -411,7 +411,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parent, evaluationTimeout(class))
+	ctx, cancel := context.WithTimeout(withGitGarbageCache(parent), evaluationTimeout(class))
 	defer cancel()
 	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}, candidateWorktrees: map[string]string{}, trackedStates: map[string]vcs.TrackedState{}}
 	if class.Handler == "worktree_reclaim" {
@@ -1490,7 +1490,7 @@ afterVCS:
 			c.Reason = "sentinel_failed:" + name + ":" + detail
 			return c, false, false, nil
 		}
-		if detail != "" && (class.Sentinels[name].Type == "enclosing_container_has_file" || class.Sentinels[name].Type == "parent_has_dir") {
+		if detail != "" && (class.Sentinels[name].Type == "enclosing_container_has_file" || class.Sentinels[name].Type == "parent_has_dir" || class.Sentinels[name].Type == "git_object_garbage") {
 			c.gateEvidence = append(c.gateEvidence, detail)
 		}
 	}
@@ -1635,6 +1635,8 @@ func evaluateSentinel(ctx context.Context, path string, class config.Class, sent
 		return evaluateParentHasDir(ctx, path, class, sentinel)
 	case "enclosing_container_has_file":
 		return evaluateEnclosingContainerHasFile(ctx, path, class, sentinel)
+	case "git_object_garbage":
+		return evaluateGitObjectGarbage(ctx, path)
 	default:
 		return false, "", fmt.Errorf("unknown sentinel type %q", sentinel.Type)
 	}
