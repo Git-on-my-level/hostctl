@@ -57,6 +57,15 @@ func ownBudgetExpired(parent context.Context, err error) bool {
 	return err != nil && parent.Err() == nil && errors.Is(err, context.DeadlineExceeded)
 }
 
+// measurementDeferrable is true when a candidate could not be completely
+// measured within planning's own time: an entry limit, its unit budget, or the
+// whole build's deadline while the caller's is still live. Such a candidate is
+// deferred, never failed: candidates already planned are complete, and failing
+// the build would discard them and stop every later run at the same tree.
+func measurementDeferrable(caller context.Context, err error) bool {
+	return boundedfs.EntryLimit(err) || ownBudgetExpired(caller, err)
+}
+
 const classPlanTimeout = 2 * time.Minute
 
 // ScopeAdministrative marks the deregistration half of a whole-worktree
@@ -292,7 +301,8 @@ func Build(input BuildInput) (Artifact, error) {
 
 // BuildContext carries one class-wide planning deadline through every
 // candidate expansion. Individual filesystem walks retain bounded entry and
-// depth limits; a stopped walk is an error, never a partial plan.
+// depth limits. A candidate whose walk stops on a limit or on this deadline is
+// deferred whole, never planned partially; any other walk failure is an error.
 func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 	if parent == nil {
 		parent = context.Background()
@@ -434,7 +444,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			} else {
 				actions, err = expandContext(ctx, className, path, &report)
 			}
-			if planDirectoryUnit && (boundedfs.EntryLimit(err) || ownBudgetExpired(ctx, err)) {
+			if planDirectoryUnit && measurementDeferrable(parent, err) {
 				// Unknown total bytes cannot fit a finite byte ceiling. Defer
 				// this whole candidate and keep planning its smaller siblings.
 				limitClass(&artifact, className, CandidateMeasurementOverflow)
@@ -613,13 +623,10 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 		}
 		authorised := map[string]bool{}
 		for _, target := range input.Recoveries[className] {
-			if err := ctx.Err(); err != nil {
-				return Artifact{}, fmt.Errorf("class %s recovery planning: %w", className, err)
-			}
 			unitCtx, cancelUnit := measureBudget(ctx, admissionMeasureCap, 2)
 			actions, err := expandRootContextUsing(unitCtx, className, target.Path, &report, measure)
 			cancelUnit()
-			if boundedfs.EntryLimit(err) || ownBudgetExpired(ctx, err) {
+			if measurementDeferrable(parent, err) {
 				limitClass(&artifact, className, CandidateMeasurementOverflow)
 				countDeferredCandidates(&artifact, className, CandidateMeasurementOverflow, []string{target.Path}, map[string]struct{}{target.Path: {}})
 				continue
@@ -734,7 +741,7 @@ func selectionSizesUsing(ctx context.Context, candidates []eval.Candidate, class
 				// A lower bound may rank candidates, but admission below requires
 				// a complete measurement before charging the byte budget.
 				size = measured
-			case ownBudgetExpired(ctx, err):
+			case errors.Is(err, context.DeadlineExceeded):
 				// Too slow to rank: keep the evaluation's lower bound. Admission
 				// measures it again under its own budget, or defers it.
 			default:
