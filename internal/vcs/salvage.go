@@ -669,7 +669,10 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		manifest.CommitsPatchSize = int64(len(capture.commits.patch))
 		manifest.Restore += " Unique commits are also preserved in commits.patch relative to " + capture.commits.base + "; the command restores the captured HEAD directly."
 	}
-	marker := []byte("hostctl-retained-worktree/1\n")
+	// Every bundle is marked before publication, so the recovery move into
+	// worktree/ never lands in an unprotected bundle. Without worktree/ the
+	// marker still protects the patches from every class except bundle expiry.
+	marker := retainedRecoveryMarkerContent
 	if err := writeSalvageSynced(filepath.Join(tmp, RetainedRecoveryMarker), marker, syncFile); err != nil {
 		return "", capture, err
 	}

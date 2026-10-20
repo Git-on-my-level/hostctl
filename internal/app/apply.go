@@ -932,6 +932,14 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						// This complete safety walk is a gate, not an attempted
 						// removal. Budget/deadline exhaustion keeps the whole tree.
 						recoveryCheck := vcs.CheckRetainedRecoveryContext
+						if current.Storage != nil && bundleExpiryAction(current.Storage.Classes[action.Class], action) {
+							// Only an age-expiry class over a salvage root may
+							// remove one whole patch bundle; a recovery, a path
+							// inside a bundle, or a parent of one stays refused.
+							recoveryCheck = func(ctx context.Context, path string) error {
+								return vcs.CheckRetainedRecoveryWithContext(ctx, path, vcs.RecoveryCheck{ExpireBundle: true})
+							}
+						}
 						if storageplan.IsRecoveryScope(action.Scope) {
 							// The marker protects recoveries from every class; an
 							// authorised recovery action passes only this narrower

@@ -1842,9 +1842,18 @@ are refused; no copy-and-delete fallback is permitted. Relocation reports zero
 disk bytes reclaimed. Without a recovery destination these trees stay in place.
 Recovery trees MUST remain registered and MUST NOT be automatically deleted
 except as an authorised decision under §11.6 allows.
-Each published bundle contains `.hostctl-retained-worktree`; every storage
-removal refuses targets within such a bundle or containing that marker under a
-bounded probe. Restoring recovery trees uses native worktree move.
+Each published bundle contains `.hostctl-retained-worktree`. A marked bundle
+with a `worktree/` child is a retained recovery; one without is a patch bundle.
+Every storage removal refuses, under a bounded probe, a target within a marked
+bundle or containing a marker. A target that is itself a marked bundle is
+refused too, with one exception: bundle expiry. A `bounded_tree` action on
+exactly its candidate, a direct child of one of its class's roots, whose class
+declares only positive age floors, may remove a patch bundle whose marker is a
+regular file with the exact salvage content and which has no `worktree/` entry
+of any kind. A `worktree/` that exists in any form, an unreadable bundle or
+marker, a nested marker, or an exhausted probe budget keeps the bundle. Removing
+an authorised recovery keeps the marker, so its bundle becomes a patch bundle
+under the same expiry. Restoring recovery trees uses native worktree move.
 
 Untracked status MUST enumerate individual files (`--untracked-files=all`). A
 literal directory pattern ending in `/` matches descendants of that directory,
@@ -2450,7 +2459,9 @@ is the way to lift it.
 
 **Retained recoveries.** Judged salvage (§11.5) moves a tree that held unique
 work intact under the class salvage root and marks its bundle with
-`.hostctl-retained-worktree`. The marker protects the recovery from every class.
+`.hostctl-retained-worktree`. The marker protects the recovery from every class;
+without a `worktree/` child it protects a patch bundle from every class except
+bundle expiry (§11.1).
 Without a decider it is kept forever, and on a busy agent host that is a leak:
 recoveries are whole checkouts plus their build output.
 
@@ -2513,9 +2524,10 @@ bundle holds a copy whose digest matches the manifest and the live file. If no
 branch, tag, remote or hostctl ref contains HEAD, it first creates
 `refs/hostctl/recovered/<bundle>`, so the commits outlive the worktree. It then
 requires the tree to be clean. It removes the worktree with native
-`git worktree remove`, then clears the bundle marker, so the manifest and
-patches become an ordinary salvage bundle with the normal retention. Any
-failure keeps the recovery and its marker.
+`git worktree remove` and keeps the bundle marker: with no `worktree/` left,
+the manifest and patches are an ordinary patch bundle, protected from every
+class except bundle expiry (§11.1). Any failure keeps the recovery and its
+marker.
 
 Both platforms run the same protocol. The authority reader is a bounded
 subprocess with a closed result vocabulary, and no GUI approval is involved.

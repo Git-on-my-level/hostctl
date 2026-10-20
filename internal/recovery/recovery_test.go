@@ -225,7 +225,7 @@ func TestReviewDefersBeyondMaxItems(t *testing.T) {
 	}
 }
 
-func TestRemoveKeepsBranchAndClearsMarker(t *testing.T) {
+func TestRemoveKeepsBranchAndBundleProtection(t *testing.T) {
 	fx := newRecovery(t)
 	ctx := context.Background()
 	if err := CheckTarget(ctx, fx.recovery, fx.recovery, true); err != nil {
@@ -237,8 +237,19 @@ func TestRemoveKeepsBranchAndClearsMarker(t *testing.T) {
 	if _, err := os.Lstat(fx.recovery); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("recovery still present: %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(fx.bundle, vcs.RetainedRecoveryMarker)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("marker kept after removal")
+	// The marker stays: the bundle is now an ordinary patch bundle that only
+	// an age-expiry class may remove, and no longer a retained recovery.
+	if _, err := os.Lstat(filepath.Join(fx.bundle, vcs.RetainedRecoveryMarker)); err != nil {
+		t.Fatalf("marker cleared after removal: %v", err)
+	}
+	if rec, ok, err := readBundle(fx.bundle); err != nil || ok {
+		t.Fatalf("removed recovery still enumerates: %+v %v %v", rec, ok, err)
+	}
+	if err := vcs.CheckRetainedRecoveryContext(ctx, fx.bundle); err == nil {
+		t.Fatal("patch bundle left unprotected after recovery removal")
+	}
+	if err := vcs.CheckRetainedRecoveryWithContext(ctx, fx.bundle, vcs.RecoveryCheck{ExpireBundle: true}); err != nil {
+		t.Fatalf("patch bundle cannot expire after recovery removal: %v", err)
 	}
 	for _, kept := range []string{"manifest.json", filepath.Join("untracked", ".brief.md")} {
 		if _, err := os.Lstat(filepath.Join(fx.bundle, kept)); err != nil {
