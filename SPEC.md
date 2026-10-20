@@ -381,6 +381,11 @@ Promotion requires all of the following:
   class-name then candidate-path order, or the explicitly configured critical
   pressure order (class name then descending apparent candidate bytes, with
   candidate path as the tie-break);
+  classes that may share a path window (§6) can both select nested paths, so
+  promotion walks groups in that order and defers a group nested with an
+  already kept group of another class as `candidate_overlaps_selection`. The
+  deferred candidate stays eligible and the next fresh evaluation decides what
+  remains; no class is ranked above another;
 - at least one complete candidate fits, at least one candidate remains, and no
   candidate is permanently larger than its configured ceiling;
 - selected and deferred candidate counts and apparent bytes are recorded per
