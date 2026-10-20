@@ -274,6 +274,10 @@ type Storage struct {
 		MaxItems               int     `json:"max_items"`
 		MaxBytesGiB            float64 `json:"max_bytes_gib"`
 		PlanningTimeoutSeconds *int    `json:"planning_timeout_seconds,omitempty"`
+		// EvaluationTimeoutSeconds bounds the unattended parent class
+		// evaluation deadline; EvaluationWorkers sizes its read-only pool.
+		EvaluationTimeoutSeconds *int `json:"evaluation_timeout_seconds,omitempty"`
+		EvaluationWorkers        *int `json:"evaluation_workers,omitempty"`
 		// SelectionOrder is optional for backwards compatibility.  An empty
 		// value keeps the original deterministic path order; the planner may
 		// opt into a pressure-time largest-candidate order explicitly.
@@ -665,10 +669,16 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		}
 	} else {
 		requireKeys(c, automatic, "/automatic", "max_items", "max_bytes_gib")
-		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib", "planning_timeout_seconds", "selection_order")
-		checkIntegers(c, automatic, "/automatic", "max_items", "planning_timeout_seconds")
+		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib", "planning_timeout_seconds", "evaluation_timeout_seconds", "evaluation_workers", "selection_order")
+		checkIntegers(c, automatic, "/automatic", "max_items", "planning_timeout_seconds", "evaluation_timeout_seconds", "evaluation_workers")
 		if value, present := automatic["planning_timeout_seconds"]; present && value == nil {
 			c.add("config_type_invalid", "planning timeout must be an integer", "/automatic/planning_timeout_seconds", nil)
+		}
+		if value, present := automatic["evaluation_timeout_seconds"]; present && value == nil {
+			c.add("config_type_invalid", "evaluation timeout must be an integer", "/automatic/evaluation_timeout_seconds", nil)
+		}
+		if value, present := automatic["evaluation_workers"]; present && value == nil {
+			c.add("config_type_invalid", "evaluation workers must be an integer", "/automatic/evaluation_workers", nil)
 		}
 		checkNumbers(c, automatic, "/automatic", "max_bytes_gib")
 		if value, present := automatic["selection_order"]; present {
@@ -1195,6 +1205,14 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 	if s.Automatic.PlanningTimeoutSeconds != nil {
 		v := *s.Automatic.PlanningTimeoutSeconds
 		check(v < 1 || v > 900, "config_value_out_of_range", "planning timeout must be between 1 and 900 seconds", "/automatic/planning_timeout_seconds", v)
+	}
+	if s.Automatic.EvaluationTimeoutSeconds != nil {
+		v := *s.Automatic.EvaluationTimeoutSeconds
+		check(v < 1 || v > 2700, "config_value_out_of_range", "automatic evaluation timeout must be between 1 and 2700 seconds", "/automatic/evaluation_timeout_seconds", v)
+	}
+	if s.Automatic.EvaluationWorkers != nil {
+		v := *s.Automatic.EvaluationWorkers
+		check(v < 1 || v > 8, "config_value_out_of_range", "automatic evaluation workers must be between 1 and 8", "/automatic/evaluation_workers", v)
 	}
 	if s.Supervisor != nil {
 		if s.Supervisor.ResourcePriority != nil {

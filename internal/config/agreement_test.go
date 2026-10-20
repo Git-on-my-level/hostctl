@@ -468,6 +468,33 @@ func TestPlanningTimeoutAgreement(t *testing.T) {
 	}
 }
 
+func TestAutomaticEvaluationBoundsAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		member string
+		value  string
+		valid  bool
+	}{
+		{"evaluation_timeout_seconds", "1", true}, {"evaluation_timeout_seconds", "900", true}, {"evaluation_timeout_seconds", "2700", true},
+		{"evaluation_timeout_seconds", "0", false}, {"evaluation_timeout_seconds", "2701", false}, {"evaluation_timeout_seconds", "1.5", false}, {"evaluation_timeout_seconds", "null", false},
+		{"evaluation_workers", "1", true}, {"evaluation_workers", "8", true},
+		{"evaluation_workers", "0", false}, {"evaluation_workers", "9", false}, {"evaluation_workers", "2.5", false}, {"evaluation_workers", "null", false},
+	} {
+		t.Run(tc.member+"="+tc.value, func(t *testing.T) {
+			data := readAgreementFixture(t, "valid-bounded-tree")
+			data = []byte(strings.Replace(string(data), `"max_items":`, fmt.Sprintf(`"%s":%s,"max_items":`, tc.member, tc.value), 1))
+			ga := len(goVerdict(data)) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v", ga, sa, tc.valid)
+			}
+		})
+	}
+}
+
 func TestSupervisorResourcePriorityAgreement(t *testing.T) {
 	validator, err := schema.NewValidator()
 	if err != nil {

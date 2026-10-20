@@ -1134,12 +1134,31 @@ func intersectSortedStrings(left, right []string) []string {
 	return shared
 }
 
-// automaticClassEvaluationTimeout is the unattended parent deadline shared by
-// the two-worker class pool. It is independent of automatic.planning_timeout_seconds,
-// which still bounds plan projection only (SPEC default 120s). Doctor, plan,
-// and inventory do not inherit this parent: each class keeps its own evaluation
-// timeout. Exhaustion is reported as an incomplete evaluation, never as a partial plan.
+// automaticClassEvaluationTimeout is the default unattended parent deadline
+// shared by the class pool; automatic.evaluation_timeout_seconds overrides it.
+// It is independent of automatic.planning_timeout_seconds, which still bounds
+// plan projection only (SPEC default 120s). Doctor, plan, and inventory do not
+// inherit this parent: each class keeps its own evaluation timeout. Exhaustion
+// is reported as an incomplete evaluation, never as a partial plan.
 const automaticClassEvaluationTimeout = 15 * time.Minute
+
+// defaultClassEvaluationWorkers sizes the read-only class pool unless
+// automatic.evaluation_workers says otherwise.
+const defaultClassEvaluationWorkers = 2
+
+func automaticEvaluationTimeout(storage *config.Storage) time.Duration {
+	if storage != nil && storage.Automatic.EvaluationTimeoutSeconds != nil {
+		return time.Duration(*storage.Automatic.EvaluationTimeoutSeconds) * time.Second
+	}
+	return automaticClassEvaluationTimeout
+}
+
+func classEvaluationWorkers(storage *config.Storage) int {
+	if storage != nil && storage.Automatic.EvaluationWorkers != nil {
+		return *storage.Automatic.EvaluationWorkers
+	}
+	return defaultClassEvaluationWorkers
+}
 
 func evaluateClasses(storage *config.Storage, now time.Time) map[string]storageeval.Report {
 	return evaluateClassesWithPressure(storage, now, nil)
@@ -1172,7 +1191,7 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	if len(names) == 0 {
 		return reports
 	}
-	workers := 2
+	workers := classEvaluationWorkers(storage)
 	if len(names) < workers {
 		workers = len(names)
 	}

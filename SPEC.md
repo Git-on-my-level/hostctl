@@ -2312,14 +2312,19 @@ Explicit `candidate_path_lexicographic` retains class-name then path order.
 Review candidates retain class/path ordering. No ordering extends deadlines,
 slices candidates, changes eligibility or relaxes a safety gate.
 
-Unattended class evaluation shares a 15-minute parent deadline across a
-two-worker pool so an hourly supervisor pass cannot hold the exclusive storage
-lock for the product of per-class timeouts. Exhaustion makes the evaluation
+Unattended class evaluation shares a parent deadline across a worker pool so
+an hourly supervisor pass cannot hold the exclusive storage lock for the
+product of per-class timeouts. `automatic.evaluation_timeout_seconds` (1
+through 2700, default 900) sets that parent deadline and
+`automatic.evaluation_workers` (1 through 8, default 2) sizes the pool. Several
+classes walking one large root can exhaust the default before the last class
+starts; raising either bound changes scheduling only, never a class's own
+timeout, traversal limits or any gate. Exhaustion makes the evaluation
 incomplete and unplannable. `doctor`, `storage plan`, and `storage inventory`
 do not inherit this parent or `automatic.planning_timeout_seconds`; each class
-keeps its own `evaluation_timeout_seconds` (default 120 seconds). The two
+keeps its own `evaluation_timeout_seconds` (default 120 seconds). The
 workers overlap independent read-only class walks; results merge in sorted
-class-name order.
+class-name order regardless of pool size.
 
 **Model: scheduled one-shot.** The storage unit invokes `hostctl <class> auto`
 (§5). The process starts, acquires its locks, does bounded work, journals it,

@@ -245,7 +245,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		empty.Classes = map[string]config.Class{}
 		storage = &empty
 	} else {
-		evalCtx, cancelEval := context.WithTimeout(context.Background(), automaticClassEvaluationTimeout)
+		evalCtx, cancelEval := context.WithTimeout(context.Background(), automaticEvaluationTimeout(storage))
 		defer cancelEval()
 		if err := phase("evaluate"); err != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
