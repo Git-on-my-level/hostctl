@@ -44,6 +44,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		return Artifact{}, fmt.Errorf("storage prescription is absent")
 	}
 
+	artifact = deferRecoveryActions(artifact)
 	artifact = deferOverlappingCandidateGroups(artifact)
 	selectedRoots := make(map[string]map[string]struct{}, len(artifact.StorageClasses))
 	for _, action := range artifact.Actions {
@@ -305,4 +306,50 @@ func cloneClassCounts(in map[string]ClassCounts) map[string]ClassCounts {
 		out[name] = counts
 	}
 	return out
+}
+
+// RecoveryOutsideBatch counts recovery actions a bounded batch leaves for a
+// run that is not one: they act on retained recoveries, not on evaluated
+// candidates, so they have no place in candidate-atomic batch accounting.
+const RecoveryOutsideBatch = "recovery_outside_batch"
+
+// deferRecoveryActions removes recovery and recovery-artifact actions from a
+// projection about to become a bounded batch, undoing exactly the counts the
+// planner charged for them, and records each deferral in the class's
+// deferred reasons. Their authorisations stay in the artifact unused; apply
+// only requires that every recovery action it runs is authorised.
+func deferRecoveryActions(artifact Artifact) Artifact {
+	var actions []Action
+	cloned := false
+	for start := 0; start < len(artifact.Actions); {
+		end := start + 1
+		for end < len(artifact.Actions) && artifact.Actions[end].Class == artifact.Actions[start].Class && artifact.Actions[end].CandidateRoot == artifact.Actions[start].CandidateRoot {
+			end++
+		}
+		group := artifact.Actions[start:end]
+		start = end
+		if scope := group[0].Scope; scope != ScopeRecovery && scope != ScopeRecoveryArtifact {
+			actions = append(actions, group...)
+			continue
+		}
+		if !cloned {
+			artifact.ClassCounts = cloneClassCounts(artifact.ClassCounts)
+			cloned = true
+		}
+		counts := artifact.ClassCounts[group[0].Class]
+		counts.PlannedActions -= len(group)
+		counts.PlannedCandidates--
+		if counts.DeferredReasons == nil {
+			counts.DeferredReasons = map[string]int{}
+		}
+		counts.DeferredReasons[RecoveryOutsideBatch]++
+		artifact.ClassCounts[group[0].Class] = counts
+		artifact.Limits.PlannedActionBytes -= CandidateGroupBytes(group)
+	}
+	if !cloned {
+		return artifact
+	}
+	artifact.Actions = actions
+	artifact.Limits.PlannedActionItems = len(actions)
+	return artifact
 }
