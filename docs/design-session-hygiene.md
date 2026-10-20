@@ -75,16 +75,40 @@ never a continuation. Every item carries both fields.
 
 ### 2.2 `orphaned_under_root`
 
+A process is **orphaned** when it was re-parented to the platform reaper (pid 1,
+or the user's service-manager instance where the platform re-parents to it)
+**and** it is not a job of the platform's service manager. The second condition
+is essential. On the reference macOS host, 313 of the 507 user processes whose
+parent is pid 1 were supervised service-manager jobs. "Parent is pid 1" alone
+mostly reports services.
+
+The supervision fact comes from the service manager itself, without privilege:
+
+- macOS: the job process identifiers of the user's launchd domain, as its own
+  job listing reports them;
+- Linux: the process's control group. A process in a service unit is
+  supervised; one in a session or application scope is not.
+
+If supervision cannot be established, the observation is `partial`, never a
+guess in either direction.
+
 A process is reported when all of the following hold:
 
 1. it runs as the prescribed user;
-2. its parent is the platform reaper: pid 1, or the user's service-manager
-   instance where the platform re-parents to it;
-3. it has been alive at least `orphan_min_age_seconds`;
+2. it is orphaned as defined above;
+3. it has been alive at least `min_age_seconds`;
 4. its working directory, its executable, or at least one open descriptor
    resolves to a path at or below a prescribed root. Descriptors are read only
    where the platform exposes them without elevated privilege; otherwise
-   coverage is `partial` with a constraint (§5).
+   coverage is `partial` with a constraint (§5);
+5. when `max_cpu_ratio` is prescribed, its tree (§2.3) used less than that much
+   CPU per elapsed second. This is an optional conjunct, not a separate gate
+   language: it narrows the observation to unsupervised processes that are
+   also doing nothing.
+
+An unsupervised orphan has no owner by construction: no process and no service
+manager will ever stop it. That is why this observation, not §2.3, carries
+doctor health (§6).
 
 ### 2.3 `idle_long_lived`
 
@@ -108,6 +132,15 @@ call the tree stuck; whether it is stuck is a decider's judgement.
 A child that lives only briefly (a sleep, a probe) is usually absent at the
 instant of observation. The rule therefore never depends on which children
 exist.
+
+**This observation is informational and never drives doctor health.** A tree
+that still has a live parent has an owner, and whether its idleness is a fault
+is that owner's judgement (§8). Measured on the reference host, idle trees with
+a live parent were not reliably faults: the one match was a harness helper
+whose parent was still running. Unsupervised orphans under the same thresholds
+were all actionable. Health therefore attaches to §2.2. A non-terminating wait
+loop is caught either way: under a live harness it appears here as
+informational, and once its session dies it becomes an orphan under §2.2.
 
 ### 2.4 `finished_terminal_windows`
 
@@ -133,13 +166,12 @@ Typed data only. No command, executable, pattern, script, or hook.
 {
   "session_hygiene": {
     "user": "self",
-    "roots": ["/srv/scratch/worktrees", "/srv/scratch/runs"],
-    "orphaned_under_root": { "min_age_seconds": 3600 },
+    "roots": ["/srv/scratch", "/srv/checkouts"],
+    "orphaned_under_root": { "min_age_seconds": 3600, "max_cpu_ratio": 0.001 },
     "idle_long_lived": { "min_age_seconds": 21600, "max_cpu_ratio": 0.001 },
     "finished_terminal_windows": { "enabled": true },
     "health": {
       "max_orphaned": 0,
-      "max_idle_trees": 0,
       "max_finished_windows": 10
     }
   }
@@ -149,7 +181,13 @@ Typed data only. No command, executable, pattern, script, or hook.
 - `user` is `self` (the invoking user) in v1. Reading other users' processes
   needs privileges this report does not ask for.
 - `roots` are canonical absolute paths. Overlapping or nested roots are
-  rejected, because one item could otherwise be counted twice.
+  rejected, because one item could otherwise be counted twice. Roots must cover
+  where sessions *run*, not only where they write. On the reference host the
+  non-terminating wait loops ran from a canonical repository checkout, outside
+  every worktree root, so a worktree-only prescription would have missed them.
+- `health` has no member for `idle_long_lived`: that observation is
+  informational by contract (§2.3), and a prescription cannot opt it into a
+  verdict.
 - Omitting an observation means it is `not_prescribed`. That is distinct from
   `unavailable`, and both are distinct from a complete observation that found
   nothing.
@@ -227,7 +265,9 @@ Constraint codes are registered like every other code. At least:
 - Doctor: when `health` maxima are prescribed, doctor rows are `healthy`,
   `unhealthy` (a complete or partial count exceeds its maximum), or
   `indeterminate` (coverage `unavailable` for a prescribed observation).
-  Indeterminate is never healthy.
+  Indeterminate is never healthy. Only `orphaned_under_root` and
+  `finished_terminal_windows` can carry a verdict. `idle_long_lived` is always
+  reported as counts and items.
 - Observe: the fleet observer reads counts and coverage states only. Items stay
   on the host.
 
@@ -285,6 +325,16 @@ the threshold, and on macOS a finished window. It must also include a seeded
 negative of each: a busy window, a working process, and an orphan outside every
 root. A recipe that only observes a quiet host proves nothing.
 
+## 9A. Interaction with claims
+
+The process-cwd claims authority (§11.3) publishes a claim for every
+working directory a process holds. A leaked orphan therefore keeps its
+worktree "claimed" indefinitely, and storage reclaim correctly refuses it. The
+leak blocks disk cleanup as well as holding memory. This report is how that
+becomes visible. A claim held solely by unsupervised orphans is a candidate
+finding to cross-reference once both are implemented. It is noted here, not
+specified.
+
 ## 10. Open questions
 
 1. **Placement — resolved: hostctl reports, the owner acts.** A leak is, by
@@ -321,10 +371,21 @@ root. A recipe that only observes a quiet host proves nothing.
    host. Whether the hostctl binary launched by the platform supervisor holds
    that consent is unverified. Until it is, the observation is `unavailable`
    for unattended runs.
-3. **The CPU ratio threshold.** One sample is deterministic, but a legitimately
-   idle server (a local database a developer is using) also has a tiny ratio.
-   The roots scope mitigates this but does not remove it. Is `idle_long_lived`
-   evidence enough for doctor health, or should it only ever be informational?
+3. **The CPU ratio threshold — resolved: `idle_long_lived` is informational.**
+   Measured on the reference host across 29 process trees under three roots
+   (six-hour age, 0.001 ratio), three trees matched:
+   - an unsupervised orphaned emulator, 27 hours old. It was the only process
+     in its worktree, and through the process-cwd claims authority it kept that
+     worktree claimed, so storage reclaim skipped it;
+   - an unsupervised orphaned web server left in a tool directory for 48 hours;
+   - a harness helper whose parent was alive.
+
+   The two unsupervised orphans were actionable (stop it, or put it under a
+   supervisor). The parented tree was the owner's business. Health therefore
+   attaches to unsupervised orphans with an optional idle conjunct (§2.2), and
+   `idle_long_lived` stays informational (§2.3). A deliberately long-running
+   server under a root is expected to run as a service-manager job, which
+   excludes it.
 4. **Descriptor reads on macOS without privilege.** `lsof` can read the
    invoking user's descriptors, but the bounded `+D` walk over a large root may
    be slow. Is the working directory plus executable enough for v1, with
