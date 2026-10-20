@@ -456,7 +456,7 @@ func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pas
 }
 
 func collectPassEvidenceWithPrevious(ctx context.Context, collector *judgment.Collector, pass []string, remote string, previous map[string]judgment.Verdict) []judgment.Evidence {
-	return collectPassEvidenceUsing(ctx, pass, remote, previous, collector.CollectRemote, judgment.Snapshot)
+	return collectPassEvidenceUsing(ctx, pass, remote, previous, collector.WithFetchContext(ctx).CollectRemote, judgment.Snapshot)
 }
 
 func collectPassEvidenceUsing(ctx context.Context, pass []string, remote string, previous map[string]judgment.Verdict, collect func(context.Context, string, string) judgment.Evidence, snapshot func(context.Context, string) (judgment.Evidence, error)) []judgment.Evidence {
