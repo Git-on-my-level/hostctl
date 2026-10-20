@@ -2149,7 +2149,13 @@ absolute `document` path, and a canonical checkout-relative Markdown `policy`
 path. The policy is bytes for the external publisher, never interpreted gate
 syntax. Its SHA-256 digest binds each document to the current policy. Each class
 has a distinct output document. `max_items` defaults to 20 and MUST be 1–20;
-`max_age_seconds` defaults to 21600 and MUST be 1–21600. Judgment requires
+`max_age_seconds` defaults to 21600 and MUST be 1–21600. `run_timeout_seconds`
+defaults to 600 and MUST be 60–3600: one judge run's discovery, host evidence
+collection and model publication share a single deadline, the largest
+`run_timeout_seconds` among the classes it judges, and seven tenths of it is
+the host evidence window. A host whose discovery alone consumes most of the
+default prescribes a longer run instead of publishing almost nothing; the run
+still reports `limits` when it stops early. Judgment requires
 `age.source: self`. Existing classes without judgment retain their behavior.
 
 This deliberately widens the destroyable set: for a registered linked worktree,

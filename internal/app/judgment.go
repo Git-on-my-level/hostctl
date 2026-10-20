@@ -99,6 +99,30 @@ func judgeHostPass(backlog int) int {
 // host pass inside the run deadline without loading a busy host.
 const judgeCollectWorkers = 4
 
+// judgeDefaultRun is the whole judge run's deadline when no judged class
+// prescribes run_timeout_seconds. Seven tenths of the run is the host
+// evidence window; the rest is left for the model and publication.
+const judgeDefaultRun = 10 * time.Minute
+
+// judgeRunTimeout is the largest run_timeout_seconds among the judged classes,
+// never below the default. Discovery, evidence collection and the model share
+// one run deadline, so a host whose discovery alone takes most of the default
+// prescribes a longer run rather than publishing almost nothing.
+func judgeRunTimeout(storage *config.Storage, names []string) time.Duration {
+	run := judgeDefaultRun
+	for _, name := range names {
+		if j := storage.Classes[name].Judgment; j != nil {
+			if d := time.Duration(j.RunTimeoutSeconds) * time.Second; d > run {
+				run = d
+			}
+		}
+	}
+	return run
+}
+
+// judgeCollectWindow scales the host evidence window with the run deadline.
+func judgeCollectWindow(run time.Duration) time.Duration { return run * 7 / 10 }
+
 // hostPolicyForClass derives the host-verdict prescription from the class.
 func hostPolicyForClass(cl config.Class, now time.Time) judgment.HostPolicy {
 	p := judgment.HostPolicy{Now: now}
@@ -146,7 +170,8 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	envelope.Result = result
 	// The publisher is needed only for candidates host evidence cannot decide;
 	// its absence is reported after host verdicts are published.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	run := judgeRunTimeout(storage, names)
+	ctx, cancel := context.WithTimeout(context.Background(), run)
 	defer cancel()
 	ctx = scheduledContext(ctx, schedule)
 	names = storageeval.ScheduledClasses(ctx, names)
@@ -243,7 +268,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// scaled window inside the run deadline. Verdicts and model-slot
 		// accounting stay sequential in pass order, so publication is
 		// deterministic and the cursor is stable.
-		collectCtx, stopCollect := context.WithTimeout(ctx, 7*time.Minute)
+		collectCtx, stopCollect := context.WithTimeout(ctx, judgeCollectWindow(run))
 		collected := collectPassEvidenceWithPrevious(collectCtx, collector, pass, remote, prior)
 		stopCollect()
 		window := judgeEvidenceWindow(ctx, collected, hostRules, max)
