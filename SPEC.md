@@ -2439,6 +2439,15 @@ keeps its own `evaluation_timeout_seconds` (default 120 seconds). The
 workers overlap independent read-only class walks; results merge in sorted
 class-name order regardless of pool size.
 
+Derived units append their output to logs under the owner's log directory.
+`storage auto`, `storage judge` and `config source update` keep those logs
+bounded: when the process's own stdout or stderr is a derived log path's exact
+inode and that file exceeds 64 MiB, it is renamed to `<name>.1`, replacing the
+previous generation. The run keeps writing to the renamed inode, and the
+supervisor opens a fresh file for the next run. Nothing is truncated, no file
+hostctl did not derive is touched, and a rotation failure never stops the
+run.
+
 **Model: scheduled one-shot.** The storage unit invokes `hostctl <class> auto`
 (§5). The process starts, acquires its locks, does bounded work, journals it,
 and exits. There is no resident process, no IPC surface, no socket, and no

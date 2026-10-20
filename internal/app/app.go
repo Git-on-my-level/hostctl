@@ -202,6 +202,14 @@ type Request struct {
 // an adapter error, and a rule honoured at only the paths someone remembered is
 // the rule that produced the empty next_actions array it exists to prevent.
 func (a *App) Run(request Request) (contract.Envelope, int) {
+	switch request.Command {
+	case "storage.auto", "storage.judge", "config.source.update":
+		// The commands derived supervisor units run keep those units' logs
+		// bounded; rotation touches only the inode this process writes to.
+		if home, err := os.UserHomeDir(); err == nil {
+			supervisor.RotateOwnLogs(home, supervisor.DerivedLogLimitBytes)
+		}
+	}
 	envelope, exit := a.run(request)
 	ensureDoctorNextAction(&envelope, request.Command)
 	for i := range envelope.NextActions {
