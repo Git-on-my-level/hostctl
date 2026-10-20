@@ -27,8 +27,35 @@ import (
 const SchemaVersion = "2.0"
 
 // CandidateMeasurementOverflow defers an unknown-size directory unit without
-// blocking a bounded batch of completely measured siblings.
+// blocking a bounded batch of completely measured siblings. A unit is of
+// unknown size when its walk overflows the entry limit or its own measurement
+// budget runs out: one slow tree must never cost every other candidate.
 const CandidateMeasurementOverflow = "candidate_measurement_overflow"
+
+// Per-candidate measurement budgets, each also bounded by the time left in
+// the planning deadline. Selection ranking spends at most a third of the
+// remaining planning time; admission gives each directory unit its own share.
+const (
+	selectionMeasureCap = 30 * time.Second
+	admissionMeasureCap = 60 * time.Second
+)
+
+// measureBudget is min(cap, remaining/divisor) of the parent's deadline.
+func measureBudget(parent context.Context, cap time.Duration, divisor int64) (context.Context, context.CancelFunc) {
+	budget := cap
+	if deadline, ok := parent.Deadline(); ok {
+		if share := time.Until(deadline) / time.Duration(divisor); share < budget {
+			budget = share
+		}
+	}
+	return context.WithTimeout(parent, budget)
+}
+
+// ownBudgetExpired is true when a measurement stopped because its own budget
+// ran out while the parent deadline is still live.
+func ownBudgetExpired(parent context.Context, err error) bool {
+	return err != nil && parent.Err() == nil && errors.Is(err, context.DeadlineExceeded)
+}
 
 const classPlanTimeout = 2 * time.Minute
 
@@ -401,11 +428,13 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			// administrative actions retain their existing per-entry form.
 			planDirectoryUnit := class.Handler == "worktree_artifacts" || class.Handler == "bounded_tree" || destroysWorktree
 			if planDirectoryUnit {
-				actions, err = expandRootContextUsing(ctx, className, path, &report, measure)
+				unitCtx, cancelUnit := measureBudget(ctx, admissionMeasureCap, 2)
+				actions, err = expandRootContextUsing(unitCtx, className, path, &report, measure)
+				cancelUnit()
 			} else {
 				actions, err = expandContext(ctx, className, path, &report)
 			}
-			if planDirectoryUnit && boundedfs.EntryLimit(err) {
+			if planDirectoryUnit && (boundedfs.EntryLimit(err) || ownBudgetExpired(ctx, err)) {
 				// Unknown total bytes cannot fit a finite byte ceiling. Defer
 				// this whole candidate and keep planning its smaller siblings.
 				limitClass(&artifact, className, CandidateMeasurementOverflow)
@@ -587,7 +616,14 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			if err := ctx.Err(); err != nil {
 				return Artifact{}, fmt.Errorf("class %s recovery planning: %w", className, err)
 			}
-			actions, err := expandRootContextUsing(ctx, className, target.Path, &report, measure)
+			unitCtx, cancelUnit := measureBudget(ctx, admissionMeasureCap, 2)
+			actions, err := expandRootContextUsing(unitCtx, className, target.Path, &report, measure)
+			cancelUnit()
+			if boundedfs.EntryLimit(err) || ownBudgetExpired(ctx, err) {
+				limitClass(&artifact, className, CandidateMeasurementOverflow)
+				countDeferredCandidates(&artifact, className, CandidateMeasurementOverflow, []string{target.Path}, map[string]struct{}{target.Path: {}})
+				continue
+			}
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s recovery %s: %w", className, target.Path, err)
 			}
@@ -682,16 +718,28 @@ func selectionSizesUsing(ctx context.Context, candidates []eval.Candidate, class
 	sizes := make(map[string]int64, len(candidates))
 	measureTree := order == selectionOrderLargest && eligibility == "auto" &&
 		class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" && class.Age.Source == "self"
+	// Ranking grants no removal authority, so it may use lower bounds, but it
+	// must not spend the deadline admission needs. The whole sizing phase gets
+	// at most a third of the remaining planning time.
+	phase, cancelPhase := measureBudget(ctx, 1<<62, 3)
+	defer cancelPhase()
 	for _, candidate := range candidates {
 		size := candidate.SizeBytes
-		if measureTree {
-			measured, err := measure(ctx, candidate.Path)
-			if err != nil && !boundedfs.EntryLimit(err) {
+		if measureTree && phase.Err() == nil {
+			one, cancelOne := measureBudget(phase, selectionMeasureCap, 1)
+			measured, err := measure(one, candidate.Path)
+			cancelOne()
+			switch {
+			case err == nil, boundedfs.EntryLimit(err):
+				// A lower bound may rank candidates, but admission below requires
+				// a complete measurement before charging the byte budget.
+				size = measured
+			case ownBudgetExpired(ctx, err):
+				// Too slow to rank: keep the evaluation's lower bound. Admission
+				// measures it again under its own budget, or defers it.
+			default:
 				return nil, fmt.Errorf("measure %s: %w", candidate.Path, err)
 			}
-			// A lower bound may rank candidates, but admission below requires
-			// a complete measurement before charging the byte budget.
-			size = measured
 		}
 		sizes[candidate.Path] = size
 	}

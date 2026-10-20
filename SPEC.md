@@ -3052,6 +3052,13 @@ complete tree and fails closed, including inside generated stores.
 Directory-unit admission requires complete apparent-byte sizing. An entry-limit
 overflow defers the whole candidate as `candidate_measurement_overflow`; a measured
 lower bound must never be charged as its complete size under `max_bytes_gib`.
+A measurement that exhausts its own budget is the same unknown size and is
+deferred the same way. Each directory unit gets at most 60 seconds, or half
+the remaining planning time if that is less. Ranking measurements together
+spend at most a third of it, and a candidate too slow to rank keeps its
+evaluation's lower bound for ordering. One slow tree therefore defers itself
+and never fails the plan for every sibling. Only the planning deadline itself
+remains a whole-plan failure.
 Measurement overflow does not prevent promotion of a bounded batch containing
 complete smaller siblings. Its reason remains in batch stop reasons, per-class
 `deferred_reasons` counts and maintenance receipt gate counts. This is bounded
