@@ -1410,6 +1410,11 @@
       "meaning": "A mutating storage apply completed removals, but its reclaimed-byte accounting and observed free-space change disagree beyond tolerance. A positive estimated_measurements count labels accounting as a lower bound; in that case only a lower bound exceeding observed reclaim produces this warning. On copy-on-write filesystems clones, purgeable space, snapshots, and concurrent writers move these numbers independently.",
       "remediation": "Read both byte counts and estimated_measurements; a positive count means measured_reclaimed_bytes is a lower bound. Verify free space independently if the observed number matters, and treat the journal as the record of what was removed, not of what became free."
     },
+    "reclaim_shared_extents": {
+      "kind": "warning",
+      "meaning": "Applied removals in the named classes measured at least 1 GiB, every one answered its private (unshared) size, and those private bytes were under a quarter of the measured bytes. The removed files were mostly copy-on-write clones whose extents survive in another file, so the run freed far less than measured_reclaimed_bytes.",
+      "remediation": "Read each class's measured_private_bytes against measured_reclaimed_bytes. Reclaiming such a class mostly re-deletes clones of a surviving template; reclaim the template or the cloned originals instead, or lower the class's priority. Classes with any unanswered private size are never named here."
+    },
     "requirement_invalid": {
       "kind": "error",
       "meaning": "A --require expression is syntactically malformed: it is missing the capability.constraint=value shape or its value is not exact JSON.",

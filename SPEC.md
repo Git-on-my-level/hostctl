@@ -630,6 +630,22 @@ agreement is not a property an honest run can promise. A disagreement beyond
 tolerance MUST be reported, with both numbers, as the
 `reclaim_measurement_divergence` warning on an otherwise successful run.
 
+Where the filesystem can say how much of a file no clone shares, apply asks it
+in the same bounded walk that measures the action and reports the answer as the
+action's `measured_private_bytes`: the part of `measured_bytes` removal can
+free. On APFS this is the per-file private size attribute; a volume or
+platform that does not answer leaves the field absent, never zero. Summaries
+add `measured_private_reclaimed_bytes` over answering actions and
+`private_unmeasured_actions` counting the rest, so "did not ask" stays distinct
+from "nothing was private". An estimated (entry-limit) measurement, a moved
+archive, or any incomplete walk has no private answer. Divergence details carry
+both figures. When a class's applied removals measure at least 1 GiB, every one
+answered, and their private bytes are under a quarter of the measured bytes,
+the run MUST name that class in a `reclaim_shared_extents` warning: it is
+deleting clones of something that survives, and a green run that freed little
+is the failure this specification exists to make loud. Private bytes are
+evidence only; they change no budget, ordering, admission or exit status.
+
 ### 7.1 The whole-host fan-out
 
 `hostctl doctor` answers one question — does this host satisfy every

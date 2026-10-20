@@ -219,7 +219,7 @@
           },
           "discarded_ignored_credentials": {"type": "integer", "minimum": 0},
           "discarded_ignored_symlinks": {"type": "integer", "minimum": 0},
-          "measurement_estimated": {"type": "boolean", "description": "measured_bytes is an estimated lower bound after entry-limit overflow; journal detail carries the same label"},
+          "measurement_estimated": {"type": "boolean", "description": "measured_bytes is an estimated lower bound after entry-limit overflow; journal detail carries the same label"}, "measured_private_bytes": {"type": "integer", "minimum": 0, "description": "Bytes of measured_bytes that no clone shares, as answered by the filesystem; absent when it did not answer"},
           "measured_bytes": {
             "type": "integer",
             "minimum": 0
@@ -267,7 +267,7 @@
         },
         "discarded_ignored_credentials": {"type": "integer", "minimum": 0},
         "discarded_ignored_symlinks": {"type": "integer", "minimum": 0},
-        "estimated_measurements": {"type": "integer", "minimum": 0, "description": "Number of applied actions contributing estimated lower bounds; when positive measured_reclaimed_bytes is a lower bound"},
+        "estimated_measurements": {"type": "integer", "minimum": 0, "description": "Number of applied actions contributing estimated lower bounds; when positive measured_reclaimed_bytes is a lower bound"}, "measured_private_reclaimed_bytes": {"type": "integer", "minimum": 0, "description": "Sum of measured_private_bytes over applied actions that answered it"}, "private_unmeasured_actions": {"type": "integer", "minimum": 0, "description": "Applied actions whose private size was not answered; when positive measured_private_reclaimed_bytes covers only the rest"},
         "measured_reclaimed_bytes": {
           "type": "integer",
           "minimum": 0
