@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"sort"
+	"strings"
 
 	"hostctl/internal/config"
 	"hostctl/internal/storage/eval"
@@ -43,6 +44,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		return Artifact{}, fmt.Errorf("storage prescription is absent")
 	}
 
+	artifact = deferOverlappingCandidateGroups(artifact)
 	selectedRoots := make(map[string]map[string]struct{}, len(artifact.StorageClasses))
 	for _, action := range artifact.Actions {
 		if selectedRoots[action.Class] == nil {
@@ -120,7 +122,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		}
 		for _, reason := range progress.StopReasons {
 			switch reason {
-			case "max_action_items", "max_action_bytes", CandidateMeasurementOverflow:
+			case "max_action_items", "max_action_bytes", CandidateMeasurementOverflow, CandidateOverlapsSelection:
 				// Complete siblings can make progress while these candidates
 				// wait for a fresh, independently bounded run.
 			case "candidate_exceeds_limit":
@@ -216,4 +218,91 @@ func addBatchBytes(left, right int64) (int64, bool) {
 		return left, false
 	}
 	return left + right, true
+}
+
+// CandidateOverlapsSelection defers a candidate whose root nests with a
+// candidate another class already holds in this batch.
+const CandidateOverlapsSelection = "candidate_overlaps_selection"
+
+// deferOverlappingCandidateGroups keeps batch candidate groups disjoint (§6.1).
+// worktree_reclaim and worktree_artifacts may legitimately select nested
+// paths (§6), and each stays independently eligible. One batch must not charge
+// the same bytes twice or plan a removal inside another, so walking groups in
+// the batch's own selection order, a group nested with an already kept group
+// of another class is deferred: it stays eligible, and the next run's fresh
+// evaluation decides whether anything remains. No class is ranked above
+// another; the order is the one the plan already recorded.
+func deferOverlappingCandidateGroups(artifact Artifact) Artifact {
+	type group struct {
+		class, root string
+		actions     []Action
+	}
+	var groups []group
+	for start := 0; start < len(artifact.Actions); {
+		end := start + 1
+		for end < len(artifact.Actions) && artifact.Actions[end].Class == artifact.Actions[start].Class && artifact.Actions[end].CandidateRoot == artifact.Actions[start].CandidateRoot {
+			end++
+		}
+		groups = append(groups, group{artifact.Actions[start].Class, artifact.Actions[start].CandidateRoot, artifact.Actions[start:end]})
+		start = end
+	}
+	nested := func(a, b string) bool {
+		return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/") || strings.HasPrefix(b, strings.TrimSuffix(a, "/")+"/")
+	}
+	var kept []group
+	var actions []Action
+	dropped := false
+	for _, g := range groups {
+		overlaps := false
+		for _, k := range kept {
+			if k.class != g.class && nested(k.root, g.root) {
+				overlaps = true
+				break
+			}
+		}
+		if !overlaps {
+			kept = append(kept, g)
+			actions = append(actions, g.actions...)
+			continue
+		}
+		if !dropped {
+			artifact.ClassCounts = cloneClassCounts(artifact.ClassCounts)
+			artifact.Limits.Reasons = append([]string(nil), artifact.Limits.Reasons...)
+			dropped = true
+		}
+		counts := artifact.ClassCounts[g.class]
+		counts.PlannedActions -= len(g.actions)
+		counts.PlannedCandidates--
+		artifact.ClassCounts[g.class] = counts
+		artifact.Limits.PlannedActionBytes -= CandidateGroupBytes(g.actions)
+		limitClass(&artifact, g.class, CandidateOverlapsSelection)
+		counts = artifact.ClassCounts[g.class]
+		if counts.DeferredReasons == nil {
+			counts.DeferredReasons = map[string]int{}
+		}
+		counts.DeferredReasons[CandidateOverlapsSelection]++
+		artifact.ClassCounts[g.class] = counts
+	}
+	if !dropped {
+		return artifact
+	}
+	artifact.Actions = actions
+	artifact.Limits.PlannedActionItems = len(actions)
+	return artifact
+}
+
+func cloneClassCounts(in map[string]ClassCounts) map[string]ClassCounts {
+	out := make(map[string]ClassCounts, len(in))
+	for name, counts := range in {
+		counts.TruncationReasons = append([]string(nil), counts.TruncationReasons...)
+		if counts.DeferredReasons != nil {
+			reasons := make(map[string]int, len(counts.DeferredReasons))
+			for k, v := range counts.DeferredReasons {
+				reasons[k] = v
+			}
+			counts.DeferredReasons = reasons
+		}
+		out[name] = counts
+	}
+	return out
 }

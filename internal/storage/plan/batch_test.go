@@ -126,3 +126,67 @@ func TestPromoteBoundedBatchStillFailsOnAnUnreadableDeferredRoot(t *testing.T) {
 		t.Fatal("an unreadable deferred root was accepted")
 	}
 }
+
+// A whole worktree and an artifact inside it may both be eligible, in two
+// classes. One batch holds the first in its selection order and defers the
+// nested one, instead of failing apply's disjointness check.
+func TestPromoteBoundedBatchDefersNestedCandidateOfAnotherClass(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "w")
+	inner := filepath.Join(worktree, ".venv")
+	other := filepath.Join(root, "x", ".venv")
+	waiting := filepath.Join(root, "y", ".venv")
+	for _, path := range []string{inner, other, waiting} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	artifact := Artifact{
+		SchemaVersion:  SchemaVersion,
+		StorageClasses: []string{"artifacts", "worktrees"},
+		ClassCounts: map[string]ClassCounts{
+			"artifacts": {MatchedCandidates: 3, EligibleCandidates: 3, PlannedCandidates: 2, PlannedActions: 2, Truncated: true, TruncationReasons: []string{"max_action_items"}},
+			"worktrees": {MatchedCandidates: 1, EligibleCandidates: 1, PlannedCandidates: 1, PlannedActions: 1, TruncationReasons: []string{}},
+		},
+		Actions: []Action{
+			{Class: "worktrees", CandidateRoot: worktree, Path: worktree, Operation: "remove_directory", Metadata: Metadata{SizeBytes: 100}},
+			{Class: "artifacts", CandidateRoot: inner, Path: inner, Operation: "remove_directory", Metadata: Metadata{SizeBytes: 10}},
+			{Class: "artifacts", CandidateRoot: other, Path: other, Operation: "remove_directory", Metadata: Metadata{SizeBytes: 5}},
+		},
+		Limits: Limits{MaxActionItems: 2, MaxActionBytes: 1024, PlannedActionItems: 3, PlannedActionBytes: 115, Truncated: true, Reasons: []string{"max_action_items"}},
+	}
+	artifact.selectionOrder = selectionOrderLargest
+	digest, err := digestWithoutArtifactDigest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Digest = digest
+	handler := config.HandlerParameters{SubActions: []config.SubAction{}}
+	storage := &config.Storage{Classes: map[string]config.Class{"artifacts": {Handler: "worktree_artifacts", HandlerParameters: handler}, "worktrees": {Handler: "worktree_reclaim", HandlerParameters: handler}}}
+	reports := map[string]eval.Report{
+		"artifacts": {State: "healthy", Candidates: []eval.Candidate{{Path: inner, SizeBytes: 10}, {Path: other, SizeBytes: 5}, {Path: waiting, SizeBytes: 7}}},
+		"worktrees": {State: "healthy", Candidates: []eval.Candidate{{Path: worktree, SizeBytes: 100}}},
+	}
+	sourceCounts := artifact.ClassCounts["artifacts"]
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatalf("nested candidates of two classes failed promotion: %v", err)
+	}
+	if len(batch.Actions) != 2 || batch.Actions[0].CandidateRoot != worktree || batch.Actions[1].CandidateRoot != other {
+		t.Fatalf("batch actions = %+v", batch.Actions)
+	}
+	progress := batch.Batch.Classes["artifacts"]
+	if progress.SelectedCandidates != 1 || progress.DeferredCandidates != 2 {
+		t.Fatalf("artifacts progress = %+v", progress)
+	}
+	found := false
+	for _, reason := range batch.Batch.StopReasons {
+		found = found || reason == CandidateOverlapsSelection
+	}
+	if !found {
+		t.Fatalf("stop reasons %v lack %s", batch.Batch.StopReasons, CandidateOverlapsSelection)
+	}
+	if got := artifact.ClassCounts["artifacts"]; got.PlannedCandidates != sourceCounts.PlannedCandidates || len(artifact.Actions) != 3 || len(artifact.Limits.Reasons) != 1 {
+		t.Fatal("promotion mutated its source artifact")
+	}
+}
