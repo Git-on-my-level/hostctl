@@ -180,6 +180,34 @@ type MergedWork struct {
 	GitHubPulls bool `json:"github_pulls,omitempty"`
 }
 
+// RecoveryReview names the authority asked about retained recoveries and the
+// bounds on acting on its answers. It is data: the reader is shipped here.
+type RecoveryReview struct {
+	AuthorityID         string   `json:"authority_id"`
+	Workspace           string   `json:"workspace"`
+	SubjectRef          string   `json:"subject_ref"`
+	Document            string   `json:"document"`
+	RegenerableNames    []string `json:"regenerable_names"`
+	MaxItems            int      `json:"max_items,omitempty"`
+	DecisionMaxAgeHours int      `json:"decision_max_age_hours,omitempty"`
+}
+
+// EffectiveMaxItems is the number of new asks one judge run may file.
+func (r RecoveryReview) EffectiveMaxItems() int {
+	if r.MaxItems == 0 {
+		return 10
+	}
+	return r.MaxItems
+}
+
+// EffectiveDecisionMaxAgeHours bounds how long an answer authorises action.
+func (r RecoveryReview) EffectiveDecisionMaxAgeHours() int {
+	if r.DecisionMaxAgeHours == 0 {
+		return 24
+	}
+	return r.DecisionMaxAgeHours
+}
+
 type Destroy struct {
 	IgnoredDisposal string   `json:"ignored_disposal,omitempty"`
 	Scope           string   `json:"scope"`
@@ -217,6 +245,10 @@ type Destroy struct {
 	// a removal that cannot produce that bundle fails closed and keeps the
 	// tree. Zero (the default) keeps such trees forever, as before.
 	UniqueWorkSalvageAfterHours int `json:"unique_work_salvage_after_hours,omitempty"`
+	// RecoveryReview lets a named decider release retained recoveries: whole
+	// worktrees salvage kept because they held unique work. Omission keeps
+	// every retained recovery until someone removes it by hand.
+	RecoveryReview *RecoveryReview `json:"recovery_review,omitempty"`
 }
 
 type ActiveClaim struct {
@@ -838,7 +870,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
-		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours"}},
+		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours", "recovery_review"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote", "merged_work"}},
 		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds"}},
@@ -866,6 +898,23 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 			checkIntegers(c, object, path, "salvage_ignored_max_bytes")
 			if raw, present := object["salvage_ignored_max_bytes"]; present && (raw == float64(0) || raw == int64(0) || raw == nil) {
 				c.add("config_value_out_of_range", "salvage_ignored_max_bytes must be positive when present", path+"/salvage_ignored_max_bytes", raw)
+			}
+			if raw, present := object["recovery_review"]; present {
+				review, ok := raw.(map[string]any)
+				reviewPath := path + "/recovery_review"
+				if !ok {
+					c.add("config_type_invalid", "recovery_review must be an object", reviewPath, safeValue(raw))
+				} else {
+					rejectUnknown(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document", "regenerable_names", "max_items", "decision_max_age_hours")
+					requireKeys(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document", "regenerable_names")
+					checkStrings(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document")
+					checkIntegers(c, review, reviewPath, "max_items", "decision_max_age_hours")
+					for _, key := range []string{"max_items", "decision_max_age_hours"} {
+						if v, present := review[key]; present && (v == nil || v == float64(0) || v == int64(0)) {
+							c.add("config_value_out_of_range", key+" must be positive when present", reviewPath+"/"+key, v)
+						}
+					}
+				}
 			}
 			if raw, present := object["unique_work_salvage_after_hours"]; present {
 				if raw == nil {
@@ -1337,6 +1386,22 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			for i, pattern := range class.Destroy.IgnorableUntracked {
 				check(!validUntrackedPattern(pattern), "config_value_invalid", fmt.Sprintf("class %s destroy.ignorable_untracked entry must be a literal relative artifact path or *.marker, without .. or absolute form", name), fmt.Sprintf("%s/destroy/ignorable_untracked/%d", classPath, i), pattern)
 			}
+		}
+		if class.Destroy != nil && class.Destroy.RecoveryReview != nil {
+			r := class.Destroy.RecoveryReview
+			reviewPath := classPath + "/destroy/recovery_review"
+			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree" || class.Judgment == nil || class.Destroy.Salvage != "patch" || class.Destroy.SalvageRoot == "", "config_value_invalid", fmt.Sprintf("class %s destroy.recovery_review applies only to judged whole-worktree reclaim with patch salvage", name), reviewPath, nil)
+			check(r.AuthorityID != "anx", "config_value_invalid", fmt.Sprintf("class %s recovery_review.authority_id must name a shipped reader (anx)", name), reviewPath+"/authority_id", r.AuthorityID)
+			check(!safeName(r.Workspace), "config_name_invalid", fmt.Sprintf("class %s recovery_review.workspace must be a safe name", name), reviewPath+"/workspace", r.Workspace)
+			check(!strings.HasPrefix(r.SubjectRef, "card:") || !safeName(strings.TrimPrefix(r.SubjectRef, "card:")), "config_value_invalid", fmt.Sprintf("class %s recovery_review.subject_ref must be card:<slug>", name), reviewPath+"/subject_ref", r.SubjectRef)
+			check(!filepath.IsAbs(r.Document) || filepath.Clean(r.Document) != r.Document || r.Document == "/", "config_value_invalid", fmt.Sprintf("class %s recovery_review.document must be a canonical absolute path", name), reviewPath+"/document", r.Document)
+			check(class.Destroy.SalvageRoot != "" && (r.Document == class.Destroy.SalvageRoot || strings.HasPrefix(r.Document, strings.TrimSuffix(class.Destroy.SalvageRoot, "/")+"/")), "config_value_invalid", fmt.Sprintf("class %s recovery_review.document must not lie inside the salvage root it reviews", name), reviewPath+"/document", r.Document)
+			check(len(r.RegenerableNames) == 0 || len(r.RegenerableNames) > 32 || hasDuplicates(r.RegenerableNames), "config_value_invalid", fmt.Sprintf("class %s recovery_review.regenerable_names must list 1 to 32 unique names", name), reviewPath+"/regenerable_names", nil)
+			for i, n := range r.RegenerableNames {
+				check(!safeName(n), "config_name_invalid", fmt.Sprintf("class %s recovery_review.regenerable_names entry must be a safe basename", name), fmt.Sprintf("%s/regenerable_names/%d", reviewPath, i), n)
+			}
+			check(r.MaxItems < 0 || r.MaxItems > 20, "config_value_out_of_range", fmt.Sprintf("class %s recovery_review.max_items must be between 1 and 20", name), reviewPath+"/max_items", r.MaxItems)
+			check(r.DecisionMaxAgeHours < 0 || r.DecisionMaxAgeHours > 168, "config_value_out_of_range", fmt.Sprintf("class %s recovery_review.decision_max_age_hours must be between 1 and 168", name), reviewPath+"/decision_max_age_hours", r.DecisionMaxAgeHours)
 		}
 		if class.Destroy != nil && class.Destroy.UniqueWorkSalvageAfterHours != 0 {
 			check(class.Destroy.UniqueWorkSalvageAfterHours < 0 || class.Destroy.UniqueWorkSalvageAfterHours > 8760, "config_value_out_of_range", fmt.Sprintf("class %s destroy.unique_work_salvage_after_hours must be between 1 and 8760", name), classPath+"/destroy/unique_work_salvage_after_hours", class.Destroy.UniqueWorkSalvageAfterHours)

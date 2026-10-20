@@ -1202,10 +1202,11 @@ be stripped from one without invalidating it. The member is omitted entirely
 when no review class contributed, so plans built before the mechanism digest
 identically.
 
-`auto` has no acknowledgement flag, in any form. §5 already requires that it
-consider only `eligibility: auto` classes and never treat absence of a human as
-approval — which a stored signature from an earlier sitting would quietly
-become.
+`auto` takes no review sheet. A sheet is a 24-hour signature over a whole
+candidate list, and `auto` never treats absence of a human as approval. Unattended
+action on a person's answer exists, but only through §11.6: an answer that is
+attributable, bound to the exact state judged, fresh, and re-derived before
+acting.
 
 Capabilities: `free_space`, `growth_rate`, `class_plan`, `class_apply`,
 `worktree_reclaim`, `clone_backed_copy`.
@@ -1725,7 +1726,8 @@ through existing descriptors survive there. Native move failure or timeout is
 reported as uncertain mutation with the recovery path. Cross-filesystem moves
 are refused; no copy-and-delete fallback is permitted. Relocation reports zero
 disk bytes reclaimed. Without a recovery destination these trees stay in place.
-Recovery trees MUST remain registered and MUST NOT be automatically deleted.
+Recovery trees MUST remain registered and MUST NOT be automatically deleted
+except as an authorised decision under §11.6 allows.
 Each published bundle contains `.hostctl-retained-worktree`; every storage
 removal refuses targets within such a bundle or containing that marker under a
 bounded probe. Restoring recovery trees uses native worktree move.
@@ -2284,6 +2286,101 @@ refusal, and 4 for a non-ready config. A failed model run never publishes a
 model reclaim; host-decided reclaims are published as described above.
 This is a new admission protocol, not a claim of parity with another tool; real
 host comparison evidence remains governed by §3.
+
+### 11.6 Authorised action and retained-recovery review
+
+**The principle.** hostctl does not decide what is worth keeping. A decider
+does: a person, a model, or a prescription for content that is never unique
+work. hostctl's job is to make any decider's answer safe to act on, including
+unattended. An answer authorises action when, and only while, it is:
+
+- **attributable** — it names its decider, as recorded by the authority that
+  carried it. It is never inferred from the account running hostctl, and a
+  request cannot answer itself;
+- **bound** — it names the exact thing it judged: path, device and inode, and a
+  digest of the state the decider saw (§11.5's state digest). Any change voids
+  it;
+- **fresh** — it is younger than a prescribed bound, so a stale answer cannot
+  become a standing order.
+
+Before acting, hostctl re-derives every fact the answer depended on from live
+state, probes open handles, refuses on anything it cannot establish, and
+records in the frozen plan who authorised what. These four properties are the
+invariant. Mechanisms that satisfy them may be added without new prohibitions;
+mechanisms that do not are not authorisation. The review-sheet path (§11) is
+the attended instance; this section is the first unattended one.
+
+**Retained recoveries.** Judged salvage (§11.5) moves a tree that held unique
+work intact under the class salvage root and marks its bundle with
+`.hostctl-retained-worktree`. The marker protects the recovery from every class.
+Without a decider it is kept forever, and on a busy agent host that is a leak:
+recoveries are whole checkouts plus their build output.
+
+A judged whole-worktree class with patch salvage MAY declare
+`destroy.recovery_review`:
+
+- `authority_id` — the shipped reader that carries questions and answers. The
+  only value is `anx`.
+- `workspace`, `subject_ref` — where the authority files the question
+  (`card:<slug>`).
+- `document` — where `storage judge` records requests and answers. It is
+  evidence, not desired state, and MUST lie outside the salvage root.
+- `regenerable_names` — 1 to 32 basenames of regenerable artifact directories.
+- `max_items` (1–20, default 10) — new questions per judge run.
+- `decision_max_age_hours` (1–168, default 24) — how long an answer authorises
+  action.
+
+**Two authorities, split by what is unique.** A directory inside a recovery
+whose basename is in `regenerable_names`, that Git ignores and that holds no
+tracked path, is not unique work. The prescription authorises removing it, and
+plans do so without asking (`recovery_artifact` scope). Whether the rest of the
+recovery may go is a question for the decider. `storage judge` asks it only
+after the regenerable artifacts are gone, because removing them changes the
+tree and would void an earlier answer. Until then it counts the recovery as
+`awaiting_strip`. The question offers exactly **Reclaim** and **Keep**. It
+states the recovery's branch (or detached HEAD), unique commits and size, and
+lists every other ignored path, because those are the only content a reclaim
+loses: commits stay reachable and untracked files stay in the bundle. An answer that is not
+exactly one offered option is `unclear` and authorises nothing.
+
+**Judge.** For each such class, `storage judge` binds every recovery to its
+live state, carries forward a request only while that state is unchanged,
+reads answers to open requests, and files new requests up to `max_items`. A
+removal answer that expired unused is asked again; Keep, unclear, and closed
+requests stand until the tree changes. The pass is reported under
+`recovery_reviews` with its counts. A document judge cannot read is never
+overwritten, so recorded answers survive. Any incomplete pass emits
+`recovery_review_incomplete` and marks the run limited. Judge removes nothing.
+
+**Plan and apply.** Plan projection, in `auto` and `plan` alike, turns
+authorised recoveries into `recovery` actions and regenerable artifacts into
+`recovery_artifact` actions. Each is a single directory removal that is its own
+candidate, budgeted like any other, and backed by a `recovery_authorizations`
+entry inside the plan digest. That member is omitted when empty, so other plans
+digest as before. Plan validation refuses a recovery action without a matching
+entry or outside a destroy-authorised worktree class. Immediately before acting,
+apply requires all of the following, or skips the candidate:
+
+- the class still prescribes the review;
+- the target is a recovery directly under its salvage root;
+- for a reclaim, the recorded answer is the one the plan was built from and is
+  still attributable, bound and fresh;
+- for an artifact, it is still an ignored, untracked, prescribed name;
+- nothing holds the target or the recovery's registration open.
+
+The marker protection is narrowed only for that exact recovery.
+
+A reclaim never force-removes. It deletes an untracked file only where the
+bundle holds a copy whose digest matches the manifest and the live file. If no
+branch, tag, remote or hostctl ref contains HEAD, it first creates
+`refs/hostctl/recovered/<bundle>`, so the commits outlive the worktree. It then
+requires the tree to be clean. It removes the worktree with native
+`git worktree remove`, then clears the bundle marker, so the manifest and
+patches become an ordinary salvage bundle with the normal retention. Any
+failure keeps the recovery and its marker.
+
+Both platforms run the same protocol. The authority reader is a bounded
+subprocess with a closed result vocabulary, and no GUI approval is involved.
 
 
 ## 12. Scheduling and self-management

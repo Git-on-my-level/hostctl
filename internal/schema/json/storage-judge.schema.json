@@ -104,6 +104,97 @@
           }
         }
       }
+    },
+    "recovery_reviews": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "class",
+          "document",
+          "recoveries",
+          "malformed_bundles",
+          "unbound",
+          "asked",
+          "answered",
+          "pending",
+          "unclear",
+          "closed",
+          "deferred",
+          "read_errors",
+          "file_errors",
+          "written",
+          "limited",
+          "awaiting_strip"
+        ],
+        "properties": {
+          "class": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string"
+          },
+          "recoveries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "malformed_bundles": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unbound": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "asked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "answered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unclear": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "closed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deferred": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "read_errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "file_errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "written": {
+            "type": "boolean"
+          },
+          "limited": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1
+          },
+          "awaiting_strip": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
     }
   }
 }

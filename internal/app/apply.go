@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hostctl/internal/judgment"
+	"hostctl/internal/recovery"
 	"hostctl/internal/removalrefusal"
 	"hostctl/internal/storage/darwinapfs"
 	"io"
@@ -652,7 +653,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							if verdict.safe {
 								verdict = a.applyTimeClaimVerdictAwaitingFresh(current, action.Class, action.CandidateRoot, budget.Deadline)
 							}
-							if verdict.safe {
+							if verdict.safe && storageplan.IsRecoveryScope(action.Scope) {
+								verdict = a.recoveryApplyVerdict(applyParent, current, artifact, action)
+							} else if verdict.safe {
 								if !classFound {
 									verdict = applySafetyVerdict{reason: "apply_candidate_recheck: class is absent from the current prescription"}
 								} else if class.Retention == nil || (class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree") {
@@ -666,7 +669,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									}
 								}
 							}
-							if verdict.safe {
+							if verdict.safe && !storageplan.IsRecoveryScope(action.Scope) {
 								if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 									leftover, leftoverErr := vcs.UnregisteredLeftover(action.CandidateRoot)
 									if leftoverErr != nil {
@@ -769,133 +772,141 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									return directoryRemovalFailure(err)
 								}
 							}
-							probeTimeout := applyStageTimeout(false, budget.Deadline.Sub(a.Now()))
-							probeCtx, cancelProbe := applyDeadlineContext(applyParent, probeTimeout)
-							linked, linkErr := vcs.IsLinkedWorktreeContext(probeCtx, action.Path)
-							if linkErr != nil {
-								cancelProbe()
-								cancelRemove()
-								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-								if isApplyTimeout(linkErr) {
-									report.Reason = applyTimeoutReason("linked-worktree probe", linkErr)
-								} else {
-									report.Reason = fmt.Sprintf("linked-worktree marker could not be examined: %v", linkErr)
+							if storageplan.IsRecoveryScope(action.Scope) {
+								// A recovery is removed the way salvage would have removed it, never
+								// by rm; an artifact inside one keeps the directory-unit removal.
+								if action.Scope == storageplan.ScopeRecovery {
+									doRemove = func(path string) error { return recovery.Remove(removeCtx, path) }
 								}
-								break
-							}
-							if linked {
-								registered, regErr := vcs.IsRegisteredLinkedContext(probeCtx, action.Path)
-								if regErr != nil {
+							} else {
+								probeTimeout := applyStageTimeout(false, budget.Deadline.Sub(a.Now()))
+								probeCtx, cancelProbe := applyDeadlineContext(applyParent, probeTimeout)
+								linked, linkErr := vcs.IsLinkedWorktreeContext(probeCtx, action.Path)
+								if linkErr != nil {
 									cancelProbe()
 									cancelRemove()
 									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-									if isApplyTimeout(regErr) {
-										report.Reason = applyTimeoutReason("linked-worktree registry probe", regErr)
+									if isApplyTimeout(linkErr) {
+										report.Reason = applyTimeoutReason("linked-worktree probe", linkErr)
 									} else {
-										report.Reason = fmt.Sprintf("git worktree registry could not be examined: %v", regErr)
+										report.Reason = fmt.Sprintf("linked-worktree marker could not be examined: %v", linkErr)
 									}
 									break
 								}
-								if !registered {
-									reclaimDestroy := false
-									if current.Storage != nil {
-										if c, ok := current.Storage.Classes[action.Class]; ok {
-											reclaimDestroy = c.Handler == "worktree_reclaim" && c.Destroy != nil && c.Destroy.Scope == "worktree"
-										}
-									}
-									leftover := false
-									var leftoverErr error
-									if reclaimDestroy {
-										leftover, leftoverErr = vcs.UnregisteredLeftoverContext(probeCtx, action.Path)
-									}
-									if leftoverErr != nil {
+								if linked {
+									registered, regErr := vcs.IsRegisteredLinkedContext(probeCtx, action.Path)
+									if regErr != nil {
 										cancelProbe()
 										cancelRemove()
 										report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-										if isApplyTimeout(leftoverErr) {
-											report.Reason = applyTimeoutReason("leftover-worktree probe", leftoverErr)
+										if isApplyTimeout(regErr) {
+											report.Reason = applyTimeoutReason("linked-worktree registry probe", regErr)
 										} else {
-											report.Reason = fmt.Sprintf("leftover worktree shape could not be examined: %v", leftoverErr)
+											report.Reason = fmt.Sprintf("git worktree registry could not be examined: %v", regErr)
 										}
 										break
 									}
-									if !leftover {
-										cancelProbe()
-										cancelRemove()
-										report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-										report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
-										break
-									}
-									// Missing registration cannot establish recoverable work. Never
-									// let an old plan authorize rm of an unregistered tree.
-									doRemove = func(string) error { return fmt.Errorf("worktree registration is absent; worktree kept") }
-								} else {
-									judged := false
-									if current.Storage != nil {
-										if c, ok := current.Storage.Classes[action.Class]; ok {
-											judged = c.Judgment != nil
+									if !registered {
+										reclaimDestroy := false
+										if current.Storage != nil {
+											if c, ok := current.Storage.Classes[action.Class]; ok {
+												reclaimDestroy = c.Handler == "worktree_reclaim" && c.Destroy != nil && c.Destroy.Scope == "worktree"
+											}
 										}
-									}
-									if judged {
-										judgedRemoval = true
-										salvageRoot := ""
-										salvageOpts := vcs.SalvageOptions{AllowDeliveredRemoval: true, IgnorableUntracked: current.Storage.Classes[action.Class].Destroy.IgnorableUntracked}
-										if c := current.Storage.Classes[action.Class]; c.VcsSynced != nil {
-											salvageOpts.Remote = c.VcsSynced.Remote
+										leftover := false
+										var leftoverErr error
+										if reclaimDestroy {
+											leftover, leftoverErr = vcs.UnregisteredLeftoverContext(probeCtx, action.Path)
 										}
-										if c := current.Storage.Classes[action.Class]; c.Destroy != nil && c.Destroy.Salvage == "patch" {
-											salvageRoot = c.Destroy.SalvageRoot
-											if c.VcsSynced != nil {
+										if leftoverErr != nil {
+											cancelProbe()
+											cancelRemove()
+											report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+											if isApplyTimeout(leftoverErr) {
+												report.Reason = applyTimeoutReason("leftover-worktree probe", leftoverErr)
+											} else {
+												report.Reason = fmt.Sprintf("leftover worktree shape could not be examined: %v", leftoverErr)
+											}
+											break
+										}
+										if !leftover {
+											cancelProbe()
+											cancelRemove()
+											report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+											report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
+											break
+										}
+										// Missing registration cannot establish recoverable work. Never
+										// let an old plan authorize rm of an unregistered tree.
+										doRemove = func(string) error { return fmt.Errorf("worktree registration is absent; worktree kept") }
+									} else {
+										judged := false
+										if current.Storage != nil {
+											if c, ok := current.Storage.Classes[action.Class]; ok {
+												judged = c.Judgment != nil
+											}
+										}
+										if judged {
+											judgedRemoval = true
+											salvageRoot := ""
+											salvageOpts := vcs.SalvageOptions{AllowDeliveredRemoval: true, IgnorableUntracked: current.Storage.Classes[action.Class].Destroy.IgnorableUntracked}
+											if c := current.Storage.Classes[action.Class]; c.VcsSynced != nil {
 												salvageOpts.Remote = c.VcsSynced.Remote
 											}
-										}
-										if d := current.Storage.Classes[action.Class].Destroy; d.SalvageIgnored {
-											salvageOpts.CaptureIgnored = func(ctx context.Context, path string) (map[string][]byte, error) {
-												policy := model.IgnoredSalvage(ctx)
-												policy.Enabled, policy.MaxBytes = true, d.SalvageIgnoredMaxBytes
-												ctx = model.WithIgnoredSalvage(ctx, policy)
-												return darwinapfs.CaptureNativeIgnoredSalvage(ctx, path, d.IgnoredCopiesOf == "primary_worktree")
+											if c := current.Storage.Classes[action.Class]; c.Destroy != nil && c.Destroy.Salvage == "patch" {
+												salvageRoot = c.Destroy.SalvageRoot
+												if c.VcsSynced != nil {
+													salvageOpts.Remote = c.VcsSynced.Remote
+												}
 											}
-										}
-										salvageOpts.BeforeRemove = func(ctx context.Context, path string) error {
-											fresh, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
-											if configChanged(source, fresh) {
-												return fmt.Errorf("prescription changed during salvage")
+											if d := current.Storage.Classes[action.Class].Destroy; d.SalvageIgnored {
+												salvageOpts.CaptureIgnored = func(ctx context.Context, path string) (map[string][]byte, error) {
+													policy := model.IgnoredSalvage(ctx)
+													policy.Enabled, policy.MaxBytes = true, d.SalvageIgnoredMaxBytes
+													ctx = model.WithIgnoredSalvage(ctx, policy)
+													return darwinapfs.CaptureNativeIgnoredSalvage(ctx, path, d.IgnoredCopiesOf == "primary_worktree")
+												}
 											}
-											return a.finalWorktreeGates(ctx, held, fresh, action)
-										}
-										salvageOpts.FinalContentActivity = func(ctx context.Context, path string) error {
-											return a.finalWorktreeContentActivity(ctx, current, action)
-										}
-										if salvageRoot != "" {
-											doRemove = func(path string) error {
-												salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now(), salvageOpts)
-												salvageBundle = salvaged.Bundle
-												retainedRecovery = !salvaged.Removed
-												removalPin = salvaged.Pin
-												return err
+											salvageOpts.BeforeRemove = func(ctx context.Context, path string) error {
+												fresh, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+												if configChanged(source, fresh) {
+													return fmt.Errorf("prescription changed during salvage")
+												}
+												return a.finalWorktreeGates(ctx, held, fresh, action)
+											}
+											salvageOpts.FinalContentActivity = func(ctx context.Context, path string) error {
+												return a.finalWorktreeContentActivity(ctx, current, action)
+											}
+											if salvageRoot != "" {
+												doRemove = func(path string) error {
+													salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now(), salvageOpts)
+													salvageBundle = salvaged.Bundle
+													retainedRecovery = !salvaged.Removed
+													removalPin = salvaged.Pin
+													return err
+												}
+											} else {
+												doRemove = func(path string) error {
+													removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, salvageOpts)
+													removalPin = removed.Pin
+													return err
+												}
 											}
 										} else {
 											doRemove = func(path string) error {
-												removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, salvageOpts)
+												c := current.Storage.Classes[action.Class]
+												opts := vcs.SalvageOptions{Remote: c.VcsSynced.Remote, BeforeRemove: func(ctx context.Context, path string) error { return a.finalWorktreeGates(ctx, held, current, action) }, FinalContentActivity: func(ctx context.Context, path string) error {
+													return a.finalWorktreeContentActivity(ctx, current, action)
+												}}
+												removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, opts)
 												removalPin = removed.Pin
 												return err
 											}
 										}
-									} else {
-										doRemove = func(path string) error {
-											c := current.Storage.Classes[action.Class]
-											opts := vcs.SalvageOptions{Remote: c.VcsSynced.Remote, BeforeRemove: func(ctx context.Context, path string) error { return a.finalWorktreeGates(ctx, held, current, action) }, FinalContentActivity: func(ctx context.Context, path string) error {
-												return a.finalWorktreeContentActivity(ctx, current, action)
-											}}
-											removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, opts)
-											removalPin = removed.Pin
-											return err
-										}
 									}
 								}
+								cancelProbe()
 							}
-							cancelProbe()
 
 						}
 						if applyParent.Err() != nil || !a.Now().Before(budget.Deadline) {
@@ -907,7 +918,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							break
 						}
 						if current.Storage != nil {
-							if class := current.Storage.Classes[action.Class]; class.Judgment != nil && action.Path == action.CandidateRoot {
+							if class := current.Storage.Classes[action.Class]; class.Judgment != nil && action.Path == action.CandidateRoot && !storageplan.IsRecoveryScope(action.Scope) {
 								gate := storageeval.RecheckCandidate(action.Path, class, a.Now())
 								if !gate.Passed {
 									if cancelRemove != nil {
@@ -920,7 +931,20 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						}
 						// This complete safety walk is a gate, not an attempted
 						// removal. Budget/deadline exhaustion keeps the whole tree.
-						if err := vcs.CheckRetainedRecoveryContext(applyParent, action.Path); err != nil {
+						recoveryCheck := vcs.CheckRetainedRecoveryContext
+						if storageplan.IsRecoveryScope(action.Scope) {
+							// The marker protects recoveries from every class; an
+							// authorised recovery action passes only this narrower
+							// check for its own recovery.
+							recoveryCheck = func(ctx context.Context, path string) error {
+								root, ok := recovery.RecoveryRoot(path)
+								if !ok {
+									return errors.New("recovery action target is in no retained recovery")
+								}
+								return recovery.CheckTarget(ctx, path, root, action.Scope == storageplan.ScopeRecovery)
+							}
+						}
+						if err := recoveryCheck(applyParent, action.Path); err != nil {
 							if cancelRemove != nil {
 								cancelRemove()
 							}

@@ -6,6 +6,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/judgment"
+	"hostctl/internal/recovery"
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/supervisor"
 	"sort"
@@ -26,8 +27,19 @@ func hasAutoJudgment(s *config.Storage) bool {
 }
 
 type judgeResult struct {
-	Classes []judgeClassResult `json:"classes"`
-	Limited bool               `json:"limited"`
+	Classes         []judgeClassResult     `json:"classes"`
+	RecoveryReviews []recoveryReviewResult `json:"recovery_reviews,omitempty"`
+	Limited         bool                   `json:"limited"`
+}
+
+// recoveryReviewResult reports one class's retained-recovery review pass.
+type recoveryReviewResult struct {
+	Class    string `json:"class"`
+	Document string `json:"document"`
+	recovery.ReviewStats
+	Written bool   `json:"written"`
+	Limited bool   `json:"limited"`
+	Error   string `json:"error,omitempty"`
 }
 type judgeClassResult struct {
 	Class      string `json:"class"`
@@ -395,6 +407,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		result.Classes = append(result.Classes, classResult)
 		result.Limited = result.Limited || limited
 	}
+	a.runRecoveryReviews(storage, names, &result, &envelope)
 	envelope.Result = result
 	if result.Limited {
 		reason := "judgment host pass or max_items capped this run; remaining candidates await the next tick"
@@ -593,4 +606,60 @@ func judgeEvidenceWindow(ctx context.Context, collected []judgment.Evidence, rul
 		out.Model = append(out.Model, e)
 	}
 	return out
+}
+
+// runRecoveryReviews asks the prescribed authority about retained recoveries
+// and records the answers. It decides nothing and removes nothing: auto acts
+// later, and only on answers that are still attributable, bound and fresh.
+// A document it cannot read is never overwritten, so earlier answers survive.
+func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result *judgeResult, envelope *contract.Envelope) {
+	for _, name := range names {
+		cl := storage.Classes[name]
+		if cl.Destroy == nil || cl.Destroy.RecoveryReview == nil {
+			continue
+		}
+		review := *cl.Destroy.RecoveryReview
+		out := recoveryReviewResult{Class: name, Document: review.Document}
+		fail := func(reason string) {
+			out.Error, out.Limited = reason, true
+			result.RecoveryReviews = append(result.RecoveryReviews, out)
+			result.Limited = true
+			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "the retained-recovery review did not complete; no answer was lost and nothing was removed", map[string]any{"class": name, "reason": reason}))
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		previous, err := recovery.Read(review.Document)
+		if err != nil {
+			cancel()
+			fail("review document unreadable: " + err.Error())
+			continue
+		}
+		recoveries, malformed, err := recovery.Enumerate(ctx, cl.Destroy.SalvageRoot)
+		if err != nil {
+			cancel()
+			fail("salvage root could not be enumerated: " + err.Error())
+			continue
+		}
+		var authority recovery.Authority = recovery.ANX{Workspace: review.Workspace}
+		if a.RecoveryAuthority != nil {
+			authority = a.RecoveryAuthority(review)
+		}
+		doc, stats := recovery.Review(ctx, previous, recoveries, malformed, recovery.ReviewOptions{
+			Authority: authority, AuthorityID: review.AuthorityID, Workspace: review.Workspace, SubjectRef: review.SubjectRef,
+			RegenerableNames: review.RegenerableNames, MaxItems: review.EffectiveMaxItems(),
+			MaxAge: time.Duration(review.EffectiveDecisionMaxAgeHours()) * time.Hour, Now: a.Now(),
+		})
+		cancel()
+		out.ReviewStats = stats
+		if err := recovery.Write(review.Document, doc); err != nil {
+			fail("review document could not be written: " + err.Error())
+			continue
+		}
+		out.Written = true
+		if stats.Limited() {
+			out.Limited = true
+			result.Limited = true
+			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "some retained recoveries were not asked about or their answers could not be read this run", map[string]any{"class": name, "deferred": stats.Deferred, "unbound": stats.Unbound, "read_errors": stats.ReadErrors, "file_errors": stats.FileErrors}))
+		}
+		result.RecoveryReviews = append(result.RecoveryReviews, out)
+	}
 }

@@ -816,3 +816,95 @@ func TestCleanupGoalConfigAgreement(t *testing.T) {
 	}
 
 }
+
+func TestRecoveryReviewConfigAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := func() map[string]any {
+		return map[string]any{
+			"authority_id": "anx", "workspace": "omi", "subject_ref": "card:retained-worktrees",
+			"document": "/var/tmp/hostctl/recovery-review.json", "regenerable_names": []any{"node_modules", ".venv"},
+		}
+	}
+	names := make([]any, 33)
+	for i := range names {
+		names[i] = fmt.Sprintf("n%d", i)
+	}
+	for _, tc := range []struct {
+		name           string
+		mutate         func(map[string]any)
+		withoutSalvage bool
+		valid          bool
+	}{
+		{name: "minimal", mutate: func(map[string]any) {}, valid: true},
+		{name: "bounds", mutate: func(r map[string]any) { r["max_items"] = 20; r["decision_max_age_hours"] = 168 }, valid: true},
+		{name: "unknown_member", mutate: func(r map[string]any) { r["auto_reclaim"] = true }},
+		{name: "unshipped_authority", mutate: func(r map[string]any) { r["authority_id"] = "slack" }},
+		{name: "missing_workspace", mutate: func(r map[string]any) { delete(r, "workspace") }},
+		{name: "dot_workspace", mutate: func(r map[string]any) { r["workspace"] = ".." }},
+		{name: "subject_not_card", mutate: func(r map[string]any) { r["subject_ref"] = "thread:x" }},
+		{name: "relative_document", mutate: func(r map[string]any) { r["document"] = "review.json" }},
+		{name: "empty_names", mutate: func(r map[string]any) { r["regenerable_names"] = []any{} }},
+		{name: "dot_name", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"."} }},
+		{name: "path_name", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"a/b"} }},
+		{name: "duplicate_names", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"build", "build"} }},
+		{name: "too_many_names", mutate: func(r map[string]any) { r["regenerable_names"] = names }},
+		{name: "zero_items", mutate: func(r map[string]any) { r["max_items"] = 0 }},
+		{name: "too_many_items", mutate: func(r map[string]any) { r["max_items"] = 21 }},
+		{name: "zero_age", mutate: func(r map[string]any) { r["decision_max_age_hours"] = 0 }},
+		{name: "long_age", mutate: func(r map[string]any) { r["decision_max_age_hours"] = 169 }},
+		{name: "without_salvage", mutate: func(map[string]any) {}, withoutSalvage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				destroy := raw.(map[string]any)["destroy"].(map[string]any)
+				review := valid()
+				tc.mutate(review)
+				destroy["recovery_review"] = review
+				if tc.withoutSalvage {
+					delete(destroy, "salvage")
+					delete(destroy, "salvage_root")
+				}
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagnostics := goVerdict(data)
+			ga := len(diagnostics) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, diagnostics)
+			}
+		})
+	}
+}
+
+// The document must sit outside the salvage root it reviews. JSON Schema
+// cannot compare two members, so this one rule is Go-only.
+func TestRecoveryReviewDocumentOutsideSalvageRoot(t *testing.T) {
+	var doc map[string]any
+	if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range doc["classes"].(map[string]any) {
+		destroy := raw.(map[string]any)["destroy"].(map[string]any)
+		destroy["recovery_review"] = map[string]any{
+			"authority_id": "anx", "workspace": "omi", "subject_ref": "card:c",
+			"document": destroy["salvage_root"].(string) + "/review.json", "regenerable_names": []any{"node_modules"},
+		}
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasDiagnosticCode(goVerdict(data), "config_value_invalid") {
+		t.Fatal("review document inside the salvage root was accepted")
+	}
+}

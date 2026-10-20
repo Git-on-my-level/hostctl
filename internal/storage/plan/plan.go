@@ -36,6 +36,39 @@ const classPlanTimeout = 2 * time.Minute
 // candidate's expansion.
 const ScopeAdministrative = "administrative"
 
+// Recovery scopes act on a retained recovery under its class's salvage root,
+// only as an authorised decider asked. ScopeRecovery removes the whole
+// recovery; ScopeRecoveryArtifact removes one regenerable artifact directory
+// inside it. Each is its own candidate (path equals candidate root).
+const (
+	ScopeRecovery         = "recovery"
+	ScopeRecoveryArtifact = "recovery_artifact"
+)
+
+// IsRecoveryScope reports a scope that acts on a retained recovery.
+func IsRecoveryScope(scope string) bool {
+	return scope == ScopeRecovery || scope == ScopeRecoveryArtifact
+}
+
+// RecoveryAuthorization records, inside the plan digest, who authorised an
+// action on a retained recovery and the exact state they judged.
+type RecoveryAuthorization struct {
+	Class       string `json:"class"`
+	Recovery    string `json:"recovery"`
+	Decision    string `json:"decision"`
+	DecidedBy   string `json:"decided_by"`
+	DecidedAt   string `json:"decided_at"`
+	AskID       string `json:"ask_id,omitempty"`
+	StateDigest string `json:"state_digest"`
+}
+
+// RecoveryTarget is one authorised path and the scope it is removed under.
+type RecoveryTarget struct {
+	Path          string
+	Scope         string
+	Authorization RecoveryAuthorization
+}
+
 type Identity struct {
 	Device string `json:"device"`
 	Inode  string `json:"inode"`
@@ -183,6 +216,9 @@ type Artifact struct {
 	// ReviewAcknowledgements is omitted entirely when no review class
 	// contributed, so a plan that predates the mechanism digests identically.
 	ReviewAcknowledgements []ReviewAcknowledgement `json:"review_acknowledgements,omitempty"`
+	// RecoveryAuthorizations is omitted when no recovery was planned, so
+	// plans without recovery actions digest exactly as before.
+	RecoveryAuthorizations []RecoveryAuthorization `json:"recovery_authorizations,omitempty"`
 	Digest                 string                  `json:"digest,omitempty"`
 	// selectionOrder is an implementation binding used while an in-process
 	// automatic run promotes a bounded batch. It is deliberately not serialized
@@ -211,6 +247,9 @@ type BuildInput struct {
 	// approved. A review class with no binding contributes no actions, exactly
 	// as before.
 	Acknowledgements map[string]review.Binding
+	// Recoveries are authorised retained-recovery targets per class, already
+	// checked against live identity and state. Absent classes plan none.
+	Recoveries map[string][]RecoveryTarget
 }
 
 func planningTimeout(storage *config.Storage) time.Duration {
@@ -542,6 +581,41 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 				counts.PlannedCandidates++
 			}
 			artifact.ClassCounts[className] = counts
+		}
+		authorised := map[string]bool{}
+		for _, target := range input.Recoveries[className] {
+			if err := ctx.Err(); err != nil {
+				return Artifact{}, fmt.Errorf("class %s recovery planning: %w", className, err)
+			}
+			actions, err := expandRootContextUsing(ctx, className, target.Path, &report, measure)
+			if err != nil {
+				return Artifact{}, fmt.Errorf("class %s recovery %s: %w", className, target.Path, err)
+			}
+			if len(actions) != 1 || actions[0].Operation != "remove_directory" {
+				continue
+			}
+			actions[0].Scope = target.Scope
+			bytes := actions[0].Metadata.SizeBytes
+			if classItems+1 > artifact.Limits.MaxActionItems {
+				limitClass(&artifact, className, "max_action_items")
+				break
+			}
+			if classBytes+bytes > artifact.Limits.MaxActionBytes {
+				limitClass(&artifact, className, "max_action_bytes")
+				continue
+			}
+			artifact.Actions = append(artifact.Actions, actions...)
+			artifact.Limits.PlannedActionBytes += bytes
+			classItems++
+			classBytes += bytes
+			counts := artifact.ClassCounts[className]
+			counts.PlannedActions++
+			counts.PlannedCandidates++
+			artifact.ClassCounts[className] = counts
+			if key := target.Authorization.Recovery + "\x00" + target.Authorization.Decision; !authorised[key] {
+				authorised[key] = true
+				artifact.RecoveryAuthorizations = append(artifact.RecoveryAuthorizations, target.Authorization)
+			}
 		}
 		counts := artifact.ClassCounts[className]
 		counts.VanishedCandidates = report.VanishedCandidates

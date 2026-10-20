@@ -1,0 +1,215 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"hostctl/internal/config"
+	"hostctl/internal/recovery"
+	"hostctl/internal/storage/model"
+	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/vcs"
+	"hostctl/internal/vcs/gittool"
+)
+
+type recoveryFixture struct {
+	salvage, recovery, document string
+	class                       config.Class
+}
+
+func newAppRecovery(t *testing.T) recoveryFixture {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(gittool.Path, append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=f", "GIT_AUTHOR_EMAIL=f@example.invalid", "GIT_COMMITTER_NAME=f", "GIT_COMMITTER_EMAIL=f@example.invalid")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	repo := filepath.Join(base, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(repo, "init", "-q", "-b", "main")
+	for name, body := range map[string]string{".gitignore": "node_modules/\n", "package.json": "{}\n"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(repo, "add", ".")
+	run(repo, "commit", "-q", "-m", "base")
+	lane := filepath.Join(base, "lane")
+	run(repo, "worktree", "add", "-q", "-b", "lane/x", lane)
+	head := run(lane, "rev-parse", "HEAD")
+	if err := os.MkdirAll(filepath.Join(lane, "node_modules", "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "node_modules", "d", "i.js"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	salvage := filepath.Join(base, "salvage")
+	bundle := filepath.Join(salvage, "lane-x")
+	if err := os.MkdirAll(bundle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	empty := sha256.Sum256(nil)
+	data, _ := json.Marshal(vcs.SalvageManifest{Schema: vcs.SalvageSchema, Worktree: lane, Branch: "lane/x", Head: head, CreatedAt: "2026-10-15T00:00:00Z", PatchSHA256: hex.EncodeToString(empty[:]), Untracked: []vcs.SalvageFile{}})
+	if err := os.WriteFile(filepath.Join(bundle, "manifest.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, vcs.RetainedRecoveryMarker), []byte("hostctl-retained-worktree/1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(bundle, "worktree")
+	run(repo, "worktree", "move", lane, rec)
+	document := filepath.Join(base, "state", "recovery-review.json")
+	class := config.Class{Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree", Salvage: "patch", SalvageRoot: salvage, RecoveryReview: &config.RecoveryReview{
+		AuthorityID: "anx", Workspace: "omi", SubjectRef: "card:c", Document: document, RegenerableNames: []string{"node_modules"},
+	}}}
+	return recoveryFixture{salvage: salvage, recovery: rec, document: document, class: class}
+}
+
+func (f recoveryFixture) answer(t *testing.T, decision string, decidedAt time.Time) recovery.Item {
+	t.Helper()
+	live, err := recovery.Bind(context.Background(), f.recovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := recovery.Item{Recovery: f.recovery, Device: live.Device, Inode: live.Inode, StateDigest: live.StateDigest, Head: "h",
+		AskID: "event:1", AskedBy: "agent_hostctl", AskedAt: decidedAt.Add(-time.Hour).Format(time.RFC3339Nano),
+		Outcome: recovery.OutcomeAnswered, Decision: decision, DecidedBy: "actor_ext_david", DecidedAt: decidedAt.Format(time.RFC3339Nano)}
+	if err := recovery.Write(f.document, recovery.Document{Schema: recovery.DocumentSchema, GeneratedAt: decidedAt.Format(time.RFC3339Nano), AuthorityID: "anx", Workspace: "omi", Items: []recovery.Item{item}}); err != nil {
+		t.Fatal(err)
+	}
+	return item
+}
+
+type openHandleStorage struct {
+	supportedApplyStorage
+	busy string
+}
+
+func (s *openHandleStorage) ProbeOpenHandles(_ context.Context, path string, _ bool) model.ApplySafety {
+	if path == s.busy {
+		return model.ApplySafety{Code: "open_handle_present", Detail: "fixture holds " + path}
+	}
+	return model.ApplySafety{Safe: true}
+}
+
+func TestRecoveryTargetsStripWithoutAnswerAndReclaimOnlyWhenAuthorized(t *testing.T) {
+	f := newAppRecovery(t)
+	now := time.Now().UTC()
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+
+	targets, warnings := recoveryTargets(storage, now)
+	if len(warnings) != 0 || len(targets["trees"]) != 1 || targets["trees"][0].Scope != storageplan.ScopeRecoveryArtifact || targets["trees"][0].Path != filepath.Join(f.recovery, "node_modules") {
+		t.Fatalf("unanswered recovery targets = %+v warnings=%v", targets, warnings)
+	}
+	if auth := targets["trees"][0].Authorization; auth.Decision != recovery.DecisionStrip || auth.DecidedBy != recovery.PrescriptionDecider {
+		t.Fatalf("strip authorization = %+v", auth)
+	}
+
+	f.answer(t, recovery.DecisionReclaim, now.Add(-time.Hour))
+	targets, _ = recoveryTargets(storage, now)
+	if len(targets["trees"]) != 1 || targets["trees"][0].Scope != storageplan.ScopeRecovery || targets["trees"][0].Authorization.DecidedBy != "actor_ext_david" {
+		t.Fatalf("authorised recovery targets = %+v", targets)
+	}
+
+	// Keep, a stale answer, and a changed tree all fall back to stripping only.
+	f.answer(t, recovery.DecisionKeep, now.Add(-time.Hour))
+	if targets, _ = recoveryTargets(storage, now); targets["trees"][0].Scope != storageplan.ScopeRecoveryArtifact {
+		t.Fatalf("keep planned a reclaim: %+v", targets)
+	}
+	f.answer(t, recovery.DecisionReclaim, now.Add(-48*time.Hour))
+	if targets, _ = recoveryTargets(storage, now); targets["trees"][0].Scope != storageplan.ScopeRecoveryArtifact {
+		t.Fatalf("stale answer planned a reclaim: %+v", targets)
+	}
+	f.answer(t, recovery.DecisionReclaim, now.Add(-time.Hour))
+	if err := os.WriteFile(filepath.Join(f.recovery, "new.txt"), []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if targets, _ = recoveryTargets(storage, now); targets["trees"][0].Scope != storageplan.ScopeRecoveryArtifact {
+		t.Fatalf("changed tree planned a reclaim: %+v", targets)
+	}
+}
+
+func TestRecoveryApplyVerdictRederivesEveryFact(t *testing.T) {
+	f := newAppRecovery(t)
+	now := time.Now().UTC()
+	item := f.answer(t, recovery.DecisionReclaim, now.Add(-time.Hour))
+	current := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{"trees": f.class}}}
+	planned := storageplan.RecoveryAuthorization{Class: "trees", Recovery: f.recovery, Decision: item.Decision, DecidedBy: item.DecidedBy, DecidedAt: item.DecidedAt, AskID: item.AskID, StateDigest: item.StateDigest}
+	artifact := storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{planned}}
+	whole := storageplan.Action{Class: "trees", Path: f.recovery, CandidateRoot: f.recovery, Scope: storageplan.ScopeRecovery}
+	nm := filepath.Join(f.recovery, "node_modules")
+	strip := storageplan.Action{Class: "trees", Path: nm, CandidateRoot: nm, Scope: storageplan.ScopeRecoveryArtifact}
+
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	if v := a.recoveryApplyVerdict(context.Background(), current, artifact, whole); !v.safe {
+		t.Fatalf("authorised reclaim refused: %s", v.reason)
+	}
+	if v := a.recoveryApplyVerdict(context.Background(), current, artifact, strip); !v.safe {
+		t.Fatalf("artifact strip refused: %s", v.reason)
+	}
+
+	for name, tc := range map[string]struct {
+		mutate func() (storageplan.Artifact, config.Source, *App)
+		want   string
+	}{
+		"no adapter open-handle probe": {func() (storageplan.Artifact, config.Source, *App) {
+			return artifact, current, &App{Now: a.Now, Storage: &supportedApplyStorage{}}
+		}, "cannot probe open handles"},
+		"open handle": {func() (storageplan.Artifact, config.Source, *App) {
+			return artifact, current, &App{Now: a.Now, Storage: &openHandleStorage{busy: f.recovery}}
+		}, "open_handle_present"},
+		"plan built from another decision": {func() (storageplan.Artifact, config.Source, *App) {
+			other := planned
+			other.DecidedAt = now.Add(-2 * time.Hour).Format(time.RFC3339Nano)
+			return storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{other}}, current, a
+		}, "not the one this plan was built from"},
+		"no plan authorization": {func() (storageplan.Artifact, config.Source, *App) {
+			return storageplan.Artifact{}, current, a
+		}, "no authorization"},
+		"review removed from prescription": {func() (storageplan.Artifact, config.Source, *App) {
+			class := f.class
+			destroy := *class.Destroy
+			destroy.RecoveryReview = nil
+			class.Destroy = &destroy
+			return artifact, config.Source{Storage: &config.Storage{Classes: map[string]config.Class{"trees": class}}}, a
+		}, "no longer prescribes"},
+		"answer expired by apply time": {func() (storageplan.Artifact, config.Source, *App) {
+			return artifact, current, &App{Now: func() time.Time { return now.Add(48 * time.Hour) }, Storage: &openHandleStorage{}}
+		}, "recovery_decision_expired"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			art, src, app := tc.mutate()
+			if v := app.recoveryApplyVerdict(context.Background(), src, art, whole); v.safe || !strings.Contains(v.reason, tc.want) {
+				t.Fatalf("verdict = %+v, want unsafe containing %q", v, tc.want)
+			}
+		})
+	}
+
+	t.Run("tree changed after planning", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(f.recovery, "late.txt"), []byte("l"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if v := a.recoveryApplyVerdict(context.Background(), current, artifact, whole); v.safe || !strings.Contains(v.reason, "recovery_state_changed") {
+			t.Fatalf("verdict = %+v", v)
+		}
+	})
+}

@@ -128,12 +128,26 @@
             "salvage_ignored_max_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824},
             "salvage_root": {"type": "string", "pattern": "^/.+"},
             "ignorable_untracked": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1, "pattern": "^([^/*?\\[\\]\\\\]+/)*[^/*?\\[\\]\\\\]+/?$|^\\*\\.marker$"}},
-            "unique_work_salvage_after_hours": {"type": "integer", "minimum": 1, "maximum": 8760}
+            "unique_work_salvage_after_hours": {"type": "integer", "minimum": 1, "maximum": 8760},
+            "recovery_review": {
+              "type": "object", "additionalProperties": false,
+              "required": ["authority_id", "workspace", "subject_ref", "document", "regenerable_names"],
+              "properties": {
+                "authority_id": {"const": "anx"},
+                "workspace": {"type": "string", "pattern": "^([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+)$"},
+                "subject_ref": {"type": "string", "pattern": "^card:([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+)$"},
+                "document": {"type": "string", "pattern": "^/.+"},
+                "regenerable_names": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "pattern": "^([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+)$"}},
+                "max_items": {"type": "integer", "minimum": 1, "maximum": 20},
+                "decision_max_age_hours": {"type": "integer", "minimum": 1, "maximum": 168}
+              }
+            }
           },
           "allOf": [
             {"if": {"required": ["salvage_ignored"], "properties": {"salvage_ignored": {"const": true}}}, "then": {"required": ["salvage", "salvage_root"]}},
             {"if": {"required": ["salvage_ignored_max_bytes"]}, "then": {"required": ["salvage_ignored"], "properties": {"salvage_ignored": {"const": true}}}},
-            {"if": {"required": ["unique_work_salvage_after_hours"]}, "then": {"required": ["salvage", "salvage_root"]}}
+            {"if": {"required": ["unique_work_salvage_after_hours"]}, "then": {"required": ["salvage", "salvage_root"]}},
+            {"if": {"required": ["recovery_review"]}, "then": {"required": ["salvage", "salvage_root"]}}
           ]
         },
         "vcs_synced": {

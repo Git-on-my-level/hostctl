@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hostctl/internal/recovery"
 	"io"
 	"os"
 	"runtime"
@@ -62,6 +63,12 @@ type StorageGeneratedFixtureProber interface {
 
 type StorageApplySafetyProber interface {
 	ProbeApplySafety(string) model.ApplySafety
+}
+
+// StorageOpenHandleProber answers only whether anything holds the target
+// open. Recovery actions need exactly that and nothing more.
+type StorageOpenHandleProber interface {
+	ProbeOpenHandles(ctx context.Context, path string, directory bool) model.ApplySafety
 }
 
 // StorageWorktreeApplySafetyProber is the destroy-scope gate set. It is kept
@@ -123,8 +130,11 @@ type App struct {
 	// ApplyMeasure and ApplyRemoveDirectory are test seams for directory-unit
 	// measurement and recursive removal. Production leaves them nil.
 	// PlanMeasure is the matching planning-accounting seam; nil in production.
-	PlanMeasure          func(context.Context, string) (int64, error)
-	ApplyMeasure         func(context.Context, string, os.FileInfo, bool) (int64, error)
+	PlanMeasure  func(context.Context, string) (int64, error)
+	ApplyMeasure func(context.Context, string, os.FileInfo, bool) (int64, error)
+	// RecoveryAuthority is a test seam for the retained-recovery review
+	// authority; production uses the shipped anx reader.
+	RecoveryAuthority    func(config.RecoveryReview) recovery.Authority
 	ApplyRemoveDirectory func(context.Context, string) error
 	// ApplyBudget is an optional invocation budget used by fault-injection tests.
 	// Production derives item, byte, time, and probe ceilings from the frozen
@@ -584,6 +594,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 		pressure := storageeval.SelectPressure(first, storage)
 		planning = projectStoragePlan(storageplan.BuildInput{MeasureDirectory: a.PlanMeasure, HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements, a.Storage)
+		envelope.Warnings = append(envelope.Warnings, planning.RecoveryWarnings...)
 		if planning.AckErr != nil {
 			return envelope, acknowledgementRefusal(&envelope, planning.AckErr)
 		}
@@ -725,6 +736,8 @@ type storagePlanningProjection struct {
 	AckErr *review.Error
 	// Rejections are approved candidates this run declined to plan, per class.
 	Rejections map[string][]review.Rejection
+	// RecoveryWarnings report retained recoveries that could not be planned.
+	RecoveryWarnings []contract.Message
 }
 
 // projectStoragePlan is the sole answer to "what action set would be produced" for both
@@ -764,6 +777,9 @@ func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[strin
 		input.Acknowledgements, projection.Rejections = bindings, rejections
 	}
 	input.Reports = reports
+	if input.Recoveries == nil {
+		input.Recoveries, projection.RecoveryWarnings = recoveryTargets(input.Storage, input.Now)
+	}
 	artifact, err := storageplan.Build(input)
 	projection.Artifact, projection.Err = artifact, err
 	if err != nil {

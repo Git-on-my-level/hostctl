@@ -1410,6 +1410,11 @@
       "meaning": "A mutating storage apply completed removals, but its reclaimed-byte accounting and observed free-space change disagree beyond tolerance. A positive estimated_measurements count labels accounting as a lower bound; in that case only a lower bound exceeding observed reclaim produces this warning. On copy-on-write filesystems clones, purgeable space, snapshots, and concurrent writers move these numbers independently.",
       "remediation": "Read both byte counts and estimated_measurements; a positive count means measured_reclaimed_bytes is a lower bound. Verify free space independently if the observed number matters, and treat the journal as the record of what was removed, not of what became free."
     },
+    "recovery_review_incomplete": {
+      "kind": "warning",
+      "meaning": "storage judge did not finish reviewing one class's retained recoveries: the review document could not be read or written, the salvage root could not be enumerated, or some recoveries were not asked about or their answers not read within this run's bounds. Nothing was removed and no recorded answer was discarded.",
+      "remediation": "Read details.reason or the deferred, unbound, read_errors and file_errors counts. A deferral clears on later runs; an unreadable document must be repaired or moved aside by a person, because judge never overwrites a document it cannot read."
+    },
     "reclaim_shared_extents": {
       "kind": "warning",
       "meaning": "Applied removals in the named classes measured at least 1 GiB, every one answered its private (unshared) size, and those private bytes were under a quarter of the measured bytes. The removed files were mostly copy-on-write clones whose extents survive in another file, so the run freed far less than measured_reclaimed_bytes.",
