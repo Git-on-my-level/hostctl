@@ -75,8 +75,9 @@ func walkForMarker(ctx context.Context, target string) error {
 // Remove deletes a whole recovery the way salvage would have, had its work
 // been preserved: untracked files are deleted only where the bundle holds a
 // verified copy, the tree must then be clean, and native Git removes it
-// without force. The bundle's marker is cleared last, so its patches become an
-// ordinary salvage bundle with the normal retention.
+// without force. The bundle keeps its marker: with no worktree/ left it is an
+// ordinary patch bundle, still protected from every class except one
+// prescribed to expire bundles by age.
 func Remove(ctx context.Context, recovery string) error {
 	bundle := filepath.Dir(recovery)
 	rec, ok, err := readBundle(bundle)
@@ -123,9 +124,6 @@ func Remove(ctx context.Context, recovery string) error {
 	if out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 5*time.Minute, gittool.Path,
 		gittool.ReadArgs("--git-dir", common, "worktree", "remove", "--", recovery)...); err != nil {
 		return fmt.Errorf("git worktree remove refused; recovery kept: %w\n%s", err, strings.TrimSpace(string(out)))
-	}
-	if err := os.Remove(filepath.Join(bundle, vcs.RetainedRecoveryMarker)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("recovery removed but its marker could not be cleared: %w", err)
 	}
 	return nil
 }
