@@ -257,6 +257,9 @@ This report is evidence. Action stays with the owner:
   window when its shell exits cleanly. That is a per-host GUI preference this
   report can flag but must not change.
 
+The motivating leaks all escaped their launcher (§10.1), which is why the
+report lives in hostctl and the remedies do not.
+
 If unattended cleanup of reported items is ever wanted, it must arrive as a
 separate, mutating class under the authorised-action rule proposed as SPEC §11.6
 (Git-on-my-level/hostctl#95): a decider's
@@ -284,12 +287,35 @@ root. A recipe that only observes a quiet host proves nothing.
 
 ## 10. Open questions
 
-1. **Placement.** Is this a hostctl class or an agent-supervisor feature? The
-   argument for hostctl: the facts are machine facts, the report must exist on
-   hosts without any supervisor, and the fleet observer already reads hostctl.
-   The argument against: the remedy is almost always the supervisor's. The
-   candidate answer is to report here and act there. It needs agreement from
-   whoever maintains the supervisor before admission.
+1. **Placement — resolved: hostctl reports, the owner acts.** A leak is, by
+   definition, a process that escaped whatever started it, so only an observer
+   that does not depend on knowing the launcher can see it. In the motivating
+   evidence, none of the four leak kinds was visible to its launcher:
+   - the terminal windows were spawned through the platform's application
+     launcher, so their parent is the GUI session, not the agent's tree;
+   - the wait loops belonged to an interactive harness that no agent
+     supervisor tracked;
+   - the database server moved into its own process group and was re-parented
+     to the reaper, so killing the agent's process group cannot reach it;
+   - the follow-the-log process was re-parented to the reaper with no recorded
+     origin.
+
+   An agent supervisor should still terminate its own process groups when an
+   execution ends; that prevents the easy cases. It cannot report what escaped
+   it, and it cannot see work started by harnesses it does not supervise. The
+   facts here are host facts, read without knowing any supervisor exists (§2),
+   which is the side of the line hostctl owns. There is precedent: this
+   repository already ships a process working-directory observer that publishes
+   the `process-cwd` claims authority (§11.3).
+
+   The division of labour is therefore:
+   - **hostctl:** this read-only report;
+   - **supervisor:** group termination on exit, plus joining this report's
+     `cwd` against its own executions to clean up what it can attribute;
+   - **human or authorised decider:** everything that remains unattributed.
+
+   The supervisor's maintainer still needs to agree on that join before
+   admission.
 2. **Automation consent under an unattended supervisor.** An interactive shell
    in the background session could read terminal window state on the reference
    host. Whether the hostctl binary launched by the platform supervisor holds
