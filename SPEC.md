@@ -2069,7 +2069,8 @@ and an untruncated final assistant result is refused. The attested identity is
 any harness or model the selector pins. That identity is the supervisor's
 resolution of the request, not a provider attestation; a prescription that
 needs a specific model pins it. The supervisor's own timeout is kept inside the
-publish deadline. Omitting `publisher`, or `adapter: omp`, is the legacy
+publish deadline, which is the rest of the judge run's deadline and never less
+than two minutes. Omitting `publisher`, or `adapter: omp`, is the legacy
 adapter with its fixed provider and model and no selector. A document attested
 by one adapter never answers for a class prescribing another.
 
