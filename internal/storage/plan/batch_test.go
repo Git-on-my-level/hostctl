@@ -190,3 +190,37 @@ func TestPromoteBoundedBatchDefersNestedCandidateOfAnotherClass(t *testing.T) {
 		t.Fatal("promotion mutated its source artifact")
 	}
 }
+
+// A recovery action acts on a retained recovery, not on an evaluated
+// candidate. It leaves a bounded batch, counted, instead of failing it.
+func TestPromoteBoundedBatchDefersRecoveryActions(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	strip := filepath.Join(t.TempDir(), "salvage", "bundle", "worktree", "node_modules")
+	artifact.Actions = append(artifact.Actions, Action{Class: "cache", CandidateRoot: strip, Path: strip, Operation: "remove_directory", Scope: ScopeRecoveryArtifact, Metadata: Metadata{SizeBytes: 9}})
+	counts := artifact.ClassCounts["cache"]
+	counts.PlannedActions++
+	counts.PlannedCandidates++
+	artifact.ClassCounts["cache"] = counts
+	artifact.Limits.PlannedActionItems++
+	artifact.Limits.PlannedActionBytes += 9
+	digest, err := digestWithoutArtifactDigest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Digest = digest
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatalf("a recovery action failed promotion: %v", err)
+	}
+	for _, action := range batch.Actions {
+		if action.Scope == ScopeRecoveryArtifact {
+			t.Fatal("recovery action stayed in the batch")
+		}
+	}
+	if got := batch.ClassCounts["cache"].DeferredReasons[RecoveryOutsideBatch]; got != 1 || batch.Batch.SelectedCandidates != 1 {
+		t.Fatalf("deferred=%d batch=%+v", got, batch.Batch)
+	}
+	if len(artifact.Actions) != 2 || artifact.ClassCounts["cache"].PlannedCandidates != 2 {
+		t.Fatal("promotion mutated its source artifact")
+	}
+}
