@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hostctl/internal/judgment"
+	"hostctl/internal/recovery"
 	"hostctl/internal/removalrefusal"
 	"hostctl/internal/storage/darwinapfs"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -204,7 +206,11 @@ type mutatingActionReport struct {
 	Result               string `json:"result"`
 	MeasuredBytes        int64  `json:"measured_bytes"`
 	MeasurementEstimated bool   `json:"measurement_estimated,omitempty"`
+	// MeasuredPrivateBytes is the part of MeasuredBytes no clone shares: what
+	// removal can actually free. Absent when the filesystem did not answer.
+	MeasuredPrivateBytes *int64 `json:"measured_private_bytes,omitempty"`
 	Reason               string `json:"reason"`
+	class                string
 }
 
 type mutatingApplySummary struct {
@@ -217,8 +223,12 @@ type mutatingApplySummary struct {
 	Failed                int   `json:"failed"`
 	MeasuredBytes         int64 `json:"measured_reclaimed_bytes"`
 	EstimatedMeasurements int   `json:"estimated_measurements,omitempty"`
-	ObservedBytes         int64 `json:"observed_reclaimed_bytes"`
-	ToleranceBytes        int64 `json:"reclaim_tolerance_bytes"`
+	// MeasuredPrivateBytes sums the applied actions whose private size was
+	// answered; PrivateUnmeasured counts the applied actions that were not.
+	MeasuredPrivateBytes int64 `json:"measured_private_reclaimed_bytes"`
+	PrivateUnmeasured    int   `json:"private_unmeasured_actions"`
+	ObservedBytes        int64 `json:"observed_reclaimed_bytes"`
+	ToleranceBytes       int64 `json:"reclaim_tolerance_bytes"`
 }
 
 type applyEffectiveness struct {
@@ -556,7 +566,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		if a.ApplyBeforeAction != nil {
 			a.ApplyBeforeAction(index, action)
 		}
-		report := mutatingActionReport{Index: index, Path: action.Path, Operation: action.Operation}
+		report := mutatingActionReport{Index: index, Path: action.Path, Operation: action.Operation, class: action.Class}
 		current, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
 		if configChanged(source, current) {
 			report.Decision, report.Result = decisionIndeterminate, string(apply.ResultSkippedGate)
@@ -580,7 +590,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 					candidateDirectoryUnit[action.CandidateRoot] && !candidateOtherInTree[action.CandidateRoot]
 				measureTimeout := applyStageTimeout(directoryUnit, budget.Deadline.Sub(a.Now()))
 				measureCtx, cancelMeasure := applyDeadlineContext(applyParent, measureTimeout)
-				measuredBytes, measureErr := a.measureReclaimable(measureCtx, action.Path, info, directoryUnit)
+				measurement, measureErr := a.measureReclaimableDetail(measureCtx, action.Path, info, directoryUnit)
+				measuredBytes := measurement.Apparent
 				cancelMeasure()
 				measurementEstimated := boundedfs.EntryLimit(measureErr)
 				if measureErr != nil && !measurementEstimated {
@@ -642,7 +653,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							if verdict.safe {
 								verdict = a.applyTimeClaimVerdictAwaitingFresh(current, action.Class, action.CandidateRoot, budget.Deadline)
 							}
-							if verdict.safe {
+							if verdict.safe && storageplan.IsRecoveryScope(action.Scope) {
+								verdict = a.recoveryApplyVerdict(applyParent, current, artifact, action)
+							} else if verdict.safe {
 								if !classFound {
 									verdict = applySafetyVerdict{reason: "apply_candidate_recheck: class is absent from the current prescription"}
 								} else if class.Retention == nil || (class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree") {
@@ -656,7 +669,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									}
 								}
 							}
-							if verdict.safe {
+							if verdict.safe && !storageplan.IsRecoveryScope(action.Scope) {
 								if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 									leftover, leftoverErr := vcs.UnregisteredLeftover(action.CandidateRoot)
 									if leftoverErr != nil {
@@ -759,133 +772,141 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									return directoryRemovalFailure(err)
 								}
 							}
-							probeTimeout := applyStageTimeout(false, budget.Deadline.Sub(a.Now()))
-							probeCtx, cancelProbe := applyDeadlineContext(applyParent, probeTimeout)
-							linked, linkErr := vcs.IsLinkedWorktreeContext(probeCtx, action.Path)
-							if linkErr != nil {
-								cancelProbe()
-								cancelRemove()
-								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-								if isApplyTimeout(linkErr) {
-									report.Reason = applyTimeoutReason("linked-worktree probe", linkErr)
-								} else {
-									report.Reason = fmt.Sprintf("linked-worktree marker could not be examined: %v", linkErr)
+							if storageplan.IsRecoveryScope(action.Scope) {
+								// A recovery is removed the way salvage would have removed it, never
+								// by rm; an artifact inside one keeps the directory-unit removal.
+								if action.Scope == storageplan.ScopeRecovery {
+									doRemove = func(path string) error { return recovery.Remove(removeCtx, path) }
 								}
-								break
-							}
-							if linked {
-								registered, regErr := vcs.IsRegisteredLinkedContext(probeCtx, action.Path)
-								if regErr != nil {
+							} else {
+								probeTimeout := applyStageTimeout(false, budget.Deadline.Sub(a.Now()))
+								probeCtx, cancelProbe := applyDeadlineContext(applyParent, probeTimeout)
+								linked, linkErr := vcs.IsLinkedWorktreeContext(probeCtx, action.Path)
+								if linkErr != nil {
 									cancelProbe()
 									cancelRemove()
 									report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-									if isApplyTimeout(regErr) {
-										report.Reason = applyTimeoutReason("linked-worktree registry probe", regErr)
+									if isApplyTimeout(linkErr) {
+										report.Reason = applyTimeoutReason("linked-worktree probe", linkErr)
 									} else {
-										report.Reason = fmt.Sprintf("git worktree registry could not be examined: %v", regErr)
+										report.Reason = fmt.Sprintf("linked-worktree marker could not be examined: %v", linkErr)
 									}
 									break
 								}
-								if !registered {
-									reclaimDestroy := false
-									if current.Storage != nil {
-										if c, ok := current.Storage.Classes[action.Class]; ok {
-											reclaimDestroy = c.Handler == "worktree_reclaim" && c.Destroy != nil && c.Destroy.Scope == "worktree"
-										}
-									}
-									leftover := false
-									var leftoverErr error
-									if reclaimDestroy {
-										leftover, leftoverErr = vcs.UnregisteredLeftoverContext(probeCtx, action.Path)
-									}
-									if leftoverErr != nil {
+								if linked {
+									registered, regErr := vcs.IsRegisteredLinkedContext(probeCtx, action.Path)
+									if regErr != nil {
 										cancelProbe()
 										cancelRemove()
 										report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-										if isApplyTimeout(leftoverErr) {
-											report.Reason = applyTimeoutReason("leftover-worktree probe", leftoverErr)
+										if isApplyTimeout(regErr) {
+											report.Reason = applyTimeoutReason("linked-worktree registry probe", regErr)
 										} else {
-											report.Reason = fmt.Sprintf("leftover worktree shape could not be examined: %v", leftoverErr)
+											report.Reason = fmt.Sprintf("git worktree registry could not be examined: %v", regErr)
 										}
 										break
 									}
-									if !leftover {
-										cancelProbe()
-										cancelRemove()
-										report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
-										report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
-										break
-									}
-									// Missing registration cannot establish recoverable work. Never
-									// let an old plan authorize rm of an unregistered tree.
-									doRemove = func(string) error { return fmt.Errorf("worktree registration is absent; worktree kept") }
-								} else {
-									judged := false
-									if current.Storage != nil {
-										if c, ok := current.Storage.Classes[action.Class]; ok {
-											judged = c.Judgment != nil
+									if !registered {
+										reclaimDestroy := false
+										if current.Storage != nil {
+											if c, ok := current.Storage.Classes[action.Class]; ok {
+												reclaimDestroy = c.Handler == "worktree_reclaim" && c.Destroy != nil && c.Destroy.Scope == "worktree"
+											}
 										}
-									}
-									if judged {
-										judgedRemoval = true
-										salvageRoot := ""
-										salvageOpts := vcs.SalvageOptions{AllowDeliveredRemoval: true, IgnorableUntracked: current.Storage.Classes[action.Class].Destroy.IgnorableUntracked}
-										if c := current.Storage.Classes[action.Class]; c.VcsSynced != nil {
-											salvageOpts.Remote = c.VcsSynced.Remote
+										leftover := false
+										var leftoverErr error
+										if reclaimDestroy {
+											leftover, leftoverErr = vcs.UnregisteredLeftoverContext(probeCtx, action.Path)
 										}
-										if c := current.Storage.Classes[action.Class]; c.Destroy != nil && c.Destroy.Salvage == "patch" {
-											salvageRoot = c.Destroy.SalvageRoot
-											if c.VcsSynced != nil {
+										if leftoverErr != nil {
+											cancelProbe()
+											cancelRemove()
+											report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+											if isApplyTimeout(leftoverErr) {
+												report.Reason = applyTimeoutReason("leftover-worktree probe", leftoverErr)
+											} else {
+												report.Reason = fmt.Sprintf("leftover worktree shape could not be examined: %v", leftoverErr)
+											}
+											break
+										}
+										if !leftover {
+											cancelProbe()
+											cancelRemove()
+											report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+											report.Reason = "a worktree-shaped directory the registry does not claim cannot be destroyed"
+											break
+										}
+										// Missing registration cannot establish recoverable work. Never
+										// let an old plan authorize rm of an unregistered tree.
+										doRemove = func(string) error { return fmt.Errorf("worktree registration is absent; worktree kept") }
+									} else {
+										judged := false
+										if current.Storage != nil {
+											if c, ok := current.Storage.Classes[action.Class]; ok {
+												judged = c.Judgment != nil
+											}
+										}
+										if judged {
+											judgedRemoval = true
+											salvageRoot := ""
+											salvageOpts := vcs.SalvageOptions{AllowDeliveredRemoval: true, IgnorableUntracked: current.Storage.Classes[action.Class].Destroy.IgnorableUntracked}
+											if c := current.Storage.Classes[action.Class]; c.VcsSynced != nil {
 												salvageOpts.Remote = c.VcsSynced.Remote
 											}
-										}
-										if d := current.Storage.Classes[action.Class].Destroy; d.SalvageIgnored {
-											salvageOpts.CaptureIgnored = func(ctx context.Context, path string) (map[string][]byte, error) {
-												policy := model.IgnoredSalvage(ctx)
-												policy.Enabled, policy.MaxBytes = true, d.SalvageIgnoredMaxBytes
-												ctx = model.WithIgnoredSalvage(ctx, policy)
-												return darwinapfs.CaptureNativeIgnoredSalvage(ctx, path, d.IgnoredCopiesOf == "primary_worktree")
+											if c := current.Storage.Classes[action.Class]; c.Destroy != nil && c.Destroy.Salvage == "patch" {
+												salvageRoot = c.Destroy.SalvageRoot
+												if c.VcsSynced != nil {
+													salvageOpts.Remote = c.VcsSynced.Remote
+												}
 											}
-										}
-										salvageOpts.BeforeRemove = func(ctx context.Context, path string) error {
-											fresh, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
-											if configChanged(source, fresh) {
-												return fmt.Errorf("prescription changed during salvage")
+											if d := current.Storage.Classes[action.Class].Destroy; d.SalvageIgnored {
+												salvageOpts.CaptureIgnored = func(ctx context.Context, path string) (map[string][]byte, error) {
+													policy := model.IgnoredSalvage(ctx)
+													policy.Enabled, policy.MaxBytes = true, d.SalvageIgnoredMaxBytes
+													ctx = model.WithIgnoredSalvage(ctx, policy)
+													return darwinapfs.CaptureNativeIgnoredSalvage(ctx, path, d.IgnoredCopiesOf == "primary_worktree")
+												}
 											}
-											return a.finalWorktreeGates(ctx, held, fresh, action)
-										}
-										salvageOpts.FinalContentActivity = func(ctx context.Context, path string) error {
-											return a.finalWorktreeContentActivity(ctx, current, action)
-										}
-										if salvageRoot != "" {
-											doRemove = func(path string) error {
-												salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now(), salvageOpts)
-												salvageBundle = salvaged.Bundle
-												retainedRecovery = !salvaged.Removed
-												removalPin = salvaged.Pin
-												return err
+											salvageOpts.BeforeRemove = func(ctx context.Context, path string) error {
+												fresh, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+												if configChanged(source, fresh) {
+													return fmt.Errorf("prescription changed during salvage")
+												}
+												return a.finalWorktreeGates(ctx, held, fresh, action)
+											}
+											salvageOpts.FinalContentActivity = func(ctx context.Context, path string) error {
+												return a.finalWorktreeContentActivity(ctx, current, action)
+											}
+											if salvageRoot != "" {
+												doRemove = func(path string) error {
+													salvaged, err := vcs.RemoveLinkedJudgedSalvagingContext(removeCtx, path, salvageRoot, a.Now(), salvageOpts)
+													salvageBundle = salvaged.Bundle
+													retainedRecovery = !salvaged.Removed
+													removalPin = salvaged.Pin
+													return err
+												}
+											} else {
+												doRemove = func(path string) error {
+													removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, salvageOpts)
+													removalPin = removed.Pin
+													return err
+												}
 											}
 										} else {
 											doRemove = func(path string) error {
-												removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, salvageOpts)
+												c := current.Storage.Classes[action.Class]
+												opts := vcs.SalvageOptions{Remote: c.VcsSynced.Remote, BeforeRemove: func(ctx context.Context, path string) error { return a.finalWorktreeGates(ctx, held, current, action) }, FinalContentActivity: func(ctx context.Context, path string) error {
+													return a.finalWorktreeContentActivity(ctx, current, action)
+												}}
+												removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, opts)
 												removalPin = removed.Pin
 												return err
 											}
 										}
-									} else {
-										doRemove = func(path string) error {
-											c := current.Storage.Classes[action.Class]
-											opts := vcs.SalvageOptions{Remote: c.VcsSynced.Remote, BeforeRemove: func(ctx context.Context, path string) error { return a.finalWorktreeGates(ctx, held, current, action) }, FinalContentActivity: func(ctx context.Context, path string) error {
-												return a.finalWorktreeContentActivity(ctx, current, action)
-											}}
-											removed, err := vcs.RemoveLinkedDeliveredContext(removeCtx, path, opts)
-											removalPin = removed.Pin
-											return err
-										}
 									}
 								}
+								cancelProbe()
 							}
-							cancelProbe()
 
 						}
 						if applyParent.Err() != nil || !a.Now().Before(budget.Deadline) {
@@ -897,7 +918,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							break
 						}
 						if current.Storage != nil {
-							if class := current.Storage.Classes[action.Class]; class.Judgment != nil && action.Path == action.CandidateRoot {
+							if class := current.Storage.Classes[action.Class]; class.Judgment != nil && action.Path == action.CandidateRoot && !storageplan.IsRecoveryScope(action.Scope) {
 								gate := storageeval.RecheckCandidate(action.Path, class, a.Now())
 								if !gate.Passed {
 									if cancelRemove != nil {
@@ -910,7 +931,20 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						}
 						// This complete safety walk is a gate, not an attempted
 						// removal. Budget/deadline exhaustion keeps the whole tree.
-						if err := vcs.CheckRetainedRecoveryContext(applyParent, action.Path); err != nil {
+						recoveryCheck := vcs.CheckRetainedRecoveryContext
+						if storageplan.IsRecoveryScope(action.Scope) {
+							// The marker protects recoveries from every class; an
+							// authorised recovery action passes only this narrower
+							// check for its own recovery.
+							recoveryCheck = func(ctx context.Context, path string) error {
+								root, ok := recovery.RecoveryRoot(path)
+								if !ok {
+									return errors.New("recovery action target is in no retained recovery")
+								}
+								return recovery.CheckTarget(ctx, path, root, action.Scope == storageplan.ScopeRecovery)
+							}
+						}
+						if err := recoveryCheck(applyParent, action.Path); err != nil {
 							if cancelRemove != nil {
 								cancelRemove()
 							}
@@ -959,6 +993,10 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							result.Mutated = true
 							report.MeasuredBytes = measuredBytes
 							report.MeasurementEstimated = measurementEstimated
+							if measurement.PrivateKnown && !measurementEstimated {
+								private := measurement.Private
+								report.MeasuredPrivateBytes = &private
+							}
 							report.Result = string(apply.ResultApplied)
 							if !retainedRecovery {
 								report.IgnoredDiscardCounts = discarded
@@ -968,9 +1006,14 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							}
 							if salvageBundle != "" && retainedRecovery {
 								report.MeasuredBytes = 0
+								zero := int64(0)
+								report.MeasuredPrivateBytes = &zero
 								report.Reason = "active path reclaimed; complete registered recovery worktree retained at " + filepath.Join(salvageBundle, "worktree") + "; no disk bytes reclaimed"
 							}
 							if salvageBundle != "" && !retainedRecovery {
+								// An archive moved within the volume frees nothing of its own;
+								// the private split of the remainder is not measured.
+								report.MeasuredPrivateBytes = nil
 								info, err := os.Lstat(salvageBundle)
 								if err != nil {
 									report.MeasuredBytes = 0
@@ -1567,6 +1610,11 @@ func addMutatingSummary(summary *mutatingApplySummary, report mutatingActionRepo
 		if report.MeasurementEstimated {
 			summary.EstimatedMeasurements++
 		}
+		if report.MeasuredPrivateBytes != nil {
+			summary.MeasuredPrivateBytes += *report.MeasuredPrivateBytes
+		} else {
+			summary.PrivateUnmeasured++
+		}
 	case apply.ResultAlreadyAbsent:
 		summary.AlreadyAbsent++
 	case apply.ResultSkippedGate:
@@ -1578,6 +1626,59 @@ func addMutatingSummary(summary *mutatingApplySummary, report mutatingActionRepo
 	case apply.ResultFailed:
 		summary.Failed++
 	}
+}
+
+// Shared-extent reporting thresholds: a class is named when its applied
+// removals measured at least sharedExtentMinBytes and every one of them
+// answered a private size totalling under a quarter of the measured bytes.
+const (
+	sharedExtentMinBytes = int64(1) << 30
+	sharedExtentMaxRatio = 4
+)
+
+// sharedExtentClasses names classes whose applied removals were mostly
+// clone-shared. A class with any unanswered private size is not named: an
+// unknown is not evidence of sharing.
+func sharedExtentClasses(actions []mutatingActionReport) []map[string]any {
+	type tally struct {
+		measured, private int64
+		unknown           bool
+	}
+	byClass := map[string]*tally{}
+	for _, report := range actions {
+		if apply.Result(report.Result) != apply.ResultApplied || report.class == "" {
+			continue
+		}
+		t := byClass[report.class]
+		if t == nil {
+			t = &tally{}
+			byClass[report.class] = t
+		}
+		t.measured += report.MeasuredBytes
+		if report.MeasuredPrivateBytes == nil {
+			t.unknown = true
+		} else {
+			t.private += *report.MeasuredPrivateBytes
+		}
+	}
+	names := make([]string, 0, len(byClass))
+	for name := range byClass {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var shared []map[string]any
+	for _, name := range names {
+		t := byClass[name]
+		if t.unknown || t.measured < sharedExtentMinBytes || t.private*sharedExtentMaxRatio >= t.measured {
+			continue
+		}
+		shared = append(shared, map[string]any{
+			"class":                    name,
+			"measured_reclaimed_bytes": t.measured,
+			"measured_private_bytes":   t.private,
+		})
+	}
+	return shared
 }
 
 func symlinkParentReason(path string) string {
@@ -1641,14 +1742,23 @@ func finishMutatingApply(envelope contract.Envelope, result mutatingApplyResult,
 				Code:    "reclaim_measurement_divergence",
 				Message: message,
 				Details: map[string]any{
-					"measured_reclaimed_bytes": result.Summary.MeasuredBytes,
-					"estimated_measurements":   result.Summary.EstimatedMeasurements,
-					"observed_reclaimed_bytes": result.Summary.ObservedBytes,
-					"reclaim_tolerance_bytes":  result.Summary.ToleranceBytes,
-					"difference_bytes":         difference,
+					"measured_reclaimed_bytes":         result.Summary.MeasuredBytes,
+					"estimated_measurements":           result.Summary.EstimatedMeasurements,
+					"observed_reclaimed_bytes":         result.Summary.ObservedBytes,
+					"reclaim_tolerance_bytes":          result.Summary.ToleranceBytes,
+					"difference_bytes":                 difference,
+					"measured_private_reclaimed_bytes": result.Summary.MeasuredPrivateBytes,
+					"private_unmeasured_actions":       result.Summary.PrivateUnmeasured,
 				},
 			})
 		}
+	}
+	if shared := sharedExtentClasses(result.Actions); len(shared) > 0 {
+		envelope.Warnings = append(envelope.Warnings, contract.Message{
+			Code:    "reclaim_shared_extents",
+			Message: "applied removals in these classes were mostly extents shared with surviving clones, so they freed far less than their measured bytes",
+			Details: map[string]any{"classes": shared},
+		})
 	}
 	if err := journal.Close(); err != nil {
 		result.Journal.Detail = "journal close failed: " + err.Error()
@@ -2039,6 +2149,57 @@ func reclaimableBytes(path string, info os.FileInfo, directoryUnit bool) int64 {
 	defer cancel()
 	value, _ := measureReclaimable(ctx, path, info, directoryUnit)
 	return value
+}
+
+// measureReclaimableDetail adds the private split to measureReclaimable. The
+// ApplyMeasure seam answers apparent bytes only, so its private size is unknown.
+func (a *App) measureReclaimableDetail(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (boundedfs.Measurement, error) {
+	if a != nil && a.ApplyMeasure != nil {
+		v, err := a.ApplyMeasure(ctx, path, info, directoryUnit)
+		return boundedfs.Measurement{Apparent: v}, err
+	}
+	return measureReclaimableDetail(ctx, path, info, directoryUnit)
+}
+
+func measureReclaimableDetail(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (boundedfs.Measurement, error) {
+	if info == nil {
+		return boundedfs.Measurement{PrivateKnown: true}, nil
+	}
+	if !directoryUnit || !info.IsDir() {
+		m := boundedfs.Measurement{Apparent: info.Size()}
+		if info.Mode().IsRegular() {
+			private, ok, err := boundedfs.PrivateSize(path)
+			m.Private, m.PrivateKnown = private, ok && err == nil
+		} else {
+			// A directory or link entry holds no data extents of its own here.
+			m.PrivateKnown = true
+		}
+		return m, nil
+	}
+	// Same edge cases as measureReclaimable, in one walk.
+	empty, err := boundedfs.ImmediateEmpty(path)
+	if err != nil {
+		return boundedfs.Measurement{}, err
+	}
+	if empty {
+		return boundedfs.Measurement{PrivateKnown: true}, nil
+	}
+	m, err := boundedfs.MeasureDetail(ctx, path, boundedfs.MaxWorktreeEntries)
+	if boundedfs.EntryLimit(err) {
+		return boundedfs.Measurement{Apparent: m.Apparent}, err
+	}
+	if err != nil {
+		return boundedfs.Measurement{}, err
+	}
+	if m.Apparent == 0 {
+		// measureReclaimable charges the directory inode here; it has no
+		// file data to share, so it is private.
+		m.Apparent = info.Size()
+		if m.PrivateKnown {
+			m.Private = info.Size()
+		}
+	}
+	return m, nil
 }
 
 func (a *App) measureReclaimable(ctx context.Context, path string, info os.FileInfo, directoryUnit bool) (int64, error) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hostctl/internal/recovery"
 	"io"
 	"os"
 	"runtime"
@@ -62,6 +63,12 @@ type StorageGeneratedFixtureProber interface {
 
 type StorageApplySafetyProber interface {
 	ProbeApplySafety(string) model.ApplySafety
+}
+
+// StorageOpenHandleProber answers only whether anything holds the target
+// open. Recovery actions need exactly that and nothing more.
+type StorageOpenHandleProber interface {
+	ProbeOpenHandles(ctx context.Context, path string, directory bool) model.ApplySafety
 }
 
 // StorageWorktreeApplySafetyProber is the destroy-scope gate set. It is kept
@@ -123,8 +130,11 @@ type App struct {
 	// ApplyMeasure and ApplyRemoveDirectory are test seams for directory-unit
 	// measurement and recursive removal. Production leaves them nil.
 	// PlanMeasure is the matching planning-accounting seam; nil in production.
-	PlanMeasure          func(context.Context, string) (int64, error)
-	ApplyMeasure         func(context.Context, string, os.FileInfo, bool) (int64, error)
+	PlanMeasure  func(context.Context, string) (int64, error)
+	ApplyMeasure func(context.Context, string, os.FileInfo, bool) (int64, error)
+	// RecoveryAuthority is a test seam for the retained-recovery review
+	// authority; production uses the shipped anx reader.
+	RecoveryAuthority    func(config.RecoveryReview) recovery.Authority
 	ApplyRemoveDirectory func(context.Context, string) error
 	// ApplyBudget is an optional invocation budget used by fault-injection tests.
 	// Production derives item, byte, time, and probe ceilings from the frozen
@@ -192,6 +202,14 @@ type Request struct {
 // an adapter error, and a rule honoured at only the paths someone remembered is
 // the rule that produced the empty next_actions array it exists to prevent.
 func (a *App) Run(request Request) (contract.Envelope, int) {
+	switch request.Command {
+	case "storage.auto", "storage.judge", "config.source.update":
+		// The commands derived supervisor units run keep those units' logs
+		// bounded; rotation touches only the inode this process writes to.
+		if home, err := os.UserHomeDir(); err == nil {
+			supervisor.RotateOwnLogs(home, supervisor.DerivedLogLimitBytes)
+		}
+	}
 	envelope, exit := a.run(request)
 	ensureDoctorNextAction(&envelope, request.Command)
 	for i := range envelope.NextActions {
@@ -584,6 +602,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 		pressure := storageeval.SelectPressure(first, storage)
 		planning = projectStoragePlan(storageplan.BuildInput{MeasureDirectory: a.PlanMeasure, HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements, a.Storage)
+		envelope.Warnings = append(envelope.Warnings, planning.RecoveryWarnings...)
 		if planning.AckErr != nil {
 			return envelope, acknowledgementRefusal(&envelope, planning.AckErr)
 		}
@@ -725,6 +744,8 @@ type storagePlanningProjection struct {
 	AckErr *review.Error
 	// Rejections are approved candidates this run declined to plan, per class.
 	Rejections map[string][]review.Rejection
+	// RecoveryWarnings report retained recoveries that could not be planned.
+	RecoveryWarnings []contract.Message
 }
 
 // projectStoragePlan is the sole answer to "what action set would be produced" for both
@@ -764,6 +785,9 @@ func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[strin
 		input.Acknowledgements, projection.Rejections = bindings, rejections
 	}
 	input.Reports = reports
+	if input.Recoveries == nil {
+		input.Recoveries, projection.RecoveryWarnings = recoveryTargets(input.Storage, input.Now)
+	}
 	artifact, err := storageplan.Build(input)
 	projection.Artifact, projection.Err = artifact, err
 	if err != nil {
@@ -1134,12 +1158,31 @@ func intersectSortedStrings(left, right []string) []string {
 	return shared
 }
 
-// automaticClassEvaluationTimeout is the unattended parent deadline shared by
-// the two-worker class pool. It is independent of automatic.planning_timeout_seconds,
-// which still bounds plan projection only (SPEC default 120s). Doctor, plan,
-// and inventory do not inherit this parent: each class keeps its own evaluation
-// timeout. Exhaustion is reported as an incomplete evaluation, never as a partial plan.
+// automaticClassEvaluationTimeout is the default unattended parent deadline
+// shared by the class pool; automatic.evaluation_timeout_seconds overrides it.
+// It is independent of automatic.planning_timeout_seconds, which still bounds
+// plan projection only (SPEC default 120s). Doctor, plan, and inventory do not
+// inherit this parent: each class keeps its own evaluation timeout. Exhaustion
+// is reported as an incomplete evaluation, never as a partial plan.
 const automaticClassEvaluationTimeout = 15 * time.Minute
+
+// defaultClassEvaluationWorkers sizes the read-only class pool unless
+// automatic.evaluation_workers says otherwise.
+const defaultClassEvaluationWorkers = 2
+
+func automaticEvaluationTimeout(storage *config.Storage) time.Duration {
+	if storage != nil && storage.Automatic.EvaluationTimeoutSeconds != nil {
+		return time.Duration(*storage.Automatic.EvaluationTimeoutSeconds) * time.Second
+	}
+	return automaticClassEvaluationTimeout
+}
+
+func classEvaluationWorkers(storage *config.Storage) int {
+	if storage != nil && storage.Automatic.EvaluationWorkers != nil {
+		return *storage.Automatic.EvaluationWorkers
+	}
+	return defaultClassEvaluationWorkers
+}
 
 func evaluateClasses(storage *config.Storage, now time.Time) map[string]storageeval.Report {
 	return evaluateClassesWithPressure(storage, now, nil)
@@ -1172,7 +1215,7 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	if len(names) == 0 {
 		return reports
 	}
-	workers := 2
+	workers := classEvaluationWorkers(storage)
 	if len(names) < workers {
 		workers = len(names)
 	}

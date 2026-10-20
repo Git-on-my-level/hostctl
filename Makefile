@@ -2,6 +2,12 @@
 
 GO ?= go
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
+# Tests run against a throwaway HOME, so they never read this host's real
+# runtime locks or state, and a TMPDIR resolved past any symlink (macOS /var),
+# because salvage refuses symlinked ancestors. The module cache stays shared.
+TEST_ENV = home=$$(mktemp -d "$${TMPDIR:-/tmp}/hostctl-test-home.XXXXXX") && trap 'rm -rf "$$home"' EXIT && \
+	modcache=$$($(GO) env GOMODCACHE) && gopath=$$($(GO) env GOPATH) && tmp=$$(cd "$${TMPDIR:-/tmp}" && pwd -P)/ && \
+	env -u GOROOT TMPDIR="$$tmp" GOCACHE="$${TMPDIR:-/tmp}/hostctl-go-cache" GOMODCACHE="$$modcache" GOPATH="$$gopath" HOME="$$home"
 BUILD_REVISION := $(shell git rev-parse HEAD)
 BUILD_MODIFIED := $(shell test -z "$$(git status --porcelain --untracked-files=no)" && echo false || echo true)
 VERSION ?= $(shell git describe --tags --always --dirty)
@@ -24,13 +30,13 @@ vet:
 	$(GO_RUN) vet ./...
 
 test:
-	$(GO_RUN) test ./...
+	@$(TEST_ENV) $(GO) test ./...
 
 test-scripts:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"
 
 test-race:
-	$(GO_RUN) test -race ./internal/app/ ./internal/lock/ ./internal/configsource/ ./internal/workspace/ ./internal/claims/ ./internal/judgment/ ./internal/maintenance/ ./internal/localstate/ ./internal/boundedexec/ ./internal/storage/eval/
+	@$(TEST_ENV) $(GO) test -race ./internal/app/ ./internal/lock/ ./internal/configsource/ ./internal/workspace/ ./internal/claims/ ./internal/judgment/ ./internal/maintenance/ ./internal/localstate/ ./internal/boundedexec/ ./internal/storage/eval/
 
 conformance:
 	$(GO_RUN) test ./internal/conformance/

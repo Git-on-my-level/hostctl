@@ -249,6 +249,16 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 		if (action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != "") && (!input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class]) {
 			addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("action path %q includes administrative removal, but class %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path, action.Class))
 		}
+		// A retained recovery is acted on only under an authorisation recorded
+		// inside this plan's digest: a decider's reclaim for the recovery
+		// itself, or the prescription's strip for an artifact inside it.
+		if storageplan.IsRecoveryScope(action.Scope) {
+			if !input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class] {
+				addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("recovery action %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path))
+			} else if !recoveryActionAuthorized(artifact.RecoveryAuthorizations, action) {
+				addAction(index, ReasonMalformedAction, fmt.Sprintf("recovery action %q has no matching recovery authorization in the plan", action.Path))
+			}
+		}
 		if first, duplicate := seen[action.Path]; duplicate {
 			addAction(index, ReasonMalformedAction, fmt.Sprintf("path %q is already planned as action %d", action.Path, first))
 		} else {
@@ -738,8 +748,11 @@ func malformedAction(action storageplan.Action) []string {
 	case !pathMalformed && action.Scope != storageplan.ScopeAdministrative && action.Path != action.CandidateRoot && !strings.HasPrefix(action.Path, strings.TrimSuffix(action.CandidateRoot, "/")+"/"):
 		messages = append(messages, fmt.Sprintf("action path %q is not inside its candidate root %q", action.Path, action.CandidateRoot))
 	}
-	if action.Scope != "" && action.Scope != storageplan.ScopeAdministrative {
+	if action.Scope != "" && action.Scope != storageplan.ScopeAdministrative && !storageplan.IsRecoveryScope(action.Scope) {
 		messages = append(messages, fmt.Sprintf("action scope %q is not a known scope", action.Scope))
+	}
+	if storageplan.IsRecoveryScope(action.Scope) && (action.Path != action.CandidateRoot || action.Operation != "remove_directory" || action.ExpectedAdministrativeRoot != "") {
+		messages = append(messages, "a recovery action must be one whole directory removal that is its own candidate")
 	}
 	if action.ExpectedAdministrativeRoot != "" {
 		if action.ExpectedAdministrativeRoot == "/" || !filepath.IsAbs(action.ExpectedAdministrativeRoot) || filepath.Clean(action.ExpectedAdministrativeRoot) != action.ExpectedAdministrativeRoot || action.ExpectedAdministrativeRoot == action.CandidateRoot || strings.HasPrefix(action.ExpectedAdministrativeRoot, strings.TrimSuffix(action.CandidateRoot, "/")+"/") {
@@ -841,4 +854,23 @@ func Codes() []string {
 	}
 	sort.Strings(codes)
 	return codes
+}
+
+func recoveryActionAuthorized(authorizations []storageplan.RecoveryAuthorization, action storageplan.Action) bool {
+	for _, auth := range authorizations {
+		if auth.Class != action.Class || auth.DecidedBy == "" || auth.StateDigest == "" {
+			continue
+		}
+		switch action.Scope {
+		case storageplan.ScopeRecovery:
+			if auth.Decision == "reclaim" && auth.Recovery == action.Path {
+				return true
+			}
+		case storageplan.ScopeRecoveryArtifact:
+			if auth.Decision == "strip" && strings.HasPrefix(action.Path, strings.TrimSuffix(auth.Recovery, "/")+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }

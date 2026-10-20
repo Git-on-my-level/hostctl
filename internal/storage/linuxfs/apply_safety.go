@@ -1,6 +1,7 @@
 package linuxfs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -305,4 +306,12 @@ func linuxApplyBaselineConstraints() map[string]contract.Constraint {
 		"reclaim_recoverability": impl("unlink_no_rollback", "linux-unlink@1"),
 		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
+}
+
+// ProbeOpenHandles is the open-handle gate alone; see the darwin adapter.
+func (a *Adapter) ProbeOpenHandles(ctx context.Context, path string, _ bool) model.ApplySafety {
+	if err := ctx.Err(); err != nil {
+		return unsafeApply("open_handle_probe_failed", "open-handle probe did not start before its deadline")
+	}
+	return a.probeOpenHandles(path)
 }

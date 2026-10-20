@@ -1940,3 +1940,10 @@ func permissionDiagnostic(stderr []byte, err error) bool {
 func unsafeApply(code, detail string) model.ApplySafety {
 	return model.ApplySafety{Safe: false, Code: code, Detail: detail}
 }
+
+// ProbeOpenHandles is the open-handle and cwd gate alone, for a target whose
+// content safety another authority already established (a retained recovery
+// or an artifact inside one). Unknown fails closed, as in every probe here.
+func (a *Adapter) ProbeOpenHandles(ctx context.Context, path string, directory bool) model.ApplySafety {
+	return a.probeOpenHandlesContext(ctx, path, directory)
+}

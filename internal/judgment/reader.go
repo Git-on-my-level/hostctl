@@ -89,7 +89,15 @@ type Probe struct {
 }
 
 func Digest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
+// Read checks a document against the legacy publisher contract.
 func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Probe {
+	return ReadContract(path, authority, policyDigest, now, maxAge, Contract{})
+}
+
+// ReadContract checks a document whose model verdicts must be attested by the
+// class's prescribed publisher adapter.
+func ReadContract(path, authority, policyDigest string, now time.Time, maxAge int64, contract Contract) Probe {
 	fail := func(code, reason string) Probe { return Probe{Code: code, Reason: reason} }
 	data, err := readFile(path, true, MaxDocument)
 	if os.IsNotExist(err) {
@@ -106,7 +114,7 @@ func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Pro
 		return fail("judgment_document_invalid", "judgment protocol, authority, policy digest, verdicts, or TTL differs from its contract")
 	}
 	hostOnly := d.Publisher == HostPublisher
-	if !hostOnly && (d.Publisher.Provider != "zai" || d.Publisher.Model != "glm-5.3-flash") {
+	if !hostOnly && !contract.Accepts(d.Publisher) {
 		return fail("judgment_publisher_model_mismatch", "publisher did not attest the required provider and model")
 	}
 	at, err := time.Parse(time.RFC3339Nano, d.GeneratedAt)
