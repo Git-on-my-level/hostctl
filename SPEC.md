@@ -29,6 +29,40 @@ design failure. So is a prescription that has grown into a program. §10 states
 where that line falls: safety policy is declarative and gate-shaped, algorithms
 are handler-shaped, and there is no escape hatch between them.
 
+**Invariants, and who decides.** Most of this document is instances. The
+rules that stay true however good the caller, the model, or the operator
+becomes are few, and every specific MUST and MUST NOT below is one of them
+applied to a case:
+
+1. **Unique work survives.** Content that may exist nowhere else is destroyed
+   only after it has been preserved, or under an authorised decision (§11.6).
+2. **Act on the exact thing judged.** Every authorisation — a plan digest, an
+   acknowledgement, a judgment, a cutover approval — is bound to the identity
+   and state that were judged, and any change voids it.
+3. **Re-derive immediately before acting.** Each mutation re-checks its gates
+   from live state, on the exact path or unit it is about to touch.
+4. **Fail closed.** An error, a timeout, an ambiguous probe, or an answer from
+   an unnamed authority means "not safe", never "safe to proceed".
+5. **Did-not-look is not found-nothing.** Absence of evidence, skipped work,
+   and every cap that stopped work early are stated, never inferred as healthy.
+6. **Reads do not write.** A read-only command performs no hidden mutation.
+7. **Own only what you derive,** and record who authorised every mutation.
+
+hostctl is a safety layer, not a judge of value. It does not decide what is
+worth keeping, which change is wanted, or when an incumbent may be displaced.
+Deciders do: a person, a model, or a reviewed prescription for content that is
+never unique. hostctl's job is to make any decider's answer safe to act on —
+attended or unattended — when the answer is attributable, bound, and fresh, and
+is re-derived from live state before acting (§11.6). A decider supplies a
+judgement, never a fact hostctl can or must observe for itself.
+
+The consequence for reading the rest of this document: a prohibition that
+exists only because hostctl cannot judge a case is a gap a decider may fill
+under §11.6, not a permanent refusal. Until the binary implements an
+authorised path for a given case, that case still fails closed — a spec
+permission is never a claim that the code already grants it. Where this
+document names such a gap, it says which code gate still refuses.
+
 ## 2. Non-goals and the scope hard-stop
 
 `hostctl` MUST NOT:
@@ -86,10 +120,12 @@ The intended v1+ class set, in the order the plan admits them: `storage`,
 `secrets` (§13), `runtimes` (locally served models and
 their pinned artifacts), `containers`, `machines` (local virtual machines), and
 `network`. Naming a class here is intent, not a promise of an interface: a class
-is specified only once **two independent implementations exist to derive its
-interface from**. An interface derived from a single implementation is that
-implementation's shape wearing a costume, and the cost of discovering this after
-adoption is a schema that cannot be changed.
+is specified only once **at least two independent sources exist to derive its
+interface from** — two incumbent implementations, or one incumbent plus the
+independent native authorities of a second platform (the secrets class, §13.5,
+is the recorded instance of the second form). An interface derived from a single
+implementation is that implementation's shape wearing a costume, and the cost of
+discovering this after adoption is a schema that cannot be changed.
 
 A class MUST graduate through the same sequence regardless of how simple it
 looks: typed read, recorded real-host comparison against the authority that
@@ -212,8 +248,15 @@ be a complete, digested plan artifact that satisfies every rule of §6 — froze
 bound, re-checked per target immediately before each mutation, and journaled.
 Additionally:
 
-- `auto` MUST consider only `eligibility: auto` policy classes. A `review` class
-  is never actionable unattended, whatever else is true.
+- `auto` acts on `eligibility: auto` policy classes, and on a candidate of any
+  other class only under an authorised decision (§11.6) recorded in the plan.
+  `review` means "a decider still chooses"; it does not mean "a person must be
+  present when the choice is executed". A review-sheet acknowledgement (§11)
+  is attended-only because it binds a whole candidate list rather than each
+  candidate's state; it is not an authorised decision for `auto`. Current
+  implementation: `auto` filters to `eligibility: auto` classes and admits
+  §11.6 answers only for retained recoveries, so a review class's own
+  candidates are not yet reachable unattended.
 - Unscoped `auto` evaluates every auto class independently. A class that is not
   plannable — missing root, unreadable root, coverage failure — is skipped and
   reported under `storage_class_not_plannable`; remaining auto classes that
@@ -231,9 +274,12 @@ Additionally:
   unreported cap.
 - `auto` MUST emit its plan artifact and its outcomes in the result envelope, so
   an unattended run is as auditable after the fact as an attended one.
-- `auto` MUST NOT prompt, wait, or read a TTY, and MUST refuse any class whose
-  human gates are unsatisfied rather than treating absence of a human as
-  approval.
+- `auto` MUST NOT prompt, wait, or read a TTY: a design that works only where a
+  human can answer a prompt does not work on a headless host. A human gate is
+  satisfied by an answer, not by a presence — an authorised decision (§11.6)
+  carried by a named authority satisfies it unattended, and absence of an
+  answer never does. `auto` refuses any class whose human gates have no such
+  answer.
 - Every class MUST define an effectiveness finding for its `auto` runs: a run
   that changes nothing while its prescription says it should is that finding
   and exits nonzero. Storage's is `ineffective_reclaim`. Reporting success on
@@ -367,10 +413,16 @@ not authorisation to mutate.
 ### 6.1 Bounded-progress batches
 
 A bounded-progress batch is not a truncated plan with its flag cleared. It is
-an optional member of the additive `storage-plan/2.0` shape, valid only inside
-the same locked `auto` invocation that evaluated and projected it. `storage
-apply --plan`, including a file whose name resembles the in-process origin
-label, MUST refuse it under `plan_bounded_batch_unsupported`.
+an optional member of the additive `storage-plan/2.0` shape: a newly digested,
+complete, candidate-atomic plan over a deterministic prefix. Its safety does not
+come from the process that built it — every apply re-reads the plan once,
+validates its digest and freshness, and re-derives each target's gates from live
+state immediately before acting (§6) — so the invariants permit an attended
+`storage apply --plan` of a fresh batch exactly as of any other complete plan.
+Current implementation: file apply still refuses a batch under
+`plan_bounded_batch_unsupported`, including a file whose name resembles the
+in-process origin label, and only the locked `auto` invocation that projected a
+batch may apply it.
 
 Promotion requires all of the following:
 
@@ -478,34 +530,43 @@ claim. This detects non-hostctl edits that advisory locking cannot prevent.
 Locks are per host and per class, and classes contend only with themselves.
 Because classes are independent by construction (§2), class X MAY plan or
 apply while class Y is mid-apply; no correctness property may depend on
-cross-class exclusion. Two classes whose prescriptions claim the same resource
-is a prescription defect: config validation MUST reject an overlap it can
-state, and `doctor` MUST report one it observes. One stated exception:
-`worktree_artifacts` (staged generated-artifact basenames) and
-`worktree_reclaim` (linked worktree roots) MAY share a path window. They
-select different candidate kinds, so the pair is disjoint by handler rather
-than by `exclude_globs`. A second stated exception: two `worktree_artifacts`
-classes rooted at the same path MAY share a path window when one class requires
-`enclosing_container_has_file` and the overlapping roots state a mutual
-literal-name prune. Every `container_names` entry of that required sentinel
-MUST be a member of the other class's overlapping root `exclude_names`, and
-every `discovery.artifact_names` entry of that other class MUST be a member
-of the enclosing class's overlapping root `exclude_names`. Scope already
-applies `exclude_names` as an exact basename match at every walk depth and
-does not descend into a matching directory, so the outer scanner cannot
-select inside the named containers and the inner scanner cannot select
-inside the outer artifact directories. That is a subtree partition the
-document can prove without seeing the filesystem, not cross-class ordering
-and not glob-language covering. Different root paths remain overlapping because
-a nested root could start below the other scanner's pruning boundary. A defined but unrequired enclosing
-sentinel, a container name or outer artifact name missing from the
-corresponding `exclude_names`, or any covering that would require inferring
-names from globs keeps the overlap. Neither exception is cross-class
-ordering: either class still applies independently. The prescription source is
-the one shared input, and it needs no cross-class lock: every apply binds the
-content digest it read once, so a concurrent config update invalidates
-remaining actions through the per-action re-check rather than through
-blocking.
+cross-class exclusion. The invariant is that **every candidate has exactly one
+deciding class**, so no outcome depends on which class ran first. Overlapping
+root paths are therefore admissible exactly when the documents themselves prove
+the classes' candidate sets disjoint, without seeing the filesystem and without
+cross-class precedence. An overlap with no such proof is a prescription defect:
+config validation MUST reject an overlap it can state, and `doctor` MUST report
+one it observes. Each recognised proof is a validator rule; a new proof shape
+is additive and needs a validator change, never a host branch. The proofs
+recognised today:
+
+- **Disjoint by candidate kind.** `worktree_artifacts` (staged
+  generated-artifact basenames) and `worktree_reclaim` (linked worktree roots)
+  select different candidate kinds, so the pair is disjoint by handler rather
+  than by `exclude_globs`.
+- **Disjoint by stated subtree partition.** Two `worktree_artifacts` classes
+  rooted at the same path, when one class requires
+  `enclosing_container_has_file` and the overlapping roots state a mutual
+  literal-name prune. Every `container_names` entry of that required sentinel
+  MUST be a member of the other class's overlapping root `exclude_names`, and
+  every `discovery.artifact_names` entry of that other class MUST be a member
+  of the enclosing class's overlapping root `exclude_names`. Scope already
+  applies `exclude_names` as an exact basename match at every walk depth and
+  does not descend into a matching directory, so the outer scanner cannot
+  select inside the named containers and the inner scanner cannot select
+  inside the outer artifact directories. Different root paths remain
+  overlapping because a nested root could start below the other scanner's
+  pruning boundary. A defined but unrequired enclosing sentinel, a container
+  name or outer artifact name missing from the corresponding `exclude_names`,
+  or any covering that would require inferring names from globs is no proof.
+
+Neither proof is cross-class ordering: either class still applies
+independently. Where classes may still select nested paths, a bounded batch
+defers the nested candidate rather than ranking one class above another
+(§6.1). The prescription source is the one shared input, and it needs no
+cross-class lock: every apply binds the content digest it read once, so a
+concurrent config update invalidates remaining actions through the per-action
+re-check rather than through blocking.
 
 Status, capabilities, plans, inventory, and doctor take the shared
 per-host/per-class advisory lock; apply takes it exclusively from preflight
@@ -515,9 +576,13 @@ are released by the kernel on process death. A read-only command never creates
 the inode; if it is absent, consistency-sensitive commands fail and context
 reports the installation defect. The default is no waiting. Lock contention or
 a lock timeout is a reported refusal, including holder metadata when safely
-available. This lock only coordinates hostctl; applying while an incumbent
-actor can mutate the same class is forbidden unless that actor participates in
-the same lock protocol.
+available. This lock only coordinates hostctl. It is not the safety argument
+against other writers — those are excluded by nothing hostctl controls, which is
+why every action re-derives its gates immediately before acting (§6). What the
+lock cannot provide is a single decider: hostctl MUST NOT apply a class while
+another automated authority still acts on that class, unless that authority
+participates in the same lock protocol. One acting authority per class is the
+§12 cutover invariant, and it holds whether or not the two would race.
 
 ## 7. Doctor, and the two directions of drift
 
@@ -619,10 +684,11 @@ suggestion does not already name a selection. In particular, a class-scoped
 doctor must not suggest an unscoped plan. Source-management commands retain
 their own source authority and do not accept `--config`; class-independent status
 commands do not accept `--class`. Apply still requires its explicit frozen plan.
-Do not propagate acknowledgements, overwrite permissions, or other
-action-authorizing flags. Argument arrays remain
-arrays (including paths with spaces); a suggestion grants no permission to act
-and any declared placeholder still requires caller input.
+A suggestion is a request, and a request cannot answer itself (§11.6): it never
+carries an acknowledgement, overwrite permission, or other action-authorizing
+flag forward. Argument arrays remain arrays (including paths with spaces); a
+suggestion grants no permission to act and any declared placeholder still
+requires caller input.
 
 An apply that reclaims nothing observable while headroom is below the
 prescribed reserve, or that cannot re-probe free space after successful
@@ -878,8 +944,17 @@ state of a pull request in a code-hosting service.
 gate vocabulary** shipped and versioned by this binary, combined with **typed
 parameters to a closed set of compiled handlers**. There is no escape hatch: a
 prescription MUST NOT name an executable, script, expression, or template to be
-evaluated, on this host or anywhere else. Storage schema v2 (§11) is the first
-instance of this model, not a special case of it.
+evaluated, on this host or anywhere else. The reason is binding, not distrust of
+code: a prescription's digest must bind what it means, and an executable's
+meaning is not in the digest. Storage schema v2 (§11) is the first instance of
+this model, not a special case of it.
+
+**Judgement that the vocabulary cannot state comes from a decider, not from an
+executable.** A model or a person may weigh evidence no closed predicate can
+express. That judgement enters hostctl as an answer — attributable, bound to the
+exact state judged, fresh, and re-derived before acting (§11.6) — through a
+shipped reader for a named authority. The prescription names where answers come
+from and what they may decide over; it never names the program that decides.
 
 ### 10.1 The five-part skeleton
 
@@ -925,11 +1000,15 @@ unavailable prober — is a gate that did not pass, never one that did.
 
 **The monotonicity rule**, which is the reason composition is conjunction and
 not an algebra: adding a gate to a class MUST only shrink the set of items
-that can be mutated. The set can widen only through Selection, which is
-separately enumerated and coverage-floored. A construct that breaks this
-property — `or` across gates, `not` over a composite, conditional gates — MUST
-NOT be added to the vocabulary; a requirement that appears to need one is a
-design event of the same severity as the §2 hard-stop, not a schema patch.
+that can be mutated. The set widens through exactly two doors, each separately
+reviewable: Selection, which is enumerated and coverage-floored, and an
+authorised decision (§11.6), which is attributable, state-bound and recorded in
+the plan — judgment admission (§11.5) is the recorded instance. A construct that
+widens the set from inside the gate language — `or` across gates, `not` over a
+composite, conditional gates — breaks the property a reviewer relies on and is
+not added to the vocabulary. A requirement that appears to need one is almost
+always two classes of different width, or a question for a decider; it is a
+design event, not a schema patch.
 
 This is also the boundedness argument. The gate language has no iteration, no
 recursion, no references, and no user-defined terms, so evaluation is a single
@@ -959,6 +1038,12 @@ Handler parameters MAY configure only how discovery is staged, how trees are
 walked, how candidates are ranked, and how work is budgeted — never whether an
 item is destroyable.
 
+A class that admits decider answers still passes this test, because the
+reviewer can read what the decider is allowed to decide over: the authority
+named, the candidate shapes it may answer for, the gates that still hold
+regardless of the answer, and the freshness bound. A reviewer does not need
+to predict the answer; they need to know its blast radius.
+
 A known violation of this rule exists in storage schema v2 and is recorded in
 §11 rather than hidden: `sub_actions.relative_globs` names destroyable
 descendants of retained items inside handler parameters.
@@ -976,8 +1061,10 @@ admissible under this model only as a compiled predicate type that:
   which keeps §9's no-implicit-network rule intact;
 - is evaluated only by commands whose contract declares the network read;
 - treats unreachable, unauthenticated, timed-out, and ambiguous answers as
-  indeterminate — the gate did not pass — and never satisfies a gate from a
-  cached prior answer.
+  indeterminate — the gate did not pass — and satisfies a gate only from an
+  answer fresh within the bound the predicate declares. A remembered answer
+  from an earlier invocation is not fresh for a destructive gate; reuse inside
+  one bounded run is a freshness bound the predicate states explicitly.
 
 The first external predicate is now specified: `remote_change_request` in
 §11.2, arriving as a vocabulary entry under the rules below rather than as an
@@ -1177,9 +1264,10 @@ and a frozen plan must record what authorised it.
 listing exactly the candidates held by `eligibility_review`, each with the gates
 it passed, its size and age, and its filesystem identity. It is read-only and
 writes no file, exactly as `plan` is. Every candidate arrives `acknowledged:
-false` and `acknowledged_by` empty: issuing a sheet is not approving it, and
-`hostctl` MUST NOT fill in `acknowledged_by` from the invoking account, because
-the account that issued the sheet is not necessarily the person who decides.
+false` and `acknowledged_by` empty: issuing a sheet is not approving it. This
+is §11.6's attributability applied to a document: `hostctl` MUST NOT fill in
+`acknowledged_by` from the invoking account, because the account that issued
+the sheet is not necessarily the decider, and a request cannot answer itself.
 
 `storage plan --acknowledgement PATH` reads a signed document back and plans the
 candidates it approves. The flag MAY repeat, one document per class. Three
@@ -1191,8 +1279,11 @@ bindings are checked, and each failure is its own registered code:
 - **per-candidate device and inode.** A path can be reused by an entirely
   different worktree between review and plan. Approval binds to the thing, not
   the name; a changed identity drops that candidate with a warning naming it.
-- **expiry**, 24 hours from issue. A signature nobody has revisited must not
-  keep authorising removals on a host whose state has moved on.
+- **expiry**, the freshness bound: an answer nobody has revisited must not
+  keep authorising removals on a host whose state has moved on. The bound is
+  24 hours from issue in the current binary; it is a freshness parameter, not a
+  property of human review, and may become prescribable without changing the
+  rule.
 
 An acknowledgement is **not** a gate override. The class's gates are evaluated
 at plan time and re-checked per target at apply time exactly as for an `auto`
@@ -1207,11 +1298,15 @@ be stripped from one without invalidating it. The member is omitted entirely
 when no review class contributed, so plans built before the mechanism digest
 identically.
 
-`auto` takes no review sheet. A sheet is a 24-hour signature over a whole
-candidate list, and `auto` never treats absence of a human as approval. Unattended
-action on a person's answer exists, but only through §11.6: an answer that is
-attributable, bound to the exact state judged, fresh, and re-derived before
-acting.
+`auto` takes no review sheet. That is not because the decider is a person; it
+is because a sheet binds candidate identity but not the state a decider saw, so
+a candidate's contents can change under an unchanged signature, and only a
+person re-running `plan` closes that gap. Absence of a human is never approval.
+Unattended action on a decider's answer — a person's or a model's — goes through
+§11.6: an answer that is attributable, bound to the exact state judged, fresh,
+and re-derived before acting. A review answer carried by an authority and bound
+per candidate to its state digest would satisfy that rule for review classes;
+the current binary implements §11.6 only for retained recoveries.
 
 Capabilities: `free_space`, `growth_rate`, `class_plan`, `class_apply`,
 `worktree_reclaim`, `clone_backed_copy`.
@@ -1227,9 +1322,20 @@ Adapter constraints that MUST be reported rather than assumed:
   closed. `lsof +D` is directory-only and emits a usage error on a regular file;
   an adapter that reads that as "in use" will silently do nothing.
 
-Non-negotiable gates for any storage handler: never remove tracked files, never
-force-remove a registered worktree, never tolerate credential markers within the declared ignored-content probe
-scope, and re-verify open handles immediately before deletion. In v1,
+The storage instance of §1's first invariant: a handler removes only content
+that is shown to be non-unique — recoverable elsewhere, a verified copy, or
+generated — or that a reviewed prescription declares disposable because it is
+never unique, or that an authorised decision (§11.6) covers after preservation.
+Unknown content retains its target. A handler never overrides a native
+authority's own safety check, and re-verifies open handles immediately before
+deletion. Every opt-in below that narrows a veto (`ignored_copies_of`,
+`ignored_disposal`, `generated_fixture_proofs`, judgment, recovery review) is a
+proof of non-uniqueness or a decider's answer, never an exemption from this
+rule. In the current vocabulary that means, without exception: never remove
+tracked files outside native worktree removal, never force-remove a registered
+worktree, never tolerate credential markers within the declared ignored-content
+probe scope unless a prescribed proof above applies, and re-verify open handles
+immediately before deletion. In v1,
 ignored content blocks deletion unless every ignored path matches a closed,
 adapter-versioned allowlist of known generated artifacts and no credential
 marker or secret-pattern probe matches. The allowlist is executable behavior,
@@ -1295,10 +1401,13 @@ credential marker.
 
 Protection remains an existing on-disk authority. Adapters recognize configured
 protect and disposable marker polarities, report their evidence, and refuse
-protect-marked targets. `hostctl` MUST NOT relocate protection into config: a
-marker inside a directory travels with that directory, survives a rename, and
-cannot go stale relative to a registry that has forgotten the path was deleted
-and recreated.
+protect-marked targets. This is §1's binding invariant applied to protection:
+a protection must be bound to the thing it protects, not to its name. A marker
+inside a directory travels with that directory, survives a rename, and cannot
+go stale relative to a registry that has forgotten the path was deleted and
+recreated, so `hostctl` MUST NOT relocate protection into path-keyed config.
+Config may add protection (exact pins only narrow); it never replaces or
+removes a marker.
 
 This has one unresolved consequence for replacing an incumbent. An incumbent may
 hold protection in a **registry** carrying provenance a bare marker lacks — a
@@ -1868,8 +1977,9 @@ Verdicts:
   indeterminate.
 - Detached head, or no upstream from which to identify a change request: not
   passed.
-- A cached prior answer MUST NOT satisfy the gate in any form, including a
-  previous run's journal, a previous plan, or a local mirror of service state.
+- Only a fresh answer satisfies the gate (§10.4). This predicate declares no
+  cross-invocation freshness window, so a previous run's journal, a previous
+  plan, or a local mirror of service state is never fresh for it.
 
 The command evaluating this gate MUST declare the network read in its contract.
 The command contract has no such declaration today; §14 records it.
@@ -1917,8 +2027,8 @@ work starts or stops; a TTL refresh tick is a backstop, not the primary
 mechanism, so that the race window is one document write rather than one
 polling interval.
 
-`ttl_seconds` MUST be positive and MUST NOT exceed 3600. The upper bound exists
-because the TTL is a backstop: a document declaring a day of validity has made
+`ttl_seconds` MUST be positive and MUST NOT exceed 3600. This is the freshness
+invariant given a number. The upper bound exists because the TTL is a backstop: a document declaring a day of validity has made
 the backstop the mechanism, and an authority that died an hour ago is then
 indistinguishable from one answering now. A document declaring more is
 malformed.
@@ -2115,7 +2225,12 @@ and timeout, and a full result page is incomplete coverage, never no requests.
 Other remote hosts have no pull-request adapter; topic-only preservation is
 visibly unresolved. Missing readers, failed reads, unavailable ancestry and
 ambiguous identities cannot produce reclaim. Neither policy prose nor a model
-may override missing completion evidence. These network reads occur only during
+may override missing completion evidence: that is §1's division of labour, not
+a limit on the decider. Completion is a fact hostctl observes; whether
+concluded work is worth keeping is the judgement the model supplies. Work that
+is not shown concluded has no path to a decider in the current binary; the
+invariants admit one that preserves the work first and then asks, exactly as
+retained-recovery review does (§11.6). These network reads occur only during
 explicit judgment publication, never in evaluation or destructive admission.
 
 Slots are spent only where a verdict can be used. A candidate whose self age
@@ -2328,7 +2443,10 @@ state, probes open handles, refuses on anything it cannot establish, and
 records in the frozen plan who authorised what. These four properties are the
 invariant. Mechanisms that satisfy them may be added without new prohibitions;
 mechanisms that do not are not authorisation. The review-sheet path (§11) is
-the attended instance; this section is the first unattended one.
+the attended instance; this section is the first unattended one. §1 states the
+same rule for the whole document: wherever a specific prohibition exists only
+because hostctl cannot judge a case, a mechanism meeting these four properties
+is the way to lift it.
 
 **Retained recoveries.** Judged salvage (§11.5) moves a tree that held unique
 work intact under the class salvage root and marks its bundle with
@@ -2513,8 +2631,12 @@ before/after snapshot tests that cover every other read path.
 only units whose identity it derives. Every other unit on the host is a fact it
 reports and never touches. The single exception is a **cutover**: displacing an
 incumbent authority requires disabling that incumbent's unit, and that step MUST
-be an explicit, recorded, individually approved action naming the exact unit,
-never a side effect of installing or repairing `hostctl`'s own.
+be an explicit, recorded, individually authorised action naming the exact unit,
+never a side effect of installing or repairing `hostctl`'s own. "Individually
+authorised" is §11.6's shape: a decider's answer attributable to that decider,
+bound to the exact unit and the state observed when it was planned, fresh, and
+re-verified by `supervisor apply` immediately before acting. The current binary
+carries that answer as an explicitly applied, digest-bound supervisor plan.
 
 **Two actors must never own one class.** A cutover is ordered: record the
 incumbent's candidate set, disable and verify-inactive the incumbent unit, then
@@ -2910,6 +3032,17 @@ existing item's ACL claim.
    amending §7 from a class design; the generalisation should be decided
    deliberately.
 
+6. **Where authorised decisions reach next.** §1 and §11.6 admit a decider's
+   answer wherever hostctl refuses only because it cannot judge. The binary
+   implements that for retained recoveries. The cases this document names as
+   admissible but not yet implemented: unattended action on a `review` class's
+   candidates under a per-candidate, state-bound, authority-carried answer
+   (§5, §11); a decider path for work not shown concluded, after preservation
+   (§11.5); attended file apply of a fresh bounded-progress batch (§6.1); and a
+   prescribable freshness bound for review acknowledgements (§11). Each is an
+   additive mechanism under §11.6 and a change to a named code gate, never a
+   relaxation of a gate in place.
+
 Resolved, recorded here so a reversal or a decision is visible rather than
 silent:
 
@@ -2953,7 +3086,8 @@ desired-state store. Read-only commands never initialize these ledgers. Workspac
 admission and reclaim share the existing storage lock. Expiry never releases
 ownership; explicit release starts retention without deleting data. Reservations
 are cooperative accounting, with `hard_quota:false`; they do not constrain arbitrary
-writes. Same-user caller IDs and attendance flags are not authenticated approvals.
+writes. Same-user caller IDs and attendance flags are not authenticated approvals:
+they are not attributable in §11.6's sense, because the request names itself.
 
 Destructive external-claim admission requires the exact held lock-inode attestation,
 in addition to existing freshness and coverage checks. This supersedes any reading
