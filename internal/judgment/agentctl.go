@@ -145,11 +145,17 @@ func runAgentctl(ctx context.Context, selector Selector, prompt string) ([]Verdi
 	if bin == "" {
 		return nil, Publisher{}, "judgment_publisher_unavailable", errors.New("publisher executable agentctl must be on PATH or in ~/.local/bin")
 	}
-	dir, err := os.MkdirTemp("", "hostctl-judge-*")
+	tmp, err := os.MkdirTemp("", "hostctl-judge-*")
 	if err != nil {
 		return nil, Publisher{}, "judgment_publisher_unavailable", err
 	}
-	defer os.RemoveAll(dir)
+	defer os.RemoveAll(tmp)
+	// agentctl compares the prompt path against its working root after
+	// resolving symlinks, and the platform temp root is often a symlink.
+	dir, err := filepath.EvalSymlinks(tmp)
+	if err != nil {
+		return nil, Publisher{}, "judgment_publisher_unavailable", err
+	}
 	sum := sha256.Sum256([]byte(prompt + "\x00" + time.Now().UTC().Format(time.RFC3339Nano)))
 	request := struct {
 		SchemaVersion int    `json:"schema_version"`

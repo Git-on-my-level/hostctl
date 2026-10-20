@@ -317,7 +317,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if attemptID == "" && backoff.Active(a.Now()) {
 			options.RateLimitResetAt = backoff.ResetAt
 		}
-		publishCtx, stopPublish := context.WithTimeout(context.Background(), 2*time.Minute)
+		publishCtx, stopPublish := context.WithTimeout(context.Background(), publishBudget(ctx))
 		published, code, err := judgment.Publish(publishCtx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil, options)
 		stopPublish()
 		failureCode := code
@@ -402,6 +402,9 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				}
 				continue
 			}
+			// The recovery review answers to its own authority, not the model
+			// publisher, so a publisher outage must not stall it.
+			a.runRecoveryReviews(storage, names, &result, &envelope)
 			return envelope, envelope.Fail(exit, failureCode, message, details)
 		}
 		result.Classes = append(result.Classes, classResult)
@@ -606,6 +609,21 @@ func judgeEvidenceWindow(ctx context.Context, collected []judgment.Evidence, rul
 		out.Model = append(out.Model, e)
 	}
 	return out
+}
+
+// publishBudget is how long one class's model publication may run. It is the
+// rest of the run's deadline, never less than two minutes: a delegated agent
+// pays a cold start before its first verdict, so a fixed two minutes judged
+// only a handful of candidates per run. Publication is detached from the run
+// context so that verified verdicts can still be written at the deadline.
+func publishBudget(run context.Context) time.Duration {
+	budget := 2 * time.Minute
+	if deadline, ok := run.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > budget {
+			budget = remaining
+		}
+	}
+	return budget
 }
 
 // runRecoveryReviews asks the prescribed authority about retained recoveries

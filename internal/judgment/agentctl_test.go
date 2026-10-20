@@ -165,10 +165,18 @@ func TestRunAgentctlRequestsReadOnlyAndPassesSelector(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "envelope.json"), envelope, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	body := "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --request-file ]; then cp \"$2\" '" + capture + "'; fi; shift; done\ncat '" + filepath.Join(dir, "envelope.json") + "'\n"
+	// Like agentctl, refuse a working root that is not symlink-free.
+	body := "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --request-file ]; then cp \"$2\" '" + capture + "'; fi; if [ \"$1\" = --cwd ] && [ \"$(cd \"$2\" && pwd -P)\" != \"$2\" ]; then echo '{\"ok\":false,\"error\":{\"message\":\"prompt file must be within the delegate working root\"}}'; exit 2; fi; shift; done\ncat '" + filepath.Join(dir, "envelope.json") + "'\n"
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// A symlinked temp root reproduces the platform default on macOS.
+	realTmp := t.TempDir()
+	linkTmp := filepath.Join(t.TempDir(), "tmp-link")
+	if err := os.Symlink(realTmp, linkTmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", linkTmp)
 	saved := agentctlBinary
 	agentctlBinary = func() string { return script }
 	defer func() { agentctlBinary = saved }()
