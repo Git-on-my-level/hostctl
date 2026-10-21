@@ -1,0 +1,287 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M1",
+  "host_id": "darwin:ABFC1ACA-A76D-5562-9415-025BE5D9E2B9",
+  "interval": {
+    "started_at": "2026-10-21T00:24:12Z",
+    "ended_at": "2026-10-21T00:24:14Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:744ef96401d47adec136010f76a697019e0b1d06caafe56f74de5aa790c8f3a9"
+  },
+  "adapter": {
+    "id": "storage/darwin-apfs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/Volumes/Ephemeral/scratch/hostctl-git-garbage/config",
+    "commit": "e5c935ddba105127b40d3ec89aa5e4e45ae31f22",
+    "content_digest": "sha256:df9aec6bea8ec229fcea60c2cde9418ed55a0bd404b2dd6779b320c872836910",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/hostctl-git-garbage/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:1c60393cb5da3f3dc76ab8f227db249303fb8d3a1da140e65f8ae3aa2819c322",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-21T00:24:12Z",
+        "ended_at": "2026-10-21T00:24:12Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/hostctl-git-garbage/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/Ephemeral/scratch/hostctl-git-garbage/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:fbc639bd74ed19c0e33032b98048a16fda7d0f8dac33bac83d6aeff28eeed136",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-21T00:24:12Z",
+        "ended_at": "2026-10-21T00:24:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/hostctl-git-garbage/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/Ephemeral/scratch/hostctl-git-garbage/config",
+        "--class",
+        "git-pack-garbage",
+        "--matched-set"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:d92c98b16a6ef507927fbbcc4f50c52e5c154f1eca6da5269c3262d5d2340aef",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-21T00:24:13Z",
+        "ended_at": "2026-10-21T00:24:13Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "exec /usr/bin/git --no-optional-locks --git-dir=/Users/dazheng/workspace/omi/.git count-objects -v 2\u003e\u00261"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:914f0b0a316bacf67bd14129fd73142b3d4763cb1931f7dbf84b478bffe34790",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-21T00:24:13Z",
+        "ended_at": "2026-10-21T00:24:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/hostctl-git-garbage/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/Ephemeral/scratch/hostctl-git-garbage/config",
+        "--class",
+        "git-pack-garbage",
+        "--matched-set"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:85746365d6bb46c0b09a25a2aeb2edda84d29e2019bde509a137f2e6ebb985c8",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-21T00:24:13Z",
+        "ended_at": "2026-10-21T00:24:13Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/Volumes/Ephemeral/scratch/hostctl-git-garbage/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/Volumes/Ephemeral/scratch/hostctl-git-garbage/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:64633842205039bacab84a30539927d7c1ca25a2151f2dbf1aa69a6387a0d122",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-10-21T00:24:13Z",
+        "ended_at": "2026-10-21T00:24:14Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "git-pack-garbage.candidate_set_stable",
+      "finding": "equal",
+      "hostctl_value": {
+        "eligible_count": 7,
+        "eligible_path_count": 7,
+        "eligible_paths_complete": true,
+        "matched_count": 7,
+        "matched_path_count": 7,
+        "matched_paths_complete": true
+      },
+      "incumbent_value": {
+        "eligible_count": 7,
+        "eligible_path_count": 7,
+        "eligible_paths_complete": true,
+        "matched_count": 7,
+        "matched_path_count": 7,
+        "matched_paths_complete": true
+      },
+      "evidence": "plan A and plan B, taken before and after the incumbent dry run, produced the same normalized candidate set for this class; the incumbent_value here is plan B, not the incumbent reaper"
+    },
+    {
+      "field": "git-pack-garbage.matched_count",
+      "finding": "equal",
+      "hostctl_value": 7,
+      "incumbent_value": 7,
+      "evidence": "both implementations report 7 matched entries"
+    },
+    {
+      "field": "git-pack-garbage.matched_paths",
+      "finding": "equal",
+      "hostctl_value": [
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_4Zt8QN",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_8NwNBH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_F3BEQH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_FSfBi1",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_QLhxdH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_WTcc7x",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_klGDsu"
+      ],
+      "incumbent_value": [
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_4Zt8QN",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_8NwNBH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_F3BEQH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_FSfBi1",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_QLhxdH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_WTcc7x",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_klGDsu"
+      ],
+      "evidence": "both matched discovery enumerations are complete and name the same 7 paths. incumbent basis: git count-objects garbage diagnostics"
+    },
+    {
+      "field": "git-pack-garbage.eligible_count",
+      "finding": "equal",
+      "hostctl_value": 7,
+      "incumbent_value": 7,
+      "evidence": "both implementations report 7 eligible entries"
+    },
+    {
+      "field": "git-pack-garbage.eligible_paths",
+      "finding": "equal",
+      "hostctl_value": [
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_4Zt8QN",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_8NwNBH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_F3BEQH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_FSfBi1",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_QLhxdH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_WTcc7x",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_klGDsu"
+      ],
+      "incumbent_value": [
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_4Zt8QN",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_8NwNBH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_F3BEQH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_FSfBi1",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_QLhxdH",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_WTcc7x",
+        "/Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_klGDsu"
+      ],
+      "evidence": "both eligible mutation-target enumerations are complete and name the same 7 paths. incumbent basis: git count-objects garbage diagnostics"
+    },
+    {
+      "field": "git-pack-garbage.incumbent_eligible_paths_covered",
+      "finding": "equal",
+      "hostctl_value": 7,
+      "incumbent_value": 7,
+      "evidence": "every one of the 7 eligible paths the incumbent enumerated is present in hostctl's eligible enumeration. hostctl enumeration complete (7 paths); incumbent enumeration complete (7 paths)"
+    },
+    {
+      "field": "git-pack-garbage.hostctl_only_eligible_paths",
+      "finding": "equal",
+      "hostctl_value": [],
+      "incumbent_value": [],
+      "evidence": "hostctl named no eligible mutation target outside the incumbent's complete enumeration of 7 eligible paths"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the object pack directory under comparison: a read-only run must not change its listing beyond the lanes' own work",
+        "path": "/Users/dazheng/workspace/omi/.git/objects/pack",
+        "digest": "sha256:f80bca9cdd2d57a3811b942323581dba085f5c2064e2c5ca3bb976d2f61e47f5",
+        "captured_at": "2026-10-21T00:24:12Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the comparison prescription: a read-only run must not touch it",
+        "path": "/Volumes/Ephemeral/scratch/hostctl-git-garbage/config",
+        "digest": "sha256:fe06995f4e33656d99b7c4079a81ccab3de3590d9b8ef70f385845ba104a6ed3",
+        "captured_at": "2026-10-21T00:24:12Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the object pack directory under comparison: a read-only run must not change its listing beyond the lanes' own work",
+        "path": "/Users/dazheng/workspace/omi/.git/objects/pack",
+        "digest": "sha256:f80bca9cdd2d57a3811b942323581dba085f5c2064e2c5ca3bb976d2f61e47f5",
+        "captured_at": "2026-10-21T00:24:14Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the comparison prescription: a read-only run must not touch it",
+        "path": "/Volumes/Ephemeral/scratch/hostctl-git-garbage/config",
+        "digest": "sha256:fe06995f4e33656d99b7c4079a81ccab3de3590d9b8ef70f385845ba104a6ed3",
+        "captured_at": "2026-10-21T00:24:14Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/Volumes/Ephemeral/scratch/hostctl-git-garbage/hostctl\" resolved to /Volumes/Ephemeral/scratch/hostctl-git-garbage/hostctl",
+    "structural quiescence basis: Read-only comparison of the git_object_garbage sentinel against Git's own count-objects garbage report on the live omi checkout, which agent lanes use continuously. The structural inventory must be unchanged across the window; byte counters move with that work and are declared volatile. A garbage file created or renamed during the window moves the class candidate set and makes the class indeterminate rather than quietly reported.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /capacity/backing_pool/free_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:c54dc72afbab7f578f1fd528689349d0ed740d94e38b3ea78f19a5fb350ff903 after=sha256:c54dc72afbab7f578f1fd528689349d0ed740d94e38b3ea78f19a5fb350ff903",
+    "recipe /Volumes/Ephemeral/scratch/worktrees/hostctl/git-pack-garbage/docs/comparison/m5-git-pack-garbage-v1.recipe.json sha256=sha256:c7985f71408d36bb148a0de3ee5d2125cdc59db4c47bd3e8f263298847efbc92",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in m5-git-pack-garbage-v1-20261021T0024.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}

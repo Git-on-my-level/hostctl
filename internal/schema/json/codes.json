@@ -1039,8 +1039,8 @@
     },
     "config_sentinel_type_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "A sentinel type is not one of git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, or parent_has_dir on schema 2.5.",
-      "remediation": "Set the sentinel type to git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, or parent_has_dir. parent_has_dir requires schema_version 2.5."
+      "meaning": "A sentinel type is not one of git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, parent_has_dir (schema 2.5 or later), or git_object_garbage (schema 2.6 or later).",
+      "remediation": "Set the sentinel type to git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, parent_has_dir, or git_object_garbage, and raise schema_version to 2.5 for parent_has_dir or 2.6 for git_object_garbage."
     },
     "config_sentinel_undefined": {
       "kind": "config_diagnostic",

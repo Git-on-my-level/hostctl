@@ -26,10 +26,26 @@ import (
 
 const DefaultPointer = "/etc/hostctl/config-source"
 const MaxDiagnostics = 50
-const StorageSchemaVersion = "2.5"
+const StorageSchemaVersion = "2.6"
 
 func AcceptedStorageSchemaVersions() []string {
-	return []string{"2.0", "2.1", "2.2", "2.3", "2.4", StorageSchemaVersion}
+	return []string{"2.0", "2.1", "2.2", "2.3", "2.4", "2.5", StorageSchemaVersion}
+}
+
+// storageSchemaAtLeast reports whether an accepted version is minimum or newer.
+// A vocabulary member stays valid on every later minor version.
+func storageSchemaAtLeast(version, minimum string) bool {
+	accepted := AcceptedStorageSchemaVersions()
+	at, min := -1, -1
+	for i, v := range accepted {
+		if v == version {
+			at = i
+		}
+		if v == minimum {
+			min = i
+		}
+	}
+	return at >= 0 && min >= 0 && at >= min
 }
 
 func acceptedStorageSchema(version string) bool {
@@ -1552,11 +1568,18 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 				check(len(sentinel.ParentDirsByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_dirs_by_candidate is only valid on parent_has_dir", name, sentinelName), sentinelPath+"/parent_dirs_by_candidate", nil)
 				validateParentFilesByCandidate(check, name, sentinelName, sentinelPath, sentinel.ParentFilesByCandidate)
 			case "parent_has_dir":
-				check(s.SchemaVersion != StorageSchemaVersion, "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s parent_has_dir requires schema_version %s", name, sentinelName, StorageSchemaVersion), sentinelPath+"/type", sentinel.Type)
+				check(!storageSchemaAtLeast(s.SchemaVersion, "2.5"), "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s parent_has_dir requires schema_version 2.5 or later", name, sentinelName), sentinelPath+"/type", sentinel.Type)
 				check(discovery.Mode != "staged_worktrees", "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_has_dir is only valid on staged_worktrees discovery", name, sentinelName), sentinelPath+"/type", sentinel.Type)
 				check(len(sentinel.ContainerNames) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names is only valid on enclosing_container_has_file", name, sentinelName), sentinelPath+"/container_names", sentinel.ContainerNames)
 				check(len(sentinel.ParentFilesByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_files_by_candidate is only valid on parent_has_file and enclosing_container_has_file", name, sentinelName), sentinelPath+"/parent_files_by_candidate", nil)
 				validateParentDirsByCandidate(check, name, sentinelName, sentinelPath, sentinel.ParentDirsByCandidate)
+			case "git_object_garbage":
+				check(!storageSchemaAtLeast(s.SchemaVersion, "2.6"), "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s git_object_garbage requires schema_version 2.6 or later", name, sentinelName), sentinelPath+"/type", sentinel.Type)
+				check(class.Handler != "bounded_tree" || discovery.Mode != "bounded", "config_value_invalid", fmt.Sprintf("class %s sentinel %s git_object_garbage is only valid on bounded_tree with bounded discovery", name, sentinelName), sentinelPath+"/type", sentinel.Type)
+				check(len(class.EntryTypes) != 1 || class.EntryTypes[0] != "file", "config_value_invalid", fmt.Sprintf("class %s sentinel %s git_object_garbage requires entry_types [file]", name, sentinelName), classPath+"/entry_types", class.EntryTypes)
+				check(len(sentinel.ContainerNames) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names is only valid on enclosing_container_has_file", name, sentinelName), sentinelPath+"/container_names", sentinel.ContainerNames)
+				check(len(sentinel.ParentFilesByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_files_by_candidate is only valid on parent_has_file and enclosing_container_has_file", name, sentinelName), sentinelPath+"/parent_files_by_candidate", nil)
+				check(len(sentinel.ParentDirsByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_dirs_by_candidate is only valid on parent_has_dir", name, sentinelName), sentinelPath+"/parent_dirs_by_candidate", nil)
 			default:
 				check(true, "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s type is not supported", name, sentinelName), sentinelPath+"/type", sentinel.Type)
 			}

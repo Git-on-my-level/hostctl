@@ -14,7 +14,7 @@ import (
 // comparison bundles, so adding or renaming one is a schema change and has to
 // be a deliberate edit here rather than a side effect elsewhere.
 func TestParsersAreRegistered(t *testing.T) {
-	want := []string{"macctl_cleanup_plan", "tier1_worktree_artifacts", "tier2_worktrees", "tier3_scratch_tmp", "tier4_dev_bundles"}
+	want := []string{"git_count_objects_garbage", "macctl_cleanup_plan", "tier1_worktree_artifacts", "tier2_worktrees", "tier3_scratch_tmp", "tier4_dev_bundles"}
 	if got := Parsers(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Parsers() = %v, want %v", got, want)
 	}

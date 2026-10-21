@@ -1442,10 +1442,39 @@ schema could not say. The evidence is in
 | `entry_types` | class | select only these filesystem entry kinds |
 | `prune_at_match` | discovery | do not descend into an entry already selected |
 
-The five scope/selection members above are implemented. Storage schema is 2.5,
-which adds the `parent_has_dir` sentinel. 2.4 added
-`enclosing_container_has_file`. 2.0 through 2.4 are still accepted.
-`parent_has_dir` is malformed on those older schema versions.
+The five scope/selection members above are implemented. Storage schema is 2.6,
+which adds the `git_object_garbage` sentinel. 2.5 added `parent_has_dir` and
+2.4 added `enclosing_container_has_file`. 2.0 through 2.5 are still accepted.
+A sentinel type is malformed on schema versions older than the one that added
+it, and valid on every later one.
+
+`git_object_garbage` takes no parameters. It passes only for a regular file
+directly inside an `objects/pack` directory that Git itself reports as
+garbage. Git leaves these behind when a repack or fetch dies partway: a temp
+pack, index or reverse index that was never renamed into place. On one
+recorded host they had grown to 18 GiB, ten to fifteen new files a day, in a
+repository no reclaim class covered. The authority is the repository's own
+object store, and hostctl does not infer garbage from names. Name globs still
+narrow what a class selects, and the sentinel is the proof. The predicate:
+
+- requires `bounded_tree` with `bounded` discovery and `entry_types` exactly
+  `[file]`;
+- refuses a non-canonical path, a candidate that is not a regular file, and a
+  symlinked `pack`, `objects` or Git directory component;
+- runs Git's read-only `count-objects -v` against that Git directory, with
+  replacement objects, hooks and fsmonitor disabled and no optional locks,
+  bounded to ten seconds and 4 MiB of output;
+- understands only Git's four per-file garbage diagnostics, and requires every
+  reported path to be absolute and inside that pack directory, and the listed
+  count to equal Git's own `garbage:` total. Anything else, a failed or
+  timed-out Git, or a directory Git does not recognise as a repository is
+  indeterminate, so the gate did not pass.
+
+One evaluation pass asks Git once per object store. The apply recheck asks
+again, fresh, immediately before each removal. Age and the open-handle probe
+still apply: a repack in progress holds its temp files open, and the age
+floor is the prescription's statement of how long an abandoned temp file must
+sit before it is trusted to be abandoned.
 
 `age.critical_min_age_hours` is an optional additive age-policy member. It is
 considered only for `eligibility:auto` classes that declare it, and only when

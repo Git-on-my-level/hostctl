@@ -1,0 +1,15 @@
+warning: garbage found: /Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_QLhxdH
+warning: garbage found: /Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_klGDsu
+warning: garbage found: /Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_8NwNBH
+warning: garbage found: /Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_FSfBi1
+warning: garbage found: /Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_4Zt8QN
+warning: garbage found: /Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_F3BEQH
+warning: garbage found: /Users/dazheng/workspace/omi/.git/objects/pack/tmp_pack_WTcc7x
+count: 734
+size: 5948
+in-pack: 4367829
+packs: 174
+size-pack: 33754937
+prune-packable: 10
+garbage: 7
+size-garbage: 2529011
