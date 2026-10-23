@@ -64,7 +64,7 @@
         "commit": { "type": ["string", "null"] },
         "content_digest": { "$ref": "#/$defs/digest" },
         "state": {
-          "enum": ["ready", "absent", "malformed", "host_mismatch", "dirty", "stale", "unapplied_checkout"]
+          "enum": ["ready", "absent", "malformed", "unavailable", "host_mismatch", "dirty", "stale", "unapplied_checkout"]
         }
       }
     },

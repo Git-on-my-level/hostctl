@@ -558,6 +558,29 @@ func TestEnvelopeFailurePathsStillCarryTheEnvelope(t *testing.T) {
 				t.Fatalf("parse: %v", err)
 			}
 			envelope, exit := a.Run(request)
+			if name == "context" || name == "storage.plan" {
+				if envelope.Config.State != "unavailable" {
+					t.Fatalf("unresolved source paths: config.state=%q, want unavailable", envelope.Config.State)
+				}
+				if len(envelope.Config.Diagnostics) != 1 || envelope.Config.Diagnostics[0].Code != "config_source_paths_unavailable" {
+					t.Fatalf("missing source path diagnostic: %+v", envelope.Config.Diagnostics)
+				}
+			}
+			if name == "context" {
+				status := envelope.Result.(map[string]any)["config_source"].(configsource.Status)
+				if status.State != "unavailable" || len(status.Diagnostics) != 1 {
+					t.Fatalf("unresolved source status: %+v", status)
+				}
+				if len(envelope.Warnings) != 1 || envelope.Warnings[0].Code != "config_unavailable" {
+					t.Fatalf("missing inspection warning: %+v", envelope.Warnings)
+				}
+				if exit != contract.ExitOK {
+					t.Fatalf("context exit=%d, want %d", exit, contract.ExitOK)
+				}
+			}
+			if name == "storage.plan" && exit != contract.ExitConfig {
+				t.Fatalf("plan exit=%d, want %d", exit, contract.ExitConfig)
+			}
 			harnessAssertEnvelope(t, command, envelope, exit, variantBase, command.ResultSchema != "")
 			if _, err := contract.Marshal(envelope); err != nil {
 				t.Fatalf("marshal: %v", err)
