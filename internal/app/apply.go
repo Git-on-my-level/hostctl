@@ -651,7 +651,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							}
 							verdict = applyWorkspaceVerdict(held, current, action.CandidateRoot, a.Now())
 							if verdict.safe {
-								verdict = a.applyTimeClaimVerdictAwaitingFresh(current, action.Class, action.CandidateRoot, budget.Deadline)
+								verdict = a.applyTimeClaimVerdictAwaitingFresh(current, action.Class, action.CandidateRoot, action.Scope, budget.Deadline)
 							}
 							if verdict.safe && storageplan.IsRecoveryScope(action.Scope) {
 								verdict = a.recoveryApplyVerdict(applyParent, current, artifact, action)
@@ -764,7 +764,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						salvageBundle := ""
 						retainedRecovery := false
 						removalPin := ""
-						var discarded model.IgnoredDiscardCounts
+						var discarded, recoveryDiscarded model.IgnoredDiscardCounts
 						var cancelRemove context.CancelFunc
 						if directoryUnit {
 							removeTimeout := applyStageTimeout(true, budget.Deadline.Sub(a.Now()))
@@ -879,6 +879,11 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 													return darwinapfs.CaptureNativeIgnoredSalvage(ctx, path, d.IgnoredCopiesOf == "primary_worktree")
 												}
 											}
+											if d := current.Storage.Classes[action.Class].Destroy; d.IgnoredDisposal == "credentials_and_symlinks" {
+												salvageOpts.DiscardIgnored = func(ctx context.Context, path string) (model.IgnoredDiscardCounts, error) {
+													return darwinapfs.DiscardNativeIgnoredDisposable(ctx, path, d.IgnoredCopiesOf == "primary_worktree")
+												}
+											}
 											salvageOpts.BeforeRemove = func(ctx context.Context, path string) error {
 												fresh, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
 												if configChanged(source, fresh) {
@@ -895,6 +900,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 													salvageBundle = salvaged.Bundle
 													retainedRecovery = !salvaged.Removed
 													removalPin = salvaged.Pin
+													recoveryDiscarded = salvaged.Discarded
 													return err
 												}
 											} else {
@@ -1020,6 +1026,8 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							report.Result = string(apply.ResultApplied)
 							if !retainedRecovery {
 								report.IgnoredDiscardCounts = discarded
+							} else {
+								report.IgnoredDiscardCounts = recoveryDiscarded
 							}
 							if removalPin != "" {
 								report.Reason = "delivered tree removed without force; HEAD retained at " + removalPin
@@ -1099,6 +1107,21 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 // unclaimed answer permits reclaim without a coordination attestation. Claims
 // and every unavailable or ambiguous answer still fail closed.
 func applyTimeClaimVerdict(source config.Source, className, candidate string, now time.Time) applySafetyVerdict {
+	return applyTimeScopedClaimVerdict(source, className, candidate, "", now)
+}
+
+// applyTimeScopedClaimVerdict is applyTimeClaimVerdict for an action of the
+// given plan scope. A recovery-scope target is not a worktree candidate: its
+// claim is still asked, but the worktree candidate gates would ask whether
+// the target is itself a registered, judged worktree, which an artifact inside
+// a recovery never is. recoveryApplyVerdict re-derives what authorised it.
+func applyTimeScopedClaimVerdict(source config.Source, className, candidate, scope string, now time.Time) applySafetyVerdict {
+	syncVerdict := func(class config.Class) applySafetyVerdict {
+		if storageplan.IsRecoveryScope(scope) {
+			return applySafetyVerdict{safe: true}
+		}
+		return applyTimeSyncVerdictAt(class, candidate, now)
+	}
 	if source.Storage == nil {
 		return applySafetyVerdict{safe: false, code: "apply_time_active_claim_indeterminate", reason: "apply_time_active_claim_indeterminate: current storage prescription is unavailable"}
 	}
@@ -1107,12 +1130,12 @@ func applyTimeClaimVerdict(source config.Source, className, candidate string, no
 		return applySafetyVerdict{safe: false, code: "apply_time_active_claim_indeterminate", reason: fmt.Sprintf("apply_time_active_claim_indeterminate: class %s is absent from the current prescription", className)}
 	}
 	if class.ActiveClaim == nil || class.ActiveClaim.Document == "" {
-		return applyTimeSyncVerdictAt(class, candidate, now)
+		return syncVerdict(class)
 	}
 	probe := claims.Ask(class.ActiveClaim.Document, class.ActiveClaim.AuthorityID, now)
 	answer := probe.Evaluate(candidate)
 	if answer.Verdict == claims.Passed {
-		return applyTimeSyncVerdictAt(class, candidate, now)
+		return syncVerdict(class)
 	}
 	code := answer.Code
 	if code == "" {
@@ -1127,8 +1150,8 @@ func applyTimeClaimVerdict(source config.Source, className, candidate string, no
 // passed or claimed, is used as is; a document still stale at the bound is
 // refused exactly as before, and the reason says how long apply waited. The
 // check is never relaxed: only fresh evidence can admit a candidate.
-func (a *App) applyTimeClaimVerdictAwaitingFresh(source config.Source, className, candidate string, deadline time.Time) applySafetyVerdict {
-	verdict := applyTimeClaimVerdict(source, className, candidate, a.Now())
+func (a *App) applyTimeClaimVerdictAwaitingFresh(source config.Source, className, candidate, scope string, deadline time.Time) applySafetyVerdict {
+	verdict := applyTimeScopedClaimVerdict(source, className, candidate, scope, a.Now())
 	staleCode := "apply_time_" + claims.CodeStale + ":"
 	if verdict.safe || !strings.HasPrefix(verdict.reason, staleCode) || a.ClaimFreshWait <= 0 || a.Sleep == nil {
 		return verdict
@@ -1137,7 +1160,7 @@ func (a *App) applyTimeClaimVerdictAwaitingFresh(source config.Source, className
 	for waited < a.ClaimFreshWait && a.Now().Add(claimFreshPoll).Before(deadline) {
 		a.Sleep(claimFreshPoll)
 		waited += claimFreshPoll
-		verdict = applyTimeClaimVerdict(source, className, candidate, a.Now())
+		verdict = applyTimeScopedClaimVerdict(source, className, candidate, scope, a.Now())
 		if verdict.safe || !strings.HasPrefix(verdict.reason, staleCode) {
 			return verdict
 		}

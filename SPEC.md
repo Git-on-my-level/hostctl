@@ -1757,14 +1757,21 @@ drafts still require their existing preservation or generated-content proof.
 
 This option MUST NOT relax tracked content, non-ignored untracked content,
 dirty state, unique commits, claims, age, open-handle or judgment gates. If unique
-work requires whole-tree recovery, the tree stays at its original path: moving
-it into salvage would transfer the ignored credentials too. No disposable
-credential content may be written into a salvage bundle. Successful removals
+work requires whole-tree recovery, the disposable leaves are discarded in place
+first, after every other gate has passed and immediately before the transfer:
+the complete ignored-content admission runs again and any refusal unlinks
+nothing; each admitted leaf is re-opened through pinned parents and unlinked
+only while its identity and kind are unchanged; and a second admission must
+find no disposable leaf left. Any failure keeps the tree at its original path.
+A remover that cannot discard keeps the tree in place rather than transfer
+ignored credentials. No disposable credential content may be written into a
+salvage bundle or a retained recovery. Successful removals
 report optional `discarded_ignored_credentials` and `discarded_ignored_symlinks`
 counts in actions, summary and loop receipt. Counts describe inspected leaves
 within existing required probe scopes; symlinks (including credential-named
 links) count only as symlinks. Repeated gates replace counts, never accumulate
-them. Refused or recovery-retained candidates report no discarded entries.
+them. Refused candidates report no discarded entries; a recovery-retained
+candidate reports the leaves discarded before its transfer.
 No payload or symlink target enters these count fields. The shared native
 Darwin/Linux admission probe implements the same policy without a graphical
 session; Linux worktree mutation remains unavailable.
@@ -2425,7 +2432,12 @@ Schema 1 remains readable: its absent or generic Git code does not identify a
 cause. Migration ignores only an unambiguously transient leading gate-code
 prefix (after known wrapper prefixes) or a specific traversal-limit diagnostic
 without any recognized persistent phrase. Unknown, ambiguous, credential and
-content rows remain sticky. Reading never rewrites the ledger; a later apply
+content rows remain sticky. Ledger schema 3 is written by removers that discard
+ignored disposable leaves before a whole-tree recovery transfer (§ ignored
+disposal). Schema 1 and 2 rows recording the earlier remover's refusal of that
+transfer (`ignored_content_not_allowlisted` with exactly its fixed detail) are
+ignored on read, because that remover refused without attempting removal; the
+same row in schema 3 still vetoes. Reading never rewrites the ledger; a later apply
 write upgrades it. An unreadable or unknown-schema ledger withholds every judged
 candidate (`removal_refusals_unreadable`), never an empty result.
 
@@ -2549,10 +2561,15 @@ apply requires all of the following, or skips the candidate:
 - the target is a recovery directly under its salvage root;
 - for a reclaim, the recorded answer is the one the plan was built from and is
   still attributable, bound and fresh;
-- for an artifact, it is still an ignored, untracked, prescribed name;
+- for an artifact, it is still an ignored, untracked, prescribed name, reached
+  through real directories with no `.git` or prescribed name above it; this is
+  re-proved for that one target, not by re-listing the recovery;
 - nothing holds the target or the recovery's registration open.
 
-The marker protection is narrowed only for that exact recovery.
+The marker protection is narrowed only for that exact recovery. Workspace and
+claim gates still apply to a recovery action, but the whole-worktree candidate
+gates of its class (registration, judgment, sync) do not: a recovery target is
+not a judged worktree candidate, and the checks above are its authority.
 
 A reclaim never force-removes. It deletes an untracked file only where the
 bundle holds a copy whose digest matches the manifest and the live file. If no

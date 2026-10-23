@@ -2022,7 +2022,7 @@ func TestApplyTimeClaimWaitsBoundedForAFreshDocument(t *testing.T) {
 			writeClaims(clock, "[]")
 		}
 	}
-	if v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, deadline); !v.safe || sleeps != 2 {
+	if v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, "", deadline); !v.safe || sleeps != 2 {
 		t.Fatalf("fresh document after waiting = %+v after %d polls", v, sleeps)
 	}
 
@@ -2034,7 +2034,7 @@ func TestApplyTimeClaimWaitsBoundedForAFreshDocument(t *testing.T) {
 		clock = clock.Add(d)
 		writeClaims(clock, fmt.Sprintf(`[{"path":%q,"holder":"agent","state":"working"}]`, candidate))
 	}
-	if v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, deadline); v.safe || !strings.Contains(v.reason, "apply_time_active_claim_claimed") {
+	if v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, "", deadline); v.safe || !strings.Contains(v.reason, "apply_time_active_claim_claimed") {
 		t.Fatalf("a claim that appeared during the wait was ignored: %+v", v)
 	}
 
@@ -2042,14 +2042,14 @@ func TestApplyTimeClaimWaitsBoundedForAFreshDocument(t *testing.T) {
 	writeClaims(clock.Add(-10*time.Minute), "[]")
 	sleeps = 0
 	app.Sleep = func(d time.Duration) { sleeps++; clock = clock.Add(d) }
-	v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, deadline)
+	v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, "", deadline)
 	if v.safe || !strings.Contains(v.reason, "active_claim_document_stale") || !strings.Contains(v.reason, "waiting 30s") || sleeps != 6 {
 		t.Fatalf("still-stale document = %+v after %d polls", v, sleeps)
 	}
 
 	// The wait never runs past the apply deadline.
 	sleeps = 0
-	if v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, clock.Add(7*time.Second)); v.safe || sleeps != 1 {
+	if v := app.applyTimeClaimVerdictAwaitingFresh(source, "worktrees", candidate, "", clock.Add(7*time.Second)); v.safe || sleeps != 1 {
 		t.Fatalf("wait exceeded the apply deadline: %+v after %d polls", v, sleeps)
 	}
 }
