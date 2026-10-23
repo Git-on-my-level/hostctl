@@ -859,3 +859,47 @@ func TestValidateGlobalLargestBatchOrder(t *testing.T) {
 		t.Fatal("class-first starvation order accepted as global largest-first")
 	}
 }
+
+func TestBoundedBatchRecoveryAccountingCannotHideTargets(t *testing.T) {
+	artifact := storageplan.Artifact{
+		StorageClasses: []string{"cache", "trees"},
+		ClassCounts: map[string]storageplan.ClassCounts{
+			"cache": {EligibleCandidates: 1, PlannedCandidates: 0},
+			"trees": {EligibleCandidates: 0, PlannedCandidates: 1},
+		},
+		Actions: []storageplan.Action{{Class: "trees", CandidateRoot: "/salvage/tree/node_modules", Path: "/salvage/tree/node_modules", Operation: "remove_directory", Scope: storageplan.ScopeRecoveryArtifact, Metadata: storageplan.Metadata{SizeBytes: 9}}},
+		Batch: &storageplan.BoundedBatch{Mode: storageplan.BoundedBatchMode, SourceProjectionTruncated: true, SelectionOrder: storageplan.BoundedBatchSelectionOrder, CandidateBytesBasis: storageplan.BoundedBatchBytesBasis, SelectedCandidatesComplete: true, EligibleSetComplete: true, BacklogRemaining: true, DeferredCandidates: 1, DeferredCandidateBytes: 17, StopReasons: []string{"max_action_items"}, NextRun: storageplan.BoundedBatchNextRun, Classes: map[string]storageplan.BoundedBatchClass{
+			"cache": {EligibleCandidates: 1, DeferredCandidates: 1, DeferredCandidateBytes: 17, StopReasons: []string{"max_action_items"}},
+			"trees": {SelectedRecoveryTargets: 1, SelectedRecoveryBytes: 9},
+		}},
+	}
+	if got := boundedBatchMismatches(artifact); len(got) != 0 {
+		t.Fatal(got)
+	}
+	for _, kind := range []string{"count", "bytes", "missing", "invented"} {
+		t.Run(kind, func(t *testing.T) {
+			changed := artifact
+			b := *artifact.Batch
+			b.Classes = make(map[string]storageplan.BoundedBatchClass)
+			for k, v := range artifact.Batch.Classes {
+				b.Classes[k] = v
+			}
+			progress := b.Classes["trees"]
+			switch kind {
+			case "count":
+				progress.SelectedRecoveryTargets++
+			case "bytes":
+				progress.SelectedRecoveryBytes++
+			case "missing":
+				progress.SelectedRecoveryTargets = 0
+			case "invented":
+				changed.Actions = nil
+			}
+			b.Classes["trees"] = progress
+			changed.Batch = &b
+			if got := boundedBatchMismatches(changed); len(got) == 0 {
+				t.Fatal("invalid recovery accounting accepted")
+			}
+		})
+	}
+}

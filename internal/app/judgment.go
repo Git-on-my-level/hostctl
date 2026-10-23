@@ -209,7 +209,10 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// is scheduling evidence only, separate from admission and model input.
 		previous := storageeval.JudgmentProbe(cl, a.Now())
 		carry := carriedVerdicts(previous)
-		prior := verdictsByPath(carry)
+		// Recollect reclaim evidence before it can expire during the next
+		// judge/plan/apply window. Local equality alone cannot renew it.
+		refreshWithin := run + time.Duration(storage.Plans.MaxAgeMinutes)*time.Minute
+		prior := reusableJudgeVerdicts(previous, carry, refreshWithin)
 		horizon := judgmentAgeHorizon(cl, report, a.Now())
 		paths := []string{}
 		seen := map[string]bool{}
@@ -228,9 +231,9 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				paths = append(paths, c.Path)
 			}
 		}
-		orderJudgePaths(paths, previous, nil)
+		orderJudgePaths(paths, previous, nil, refreshWithin)
 		sizes, sizeIncomplete := judgeSizes(ctx, paths)
-		orderJudgePaths(paths, previous, sizes)
+		orderJudgePaths(paths, previous, sizes, refreshWithin)
 		ready := paths[:0]
 		transientDeferred := 0
 		for _, path := range paths {
@@ -307,9 +310,13 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		for _, c := range all {
 			live[c.Path] = !strings.HasPrefix(c.Reason, "judgment_state_changed:")
 		}
+		carriedByPath := verdictsByPath(carry)
 		for _, e := range collected {
 			if e.Path != "" {
-				live[e.Path] = e.Unchanged
+				// An intentional remote refresh is not a local state change.
+				// Preserve the still-valid carry until a new answer supersedes
+				// it; composePublication gives fresh host/model rows precedence.
+				live[e.Path] = judgeCarryMatches(e, carriedByPath)
 			}
 		}
 		kept := carry[:0]
@@ -705,4 +712,21 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 		}
 		result.RecoveryReviews = append(result.RecoveryReviews, out)
 	}
+}
+
+// Reclaim carries approaching expiry must collect fresh remote evidence and,
+// when needed, a new model answer. Retain/uncertain carries keep their TTL.
+func reusableJudgeVerdicts(previous judgment.Probe, carry []judgment.Verdict, window time.Duration) map[string]judgment.Verdict {
+	out := verdictsByPath(carry)
+	for path, v := range out {
+		if v.Decision == "reclaim" && previous.ExpiresWithin(v, window) {
+			delete(out, path)
+		}
+	}
+	return out
+}
+
+func judgeCarryMatches(e judgment.Evidence, previous map[string]judgment.Verdict) bool {
+	v, ok := previous[e.Path]
+	return ok && v.StateDigest != "" && v.StateDigest == e.StateDigest
 }

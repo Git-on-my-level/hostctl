@@ -96,3 +96,49 @@ func TestRecoveryActionWithoutItsAuthorizationIsRefused(t *testing.T) {
 		t.Fatalf("nested recovery action accepted: %v", messages)
 	}
 }
+
+// Reproduce a healthy recovery class alongside a cache class whose complete
+// candidate set does not fit. Projection, promotion and apply accounting must
+// preserve the real authorization, not merely accept hand-built counters.
+func TestRecoveryProjectionSurvivesAnotherClassBacklog(t *testing.T) {
+	artifact := recoveryPlan(t)
+	waiting := filepath.Join(t.TempDir(), "cache-waiting")
+	if err := os.Mkdir(waiting, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	artifact.StorageClasses = append(artifact.StorageClasses, "cache")
+	artifact.ClassCounts["cache"] = storageplan.ClassCounts{MatchedCandidates: 1, EligibleCandidates: 1, Truncated: true, TruncationReasons: []string{"max_action_items"}}
+	artifact.Limits.Truncated = true
+	artifact.Limits.Reasons = []string{"max_action_items"}
+	storage := &config.Storage{Classes: map[string]config.Class{
+		"trees": {Eligibility: "auto", Handler: "worktree_reclaim"},
+		"cache": {Eligibility: "auto", Handler: "bounded_tree"},
+	}}
+	reports := map[string]eval.Report{
+		"trees": {State: "healthy"},
+		"cache": {State: "healthy", Candidates: []eval.Candidate{{Path: waiting, SizeBytes: 11}}},
+	}
+	batch, err := storageplan.PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.Batch.SelectedCandidates != 0 || batch.Batch.DeferredCandidates != 1 || batch.Batch.Classes["trees"].SelectedRecoveryTargets != 2 || batch.Batch.Classes["trees"].SelectedRecoveryBytes != 14 {
+		t.Fatal(batch.Batch)
+	}
+	if mismatches := actionProjectionMismatches(batch); len(mismatches) != 0 {
+		t.Fatal(mismatches)
+	}
+	if len(batch.Actions) != 2 || len(batch.RecoveryAuthorizations) != 2 {
+		t.Fatalf("recoveries disappeared: %+v", batch)
+	}
+	for _, action := range batch.Actions {
+		if !recoveryActionAuthorized(batch.RecoveryAuthorizations, action) {
+			t.Fatal("promotion lost exact authorization", action)
+		}
+	}
+	// Admission budgets are still enforced on recovery targets.
+	batch.Limits.MaxActionItems = 1
+	if len(actionProjectionMismatches(batch)) == 0 {
+		t.Fatal("recovery actions escaped the per-class item limit")
+	}
+}

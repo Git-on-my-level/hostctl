@@ -68,10 +68,13 @@ func judgeSizes(ctx context.Context, paths []string) (map[string]int64, int) {
 // Absence/expiry always wins over refreshing an existing answer. Completed
 // publication itself is the durable cursor: a timed-out model leaves its
 // unfinished candidates ahead of the answers already checkpointed.
-func orderJudgePaths(paths []string, previous judgment.Probe, sizes map[string]int64) {
+func orderJudgePaths(paths []string, previous judgment.Probe, sizes map[string]int64, refreshWithin ...time.Duration) {
 	priority := map[string]int{}
 	for _, v := range previous.Document.Verdicts {
 		if previous.Answering && !previous.Expired(v) {
+			if len(refreshWithin) > 0 && v.Decision == "reclaim" && previous.ExpiresWithin(v, refreshWithin[0]) {
+				continue
+			}
 			priority[v.Path] = 2
 			if judgment.TransientVerdict(v) {
 				priority[v.Path] = 1

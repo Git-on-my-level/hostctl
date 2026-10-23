@@ -29,7 +29,8 @@ func ValidBoundedBatchSelectionOrder(order string) bool {
 }
 
 // PromoteBoundedBatch turns the whole-candidate prefix of a truncated auto
-// projection into an independently digested operational batch. It is strict on
+// projection into an independently digested operational batch. Recovery targets
+// retain their own authorization and are accounted separately. It is strict on
 // purpose: an ordinary attended plan never calls this, and a class with
 // retained-candidate sub-actions stays review-only until batching can account
 // for those extra target roots explicitly.
@@ -44,7 +45,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		return Artifact{}, fmt.Errorf("storage prescription is absent")
 	}
 
-	artifact = deferRecoveryActions(artifact)
+	artifact.ClassCounts = cloneClassCounts(artifact.ClassCounts)
 	artifact = deferOverlappingCandidateGroups(artifact)
 	selectedRoots := make(map[string]map[string]struct{}, len(artifact.StorageClasses))
 	for _, action := range artifact.Actions {
@@ -88,7 +89,25 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		for _, candidate := range report.Candidates {
 			eligible[candidate.Path] = candidate
 		}
+		recoveryRoots := map[string]int64{}
+		for _, action := range artifact.Actions {
+			if action.Class == className && IsRecoveryScope(action.Scope) {
+				if action.Path != action.CandidateRoot || action.Operation != "remove_directory" || action.Metadata.SizeBytes < 0 {
+					return Artifact{}, fmt.Errorf("invalid recovery target %q", action.Path)
+				}
+				if _, duplicate := recoveryRoots[action.CandidateRoot]; duplicate {
+					return Artifact{}, fmt.Errorf("duplicate recovery target %q", action.Path)
+				}
+				recoveryRoots[action.CandidateRoot] = action.Metadata.SizeBytes
+			}
+		}
 		for root := range selectedRoots[className] {
+			if _, recovery := recoveryRoots[root]; recovery {
+				if _, overlap := eligible[root]; overlap {
+					return Artifact{}, fmt.Errorf("recovery target %q is also an evaluated candidate", root)
+				}
+				continue
+			}
 			if _, ok := eligible[root]; !ok {
 				return Artifact{}, fmt.Errorf("storage class %q selected non-candidate root %q", className, root)
 			}
@@ -98,9 +117,17 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		}
 
 		progress := BoundedBatchClass{
-			EligibleCandidates: counts.EligibleCandidates,
-			SelectedCandidates: counts.PlannedCandidates,
-			StopReasons:        append([]string(nil), counts.TruncationReasons...),
+			EligibleCandidates:      counts.EligibleCandidates,
+			SelectedCandidates:      counts.PlannedCandidates - len(recoveryRoots),
+			SelectedRecoveryTargets: len(recoveryRoots),
+			StopReasons:             append([]string(nil), counts.TruncationReasons...),
+		}
+		for _, bytes := range recoveryRoots {
+			var ok bool
+			progress.SelectedRecoveryBytes, ok = addBatchBytes(progress.SelectedRecoveryBytes, bytes)
+			if !ok {
+				return Artifact{}, fmt.Errorf("storage class %q recovery bytes overflow", className)
+			}
 		}
 		if selectionOrder == BoundedBatchSelectionOrderGlobalLargest {
 			seenOrder := map[string]struct{}{}
@@ -117,8 +144,8 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 				seenOrder[action.CandidateRoot] = struct{}{}
 				progress.SelectedCandidateOrder = append(progress.SelectedCandidateOrder, action.CandidateRoot)
 			}
-			if len(progress.SelectedCandidateOrder) != progress.SelectedCandidates {
-				return Artifact{}, fmt.Errorf("storage class %q selected candidate order has %d roots, expected %d", className, len(progress.SelectedCandidateOrder), progress.SelectedCandidates)
+			if len(progress.SelectedCandidateOrder) != counts.PlannedCandidates {
+				return Artifact{}, fmt.Errorf("storage class %q selected candidate order has %d roots, expected %d", className, len(progress.SelectedCandidateOrder), counts.PlannedCandidates)
 			}
 		}
 		for _, reason := range progress.StopReasons {
@@ -160,8 +187,8 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 				return Artifact{}, fmt.Errorf("storage class %q deferred candidate bytes overflow", className)
 			}
 		}
-		if progress.DeferredCandidates != counts.EligibleCandidates-counts.PlannedCandidates {
-			return Artifact{}, fmt.Errorf("storage class %q deferred candidates are %d, expected %d", className, progress.DeferredCandidates, counts.EligibleCandidates-counts.PlannedCandidates)
+		if progress.DeferredCandidates != counts.EligibleCandidates-progress.SelectedCandidates {
+			return Artifact{}, fmt.Errorf("storage class %q deferred candidates are %d, expected %d", className, progress.DeferredCandidates, counts.EligibleCandidates-progress.SelectedCandidates)
 		}
 		// A class truncated only by deferred recoveries has no candidate
 		// backlog; its recoveries are counted under recovery_outside_batch.
@@ -187,7 +214,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 	if batch.DeferredCandidates == 0 {
 		return Artifact{}, fmt.Errorf("truncated plan has no deferred candidate backlog")
 	}
-	if batch.SelectedCandidates == 0 || len(artifact.Actions) == 0 {
+	if len(artifact.Actions) == 0 {
 		return Artifact{}, fmt.Errorf("truncated plan contains no actionable complete candidate")
 	}
 	batch.BacklogRemaining = true
@@ -311,47 +338,6 @@ func cloneClassCounts(in map[string]ClassCounts) map[string]ClassCounts {
 }
 
 // RecoveryOutsideBatch counts recovery actions a bounded batch leaves for a
-// run that is not one: they act on retained recoveries, not on evaluated
-// candidates, so they have no place in candidate-atomic batch accounting.
+// later run because their measurement or per-class admission budget did not
+// fit. Selected recoveries have explicit accounting in BoundedBatchClass.
 const RecoveryOutsideBatch = "recovery_outside_batch"
-
-// deferRecoveryActions removes recovery and recovery-artifact actions from a
-// projection about to become a bounded batch, undoing exactly the counts the
-// planner charged for them, and records each deferral in the class's
-// deferred reasons. Their authorisations stay in the artifact unused; apply
-// only requires that every recovery action it runs is authorised.
-func deferRecoveryActions(artifact Artifact) Artifact {
-	var actions []Action
-	cloned := false
-	for start := 0; start < len(artifact.Actions); {
-		end := start + 1
-		for end < len(artifact.Actions) && artifact.Actions[end].Class == artifact.Actions[start].Class && artifact.Actions[end].CandidateRoot == artifact.Actions[start].CandidateRoot {
-			end++
-		}
-		group := artifact.Actions[start:end]
-		start = end
-		if scope := group[0].Scope; scope != ScopeRecovery && scope != ScopeRecoveryArtifact {
-			actions = append(actions, group...)
-			continue
-		}
-		if !cloned {
-			artifact.ClassCounts = cloneClassCounts(artifact.ClassCounts)
-			cloned = true
-		}
-		counts := artifact.ClassCounts[group[0].Class]
-		counts.PlannedActions -= len(group)
-		counts.PlannedCandidates--
-		if counts.DeferredReasons == nil {
-			counts.DeferredReasons = map[string]int{}
-		}
-		counts.DeferredReasons[RecoveryOutsideBatch]++
-		artifact.ClassCounts[group[0].Class] = counts
-		artifact.Limits.PlannedActionBytes -= CandidateGroupBytes(group)
-	}
-	if !cloned {
-		return artifact
-	}
-	artifact.Actions = actions
-	artifact.Limits.PlannedActionItems = len(actions)
-	return artifact
-}
