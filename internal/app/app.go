@@ -56,6 +56,12 @@ type StorageAdapter interface {
 // platform whose apply contract is unavailable (notably Linux today) does not
 // have to pretend to implement destructive safety. A class_apply capability
 // may be supported only when the selected adapter implements this hook.
+// StorageGitObjectGarbageProber gates a file Git has just re-reported as
+// object-store garbage, where no work tree exists to probe.
+type StorageGitObjectGarbageProber interface {
+	ProbeGitObjectGarbageApplySafety(context.Context, string) model.ApplySafety
+}
+
 type StorageGeneratedFixtureProber interface {
 	ProbeGeneratedFixtureCredentials(context.Context, string, []config.GeneratedFixtureProof) model.ApplySafety
 	ProbeApplySafetyWithGeneratedFixtures(context.Context, string, []config.GeneratedFixtureProof) model.ApplySafety
