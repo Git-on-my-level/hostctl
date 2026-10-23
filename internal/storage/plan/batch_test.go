@@ -192,8 +192,8 @@ func TestPromoteBoundedBatchDefersNestedCandidateOfAnotherClass(t *testing.T) {
 }
 
 // A recovery action acts on a retained recovery, not on an evaluated
-// candidate. It leaves a bounded batch, counted, instead of failing it.
-func TestPromoteBoundedBatchDefersRecoveryActions(t *testing.T) {
+// candidate. It must remain actionable with explicit independent accounting.
+func TestPromoteBoundedBatchKeepsRecoveryActions(t *testing.T) {
 	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
 	strip := filepath.Join(t.TempDir(), "salvage", "bundle", "worktree", "node_modules")
 	artifact.Actions = append(artifact.Actions, Action{Class: "cache", CandidateRoot: strip, Path: strip, Operation: "remove_directory", Scope: ScopeRecoveryArtifact, Metadata: Metadata{SizeBytes: 9}})
@@ -212,13 +212,9 @@ func TestPromoteBoundedBatchDefersRecoveryActions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a recovery action failed promotion: %v", err)
 	}
-	for _, action := range batch.Actions {
-		if action.Scope == ScopeRecoveryArtifact {
-			t.Fatal("recovery action stayed in the batch")
-		}
-	}
-	if got := batch.ClassCounts["cache"].DeferredReasons[RecoveryOutsideBatch]; got != 1 || batch.Batch.SelectedCandidates != 1 {
-		t.Fatalf("deferred=%d batch=%+v", got, batch.Batch)
+	progress := batch.Batch.Classes["cache"]
+	if len(batch.Actions) != 2 || batch.Actions[1].Scope != ScopeRecoveryArtifact || progress.SelectedRecoveryTargets != 1 || progress.SelectedRecoveryBytes != 9 || progress.SelectedCandidates != 1 || progress.DeferredCandidates != 1 || progress.SelectedCandidateBytes != 11 || batch.ClassCounts["cache"].DeferredReasons[RecoveryOutsideBatch] != 0 {
+		t.Fatalf("recovery lost or miscounted: actions=%+v progress=%+v", batch.Actions, progress)
 	}
 	if len(artifact.Actions) != 2 || artifact.ClassCounts["cache"].PlannedCandidates != 2 {
 		t.Fatal("promotion mutated its source artifact")
@@ -252,5 +248,25 @@ func TestPromoteBoundedBatchAcceptsAClassTruncatedOnlyByRecoveries(t *testing.T)
 	}
 	if got := batch.ClassCounts["worktrees"].DeferredReasons[RecoveryOutsideBatch]; got != 1 || batch.Batch.Classes["worktrees"].DeferredCandidates != 0 {
 		t.Fatalf("recovery deferral lost: %+v", batch.Batch.Classes["worktrees"])
+	}
+}
+
+func TestPromoteBoundedBatchRecoveryOnlyProgressAndLargestOrder(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	strip := filepath.Join(t.TempDir(), "salvage", "worktree", "node_modules")
+	artifact.Actions = []Action{{Class: "cache", CandidateRoot: strip, Path: strip, Operation: "remove_directory", Scope: ScopeRecoveryArtifact, Metadata: Metadata{SizeBytes: 9}}}
+	artifact.Limits.PlannedActionBytes = 9
+	artifact.Limits.PlannedActionItems = 1
+	artifact.selectionOrder = selectionOrderLargest
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := batch.Batch.Classes["cache"]
+	if batch.Batch.SelectedCandidates != 0 || batch.Batch.DeferredCandidates != 2 || p.SelectedRecoveryTargets != 1 || len(p.SelectedCandidateOrder) != 1 || p.SelectedCandidateOrder[0] != strip {
+		t.Fatal(batch.Batch)
+	}
+	if len(batch.Actions) != 1 || batch.Actions[0].Scope != ScopeRecoveryArtifact || batch.Limits.PlannedActionBytes != 9 {
+		t.Fatal(batch)
 	}
 }

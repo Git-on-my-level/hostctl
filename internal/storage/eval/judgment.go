@@ -55,7 +55,7 @@ func judgmentGate(ctx context.Context, path string, p judgment.Probe) (bool, str
 		}
 	}
 	if answer.Decision != "reclaim" {
-		return false, "needs_judgment:" + answer.Code + ":" + answer.Reason
+		return false, "needs_judgment: " + answer.Code + ": " + answer.Reason
 	}
 	if p.RefusalsUnreadable != "" {
 		return false, "removal_refusals_unreadable: " + p.RefusalsUnreadable

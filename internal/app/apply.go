@@ -1024,6 +1024,11 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								report.MeasuredPrivateBytes = &private
 							}
 							report.Result = string(apply.ResultApplied)
+							if storageplan.IsRecoveryScope(action.Scope) {
+								// Preserve the exact successful recovery gate in the
+								// outcome journal, not the generic inode-check prose.
+								report.Reason = verdict.reason
+							}
 							if !retainedRecovery {
 								report.IgnoredDiscardCounts = discarded
 							} else {
@@ -1915,6 +1920,20 @@ func unappliedDetails(result mutatingApplyResult) map[string]any {
 // are written "code: detail"; anything else is prose from a failure path and is
 // reported whole under a code that says so.
 func splitActionReason(reason string) (string, string) {
+	// Judgment reasons nest a reader code under the admission gate. Accept
+	// both the historical compact spelling and the current spaced form.
+	if _, detail, ok := strings.Cut(reason, "needs_judgment:"); ok {
+		code, message, found := strings.Cut(strings.TrimSpace(detail), ":")
+		if found {
+			switch code {
+			case "judgment_candidate_missing", "judgment_verdict_expired":
+				return code, strings.TrimSpace(message)
+			}
+		}
+		// Retain, uncertain, and unreadable authority details all remain
+		// judgment refusals. Never reinterpret their prose as another gate.
+		return "needs_judgment", strings.TrimSpace(detail)
+	}
 	code, detail, found := strings.Cut(reason, ": ")
 	if !found || code == "" || strings.ContainsAny(code, " 	") {
 		return "unspecified", reason

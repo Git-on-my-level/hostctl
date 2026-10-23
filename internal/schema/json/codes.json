@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics; 'next_action' appears in envelope next_actions; 'refusal' codes are apply-substrate plan refusals (internal/storage/apply Codes()), checked against that enumerator rather than the AST walker, where each message's details.argv carries the exact argv the caller should run next. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
+  "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics; 'next_action' appears in envelope next_actions; 'action_reason' codes are judgment and recovery action reasons enumerated by apply.ActionReasonCodes(); 'refusal' codes are apply-substrate plan refusals (internal/storage/apply Codes()), checked against that enumerator rather than the AST walker, where each message's details.argv carries the exact argv the caller should run next. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
   "dynamic_codes": {
     "judgment_publish_failures": {
       "site": "internal/app/judgment.go runStorageJudge",
@@ -163,6 +163,31 @@
       "kind": "finding",
       "meaning": "judgment unit not loaded",
       "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "recovery_artifact": {
+      "kind": "action_reason",
+      "meaning": "A prescribed ignored, untracked regenerable directory inside a retained recovery was removed.",
+      "remediation": "Inspect the applied journal outcome and its exact target; this does not authorize removing the retained recovery itself."
+    },
+    "recovery_authorized": {
+      "kind": "action_reason",
+      "meaning": "An unchanged retained recovery was removed under its recorded attributable reclaim decision.",
+      "remediation": "Inspect the plan authorization and journal outcome for the decision and exact recovery state."
+    },
+    "needs_judgment": {
+      "kind": "action_reason",
+      "meaning": "The judgment gate withholds the candidate: no usable reclaim answer is available.",
+      "remediation": "Inspect the authority's answer and coverage. Retain or uncertain answers never authorize removal."
+    },
+    "judgment_candidate_missing": {
+      "kind": "action_reason",
+      "meaning": "The authority's current document has no verdict for this exact candidate path.",
+      "remediation": "Inspect judge coverage and publication; wait for the authority to evaluate this candidate."
+    },
+    "judgment_verdict_expired": {
+      "kind": "action_reason",
+      "meaning": "The candidate verdict exceeded its own TTL or the prescribed maximum age.",
+      "remediation": "Obtain a new judgment from fresh evidence; carrying a verdict must never renew its timestamp."
     },
     "needs_judgment_without_fresh_verdicts": {
       "kind": "finding",

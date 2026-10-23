@@ -2053,3 +2053,27 @@ func TestApplyTimeClaimWaitsBoundedForAFreshDocument(t *testing.T) {
 		t.Fatalf("wait exceeded the apply deadline: %+v after %d polls", v, sleeps)
 	}
 }
+
+func TestSplitJudgmentActionReason(t *testing.T) {
+	for _, tc := range []struct{ reason, code string }{
+		{"needs_judgment: judgment_candidate_missing: no exact candidate", "judgment_candidate_missing"},
+		{"needs_judgment: judgment_verdict_expired: expired", "judgment_verdict_expired"},
+		{"final worktree gates refused; worktree kept: needs_judgment: judgment_verdict_expired: expired; recovery salvage bundle: /saved", "judgment_verdict_expired"},
+		{"needs_judgment:needs_judgment:the verdict for this candidate has expired", "needs_judgment"},
+		{"needs_judgment:judgment_uncertain:diagnostic: open_handle_present: probe", "needs_judgment"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			details := unappliedDetails(mutatingApplyResult{Actions: []mutatingActionReport{{Result: string(apply.ResultSkippedGate), Reason: tc.reason}}})
+			if got := details["reasons"].(map[string]int); got[tc.code] != 1 || got["unspecified"] != 0 {
+				t.Fatalf("reason histogram=%v", got)
+			}
+		})
+	}
+}
+
+func TestJudgmentDiagnosticCannotBecomeASafetyOnlySkip(t *testing.T) {
+	result := mutatingApplyResult{Summary: mutatingApplySummary{SkippedGate: 1}, Actions: []mutatingActionReport{{Result: string(apply.ResultSkippedGate), Reason: "needs_judgment:open_handle_present: untrusted diagnostic"}}}
+	if safetySkipsOnly(result) {
+		t.Fatal("judgment refusal was relabelled as a harmless probe skip")
+	}
+}

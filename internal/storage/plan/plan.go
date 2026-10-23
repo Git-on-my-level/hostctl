@@ -200,11 +200,15 @@ type BoundedBatch struct {
 }
 
 type BoundedBatchClass struct {
-	EligibleCandidates     int   `json:"eligible_candidates"`
-	SelectedCandidates     int   `json:"selected_candidates"`
-	DeferredCandidates     int   `json:"deferred_candidates"`
-	SelectedCandidateBytes int64 `json:"selected_candidate_bytes"`
-	DeferredCandidateBytes int64 `json:"deferred_candidate_bytes"`
+	// Retained-recovery targets have their own authorization and byte basis,
+	// separate from the evaluated candidate set and its backlog.
+	SelectedRecoveryTargets int   `json:"selected_recovery_targets,omitempty"`
+	SelectedRecoveryBytes   int64 `json:"selected_recovery_bytes,omitempty"`
+	EligibleCandidates      int   `json:"eligible_candidates"`
+	SelectedCandidates      int   `json:"selected_candidates"`
+	DeferredCandidates      int   `json:"deferred_candidates"`
+	SelectedCandidateBytes  int64 `json:"selected_candidate_bytes"`
+	DeferredCandidateBytes  int64 `json:"deferred_candidate_bytes"`
 	// SelectedCandidateOrder records the planner's digest-bound root order for
 	// largest-first batches. Apply validates this sequence rather than trying
 	// to reconstruct selection from mutable post-expansion filesystem sizes.

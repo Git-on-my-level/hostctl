@@ -2365,10 +2365,13 @@ health verdict while transient failures remain. Existing refusal/partial exit
 semantics and per-row safety gates are unchanged.
 
 Before waiting for the model, the publisher atomically checkpoints any fresh
-and carried host decisions with host attestation. Carried host timestamps stay
-unchanged; model decisions are withheld from this checkpoint, never re-attested
-as host evidence. Final publication reconciles the model normally. An interrupted
-model run therefore leaves completed host decisions usable. Publication failures
+and carried host decisions. Already verified model carries remain available under
+their original publisher attestation; all carried timestamps stay unchanged.
+Without accepted prior provenance only host carries enter the checkpoint, under
+host attestation. Pending model decisions are withheld, never re-attested as host
+evidence. Final publication reconciles the model normally, including dropping
+model carries on observed substitution. An interrupted model run therefore
+leaves completed decisions usable. Publication failures
 report whether a document was replaced and whether its durability was confirmed;
 published and carried counts describe the document actually written.
 
@@ -2379,6 +2382,13 @@ It never publishes a new model verdict, and doctor reports
 `model_failure`. An observed model substitution also drops every carried model
 verdict. Thus a publisher outage stops only the candidates that genuinely need
 judgment. Results report `host_decided`, `model_judged` and `model_deferred`.
+
+Reclaim carries that expire within the prescribed judge run timeout plus the
+plan maximum age are scheduled for fresh evidence collection, ahead of usable
+carries, even when local state is unchanged. This does not extend any verdict:
+only fresh collected evidence and a new decision can issue a new timestamp.
+Missing and expired per-candidate verdict skips report `judgment_candidate_missing`
+and `judgment_verdict_expired` respectively in the unapplied reason histogram.
 
 An assistant error from the required provider/model is
 `judgment_publisher_rate_limited` for HTTP 429 or a provider rate-limit error,
@@ -2548,11 +2558,22 @@ requests stand until the tree changes. The pass is reported under
 overwritten, so recorded answers survive. Any incomplete pass emits
 `recovery_review_incomplete` and marks the run limited. Judge removes nothing.
 
+Successful recovery outcomes preserve `recovery_artifact:` or
+`recovery_authorized:` in their action reason and journal detail.
+
 **Plan and apply.** Plan projection, in `auto` and `plan` alike, turns
 authorised recoveries into `recovery` actions and regenerable artifacts into
 `recovery_artifact` actions. Each is a single directory removal that is its own
 candidate, budgeted like any other, and backed by a `recovery_authorizations`
-entry inside the plan digest. That member is omitted when empty, so other plans
+entry inside the plan digest. Bounded batches retain admitted recovery targets;
+an unrelated class's backlog MUST NOT defer them. Per-class batch progress adds
+`selected_recovery_targets` and `selected_recovery_bytes` (omitted when zero),
+counted from complete authorized directory units. Evaluated candidate counts and
+bytes exclude those targets; `class_counts.planned_candidates` includes both.
+The digest-bound selected root order includes both kinds. Apply checks the
+recovery counters against the actions as well as their authorizations; ordinary
+candidate completeness, per-class budgets, and live recovery gates still apply.
+That member is omitted when empty, so other plans
 digest as before. Plan validation refuses a recovery action without a matching
 entry or outside a destroy-authorised worktree class. Immediately before acting,
 apply requires all of the following, or skips the candidate:

@@ -442,7 +442,7 @@ func boundedBatchMismatches(artifact storageplan.Artifact) []string {
 	if !batch.BacklogRemaining || batch.DeferredCandidates <= 0 {
 		mismatches = append(mismatches, "bounded batch does not declare a remaining backlog")
 	}
-	if batch.SelectedCandidates <= 0 || batch.SelectedCandidateBytes < 0 || batch.DeferredCandidateBytes < 0 {
+	if batch.SelectedCandidates < 0 || len(artifact.Actions) == 0 || batch.SelectedCandidateBytes < 0 || batch.DeferredCandidateBytes < 0 {
 		mismatches = append(mismatches, "bounded batch candidate counts and bytes do not describe positive progress")
 	}
 	if artifact.Limits.Truncated {
@@ -473,17 +473,31 @@ func boundedBatchMismatches(artifact storageplan.Artifact) []string {
 			continue
 		}
 		counts := artifact.ClassCounts[name]
-		if progress.EligibleCandidates != counts.EligibleCandidates || progress.SelectedCandidates != counts.PlannedCandidates {
+		if progress.EligibleCandidates != counts.EligibleCandidates || progress.SelectedCandidates+progress.SelectedRecoveryTargets != counts.PlannedCandidates {
 			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q candidate counts disagree with class_counts", name))
 		}
 		if progress.EligibleCandidates < 0 || progress.SelectedCandidates < 0 || progress.DeferredCandidates < 0 || progress.SelectedCandidateBytes < 0 || progress.DeferredCandidateBytes < 0 {
 			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q has negative counts or bytes", name))
 		}
-		if progress.DeferredCandidates != counts.EligibleCandidates-counts.PlannedCandidates {
+		if progress.DeferredCandidates != counts.EligibleCandidates-progress.SelectedCandidates {
 			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q deferred candidates disagree with eligible minus selected", name))
 		}
-		if len(selectedRoots[name]) != progress.SelectedCandidates {
-			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q selects %d candidate roots but declares %d", name, len(selectedRoots[name]), progress.SelectedCandidates))
+		if len(selectedRoots[name]) != progress.SelectedCandidates+progress.SelectedRecoveryTargets {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q selects %d candidate roots but declares %d", name, len(selectedRoots[name]), counts.PlannedCandidates))
+		}
+		recoveryCount, recoveryBytes := 0, int64(0)
+		for _, action := range artifact.Actions {
+			if action.Class == name && storageplan.IsRecoveryScope(action.Scope) {
+				recoveryCount++
+				var ok bool
+				recoveryBytes, ok = checkedAddInt64(recoveryBytes, action.Metadata.SizeBytes)
+				if !ok || action.Metadata.SizeBytes < 0 {
+					mismatches = append(mismatches, "bounded batch recovery bytes invalid or overflow int64")
+				}
+			}
+		}
+		if progress.SelectedRecoveryTargets != recoveryCount || progress.SelectedRecoveryBytes != recoveryBytes {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q recovery accounting disagrees with its actions", name))
 		}
 		selectedTotal += progress.SelectedCandidates
 		deferredTotal += progress.DeferredCandidates
@@ -601,7 +615,7 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 		for className, progress := range artifact.Batch.Classes {
 			declared := progress.SelectedCandidateOrder
 			actual := actualOrder[className]
-			if len(declared) != progress.SelectedCandidates || len(actual) != len(declared) {
+			if len(declared) != progress.SelectedCandidates+progress.SelectedRecoveryTargets || len(actual) != len(declared) {
 				mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q does not declare its complete selected candidate order", className))
 				continue
 			}

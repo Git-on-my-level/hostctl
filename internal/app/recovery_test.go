@@ -13,7 +13,10 @@ import (
 	"time"
 
 	"hostctl/internal/config"
+	"hostctl/internal/contract"
+	"hostctl/internal/lock"
 	"hostctl/internal/recovery"
+	"hostctl/internal/storage/apply"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 	"hostctl/internal/vcs"
@@ -284,5 +287,97 @@ func TestRecoveryIsRegenerableMatchesListing(t *testing.T) {
 		if ok, _ := recovery.IsRegenerable(context.Background(), f.recovery, path, names); ok {
 			t.Errorf("%s: re-proved as regenerable", name)
 		}
+	}
+}
+
+type recoveryJournalStorage struct{ autoReclaimStorage }
+
+func (s *recoveryJournalStorage) ProbeOpenHandles(context.Context, string, bool) model.ApplySafety {
+	return model.ApplySafety{Safe: true}
+}
+
+func TestRecoveryStripAppliedOutcomePreservesItsGateReason(t *testing.T) {
+	f, a, _, cl, _ := appJudgmentFixture(t)
+	rec := newAppRecovery(t)
+	cl.Destroy = rec.class.Destroy
+	cl.ExactPins = []string{"task"} // This fixture's ordinary worktree stays retained.
+	file := filepath.Join(f.configDir, "storage", "ephemeral.yaml")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["classes"] = map[string]config.Class{"targets": cl}
+	raw, err = json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	appInitGit(t, f.configDir)
+	raw, err = os.ReadFile(cl.ActiveClaim.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		t.Fatal(err)
+	}
+	claims["coverage_roots"] = []string{filepath.Join(f.root, "trees"), rec.salvage}
+	raw, err = json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cl.ActiveClaim.Document, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.Storage = &recoveryJournalStorage{}
+	provisionApplyLock(t)
+	artifact := f.planWithApp(t, a)
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Scope != storageplan.ScopeRecoveryArtifact {
+		t.Fatalf("plan=%+v", artifact)
+	}
+	path := artifact.Actions[0].Path
+	env, exit := a.Run(Request{Command: "storage.apply", ConfigPath: f.configDir, PlanPath: writePlanFile(t, artifact)})
+	if exit != contract.ExitOK {
+		t.Fatalf("exit=%d env=%+v", exit, env)
+	}
+	result := mutatingResultOf(t, env)
+	if result.Summary.Applied != 1 || !strings.HasPrefix(result.Actions[0].Reason, "recovery_artifact: ") {
+		t.Fatal(result)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("strip not removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rec.recovery, "package.json")); err != nil {
+		t.Fatal("retained recovery damaged", err)
+	}
+	journalPath, err := lock.JournalPath("storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var record apply.Record
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Kind == apply.KindOutcome && record.Path == path && record.Result != nil && *record.Result == string(apply.ResultApplied) {
+			found = true
+			if !strings.HasPrefix(record.Detail, "recovery_artifact: ") {
+				t.Fatal("journal lost recovery gate", record)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no applied recovery outcome in journal")
 	}
 }

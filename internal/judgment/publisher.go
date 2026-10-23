@@ -414,9 +414,9 @@ func cleanStatus(status string) bool {
 // any carried model verdict. A model failure still publishes the host verdicts
 // and carried verdicts (never a new model reclaim) and returns its code; an
 // observed model substitution also drops every carried model verdict.
-// Before a needed model run, a host-only checkpoint makes verified host rows
-// available immediately. Model carries retain their original attestation in
-// memory and return only through the final reconciliation.
+// Before a needed model run, a checkpoint makes verified host rows available
+// immediately and preserves verified model carries under their original
+// attestation and timestamps. Pending model work is never admitted.
 // The returned document is the latest replacement written by this invocation,
 // or an empty document if no replacement was written.
 func Publish(ctx context.Context, path, authority string, policy []byte, evidence []Evidence, host []Verdict, carry []Verdict, attested Publisher, last string, now time.Time, readStream func([]Evidence) []byte, options ...PublishOptions) (Document, string, error) {
@@ -439,11 +439,26 @@ func publish(ctx context.Context, path, authority string, policy []byte, evidenc
 	checkpointWritten := false
 	var checkpoint Document
 	if len(evidence) > 0 {
-		// Host decisions need no model attestation. Publish them before waiting
-		// for the model; an interrupted run then leaves verified work usable.
-		// Carried model rows stay in memory for final reconciliation and are
-		// never re-attested as host decisions in this checkpoint.
-		checkpoint = hostCheckpoint(d, host, carry)
+		// Publish completed work before waiting for the model. A carried model
+		// verdict was already verified under attested; dropping it temporarily
+		// makes a concurrent apply lose an otherwise usable admission.
+		// Reject untrusted carry provenance rather than re-attest it as host.
+		checkpointCarry := carry
+		if !contract.Accepts(attested) {
+			checkpointCarry = nil
+			for _, v := range carry {
+				if v.Source == SourceHost {
+					checkpointCarry = append(checkpointCarry, v)
+				}
+			}
+		}
+		checkpointHost := []Verdict{}
+		for _, v := range host {
+			if v.Source == SourceHost {
+				checkpointHost = append(checkpointHost, v)
+			}
+		}
+		checkpoint = composePublication(d, nil, checkpointHost, checkpointCarry, attested, Publisher{}, "")
 		if len(checkpoint.Verdicts) > 0 {
 			if writeErr := write(path, checkpoint); writeErr != nil {
 				failure := publicationFailure(writeErr, "checkpoint", false)
@@ -651,29 +666,6 @@ func composePublication(d Document, model, host, carry []Verdict, attested, obse
 		d.Publisher = attested
 	default:
 		d.Publisher = HostPublisher
-	}
-	sort.Slice(d.Verdicts, func(i, j int) bool { return d.Verdicts[i].Path < d.Verdicts[j].Path })
-	return d
-}
-
-func hostCheckpoint(d Document, host, carry []Verdict) Document {
-	d.Publisher = HostPublisher
-	d.Verdicts = []Verdict{}
-	seen := map[string]bool{}
-	for _, v := range host {
-		if v.Source != SourceHost || seen[v.Path] {
-			continue
-		}
-		v.JudgedAt = d.GeneratedAt
-		seen[v.Path] = true
-		d.Verdicts = append(d.Verdicts, v)
-	}
-	for _, v := range carry {
-		if v.Source != SourceHost || seen[v.Path] || v.JudgedAt == "" {
-			continue
-		}
-		seen[v.Path] = true
-		d.Verdicts = append(d.Verdicts, v)
 	}
 	sort.Slice(d.Verdicts, func(i, j int) bool { return d.Verdicts[i].Path < d.Verdicts[j].Path })
 	return d
