@@ -87,11 +87,13 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 		if !slices.Contains(review.RegenerableNames, filepath.Base(action.Path)) {
 			return unsafe("the target's name is no longer a prescribed regenerable name")
 		}
-		regenerable, err := recovery.Regenerable(ctx, root, review.RegenerableNames)
+		// Re-prove this target alone. Re-listing the whole recovery for each
+		// of its artifacts made one recovery's strip cost hours of apply time.
+		regenerable, err := recovery.IsRegenerable(ctx, root, action.Path, review.RegenerableNames)
 		if err != nil {
 			return unsafe("regenerable artifacts could not be re-proved: " + err.Error())
 		}
-		if !slices.Contains(regenerable, action.Path) {
+		if !regenerable {
 			return unsafe("the target is no longer an ignored, untracked regenerable artifact")
 		}
 		if verdict := a.recoveryOpenHandles(ctx, action.Path); !verdict.safe {

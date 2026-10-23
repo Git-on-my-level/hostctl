@@ -137,3 +137,45 @@ func TestLegacyRefusalMigrationIsConservativeAndReadOnly(t *testing.T) {
 		})
 	}
 }
+
+// Refusals the pre-discard remover recorded for a recovery transfer must not
+// keep an unchanged tree forever once the remover can perform that transfer.
+// The same record written by a current remover, and every other record from
+// the old schema, still vetoes; reading never rewrites the ledger.
+func TestObsoleteRecoveryTransferRefusalIsDroppedOnlyFromOldLedgers(t *testing.T) {
+	obsolete := Refusal{StateDigest: "same", Code: "ignored_content_not_allowlisted", Detail: obsoleteRecoveryTransferRefusal, At: "2026-10-22T20:15:04Z"}
+	other := Refusal{StateDigest: "same", Code: "ignored_content_not_allowlisted", Detail: "ignored_content_not_allowlisted: cache", At: "2026-10-22T20:15:04Z"}
+	for _, tc := range []struct {
+		schema       int
+		keepObsolete bool
+	}{{1, false}, {2, false}, {RefusalSchema, true}} {
+		file := refusalTestHome(t)
+		if err := localstate.Write(file, RefusalLedger{SchemaVersion: tc.schema, Refusals: map[string]Refusal{"/obsolete": obsolete, "/other": other}}); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ledger, err := ReadRefusals()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := ledger.Refusals["/obsolete"]; ok != tc.keepObsolete {
+			t.Fatalf("schema %d: obsolete refusal kept=%v want %v", tc.schema, ok, tc.keepObsolete)
+		}
+		if _, ok := ledger.Refusals["/other"]; !ok {
+			t.Fatalf("schema %d: unrelated refusal dropped", tc.schema)
+		}
+		if after, err := os.ReadFile(file); err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("schema %d: read mutated ledger: %v", tc.schema, err)
+		}
+	}
+	file := refusalTestHome(t)
+	if err := localstate.Write(file, RefusalLedger{SchemaVersion: RefusalSchema + 1, Refusals: map[string]Refusal{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadRefusals(); err == nil {
+		t.Fatal("a ledger from a newer writer was accepted")
+	}
+}

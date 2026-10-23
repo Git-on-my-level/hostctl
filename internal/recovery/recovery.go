@@ -192,6 +192,51 @@ func Regenerable(ctx context.Context, recovery string, names []string) ([]string
 	return regenerable, nil
 }
 
+// IsRegenerable re-proves that one path is an entry Regenerable would list,
+// without walking or asking Git about the rest of the recovery: it lies
+// strictly inside the recovery, within the walk's depth bound, through real
+// directories only, with no ".git" or prescribed name above it (where
+// Regenerable would have stopped), carries a prescribed name itself, is
+// ignored by Git and holds no tracked path. Any unreadable fact is an error.
+func IsRegenerable(ctx context.Context, recovery, path string, names []string) (bool, error) {
+	wanted := map[string]bool{}
+	for _, name := range names {
+		wanted[name] = true
+	}
+	rel, err := filepath.Rel(recovery, path)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) || filepath.Join(recovery, rel) != filepath.Clean(path) {
+		return false, nil
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) > boundedfs.MaxDepth || !wanted[parts[len(parts)-1]] {
+		return false, nil
+	}
+	current := recovery
+	for i, part := range parts {
+		if part == ".git" || (i < len(parts)-1 && wanted[part]) {
+			return false, nil
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return false, err
+		}
+		if !info.IsDir() {
+			return false, nil
+		}
+	}
+	slashed := filepath.ToSlash(rel)
+	ignored, err := gitIgnored(ctx, recovery, slashed)
+	if err != nil || !ignored {
+		return false, err
+	}
+	tracked, err := gitTracksUnder(ctx, recovery, slashed)
+	if err != nil {
+		return false, err
+	}
+	return !tracked, nil
+}
+
 // Measure splits a recovery's bytes into regenerable artifacts and the rest.
 func Measure(ctx context.Context, recovery string, regenerable []string) (code, artifacts int64, err error) {
 	total, err := boundedfs.Measure(ctx, recovery, boundedfs.MaxWorktreeEntries)

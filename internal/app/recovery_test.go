@@ -213,3 +213,76 @@ func TestRecoveryApplyVerdictRederivesEveryFact(t *testing.T) {
 		}
 	})
 }
+
+// recovery_review is valid only on a judged whole-worktree class, whose
+// apply-time sync gate asks whether the target is itself a registered, judged
+// worktree. An artifact inside a recovery never is, so every strip was
+// skipped as worktree_not_registered. The claim is still asked; the worktree
+// candidate gates are not, and recoveryApplyVerdict decides instead.
+func TestRecoveryScopeSkipsWorktreeCandidateSyncGate(t *testing.T) {
+	f := newAppRecovery(t)
+	now := time.Now().UTC()
+	class := f.class
+	class.Judgment = &config.Judgment{}
+	source := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{"trees": class}}}
+	nm := filepath.Join(f.recovery, "node_modules")
+
+	if v := applyTimeClaimVerdict(source, "trees", nm, now); v.safe || !strings.Contains(v.reason, "worktree_not_registered") {
+		t.Fatalf("worktree-scope verdict on a recovery artifact = %+v, want worktree_not_registered", v)
+	}
+	for _, scope := range []string{storageplan.ScopeRecoveryArtifact, storageplan.ScopeRecovery} {
+		if v := applyTimeScopedClaimVerdict(source, "trees", nm, scope, now); !v.safe {
+			t.Fatalf("%s verdict ran worktree candidate gates: %+v", scope, v)
+		}
+	}
+
+	claimed := class
+	claimed.ActiveClaim = &config.ActiveClaim{Document: filepath.Join(t.TempDir(), "absent-claims.json"), AuthorityID: "claims"}
+	source = config.Source{Storage: &config.Storage{Classes: map[string]config.Class{"trees": claimed}}}
+	if v := applyTimeScopedClaimVerdict(source, "trees", nm, storageplan.ScopeRecoveryArtifact, now); v.safe || !strings.HasPrefix(v.reason, "apply_time_") {
+		t.Fatalf("an unreadable claims document must still refuse a recovery action: %+v", v)
+	}
+}
+
+func TestRecoveryIsRegenerableMatchesListing(t *testing.T) {
+	f := newAppRecovery(t)
+	names := f.class.Destroy.RecoveryReview.RegenerableNames
+	listed, err := recovery.Regenerable(context.Background(), f.recovery, names)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("listing = %v, %v", listed, err)
+	}
+	if ok, err := recovery.IsRegenerable(context.Background(), f.recovery, listed[0], names); !ok || err != nil {
+		t.Fatalf("listed artifact not re-proved: %v %v", ok, err)
+	}
+	nested := filepath.Join(f.recovery, "node_modules", "d", "node_modules")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(f.recovery, "linked")
+	if err := os.Symlink(filepath.Join(f.recovery, "node_modules"), link); err != nil {
+		t.Fatal(err)
+	}
+	tracked := filepath.Join(f.recovery, "tracked", "node_modules")
+	if err := os.MkdirAll(tracked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tracked, "keep"), []byte("k"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(gittool.Path, "-C", f.recovery, "add", "-f", "tracked/node_modules/keep").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	for name, path := range map[string]string{
+		"nested below a listed artifact": nested,
+		"through a symlink":              filepath.Join(link, "d"),
+		"not a prescribed name":          filepath.Join(f.recovery, "node_modules", "d"),
+		"the recovery itself":            f.recovery,
+		"outside the recovery":           filepath.Join(filepath.Dir(f.recovery), "node_modules"),
+		"holds a tracked path":           tracked,
+		"inside .git":                    filepath.Join(f.recovery, ".git", "node_modules"),
+	} {
+		if ok, _ := recovery.IsRegenerable(context.Background(), f.recovery, path, names); ok {
+			t.Errorf("%s: re-proved as regenerable", name)
+		}
+	}
+}
