@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -204,5 +206,71 @@ func TestRunAgentctlRequestsReadOnlyAndPassesSelector(t *testing.T) {
 	}
 	if request.SchemaVersion != 1 || request.Selector.Family != "composer" || request.Selector.Model != "" || request.Selector.Settings.Access != "read_only" {
 		t.Fatalf("request=%s", raw)
+	}
+}
+
+// A worktree with tens of thousands of untracked files produced a 974 KB
+// status. Shown whole, that one candidate's prompt overran the model context
+// and the argv limit, and every judge run on the host failed. The model now
+// sees a bounded head and an explicit omission count; the full status stays on
+// the evidence for host decisions and the state digest.
+func TestRunPublisherBoundsLargeStatusInPrompt(t *testing.T) {
+	dir := t.TempDir()
+	capture := filepath.Join(dir, "prompt.md")
+	script := filepath.Join(dir, "agentctl")
+	if err := os.WriteFile(filepath.Join(dir, "envelope.json"), agentctlFixture(t, nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --prompt-file ]; then cp \"$2\" '" + capture + "'; fi; shift; done\ncat '" + filepath.Join(dir, "envelope.json") + "'\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	saved := agentctlBinary
+	agentctlBinary = func() string { return script }
+	defer func() { agentctlBinary = saved }()
+
+	var status strings.Builder
+	status.WriteString("## feature...origin/feature\n")
+	for i := 0; i < 40000; i++ {
+		fmt.Fprintf(&status, "?? build/generated/file-%05d.txt\n", i)
+	}
+	status.WriteString(" M src/main.go")
+	e := Evidence{Path: "/scratch/wt", Status: status.String(), StateDigest: "sha256:x", RemoteEvidence: []string{}}
+	_, _, _, _ = runPublisher(context.Background(), Contract{Adapter: AdapterAgentctl, Selector: Selector{Family: "composer"}}, []byte("policy"), []Evidence{e}, nil)
+	raw, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > 2*maxModelStatusBytes {
+		t.Fatalf("prompt is %d bytes for one candidate", len(raw))
+	}
+	for _, want := range []string{"## feature...origin/feature", "file-00000.txt", "lines omitted", `\"??\" `, `\" M\" 1`, "evidence is incomplete"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("prompt lacks %q", want)
+		}
+	}
+	if e.Status != status.String() {
+		t.Fatal("bounding the prompt changed the evidence itself")
+	}
+	for _, batch := range modelBatches([]Evidence{e, e, e, e}) {
+		size := 0
+		for _, candidate := range batch {
+			encoded, _ := json.Marshal(modelEvidence(candidate))
+			size += len(encoded)
+		}
+		if size > 64<<10 {
+			t.Fatalf("batch of %d candidates encodes to %d bytes", len(batch), size)
+		}
+	}
+}
+
+func TestBoundStatusKeepsSmallStatusExact(t *testing.T) {
+	small := "## main...origin/main\n M a.go\n?? b.txt"
+	if got := boundStatus(small, 1024); got != small {
+		t.Fatalf("got %q", got)
+	}
+	got := boundStatus("## x\n?? a\n?? b\n?? c", 12)
+	if !strings.HasPrefix(got, "## x\n?? a\n") || !strings.Contains(got, "2 of 4 lines omitted") {
+		t.Fatalf("got %q", got)
 	}
 }

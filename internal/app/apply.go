@@ -713,6 +713,18 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 										safety := prober.ProbeWorktreeApplySafety(action.CandidateRoot, class.VcsSynced.Remote)
 										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
 									}
+								} else if requiresGitObjectGarbage(class) {
+									// RecheckCandidate above has just asked Git again; a file
+									// inside an object store has no work tree to probe.
+									if prober, supported := a.Storage.(StorageGitObjectGarbageProber); supported {
+										safety := prober.ProbeGitObjectGarbageApplySafety(context.Background(), action.CandidateRoot)
+										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+									} else if prober, available := a.Storage.(StorageApplySafetyProber); available {
+										safety := prober.ProbeApplySafety(action.CandidateRoot)
+										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+									} else {
+										verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: the adapter has no apply-time safety probe"}
+									}
 								} else if len(class.GeneratedFixtureProofs) != 0 {
 									if prober, supported := a.Storage.(StorageGeneratedFixtureProber); !supported {
 										verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: adapter cannot verify generated_fixture_proofs"}
@@ -2275,4 +2287,18 @@ func recordRemovalRefusal(path, digest string, err error, now time.Time) error {
 		return nil
 	}
 	return judgment.UpdateRefusal(path, &judgment.Refusal{StateDigest: digest, Code: removalrefusal.Code(err), Detail: truncateReason(err.Error()), At: now.UTC().Format(time.RFC3339Nano)})
+}
+
+// requiresGitObjectGarbage reports whether every candidate of class must pass a
+// git_object_garbage sentinel, which RecheckCandidate re-asks Git at apply.
+func requiresGitObjectGarbage(class config.Class) bool {
+	if class.Retention != nil {
+		return false
+	}
+	for _, name := range class.RequireSentinels {
+		if sentinel, ok := class.Sentinels[name]; ok && sentinel.Type == "git_object_garbage" {
+			return true
+		}
+	}
+	return false
 }
