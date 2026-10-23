@@ -381,7 +381,7 @@ func ResolveClass(explicit string, liveHostID *string, now time.Time, class stri
 			if errors.Is(err, fs.ErrNotExist) {
 				return absent(nil)
 			}
-			return malformed(pointer(DefaultPointer), "", diagnostic("config_pointer_unreadable", fmt.Sprintf("config source pointer could not be read: %v", err), "/source", nil))
+			return unavailable(pointer(DefaultPointer), "", diagnostic("config_pointer_unreadable", fmt.Sprintf("config source pointer could not be read: %v", err), "/source", nil))
 		}
 		path = strings.TrimSpace(string(data))
 		if path == "" {
@@ -399,28 +399,33 @@ func ResolveClass(explicit string, liveHostID *string, now time.Time, class stri
 		if errors.Is(err, fs.ErrNotExist) {
 			return absent(pointer(path))
 		}
-		return malformed(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be resolved: %v", err), "/source", safeValue(path)))
+		return unavailable(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be resolved: %v", err), "/source", safeValue(path)))
 	}
 	canonical, err = filepath.Abs(canonical)
 	if err != nil {
-		return malformed(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be made absolute: %v", err), "/source", safeValue(path)))
+		return unavailable(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be made absolute: %v", err), "/source", safeValue(path)))
 	}
 	info, err := os.Stat(canonical)
 	if err != nil {
-		return malformed(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source could not be inspected: %v", err), "/source", safeValue(canonical)))
+		return unavailable(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source could not be inspected: %v", err), "/source", safeValue(canonical)))
 	}
 	if !info.IsDir() {
 		return malformed(pointer(canonical), "", diagnostic("config_source_not_directory", "config source must be a directory", "/source", safeValue(canonical)))
 	}
 	digest, err := contentDigest(canonical)
 	if err != nil {
-		return malformed(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source content could not be read deterministically: %v", err), "/source", safeValue(canonical)))
+		var pathErr *fs.PathError
+		if !errors.As(err, &pathErr) {
+			return malformed(pointer(canonical), "", diagnostic("config_source_unreadable", err.Error(), "/source", safeValue(canonical)))
+		}
+		return unavailable(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source content could not be read deterministically: %v", err), "/source", safeValue(canonical)))
 	}
 	identity := contract.Config{State: "malformed", Source: pointer(canonical), Digest: pointer(digest), RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{}}
 	clean, commit, gitErr := gitIdentity(canonical)
 	identity.Clean = clean
 	identity.Commit = commit
 	if gitErr != nil {
+		identity.State = "unavailable"
 		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_git_identity_unavailable", fmt.Sprintf("config source Git identity could not be verified: %v", gitErr), "/source", safeValue(canonical))})
 		return Source{Identity: identity}
 	}
@@ -429,11 +434,15 @@ func ResolveClass(explicit string, liveHostID *string, now time.Time, class stri
 	}
 	configPath, prescriptionDiagnostics := prescriptionFile(canonical)
 	if len(prescriptionDiagnostics) != 0 {
+		if prescriptionDiagnostics[0].Code == "config_file_unreadable" {
+			identity.State = "unavailable"
+		}
 		identity.Diagnostics = boundedDiagnostics(prescriptionDiagnostics)
 		return Source{Identity: identity}
 	}
 	data, err := os.ReadFile(configPath)
 	if err != nil {
+		identity.State = "unavailable"
 		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_file_unreadable", fmt.Sprintf("storage prescription could not be read: %v", err), "/storage", nil)})
 		return Source{Identity: identity}
 	}
@@ -501,8 +510,11 @@ func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time,
 	if !status.Configured {
 		return ResolveClass("", liveHostID, now, class), status
 	}
+	if status.State == "unavailable" {
+		return unavailable(pointer(paths.Checkout), "", diagnostic("config_source_inspection_unavailable", "managed config source could not be inspected: "+strings.Join(status.Diagnostics, "; "), "/source", nil)), status
+	}
 	if status.State == "malformed" {
-		return Source{Identity: contract.Config{State: "malformed", Source: pointer(paths.Checkout), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout could not be verified", "/source", safeValue(paths.Checkout))}}}, status
+		return Source{Identity: contract.Config{State: "malformed", Source: pointer(paths.Checkout), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout has invalid content or a verified provenance mismatch", "/source", safeValue(paths.Checkout))}}}, status
 	}
 	if liveHostID == nil {
 		return Source{Identity: contract.Config{State: "host_mismatch", Source: pointer(paths.Checkout), RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("live_host_id_unavailable", "live host identity could not be verified for managed source selection", "/host/id", nil)}}}, status
@@ -518,6 +530,9 @@ func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time,
 	}
 	hostRoot := configsource.HostRoot(*status.PrescriptionPath)
 	source := ResolveClass(hostRoot, liveHostID, now, class)
+	if source.Identity.State == "unavailable" {
+		return source, status
+	}
 	switch status.State {
 	case "dirty":
 		// Resolve observes repository-wide cleanliness and normally reaches this
@@ -529,7 +544,7 @@ func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time,
 		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_unapplied_checkout", "managed checkout commit differs from its applied provenance record", "/commit", safeValue(pointerString(status.CheckoutCommit)))})
 	case "malformed":
 		source.Identity.State = "malformed"
-		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout could not be verified", "/source", safeValue(paths.Checkout))})
+		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout has invalid content or a verified provenance mismatch", "/source", safeValue(paths.Checkout))})
 	}
 	if status.State == "ready" && !status.InSync {
 		source.Identity.State = "malformed"
@@ -540,6 +555,12 @@ func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time,
 
 func absent(source *string) Source {
 	return Source{Identity: contract.Config{State: "absent", Source: source, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{}}}
+}
+
+func unavailable(source *string, digest string, diagnostics ...contract.ConfigDiagnostic) Source {
+	result := malformed(source, digest, diagnostics...)
+	result.Identity.State = "unavailable"
+	return result
 }
 
 func malformed(source *string, digest string, diagnostics ...contract.ConfigDiagnostic) Source {
@@ -618,7 +639,11 @@ func prescriptionFile(canonical string) (string, []contract.ConfigDiagnostic) {
 	configPath := ""
 	for _, candidate := range []string{"storage/ephemeral.yaml", "storage/ephemeral.yml", "storage/ephemeral.json"} {
 		candidatePath := filepath.Join(canonical, candidate)
-		if st, statErr := os.Stat(candidatePath); statErr == nil && st.Mode().IsRegular() {
+		st, statErr := os.Stat(candidatePath)
+		if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+			return "", []contract.ConfigDiagnostic{diagnostic("config_file_unreadable", fmt.Sprintf("storage prescription could not be inspected: %v", statErr), "/storage", nil)}
+		}
+		if statErr == nil && st.Mode().IsRegular() {
 			if configPath != "" {
 				return "", []contract.ConfigDiagnostic{diagnostic("config_file_ambiguous", "config source contains more than one storage prescription", "/storage", nil)}
 			}

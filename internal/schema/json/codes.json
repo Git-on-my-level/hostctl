@@ -34,7 +34,8 @@
         "config_malformed",
         "config_host_mismatch",
         "config_dirty",
-        "config_stale"
+        "config_stale",
+        "config_unavailable"
       ]
     },
     "doctor_warning_echo": {
@@ -886,13 +887,13 @@
     },
     "config_file_unreadable": {
       "kind": "config_diagnostic",
-      "meaning": "The storage prescription file exists but could not be read.",
-      "remediation": "Fix the file's permissions or ownership so the invoking user can read it, then re-run the command."
+      "meaning": "A prescription or identity document could not be inspected or read.",
+      "remediation": "Restore file read and parent-directory search access, or retry outside a restrictive sandbox. The document content has not been proven invalid."
     },
     "config_git_identity_unavailable": {
       "kind": "config_diagnostic",
       "meaning": "The config source is inside a Git repository whose cleanliness or commit could not be determined, so provenance cannot be proven.",
-      "remediation": "Repair the Git repository at the config source path (for example run `git status` there) so its state and HEAD can be read."
+      "remediation": "Allow local Git execution and repository reads, then retry git status at the source path or retry outside a restrictive sandbox. This failed probe does not prove the repository needs repair."
     },
     "config_glob_invalid": {
       "kind": "config_diagnostic",
@@ -939,7 +940,7 @@
     },
     "config_malformed": {
       "kind": "warning",
-      "meaning": "The prescription source could not be parsed or its provenance could not be verified, so it is not enforced; config.diagnostics names the specific defect.",
+      "meaning": "The inspected prescription source contains invalid content or a verified provenance mismatch, so it is not enforced; config.diagnostics names the defect.",
       "remediation": "Read config.diagnostics in the same envelope and fix the reported defect, then re-run the command."
     },
     "config_marker_polarity_conflict": {
@@ -1000,7 +1001,7 @@
     "config_pointer_unreadable": {
       "kind": "config_diagnostic",
       "meaning": "The config source pointer file exists but could not be read.",
-      "remediation": "Fix the permissions or ownership of /etc/hostctl/config-source so the invoking user can read it."
+      "remediation": "Restore read access to /etc/hostctl/config-source and search access to its parent directories, or retry outside a restrictive sandbox."
     },
     "config_project_dir_candidate_overlap": {
       "kind": "config_diagnostic",
@@ -1138,12 +1139,12 @@
     "config_source_unreadable": {
       "kind": "config_diagnostic",
       "meaning": "The config source directory could not be inspected or its contents could not be read deterministically (for example it contains a symlink or a non-regular file).",
-      "remediation": "Fix the permissions and remove symlinks or special files from the config source directory, then re-run the command."
+      "remediation": "Read the diagnostic: restore read/search access or retry outside a restrictive sandbox for inspection failures; remove symlinks or special files only when explicitly reported as a verified content defect."
     },
     "config_source_unresolvable": {
       "kind": "config_diagnostic",
       "meaning": "The config source path could not be resolved to a canonical absolute path, for example because of a broken or looping symlink.",
-      "remediation": "Repair the path that --config or /etc/hostctl/config-source points at so it resolves to a real directory."
+      "remediation": "Restore path traversal access or retry outside a restrictive sandbox. Repair a looping or invalid path only when the diagnostic establishes that defect."
     },
     "config_source_update_in_progress": {
       "kind": "error",
@@ -1673,6 +1674,16 @@
       "kind": "warning",
       "meaning": "Invalid persisted publisher quota state or an excessive deadline was replaced with a bounded deadline; host verdict publication continues.",
       "remediation": "Inspect judgment publisher runtime state and host clock if recovery repeats."
+    },
+    "config_unavailable": {
+      "kind": "warning",
+      "meaning": "The config source could not be inspected; its validity is unknown. Commands requiring ready config refuse.",
+      "remediation": "Restore read/search access to the pointer, checkout, and documents; allow local Git inspection and retry outside a restrictive sandbox. Do not rewrite config based on this warning."
+    },
+    "config_source_inspection_unavailable": {
+      "kind": "config_diagnostic",
+      "meaning": "Managed config provenance could not be inspected because a filesystem read or local Git probe failed.",
+      "remediation": "Restore read/search access and local Git execution, or retry outside a restrictive sandbox. Inspect the underlying diagnostic; do not treat a failed probe as an origin mismatch."
     }
   }
 }

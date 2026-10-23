@@ -1247,3 +1247,27 @@ func snapshot(t *testing.T, root string) string {
 	sort.Strings(records)
 	return strings.Join(records, "\n")
 }
+
+func TestUnreadableSourceIsUnavailable(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	if _, err := os.ReadDir(root); !errors.Is(err, os.ErrPermission) {
+		t.Skip("host does not enforce mode read denial")
+	}
+	got := Resolve(root, nil, time.Now()).Identity
+	if got.State != "unavailable" || got.Diagnostics[0].Code != "config_source_unreadable" {
+		t.Fatalf("unreadable source=%+v", got)
+	}
+}
+
+func TestManagedInspectionFailureDoesNotFallBack(t *testing.T) {
+	base := t.TempDir()
+	paths := configsource.Paths{Base: base, Checkout: filepath.Join(base, "checkout"), State: base}
+	source, status := ResolveWithManaged("", nil, time.Now(), paths)
+	if status.State != "unavailable" || source.Identity.State != "unavailable" || source.Identity.Diagnostics[0].Code != "config_source_inspection_unavailable" {
+		t.Fatalf("source=%+v status=%+v", source.Identity, status)
+	}
+}
