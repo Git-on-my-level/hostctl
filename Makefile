@@ -100,6 +100,7 @@ release-darwin:
 
 hooks:
 	git config core.hooksPath .githooks
+	@echo "hooks installed: core.hooksPath=.githooks — pre-push checks now gate pushes in this checkout"
 
 release-linux:
 	mkdir -p "$(DIST_DIR)"
