@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -273,6 +274,11 @@ func InspectContext(ctx context.Context, paths Paths, liveHostID *string) Status
 		if !errors.Is(err, fs.ErrNotExist) {
 			result.Configured = true
 			result.State = "malformed"
+			var pathErr *fs.PathError
+			var inspectErr *inspectionError
+			if errors.As(err, &pathErr) || errors.As(err, &inspectErr) || ctx.Err() != nil {
+				result.State = "unavailable"
+			}
 			result.Diagnostics = append(result.Diagnostics, err.Error())
 		}
 		return result
@@ -282,17 +288,27 @@ func InspectContext(ctx context.Context, paths Paths, liveHostID *string) Status
 	clean, commit, err := gitIdentity(ctx, paths.Checkout)
 	result.CheckoutClean, result.CheckoutCommit = clean, commit
 	if err != nil {
-		result.State = "malformed"
+		result.State = "unavailable"
 		result.Diagnostics = append(result.Diagnostics, err.Error())
 		return result
 	}
 	origin, err := gitOutput(ctx, paths.Checkout, "remote", "get-url", "origin")
-	if err != nil || origin != state.Remote {
+	if err != nil {
+		result.State = "unavailable"
+		result.Diagnostics = append(result.Diagnostics, "could not inspect managed checkout origin: "+err.Error())
+		return result
+	}
+	if origin != state.Remote {
 		result.State = "malformed"
 		result.Diagnostics = append(result.Diagnostics, "managed checkout origin does not match recorded remote")
 		return result
 	}
 	result.CheckoutRefRelation = refRelation(ctx, paths.Checkout, *commit, "refs/remotes/origin/hostctl-reviewed")
+	if result.CheckoutRefRelation == "unknown" {
+		result.State = "unavailable"
+		result.Diagnostics = append(result.Diagnostics, "could not inspect managed checkout reviewed-ref relation")
+		return result
+	}
 	if !*clean {
 		result.State = "dirty"
 		result.Diagnostics = append(result.Diagnostics, "managed checkout has uncommitted or untracked content")
@@ -312,12 +328,16 @@ func InspectContext(ctx context.Context, paths Paths, liveHostID *string) Status
 		if matchErr != nil {
 			result.Diagnostics = append(result.Diagnostics, matchErr.Error())
 			result.State, result.InSync = "malformed", false
+			var pathErr *fs.PathError
+			if errors.As(matchErr, &pathErr) {
+				result.State = "unavailable"
+			}
 		} else if len(matches) == 1 {
 			result.PrescriptionPath = ptr(matches[0])
 			digest, digestErr := fileSHA256(matches[0])
 			if digestErr != nil {
 				result.Diagnostics = append(result.Diagnostics, digestErr.Error())
-				result.State, result.InSync = "malformed", false
+				result.State, result.InSync = "unavailable", false
 			} else {
 				result.BundleSHA256, result.LiveConfigSHA256 = ptr(digest), ptr(digest)
 			}
@@ -341,12 +361,35 @@ func HostRoot(path string) string {
 
 func PrescriptionMatches(checkout, hostID string) ([]string, error) {
 	patterns := []string{"host.json", "storage/ephemeral.json", "storage/ephemeral.yaml", "storage/ephemeral.yml", "secrets/secrets.json", "packages/packages.json", "managed-files/managed-files.json", "services/services.json", "workspace/workspace.json"}
+	hosts, err := os.ReadDir(filepath.Join(checkout, "hosts"))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+	var hostDirs []string
+	for _, host := range hosts {
+		path := filepath.Join(checkout, "hosts", host.Name())
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		if info.IsDir() {
+			hostDirs = append(hostDirs, path)
+		}
+	}
 	roots := map[string]string{}
 	identities := map[string]string{}
 	for _, relative := range patterns {
-		paths, err := filepath.Glob(filepath.Join(checkout, "hosts", "*", relative))
-		if err != nil {
-			return nil, err
+		var paths []string
+		for _, hostDir := range hostDirs {
+			path := filepath.Join(hostDir, relative)
+			if _, err := os.Stat(path); err == nil {
+				paths = append(paths, path)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
 		}
 		for _, path := range paths {
 			data, err := os.ReadFile(path)
@@ -392,6 +435,11 @@ func PrescriptionMatches(checkout, hostID string) ([]string, error) {
 	return matches, nil
 }
 
+// inspectionError distinguishes a failed observation from invalid decoded data.
+type inspectionError struct{ error }
+
+func (e *inspectionError) Unwrap() error { return e.error }
+
 func ReadState(paths Paths) (State, error) {
 	return readStateContext(context.Background(), paths)
 }
@@ -413,11 +461,15 @@ func readStateContext(ctx context.Context, paths Paths) (State, error) {
 	if state.SchemaVersion != StateSchemaVersion || state.Remote == "" || state.Ref == "" || state.AppliedCommit == "" || state.AppliedAt == "" {
 		return State{}, fmt.Errorf("config source state is incomplete or unsupported")
 	}
-	if !validRefContext(ctx, state.Ref) {
-		if err := ctx.Err(); err != nil {
-			return State{}, err
-		}
+	if state.Ref == "" || strings.HasPrefix(state.Ref, "-") {
 		return State{}, fmt.Errorf("config source ref is invalid")
+	}
+	if err := runGit(ctx, "", "check-ref-format", "--allow-onelevel", state.Ref); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return State{}, fmt.Errorf("config source ref is invalid")
+		}
+		return State{}, &inspectionError{err}
 	}
 	if !isHexCommit(state.AppliedCommit) {
 		return State{}, fmt.Errorf("config source applied commit is invalid")
@@ -547,13 +599,22 @@ func refRelation(ctx context.Context, checkout, commit, ref string) string {
 	if commit == refCommit {
 		return "equal"
 	}
-	if runGit(ctx, checkout, "merge-base", "--is-ancestor", commit, refCommit) == nil {
+	if err := runGit(ctx, checkout, "merge-base", "--is-ancestor", commit, refCommit); err == nil {
 		return "behind_reviewed_ref"
+	} else if !isNegativeAncestry(err) {
+		return "unknown"
 	}
-	if runGit(ctx, checkout, "merge-base", "--is-ancestor", refCommit, commit) == nil {
+	if err := runGit(ctx, checkout, "merge-base", "--is-ancestor", refCommit, commit); err == nil {
 		return "ahead_of_reviewed_ref"
+	} else if !isNegativeAncestry(err) {
+		return "unknown"
 	}
 	return "diverged"
+}
+
+func isNegativeAncestry(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
 }
 
 func runGit(ctx context.Context, dir string, args ...string) error {

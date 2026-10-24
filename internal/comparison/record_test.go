@@ -209,6 +209,44 @@ func validateBundle(t *testing.T, data []byte) {
 	}
 }
 
+// A comparison must preserve an unknown config validity without rejecting the
+// evidence bundle itself. Unknown states still fail closed.
+func TestBundleValidationConfigUnavailable(t *testing.T) {
+	const class = "worktree-artifacts"
+	inventory := okEnvelope(t, inventoryResult(500_000_000_000, 1_000_000_000_000))
+	harness := newHarness(t,
+		[][]byte{inventory, inventory},
+		okEnvelope(t, matchedSetResult(class, 0, 0, []string{}, []string{})),
+		incumbentJSON(t, explicitCandidateSet(class, 0, 0, []string{}, []string{})),
+		[]byte("500000000000\n"),
+	)
+	var out bytes.Buffer
+	bundle, err := harness.recorder.Record(&out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateBundle(t, out.Bytes())
+	bundle.Config.State = "unavailable"
+	data, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateBundle(t, data)
+
+	bundle.Config.State = "unknown_state"
+	data, err = json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if violations := validator.ValidateJSON(BundleSchemaID, data); len(violations) == 0 {
+		t.Fatal("bundle validator accepted an undeclared config state")
+	}
+}
+
 // TestRecordedBundleValidatesAgainstSchema is the load-bearing test: a bundle
 // this harness records must be a bundle the normative schema accepts, or every
 // acceptance claim built on it is unfounded.

@@ -418,11 +418,11 @@ func (a *App) resolveConfig(explicit string, hostID *string, now time.Time, clas
 	}
 	paths, err := a.SourcePaths()
 	if err != nil {
-		status := configsource.Status{State: "malformed", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Diagnostics: []string{err.Error()}}
+		status := configsource.Status{State: "unavailable", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Diagnostics: []string{err.Error()}}
 		if explicit != "" {
 			return config.ResolveClass(explicit, hostID, now, class), status
 		}
-		return config.Source{Identity: contract.Config{State: "malformed", RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{{Code: "config_source_paths_unavailable", Message: "managed config source paths could not be resolved", Path: "/source"}}}}, status
+		return config.Source{Identity: contract.Config{State: "unavailable", RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{{Code: "config_source_paths_unavailable", Message: "managed config source paths could not be resolved", Path: "/source"}}}}, status
 	}
 	return config.ResolveWithManagedClass(explicit, hostID, now, paths, class)
 }

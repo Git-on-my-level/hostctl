@@ -7,7 +7,7 @@
   "properties": {
     "configured": {"type": "boolean"},
     "in_sync": {"type": "boolean"},
-    "state": {"enum": ["absent", "ready", "dirty", "unapplied_checkout", "malformed"]},
+    "state": {"enum": ["absent", "ready", "dirty", "unapplied_checkout", "malformed", "unavailable"]},
     "remote": {"type": ["string", "null"]},
     "ref": {"type": ["string", "null"]},
     "applied_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "description": "Normative command contract. Single source for the conformance suite, hostctl schema, and consumers. Every command hostctl accepts appears here; a command absent from this table is a parse failure. Argv parse failures emit no envelope: usage text on stderr, empty stdout, exit 1. Every other outcome emits exactly one JSON envelope on stdout with an empty stderr.",
+  "description": "Normative command contract. Single source for the conformance suite, hostctl schema, and consumers. Every command hostctl accepts appears here; a command absent from this table is a parse failure. Argv parse failures emit no envelope: usage text on stderr, empty stdout, exit 1. Every other outcome emits exactly one JSON envelope on stdout with an empty stderr. Config state unavailable means the source could not be inspected, with config_unavailable warning and diagnostic remediation; it never satisfies requires_ready_config. Malformed is reserved for inspected invalid content or verified provenance mismatch.",
   "argv_parse_failure": {
     "exit": 1,
     "stdout": "empty",

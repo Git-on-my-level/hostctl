@@ -243,7 +243,7 @@ func (s *harnessStorage) Capabilities(o *model.Observation, err error, now time.
 // harnessConfigStates are the prescription-source states every --config-taking
 // command is exercised against. "absent" is a path that does not exist; the rest
 // are built on disk. Only "ready" satisfies requires_ready_config.
-var harnessConfigStates = []string{"absent", "ready", "malformed", "host_mismatch", "stale", "dirty"}
+var harnessConfigStates = []string{"absent", "ready", "malformed", "unavailable", "host_mismatch", "stale", "dirty"}
 
 // harnessFixture materialises one config state and returns the directory to pass
 // to --config. Layout: <dir>/storage/ephemeral.yaml holds the v2 prescription;
@@ -259,6 +259,12 @@ func harnessFixture(t *testing.T, state string) string {
 	case "ready":
 		harnessWriteConfig(t, root, harnessConfigJSON(harnessHostID, now.Add(-time.Hour), now.Add(time.Hour), ""))
 		harnessInitGit(t, root)
+	case "unavailable":
+		harnessWriteConfig(t, root, harnessConfigJSON(harnessHostID, now.Add(-time.Hour), now.Add(time.Hour), ""))
+		// A Git marker whose target cannot be inspected works even as root.
+		if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: /nonexistent/hostctl-test-gitdir"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	case "malformed":
 		// Unknown top-level key; deliberately left uncommitted because malformed
 		// is decided before cleanliness.

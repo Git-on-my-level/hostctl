@@ -857,8 +857,12 @@ to storage on disk.
   so private-repo access needs no credential handling inside `hostctl` at all.
 - The source identity includes canonical path, host id, commit (when Git-backed),
   cleanliness, content digest, `reviewed_at`, and `valid_until`. Its state is
-  exactly one of `ready`, `absent`, `malformed`, `host_mismatch`, `dirty`, or
-  `stale`. `stale` means `valid_until` has passed; lack of network knowledge is
+  exactly one of `ready`, `absent`, `malformed`, `unavailable`, `host_mismatch`,
+  `dirty`, or `stale`. `unavailable` means inspection failed (including read
+  denial or a failed local Git probe), with a diagnostic and remediation; it
+  never satisfies ready-config admission. `malformed` means inspected invalid
+  content or a verified provenance mismatch. `stale` means `valid_until` has
+  passed; lack of network knowledge is
   reported separately as `remote_freshness: unknown`, never guessed to be
   current or stale. Activation receipts are operational provenance, not a
   second desired-state source.

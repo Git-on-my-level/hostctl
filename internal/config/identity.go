@@ -31,7 +31,8 @@ func resolveClassIdentity(root, class string, identity contract.Config, live *st
 	}
 	documents, err := identityDocuments(root)
 	if err != nil {
-		identity.Diagnostics = []contract.ConfigDiagnostic{diagnostic("config_identity_invalid", err.Error(), "/host_id", nil)}
+		identity.State = "unavailable"
+		identity.Diagnostics = []contract.ConfigDiagnostic{diagnostic("config_file_unreadable", err.Error(), "/source", nil)}
 		return Source{Identity: identity}
 	}
 	selected := selectIdentityDocument(root, class, documents)
@@ -47,6 +48,12 @@ func resolveClassIdentity(root, class string, identity contract.Config, live *st
 		return source
 	}
 	header, headerErr := readIdentityHeader(selected)
+	var pathErr *fs.PathError
+	if errors.As(headerErr, &pathErr) {
+		identity.State = "unavailable"
+		identity.Diagnostics = []contract.ConfigDiagnostic{diagnostic("config_file_unreadable", headerErr.Error(), "/source", nil)}
+		return Source{Identity: identity}
+	}
 	if headerErr != nil || (filepath.Base(selected) == "host.json" && header.SchemaVersion != "1.0") {
 		identity.Diagnostics = []contract.ConfigDiagnostic{diagnostic("config_identity_invalid", "host/class identity requires valid host_id and ordered UTC validity timestamps", "/host_id", nil)}
 		return Source{Identity: identity}
