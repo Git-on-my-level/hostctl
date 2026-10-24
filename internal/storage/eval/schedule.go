@@ -22,6 +22,8 @@ type Schedule struct {
 	Window    int
 	Discovery map[string]*DiscoveryQueue
 	Deferred  bool
+	// Prepared once before the class pool starts; immutable during evaluation.
+	sharedDiscovery map[string]map[string]sharedDiscoveryResult
 }
 type scheduleKey struct{}
 

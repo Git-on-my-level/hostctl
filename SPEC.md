@@ -2619,8 +2619,10 @@ prescriptions from drifting silently cannot leave its own activation as a
 hand-written unit file that no command asserts is still correct.
 
 Storage classes MAY prescribe `evaluation_timeout_seconds`, an integer from
-1 through 900, to bound the complete discovery and eligibility evaluation.
-Omission retains the 120-second default. A parent deadline remains authoritative;
+1 through 900, to bound the complete solo discovery and eligibility evaluation.
+Scheduled shared staged-artifact discovery instead pools the per-root discovery
+allowances before starting private class evaluation deadlines, as specified
+below. Omission retains the 120-second default. A parent deadline remains authoritative;
 this setting does not extend individual authority probes, filesystem traversal
 limits, or destructive action budgets. Exhaustion makes the evaluation incomplete
 and unplannable, even if some eligible candidates were found. Both desktop and
@@ -2663,8 +2665,9 @@ timeout, traversal limits or any gate. Exhaustion makes the evaluation
 incomplete and unplannable. `doctor`, `storage plan`, and `storage inventory`
 do not inherit this parent or `automatic.planning_timeout_seconds`; each class
 keeps its own `evaluation_timeout_seconds` (default 120 seconds). The
-workers overlap independent read-only class walks; results merge in sorted
-class-name order regardless of pool size.
+workers overlap independent read-only class evaluation after any scheduled
+shared discovery; results merge in sorted class-name order regardless of pool
+size.
 
 Derived units append their output to logs under the owner's log directory.
 `storage auto`, `storage judge` and `config source update` keep those logs
@@ -3425,8 +3428,52 @@ third of each class deadline divided across its roots. Discovery reads markers;
 registry and preservation checks remain fresh candidate/final gates. An unfinished
 queue is persisted, is not plannable, and resumes on the next invocation. A
 completed scan starts anew on the following invocation. This queue is scheduling
-evidence and is not a desired-state store. Bounded and staged-artifact discovery use the same queue with their existing
-selectors, exclusions, depth limits, and pruning policies. Automatic cursor writes hold the existing storage lock;
+evidence and is not a desired-state store. Bounded and staged-artifact discovery
+use the same queue with their existing selectors, exclusions, depth limits, and
+pruning policies.
+
+Within one scheduled invocation, staged-artifact classes MUST share one traversal
+for an identical root path, worktree marker, and worktree maximum depth.
+Different markers or worktree depth limits MUST NOT share. Root-level name,
+glob, and marker exclusions remain per class in both phases; differing exclusions
+MUST NOT prevent sharing. Identical exclusion sets share one live exclusion probe
+per item. A class excluded from a subtree drops out only for that subtree, and
+only classes that pass exclusions, depth and directory checks and match the
+worktree marker enter phase two for that worktree. Phase two shares filesystem
+traversal only: each class retains its own artifact names, artifact depth,
+seeding exclusions, pruning and selection.
+A class that prunes a subtree MUST NOT see its descendants merely because another
+class needs them; traversal stops only when no participating class needs that
+subtree. Candidate names and enclosing-worktree attribution MUST equal solo
+discovery. Entry type, minimum size, age, gates, verdicts and candidate-atomic
+planning remain per class. This does not relax cross-class root-overlap validation.
+
+Shared discovery runs before private class evaluation deadlines, within the
+whole-run deadline. Its configured budget is the sum of each participant's
+usual allowance: class evaluation timeout divided by three and by that class's
+root count. Each class then retains its private evaluation deadline for gates;
+sharing MUST NOT consume one class's gate deadline while it waits for the group.
+Per-class root reports expose `discovery_group_id` and
+`discovery_budget_seconds` (the configured sum, which the whole-run deadline may
+shorten); automatic eligibility output includes these root reports even when
+all participating classes complete. No new status or exit code is introduced.
+A shared deadline failure MUST report `discovery: deadline_exhausted` for every
+participant, expose no partial candidates, and retain the unfinished queue.
+
+The versioned shared checkpoint key binds the root and phase-one parameters,
+and the sorted set of participating class names and selector digests. It also
+binds each complete class prescription, conservatively invalidating changes to
+root exclusions, age, pins, other policy and budgets as well as traversal
+selectors. Repeated root declarations with differing policies retain independent
+participant identities and results within the group. Changed membership or
+selectors MUST discard the old queue and start anew. Pending subtrees retain the set of classes that have not pruned them; malformed shared
+state fails closed. Directory progress commits atomically so a failed directory
+read cannot duplicate candidates on retry. Completed group results exist only
+for the current invocation; the next invocation scans anew. Neither completed
+nor partial scheduling names authorize a gate or a deletion. The implementation
+uses the same directory-only, no-follow traversal on macOS and headless Linux.
+
+Automatic cursor writes hold the existing storage lock;
 the non-destructive judge uses the short admission-receipt lock for cursor I/O.
 Discovery checkpoints split scheduling names into owner-only parts below the
 unchanged 4 MiB state-file limit. Parts are durable before their manifest is

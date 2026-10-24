@@ -202,6 +202,16 @@
                       "const": false
                     }
                   }
+                },
+                "discovery_group_id": {
+                  "type": "string",
+                  "pattern": "^shared-staged-v1:[0-9a-f]{64}:[0-9a-f]{64}$",
+                  "description": "Invocation-shared staged discovery identity, bound to root, phase-one parameters and sorted class selector/policy digests."
+                },
+                "discovery_budget_seconds": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Configured per-root discovery seconds; shared groups sum every participant allowance. The whole-run deadline may shorten it."
                 }
               }
             }

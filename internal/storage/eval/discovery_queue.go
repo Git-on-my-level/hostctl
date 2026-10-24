@@ -17,12 +17,13 @@ import (
 // DiscoveryQueue contains scheduling names, never gate verdicts. No partial
 // scan is plannable. Every completed scan starts anew on the next invocation.
 type DiscoveryQueue struct {
-	Pending            []string          `json:"pending"`
-	Found              []string          `json:"found"`
-	Worktrees          map[string]string `json:"worktrees,omitempty"`
-	CandidateWorktrees map[string]string `json:"candidate_worktrees,omitempty"`
-	Discovered         int               `json:"discovered"`
-	Excluded           int               `json:"excluded"`
+	Shared             *SharedDiscoveryQueue `json:"shared,omitempty"`
+	Pending            []string              `json:"pending"`
+	Found              []string              `json:"found"`
+	Worktrees          map[string]string     `json:"worktrees,omitempty"`
+	CandidateWorktrees map[string]string     `json:"candidate_worktrees,omitempty"`
+	Discovered         int                   `json:"discovered"`
+	Excluded           int                   `json:"excluded"`
 }
 
 func (s *Schedule) discoverLinked(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
@@ -160,20 +161,10 @@ func (s *Schedule) discover(ctx context.Context, root config.Root, class config.
 		if entry.IsDir() && !prune && depth < maxDepth {
 			// Never follow a symlink or let a single enormous directory silently
 			// exceed the traversal contract. The queue is also bounded by localstate.
-			handle, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+			entries, err := readDiscoveryDirectory(path)
 			if err != nil {
 				return nil, err
 			}
-			fd := os.NewFile(uintptr(handle), path)
-			entries, readErr := fd.ReadDir(100001)
-			fd.Close()
-			if readErr != nil && !errors.Is(readErr, io.EOF) {
-				return nil, readErr
-			}
-			if len(entries) > 100000 {
-				return nil, errors.New("discovery directory exceeds 100000 entries")
-			}
-			sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 			for _, child := range entries {
 				if mode == "linked_worktrees" || mode == "staged_worktrees" {
 					if !child.IsDir() {
@@ -202,4 +193,23 @@ func (s *Schedule) discover(ctx context.Context, root config.Root, class config.
 	delete(s.Discovery, key)
 	s.mu.Unlock()
 	return found, nil
+}
+
+// Used by solo and shared queues. These flags are available on Darwin and Linux.
+func readDiscoveryDirectory(path string) ([]fs.DirEntry, error) {
+	handle, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	fd := os.NewFile(uintptr(handle), path)
+	defer fd.Close()
+	entries, err := fd.ReadDir(100001)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if len(entries) > 100000 {
+		return nil, errors.New("discovery directory exceeds 100000 entries")
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, nil
 }
