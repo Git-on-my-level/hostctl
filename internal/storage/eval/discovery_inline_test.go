@@ -161,7 +161,7 @@ func TestDiscoveryMetricsCoverSuccessFailureAndSharedPhysicalWork(t *testing.T) 
 	PrepareSharedDiscovery(ctx, classes)
 	for name, c := range classes {
 		r := EvaluateContext(ctx, name, c, time.Now())
-		if r.DiscoveryDirectoriesVisited <= 0 || r.DiscoveryEntriesVisited < r.DiscoveryDirectoriesVisited || r.DiscoveryDurationSeconds <= 0 || r.DiscoveryDurationSeconds > r.EvaluationDurationSeconds || r.Roots[0].DiscoveryDirectoriesProcessed != r.DiscoveryDirectoriesVisited || r.Roots[0].DiscoveryPendingDirectories != 0 {
+		if r.DiscoveryDirectoriesVisited <= 0 || r.DiscoveryEntriesVisited < r.DiscoveryDirectoriesVisited || r.DiscoveryDurationSeconds <= 0 || r.DiscoveryDurationSeconds > r.EvaluationDurationSeconds || r.Roots[0].DiscoveryDirectoriesProcessed == nil || *r.Roots[0].DiscoveryDirectoriesProcessed != r.DiscoveryDirectoriesVisited || r.Roots[0].DiscoveryPendingDirectories == nil || *r.Roots[0].DiscoveryPendingDirectories != 0 {
 			t.Fatal(name, r.EvaluationMetrics, r.Roots)
 		}
 	}

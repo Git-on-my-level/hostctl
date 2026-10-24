@@ -53,6 +53,7 @@ type stagedGroup struct {
 
 type sharedDiscoveryResult struct {
 	started                                  time.Time
+	pendingKnown                             bool
 	group                                    string
 	budget                                   time.Duration
 	readers                                  int
@@ -201,7 +202,7 @@ func (s *Schedule) runSharedGroup(ctx context.Context, group stagedGroup) {
 			names = q.Results[p.id]
 		}
 		s.sharedDiscovery[p.name][discoveryHash(p.root)] = sharedDiscoveryResult{
-			group: group.key, budget: group.budget, readers: s.discoveryReaders(), names: names, err: err, started: started, duration: duration, entries: stats.entries, directories: stats.directories, pending: pending, processed: stats.processed,
+			group: group.key, budget: group.budget, readers: s.discoveryReaders(), names: names, err: err, started: started, duration: duration, entries: stats.entries, directories: stats.directories, pending: pending, pendingKnown: q != nil, processed: stats.processed,
 		}
 	}
 }

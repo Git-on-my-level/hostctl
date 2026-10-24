@@ -189,8 +189,8 @@ type TraversalEvidence struct {
 }
 
 type RootReport struct {
-	DiscoveryDirectoriesProcessed int                `json:"discovery_directories_processed,omitempty"`
-	DiscoveryPendingDirectories   int                `json:"discovery_pending_directories,omitempty"`
+	DiscoveryDirectoriesProcessed *int               `json:"discovery_directories_processed,omitempty"`
+	DiscoveryPendingDirectories   *int               `json:"discovery_pending_directories,omitempty"`
 	DiscoveryGroupID              string             `json:"discovery_group_id,omitempty"`
 	DiscoveryReaders              int                `json:"discovery_readers,omitempty"`
 	DiscoveryBudgetSeconds        float64            `json:"discovery_budget_seconds,omitempty"`
@@ -482,8 +482,10 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 			report.DiscoveryDurationSeconds += shared.duration.Seconds()
 			report.DiscoveryEntriesVisited += shared.entries
 			report.DiscoveryDirectoriesVisited += shared.directories
-			rr.DiscoveryDirectoriesProcessed = shared.processed
-			rr.DiscoveryPendingDirectories = shared.pending
+			rr.DiscoveryDirectoriesProcessed = &shared.processed
+			if shared.pendingKnown {
+				rr.DiscoveryPendingDirectories = &shared.pending
+			}
 			rr.DiscoveryGroupID = shared.group
 			rr.DiscoveryBudgetSeconds = shared.budget.Seconds()
 			rr.DiscoveryReaders = shared.readers

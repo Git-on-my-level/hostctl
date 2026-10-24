@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"crypto/sha512"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -72,8 +73,12 @@ func TestWideDiscoveryCheckpointExceedingFourMiBResumes(t *testing.T) {
 	}
 	// Missing parts fail closed and never silently restart the same root.
 	os.Remove(parts[0])
-	if err := readDiscoveryParts(path, &resumed); err == nil {
-		t.Fatal("missing part ignored")
+	var missing evaluationCursor
+	if err := localstate.Read(path, &missing); err != nil {
+		t.Fatal(err)
+	}
+	if err := readDiscoveryParts(path, &missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing part not probed/refused: %v", err)
 	}
 }
 

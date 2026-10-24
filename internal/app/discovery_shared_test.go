@@ -133,6 +133,11 @@ func TestScheduledSharedDiscoveryPreservesGatesAndPlan(t *testing.T) {
 		if class["evaluation_started_at"] == nil || class["discovery_duration_seconds"] == nil {
 			t.Fatalf("doctor omitted operational metrics: %v", class)
 		}
+		roots := class["roots"].([]any)
+		root := roots[0].(map[string]any)
+		if pending, ok := root["discovery_pending_directories"]; !ok || pending != float64(0) {
+			t.Fatal("completed shared frontier was not explicitly reported empty", root)
+		}
 	}
 	eligibility := eligibilityCounts(pooled)
 	groupID := ""
