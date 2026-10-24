@@ -36,14 +36,16 @@ type SharedDiscoveryNames struct {
 }
 
 type stagedParticipant struct {
-	name  string
-	class config.Class
-	root  config.Root
+	name            string
+	id              string // distinguishes unlike root declarations within one class
+	exclusionDigest string
+	class           config.Class
+	root            config.Root
 }
 
 type stagedGroup struct {
 	key          string
-	participants []stagedParticipant // unique classes in sorted order
+	participants []stagedParticipant // unique class/root participants in sorted id order
 	roots        []stagedParticipant // every participating root declaration
 	budget       time.Duration
 }
@@ -66,6 +68,18 @@ func discoveryHash(value any) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
+// A sorted exclusion-set digest coalesces probes without coupling policies.
+func rootExclusionDigest(root config.Root) string {
+	sorted := func(values []string) []string {
+		out := append([]string{}, values...)
+		sort.Strings(out)
+		return out
+	}
+	return discoveryHash(struct {
+		Names, Globs, Markers []string
+	}{sorted(root.ExcludeNames), sorted(root.ExcludeGlobs), sorted(root.ExcludeMarkers)})
+}
+
 func stagedGroups(classes map[string]config.Class) []stagedGroup {
 	byPhase := map[string][]stagedParticipant{}
 	for name, class := range classes {
@@ -74,38 +88,44 @@ func stagedGroups(classes map[string]config.Class) []stagedGroup {
 		}
 		d := class.HandlerParameters.Discovery
 		for _, root := range class.Roots {
-			// Every root exclusion affects phase one. Never merge unlike
-			// exclusions, even when their effects happen to agree on this host.
-			sorted := func(values []string) []string {
-				out := append([]string{}, values...)
-				sort.Strings(out)
-				return out
-			}
 			phase := struct {
-				Root, Marker          string
-				Depth                 int
-				Names, Globs, Markers []string
-			}{root.Path, d.WorktreeMarker, d.WorktreeMaxDepth, sorted(root.ExcludeNames), sorted(root.ExcludeGlobs), sorted(root.ExcludeMarkers)}
+				Root, Marker string
+				Depth        int
+			}{root.Path, d.WorktreeMarker, d.WorktreeMaxDepth}
 			key := discoveryHash(phase)
-			byPhase[key] = append(byPhase[key], stagedParticipant{name, class, root})
+			byPhase[key] = append(byPhase[key], stagedParticipant{name: name, class: class, root: root, exclusionDigest: rootExclusionDigest(root)})
 		}
 	}
 	var groups []stagedGroup
 	for phase, participants := range byPhase {
-		sort.Slice(participants, func(i, j int) bool { return participants[i].name < participants[j].name })
+		declarations := map[string]map[string]bool{}
+		for _, p := range participants {
+			if declarations[p.name] == nil {
+				declarations[p.name] = map[string]bool{}
+			}
+			declarations[p.name][discoveryHash(p.root)] = true
+		}
+		if len(declarations) < 2 {
+			continue // repeated roots in one class are not shared discovery
+		}
+		for i := range participants {
+			p := &participants[i]
+			p.id = p.name
+			if len(declarations[p.name]) > 1 {
+				p.id += ":" + discoveryHash(p.root)
+			}
+		}
+		sort.Slice(participants, func(i, j int) bool { return participants[i].id < participants[j].id })
 		var selectors []string
 		var unique []stagedParticipant
 		var budget time.Duration
 		for _, p := range participants {
 			budget += discoveryBudget(p.class)
-			if len(unique) != 0 && unique[len(unique)-1].name == p.name {
+			if len(unique) != 0 && unique[len(unique)-1].id == p.id {
 				continue
 			}
 			unique = append(unique, p)
-			selectors = append(selectors, p.name+":"+selectorDigest(p.class)+":"+discoveryHash(p.class))
-		}
-		if len(unique) < 2 {
-			continue // repeated roots in one class are not shared discovery
+			selectors = append(selectors, p.id+":"+selectorDigest(p.class)+":"+discoveryHash(p.class))
 		}
 		groups = append(groups, stagedGroup{key: sharedDiscoveryPrefix + phase + ":" + discoveryHash(selectors), participants: unique, roots: participants, budget: budget})
 	}
@@ -155,7 +175,7 @@ func PrepareSharedDiscovery(ctx context.Context, classes map[string]config.Class
 			}
 			var names *SharedDiscoveryNames
 			if err == nil {
-				names = q.Results[p.name]
+				names = q.Results[p.id]
 			}
 			s.sharedDiscovery[p.name][discoveryHash(p.root)] = sharedDiscoveryResult{group.key, group.budget, names, err}
 		}
@@ -189,11 +209,15 @@ func (s *Schedule) discoverShared(ctx context.Context, group stagedGroup) (*Shar
 // The reader seam tests I/O coalescing and interrupted directory transactions.
 // It supplies directory entries only, never a gate or eligibility verdict.
 func (s *Schedule) discoverSharedWithReader(ctx context.Context, group stagedGroup, readDirectory func(string) ([]fs.DirEntry, error)) (*SharedDiscoveryQueue, error) {
+	return s.discoverSharedWithProbes(ctx, group, readDirectory, excludedByRoot)
+}
+
+func (s *Schedule) discoverSharedWithProbes(ctx context.Context, group stagedGroup, readDirectory func(string) ([]fs.DirEntry, error), checkRoot func(config.Root, string, fs.DirEntry, *Report) (bool, error)) (*SharedDiscoveryQueue, error) {
 	participants := map[string]stagedParticipant{}
 	var names []string
 	for _, p := range group.participants {
-		participants[p.name] = p
-		names = append(names, p.name)
+		participants[p.id] = p
+		names = append(names, p.id)
 		if err := validateGlobs(p.class); err != nil {
 			return nil, err
 		}
@@ -230,22 +254,24 @@ func (s *Schedule) discoverSharedWithReader(ctx context.Context, group stagedGro
 			return q, err
 		}
 		entry := fs.FileInfoToDirEntry(info)
-		var descend, found, excluded []string
+		var descend, matchedWorktree, found, excluded []string
 		worktree := item.Worktree
 		newWorktree := false
-		// Phase-one identity includes all root exclusions and marker settings.
-		// Reuse their live probes too, rather than repeating marker I/O per class.
-		var scopeChecked, scopeExcluded, markerChecked, markerFound bool
+		// Root policies are independent in both phases. Identical exclusion sets
+		// share live probes for this item only, never across items or resumes.
+		scopeExclusions := map[string]bool{}
+		var markerChecked, markerFound bool
 		for _, name := range item.Active {
 			p := participants[name]
 			d := p.class.HandlerParameters.Discovery
-			if item.Path != root.Path && item.Path != worktree {
-				if !scopeChecked {
-					scopeExcluded, err = excludedByRoot(p.root, item.Path, entry, nil)
+			if item.Path != root.Path && item.Path != item.Worktree {
+				scopeExcluded, checked := scopeExclusions[p.exclusionDigest]
+				if !checked {
+					scopeExcluded, err = checkRoot(p.root, item.Path, entry, nil)
 					if err != nil {
 						return q, err
 					}
-					scopeChecked = true
+					scopeExclusions[p.exclusionDigest] = scopeExcluded
 				}
 				if scopeExcluded {
 					excluded = append(excluded, name)
@@ -277,6 +303,7 @@ func (s *Schedule) discoverSharedWithReader(ctx context.Context, group stagedGro
 				}
 				if markerFound {
 					worktree, newWorktree = item.Path, true
+					matchedWorktree = append(matchedWorktree, name)
 					continue
 				}
 			}
@@ -297,7 +324,7 @@ func (s *Schedule) discoverSharedWithReader(ctx context.Context, group stagedGro
 		}
 		var next []SharedDiscoveryEntry
 		if newWorktree {
-			next = append(next, SharedDiscoveryEntry{item.Path, worktree, item.Active})
+			next = append(next, SharedDiscoveryEntry{item.Path, worktree, matchedWorktree})
 		} else if len(descend) > 0 {
 			entries, err := readDirectory(item.Path)
 			if err != nil {

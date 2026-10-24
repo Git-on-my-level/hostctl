@@ -3433,10 +3433,15 @@ use the same queue with their existing selectors, exclusions, depth limits, and
 pruning policies.
 
 Within one scheduled invocation, staged-artifact classes MUST share one traversal
-for an identical root path, worktree marker, worktree maximum depth, and
-root-level name, glob, and marker exclusions. Different phase-one parameters
-MUST NOT share. Phase two shares filesystem traversal only: each class retains
-its own artifact names, artifact depth, seeding exclusions, pruning and selection.
+for an identical root path, worktree marker, and worktree maximum depth.
+Different markers or worktree depth limits MUST NOT share. Root-level name,
+glob, and marker exclusions remain per class in both phases; differing exclusions
+MUST NOT prevent sharing. Identical exclusion sets share one live exclusion probe
+per item. A class excluded from a subtree drops out only for that subtree, and
+only classes that pass exclusions, depth and directory checks and match the
+worktree marker enter phase two for that worktree. Phase two shares filesystem
+traversal only: each class retains its own artifact names, artifact depth,
+seeding exclusions, pruning and selection.
 A class that prunes a subtree MUST NOT see its descendants merely because another
 class needs them; traversal stops only when no participating class needs that
 subtree. Candidate names and enclosing-worktree attribution MUST equal solo
@@ -3458,9 +3463,10 @@ participant, expose no partial candidates, and retain the unfinished queue.
 The versioned shared checkpoint key binds the root and phase-one parameters,
 and the sorted set of participating class names and selector digests. It also
 binds each complete class prescription, conservatively invalidating changes to
-age, pins, other policy and budgets as well as traversal selectors. Changed
-membership or selectors MUST discard the old queue and start anew. Pending
-subtrees retain the set of classes that have not pruned them; malformed shared
+root exclusions, age, pins, other policy and budgets as well as traversal
+selectors. Repeated root declarations with differing policies retain independent
+participant identities and results within the group. Changed membership or
+selectors MUST discard the old queue and start anew. Pending subtrees retain the set of classes that have not pruned them; malformed shared
 state fails closed. Directory progress commits atomically so a failed directory
 read cannot duplicate candidates on retry. Completed group results exist only
 for the current invocation; the next invocation scans anew. Neither completed

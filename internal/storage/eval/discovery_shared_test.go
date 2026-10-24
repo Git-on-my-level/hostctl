@@ -29,13 +29,14 @@ func sharedFixture(t *testing.T) (string, map[string]config.Class) {
 		"group/two/.git", "group/two/build", "group/two/src/.venv", "group/two/drop-name/build",
 		"excluded/.git", "excluded/build", "marked/.git", "marked/build",
 		"one/nested/.git", "one/nested/build", "too/deep/tree/.git", "too/deep/tree/build",
-		"file-marker/build", "link-marker/build",
+		"file-marker/build", "link-marker/build", "node_modules/.git", "node_modules/build",
+		"build/.git", "build/node_modules", "one/swift-blocked/build", "one/swift-skip/build",
 	} {
 		if err := os.MkdirAll(filepath.Join(root, path), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{"one/blocked/STOP", "marked/STOP", "one/file-build", "file-marker/.git"} {
+	for _, path := range []string{"one/blocked/STOP", "marked/STOP", "one/file-build", "file-marker/.git", "one/swift-blocked/SWIFTSTOP"} {
 		if err := os.WriteFile(filepath.Join(root, path), []byte("fixture"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -58,6 +59,18 @@ func sharedFixture(t *testing.T) (string, map[string]config.Class) {
 		class.Roots[0].ExcludeNames = []string{"excluded", "drop-name"}
 		class.Roots[0].ExcludeGlobs = []string{"drop-*"}
 		class.Roots[0].ExcludeMarkers = []string{"STOP"}
+		// Reciprocal artifact exclusions mirror separate live artifact classes.
+		// The fourth participant also has extra name/marker exclusions.
+		if i%2 == 0 {
+			class.Roots[0].ExcludeNames = append(class.Roots[0].ExcludeNames, "node_modules")
+		} else if i == 1 {
+			class.Roots[0].ExcludeNames = append(class.Roots[0].ExcludeNames, "build")
+		}
+		class.Roots[0].ExcludeGlobs = append(class.Roots[0].ExcludeGlobs, fmt.Sprintf(".%s.seeding*", names[0]))
+		if i == 3 {
+			class.Roots[0].ExcludeNames = append(class.Roots[0].ExcludeNames, "swift-skip")
+			class.Roots[0].ExcludeMarkers = append(class.Roots[0].ExcludeMarkers, "SWIFTSTOP")
+		}
 		class.HandlerParameters.Discovery.ArtifactNames = names
 		class.HandlerParameters.Discovery.PruneAtArtifactMatch = i%2 == 0
 		class.HandlerParameters.Discovery.PruneAtMatch = i%2 != 0
@@ -105,6 +118,45 @@ func assertSharedEquivalent(t *testing.T, classes map[string]config.Class) {
 	}
 	if len(s.Discovery) != 0 {
 		t.Fatal("completed discovery retained queue")
+	}
+	for _, phase := range []string{"discovery_worktree", "discovered"} {
+		partial := &Schedule{Discovery: map[string]*DiscoveryQueue{}}
+		interrupted, cancel := context.WithCancel(context.Background())
+		interrupted = WithProgress(interrupted, func(got, _ string) {
+			if got == phase {
+				cancel()
+			}
+		})
+		_, err := partial.discoverShared(interrupted, stagedGroups(classes)[0])
+		cancel()
+		if err == nil { // A zero-work fixture may never reach this phase.
+			continue
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(partial.Discovery)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resumed := &Schedule{}
+		if err := json.Unmarshal(encoded, &resumed.Discovery); err != nil {
+			t.Fatal(err)
+		}
+		PrepareSharedDiscovery(WithSchedule(context.Background(), resumed), classes)
+		for name, roots := range s.sharedDiscovery {
+			for root, want := range roots {
+				got := resumed.sharedDiscovery[name][root]
+				wantJSON, _ := json.Marshal(want.names)
+				gotJSON, _ := json.Marshal(got.names)
+				if got.err != nil || string(gotJSON) != string(wantJSON) {
+					t.Fatalf("%s resume at %s changed names/attribution/exclusions: %s != %s (%v)", name, phase, gotJSON, wantJSON, got.err)
+				}
+			}
+		}
+		if len(resumed.Discovery) != 0 {
+			t.Fatal("resumed discovery retained queue")
+		}
 	}
 }
 
@@ -188,9 +240,9 @@ func TestSharedStagedGroupIdentityAndBudget(t *testing.T) {
 		{"root", func(c *config.Class) { c.Roots[0].Path += "-other" }, false},
 		{"marker", func(c *config.Class) { c.HandlerParameters.Discovery.WorktreeMarker = "MARK" }, false},
 		{"phase-one-depth", func(c *config.Class) { c.HandlerParameters.Discovery.WorktreeMaxDepth++ }, false},
-		{"exclude-name", func(c *config.Class) { c.Roots[0].ExcludeNames = []string{"a"} }, false},
-		{"exclude-glob", func(c *config.Class) { c.Roots[0].ExcludeGlobs = []string{"other-*"} }, false},
-		{"exclude-marker", func(c *config.Class) { c.Roots[0].ExcludeMarkers = []string{"OTHER"} }, false},
+		{"exclude-name", func(c *config.Class) { c.Roots[0].ExcludeNames = []string{"a"} }, true},
+		{"exclude-glob", func(c *config.Class) { c.Roots[0].ExcludeGlobs = []string{"other-*"} }, true},
+		{"exclude-marker", func(c *config.Class) { c.Roots[0].ExcludeMarkers = []string{"OTHER"} }, true},
 		{"artifact-depth", func(c *config.Class) { c.HandlerParameters.Discovery.ArtifactMaxDepth++ }, true},
 		{"artifact-names", func(c *config.Class) { c.HandlerParameters.Discovery.ArtifactNames = []string{"node_modules"} }, true},
 		{"prune", func(c *config.Class) { c.HandlerParameters.Discovery.PruneAtArtifactMatch = false }, true},
@@ -242,7 +294,7 @@ func TestSharedStagedDeadlineResumeAndMembershipInvalidation(t *testing.T) {
 		want := &Report{}
 		paths, err := (&Schedule{}).discover(context.Background(), class.Roots[0], class, want)
 		sort.Strings(paths)
-		if got.err != nil || err != nil || !reflect.DeepEqual(got.names.Found, append([]string{}, paths...)) {
+		if got.err != nil || err != nil || !reflect.DeepEqual(got.names.Found, append([]string{}, paths...)) || !reflect.DeepEqual(got.names.CandidateWorktrees, want.candidateWorktrees) || got.names.Excluded != want.excludedEntries {
 			t.Fatalf("resume changed %s candidates: %+v / %v (%v)", name, got, paths, err)
 		}
 	}
@@ -256,7 +308,7 @@ func TestSharedStagedDeadlineResumeAndMembershipInvalidation(t *testing.T) {
 		t.Fatal("completed scan cached across runs")
 	}
 	// Reload the unfinished old checkpoint, then change a selector or membership.
-	for _, change := range []string{"selector", "membership", "solo"} {
+	for _, change := range []string{"selector", "exclude-name", "exclude-glob", "exclude-marker", "membership", "solo"} {
 		t.Run(change, func(t *testing.T) {
 			updated := map[string]config.Class{}
 			for name, class := range classes {
@@ -266,6 +318,18 @@ func TestSharedStagedDeadlineResumeAndMembershipInvalidation(t *testing.T) {
 			case "selector":
 				c := updated["class-0"]
 				c.HandlerParameters.Discovery.ArtifactNames = []string{"other"}
+				updated["class-0"] = c
+			case "exclude-name", "exclude-glob", "exclude-marker":
+				c := updated["class-0"]
+				c.Roots = append([]config.Root{}, c.Roots...)
+				switch change {
+				case "exclude-name":
+					c.Roots[0].ExcludeNames = []string{"one"}
+				case "exclude-glob":
+					c.Roots[0].ExcludeGlobs = []string{"one*"}
+				case "exclude-marker":
+					c.Roots[0].ExcludeMarkers = []string{"SWIFTSTOP"}
+				}
 				updated["class-0"] = c
 			case "membership":
 				delete(updated, "class-0")
@@ -405,16 +469,16 @@ func TestSharedStagedRepeatedRootDeclarationsStayIndependent(t *testing.T) {
 	if len(stagedGroups(map[string]config.Class{"a": a})) != 0 {
 		t.Fatal("repeated roots of one class were mistaken for multiple classes")
 	}
-	// Same path, unlike phase-one exclusions: each declaration can share
-	// with a different peer, but must consume its own result and budget.
+	// Same path, unlike root exclusions: declarations share one group but
+	// must consume independent results and contribute their own budgets.
 	a.Roots[0].ExcludeNames = []string{"one"}
 	b, c := a, a
 	b.Roots = []config.Root{a.Roots[0]}
 	c.Roots = []config.Root{a.Roots[1]}
 	classes := map[string]config.Class{"a": a, "b": b, "c": c}
 	groups := stagedGroups(classes)
-	if len(groups) != 2 {
-		t.Fatal("unlike phase-one declarations shared", groups)
+	if len(groups) != 1 || len(groups[0].participants) != 4 {
+		t.Fatal("root declarations did not share independently", groups)
 	}
 	ctx := WithSchedule(context.Background(), &Schedule{})
 	PrepareSharedDiscovery(ctx, classes)
@@ -423,9 +487,126 @@ func TestSharedStagedRepeatedRootDeclarationsStayIndependent(t *testing.T) {
 			got, ok := sharedDiscoveryFrom(ctx, name, root)
 			want, err := (&Schedule{}).discover(context.Background(), root, class, &Report{})
 			sort.Strings(want)
-			if !ok || got.err != nil || err != nil || !reflect.DeepEqual(got.names.Found, append([]string{}, want...)) || got.budget != discoveryBudget(a)+discoveryBudget(b) {
+			if !ok || got.err != nil || err != nil || !reflect.DeepEqual(got.names.Found, append([]string{}, want...)) || got.budget != 2*discoveryBudget(a)+discoveryBudget(b)+discoveryBudget(c) {
 				t.Fatalf("%s repeated root lost its own discovery: %+v / %v (%v)", name, got, want, err)
 			}
 		}
 	}
+}
+
+// Construct the four live policy shapes without reading any host prescription.
+func TestSharedStagedFourArtifactPolicyShapesFormOneGroup(t *testing.T) {
+	root, _ := sharedFixture(t)
+	for _, path := range []string{"one/.build", "one/swift-blocked/.build", "one/swift-skip/.build"} {
+		if err := os.MkdirAll(filepath.Join(root, path), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	classes := map[string]config.Class{}
+	artifacts := []string{"build", "node_modules", ".venv", ".build"}
+	for i, name := range []string{"artifacts", "node-dependencies", "python-environments", "swift-products"} {
+		c := stagedArtifactClass(root, 4, 8)
+		seconds := 900
+		c.EvaluationTimeoutSeconds = &seconds
+		c.HandlerParameters.Discovery.ArtifactNames = []string{artifacts[i]}
+		c.Roots[0].ExcludeNames = []string{".git"}
+		for j, other := range artifacts {
+			if i != j {
+				c.Roots[0].ExcludeNames = append(c.Roots[0].ExcludeNames, other)
+			}
+		}
+		c.Roots[0].ExcludeGlobs = []string{"." + artifacts[i] + ".seeding*"}
+		if name == "swift-products" {
+			c.Roots[0].ExcludeNames = append(c.Roots[0].ExcludeNames, "swift-skip")
+			c.Roots[0].ExcludeMarkers = []string{"SWIFTSTOP"}
+		}
+		classes[name] = c
+	}
+	groups := stagedGroups(classes)
+	if len(groups) != 1 || len(groups[0].participants) != 4 || groups[0].budget != 1200*time.Second {
+		t.Fatalf("four differing root policies must share one pooled traversal: %+v", groups)
+	}
+	assertSharedEquivalent(t, classes)
+	ctx := WithSchedule(context.Background(), &Schedule{})
+	PrepareSharedDiscovery(ctx, classes)
+	for name, c := range classes {
+		got, ok := sharedDiscoveryFrom(ctx, name, c.Roots[0])
+		if !ok || got.err != nil || len(got.names.Found) == 0 {
+			t.Fatalf("%s fixture did not exercise candidates: %+v", name, got)
+		}
+	}
+}
+
+func TestSharedStagedExcludedWorktreeDoesNotRegainParticipant(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"blocked/.git", "blocked/build", "kept/.git", "kept/build"} {
+		if err := os.MkdirAll(filepath.Join(root, path), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := stagedArtifactClass(root, 4, 4)
+	b := stagedArtifactClass(root, 4, 4)
+	a.Roots[0].ExcludeNames = []string{"blocked"}
+	classes := map[string]config.Class{"a": a, "b": b}
+	assertSharedEquivalent(t, classes)
+	group := stagedGroups(classes)[0]
+	s := &Schedule{Discovery: map[string]*DiscoveryQueue{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx = WithProgress(ctx, func(phase, path string) {
+		if phase == "discovery_worktree" && path == filepath.Join(root, "blocked") {
+			cancel()
+		}
+	})
+	q, err := s.discoverShared(ctx, group)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal("did not interrupt at worktree transition", err)
+	}
+	for _, item := range q.Pending {
+		if item.Worktree == filepath.Join(root, "blocked") {
+			if !reflect.DeepEqual(item.Active, []string{"b"}) {
+				t.Fatalf("excluded class regained worktree participation: %+v", item)
+			}
+			return
+		}
+	}
+	t.Fatal("missing phase-two checkpoint entry")
+}
+
+func TestSharedStagedMemoizesIdenticalRootExclusionsPerItem(t *testing.T) {
+	root, classes := sharedFixture(t)
+	// Two sets with different ordering must share probes; the other two sets
+	// differ, so applying one participant's answer to the others would be wrong.
+	a, b := classes["class-0"], classes["class-1"]
+	b.Roots = append([]config.Root{}, a.Roots...)
+	b.Roots[0].ExcludeNames = append([]string{}, a.Roots[0].ExcludeNames...)
+	sort.Sort(sort.Reverse(sort.StringSlice(b.Roots[0].ExcludeNames)))
+	b.Roots[0].ExcludeMarkers = []string{"STOP"}
+	classes["class-1"] = b
+	if rootExclusionDigest(a.Roots[0]) != rootExclusionDigest(b.Roots[0]) {
+		t.Fatal("ordering changed exclusion-set identity")
+	}
+	probes := map[string]map[string]int{}
+	s := &Schedule{Discovery: map[string]*DiscoveryQueue{}}
+	_, err := s.discoverSharedWithProbes(context.Background(), stagedGroups(classes)[0], readDiscoveryDirectory, func(r config.Root, path string, entry fs.DirEntry, report *Report) (bool, error) {
+		if probes[path] == nil {
+			probes[path] = map[string]int{}
+		}
+		probes[path][rootExclusionDigest(r)]++
+		return excludedByRoot(r, path, entry, report)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, sets := range probes {
+		for _, count := range sets {
+			if count != 1 {
+				t.Fatalf("repeated exclusion probe for one set/item: %s (%d)", path, count)
+			}
+		}
+	}
+	if len(probes[filepath.Join(root, "one")]) != 3 {
+		t.Fatal("distinct root policies did not get independent probes", probes)
+	}
+	assertSharedEquivalent(t, classes)
 }
