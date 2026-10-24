@@ -251,8 +251,12 @@ type EvaluationMetrics struct {
 }
 
 type Report struct {
-	EvaluationMetrics
-	excludedEntries int
+	// Operational timing is projected explicitly by reporting surfaces. The
+	// core evaluation JSON remains deterministic for selector equivalence and
+	// evidence consumers; timing is never part of selector or plan identity.
+	EvaluationMetrics `json:"-"`
+	emitMetrics       bool
+	excludedEntries   int
 
 	judgment             *judgment.Probe
 	Name                 string            `json:"name"`
@@ -2620,4 +2624,22 @@ func recordDiscoveryVisit(report *Report, entry fs.DirEntry) {
 	if entry.IsDir() {
 		report.DiscoveryDirectoriesVisited++
 	}
+}
+
+// WithEvaluationMetrics opts a reporting copy into operational timing output.
+// It changes serialization only; callers cannot change any safety verdict.
+func (r Report) WithEvaluationMetrics() Report {
+	r.emitMetrics = true
+	return r
+}
+
+func (r Report) MarshalJSON() ([]byte, error) {
+	type stableReport Report
+	if !r.emitMetrics {
+		return json.Marshal(stableReport(r))
+	}
+	return json.Marshal(struct {
+		stableReport
+		EvaluationMetrics
+	}{stableReport(r), r.EvaluationMetrics})
 }

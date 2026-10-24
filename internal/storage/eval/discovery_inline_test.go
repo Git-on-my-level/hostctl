@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -163,5 +164,32 @@ func TestDiscoveryMetricsCoverSuccessFailureAndSharedPhysicalWork(t *testing.T) 
 		if r.DiscoveryDirectoriesVisited <= 0 || r.DiscoveryEntriesVisited < r.DiscoveryDirectoriesVisited || r.DiscoveryDurationSeconds <= 0 || r.DiscoveryDurationSeconds > r.EvaluationDurationSeconds || r.Roots[0].DiscoveryDirectoriesProcessed != r.DiscoveryDirectoriesVisited || r.Roots[0].DiscoveryPendingDirectories != 0 {
 			t.Fatal(name, r.EvaluationMetrics, r.Roots)
 		}
+	}
+}
+
+func TestOperationalMetricsProjectionPreservesCoreJSON(t *testing.T) {
+	r := Report{Name: "fixture", State: "healthy", EvaluationMetrics: EvaluationMetrics{EvaluationStartedAt: "2026-10-24T00:00:00Z", EvaluationEndedAt: "2026-10-24T00:00:01Z", EvaluationDurationSeconds: 1, DiscoveryDurationSeconds: 0.5, DiscoveryEntriesVisited: 3, DiscoveryDirectoriesVisited: 1}}
+	stable, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected, err := json.Marshal(r.WithEvaluationMetrics())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var core, observed map[string]any
+	json.Unmarshal(stable, &core)
+	json.Unmarshal(projected, &observed)
+	for _, field := range []string{"evaluation_started_at", "evaluation_ended_at", "evaluation_duration_seconds", "discovery_duration_seconds", "discovery_entries_visited", "discovery_directories_visited"} {
+		if _, ok := core[field]; ok {
+			t.Fatalf("operational metric entered core identity: %s", field)
+		}
+		if _, ok := observed[field]; !ok {
+			t.Fatalf("reporting projection omitted %s", field)
+		}
+		delete(observed, field)
+	}
+	if !reflect.DeepEqual(core, observed) {
+		t.Fatal("projection changed safety/evidence JSON")
 	}
 }

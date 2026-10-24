@@ -3449,6 +3449,8 @@ Automatic output exposes `discovery_checkpoint` with format, actual JSON and sto
 bytes, both limits and the legacy-discard indicator. This describes scheduling names,
 never safety evidence; no exit code or permission is added.
 
+Operational timing is projected explicitly for CLI reporting; the core evaluation
+and evidence serialization remains deterministic and excludes live timings.
 Class reports and automatic eligibility expose `evaluation_started_at`,
 `evaluation_ended_at`, `evaluation_duration_seconds`, `discovery_duration_seconds`,
 `discovery_entries_visited` and `discovery_directories_visited`. These measure this
