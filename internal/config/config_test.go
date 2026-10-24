@@ -1271,3 +1271,30 @@ func TestManagedInspectionFailureDoesNotFallBack(t *testing.T) {
 		t.Fatalf("source=%+v status=%+v", source.Identity, status)
 	}
 }
+
+func TestLegacyReviewedRefMismatchRetainsConfigDiagnostic(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	live := "linux:LIVE"
+	paths, _ := managedClassSource(t, "storage/ephemeral.json", configJSON(live, now.Add(-time.Hour), now.Add(time.Hour), ""), now)
+	gitRun(t, paths.Checkout, "commit", "--allow-empty", "-m", "applied advance")
+	applied := gitValue(t, paths.Checkout, "rev-parse", "HEAD")
+	state, err := configsource.ReadState(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.AppliedCommit = applied
+	if err := configsource.WriteState(paths, state); err != nil {
+		t.Fatal(err)
+	}
+	// The legacy ref now points to an older main commit, as after the incident.
+	source, status := ResolveWithManaged("", &live, now, paths)
+	if source.Identity.State != "malformed" || status.InSync || status.CheckoutRefRelation != "ahead_of_reviewed_ref" || len(source.Identity.Diagnostics) != 1 || source.Identity.Diagnostics[0].Code != "config_source_reviewed_ref_mismatch" {
+		t.Fatalf("legacy mismatch hidden: source=%+v status=%+v", source.Identity, status)
+	}
+	// Once private provenance exists, the colliding tracking ref is only a warning.
+	gitRun(t, paths.Checkout, "update-ref", "refs/hostctl/reviewed", applied)
+	source, status = ResolveWithManaged("", &live, now, paths)
+	if source.Identity.State != "ready" || !status.InSync {
+		t.Fatalf("private provenance not authoritative: source=%+v status=%+v", source.Identity, status)
+	}
+}

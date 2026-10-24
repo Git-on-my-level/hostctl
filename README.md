@@ -123,6 +123,14 @@ hostctl version
 hostctl install check
 ```
 
+Managed-source provenance uses the private Git ref `refs/hostctl/reviewed`, so
+ordinary remote-tracking fetch/prune cannot overwrite it. A legacy marker is
+accepted only when it equals the recorded applied commit; `config source update`
+persists that verified migration before fetching. Status and doctor warn about
+the cached reserved legacy name and linked worktrees sharing refs. Use a separate
+clone for development. Status is local and read-only: it cannot verify whether
+a colliding branch still exists on the remote. See SPEC §9 for failure semantics.
+
 `context` includes a small table of contents under `result.prescriptions`: the
 host manifest and every supported class document, their paths and file-presence
 states, and an `inspect_argv` command that keeps the selected config root. This

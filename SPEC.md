@@ -828,6 +828,31 @@ to storage on disk.
   replace that receipt. A receipt write failure is an error and MUST NOT be
   reported as success. A clean checkout at a different commit
   is not called dirty, but it is unapplied and cannot authorise planning.
+  The last explicitly fetched reviewed commit lives at `refs/hostctl/reviewed`,
+  outside remote-tracking namespaces. Init starts an empty repository; init and
+  update fetch exactly the enrolled ref into that private destination with an
+  empty Git refmap, never a wildcard branch refspec or implicit tracking update.
+  Ordinary remote-tracking fetch/prune MUST NOT replace or delete this marker.
+  If the private marker is absent, read-only inspection MAY use the legacy
+  `refs/remotes/origin/hostctl-reviewed` as comparison evidence. Only a legacy
+  value equal to the applied commit in the source state can satisfy readiness
+  or be migrated. Update verifies that equality under its overlap lock before
+  any fetch, then atomically creates the private marker without overwriting an
+  existing ref. It leaves the legacy ref in place. A mismatched legacy value
+  retains the reviewed-ref mismatch and refuses update; a missing or
+  uninspectable marker remains unknown/unavailable, never implicitly trusted.
+  Status exposes registered warnings for an occupied cached legacy name
+  (`config_source_reserved_ref_collision`) and additional registered worktrees
+  (`config_source_linked_worktrees`). The former can represent a legacy marker
+  or a fetched colliding remote branch; read-only inspection cannot establish
+  remote branch presence or freshness. Worktree enumeration uses NUL-framed
+  records so paths cannot fabricate entries. Linked worktrees share refs, so
+  development SHOULD use a separate clone. These are warnings rather than
+  refusals: the private namespace isolates ordinary fetch/prune, while the
+  unchanged commit, cleanliness and ancestry gates still decide readiness.
+  Failed local ref or worktree probes are unavailable and fail closed. Warnings
+  appear in source status and command envelopes, including doctor diagnostics;
+  they do not change successful exit codes or authorise mismatched provenance.
   A derived user-supervisor unit MAY invoke `config source update` on a native
   launchd or systemd timer. That unit is computed from the binary contract, not
   from a second desired-state store: its argv is exactly `config source update`,

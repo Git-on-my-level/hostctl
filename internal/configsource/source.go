@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"hostctl/internal/boundedexec"
+	"hostctl/internal/contract"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -25,6 +26,8 @@ const (
 	StateSchemaVersion = "1.0"
 	UpdateTimeout      = 120 * time.Second
 	updateLockName     = "update.lock"
+	reviewedRef        = "refs/hostctl/reviewed"
+	legacyReviewedRef  = "refs/remotes/origin/hostctl-reviewed"
 )
 
 type Paths struct {
@@ -42,23 +45,24 @@ type State struct {
 }
 
 type Status struct {
-	Configured          bool     `json:"configured"`
-	InSync              bool     `json:"in_sync"`
-	State               string   `json:"state"`
-	Remote              *string  `json:"remote"`
-	Ref                 *string  `json:"ref"`
-	AppliedCommit       *string  `json:"applied_commit"`
-	AppliedAt           *string  `json:"applied_at"`
-	CheckoutCommit      *string  `json:"checkout_commit"`
-	CheckoutClean       *bool    `json:"checkout_clean"`
-	CheckoutRefRelation string   `json:"checkout_ref_relation"`
-	RemoteFreshness     string   `json:"remote_freshness"`
-	BundleSHA256        *string  `json:"bundle_sha256"`
-	LiveConfigSHA256    *string  `json:"live_config_sha256"`
-	PrescriptionPath    *string  `json:"prescription_path"`
-	HostID              *string  `json:"host_id"`
-	Paths               Paths    `json:"paths"`
-	Diagnostics         []string `json:"diagnostics"`
+	Configured          bool               `json:"configured"`
+	InSync              bool               `json:"in_sync"`
+	State               string             `json:"state"`
+	Remote              *string            `json:"remote"`
+	Ref                 *string            `json:"ref"`
+	AppliedCommit       *string            `json:"applied_commit"`
+	AppliedAt           *string            `json:"applied_at"`
+	CheckoutCommit      *string            `json:"checkout_commit"`
+	CheckoutClean       *bool              `json:"checkout_clean"`
+	CheckoutRefRelation string             `json:"checkout_ref_relation"`
+	RemoteFreshness     string             `json:"remote_freshness"`
+	BundleSHA256        *string            `json:"bundle_sha256"`
+	LiveConfigSHA256    *string            `json:"live_config_sha256"`
+	PrescriptionPath    *string            `json:"prescription_path"`
+	HostID              *string            `json:"host_id"`
+	Paths               Paths              `json:"paths"`
+	Diagnostics         []string           `json:"diagnostics"`
+	Warnings            []contract.Message `json:"warnings,omitempty"`
 }
 
 type Plan struct {
@@ -109,7 +113,7 @@ func DefaultPaths() (Paths, error) {
 func InitPlan(paths Paths, remote, ref string) Plan {
 	return Plan{Operation: "init", Remote: &remote, Ref: &ref, Paths: paths, Actions: []string{
 		"create the config-source cache directory",
-		"clone the remote into a new managed checkout",
+		"initialize a new managed checkout and fetch only the reviewed ref into a private namespace",
 		"resolve the reviewed ref and detach the checkout at that commit",
 		"record the applied commit atomically",
 	}}
@@ -118,7 +122,7 @@ func InitPlan(paths Paths, remote, ref string) Plan {
 func UpdatePlan(paths Paths, state State) Plan {
 	return Plan{Operation: "update", Remote: &state.Remote, Ref: &state.Ref, Paths: paths, Actions: []string{
 		"verify the managed checkout is clean",
-		"fetch the reviewed ref explicitly",
+		"migrate a legacy reviewed marker only if it matches the recorded applied commit, then fetch only the reviewed ref into a private namespace",
 		"refuse unless the fetched commit fast-forwards the checkout",
 		"detach the checkout at the fetched commit",
 		"record the applied commit atomically",
@@ -165,8 +169,11 @@ func Init(paths Paths, remote, ref string, now time.Time) (Status, error) {
 		return Status{}, fmt.Errorf("create staged checkout: %w", err)
 	}
 	defer os.RemoveAll(tmp)
-	if err := runGit(context.Background(), "", "clone", "--no-checkout", "--origin", "origin", "--", remote, tmp); err != nil {
-		return Status{}, fmt.Errorf("clone config source: %w", err)
+	if err := runGit(context.Background(), "", "init", "--", tmp); err != nil {
+		return Status{}, fmt.Errorf("initialize config source: %w", err)
+	}
+	if err := runGit(context.Background(), tmp, "remote", "add", "--", "origin", remote); err != nil {
+		return Status{}, fmt.Errorf("configure config source remote: %w", err)
 	}
 	commit, err := fetchRef(context.Background(), tmp, ref)
 	if err != nil {
@@ -229,6 +236,9 @@ func updateHeld(ctx context.Context, paths Paths, now time.Time) (Status, error)
 	}
 	if status.State != "ready" || (status.CheckoutRefRelation != "equal" && status.CheckoutRefRelation != "behind_reviewed_ref") {
 		return Status{}, &Error{Code: "config_source_checkout_untrusted", Message: "managed checkout provenance is not safe to update", Refusal: true}
+	}
+	if err := migrateReviewedRef(ctx, paths.Checkout, state); err != nil {
+		return Status{}, updateTimeout(err)
 	}
 	commit, err := fetchRef(ctx, paths.Checkout, state.Ref)
 	if err != nil {
@@ -303,7 +313,25 @@ func InspectContext(ctx context.Context, paths Paths, liveHostID *string) Status
 		result.Diagnostics = append(result.Diagnostics, "managed checkout origin does not match recorded remote")
 		return result
 	}
-	result.CheckoutRefRelation = refRelation(ctx, paths.Checkout, *commit, "refs/remotes/origin/hostctl-reviewed")
+	legacy, _, err := readRefCommit(ctx, paths.Checkout, legacyReviewedRef)
+	if err == nil {
+		result.Warnings, err = checkoutWarnings(ctx, paths.Checkout, legacy != "")
+	}
+	if err != nil {
+		result.State = "unavailable"
+		result.Diagnostics = append(result.Diagnostics, "could not inspect managed checkout shared-ref hazards: "+err.Error())
+		return result
+	}
+	ref, err := inspectionReviewedRef(ctx, paths.Checkout)
+	if err != nil {
+		result.State = "unavailable"
+		result.Diagnostics = append(result.Diagnostics, "could not inspect managed checkout reviewed ref: "+err.Error())
+		return result
+	}
+	if ref == legacyReviewedRef && legacy != state.AppliedCommit {
+		result.Diagnostics = append(result.Diagnostics, "legacy reviewed ref differs from the recorded applied commit; refusing migration")
+	}
+	result.CheckoutRefRelation = refRelation(ctx, paths.Checkout, *commit, ref)
 	if result.CheckoutRefRelation == "unknown" {
 		result.State = "unavailable"
 		result.Diagnostics = append(result.Diagnostics, "could not inspect managed checkout reviewed-ref relation")
@@ -565,17 +593,94 @@ func WriteState(paths Paths, state State) error {
 }
 
 func fetchRef(ctx context.Context, checkout, ref string) (string, error) {
-	if err := runGit(ctx, checkout, "fetch", "--no-tags", "origin", ref); err != nil {
+	// An empty refmap suppresses remote.origin.fetch, including opportunistic
+	// remote-tracking updates. Resolve the explicit destination, not FETCH_HEAD.
+	if err := runGit(ctx, checkout, "fetch", "--no-tags", "--refmap=", "origin", "+"+ref+":"+reviewedRef); err != nil {
 		return "", fmt.Errorf("fetch reviewed ref %q: %w", ref, err)
 	}
-	commit, err := gitOutput(ctx, checkout, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+	commit, err := gitOutput(ctx, checkout, "rev-parse", "--verify", reviewedRef+"^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("resolve reviewed ref %q: %w", ref, err)
 	}
-	if err := runGit(ctx, checkout, "update-ref", "refs/remotes/origin/hostctl-reviewed", commit); err != nil {
+	// Preserve the marker's commit identity when the enrolled ref is an
+	// annotated tag, whose fetched object is a tag rather than a commit.
+	if err := runGit(ctx, checkout, "update-ref", reviewedRef, commit); err != nil {
 		return "", fmt.Errorf("record fetched reviewed ref: %w", err)
 	}
 	return commit, nil
+}
+
+// readRefCommit distinguishes an absent ref (exit 1) from a failed observation.
+// A broken ref or a non-commit target never permits legacy fallback.
+func readRefCommit(ctx context.Context, checkout, ref string) (string, bool, error) {
+	if err := runGit(ctx, checkout, "show-ref", "--verify", "--quiet", ref); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	commit, err := gitOutput(ctx, checkout, "rev-parse", "--verify", ref+"^{commit}")
+	return commit, true, err
+}
+
+// Inspection never writes refs. The legacy value remains comparison evidence;
+// it only satisfies readiness when HEAD, applied state and that value agree.
+func inspectionReviewedRef(ctx context.Context, checkout string) (string, error) {
+	_, exists, err := readRefCommit(ctx, checkout, reviewedRef)
+	if err != nil || exists {
+		return reviewedRef, err
+	}
+	return legacyReviewedRef, nil
+}
+
+// Called only under the update lock and before any network operation. Publish
+// with compare-and-swap so an external writer cannot be silently overwritten.
+// Keep the legacy ref: it may now be an ordinary remote-tracking branch.
+func migrateReviewedRef(ctx context.Context, checkout string, state State) error {
+	_, exists, err := readRefCommit(ctx, checkout, reviewedRef)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	legacy, exists, err := readRefCommit(ctx, checkout, legacyReviewedRef)
+	if err != nil {
+		return err
+	}
+	if !exists || legacy != state.AppliedCommit {
+		return &Error{Code: "config_source_checkout_untrusted", Message: "legacy reviewed ref does not match the recorded applied commit; refusing migration", Refusal: true}
+	}
+	if err := runGit(ctx, checkout, "update-ref", reviewedRef, legacy, ""); err != nil {
+		return fmt.Errorf("migrate verified reviewed ref: %w", err)
+	}
+	return nil
+}
+
+func checkoutWarnings(ctx context.Context, checkout string, legacyPresent bool) ([]contract.Message, error) {
+	warnings := []contract.Message{}
+	if legacyPresent {
+		warnings = append(warnings, contract.Warn("config_source_reserved_ref_collision", "cached origin/hostctl-reviewed occupies the reserved legacy marker name; it may be a legacy marker or a colliding remote branch, whose presence is not verified without a fetch", map[string]any{"ref": legacyReviewedRef}))
+	}
+	// NUL framing keeps paths containing newlines from fabricating records.
+	out, err := gitOutput(ctx, checkout, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return warnings, err
+	}
+	count := 0
+	for _, field := range strings.Split(out, "\x00") {
+		if strings.HasPrefix(field, "worktree ") {
+			count++
+		}
+	}
+	if count == 0 {
+		return warnings, fmt.Errorf("git worktree list returned no checkout records")
+	}
+	if count > 1 {
+		warnings = append(warnings, contract.Warn("config_source_linked_worktrees", "managed checkout has linked worktrees sharing refs; other agents' fetches can mutate shared refs; use a separate clone for development", map[string]any{"worktree_count": count}))
+	}
+	return warnings, nil
 }
 
 func gitIdentity(ctx context.Context, checkout string) (*bool, *string, error) {

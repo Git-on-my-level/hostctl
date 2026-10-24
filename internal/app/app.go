@@ -276,6 +276,7 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 	}
 	source, sourceStatus := a.resolveConfig(request.ConfigPath, hostIdentity.ID, now, requestConfigClass(request))
 	envelope := contract.NewEnvelope(request.Command, now, hostIdentity, source.Identity)
+	envelope.Warnings = append(envelope.Warnings, sourceStatus.Warnings...)
 	switch request.Command {
 	case "version":
 		envelope.Result = versionResult()
@@ -443,7 +444,9 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 	}
 	switch request.Command {
 	case "config.source.status":
-		envelope.Result = configsource.Inspect(paths, hostIdentity.ID)
+		status := configsource.Inspect(paths, hostIdentity.ID)
+		envelope.Result = status
+		envelope.Warnings = append(envelope.Warnings, status.Warnings...)
 		return envelope, contract.ExitOK
 	case "config.source.init":
 		if request.Plan {
@@ -455,6 +458,7 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 			return configSourceFailure(envelope, initErr)
 		}
 		envelope.Result = status
+		envelope.Warnings = append(envelope.Warnings, status.Warnings...)
 		return envelope, contract.ExitOK
 	case "config.source.update":
 		state, stateErr := configsource.ReadState(paths)
@@ -471,6 +475,7 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 			return configSourceFailure(envelope, updateErr)
 		}
 		envelope.Result = status
+		envelope.Warnings = append(envelope.Warnings, status.Warnings...)
 		return envelope, contract.ExitOK
 	default:
 		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "config source command is not implemented", nil)

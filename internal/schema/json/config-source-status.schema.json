@@ -30,6 +30,11 @@
         "state_path": {"type": "string"}
       }
     },
+    "warnings": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["code", "message", "details"],
+      "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "details": {"type": "object"}}
+    }},
     "diagnostics": {"type": "array", "items": {"type": "string"}}
   }
 }
