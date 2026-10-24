@@ -1032,7 +1032,7 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 	}
 	classList := make([]storageeval.Report, 0, len(classes))
 	for _, report := range classes {
-		classList = append(classList, report)
+		classList = append(classList, report.WithEvaluationMetrics())
 	}
 	sort.Slice(classList, func(i, j int) bool { return classList[i].Name < classList[j].Name })
 	if claimFindings := activeClaimFindings(classList); len(claimFindings) > 0 {

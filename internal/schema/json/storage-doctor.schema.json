@@ -108,7 +108,13 @@
           "matched_candidates": {
             "type": "integer"
           },
-          "admission_rejections": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
+          "admission_rejections": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
           "eligible_candidates": {
             "type": "integer"
           },
@@ -218,6 +224,14 @@
                   "type": "number",
                   "minimum": 0,
                   "description": "Configured per-root discovery seconds; shared groups sum every participant allowance. The whole-run deadline may shorten it."
+                },
+                "discovery_directories_processed": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "discovery_pending_directories": {
+                  "type": "integer",
+                  "minimum": 0
                 }
               }
             }
@@ -436,6 +450,28 @@
                 }
               }
             }
+          },
+          "evaluation_started_at": {
+            "type": "string"
+          },
+          "evaluation_ended_at": {
+            "type": "string"
+          },
+          "evaluation_duration_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "discovery_duration_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "discovery_entries_visited": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "discovery_directories_visited": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }

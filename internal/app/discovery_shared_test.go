@@ -14,6 +14,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	storageeval "hostctl/internal/storage/eval"
+	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 )
 
@@ -114,6 +115,30 @@ func TestScheduledSharedDiscoveryPreservesGatesAndPlan(t *testing.T) {
 	// Exercise the actual app entry point, including its concurrent class pool,
 	// and the successful automatic-output projection (no auto command is run).
 	pooled := evaluateClassesContext(storageeval.WithSchedule(context.Background(), &storageeval.Schedule{Window: -1}), storage, now, nil)
+	doctor, _ := doctorResult(model.Observation{}, model.Growth{}, storage, pooled, nil)
+	encoded, err := json.Marshal(doctor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output struct {
+		Classes []map[string]any `json:"classes"`
+	}
+	if err := json.Unmarshal(encoded, &output); err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Classes) != len(pooled) {
+		t.Fatal("doctor dropped evaluated classes")
+	}
+	for _, class := range output.Classes {
+		if class["evaluation_started_at"] == nil || class["discovery_duration_seconds"] == nil {
+			t.Fatalf("doctor omitted operational metrics: %v", class)
+		}
+		roots := class["roots"].([]any)
+		root := roots[0].(map[string]any)
+		if pending, ok := root["discovery_pending_directories"]; !ok || pending != float64(0) {
+			t.Fatal("completed shared frontier was not explicitly reported empty", root)
+		}
+	}
 	eligibility := eligibilityCounts(pooled)
 	groupID := ""
 	for name, counts := range eligibility {

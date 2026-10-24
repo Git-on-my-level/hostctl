@@ -21,7 +21,10 @@
         "capability_evidence"
       ],
       "properties": {
-        "goal_free_bytes": {"type":"integer","minimum":0},
+        "goal_free_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
         "target_free_bytes": {
           "type": "integer",
           "minimum": 0
@@ -201,9 +204,23 @@
                   "skipped_in_use"
                 ]
               },
-              "discarded_ignored_credentials": {"type": "integer", "minimum": 0},
-              "discarded_ignored_symlinks": {"type": "integer", "minimum": 0},
-              "measurement_estimated": {"type": "boolean", "description": "measured_bytes is an estimated lower bound after entry-limit overflow; journal detail carries the same label"}, "measured_private_bytes": {"type": "integer", "minimum": 0, "description": "Bytes of measured_bytes that no clone shares, as answered by the filesystem; absent when it did not answer"},
+              "discarded_ignored_credentials": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "discarded_ignored_symlinks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "measurement_estimated": {
+                "type": "boolean",
+                "description": "measured_bytes is an estimated lower bound after entry-limit overflow; journal detail carries the same label"
+              },
+              "measured_private_bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Bytes of measured_bytes that no clone shares, as answered by the filesystem; absent when it did not answer"
+              },
               "measured_bytes": {
                 "type": "integer",
                 "minimum": 0
@@ -249,9 +266,29 @@
               "type": "integer",
               "minimum": 0
             },
-            "discarded_ignored_credentials": {"type": "integer", "minimum": 0},
-            "discarded_ignored_symlinks": {"type": "integer", "minimum": 0},
-            "estimated_measurements": {"type": "integer", "minimum": 0, "description": "Number of applied actions contributing estimated lower bounds; when positive measured_reclaimed_bytes is a lower bound"}, "measured_private_reclaimed_bytes": {"type": "integer", "minimum": 0, "description": "Sum of measured_private_bytes over applied actions that answered it"}, "private_unmeasured_actions": {"type": "integer", "minimum": 0, "description": "Applied actions whose private size was not answered; when positive measured_private_reclaimed_bytes covers only the rest"},
+            "discarded_ignored_credentials": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "discarded_ignored_symlinks": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "estimated_measurements": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of applied actions contributing estimated lower bounds; when positive measured_reclaimed_bytes is a lower bound"
+            },
+            "measured_private_reclaimed_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Sum of measured_private_bytes over applied actions that answered it"
+            },
+            "private_unmeasured_actions": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Applied actions whose private size was not answered; when positive measured_private_reclaimed_bytes covers only the rest"
+            },
             "measured_reclaimed_bytes": {
               "type": "integer",
               "minimum": 0
@@ -483,6 +520,14 @@
                       "type": "number",
                       "minimum": 0,
                       "description": "Configured per-root discovery seconds; shared groups sum every participant allowance. The whole-run deadline may shorten it."
+                    },
+                    "discovery_directories_processed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "discovery_pending_directories": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   }
                 }
@@ -493,7 +538,66 @@
                   "type": "integer",
                   "minimum": 0
                 }
+              },
+              "evaluation_started_at": {
+                "type": "string"
+              },
+              "evaluation_ended_at": {
+                "type": "string"
+              },
+              "evaluation_duration_seconds": {
+                "type": "number",
+                "minimum": 0
+              },
+              "discovery_duration_seconds": {
+                "type": "number",
+                "minimum": 0
+              },
+              "discovery_entries_visited": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "discovery_directories_visited": {
+                "type": "integer",
+                "minimum": 0
               }
+            }
+          }
+        },
+        "discovery_checkpoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "format",
+            "json_bytes",
+            "stored_bytes",
+            "max_json_bytes",
+            "max_stored_bytes",
+            "discarded_legacy"
+          ],
+          "properties": {
+            "format": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "json_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stored_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_json_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_stored_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "discarded_legacy": {
+              "type": "boolean"
             }
           }
         }

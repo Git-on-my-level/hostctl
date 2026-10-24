@@ -1270,7 +1270,7 @@
         "storage",
         "auto"
       ],
-      "description": "Unattended plan-and-apply in one process while holding one exclusive class lock. Compatible staged-worktree roots share discovery I/O and sum per-root discovery budgets; eligibility roots report the group identity and budget. Considers only eligibility:auto classes, skips an unplannable auto class and continues with the others, refuses a truncated plan, never prompts, and emits the plan artifact plus per-action outcomes. Not a shortcut around apply's gates (SPEC section 5).",
+      "description": "Unattended plan-and-apply in one process while holding one exclusive class lock. Compatible staged-worktree roots share discovery I/O and sum per-root discovery budgets; eligibility roots report the group identity and budget. Considers only eligibility:auto classes, skips an unplannable auto class and continues with the others, refuses a truncated plan, never prompts, and emits the plan artifact plus per-action outcomes. Not a shortcut around apply's gates (SPEC section 5). Per-class metrics report evaluation start/end/duration and discovery duration/entry/directory counts for this invocation. Shared roots report committed directories and pending directories for their physical group. Class discovery exhaustion is distinguished from whole-run evaluation exhaustion. Checkpoints contain directory frontiers and found names only; bounded compressed multipart publication is atomic and failure refuses cleanup.",
       "side_effect_class": "local_operational_write",
       "requires_ready_config": true,
       "allowed_exits": [
