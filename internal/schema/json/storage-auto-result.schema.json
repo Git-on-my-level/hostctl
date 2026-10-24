@@ -390,6 +390,97 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "roots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path",
+                    "status"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "present",
+                        "missing",
+                        "invalid",
+                        "indeterminate"
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "discovery_complete": {
+                      "type": "boolean"
+                    },
+                    "excluded_entries": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "exclusion_coverage": {
+                      "enum": [
+                        "not_observed",
+                        "visited_entries_only"
+                      ]
+                    },
+                    "budget": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "phase",
+                        "kind",
+                        "limit",
+                        "consumed",
+                        "traversal_unit",
+                        "stopped_path",
+                        "complete"
+                      ],
+                      "properties": {
+                        "phase": {
+                          "const": "discovery"
+                        },
+                        "kind": {
+                          "enum": [
+                            "entries",
+                            "depth"
+                          ]
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "consumed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "traversal_unit": {
+                          "type": "string"
+                        },
+                        "stopped_path": {
+                          "type": "string"
+                        },
+                        "complete": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "discovery_group_id": {
+                      "type": "string",
+                      "pattern": "^shared-staged-v1:[0-9a-f]{64}:[0-9a-f]{64}$",
+                      "description": "Invocation-shared staged discovery identity, bound to root, phase-one parameters and sorted class selector/policy digests."
+                    },
+                    "discovery_budget_seconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "Configured per-root discovery seconds; shared groups sum every participant allowance. The whole-run deadline may shorten it."
+                    }
+                  }
+                }
+              },
               "blocking_reasons": {
                 "type": "object",
                 "additionalProperties": {

@@ -1217,6 +1217,7 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	// ordering deterministic while allowing independent read-only class walks
 	// to overlap.
 	names := storageeval.ScheduledClasses(parent, sortedNames(storage.Classes))
+	storageeval.PrepareSharedDiscovery(parent, storage.Classes)
 	reports := make(map[string]storageeval.Report, len(names))
 	if len(names) == 0 {
 		return reports

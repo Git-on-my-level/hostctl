@@ -175,6 +175,11 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	defer cancel()
 	ctx = scheduledContext(ctx, schedule)
 	names = storageeval.ScheduledClasses(ctx, names)
+	judgedClasses := map[string]config.Class{}
+	for _, name := range names {
+		judgedClasses[name] = storage.Classes[name]
+	}
+	storageeval.PrepareSharedDiscovery(ctx, judgedClasses)
 	publisherExit := contract.ExitOK
 	collector := judgment.NewCollector()
 	for _, name := range names {

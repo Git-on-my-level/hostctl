@@ -189,10 +189,12 @@ type TraversalEvidence struct {
 }
 
 type RootReport struct {
-	DiscoveryComplete bool               `json:"discovery_complete"`
-	ExcludedEntries   int                `json:"excluded_entries"`
-	ExclusionCoverage string             `json:"exclusion_coverage"`
-	Budget            *TraversalEvidence `json:"budget,omitempty"`
+	DiscoveryGroupID       string             `json:"discovery_group_id,omitempty"`
+	DiscoveryBudgetSeconds float64            `json:"discovery_budget_seconds,omitempty"`
+	DiscoveryComplete      bool               `json:"discovery_complete"`
+	ExcludedEntries        int                `json:"excluded_entries"`
+	ExclusionCoverage      string             `json:"exclusion_coverage"`
+	Budget                 *TraversalEvidence `json:"budget,omitempty"`
 
 	Path   string `json:"path"`
 	Status string `json:"status"`
@@ -439,11 +441,25 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 	var matched []string
 	seen := map[string]bool{}
 	for _, root := range class.Roots {
-		if err := ctx.Err(); err != nil {
+		shared, sharing := sharedDiscoveryFrom(parent, name, root)
+		if err := ctx.Err(); err != nil && !sharing {
 			markContextFailure(&report, err)
-			break
+			// Later roots may carry a prepared shared failure which every
+			// participating class must report, even after the parent expired.
+			continue
 		}
 		rr := RootReport{Path: root.Path, Status: "present", ExclusionCoverage: "not_observed"}
+		if sharing {
+			rr.DiscoveryGroupID = shared.group
+			rr.DiscoveryBudgetSeconds = shared.budget.Seconds()
+			if shared.err != nil {
+				rr.Status, report.State = "indeterminate", "indeterminate"
+				rr.Error = explainBoundError("discovery", shared.err).Error()
+				rr.ExclusionCoverage = "visited_entries_only"
+				report.Roots = append(report.Roots, rr)
+				continue
+			}
+		}
 		excludedBefore := report.excludedEntries
 		info, err := os.Stat(root.Path)
 		if err != nil {
@@ -462,8 +478,11 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 			continue
 		}
 		var found []string
-		if schedule := scheduleFrom(parent); schedule != nil {
-			discoveryCtx, stop := context.WithTimeout(ctx, evaluationTimeout(class)/3/time.Duration(max(1, len(class.Roots))))
+		if sharing {
+			found, err = shared.copyTo(&report)
+		} else if schedule := scheduleFrom(parent); schedule != nil {
+			rr.DiscoveryBudgetSeconds = discoveryBudget(class).Seconds()
+			discoveryCtx, stop := context.WithTimeout(ctx, discoveryBudget(class))
 			found, err = schedule.discover(discoveryCtx, root, class, &report)
 			stop()
 		} else if class.HandlerParameters.Discovery.Mode == "staged_worktrees" {
@@ -938,7 +957,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 					if path == worktree {
 						return nil
 					}
-					if excluded, err := excludedByRoot(root, path, entry, report); err != nil || excluded {
+					if excluded, err := excludedByRoot(root, path, entry, &local); err != nil || excluded {
 						if err != nil {
 							return err
 						}
@@ -991,6 +1010,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 		}
 		matches = append(matches, result.matches...)
 		report.DiscoveredCandidates += result.report.DiscoveredCandidates
+		report.excludedEntries += result.report.excludedEntries
 		for path, worktree := range result.report.candidateWorktrees {
 			report.candidateWorktrees[path] = worktree
 		}
