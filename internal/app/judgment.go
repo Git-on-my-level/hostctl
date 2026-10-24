@@ -179,21 +179,25 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	for _, name := range names {
 		judgedClasses[name] = storage.Classes[name]
 	}
-	storageeval.PrepareSharedDiscovery(ctx, judgedClasses)
+	// Discover through the same dependency-aware class pool as automatic
+	// evaluation. Publication stays sequential, after every group has joined, so
+	// saving the checkpoint cannot race a still-running discovery transaction.
+	judgedStorage := *storage
+	judgedStorage.Classes = judgedClasses
+	reports := evaluateClassesContext(storageeval.WithDiscoveryOnly(ctx), &judgedStorage, a.Now(), nil)
+	if err := saveCursor(); err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment cursor could not be saved", nil)
+	}
 	publisherExit := contract.ExitOK
 	collector := judgment.NewCollector()
 	for _, name := range names {
-		storageeval.BeginScheduledClass(ctx, name)
 		cl := storage.Classes[name]
 		j := cl.Judgment
 		policy, err := judgment.Policy(j.PolicyRoot, j.Policy)
 		if err != nil {
 			return envelope, envelope.Fail(contract.ExitRefusal, "judgment_document_invalid", "the policy could not be read within the config checkout", nil)
 		}
-		report := storageeval.EvaluateContext(storageeval.WithDiscoveryOnly(ctx), name, cl, a.Now())
-		if err := saveCursor(); err != nil {
-			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment cursor could not be saved", nil)
-		}
+		report := reports[name]
 		if report.Truncated || ctx.Err() != nil {
 			reason := "judgment discovery did not complete within its bounds"
 			envelope.Limits.Limited = true

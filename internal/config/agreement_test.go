@@ -67,6 +67,10 @@ type agreementCase struct {
 }
 
 var agreementCorpus = []agreementCase{
+	{fixture: "valid-shared-discovery-readers", accept: true},
+	{fixture: "invalid-shared-discovery-readers-zero", code: "config_value_out_of_range"},
+	{fixture: "invalid-shared-discovery-readers-overflow", code: "config_value_out_of_range"},
+	{fixture: "invalid-shared-discovery-readers-null", code: "config_type_invalid"},
 	{fixture: "valid-goal-headroom", accept: true},
 	{fixture: "divergent-goal-below-target", code: "config_value_out_of_range"},
 	{fixture: "valid-target-headroom", accept: true},
@@ -500,6 +504,8 @@ func TestAutomaticEvaluationBoundsAgreement(t *testing.T) {
 	}{
 		{"evaluation_timeout_seconds", "1", true}, {"evaluation_timeout_seconds", "900", true}, {"evaluation_timeout_seconds", "2700", true},
 		{"evaluation_timeout_seconds", "0", false}, {"evaluation_timeout_seconds", "2701", false}, {"evaluation_timeout_seconds", "1.5", false}, {"evaluation_timeout_seconds", "null", false},
+		{"shared_discovery_readers", "1", true}, {"shared_discovery_readers", "4", true}, {"shared_discovery_readers", "16", true},
+		{"shared_discovery_readers", "0", false}, {"shared_discovery_readers", "-1", false}, {"shared_discovery_readers", "17", false}, {"shared_discovery_readers", "1.5", false}, {"shared_discovery_readers", "null", false}, {"shared_discovery_readers", `"4"`, false},
 		{"evaluation_workers", "1", true}, {"evaluation_workers", "8", true},
 		{"evaluation_workers", "0", false}, {"evaluation_workers", "9", false}, {"evaluation_workers", "2.5", false}, {"evaluation_workers", "null", false},
 	} {

@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"hostctl/internal/config"
@@ -1217,7 +1216,6 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	// ordering deterministic while allowing independent read-only class walks
 	// to overlap.
 	names := storageeval.ScheduledClasses(parent, sortedNames(storage.Classes))
-	storageeval.PrepareSharedDiscovery(parent, storage.Classes)
 	reports := make(map[string]storageeval.Report, len(names))
 	if len(names) == 0 {
 		return reports
@@ -1251,31 +1249,13 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 		name   string
 		report storageeval.Report
 	}
-	jobs := make(chan string)
 	results := make(chan result, len(names))
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for name := range jobs {
-				storageeval.BeginScheduledClass(parent, name)
-				class := storage.Classes[name]
-				var report storageeval.Report
-				if pressure == nil {
-					report = storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, nil, trackedCache, fixtureGate, ignoredGate)
-				} else {
-					report = storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate)
-				}
-				results <- result{name: name, report: report}
-			}
-		}()
-	}
-	for _, name := range names {
-		jobs <- name
-	}
-	close(jobs)
-	wg.Wait()
+	storageeval.RunScheduledClasses(parent, storage.Classes, names, workers, storage.SharedDiscoveryReaders(), func(name string) {
+		storageeval.BeginScheduledClass(parent, name)
+		class := storage.Classes[name]
+		report := storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate)
+		results <- result{name: name, report: report}
+	})
 	close(results)
 	ordered := make([]result, 0, len(names))
 	for item := range results {

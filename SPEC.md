@@ -2665,9 +2665,8 @@ timeout, traversal limits or any gate. Exhaustion makes the evaluation
 incomplete and unplannable. `doctor`, `storage plan`, and `storage inventory`
 do not inherit this parent or `automatic.planning_timeout_seconds`; each class
 keeps its own `evaluation_timeout_seconds` (default 120 seconds). The
-workers overlap independent read-only class evaluation after any scheduled
-shared discovery; results merge in sorted class-name order regardless of pool
-size.
+workers overlap independent read-only class evaluation with scheduled shared
+discovery jobs; results merge in sorted class-name order regardless of pool size.
 
 Derived units append their output to logs under the owner's log directory.
 `storage auto`, `storage judge` and `config source update` keep those logs
@@ -3448,15 +3447,20 @@ subtree. Candidate names and enclosing-worktree attribution MUST equal solo
 discovery. Entry type, minimum size, age, gates, verdicts and candidate-atomic
 planning remain per class. This does not relax cross-class root-overlap validation.
 
-Shared discovery runs before private class evaluation deadlines, within the
-whole-run deadline. Its configured budget is the sum of each participant's
-usual allowance: class evaluation timeout divided by three and by that class's
+Shared discovery runs within the whole-run deadline, concurrently with independent
+class evaluations. Each group occupies one class worker slot; member classes
+become runnable only after every group they depend on finishes. Waiting MUST NOT
+consume a class worker slot or a member's private evaluation deadline. The judgment
+publisher uses this same discovery pool before sequential evidence publication.
+The configured group budget is the sum of each participant's usual allowance: class evaluation timeout divided by three and by that class's
 root count. Each class then retains its private evaluation deadline for gates;
 sharing MUST NOT consume one class's gate deadline while it waits for the group.
 Per-class root reports expose `discovery_group_id` and
 `discovery_budget_seconds` (the configured sum, which the whole-run deadline may
-shorten); automatic eligibility output includes these root reports even when
-all participating classes complete. No new status or exit code is introduced.
+shorten), and `discovery_readers`. Optional `automatic.shared_discovery_readers`
+(1 through 16, default 4) bounds concurrent directory transactions within each
+shared group independently of the class worker pool. Automatic eligibility output
+includes these root reports even when all participating classes complete. No new status or exit code is introduced.
 A shared deadline failure MUST report `discovery: deadline_exhausted` for every
 participant, expose no partial candidates, and retain the unfinished queue.
 
@@ -3466,10 +3470,15 @@ binds each complete class prescription, conservatively invalidating changes to
 root exclusions, age, pins, other policy and budgets as well as traversal
 selectors. Repeated root declarations with differing policies retain independent
 participant identities and results within the group. Changed membership or
-selectors MUST discard the old queue and start anew. Pending subtrees retain the set of classes that have not pruned them; malformed shared
-state fails closed. Directory progress commits atomically so a failed directory
-read cannot duplicate candidates on retry. Completed group results exist only
-for the current invocation; the next invocation scans anew. Neither completed
+selectors MUST discard the old queue and start anew. Pending subtrees retain the
+set of classes that have not pruned them; malformed shared state fails closed. Directory progress commits atomically so a failed directory
+read cannot duplicate candidates on retry. Readers produce private transactions;
+a single coordinator commits completed directories in queue order, including all
+names, attribution, exclusions and newly pending children together. On interruption,
+uncommitted entries remain pending and every reader joins before state persistence.
+Completed names are sorted before publication, independently of reader completion
+order. The reader count does not change checkpoint identity or traversal policy.
+Completed group results exist only for the current invocation; the next invocation scans anew. Neither completed
 nor partial scheduling names authorize a gate or a deletion. The implementation
 uses the same directory-only, no-follow traversal on macOS and headless Linux.
 

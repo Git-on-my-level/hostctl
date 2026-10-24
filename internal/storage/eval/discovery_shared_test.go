@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,7 +85,16 @@ func sharedFixture(t *testing.T) (string, map[string]config.Class) {
 // just counts; candidate -> worktree attribution is also part of equivalence.
 func assertSharedEquivalent(t *testing.T, classes map[string]config.Class) {
 	t.Helper()
-	s := &Schedule{}
+	for _, readers := range []int{1, 4} {
+		t.Run(fmt.Sprintf("readers-%d", readers), func(t *testing.T) {
+			assertSharedEquivalentWithReaders(t, classes, readers)
+		})
+	}
+}
+
+func assertSharedEquivalentWithReaders(t *testing.T, classes map[string]config.Class, readers int) {
+	t.Helper()
+	s := &Schedule{SharedDiscoveryReaders: readers}
 	ctx := WithSchedule(context.Background(), s)
 	PrepareSharedDiscovery(ctx, classes)
 	for name, class := range classes {
@@ -120,7 +130,7 @@ func assertSharedEquivalent(t *testing.T, classes map[string]config.Class) {
 		t.Fatal("completed discovery retained queue")
 	}
 	for _, phase := range []string{"discovery_worktree", "discovered"} {
-		partial := &Schedule{Discovery: map[string]*DiscoveryQueue{}}
+		partial := &Schedule{SharedDiscoveryReaders: readers, Discovery: map[string]*DiscoveryQueue{}}
 		interrupted, cancel := context.WithCancel(context.Background())
 		interrupted = WithProgress(interrupted, func(got, _ string) {
 			if got == phase {
@@ -139,7 +149,7 @@ func assertSharedEquivalent(t *testing.T, classes map[string]config.Class) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resumed := &Schedule{}
+		resumed := &Schedule{SharedDiscoveryReaders: 5 - readers}
 		if err := json.Unmarshal(encoded, &resumed.Discovery); err != nil {
 			t.Fatal(err)
 		}
@@ -422,9 +432,12 @@ func TestSharedStagedReadsEachDirectoryOnceAndRetriesAtomically(t *testing.T) {
 	root, classes := sharedFixture(t)
 	group := stagedGroups(classes)[0]
 	s := &Schedule{Discovery: map[string]*DiscoveryQueue{}}
+	var readsMu sync.Mutex
 	reads := map[string]int{}
 	q, err := s.discoverSharedWithReader(context.Background(), group, func(path string) ([]fs.DirEntry, error) {
+		readsMu.Lock()
 		reads[path]++
+		readsMu.Unlock()
 		return readDiscoveryDirectory(path)
 	})
 	if err != nil {
@@ -586,9 +599,12 @@ func TestSharedStagedMemoizesIdenticalRootExclusionsPerItem(t *testing.T) {
 	if rootExclusionDigest(a.Roots[0]) != rootExclusionDigest(b.Roots[0]) {
 		t.Fatal("ordering changed exclusion-set identity")
 	}
+	var probesMu sync.Mutex
 	probes := map[string]map[string]int{}
 	s := &Schedule{Discovery: map[string]*DiscoveryQueue{}}
 	_, err := s.discoverSharedWithProbes(context.Background(), stagedGroups(classes)[0], readDiscoveryDirectory, func(r config.Root, path string, entry fs.DirEntry, report *Report) (bool, error) {
+		probesMu.Lock()
+		defer probesMu.Unlock()
 		if probes[path] == nil {
 			probes[path] = map[string]int{}
 		}
