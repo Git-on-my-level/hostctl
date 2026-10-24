@@ -52,11 +52,14 @@ type stagedGroup struct {
 }
 
 type sharedDiscoveryResult struct {
-	group   string
-	budget  time.Duration
-	readers int
-	names   *SharedDiscoveryNames
-	err     error
+	started                                  time.Time
+	group                                    string
+	budget                                   time.Duration
+	readers                                  int
+	duration                                 time.Duration
+	entries, directories, pending, processed int
+	names                                    *SharedDiscoveryNames
+	err                                      error
 }
 
 const sharedDiscoveryPrefix = "shared-staged-v1:"
@@ -174,10 +177,18 @@ func prepareSharedGroups(ctx context.Context, classes map[string]config.Class) [
 
 func (s *Schedule) runSharedGroup(ctx context.Context, group stagedGroup) {
 	walkCtx, stop := context.WithTimeout(ctx, group.budget)
+	started := time.Now()
+	stats := &discoveryWalkStats{}
+	walkCtx = context.WithValue(walkCtx, discoveryStatsKey{}, stats)
 	q, err := s.discoverShared(walkCtx, group)
+	duration := time.Since(started)
+	pending := 0
+	if q != nil {
+		pending = len(q.Pending)
+	}
 	stop()
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		s.MarkLimited()
+		s.MarkDiscoveryLimited()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -190,7 +201,7 @@ func (s *Schedule) runSharedGroup(ctx context.Context, group stagedGroup) {
 			names = q.Results[p.id]
 		}
 		s.sharedDiscovery[p.name][discoveryHash(p.root)] = sharedDiscoveryResult{
-			group: group.key, budget: group.budget, readers: s.discoveryReaders(), names: names, err: err,
+			group: group.key, budget: group.budget, readers: s.discoveryReaders(), names: names, err: err, started: started, duration: duration, entries: stats.entries, directories: stats.directories, pending: pending, processed: stats.processed,
 		}
 	}
 }
@@ -389,6 +400,13 @@ func (s *Schedule) discoverSharedWithProbes(ctx context.Context, group stagedGro
 		for i := range results {
 			batch[i] = <-results[i]
 		}
+		stats, _ := ctx.Value(discoveryStatsKey{}).(*discoveryWalkStats)
+		if stats != nil {
+			for _, result := range batch {
+				stats.entries += result.entries
+				stats.directories += result.directories
+			}
+		}
 		for _, result := range batch {
 			if err := ctx.Err(); err != nil {
 				return q, err
@@ -397,7 +415,11 @@ func (s *Schedule) discoverSharedWithProbes(ctx context.Context, group stagedGro
 				return q, result.err
 			}
 			item := q.Pending[0]
+			q.Pending[0] = SharedDiscoveryEntry{}
 			q.Pending = append(q.Pending[1:], result.next...)
+			if stats != nil {
+				stats.processed++
+			}
 			for _, name := range result.excluded {
 				q.Results[name].Excluded++
 			}
@@ -423,14 +445,18 @@ func (s *Schedule) discoverSharedWithProbes(ctx context.Context, group stagedGro
 	return q, nil
 }
 
+type discoveryStatsKey struct{}
+type discoveryWalkStats struct{ entries, directories, processed int }
+
 type sharedDirectoryResult struct {
-	next            []SharedDiscoveryEntry
-	found, excluded []string
-	newWorktree     bool
-	err             error
+	entries, directories int
+	next                 []SharedDiscoveryEntry
+	found, excluded      []string
+	newWorktree          bool
+	err                  error
 }
 
-func processSharedDirectory(item SharedDiscoveryEntry, root config.Root, participants map[string]stagedParticipant, readDirectory func(string) ([]fs.DirEntry, error), checkRoot func(config.Root, string, fs.DirEntry, *Report) (bool, error)) sharedDirectoryResult {
+func processSharedDirectory(item SharedDiscoveryEntry, root config.Root, participants map[string]stagedParticipant, readDirectory func(string) ([]fs.DirEntry, error), checkRoot func(config.Root, string, fs.DirEntry, *Report) (bool, error)) (result sharedDirectoryResult) {
 	info, err := os.Lstat(item.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return sharedDirectoryResult{}
@@ -438,6 +464,13 @@ func processSharedDirectory(item SharedDiscoveryEntry, root config.Root, partici
 	if err != nil {
 		return sharedDirectoryResult{err: err}
 	}
+	entriesVisited := 1
+	defer func() {
+		result.entries = entriesVisited
+		if info.IsDir() {
+			result.directories = 1
+		}
+	}()
 	entry := fs.FileInfoToDirEntry(info)
 	var descend, matchedWorktree, found, excluded []string
 	worktree := item.Worktree
@@ -516,13 +549,16 @@ func processSharedDirectory(item SharedDiscoveryEntry, root config.Root, partici
 			return sharedDirectoryResult{err: err}
 		}
 		for _, child := range entries {
+			if !child.IsDir() {
+				entriesVisited++
+			}
 			if child.IsDir() {
 				next = append(next, SharedDiscoveryEntry{filepath.Join(item.Path, child.Name()), worktree, descend})
 			}
 		}
 	}
 
-	return sharedDirectoryResult{next: next, found: found, excluded: excluded, newWorktree: newWorktree}
+	return sharedDirectoryResult{entries: entriesVisited, next: next, found: found, excluded: excluded, newWorktree: newWorktree}
 }
 
 func validateSharedQueue(q *SharedDiscoveryQueue, root string, participants map[string]stagedParticipant) error {

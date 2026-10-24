@@ -189,13 +189,15 @@ type TraversalEvidence struct {
 }
 
 type RootReport struct {
-	DiscoveryGroupID       string             `json:"discovery_group_id,omitempty"`
-	DiscoveryReaders       int                `json:"discovery_readers,omitempty"`
-	DiscoveryBudgetSeconds float64            `json:"discovery_budget_seconds,omitempty"`
-	DiscoveryComplete      bool               `json:"discovery_complete"`
-	ExcludedEntries        int                `json:"excluded_entries"`
-	ExclusionCoverage      string             `json:"exclusion_coverage"`
-	Budget                 *TraversalEvidence `json:"budget,omitempty"`
+	DiscoveryDirectoriesProcessed int                `json:"discovery_directories_processed,omitempty"`
+	DiscoveryPendingDirectories   int                `json:"discovery_pending_directories,omitempty"`
+	DiscoveryGroupID              string             `json:"discovery_group_id,omitempty"`
+	DiscoveryReaders              int                `json:"discovery_readers,omitempty"`
+	DiscoveryBudgetSeconds        float64            `json:"discovery_budget_seconds,omitempty"`
+	DiscoveryComplete             bool               `json:"discovery_complete"`
+	ExcludedEntries               int                `json:"excluded_entries"`
+	ExclusionCoverage             string             `json:"exclusion_coverage"`
+	Budget                        *TraversalEvidence `json:"budget,omitempty"`
 
 	Path   string `json:"path"`
 	Status string `json:"status"`
@@ -236,7 +238,20 @@ func (c *ClaimProbeReport) Saturated() bool {
 	return asked > 0 && c.Outcomes["indeterminate"] == asked
 }
 
+// EvaluationMetrics describes this invocation only, including failed scans.
+// Discovery counters count entries inspected (including excluded entries);
+// shared counters describe physical group work, not a sum across its members.
+type EvaluationMetrics struct {
+	EvaluationStartedAt         string  `json:"evaluation_started_at"`
+	EvaluationEndedAt           string  `json:"evaluation_ended_at"`
+	EvaluationDurationSeconds   float64 `json:"evaluation_duration_seconds"`
+	DiscoveryDurationSeconds    float64 `json:"discovery_duration_seconds"`
+	DiscoveryEntriesVisited     int     `json:"discovery_entries_visited"`
+	DiscoveryDirectoriesVisited int     `json:"discovery_directories_visited"`
+}
+
 type Report struct {
+	EvaluationMetrics
 	excludedEntries int
 
 	judgment             *judgment.Probe
@@ -409,14 +424,20 @@ func EvaluateContextWithAdmissionGates(parent context.Context, name string, clas
 	return evaluateContextWithGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate, true)
 }
 
-func evaluateContextWithGates(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGate GeneratedFixtureGate, ignoredGate WorktreeIgnoredContentGate, nativeAdmission bool) Report {
+func evaluateContextWithGates(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGate GeneratedFixtureGate, ignoredGate WorktreeIgnoredContentGate, nativeAdmission bool) (report Report) {
 	started := time.Now()
+	timingStarted := started
+	defer func() {
+		report.EvaluationStartedAt = timingStarted.UTC().Format(time.RFC3339Nano)
+		report.EvaluationEndedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		report.EvaluationDurationSeconds = time.Since(timingStarted).Seconds()
+	}()
 	if parent == nil {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(withGitGarbageCache(parent), evaluationTimeout(class))
 	defer cancel()
-	report := Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}, candidateWorktrees: map[string]string{}, trackedStates: map[string]vcs.TrackedState{}}
+	report = Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}, candidateWorktrees: map[string]string{}, trackedStates: map[string]vcs.TrackedState{}}
 	if class.Handler == "worktree_reclaim" {
 		report.registry = vcs.NewRegistryCache()
 		if class.VcsSynced != nil && class.VcsSynced.MergedWork != nil {
@@ -451,6 +472,14 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		}
 		rr := RootReport{Path: root.Path, Status: "present", ExclusionCoverage: "not_observed"}
 		if sharing {
+			if shared.started.Before(timingStarted) {
+				timingStarted = shared.started
+			}
+			report.DiscoveryDurationSeconds += shared.duration.Seconds()
+			report.DiscoveryEntriesVisited += shared.entries
+			report.DiscoveryDirectoriesVisited += shared.directories
+			rr.DiscoveryDirectoriesProcessed = shared.processed
+			rr.DiscoveryPendingDirectories = shared.pending
 			rr.DiscoveryGroupID = shared.group
 			rr.DiscoveryBudgetSeconds = shared.budget.Seconds()
 			rr.DiscoveryReaders = shared.readers
@@ -479,6 +508,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 			report.Roots = append(report.Roots, rr)
 			continue
 		}
+		discoveryStarted := time.Now()
 		var found []string
 		if sharing {
 			found, err = shared.copyTo(&report)
@@ -493,6 +523,14 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 			found, err = discoverLinked(ctx, root, class, &report)
 		} else {
 			found, err = discoverBounded(ctx, root, class, &report)
+		}
+		if !sharing {
+			report.DiscoveryDurationSeconds += time.Since(discoveryStarted).Seconds()
+		}
+		if err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+			if schedule := scheduleFrom(parent); schedule != nil {
+				schedule.MarkDiscoveryLimited()
+			}
 		}
 		rr.DiscoveryComplete = err == nil
 		rr.ExcludedEntries = report.excludedEntries - excludedBefore
@@ -830,6 +868,7 @@ func discoverBounded(ctx context.Context, root config.Root, class config.Class, 
 			}
 			return walkErr
 		}
+		recordDiscoveryVisit(report, entry)
 		if path == root.Path {
 			return nil
 		}
@@ -886,6 +925,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 			}
 			return walkErr
 		}
+		recordDiscoveryVisit(report, entry)
 		if path == root.Path {
 			return nil
 		}
@@ -956,6 +996,7 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 						}
 						return walkErr
 					}
+					recordDiscoveryVisit(&local, entry)
 					if path == worktree {
 						return nil
 					}
@@ -1007,6 +1048,8 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 	wg.Wait()
 	var matches []string
 	for _, result := range results {
+		report.DiscoveryEntriesVisited += result.report.DiscoveryEntriesVisited
+		report.DiscoveryDirectoriesVisited += result.report.DiscoveryDirectoriesVisited
 		if result.err != nil {
 			return nil, result.err
 		}
@@ -1033,6 +1076,7 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 			}
 			return walkErr
 		}
+		recordDiscoveryVisit(report, entry)
 		if path == root.Path {
 			return nil
 		}
@@ -2569,4 +2613,11 @@ func candidateEvidence(candidate Candidate, class config.Class) []string {
 
 func admissionRejectionCode(reason string) string {
 	return strings.TrimSpace(strings.SplitN(strings.TrimPrefix(reason, "indeterminate:"), ":", 2)[0])
+}
+
+func recordDiscoveryVisit(report *Report, entry fs.DirEntry) {
+	report.DiscoveryEntriesVisited++
+	if entry.IsDir() {
+		report.DiscoveryDirectoriesVisited++
+	}
 }

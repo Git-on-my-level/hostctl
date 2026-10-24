@@ -9,6 +9,7 @@ import (
 )
 
 type classEligibility struct {
+	*storageeval.EvaluationMetrics
 	Roots           []storageeval.RootReport `json:"roots,omitempty"`
 	State           string                   `json:"state"`
 	Matched         int                      `json:"matched"`
@@ -47,7 +48,7 @@ func eligibilityCounts(reports map[string]storageeval.Report) map[string]classEl
 			reasons["evaluation_not_completed"] += missing
 		}
 		limitBlockingReasons(reasons)
-		out[name] = classEligibility{State: report.State, Matched: report.MatchedCandidates, Eligible: report.EligibleCandidates, BlockingReasons: reasons, Roots: report.Roots}
+		out[name] = classEligibility{EvaluationMetrics: &report.EvaluationMetrics, State: report.State, Matched: report.MatchedCandidates, Eligible: report.EligibleCandidates, BlockingReasons: reasons, Roots: report.Roots}
 	}
 	return out
 }

@@ -3429,7 +3429,41 @@ queue is persisted, is not plannable, and resumes on the next invocation. A
 completed scan starts anew on the following invocation. This queue is scheduling
 evidence and is not a desired-state store. Bounded and staged-artifact discovery
 use the same queue with their existing selectors, exclusions, depth limits, and
-pruning policies.
+pruning policies. Non-directory children are selected directly from the directory
+reader's name and type; they MUST NOT be queued or re-statted merely for discovery.
+Metadata-dependent selection and safety gates still read live metadata. A directory
+and its inline children commit atomically; interruption leaves the directory pending,
+without committing partial found names or exclusion counts. Worktree attribution is
+retained only for pending directories and found candidates, never processed entries.
+
+The cursor's version 2 discovery payload is compact JSON compressed with gzip, split
+into parts of at most 1 MiB before base64 encoding. Expanded JSON is bounded at
+128 MiB and compressed bytes at 32 MiB. Exceeding a bound refuses checkpoint
+publication or resume; no name is silently dropped. Owner-only part reads, gzip
+integrity, manifest sizes, duplicate-member rejection and unknown-field rejection
+are required. Parts are published before the atomic manifest; failure preserves
+the previous complete checkpoint. Valid legacy payloads are discarded once and
+reported as `discarded_legacy`, restarting discovery rather than promoting file
+frontiers to the new format. Malformed or incomplete legacy state fails closed.
+Automatic output exposes `discovery_checkpoint` with format, actual JSON and stored
+bytes, both limits and the legacy-discard indicator. This describes scheduling names,
+never safety evidence; no exit code or permission is added.
+
+Class reports and automatic eligibility expose `evaluation_started_at`,
+`evaluation_ended_at`, `evaluation_duration_seconds`, `discovery_duration_seconds`,
+`discovery_entries_visited` and `discovery_directories_visited`. These measure this
+invocation, including failures, rather than cumulative resumed work. Non-evaluated
+classes omit timing fields. Evaluation time includes the earliest dependent shared
+group's execution through completion of class gates without consuming its private
+gate deadline. Discovery time sums that class's root scans, including shared group
+time once per root declaration. Entry counts include inspected queue entries and
+inline non-directory children; directory counts include directory transactions.
+Repeated probes on retry count again. Shared physical work appears on every member
+and MUST NOT be summed across members. Shared root reports additionally expose
+`discovery_directories_processed` (committed transactions) and
+`discovery_pending_directories` (the remaining frontier). Envelope `limits.reason`
+distinguishes whole-run evaluation exhaustion from class discovery exhaustion and
+other class evaluation or candidate-window limits.
 
 Within one scheduled invocation, staged-artifact classes MUST share one traversal
 for an identical root path, worktree marker, and worktree maximum depth.

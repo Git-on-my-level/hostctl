@@ -10,18 +10,20 @@ import (
 // The caller persists Last under the existing storage lock before acting on
 // results. Read-only callers can use an ephemeral Schedule without writing.
 type Schedule struct {
-	LastClass    string
-	classOrder   map[string]int
-	classStarted int
-	mu           sync.Mutex
-	orders       map[string]map[string]int
-	started      map[string]int
-	Last         map[string]string
+	CheckpointStats DiscoveryCheckpointStats
+	LastClass       string
+	classOrder      map[string]int
+	classStarted    int
+	mu              sync.Mutex
+	orders          map[string]map[string]int
+	started         map[string]int
+	Last            map[string]string
 	// A negative Window evaluates until the phase deadline: ineligible paths
 	// cannot spend a fixed item window before later reclaimable candidates.
-	Window    int
-	Discovery map[string]*DiscoveryQueue
-	Deferred  bool
+	Window           int
+	Discovery        map[string]*DiscoveryQueue
+	DiscoveryLimited bool
+	Deferred         bool
 	// Reader bound is configured before workers start. Group results are
 	// published under mu and read only after the corresponding group job joins.
 	SharedDiscoveryReaders int
@@ -138,4 +140,32 @@ func BeginScheduledClass(ctx context.Context, name string) {
 		s.LastClass = name
 		s.classStarted = i
 	}
+}
+
+func (s *Schedule) MarkDiscoveryLimited() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Deferred = true
+	s.DiscoveryLimited = true
+}
+
+// LimitReason is read after every worker has joined. A class budget does not
+// imply that the caller's whole-run window elapsed.
+func (s *Schedule) LimitReason(ctx context.Context) string {
+	if ctx.Err() != nil {
+		return "whole-run evaluation window exhausted; next run resumes from the persisted cursor"
+	}
+	if s.DiscoveryLimited {
+		return "class discovery budget exhausted; next run resumes from the persisted cursor"
+	}
+	return "class evaluation budget or candidate window exhausted; next run resumes from the persisted cursor"
+}
+
+type DiscoveryCheckpointStats struct {
+	Format          int  `json:"format"`
+	JSONBytes       int  `json:"json_bytes"`
+	StoredBytes     int  `json:"stored_bytes"`
+	MaxJSONBytes    int  `json:"max_json_bytes"`
+	MaxStoredBytes  int  `json:"max_stored_bytes"`
+	DiscardedLegacy bool `json:"discarded_legacy"`
 }

@@ -13,11 +13,13 @@ import (
 )
 
 type evaluationCursor struct {
-	LastClass      string                                 `json:"last_class,omitempty"`
-	ConfigDigest   string                                 `json:"config_digest"`
-	Last           map[string]string                      `json:"last"`
-	Discovery      map[string]*storageeval.DiscoveryQueue `json:"discovery,omitempty"`
-	DiscoveryParts []string                               `json:"discovery_parts,omitempty"`
+	DiscoveryFormat int                                    `json:"discovery_format,omitempty"`
+	DiscoveryStats  discoveryCheckpointStats               `json:"discovery_stats"`
+	LastClass       string                                 `json:"last_class,omitempty"`
+	ConfigDigest    string                                 `json:"config_digest"`
+	Last            map[string]string                      `json:"last"`
+	Discovery       map[string]*storageeval.DiscoveryQueue `json:"discovery,omitempty"`
+	DiscoveryParts  []string                               `json:"discovery_parts,omitempty"`
 }
 
 // Automatic cursor writes require the existing storage lock. The judge owns
@@ -52,9 +54,9 @@ func evaluationSchedule(held *lock.Exclusive, scope, digest string) (*storageeva
 		return nil, nil, err
 	}
 	if cursor.ConfigDigest != digest {
-		cursor = evaluationCursor{ConfigDigest: digest}
+		cursor = evaluationCursor{ConfigDigest: digest, DiscoveryStats: cursor.DiscoveryStats}
 	}
-	schedule := &storageeval.Schedule{Last: cursor.Last, Window: -1, Discovery: cursor.Discovery, LastClass: cursor.LastClass}
+	schedule := &storageeval.Schedule{Last: cursor.Last, Window: -1, Discovery: cursor.Discovery, LastClass: cursor.LastClass, CheckpointStats: cursor.DiscoveryStats}
 	save := func() error {
 		unlock, err := guard()
 		if err != nil {
@@ -64,7 +66,7 @@ func evaluationSchedule(held *lock.Exclusive, scope, digest string) (*storageeva
 		cursor.LastClass = schedule.LastClass
 		cursor.Last = schedule.Last
 		cursor.Discovery = schedule.Discovery
-		return writeEvaluationCursor(path, cursor)
+		return writeEvaluationCursor(path, cursor, &schedule.CheckpointStats)
 	}
 	return schedule, save, nil
 }
