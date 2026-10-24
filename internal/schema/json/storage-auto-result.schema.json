@@ -473,6 +473,12 @@
                       "pattern": "^shared-staged-v1:[0-9a-f]{64}:[0-9a-f]{64}$",
                       "description": "Invocation-shared staged discovery identity, bound to root, phase-one parameters and sorted class selector/policy digests."
                     },
+                    "discovery_readers": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 16,
+                      "description": "Configured concurrent directory readers per shared staged discovery group (default 4)."
+                    },
                     "discovery_budget_seconds": {
                       "type": "number",
                       "minimum": 0,

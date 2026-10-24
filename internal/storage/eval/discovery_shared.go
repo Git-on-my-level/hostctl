@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"hostctl/internal/config"
@@ -51,10 +52,11 @@ type stagedGroup struct {
 }
 
 type sharedDiscoveryResult struct {
-	group  string
-	budget time.Duration
-	names  *SharedDiscoveryNames
-	err    error
+	group   string
+	budget  time.Duration
+	readers int
+	names   *SharedDiscoveryNames
+	err     error
 }
 
 const sharedDiscoveryPrefix = "shared-staged-v1:"
@@ -133,14 +135,20 @@ func stagedGroups(classes map[string]config.Class) []stagedGroup {
 	return groups
 }
 
-// PrepareSharedDiscovery runs before class workers start, outside their private
-// evaluation deadlines but inside the whole-run deadline. Each member contributes
-// its usual per-root discovery allowance. Class gates still run independently.
-// With no Schedule this is a no-op: read-only solo discovery stays unchanged.
+// PrepareSharedDiscovery is the synchronous preparation helper. App callers use
+// RunScheduledClasses so discovery jobs overlap independent class evaluations.
 func PrepareSharedDiscovery(ctx context.Context, classes map[string]config.Class) {
+	for _, group := range prepareSharedGroups(ctx, classes) {
+		scheduleFrom(ctx).runSharedGroup(ctx, group)
+	}
+}
+
+// Prepare metadata before workers start. Queue ownership then belongs to exactly
+// one group job; map membership is protected by Schedule.mu throughout the run.
+func prepareSharedGroups(ctx context.Context, classes map[string]config.Class) []stagedGroup {
 	s := scheduleFrom(ctx)
 	if s == nil {
-		return
+		return nil
 	}
 	groups := stagedGroups(classes)
 	s.sharedDiscovery = map[string]map[string]sharedDiscoveryResult{}
@@ -151,8 +159,6 @@ func PrepareSharedDiscovery(ctx context.Context, classes map[string]config.Class
 	for _, group := range groups {
 		current[group.key] = true
 	}
-	// Membership or selector changes discard obsolete shared queues, rather
-	// than accumulating stale names or reusing a narrower/wider traversal.
 	for key := range s.Discovery {
 		if strings.HasPrefix(key, sharedDiscoveryPrefix) && !current[key] {
 			delete(s.Discovery, key)
@@ -160,30 +166,129 @@ func PrepareSharedDiscovery(ctx context.Context, classes map[string]config.Class
 	}
 	for _, group := range groups {
 		for _, p := range group.roots {
-			// Migration from the old one-queue-per-class representation.
 			delete(s.Discovery, p.name+":"+selectorDigest(p.class)+":"+p.root.Path)
 		}
-		walkCtx, stop := context.WithTimeout(ctx, group.budget)
-		q, err := s.discoverShared(walkCtx, group)
-		stop()
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			s.MarkLimited()
+	}
+	return groups
+}
+
+func (s *Schedule) runSharedGroup(ctx context.Context, group stagedGroup) {
+	walkCtx, stop := context.WithTimeout(ctx, group.budget)
+	q, err := s.discoverShared(walkCtx, group)
+	stop()
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		s.MarkLimited()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range group.roots {
+		if s.sharedDiscovery[p.name] == nil {
+			s.sharedDiscovery[p.name] = map[string]sharedDiscoveryResult{}
 		}
-		for _, p := range group.roots {
-			if s.sharedDiscovery[p.name] == nil {
-				s.sharedDiscovery[p.name] = map[string]sharedDiscoveryResult{}
-			}
-			var names *SharedDiscoveryNames
-			if err == nil {
-				names = q.Results[p.id]
-			}
-			s.sharedDiscovery[p.name][discoveryHash(p.root)] = sharedDiscoveryResult{group.key, group.budget, names, err}
+		var names *SharedDiscoveryNames
+		if err == nil {
+			names = q.Results[p.id]
+		}
+		s.sharedDiscovery[p.name][discoveryHash(p.root)] = sharedDiscoveryResult{
+			group: group.key, budget: group.budget, readers: s.discoveryReaders(), names: names, err: err,
 		}
 	}
 }
 
+// RunScheduledClasses uses a worker slot for each shared group, never for a
+// member waiting on it. Independent classes are ready immediately; members are
+// released only after all their groups finish, including failed/canceled groups.
+// evaluate is called once per name even after cancellation so failures remain
+// visible. All workers join before the caller can persist scheduling evidence.
+func RunScheduledClasses(ctx context.Context, classes map[string]config.Class, names []string, workers, readers int, evaluate func(string)) {
+	if s := scheduleFrom(ctx); s != nil {
+		s.SharedDiscoveryReaders = readers
+	}
+	groups := prepareSharedGroups(ctx, classes)
+	type job struct {
+		name  string
+		group *stagedGroup
+	}
+	dependencies := map[string]int{}
+	for _, group := range groups {
+		members := map[string]bool{}
+		for _, p := range group.participants {
+			members[p.name] = true
+		}
+		for name := range members {
+			dependencies[name]++
+		}
+	}
+	ready := []job{}
+	for _, name := range names {
+		if dependencies[name] == 0 {
+			ready = append(ready, job{name: name})
+		}
+	}
+	for i := range groups {
+		ready = append(ready, job{group: &groups[i]})
+	}
+	jobs := make(chan job)
+	done := make(chan job, max(1, workers))
+	var wg sync.WaitGroup
+	for i := 0; i < max(1, workers); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobs {
+				if j.group != nil {
+					scheduleFrom(ctx).runSharedGroup(ctx, *j.group)
+				} else {
+					evaluate(j.name)
+				}
+				done <- j
+			}
+		}()
+	}
+	active := 0
+	for len(ready) > 0 || active > 0 {
+		var send chan job
+		var next job
+		if len(ready) > 0 {
+			send, next = jobs, ready[0]
+		}
+		select {
+		case send <- next:
+			ready = ready[1:]
+			active++
+		case completed := <-done:
+			active--
+			if completed.group != nil {
+				members := map[string]bool{}
+				for _, p := range completed.group.participants {
+					members[p.name] = true
+				}
+				for name := range members {
+					dependencies[name]--
+				}
+				for _, name := range names {
+					if members[name] && dependencies[name] == 0 {
+						ready = append(ready, job{name: name})
+					}
+				}
+			}
+		}
+	}
+	close(jobs)
+	wg.Wait()
+}
+
+func (s *Schedule) discoveryReaders() int {
+	if s.SharedDiscoveryReaders == 0 {
+		return 4
+	}
+	return s.SharedDiscoveryReaders
+}
+
 func sharedDiscoveryFrom(ctx context.Context, name string, root config.Root) (sharedDiscoveryResult, bool) {
 	if s := scheduleFrom(ctx); s != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		result, ok := s.sharedDiscovery[name][discoveryHash(root)]
 		return result, ok
 	}
@@ -227,6 +332,10 @@ func (s *Schedule) discoverSharedWithProbes(ctx context.Context, group stagedGro
 		}
 	}
 	root := group.participants[0].root
+	s.mu.Lock()
+	if s.Discovery == nil {
+		s.Discovery = map[string]*DiscoveryQueue{}
+	}
 	stored := s.Discovery[group.key]
 	if stored == nil {
 		q := &SharedDiscoveryQueue{Pending: []SharedDiscoveryEntry{{Path: root.Path, Active: names}}, Results: map[string]*SharedDiscoveryNames{}}
@@ -236,119 +345,70 @@ func (s *Schedule) discoverSharedWithProbes(ctx context.Context, group stagedGro
 		stored = &DiscoveryQueue{Shared: q}
 		s.Discovery[group.key] = stored
 	}
+	s.mu.Unlock()
 	q := stored.Shared
 	if err := validateSharedQueue(q, root.Path, participants); err != nil {
 		return nil, err
 	}
+	// Readers produce private transactions, never touching the checkpoint or
+	// progress callbacks. A bounded batch remains Pending until the coordinator
+	// commits it in queue order. Failed and uncommitted in-flight entries therefore
+	// survive unchanged; all readers join before returning or persisting state.
+	type work struct {
+		item   SharedDiscoveryEntry
+		result chan sharedDirectoryResult
+	}
+	jobs := make(chan work)
+	var wg sync.WaitGroup
+	for i := 0; i < s.discoveryReaders(); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				if err := ctx.Err(); err != nil {
+					job.result <- sharedDirectoryResult{err: err}
+					continue
+				}
+				job.result <- processSharedDirectory(job.item, root, participants, readDirectory, checkRoot)
+			}
+		}()
+	}
+	defer func() { close(jobs); wg.Wait() }()
 	for len(q.Pending) > 0 {
 		if err := ctx.Err(); err != nil {
 			return q, err
 		}
-		item := q.Pending[0]
-		info, err := os.Lstat(item.Path)
-		if errors.Is(err, fs.ErrNotExist) {
-			q.Pending = q.Pending[1:]
-			continue
+		count := min(s.discoveryReaders(), len(q.Pending))
+		results := make([]chan sharedDirectoryResult, count)
+		for i := range results {
+			results[i] = make(chan sharedDirectoryResult, 1)
+			jobs <- work{q.Pending[i], results[i]}
 		}
-		if err != nil {
-			return q, err
+		// Drain every result before returning, including on I/O failure/cancellation.
+		batch := make([]sharedDirectoryResult, count)
+		for i := range results {
+			batch[i] = <-results[i]
 		}
-		entry := fs.FileInfoToDirEntry(info)
-		var descend, matchedWorktree, found, excluded []string
-		worktree := item.Worktree
-		newWorktree := false
-		// Root policies are independent in both phases. Identical exclusion sets
-		// share live probes for this item only, never across items or resumes.
-		scopeExclusions := map[string]bool{}
-		var markerChecked, markerFound bool
-		for _, name := range item.Active {
-			p := participants[name]
-			d := p.class.HandlerParameters.Discovery
-			if item.Path != root.Path && item.Path != item.Worktree {
-				scopeExcluded, checked := scopeExclusions[p.exclusionDigest]
-				if !checked {
-					scopeExcluded, err = checkRoot(p.root, item.Path, entry, nil)
-					if err != nil {
-						return q, err
-					}
-					scopeExclusions[p.exclusionDigest] = scopeExcluded
-				}
-				if scopeExcluded {
-					excluded = append(excluded, name)
-					continue
-				}
-			}
-			base, maxDepth := root.Path, d.WorktreeMaxDepth
-			if item.Worktree != "" {
-				base, maxDepth = item.Worktree, d.ArtifactMaxDepth
-			}
-			rel, err := filepath.Rel(base, item.Path)
-			if err != nil {
+		for _, result := range batch {
+			if err := ctx.Err(); err != nil {
 				return q, err
 			}
-			depth := pathDepth(rel)
-			if item.Path == base {
-				depth = 0
+			if result.err != nil {
+				return q, result.err
 			}
-			if depth > maxDepth || !entry.IsDir() {
-				continue // Lstat and directory-only children never follow links
+			item := q.Pending[0]
+			q.Pending = append(q.Pending[1:], result.next...)
+			for _, name := range result.excluded {
+				q.Results[name].Excluded++
 			}
-			if item.Worktree == "" && item.Path != root.Path {
-				if !markerChecked {
-					_, err := os.Lstat(filepath.Join(item.Path, d.WorktreeMarker))
-					if err != nil && !errors.Is(err, fs.ErrNotExist) {
-						return q, err
-					}
-					markerChecked, markerFound = true, err == nil
-				}
-				if markerFound {
-					worktree, newWorktree = item.Path, true
-					matchedWorktree = append(matchedWorktree, name)
-					continue
-				}
+			for _, name := range result.found {
+				q.Results[name].Found = append(q.Results[name].Found, item.Path)
+				q.Results[name].CandidateWorktrees[item.Path] = item.Worktree
+				reportProgress(ctx, "discovered", item.Path)
 			}
-			if item.Worktree != "" && item.Path != item.Worktree {
-				if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) || seedingArtifactName(entry.Name(), d.ArtifactNames) {
-					continue
-				}
-				if contains(d.ArtifactNames, entry.Name()) {
-					found = append(found, name)
-					if d.PruneAtArtifactMatch {
-						continue
-					}
-				}
+			if result.newWorktree {
+				reportProgress(ctx, "discovery_worktree", item.Path)
 			}
-			if depth < maxDepth {
-				descend = append(descend, name)
-			}
-		}
-		var next []SharedDiscoveryEntry
-		if newWorktree {
-			next = append(next, SharedDiscoveryEntry{item.Path, worktree, matchedWorktree})
-		} else if len(descend) > 0 {
-			entries, err := readDirectory(item.Path)
-			if err != nil {
-				return q, err
-			}
-			for _, child := range entries {
-				if child.IsDir() {
-					next = append(next, SharedDiscoveryEntry{filepath.Join(item.Path, child.Name()), worktree, descend})
-				}
-			}
-		}
-		// Commit one directory atomically. A failed read must not duplicate
-		// matches or exclusions when the same pending directory is retried.
-		q.Pending = append(q.Pending[1:], next...)
-		for _, name := range excluded {
-			q.Results[name].Excluded++
-		}
-		for _, name := range found {
-			q.Results[name].Found = append(q.Results[name].Found, item.Path)
-			q.Results[name].CandidateWorktrees[item.Path] = item.Worktree
-			reportProgress(ctx, "discovered", item.Path)
-		}
-		if newWorktree {
-			reportProgress(ctx, "discovery_worktree", item.Path)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -357,8 +417,112 @@ func (s *Schedule) discoverSharedWithProbes(ctx context.Context, group stagedGro
 	for _, result := range q.Results {
 		sort.Strings(result.Found)
 	}
+	s.mu.Lock()
 	delete(s.Discovery, group.key)
+	s.mu.Unlock()
 	return q, nil
+}
+
+type sharedDirectoryResult struct {
+	next            []SharedDiscoveryEntry
+	found, excluded []string
+	newWorktree     bool
+	err             error
+}
+
+func processSharedDirectory(item SharedDiscoveryEntry, root config.Root, participants map[string]stagedParticipant, readDirectory func(string) ([]fs.DirEntry, error), checkRoot func(config.Root, string, fs.DirEntry, *Report) (bool, error)) sharedDirectoryResult {
+	info, err := os.Lstat(item.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return sharedDirectoryResult{}
+	}
+	if err != nil {
+		return sharedDirectoryResult{err: err}
+	}
+	entry := fs.FileInfoToDirEntry(info)
+	var descend, matchedWorktree, found, excluded []string
+	worktree := item.Worktree
+	newWorktree := false
+	// Root policies are independent in both phases. Identical exclusion sets
+	// share live probes for this item only, never across items or resumes.
+	scopeExclusions := map[string]bool{}
+	var markerChecked, markerFound bool
+	for _, name := range item.Active {
+		p := participants[name]
+		d := p.class.HandlerParameters.Discovery
+		if item.Path != root.Path && item.Path != item.Worktree {
+			scopeExcluded, checked := scopeExclusions[p.exclusionDigest]
+			if !checked {
+				scopeExcluded, err = checkRoot(p.root, item.Path, entry, nil)
+				if err != nil {
+					return sharedDirectoryResult{err: err}
+				}
+				scopeExclusions[p.exclusionDigest] = scopeExcluded
+			}
+			if scopeExcluded {
+				excluded = append(excluded, name)
+				continue
+			}
+		}
+		base, maxDepth := root.Path, d.WorktreeMaxDepth
+		if item.Worktree != "" {
+			base, maxDepth = item.Worktree, d.ArtifactMaxDepth
+		}
+		rel, err := filepath.Rel(base, item.Path)
+		if err != nil {
+			return sharedDirectoryResult{err: err}
+		}
+		depth := pathDepth(rel)
+		if item.Path == base {
+			depth = 0
+		}
+		if depth > maxDepth || !entry.IsDir() {
+			continue // Lstat and directory-only children never follow links
+		}
+		if item.Worktree == "" && item.Path != root.Path {
+			if !markerChecked {
+				_, err := os.Lstat(filepath.Join(item.Path, d.WorktreeMarker))
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return sharedDirectoryResult{err: err}
+				}
+				markerChecked, markerFound = true, err == nil
+			}
+			if markerFound {
+				worktree, newWorktree = item.Path, true
+				matchedWorktree = append(matchedWorktree, name)
+				continue
+			}
+		}
+		if item.Worktree != "" && item.Path != item.Worktree {
+			if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) || seedingArtifactName(entry.Name(), d.ArtifactNames) {
+				continue
+			}
+			if contains(d.ArtifactNames, entry.Name()) {
+				found = append(found, name)
+				if d.PruneAtArtifactMatch {
+					continue
+				}
+			}
+		}
+		if depth < maxDepth {
+			descend = append(descend, name)
+		}
+	}
+	var next []SharedDiscoveryEntry
+	if newWorktree {
+		next = append(next, SharedDiscoveryEntry{item.Path, worktree, matchedWorktree})
+	} else if len(descend) > 0 {
+		entries, err := readDirectory(item.Path)
+		if err != nil {
+			return sharedDirectoryResult{err: err}
+		}
+		for _, child := range entries {
+			if child.IsDir() {
+				next = append(next, SharedDiscoveryEntry{filepath.Join(item.Path, child.Name()), worktree, descend})
+			}
+		}
+	}
+
+	return sharedDirectoryResult{next: next, found: found, excluded: excluded, newWorktree: newWorktree}
 }
 
 func validateSharedQueue(q *SharedDiscoveryQueue, root string, participants map[string]stagedParticipant) error {

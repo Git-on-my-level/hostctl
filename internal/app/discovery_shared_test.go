@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,6 +49,8 @@ func TestScheduledSharedDiscoveryPreservesGatesAndPlan(t *testing.T) {
 	}
 	storage := &config.Storage{Classes: map[string]config.Class{}}
 	storage.Plans.MaxAgeMinutes = 30
+	readers := 3
+	storage.Automatic.SharedDiscoveryReaders = &readers
 	storage.Automatic.MaxItems = 100
 	storage.Automatic.MaxBytesGiB = 1
 	for _, name := range []string{"build", "node_modules", ".venv", "products"} {
@@ -113,12 +117,75 @@ func TestScheduledSharedDiscoveryPreservesGatesAndPlan(t *testing.T) {
 	eligibility := eligibilityCounts(pooled)
 	groupID := ""
 	for name, counts := range eligibility {
-		if len(counts.Roots) != 1 || !counts.Roots[0].DiscoveryComplete || counts.Roots[0].DiscoveryGroupID == "" || counts.Roots[0].DiscoveryBudgetSeconds <= 0 {
+		if len(counts.Roots) != 1 || !counts.Roots[0].DiscoveryComplete || counts.Roots[0].DiscoveryGroupID == "" || counts.Roots[0].DiscoveryBudgetSeconds <= 0 || counts.Roots[0].DiscoveryReaders != readers {
 			t.Fatalf("%s successful root lost shared discovery evidence: %+v", name, counts)
 		}
 		if groupID != "" && counts.Roots[0].DiscoveryGroupID != groupID {
 			t.Fatal("participants used different group identities")
 		}
 		groupID = counts.Roots[0].DiscoveryGroupID
+	}
+}
+
+// Judgment uses the same pool with WithDiscoveryOnly; exercise both contexts
+// without invoking a storage command or writing a judgment document.
+func TestClassPoolOverlapsSharedWalkForEvaluationAndJudgmentDiscovery(t *testing.T) {
+	for _, discoveryOnly := range []bool{false, true} {
+		t.Run(fmt.Sprint(discoveryOnly), func(t *testing.T) {
+			sharedRoot, soloRoot := t.TempDir(), t.TempDir()
+			for _, path := range []string{filepath.Join(sharedRoot, "tree", ".git"), filepath.Join(soloRoot, "candidate")} {
+				if err := os.MkdirAll(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			class := config.Class{Handler: "worktree_artifacts", Roots: []config.Root{{Path: sharedRoot}},
+				HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "staged_worktrees", WorktreeMarker: ".git", WorktreeMaxDepth: 1, ArtifactMaxDepth: 1, ArtifactNames: []string{"build"}}}}
+			storage := &config.Storage{Classes: map[string]config.Class{"a": class, "b": class,
+				"z-independent": {Handler: "bounded_tree", Roots: []config.Root{{Path: soloRoot, MaxDepth: 1, AllChildren: true}}}}}
+			workers, readers := 2, 2
+			storage.Automatic.EvaluationWorkers = &workers
+			storage.Automatic.SharedDiscoveryReaders = &readers
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			ctx = storageeval.WithSchedule(ctx, &storageeval.Schedule{Window: -1})
+			if discoveryOnly {
+				ctx = storageeval.WithDiscoveryOnly(ctx)
+			}
+			soloStarted, groupStarted := make(chan struct{}), make(chan struct{})
+			var soloOnce, groupOnce sync.Once
+			ctx = storageeval.WithProgress(ctx, func(phase, path string) {
+				if phase == "discovered" && filepath.Dir(path) == soloRoot {
+					soloOnce.Do(func() { close(soloStarted) })
+				}
+				if phase == "discovery_worktree" {
+					groupOnce.Do(func() { close(groupStarted) })
+					// Shared preparation before the pool would block until the deadline.
+					select {
+					case <-soloStarted:
+					case <-ctx.Done():
+					}
+				}
+			})
+			reports := evaluateClassesContext(ctx, storage, time.Now(), nil)
+			if ctx.Err() != nil {
+				t.Fatal("shared walk serialized the class pool", ctx.Err())
+			}
+			select {
+			case <-groupStarted:
+			default:
+				t.Fatal("shared walk not exercised")
+			}
+			select {
+			case <-soloStarted:
+			default:
+				t.Fatal("independent class not exercised")
+			}
+			for _, name := range []string{"a", "b"} {
+				rr := reports[name].Roots
+				if len(rr) != 1 || !rr[0].DiscoveryComplete || rr[0].DiscoveryReaders != readers {
+					t.Fatalf("%s shared evidence: %+v", name, rr)
+				}
+			}
+		})
 	}
 }

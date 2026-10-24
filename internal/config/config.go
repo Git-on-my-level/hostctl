@@ -353,6 +353,7 @@ type Storage struct {
 		// evaluation deadline; EvaluationWorkers sizes its read-only pool.
 		EvaluationTimeoutSeconds *int `json:"evaluation_timeout_seconds,omitempty"`
 		EvaluationWorkers        *int `json:"evaluation_workers,omitempty"`
+		SharedDiscoveryReaders   *int `json:"shared_discovery_readers,omitempty"`
 		// SelectionOrder is optional for backwards compatibility.  An empty
 		// value keeps the original deterministic path order; the planner may
 		// opt into a pressure-time largest-candidate order explicitly.
@@ -769,8 +770,8 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		}
 	} else {
 		requireKeys(c, automatic, "/automatic", "max_items", "max_bytes_gib")
-		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib", "planning_timeout_seconds", "evaluation_timeout_seconds", "evaluation_workers", "selection_order")
-		checkIntegers(c, automatic, "/automatic", "max_items", "planning_timeout_seconds", "evaluation_timeout_seconds", "evaluation_workers")
+		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib", "planning_timeout_seconds", "evaluation_timeout_seconds", "evaluation_workers", "shared_discovery_readers", "selection_order")
+		checkIntegers(c, automatic, "/automatic", "max_items", "planning_timeout_seconds", "evaluation_timeout_seconds", "evaluation_workers", "shared_discovery_readers")
 		if value, present := automatic["planning_timeout_seconds"]; present && value == nil {
 			c.add("config_type_invalid", "planning timeout must be an integer", "/automatic/planning_timeout_seconds", nil)
 		}
@@ -780,6 +781,10 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		if value, present := automatic["evaluation_workers"]; present && value == nil {
 			c.add("config_type_invalid", "evaluation workers must be an integer", "/automatic/evaluation_workers", nil)
 		}
+		if value, present := automatic["shared_discovery_readers"]; present && value == nil {
+			c.add("config_type_invalid", "shared discovery readers must be an integer", "/automatic/shared_discovery_readers", nil)
+		}
+
 		checkNumbers(c, automatic, "/automatic", "max_bytes_gib")
 		if value, present := automatic["selection_order"]; present {
 			order, ok := value.(string)
@@ -1350,6 +1355,11 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		v := *s.Automatic.EvaluationWorkers
 		check(v < 1 || v > 8, "config_value_out_of_range", "automatic evaluation workers must be between 1 and 8", "/automatic/evaluation_workers", v)
 	}
+	if s.Automatic.SharedDiscoveryReaders != nil {
+		v := *s.Automatic.SharedDiscoveryReaders
+		check(v < 1 || v > 16, "config_value_out_of_range", "shared discovery readers must be between 1 and 16", "/automatic/shared_discovery_readers", v)
+	}
+
 	if s.Supervisor != nil {
 		if s.Supervisor.ResourcePriority != nil {
 			v := *s.Supervisor.ResourcePriority
@@ -2217,4 +2227,12 @@ func (s *Storage) CleanupGoalFreeGiB() float64 {
 		return *s.Headroom.GoalFreeGiB
 	}
 	return s.Headroom.TargetFreeGiB
+}
+
+// SharedDiscoveryReaders is the per-group I/O bound, independent of class workers.
+func (s *Storage) SharedDiscoveryReaders() int {
+	if s != nil && s.Automatic.SharedDiscoveryReaders != nil {
+		return *s.Automatic.SharedDiscoveryReaders
+	}
+	return 4
 }

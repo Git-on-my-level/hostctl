@@ -31,3 +31,19 @@ func TestAutomaticEvaluationBoundsDefaultAndOverride(t *testing.T) {
 		t.Fatalf("prescribed workers = %d, want 4", got)
 	}
 }
+
+func TestSharedDiscoveryReadersDefaultAndOverride(t *testing.T) {
+	var absent *config.Storage
+	if got := absent.SharedDiscoveryReaders(); got != 4 {
+		t.Fatalf("nil readers = %d", got)
+	}
+	storage := &config.Storage{}
+	if got := storage.SharedDiscoveryReaders(); got != 4 {
+		t.Fatalf("omitted readers = %d", got)
+	}
+	readers := 16
+	storage.Automatic.SharedDiscoveryReaders = &readers
+	if got := storage.SharedDiscoveryReaders(); got != readers {
+		t.Fatalf("prescribed readers = %d", got)
+	}
+}

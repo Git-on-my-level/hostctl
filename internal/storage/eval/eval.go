@@ -190,6 +190,7 @@ type TraversalEvidence struct {
 
 type RootReport struct {
 	DiscoveryGroupID       string             `json:"discovery_group_id,omitempty"`
+	DiscoveryReaders       int                `json:"discovery_readers,omitempty"`
 	DiscoveryBudgetSeconds float64            `json:"discovery_budget_seconds,omitempty"`
 	DiscoveryComplete      bool               `json:"discovery_complete"`
 	ExcludedEntries        int                `json:"excluded_entries"`
@@ -452,6 +453,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		if sharing {
 			rr.DiscoveryGroupID = shared.group
 			rr.DiscoveryBudgetSeconds = shared.budget.Seconds()
+			rr.DiscoveryReaders = shared.readers
 			if shared.err != nil {
 				rr.Status, report.State = "indeterminate", "indeterminate"
 				rr.Error = explainBoundError("discovery", shared.err).Error()
