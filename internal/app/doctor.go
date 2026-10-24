@@ -1,6 +1,8 @@
 package app
 
 import (
+	"reflect"
+	"slices"
 	"sort"
 
 	"hostctl/internal/configsource"
@@ -160,7 +162,13 @@ func (a *App) runDoctor(request Request, envelope contract.Envelope) (contract.E
 		// relays them rather than inventing its own remediation vocabulary.
 		envelope.NextActions = append(envelope.NextActions, subEnvelope.NextActions...)
 		for _, warning := range subEnvelope.Warnings {
-			envelope.Warnings = append(envelope.Warnings, contract.Warn(warning.Code, warning.Message, warning.Details))
+			// Shared source warnings recur across the fan-out. Keep different
+			// evidence, but relay an identical observation only once.
+			if !slices.ContainsFunc(envelope.Warnings, func(existing contract.Message) bool {
+				return reflect.DeepEqual(existing, warning)
+			}) {
+				envelope.Warnings = append(envelope.Warnings, contract.Warn(warning.Code, warning.Message, warning.Details))
+			}
 		}
 		if row.State == "unhealthy" || row.State == "unavailable" {
 			envelope.NextActions = append(envelope.NextActions, contract.Message{

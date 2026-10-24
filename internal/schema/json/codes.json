@@ -1108,6 +1108,11 @@
       "meaning": "The config source checkout has uncommitted or untracked changes, so the prescription's provenance cannot be proven.",
       "remediation": "Commit or discard the local changes in the config source checkout, then re-run the command."
     },
+    "config_source_linked_worktrees": {
+      "kind": "warning",
+      "meaning": "The managed checkout has additional registered worktrees sharing its refs. Other agents can mutate shared refs through fetches; verified private provenance remains authoritative.",
+      "remediation": "Use a separate clone for development. Inspect git worktree list --porcelain in the managed checkout and arrange with the owners to retire linked worktrees; do not remove another agent's worktree."
+    },
     "config_source_non_fast_forward": {
       "kind": "error",
       "meaning": "config source update refused because the fetched reviewed ref does not fast-forward the managed checkout.",
@@ -1145,6 +1150,11 @@
       "kind": "error",
       "meaning": "config source init refused because the supplied ref is not a valid Git ref name.",
       "remediation": "Re-run `hostctl config source init` with a valid ref name, for example refs/heads/main or a tag name."
+    },
+    "config_source_reserved_ref_collision": {
+      "kind": "warning",
+      "meaning": "The cached origin/hostctl-reviewed ref occupies the reserved legacy marker name. It may be a legacy marker or a colliding remote branch; read-only inspection cannot establish remote branch presence or freshness.",
+      "remediation": "Use hostctl config source update to migrate only a legacy marker matching the applied state. Inspect the remote separately before arranging to rename a colliding branch; restore mismatched legacy provenance only from independently reviewed evidence."
     },
     "config_source_reviewed_ref_mismatch": {
       "kind": "config_diagnostic",
