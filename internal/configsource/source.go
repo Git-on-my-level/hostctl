@@ -595,7 +595,9 @@ func WriteState(paths Paths, state State) error {
 func fetchRef(ctx context.Context, checkout, ref string) (string, error) {
 	// An empty refmap suppresses remote.origin.fetch, including opportunistic
 	// remote-tracking updates. Resolve the explicit destination, not FETCH_HEAD.
-	if err := runGit(ctx, checkout, "fetch", "--no-tags", "--refmap=", "origin", "+"+ref+":"+reviewedRef); err != nil {
+	// --no-prune overrides a host's fetch.prune/remote.origin.prune, which would
+	// otherwise delete this explicit destination ref during the same fetch.
+	if err := runGit(ctx, checkout, "fetch", "--no-tags", "--no-prune", "--refmap=", "origin", "+"+ref+":"+reviewedRef); err != nil {
 		return "", fmt.Errorf("fetch reviewed ref %q: %w", ref, err)
 	}
 	commit, err := gitOutput(ctx, checkout, "rev-parse", "--verify", reviewedRef+"^{commit}")
