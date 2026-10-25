@@ -268,3 +268,26 @@ func TestReviewedAnnotatedTagStoresCommitAndFetchesOnlySelectedRef(t *testing.T)
 		t.Fatalf("init fetched refs beyond private reviewed marker: refs=%q err=%v", refs, err)
 	}
 }
+
+// A host whose git config prunes on fetch (fetch.prune or remote.<name>.prune)
+// must not lose the private marker: with an explicit refspec and an empty
+// refmap, a pruning fetch deletes its own destination ref.
+func TestReviewedRefSurvivesPruneOnFetchConfig(t *testing.T) {
+	for _, key := range []string{"fetch.prune", "remote.origin.prune"} {
+		t.Run(key, func(t *testing.T) {
+			remote := newRemote(t, "linux:ONE")
+			paths := testPaths(filepath.Join(t.TempDir(), "managed"))
+			if _, err := Init(paths, remote, "main", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			git(t, paths.Checkout, "config", key, "true")
+			git(t, remote, "commit", "--allow-empty", "-m", "reviewed advance")
+			next := refValue(t, remote, "HEAD")
+			updated, err := Update(paths, time.Now())
+			if err != nil || !updated.InSync {
+				t.Fatalf("update with %s=true: %+v %v", key, updated, err)
+			}
+			assertReadyReviewed(t, paths, next)
+		})
+	}
+}
