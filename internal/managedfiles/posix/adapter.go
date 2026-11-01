@@ -16,7 +16,13 @@ import (
 	managedconfig "hostctl/internal/managedfiles/config"
 )
 
-type Adapter struct{ Platform string }
+// Adapter observes managed-file references with unprivileged POSIX reads.
+// RootUID is the owner a root-owned copy must have; its zero value is root,
+// and tests substitute their own uid because they cannot create root files.
+type Adapter struct {
+	Platform string
+	RootUID  uint32
+}
 
 func New(platform string) *Adapter { return &Adapter{Platform: platform} }
 
@@ -41,13 +47,25 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"source_confinement": managedfiles.Implementation("os_root_no_escape", "managed-files-root-confinement@1"),
 			"observed_symlinks":  managedfiles.Implementation("refused", "managed-files-source-component-lstat@1"),
 			"race_detection":     managedfiles.Implementation("source_identity_before_after", "managed-files-source-race@1"),
-			"network_access":     managedfiles.Implementation(false, "managed-files-read-no-network@1"),
-			"mutation":           managedfiles.Implementation(false, "managed-files-read-no-mutation@1"),
+			// A root-owned copy is verified by unprivileged reads. Owner, mode,
+			// ACL and ancestor ownership come from a pinned no-follow walk; bytes
+			// come from a no-follow open that must be the inode fstatat saw. An
+			// unreadable copy or ACL is indeterminate, never current.
+			"copy_target_identity": managedfiles.Implementation("pinned_openat_chain_owner_mode_acl_and_nofollow_sha256", "managed-files-copy-verify@2"),
+			"copy_acl_inspection":  managedfiles.Implementation(aclInspection, "managed-files-copy-acl@1"),
+			// The ancestor chain is held open while the target is examined and
+			// every path is re-lstat'ed after hashing, so a swap during the
+			// observation is indeterminate. A change after it returns is not seen.
+			"copy_observation_window": managedfiles.Implementation("point_in_time_pinned_chain_rechecked_after_read", "managed-files-copy-verify@2"),
+			"copy_privilege":          managedfiles.Implementation("unprivileged_read_only", "managed-files-copy-verify@1"),
+			"network_access":          managedfiles.Implementation(false, "managed-files-read-no-network@1"),
+			"mutation":                managedfiles.Implementation(false, "managed-files-read-no-mutation@1"),
 		}),
 		"managed_file_plan": capability(map[string]contract.Constraint{
 			"frozen_preconditions": managedfiles.Implementation("source_target_parent_identity", "managed-files-plan-binding@1"),
 			"parent_gate":          managedfiles.Implementation("owner_not_group_or_world_writable", "managed-files-parent-gate@1"),
 			"collision_policy":     managedfiles.Implementation("refuse_non_symlink", "managed-files-collision-refusal@1"),
+			"copy_target_policy":   managedfiles.Implementation("verify_only_deferred_to_privileged_install_authority", "managed-files-copy-verify-only@1"),
 			"network_access":       managedfiles.Implementation(false, "managed-files-plan-no-network@1"),
 			"mutation":             managedfiles.Implementation(false, "managed-files-plan-read-only@1"),
 		}),
@@ -55,6 +73,7 @@ func (a *Adapter) Capabilities(now time.Time) contract.CapabilitySet {
 			"class_lock":          managedfiles.Implementation("preprovisioned_exclusive_inode", "managed-files-lock@1"),
 			"source_revalidation": managedfiles.Implementation("exact_sha256_before_mutation", "managed-files-source-recheck@1"),
 			"atomic_replacement":  managedfiles.Implementation("same_parent_symlink_rename", "managed-files-atomic-link@1"),
+			"copy_target_writes":  managedfiles.Implementation("never", "managed-files-copy-verify-only@1"),
 			"receipt":             managedfiles.Implementation("durable_owner_only_state_machine", "managed-files-receipt@1"),
 			"network_access":      managedfiles.Implementation(false, "managed-files-apply-no-network@1"),
 			"mutation":            managedfiles.Implementation(true, "managed-files-apply-mutation@1"),
@@ -146,6 +165,9 @@ func (a *Adapter) Inspect(config *managedconfig.Config, reference managedconfig.
 	if digest != reference.Source.SHA256 {
 		observation.State = "source_drift"
 		return observation
+	}
+	if reference.Target.VerifyOnly() {
+		return a.inspectCopy(observation, reference)
 	}
 	targetInfo, err := os.Lstat(reference.Target.Path)
 	if err != nil {

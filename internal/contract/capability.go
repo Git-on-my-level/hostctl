@@ -92,9 +92,9 @@ var PackageBaselines = map[string][]string{
 
 var ManagedFileBaselines = map[string][]string{
 	"managed_file_list":    {"enumeration_scope", "source_authority", "network_access", "mutation"},
-	"managed_file_status":  {"source_identity", "target_identity", "source_confinement", "observed_symlinks", "race_detection", "network_access", "mutation"},
-	"managed_file_plan":    {"frozen_preconditions", "parent_gate", "collision_policy", "network_access", "mutation"},
-	"managed_file_apply":   {"class_lock", "source_revalidation", "atomic_replacement", "receipt", "network_access", "mutation"},
+	"managed_file_status":  {"source_identity", "target_identity", "source_confinement", "observed_symlinks", "race_detection", "copy_target_identity", "copy_acl_inspection", "copy_observation_window", "copy_privilege", "network_access", "mutation"},
+	"managed_file_plan":    {"frozen_preconditions", "parent_gate", "collision_policy", "copy_target_policy", "network_access", "mutation"},
+	"managed_file_apply":   {"class_lock", "source_revalidation", "atomic_replacement", "copy_target_writes", "receipt", "network_access", "mutation"},
 	"managed_file_reverse": {"class_lock", "exact_prior_state", "receipt", "reverse_order", "network_access", "mutation"},
 }
 
@@ -102,6 +102,7 @@ var ServiceBaselines = map[string][]string{
 	"service_list":          {"authority", "enumeration_scope", "network_access", "mutation"},
 	"service_state":         {"attribute_source", "activity_semantics", "absence_semantics", "prompt_risk", "network_access", "mutation"},
 	"service_diagnostics":   {"identity_source", "version_source", "scheduling_source", "health_scope", "network_access", "mutation"},
+	"system_service_state":  {"authority", "privilege", "attribute_source", "absence_semantics", "program_integrity_verified", "lifecycle_mutation", "recovery_privilege", "network_access", "mutation"},
 	"application_readiness": {"receipt_schema", "workload_readiness", "external_effect_verified", "pid_reuse_check", "network_access", "mutation", "receipt_command_execution"},
 }
 

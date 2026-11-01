@@ -9,12 +9,13 @@
     "native_inspection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["state", "inspect_argv", "recovery_argv", "recovery_executed", "evidence"],
+      "required": ["state", "inspect_argv", "recovery_argv", "recovery_executed", "recovery_privilege", "evidence"],
       "properties": {
         "state": {"enum": ["present", "unavailable"]},
         "inspect_argv": {"type": "array", "items": {"type": "string"}},
         "recovery_argv": {"type": "array", "items": {"type": "string"}},
         "recovery_executed": {"const": false},
+        "recovery_privilege": {"enum": ["user", "root", "not_applicable"]},
         "evidence": {"type": "string", "minLength": 1}
       }
     },

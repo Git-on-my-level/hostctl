@@ -11,6 +11,27 @@
     "capabilities": {"type": "object"}
   },
   "$defs": {
+    "copy": {
+      "description": "Present only for a verify-only root_owned_copy target. hostctl reads it unprivileged and never writes it.",
+      "type": "object", "additionalProperties": false,
+      "required": ["expected_owner", "expected_mode", "observed_type", "observed_owner_uid", "observed_mode", "observed_digest", "observed_bytes", "content_state", "acl_state", "parent_chain", "unsafe_parent", "unsafe_reason", "mismatches", "install_authority"],
+      "properties": {
+        "expected_owner": {"const": "root"},
+        "expected_mode": {"type": "string", "pattern": "^0[0-7]{3}$"},
+        "observed_type": {"enum": ["regular_file", "symlink", "directory", "other", null]},
+        "observed_owner_uid": {"type": ["integer", "null"], "minimum": 0},
+        "observed_mode": {"type": ["string", "null"], "pattern": "^[0-7]{4}$"},
+        "observed_digest": {"type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$"},
+        "observed_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "content_state": {"enum": ["match", "differs", "unreadable", "not_read"]},
+        "acl_state": {"enum": ["none", "no_unsafe_grant", "unsafe_grant", "bounded_by_mode_mask", "not_read"]},
+        "parent_chain": {"enum": ["safe", "unsafe", "missing", "not_checked"]},
+        "unsafe_parent": {"type": ["string", "null"]},
+        "unsafe_reason": {"enum": ["symlink", "not_directory", "owner", "group_or_world_write", "acl", null]},
+        "mismatches": {"type": "array", "uniqueItems": true, "items": {"enum": ["type", "owner", "acl", "parent", "mode", "content"]}},
+        "install_authority": {"const": "privileged_external"}
+      }
+    },
     "reference": {
       "type": "object", "additionalProperties": false,
       "required": ["name", "description", "observation"],
@@ -21,14 +42,15 @@
           "type": "object", "additionalProperties": false,
           "required": ["state", "source_path", "target_path", "expected_digest", "observed_digest", "source_bytes", "observed_link", "indeterminate_by"],
           "properties": {
-            "state": {"enum": ["current", "absent", "wrong_link", "collision", "source_missing", "source_drift", "indeterminate"]},
+            "state": {"enum": ["current", "absent", "wrong_link", "collision", "source_missing", "source_drift", "stale_copy", "wrong_owner", "wrong_mode", "unsafe_parent", "unsafe_acl", "indeterminate"]},
             "source_path": {"type": "string"},
             "target_path": {"type": "string"},
             "expected_digest": {"type": "string"},
             "observed_digest": {"type": ["string", "null"]},
             "source_bytes": {"type": ["integer", "null"]},
             "observed_link": {"type": ["string", "null"]},
-            "indeterminate_by": {"type": ["string", "null"]}
+            "indeterminate_by": {"type": ["string", "null"]},
+            "copy": {"$ref": "#/$defs/copy"}
           }
         }
       }

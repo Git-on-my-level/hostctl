@@ -198,17 +198,8 @@ func validate(config *Config) error {
 		if !safeUnit(reference.Authority.Name) {
 			return &Error{Code: "services_config_authority_invalid", Path: path + "/authority/name", Err: errors.New("authority name must be one safe unit label")}
 		}
-		if config.Manager == "launchd_user" && reference.Authority.Kind != "agent" {
-			return &Error{Code: "services_config_authority_invalid", Path: path + "/authority/kind", Err: errors.New("launchd_user references require kind agent")}
-		}
-		if config.Manager == "launchd_user" && reference.Authority.Domain != "" && reference.Authority.Domain != "gui" && reference.Authority.Domain != "user" {
-			return &Error{Code: "services_config_authority_invalid", Path: path + "/authority/domain", Err: errors.New("launchd_user authority domain must be gui or user")}
-		}
-		if config.Manager == "systemd_user" && reference.Authority.Kind != "service" {
-			return &Error{Code: "services_config_authority_invalid", Path: path + "/authority/kind", Err: errors.New("systemd_user references require kind service")}
-		}
-		if config.Manager == "systemd_user" && reference.Authority.Domain != "" {
-			return &Error{Code: "services_config_authority_invalid", Path: path + "/authority/domain", Err: errors.New("systemd_user references do not select a launchd domain")}
+		if err := validateAuthority(config.Manager, reference.Authority, path+"/authority"); err != nil {
+			return err
 		}
 		if reference.Expect != "loaded" && reference.Expect != "running" {
 			return &Error{Code: "services_config_expect_invalid", Path: path + "/expect", Err: errors.New("expect must be loaded or running")}
@@ -237,6 +228,37 @@ func validate(config *Config) error {
 			return &Error{Code: "services_config_authority_duplicate", Path: path + "/authority", Err: fmt.Errorf("authority identity duplicates reference %s", prior)}
 		}
 		units[authorityIdentity] = name
+	}
+	return nil
+}
+
+// validateAuthority admits exactly one launchd namespace per kind. A user
+// agent lives in the gui or user domain; a daemon lives only in the system
+// domain, where an unprivileged caller may read its state but never change it.
+// Kind and domain must agree so that a reviewer can tell from the prescription
+// alone which supervisor namespace, and which privilege, the reference names.
+func validateAuthority(manager string, authority Authority, path string) error {
+	switch manager {
+	case "launchd_user":
+		switch authority.Kind {
+		case "agent":
+			if authority.Domain != "" && authority.Domain != "gui" && authority.Domain != "user" {
+				return &Error{Code: "services_config_authority_invalid", Path: path + "/domain", Err: errors.New("launchd agent authority domain must be gui or user")}
+			}
+		case "daemon":
+			if authority.Domain != "system" {
+				return &Error{Code: "services_config_authority_invalid", Path: path + "/domain", Err: errors.New("launchd daemon authority requires the explicit system domain")}
+			}
+		default:
+			return &Error{Code: "services_config_authority_invalid", Path: path + "/kind", Err: errors.New("launchd_user references require kind agent or daemon")}
+		}
+	case "systemd_user":
+		if authority.Kind != "service" {
+			return &Error{Code: "services_config_authority_invalid", Path: path + "/kind", Err: errors.New("systemd_user references require kind service")}
+		}
+		if authority.Domain != "" {
+			return &Error{Code: "services_config_authority_invalid", Path: path + "/domain", Err: errors.New("systemd_user references do not select a domain; system-manager observation is not supported by this adapter")}
+		}
 	}
 	return nil
 }

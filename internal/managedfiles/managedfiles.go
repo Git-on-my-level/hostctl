@@ -16,6 +16,34 @@ type Observation struct {
 	SourceBytes     *int64  `json:"source_bytes"`
 	ObservedLink    *string `json:"observed_link"`
 	IndeterminateBy *string `json:"indeterminate_by"`
+	// Copy is present only for verify-only root-owned copy targets.
+	Copy *CopyObservation `json:"copy,omitempty"`
+}
+
+// CopyObservation is the observed identity of a root-owned copy target.
+// Mismatches lists every attribute that differs from the prescription, so the
+// single State never hides a second drift, including an unsafe parent behind
+// an absent target. ContentState is "unreadable" when the bytes could not be
+// read; hostctl never escalates to read them. ACLState is the target's ACL
+// classification: none, no_unsafe_grant or unsafe_grant on Darwin,
+// bounded_by_mode_mask on Linux, and not_read when the target was not reached.
+// UnsafeReason names why UnsafeParent failed: symlink, not_directory, owner,
+// group_or_world_write or acl.
+type CopyObservation struct {
+	ExpectedOwner    string   `json:"expected_owner"`
+	ExpectedMode     string   `json:"expected_mode"`
+	ObservedType     *string  `json:"observed_type"`
+	ObservedOwnerUID *uint32  `json:"observed_owner_uid"`
+	ObservedMode     *string  `json:"observed_mode"`
+	ObservedDigest   *string  `json:"observed_digest"`
+	ObservedBytes    *int64   `json:"observed_bytes"`
+	ContentState     string   `json:"content_state"`
+	ACLState         string   `json:"acl_state"`
+	ParentChain      string   `json:"parent_chain"`
+	UnsafeParent     *string  `json:"unsafe_parent"`
+	UnsafeReason     *string  `json:"unsafe_reason"`
+	Mismatches       []string `json:"mismatches"`
+	InstallAuthority string   `json:"install_authority"`
 }
 
 type Adapter interface {

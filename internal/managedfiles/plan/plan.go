@@ -45,6 +45,24 @@ type Action struct {
 	Prior           PriorTarget `json:"prior_target"`
 }
 
+// PrivilegedInstall names a verify-only target whose observed state differs
+// from the prescription. The plan never acts on it: repairing a root-owned copy
+// is the privileged install authority's job, and hostctl does not acquire root.
+type PrivilegedInstall struct {
+	Name         string   `json:"name"`
+	TargetPath   string   `json:"target_path"`
+	State        string   `json:"state"`
+	Mismatches   []string `json:"mismatches"`
+	UnsafeParent *string  `json:"unsafe_parent"`
+}
+
+// CopyDriftStates are the observed states of a root-owned copy that a
+// privileged reinstall from the reviewed source would repair.
+var CopyDriftStates = map[string]bool{"absent": true, "stale_copy": true, "wrong_owner": true, "wrong_mode": true, "unsafe_parent": true, "unsafe_acl": true, "collision": true}
+
+// CopyMismatches is the closed vocabulary of copy.mismatches.
+var CopyMismatches = map[string]bool{"type": true, "owner": true, "acl": true, "parent": true, "mode": true, "content": true}
+
 type ConfigBinding struct {
 	Source string  `json:"source"`
 	Digest string  `json:"digest"`
@@ -65,7 +83,10 @@ type Artifact struct {
 	AlreadyCurrentCount int           `json:"already_current_count"`
 	DeferredCount       int           `json:"deferred_count"`
 	Actions             []Action      `json:"actions"`
-	Digest              string        `json:"digest"`
+	// PrivilegedInstallRequired is omitted when empty so that plans without
+	// verify-only targets keep their prior canonical bytes.
+	PrivilegedInstallRequired []PrivilegedInstall `json:"privileged_install_required,omitempty"`
+	Digest                    string              `json:"digest"`
 }
 
 type BuildInput struct {
@@ -97,6 +118,25 @@ func Build(input BuildInput) (Artifact, error) {
 		observation, ok := input.Observations[reference.Name]
 		if !ok {
 			return Artifact{}, fmt.Errorf("reference %s was not observed", reference.Name)
+		}
+		if reference.Target.VerifyOnly() {
+			switch {
+			case observation.State == "current":
+				artifact.AlreadyCurrentCount++
+			case observation.State == "source_drift" || observation.State == "source_missing":
+				artifact.DeferredCount++
+			case CopyDriftStates[observation.State]:
+				artifact.DeferredCount++
+				install := PrivilegedInstall{Name: reference.Name, TargetPath: reference.Target.Path, State: observation.State, Mismatches: []string{}}
+				if observation.Copy != nil {
+					install.Mismatches = append(install.Mismatches, observation.Copy.Mismatches...)
+					install.UnsafeParent = observation.Copy.UnsafeParent
+				}
+				artifact.PrivilegedInstallRequired = append(artifact.PrivilegedInstallRequired, install)
+			default:
+				return Artifact{}, fmt.Errorf("reference %s state %s is not safe to plan", reference.Name, observation.State)
+			}
+			continue
 		}
 		switch observation.State {
 		case "current":
@@ -187,6 +227,23 @@ func ValidateShape(artifact Artifact) error {
 		return errors.New("plan binding or counts are invalid")
 	}
 	seenNames, seenTargets := map[string]bool{}, map[string]bool{}
+	if len(artifact.PrivilegedInstallRequired) > artifact.DeferredCount {
+		return errors.New("plan privileged installs exceed deferred count")
+	}
+	for _, install := range artifact.PrivilegedInstallRequired {
+		if !validName(install.Name) || !cleanAbsolute(install.TargetPath) || !CopyDriftStates[install.State] || install.Mismatches == nil || seenNames[install.Name] || seenTargets[install.TargetPath] {
+			return fmt.Errorf("plan privileged install %q is invalid", install.Name)
+		}
+		for _, mismatch := range install.Mismatches {
+			if !CopyMismatches[mismatch] {
+				return fmt.Errorf("plan privileged install %q has unknown mismatch %q", install.Name, mismatch)
+			}
+		}
+		if install.UnsafeParent != nil && !cleanAbsolute(*install.UnsafeParent) {
+			return fmt.Errorf("plan privileged install %q has an invalid unsafe parent", install.Name)
+		}
+		seenNames[install.Name], seenTargets[install.TargetPath] = true, true
+	}
 	for _, action := range artifact.Actions {
 		if !validName(action.Name) || !cleanAbsolute(action.SourcePath) || !cleanAbsolute(action.TargetPath) || action.DesiredLinkText != action.SourcePath || !ValidDigest(action.SourceSHA256) || !validIdentity(action.Parent) || seenNames[action.Name] || seenTargets[action.TargetPath] {
 			return fmt.Errorf("plan action %q is invalid", action.Name)

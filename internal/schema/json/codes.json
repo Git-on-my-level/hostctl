@@ -1719,6 +1719,46 @@
       "kind": "config_diagnostic",
       "meaning": "Managed config provenance could not be inspected because a filesystem read or local Git probe failed.",
       "remediation": "Restore read/search access and local Git execution, or retry outside a restrictive sandbox. Inspect the underlying diagnostic; do not treat a failed probe as an origin mismatch."
+    },
+    "managed_file_copy_absent": {
+      "kind": "finding",
+      "meaning": "A prescribed root-owned copy target is absent while its reviewed source is valid.",
+      "remediation": "Rerun the reviewed privileged installer for this target from the current reviewed source as root, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
+    },
+    "managed_file_copy_stale": {
+      "kind": "finding",
+      "meaning": "A root-owned copy target's bytes differ from the reviewed source SHA-256, typically after a source change that was not reinstalled.",
+      "remediation": "Rerun the reviewed privileged installer for this target from the current reviewed source as root, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
+    },
+    "managed_file_copy_wrong_owner": {
+      "kind": "finding",
+      "meaning": "A root-owned copy target is not owned by root, so an unprivileged user may be able to change code or configuration that root uses.",
+      "remediation": "Rerun the reviewed privileged installer for this target from the current reviewed source as root, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
+    },
+    "managed_file_copy_wrong_mode": {
+      "kind": "finding",
+      "meaning": "A root-owned copy target's permission bits differ from the prescribed mode.",
+      "remediation": "Rerun the reviewed privileged installer for this target from the current reviewed source as root, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
+    },
+    "managed_file_copy_unsafe_parent": {
+      "kind": "finding",
+      "meaning": "An ancestor directory of a root-owned copy target is a symlink, is not owned by root, is group or world writable, or (on Darwin) carries an ACL entry granting a non-root principal write-class rights, so the copy could be replaced without root.",
+      "remediation": "Rerun the reviewed privileged installer for this target from the current reviewed source as root, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
+    },
+    "managed_file_copy_unsafe_acl": {
+      "kind": "finding",
+      "meaning": "A root-owned copy target carries an ACL entry granting a principal other than the root user write, append, attribute, security, ownership or delete rights that its mode bits do not show (Darwin).",
+      "remediation": "Remove the ACL entry (chmod -N as root) or rerun the reviewed privileged installer, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
+    },
+    "managed_file_copy_wrong_type": {
+      "kind": "finding",
+      "meaning": "A root-owned copy target exists but is not a regular file (for example a symlink or directory).",
+      "remediation": "Rerun the reviewed privileged installer for this target from the current reviewed source as root, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
+    },
+    "managed_file_privileged_install_required": {
+      "kind": "warning",
+      "meaning": "A managed-files plan deferred one or more verify-only root-owned copy targets that differ from the prescription; the plan contains no action for them.",
+      "remediation": "Rerun the reviewed privileged installer for this target from the current reviewed source as root, then re-run hostctl managed-files doctor. hostctl verifies root-owned copies unprivileged and never writes them."
     }
   }
 }

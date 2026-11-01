@@ -120,8 +120,8 @@
             "properties": {
               "name": {"type": "string"},
               "authority_name": {"type": "string"},
-              "authority_kind": {"enum": ["agent", "service"]},
-              "authority_domain": {"enum": ["gui", "user", null]},
+              "authority_kind": {"enum": ["agent", "daemon", "service"]},
+              "authority_domain": {"enum": ["gui", "user", "system", null]},
               "orientation": {"$ref": "https://hostctl.dev/schema/service-orientation.schema.json"}
             }
           }

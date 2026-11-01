@@ -35,13 +35,28 @@
             }
           },
           "target": {
-            "type": "object", "additionalProperties": false,
-            "required": ["path", "kind", "link_style"],
-            "properties": {
-              "path": {"type": "string", "minLength": 1},
-              "kind": {"const": "symlink"},
-              "link_style": {"const": "absolute"}
-            }
+            "oneOf": [
+              {
+                "type": "object", "additionalProperties": false,
+                "required": ["path", "kind", "link_style"],
+                "properties": {
+                  "path": {"type": "string", "minLength": 1},
+                  "kind": {"const": "symlink"},
+                  "link_style": {"const": "absolute"}
+                }
+              },
+              {
+                "description": "Verify-only: a privileged install authority copies the reviewed source here; hostctl checks type, owner, mode, bytes and ancestors and never writes it.",
+                "type": "object", "additionalProperties": false,
+                "required": ["path", "kind", "owner", "mode"],
+                "properties": {
+                  "path": {"type": "string", "minLength": 1},
+                  "kind": {"const": "root_owned_copy"},
+                  "owner": {"const": "root"},
+                  "mode": {"type": "string", "pattern": "^0[0-7][0145][0145]$"}
+                }
+              }
+            ]
           },
           "expect": {"const": "current"},
           "description": {"type": "string", "minLength": 1}
