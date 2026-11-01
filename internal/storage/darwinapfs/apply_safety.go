@@ -660,6 +660,12 @@ func (a *Adapter) probeWorktreeIgnoredContent(ctx context.Context, path string, 
 	return a.probeWorktreeIgnoredContentCollect(ctx, path, registration, ignoredCopies, nil)
 }
 func (a *Adapter) probeWorktreeIgnoredContentCollect(ctx context.Context, path string, registration vcsgit.Registration, ignoredCopies bool, files map[string][]byte) model.ApplySafety {
+	return a.probeWorktreeIgnoredContentDisposable(ctx, path, registration, ignoredCopies, files, nil)
+}
+
+// probeWorktreeIgnoredContentDisposable also lists, when disposable is non-nil,
+// every leaf the disposal policy admitted, in admission order.
+func (a *Adapter) probeWorktreeIgnoredContentDisposable(ctx context.Context, path string, registration vcsgit.Registration, ignoredCopies bool, files map[string][]byte, disposable *[]string) model.ApplySafety {
 	var allow ignoredCopyAllowance
 	if ignoredCopies {
 		allow = primaryCopyAllowance(ctx, path, registration)
@@ -667,7 +673,7 @@ func (a *Adapter) probeWorktreeIgnoredContentCollect(ctx context.Context, path s
 	salvageFailure := safeApply()
 	allow = salvageAllowance(ctx, path, allow, files, &salvageFailure)
 	var discarded model.IgnoredDiscardCounts
-	allow = disposalAllowance(ctx, path, allow, &salvageFailure, &discarded)
+	allow = disposalAllowance(ctx, path, allow, &salvageFailure, &discarded, disposable)
 	ignored, verdict := a.gitPathsContext(ctx, path, ".", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
 	if !verdict.Safe {
 		return verdict
@@ -1939,4 +1945,11 @@ func permissionDiagnostic(stderr []byte, err error) bool {
 
 func unsafeApply(code, detail string) model.ApplySafety {
 	return model.ApplySafety{Safe: false, Code: code, Detail: detail}
+}
+
+// ProbeOpenHandles is the open-handle and cwd gate alone, for a target whose
+// content safety another authority already established (a retained recovery
+// or an artifact inside one). Unknown fails closed, as in every probe here.
+func (a *Adapter) ProbeOpenHandles(ctx context.Context, path string, directory bool) model.ApplySafety {
+	return a.probeOpenHandlesContext(ctx, path, directory)
 }

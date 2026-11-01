@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hostctl/internal/recovery"
 	"io"
 	"os"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"hostctl/internal/config"
@@ -55,6 +55,12 @@ type StorageAdapter interface {
 // platform whose apply contract is unavailable (notably Linux today) does not
 // have to pretend to implement destructive safety. A class_apply capability
 // may be supported only when the selected adapter implements this hook.
+// StorageGitObjectGarbageProber gates a file Git has just re-reported as
+// object-store garbage, where no work tree exists to probe.
+type StorageGitObjectGarbageProber interface {
+	ProbeGitObjectGarbageApplySafety(context.Context, string) model.ApplySafety
+}
+
 type StorageGeneratedFixtureProber interface {
 	ProbeGeneratedFixtureCredentials(context.Context, string, []config.GeneratedFixtureProof) model.ApplySafety
 	ProbeApplySafetyWithGeneratedFixtures(context.Context, string, []config.GeneratedFixtureProof) model.ApplySafety
@@ -62,6 +68,12 @@ type StorageGeneratedFixtureProber interface {
 
 type StorageApplySafetyProber interface {
 	ProbeApplySafety(string) model.ApplySafety
+}
+
+// StorageOpenHandleProber answers only whether anything holds the target
+// open. Recovery actions need exactly that and nothing more.
+type StorageOpenHandleProber interface {
+	ProbeOpenHandles(ctx context.Context, path string, directory bool) model.ApplySafety
 }
 
 // StorageWorktreeApplySafetyProber is the destroy-scope gate set. It is kept
@@ -123,8 +135,11 @@ type App struct {
 	// ApplyMeasure and ApplyRemoveDirectory are test seams for directory-unit
 	// measurement and recursive removal. Production leaves them nil.
 	// PlanMeasure is the matching planning-accounting seam; nil in production.
-	PlanMeasure          func(context.Context, string) (int64, error)
-	ApplyMeasure         func(context.Context, string, os.FileInfo, bool) (int64, error)
+	PlanMeasure  func(context.Context, string) (int64, error)
+	ApplyMeasure func(context.Context, string, os.FileInfo, bool) (int64, error)
+	// RecoveryAuthority is a test seam for the retained-recovery review
+	// authority; production uses the shipped anx reader.
+	RecoveryAuthority    func(config.RecoveryReview) recovery.Authority
 	ApplyRemoveDirectory func(context.Context, string) error
 	// ApplyBudget is an optional invocation budget used by fault-injection tests.
 	// Production derives item, byte, time, and probe ceilings from the frozen
@@ -192,6 +207,14 @@ type Request struct {
 // an adapter error, and a rule honoured at only the paths someone remembered is
 // the rule that produced the empty next_actions array it exists to prevent.
 func (a *App) Run(request Request) (contract.Envelope, int) {
+	switch request.Command {
+	case "storage.auto", "storage.judge", "config.source.update":
+		// The commands derived supervisor units run keep those units' logs
+		// bounded; rotation touches only the inode this process writes to.
+		if home, err := os.UserHomeDir(); err == nil {
+			supervisor.RotateOwnLogs(home, supervisor.DerivedLogLimitBytes)
+		}
+	}
 	envelope, exit := a.run(request)
 	ensureDoctorNextAction(&envelope, request.Command)
 	for i := range envelope.NextActions {
@@ -253,6 +276,7 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 	}
 	source, sourceStatus := a.resolveConfig(request.ConfigPath, hostIdentity.ID, now, requestConfigClass(request))
 	envelope := contract.NewEnvelope(request.Command, now, hostIdentity, source.Identity)
+	envelope.Warnings = append(envelope.Warnings, sourceStatus.Warnings...)
 	switch request.Command {
 	case "version":
 		envelope.Result = versionResult()
@@ -394,11 +418,11 @@ func (a *App) resolveConfig(explicit string, hostID *string, now time.Time, clas
 	}
 	paths, err := a.SourcePaths()
 	if err != nil {
-		status := configsource.Status{State: "malformed", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Diagnostics: []string{err.Error()}}
+		status := configsource.Status{State: "unavailable", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Diagnostics: []string{err.Error()}}
 		if explicit != "" {
 			return config.ResolveClass(explicit, hostID, now, class), status
 		}
-		return config.Source{Identity: contract.Config{State: "malformed", RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{{Code: "config_source_paths_unavailable", Message: "managed config source paths could not be resolved", Path: "/source"}}}}, status
+		return config.Source{Identity: contract.Config{State: "unavailable", RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{{Code: "config_source_paths_unavailable", Message: "managed config source paths could not be resolved", Path: "/source"}}}}, status
 	}
 	return config.ResolveWithManagedClass(explicit, hostID, now, paths, class)
 }
@@ -420,7 +444,9 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 	}
 	switch request.Command {
 	case "config.source.status":
-		envelope.Result = configsource.Inspect(paths, hostIdentity.ID)
+		status := configsource.Inspect(paths, hostIdentity.ID)
+		envelope.Result = status
+		envelope.Warnings = append(envelope.Warnings, status.Warnings...)
 		return envelope, contract.ExitOK
 	case "config.source.init":
 		if request.Plan {
@@ -432,6 +458,7 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 			return configSourceFailure(envelope, initErr)
 		}
 		envelope.Result = status
+		envelope.Warnings = append(envelope.Warnings, status.Warnings...)
 		return envelope, contract.ExitOK
 	case "config.source.update":
 		state, stateErr := configsource.ReadState(paths)
@@ -448,6 +475,7 @@ func (a *App) runConfigSource(request Request, hostIdentity contract.Host, now t
 			return configSourceFailure(envelope, updateErr)
 		}
 		envelope.Result = status
+		envelope.Warnings = append(envelope.Warnings, status.Warnings...)
 		return envelope, contract.ExitOK
 	default:
 		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "config source command is not implemented", nil)
@@ -584,6 +612,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 		pressure := storageeval.SelectPressure(first, storage)
 		planning = projectStoragePlan(storageplan.BuildInput{MeasureDirectory: a.PlanMeasure, HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements, a.Storage)
+		envelope.Warnings = append(envelope.Warnings, planning.RecoveryWarnings...)
 		if planning.AckErr != nil {
 			return envelope, acknowledgementRefusal(&envelope, planning.AckErr)
 		}
@@ -725,6 +754,8 @@ type storagePlanningProjection struct {
 	AckErr *review.Error
 	// Rejections are approved candidates this run declined to plan, per class.
 	Rejections map[string][]review.Rejection
+	// RecoveryWarnings report retained recoveries that could not be planned.
+	RecoveryWarnings []contract.Message
 }
 
 // projectStoragePlan is the sole answer to "what action set would be produced" for both
@@ -764,6 +795,9 @@ func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[strin
 		input.Acknowledgements, projection.Rejections = bindings, rejections
 	}
 	input.Reports = reports
+	if input.Recoveries == nil {
+		input.Recoveries, projection.RecoveryWarnings = recoveryTargets(input.Storage, input.Now)
+	}
 	artifact, err := storageplan.Build(input)
 	projection.Artifact, projection.Err = artifact, err
 	if err != nil {
@@ -1003,7 +1037,7 @@ func doctorResult(o model.Observation, growth model.Growth, storage *config.Stor
 	}
 	classList := make([]storageeval.Report, 0, len(classes))
 	for _, report := range classes {
-		classList = append(classList, report)
+		classList = append(classList, report.WithEvaluationMetrics())
 	}
 	sort.Slice(classList, func(i, j int) bool { return classList[i].Name < classList[j].Name })
 	if claimFindings := activeClaimFindings(classList); len(claimFindings) > 0 {
@@ -1134,12 +1168,31 @@ func intersectSortedStrings(left, right []string) []string {
 	return shared
 }
 
-// automaticClassEvaluationTimeout is the unattended parent deadline shared by
-// the two-worker class pool. It is independent of automatic.planning_timeout_seconds,
-// which still bounds plan projection only (SPEC default 120s). Doctor, plan,
-// and inventory do not inherit this parent: each class keeps its own evaluation
-// timeout. Exhaustion is reported as an incomplete evaluation, never as a partial plan.
+// automaticClassEvaluationTimeout is the default unattended parent deadline
+// shared by the class pool; automatic.evaluation_timeout_seconds overrides it.
+// It is independent of automatic.planning_timeout_seconds, which still bounds
+// plan projection only (SPEC default 120s). Doctor, plan, and inventory do not
+// inherit this parent: each class keeps its own evaluation timeout. Exhaustion
+// is reported as an incomplete evaluation, never as a partial plan.
 const automaticClassEvaluationTimeout = 15 * time.Minute
+
+// defaultClassEvaluationWorkers sizes the read-only class pool unless
+// automatic.evaluation_workers says otherwise.
+const defaultClassEvaluationWorkers = 2
+
+func automaticEvaluationTimeout(storage *config.Storage) time.Duration {
+	if storage != nil && storage.Automatic.EvaluationTimeoutSeconds != nil {
+		return time.Duration(*storage.Automatic.EvaluationTimeoutSeconds) * time.Second
+	}
+	return automaticClassEvaluationTimeout
+}
+
+func classEvaluationWorkers(storage *config.Storage) int {
+	if storage != nil && storage.Automatic.EvaluationWorkers != nil {
+		return *storage.Automatic.EvaluationWorkers
+	}
+	return defaultClassEvaluationWorkers
+}
 
 func evaluateClasses(storage *config.Storage, now time.Time) map[string]storageeval.Report {
 	return evaluateClassesWithPressure(storage, now, nil)
@@ -1172,7 +1225,7 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	if len(names) == 0 {
 		return reports
 	}
-	workers := 2
+	workers := classEvaluationWorkers(storage)
 	if len(names) < workers {
 		workers = len(names)
 	}
@@ -1201,31 +1254,13 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 		name   string
 		report storageeval.Report
 	}
-	jobs := make(chan string)
 	results := make(chan result, len(names))
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for name := range jobs {
-				storageeval.BeginScheduledClass(parent, name)
-				class := storage.Classes[name]
-				var report storageeval.Report
-				if pressure == nil {
-					report = storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, nil, trackedCache, fixtureGate, ignoredGate)
-				} else {
-					report = storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate)
-				}
-				results <- result{name: name, report: report}
-			}
-		}()
-	}
-	for _, name := range names {
-		jobs <- name
-	}
-	close(jobs)
-	wg.Wait()
+	storageeval.RunScheduledClasses(parent, storage.Classes, names, workers, storage.SharedDiscoveryReaders(), func(name string) {
+		storageeval.BeginScheduledClass(parent, name)
+		class := storage.Classes[name]
+		report := storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate)
+		results <- result{name: name, report: report}
+	})
 	close(results)
 	ordered := make([]result, 0, len(names))
 	for item := range results {

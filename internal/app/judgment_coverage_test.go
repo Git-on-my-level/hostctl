@@ -359,3 +359,78 @@ func TestJudgeRecollectsRemoteProbeFailuresDespiteUnchangedLocalState(t *testing
 		})
 	}
 }
+
+func TestJudgeRefreshesExpiringReclaimFromFreshRemoteEvidence(t *testing.T) {
+	now := time.Date(2026, 10, 23, 12, 20, 0, 0, time.UTC)
+	d := judgment.Document{Protocol: judgment.Protocol, AuthorityID: "fixture", GeneratedAt: now.Format(time.RFC3339Nano), TTLSeconds: judgment.DefaultTTL, PolicyDigest: judgment.Digest([]byte("policy")), Publisher: judgment.HostPublisher, Verdicts: []judgment.Verdict{}}
+	for _, item := range []struct {
+		path, decision string
+		age            time.Duration
+	}{
+		{"/expiring", "reclaim", 5*time.Hour + 55*time.Minute},
+		{"/usable", "reclaim", time.Hour},
+		{"/retain", "retain", 5*time.Hour + 55*time.Minute},
+	} {
+		d.Verdicts = append(d.Verdicts, judgment.Verdict{Path: item.path, Decision: item.decision, Source: judgment.SourceHost, StateDigest: judgment.Digest([]byte(item.path)), Reason: "previous", RemoteEvidence: []string{"previous remote proof"}, JudgedAt: now.Add(-item.age).Format(time.RFC3339Nano)})
+	}
+	path := filepath.Join(t.TempDir(), "judgment.json")
+	if err := judgment.Write(path, d); err != nil {
+		t.Fatal(err)
+	}
+	previous := judgment.Read(path, "fixture", d.PolicyDigest, now, 0)
+	if !previous.Answering {
+		t.Fatal(previous)
+	}
+	carry := carriedVerdicts(previous)
+	reusable := reusableJudgeVerdicts(previous, carry, 45*time.Minute)
+	if len(reusable) != 2 || reusable["/usable"].Path == "" || reusable["/retain"].Path == "" {
+		t.Fatal(reusable)
+	}
+	paths := []string{"/usable", "/retain", "/expiring"}
+	orderJudgePaths(paths, previous, nil, 45*time.Minute)
+	if paths[0] != "/expiring" {
+		t.Fatal(paths)
+	}
+	calls := 0
+	collected := collectPassEvidenceUsing(context.Background(), []string{"/expiring"}, "origin", reusable, func(_ context.Context, path, remote string) judgment.Evidence {
+		calls++
+		return judgment.Evidence{Path: path, StateDigest: judgment.Digest([]byte(path)), Problem: "remote unavailable"}
+	}, func(context.Context, string) (judgment.Evidence, error) {
+		t.Fatal("local equality bypassed fresh remote collection")
+		return judgment.Evidence{}, nil
+	})
+	if calls != 1 || collected[0].Unchanged || collected[0].Problem == "" {
+		t.Fatal(collected)
+	}
+	// Scheduling never renews a carry, and a newly unavailable remote cannot
+	// silently turn old evidence into a fresh reclaim.
+	if previous.ExpiresWithin(d.Verdicts[0], 4*time.Minute) || !previous.ExpiresWithin(d.Verdicts[0], 5*time.Minute) || carry[0].JudgedAt != d.Verdicts[0].JudgedAt {
+		t.Fatal("TTL boundary changed")
+	}
+	window := judgeEvidenceWindow(context.Background(), collected, judgment.HostPolicy{}, 1)
+	if len(window.Host) != 1 || window.Host[0].Decision != "uncertain" {
+		t.Fatal(window)
+	}
+}
+
+func TestJudgeRemoteRefreshKeepsValidCarryUntilReplaced(t *testing.T) {
+	v := judgment.Verdict{Path: "/work/a", StateDigest: judgment.Digest([]byte("same local state")), JudgedAt: "2026-10-23T08:00:00Z", Decision: "reclaim"}
+	prior := map[string]judgment.Verdict{v.Path: v}
+	for _, unchanged := range []bool{false, true} {
+		e := judgment.Evidence{Path: v.Path, StateDigest: v.StateDigest, Unchanged: unchanged}
+		if !judgeCarryMatches(e, prior) {
+			t.Fatal("fresh remote collection erased a matching carry", e)
+		}
+		e.StateDigest = judgment.Digest([]byte("changed local state"))
+		if judgeCarryMatches(e, prior) {
+			t.Fatal("changed local state reused old admission")
+		}
+		e.StateDigest = ""
+		if judgeCarryMatches(e, prior) {
+			t.Fatal("unobserved state reused old admission")
+		}
+	}
+	if judgeCarryMatches(judgment.Evidence{Path: "/missing", StateDigest: v.StateDigest}, prior) {
+		t.Fatal("carry crossed candidate paths")
+	}
+}

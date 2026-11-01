@@ -154,7 +154,12 @@ type SalvageOptions struct {
 	BeforeRemove func(context.Context, string) error
 	// FinalContentActivity runs local ignored-content and activity checks after
 	// all archiving, while native HEAD.lock is held but its descriptor is closed.
-	FinalContentActivity  func(context.Context, string) error
+	FinalContentActivity func(context.Context, string) error
+	// DiscardIgnored unlinks, in place and after every other gate, the
+	// ignored credentials and symlinks the prescription makes disposable,
+	// immediately before a whole-tree recovery transfer. Under that policy a
+	// transfer without it is refused, so none can move into salvage.
+	DiscardIgnored        func(context.Context, string) (model.IgnoredDiscardCounts, error)
 	pinMessage            string
 	AllowDeliveredRemoval bool
 	IgnorableUntracked    []string
@@ -669,7 +674,10 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		manifest.CommitsPatchSize = int64(len(capture.commits.patch))
 		manifest.Restore += " Unique commits are also preserved in commits.patch relative to " + capture.commits.base + "; the command restores the captured HEAD directly."
 	}
-	marker := []byte("hostctl-retained-worktree/1\n")
+	// Every bundle is marked before publication, so the recovery move into
+	// worktree/ never lands in an unprotected bundle. Without worktree/ the
+	// marker still protects the patches from every class except bundle expiry.
+	marker := retainedRecoveryMarkerContent
 	if err := writeSalvageSynced(filepath.Join(tmp, RetainedRecoveryMarker), marker, syncFile); err != nil {
 		return "", capture, err
 	}
@@ -869,6 +877,9 @@ type SalvageResult struct {
 	Bundle  string
 	Removed bool
 	Pin     string
+	// Discarded counts disposable ignored leaves unlinked before a recovery
+	// transfer; it is zero for every other outcome.
+	Discarded model.IgnoredDiscardCounts
 }
 
 // RemoveLinkedJudgedSalvagingContext publishes and verifies a patch bundle,
@@ -920,8 +931,10 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	}
 
 	// Recovery moves the entire directory, including ignored payloads. Never
-	// transfer disposable credentials into salvage; unique work stays in place.
-	if model.IgnoredSalvage(ctx).DiscardDisposable {
+	// transfer disposable credentials into salvage: they are discarded in place
+	// first, and without a discarder unique work stays where it is.
+	discardIgnored := model.IgnoredSalvage(ctx).DiscardDisposable
+	if discardIgnored && opts.DiscardIgnored == nil {
 		return SalvageResult{}, removalrefusal.New("ignored_content_not_allowlisted", "ignored disposal forbids whole-tree recovery transfer; unique work kept in place")
 	}
 
@@ -973,20 +986,28 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	if _, err := os.Lstat(recovery); !errors.Is(err, fs.ErrNotExist) {
 		return SalvageResult{Bundle: bundle}, errors.New("recovery destination is not absent; worktree kept")
 	}
+	var discarded model.IgnoredDiscardCounts
+	if discardIgnored {
+		// Every gate above has passed; only ignored disposable leaves go.
+		discarded, err = opts.DiscardIgnored(ctx, path)
+		if err != nil {
+			return SalvageResult{Bundle: bundle, Discarded: discarded}, fmt.Errorf("ignored disposal before recovery transfer refused; worktree kept: %w", err)
+		}
+	}
 	if opts.beforeMove != nil {
 		if err := opts.beforeMove(path); err != nil {
-			return SalvageResult{Bundle: bundle}, err
+			return SalvageResult{Bundle: bundle, Discarded: discarded}, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return SalvageResult{Bundle: bundle}, err
+		return SalvageResult{Bundle: bundle, Discarded: discarded}, err
 	}
 	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path,
 		gittool.ReadArgs("--git-dir", common, "worktree", "move", "--", path, recovery)...)
 	if err != nil {
-		return SalvageResult{Bundle: bundle}, nativeRemovalFailureCode("git_worktree_move_refused", fmt.Errorf("git worktree move to retained recovery %s: %w\n%s", recovery, err, strings.TrimSpace(string(out))))
+		return SalvageResult{Bundle: bundle, Discarded: discarded}, nativeRemovalFailureCode("git_worktree_move_refused", fmt.Errorf("git worktree move to retained recovery %s: %w\n%s", recovery, err, strings.TrimSpace(string(out))))
 	}
-	return SalvageResult{Bundle: bundle}, nil
+	return SalvageResult{Bundle: bundle, Discarded: discarded}, nil
 }
 
 func sortedIgnored(files map[string][]byte) []string {

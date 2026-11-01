@@ -9,10 +9,12 @@ import (
 )
 
 type classEligibility struct {
-	State           string         `json:"state"`
-	Matched         int            `json:"matched"`
-	Eligible        int            `json:"eligible"`
-	BlockingReasons map[string]int `json:"blocking_reasons"`
+	*storageeval.EvaluationMetrics
+	Roots           []storageeval.RootReport `json:"roots,omitempty"`
+	State           string                   `json:"state"`
+	Matched         int                      `json:"matched"`
+	Eligible        int                      `json:"eligible"`
+	BlockingReasons map[string]int           `json:"blocking_reasons"`
 }
 
 // Count the full withheld set, never the eight-row diagnostic sample. Stable
@@ -46,7 +48,7 @@ func eligibilityCounts(reports map[string]storageeval.Report) map[string]classEl
 			reasons["evaluation_not_completed"] += missing
 		}
 		limitBlockingReasons(reasons)
-		out[name] = classEligibility{report.State, report.MatchedCandidates, report.EligibleCandidates, reasons}
+		out[name] = classEligibility{EvaluationMetrics: &report.EvaluationMetrics, State: report.State, Matched: report.MatchedCandidates, Eligible: report.EligibleCandidates, BlockingReasons: reasons, Roots: report.Roots}
 	}
 	return out
 }

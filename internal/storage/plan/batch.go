@@ -1,9 +1,12 @@
 package plan
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"sort"
+	"strings"
 
 	"hostctl/internal/config"
 	"hostctl/internal/storage/eval"
@@ -26,7 +29,8 @@ func ValidBoundedBatchSelectionOrder(order string) bool {
 }
 
 // PromoteBoundedBatch turns the whole-candidate prefix of a truncated auto
-// projection into an independently digested operational batch. It is strict on
+// projection into an independently digested operational batch. Recovery targets
+// retain their own authorization and are accounted separately. It is strict on
 // purpose: an ordinary attended plan never calls this, and a class with
 // retained-candidate sub-actions stays review-only until batching can account
 // for those extra target roots explicitly.
@@ -41,6 +45,8 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		return Artifact{}, fmt.Errorf("storage prescription is absent")
 	}
 
+	artifact.ClassCounts = cloneClassCounts(artifact.ClassCounts)
+	artifact = deferOverlappingCandidateGroups(artifact)
 	selectedRoots := make(map[string]map[string]struct{}, len(artifact.StorageClasses))
 	for _, action := range artifact.Actions {
 		if selectedRoots[action.Class] == nil {
@@ -83,7 +89,25 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		for _, candidate := range report.Candidates {
 			eligible[candidate.Path] = candidate
 		}
+		recoveryRoots := map[string]int64{}
+		for _, action := range artifact.Actions {
+			if action.Class == className && IsRecoveryScope(action.Scope) {
+				if action.Path != action.CandidateRoot || action.Operation != "remove_directory" || action.Metadata.SizeBytes < 0 {
+					return Artifact{}, fmt.Errorf("invalid recovery target %q", action.Path)
+				}
+				if _, duplicate := recoveryRoots[action.CandidateRoot]; duplicate {
+					return Artifact{}, fmt.Errorf("duplicate recovery target %q", action.Path)
+				}
+				recoveryRoots[action.CandidateRoot] = action.Metadata.SizeBytes
+			}
+		}
 		for root := range selectedRoots[className] {
+			if _, recovery := recoveryRoots[root]; recovery {
+				if _, overlap := eligible[root]; overlap {
+					return Artifact{}, fmt.Errorf("recovery target %q is also an evaluated candidate", root)
+				}
+				continue
+			}
 			if _, ok := eligible[root]; !ok {
 				return Artifact{}, fmt.Errorf("storage class %q selected non-candidate root %q", className, root)
 			}
@@ -93,9 +117,17 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		}
 
 		progress := BoundedBatchClass{
-			EligibleCandidates: counts.EligibleCandidates,
-			SelectedCandidates: counts.PlannedCandidates,
-			StopReasons:        append([]string(nil), counts.TruncationReasons...),
+			EligibleCandidates:      counts.EligibleCandidates,
+			SelectedCandidates:      counts.PlannedCandidates - len(recoveryRoots),
+			SelectedRecoveryTargets: len(recoveryRoots),
+			StopReasons:             append([]string(nil), counts.TruncationReasons...),
+		}
+		for _, bytes := range recoveryRoots {
+			var ok bool
+			progress.SelectedRecoveryBytes, ok = addBatchBytes(progress.SelectedRecoveryBytes, bytes)
+			if !ok {
+				return Artifact{}, fmt.Errorf("storage class %q recovery bytes overflow", className)
+			}
 		}
 		if selectionOrder == BoundedBatchSelectionOrderGlobalLargest {
 			seenOrder := map[string]struct{}{}
@@ -112,13 +144,13 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 				seenOrder[action.CandidateRoot] = struct{}{}
 				progress.SelectedCandidateOrder = append(progress.SelectedCandidateOrder, action.CandidateRoot)
 			}
-			if len(progress.SelectedCandidateOrder) != progress.SelectedCandidates {
-				return Artifact{}, fmt.Errorf("storage class %q selected candidate order has %d roots, expected %d", className, len(progress.SelectedCandidateOrder), progress.SelectedCandidates)
+			if len(progress.SelectedCandidateOrder) != counts.PlannedCandidates {
+				return Artifact{}, fmt.Errorf("storage class %q selected candidate order has %d roots, expected %d", className, len(progress.SelectedCandidateOrder), counts.PlannedCandidates)
 			}
 		}
 		for _, reason := range progress.StopReasons {
 			switch reason {
-			case "max_action_items", "max_action_bytes", CandidateMeasurementOverflow:
+			case "max_action_items", "max_action_bytes", CandidateMeasurementOverflow, CandidateOverlapsSelection:
 				// Complete siblings can make progress while these candidates
 				// wait for a fresh, independently bounded run.
 			case "candidate_exceeds_limit":
@@ -139,11 +171,13 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 				}
 				continue
 			}
-			// Candidate roots are the accounting unit. A vanished descendant may
-			// increment the planner's diagnostic counter, but it does not remove
-			// an eligible candidate from this backlog. A vanished root forces a
-			// fresh evaluation rather than being inferred from that mixed counter.
-			if _, err := os.Lstat(path); err != nil {
+			// Candidate roots are the accounting unit. A deferred root that has
+			// since vanished stays in this run's backlog: nothing here acts on
+			// it, and the next run's fresh evaluation, not this count, decides
+			// what remains. Failing instead discarded every complete candidate
+			// on a host whose other users delete files while a run plans. Any
+			// other error still fails closed.
+			if _, err := os.Lstat(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return Artifact{}, fmt.Errorf("storage class %q recheck deferred candidate %q: %w", className, path, err)
 			}
 			progress.DeferredCandidates++
@@ -153,10 +187,12 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 				return Artifact{}, fmt.Errorf("storage class %q deferred candidate bytes overflow", className)
 			}
 		}
-		if progress.DeferredCandidates != counts.EligibleCandidates-counts.PlannedCandidates {
-			return Artifact{}, fmt.Errorf("storage class %q deferred candidates are %d, expected %d", className, progress.DeferredCandidates, counts.EligibleCandidates-counts.PlannedCandidates)
+		if progress.DeferredCandidates != counts.EligibleCandidates-progress.SelectedCandidates {
+			return Artifact{}, fmt.Errorf("storage class %q deferred candidates are %d, expected %d", className, progress.DeferredCandidates, counts.EligibleCandidates-progress.SelectedCandidates)
 		}
-		if counts.Truncated && progress.DeferredCandidates == 0 {
+		// A class truncated only by deferred recoveries has no candidate
+		// backlog; its recoveries are counted under recovery_outside_batch.
+		if counts.Truncated && progress.DeferredCandidates == 0 && counts.DeferredReasons[RecoveryOutsideBatch] == 0 {
 			return Artifact{}, fmt.Errorf("storage class %q is truncated but has no deferred candidates", className)
 		}
 		for _, reason := range progress.StopReasons {
@@ -178,7 +214,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 	if batch.DeferredCandidates == 0 {
 		return Artifact{}, fmt.Errorf("truncated plan has no deferred candidate backlog")
 	}
-	if batch.SelectedCandidates == 0 || len(artifact.Actions) == 0 {
+	if len(artifact.Actions) == 0 {
 		return Artifact{}, fmt.Errorf("truncated plan contains no actionable complete candidate")
 	}
 	batch.BacklogRemaining = true
@@ -213,3 +249,95 @@ func addBatchBytes(left, right int64) (int64, bool) {
 	}
 	return left + right, true
 }
+
+// CandidateOverlapsSelection defers a candidate whose root nests with a
+// candidate another class already holds in this batch.
+const CandidateOverlapsSelection = "candidate_overlaps_selection"
+
+// deferOverlappingCandidateGroups keeps batch candidate groups disjoint (§6.1).
+// worktree_reclaim and worktree_artifacts may legitimately select nested
+// paths (§6), and each stays independently eligible. One batch must not charge
+// the same bytes twice or plan a removal inside another, so walking groups in
+// the batch's own selection order, a group nested with an already kept group
+// of another class is deferred: it stays eligible, and the next run's fresh
+// evaluation decides whether anything remains. No class is ranked above
+// another; the order is the one the plan already recorded.
+func deferOverlappingCandidateGroups(artifact Artifact) Artifact {
+	type group struct {
+		class, root string
+		actions     []Action
+	}
+	var groups []group
+	for start := 0; start < len(artifact.Actions); {
+		end := start + 1
+		for end < len(artifact.Actions) && artifact.Actions[end].Class == artifact.Actions[start].Class && artifact.Actions[end].CandidateRoot == artifact.Actions[start].CandidateRoot {
+			end++
+		}
+		groups = append(groups, group{artifact.Actions[start].Class, artifact.Actions[start].CandidateRoot, artifact.Actions[start:end]})
+		start = end
+	}
+	nested := func(a, b string) bool {
+		return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/") || strings.HasPrefix(b, strings.TrimSuffix(a, "/")+"/")
+	}
+	var kept []group
+	var actions []Action
+	dropped := false
+	for _, g := range groups {
+		overlaps := false
+		for _, k := range kept {
+			if k.class != g.class && nested(k.root, g.root) {
+				overlaps = true
+				break
+			}
+		}
+		if !overlaps {
+			kept = append(kept, g)
+			actions = append(actions, g.actions...)
+			continue
+		}
+		if !dropped {
+			artifact.ClassCounts = cloneClassCounts(artifact.ClassCounts)
+			artifact.Limits.Reasons = append([]string(nil), artifact.Limits.Reasons...)
+			dropped = true
+		}
+		counts := artifact.ClassCounts[g.class]
+		counts.PlannedActions -= len(g.actions)
+		counts.PlannedCandidates--
+		artifact.ClassCounts[g.class] = counts
+		artifact.Limits.PlannedActionBytes -= CandidateGroupBytes(g.actions)
+		limitClass(&artifact, g.class, CandidateOverlapsSelection)
+		counts = artifact.ClassCounts[g.class]
+		if counts.DeferredReasons == nil {
+			counts.DeferredReasons = map[string]int{}
+		}
+		counts.DeferredReasons[CandidateOverlapsSelection]++
+		artifact.ClassCounts[g.class] = counts
+	}
+	if !dropped {
+		return artifact
+	}
+	artifact.Actions = actions
+	artifact.Limits.PlannedActionItems = len(actions)
+	return artifact
+}
+
+func cloneClassCounts(in map[string]ClassCounts) map[string]ClassCounts {
+	out := make(map[string]ClassCounts, len(in))
+	for name, counts := range in {
+		counts.TruncationReasons = append([]string(nil), counts.TruncationReasons...)
+		if counts.DeferredReasons != nil {
+			reasons := make(map[string]int, len(counts.DeferredReasons))
+			for k, v := range counts.DeferredReasons {
+				reasons[k] = v
+			}
+			counts.DeferredReasons = reasons
+		}
+		out[name] = counts
+	}
+	return out
+}
+
+// RecoveryOutsideBatch counts recovery actions a bounded batch leaves for a
+// later run because their measurement or per-class admission budget did not
+// fit. Selected recoveries have explicit accounting in BoundedBatchClass.
+const RecoveryOutsideBatch = "recovery_outside_batch"

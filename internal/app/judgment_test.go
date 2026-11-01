@@ -679,3 +679,62 @@ func TestJudgeBackoffStateProblemsStillPublishHost(t *testing.T) {
 		})
 	}
 }
+
+// A model publisher outage ends the judge early, but the retained-recovery
+// review answers to a different authority and must still run.
+func TestJudgeRunsRecoveryReviewWhenThePublisherFails(t *testing.T) {
+	f, a, _, cl, _ := appJudgmentFixture(t)
+	judgeFixtureOrigin(t, f.root)
+	salvage := filepath.Join(f.root, "salvage")
+	if err := os.Mkdir(salvage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	reviewDoc := filepath.Join(f.root, "recovery-review.json")
+	cl.Destroy = &config.Destroy{Scope: "worktree", Salvage: "patch", SalvageRoot: salvage, RecoveryReview: &config.RecoveryReview{
+		AuthorityID: "anx", Workspace: "fixture", SubjectRef: "card:fixture", Document: reviewDoc, RegenerableNames: []string{"node_modules"},
+	}}
+	file := filepath.Join(f.configDir, "storage", "ephemeral.yaml")
+	raw, _ := os.ReadFile(file)
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["classes"] = map[string]config.Class{"targets": cl}
+	raw, _ = json.Marshal(cfg)
+	if err := os.WriteFile(file, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "."}, {"-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "commit", "-qm", "recovery review"}} {
+		if out, err := exec.Command("git", append([]string{"-C", f.configDir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	if err := os.Remove(cl.Judgment.Document); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
+	if exit != contract.ExitRefusal || len(env.Errors) == 0 || env.Errors[0].Code != "judgment_publisher_unavailable" {
+		t.Fatalf("fixture must fail the publisher: exit=%d errors=%+v", exit, env.Errors)
+	}
+	if _, err := os.Stat(reviewDoc); err != nil {
+		t.Fatalf("recovery review did not run after the publisher failed: %v; warnings=%+v", err, env.Warnings)
+	}
+}
+
+func TestPublishBudgetUsesTheRestOfTheRunWithAFloor(t *testing.T) {
+	if got := publishBudget(context.Background()); got != 2*time.Minute {
+		t.Fatalf("no deadline: %v", got)
+	}
+	long, stop := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer stop()
+	if got := publishBudget(long); got <= 7*time.Minute || got > 8*time.Minute {
+		t.Fatalf("eight minutes left: %v", got)
+	}
+	short, stopShort := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stopShort()
+	if got := publishBudget(short); got != 2*time.Minute {
+		t.Fatalf("floor: %v", got)
+	}
+}

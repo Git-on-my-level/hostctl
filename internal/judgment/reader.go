@@ -89,7 +89,15 @@ type Probe struct {
 }
 
 func Digest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
+// Read checks a document against the legacy publisher contract.
 func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Probe {
+	return ReadContract(path, authority, policyDigest, now, maxAge, Contract{})
+}
+
+// ReadContract checks a document whose model verdicts must be attested by the
+// class's prescribed publisher adapter.
+func ReadContract(path, authority, policyDigest string, now time.Time, maxAge int64, contract Contract) Probe {
 	fail := func(code, reason string) Probe { return Probe{Code: code, Reason: reason} }
 	data, err := readFile(path, true, MaxDocument)
 	if os.IsNotExist(err) {
@@ -106,7 +114,7 @@ func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Pro
 		return fail("judgment_document_invalid", "judgment protocol, authority, policy digest, verdicts, or TTL differs from its contract")
 	}
 	hostOnly := d.Publisher == HostPublisher
-	if !hostOnly && (d.Publisher.Provider != "zai" || d.Publisher.Model != "glm-5.3-flash") {
+	if !hostOnly && !contract.Accepts(d.Publisher) {
 		return fail("judgment_publisher_model_mismatch", "publisher did not attest the required provider and model")
 	}
 	at, err := time.Parse(time.RFC3339Nano, d.GeneratedAt)
@@ -173,6 +181,20 @@ func (p Probe) Expired(v Verdict) bool {
 	at, err := time.Parse(time.RFC3339Nano, judged)
 	return err != nil || p.lifetime <= 0 || !p.now.Before(at.Add(p.lifetime))
 }
+
+// ExpiresWithin is a scheduling hint only; it cannot extend admission lifetime.
+func (p Probe) ExpiresWithin(v Verdict, window time.Duration) bool {
+	p.now = p.now.Add(window)
+	return p.Expired(v)
+}
+
+// CandidateSkipCodes is the closed vocabulary for judgment action skips.
+// The generic gate also covers retained, uncertain or unreadable answers.
+// Registry conformance checks it in both directions.
+func CandidateSkipCodes() []string {
+	return []string{"needs_judgment", "judgment_candidate_missing", "judgment_verdict_expired"}
+}
+
 func (p Probe) Evaluate(path string) Answer {
 	if !p.Answering {
 		return Answer{Decision: "indeterminate", Code: p.Code, Reason: p.Reason}
@@ -180,7 +202,7 @@ func (p Probe) Evaluate(path string) Answer {
 	for _, v := range p.Document.Verdicts {
 		if v.Path == path {
 			if p.Expired(v) {
-				return Answer{Decision: "indeterminate", Code: "needs_judgment", Reason: "the verdict for this candidate has expired"}
+				return Answer{Decision: "indeterminate", Code: "judgment_verdict_expired", Reason: "the verdict for this candidate has expired"}
 			}
 			code := "judgment_retain"
 			if v.Decision == "reclaim" {
@@ -192,7 +214,7 @@ func (p Probe) Evaluate(path string) Answer {
 			return Answer{v.Decision, code, v.Reason, v.StateDigest}
 		}
 	}
-	return Answer{Decision: "indeterminate", Code: "needs_judgment", Reason: "the authority did not evaluate this exact candidate"}
+	return Answer{Decision: "indeterminate", Code: "judgment_candidate_missing", Reason: "the authority did not evaluate this exact candidate"}
 }
 func readFile(path string, private bool, limit int64) ([]byte, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)

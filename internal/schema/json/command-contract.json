@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "description": "Normative command contract. Single source for the conformance suite, hostctl schema, and consumers. Every command hostctl accepts appears here; a command absent from this table is a parse failure. Argv parse failures emit no envelope: usage text on stderr, empty stdout, exit 1. Every other outcome emits exactly one JSON envelope on stdout with an empty stderr.",
+  "description": "Normative command contract. Single source for the conformance suite, hostctl schema, and consumers. Every command hostctl accepts appears here; a command absent from this table is a parse failure. Argv parse failures emit no envelope: usage text on stderr, empty stdout, exit 1. Every other outcome emits exactly one JSON envelope on stdout with an empty stderr. Config state unavailable means the source could not be inspected, with config_unavailable warning and diagnostic remediation; it never satisfies requires_ready_config. Malformed is reserved for inspected invalid content or verified provenance mismatch.",
   "argv_parse_failure": {
     "exit": 1,
     "stdout": "empty",
@@ -1270,7 +1270,7 @@
         "storage",
         "auto"
       ],
-      "description": "Unattended plan-and-apply in one process while holding one exclusive class lock. Considers only eligibility:auto classes, skips an unplannable auto class and continues with the others, refuses a truncated plan, never prompts, and emits the plan artifact plus per-action outcomes. Not a shortcut around apply's gates (SPEC section 5).",
+      "description": "Unattended plan-and-apply in one process while holding one exclusive class lock. Compatible staged-worktree roots share discovery I/O and sum per-root discovery budgets; eligibility roots report the group identity and budget. Considers only eligibility:auto classes, skips an unplannable auto class and continues with the others, refuses a truncated plan, never prompts, and emits the plan artifact plus per-action outcomes. Not a shortcut around apply's gates (SPEC section 5). Per-class metrics report evaluation start/end/duration and discovery duration/entry/directory counts for this invocation. Shared roots report committed directories and pending directories for their physical group. Class discovery exhaustion is distinguished from whole-run evaluation exhaustion. Checkpoints contain directory frontiers and found names only; bounded compressed multipart publication is atomic and failure refuses cleanup.",
       "side_effect_class": "local_operational_write",
       "requires_ready_config": true,
       "allowed_exits": [

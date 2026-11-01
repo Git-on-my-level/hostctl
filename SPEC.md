@@ -29,6 +29,40 @@ design failure. So is a prescription that has grown into a program. §10 states
 where that line falls: safety policy is declarative and gate-shaped, algorithms
 are handler-shaped, and there is no escape hatch between them.
 
+**Invariants, and who decides.** Most of this document is instances. The
+rules that stay true however good the caller, the model, or the operator
+becomes are few, and every specific MUST and MUST NOT below is one of them
+applied to a case:
+
+1. **Unique work survives.** Content that may exist nowhere else is destroyed
+   only after it has been preserved, or under an authorised decision (§11.6).
+2. **Act on the exact thing judged.** Every authorisation — a plan digest, an
+   acknowledgement, a judgment, a cutover approval — is bound to the identity
+   and state that were judged, and any change voids it.
+3. **Re-derive immediately before acting.** Each mutation re-checks its gates
+   from live state, on the exact path or unit it is about to touch.
+4. **Fail closed.** An error, a timeout, an ambiguous probe, or an answer from
+   an unnamed authority means "not safe", never "safe to proceed".
+5. **Did-not-look is not found-nothing.** Absence of evidence, skipped work,
+   and every cap that stopped work early are stated, never inferred as healthy.
+6. **Reads do not write.** A read-only command performs no hidden mutation.
+7. **Own only what you derive,** and record who authorised every mutation.
+
+hostctl is a safety layer, not a judge of value. It does not decide what is
+worth keeping, which change is wanted, or when an incumbent may be displaced.
+Deciders do: a person, a model, or a reviewed prescription for content that is
+never unique. hostctl's job is to make any decider's answer safe to act on —
+attended or unattended — when the answer is attributable, bound, and fresh, and
+is re-derived from live state before acting (§11.6). A decider supplies a
+judgement, never a fact hostctl can or must observe for itself.
+
+The consequence for reading the rest of this document: a prohibition that
+exists only because hostctl cannot judge a case is a gap a decider may fill
+under §11.6, not a permanent refusal. Until the binary implements an
+authorised path for a given case, that case still fails closed — a spec
+permission is never a claim that the code already grants it. Where this
+document names such a gap, it says which code gate still refuses.
+
 ## 2. Non-goals and the scope hard-stop
 
 `hostctl` MUST NOT:
@@ -86,10 +120,12 @@ The intended v1+ class set, in the order the plan admits them: `storage`,
 `secrets` (§13), `runtimes` (locally served models and
 their pinned artifacts), `containers`, `machines` (local virtual machines), and
 `network`. Naming a class here is intent, not a promise of an interface: a class
-is specified only once **two independent implementations exist to derive its
-interface from**. An interface derived from a single implementation is that
-implementation's shape wearing a costume, and the cost of discovering this after
-adoption is a schema that cannot be changed.
+is specified only once **at least two independent sources exist to derive its
+interface from** — two incumbent implementations, or one incumbent plus the
+independent native authorities of a second platform (the secrets class, §13.5,
+is the recorded instance of the second form). An interface derived from a single
+implementation is that implementation's shape wearing a costume, and the cost of
+discovering this after adoption is a schema that cannot be changed.
 
 A class MUST graduate through the same sequence regardless of how simple it
 looks: typed read, recorded real-host comparison against the authority that
@@ -212,8 +248,15 @@ be a complete, digested plan artifact that satisfies every rule of §6 — froze
 bound, re-checked per target immediately before each mutation, and journaled.
 Additionally:
 
-- `auto` MUST consider only `eligibility: auto` policy classes. A `review` class
-  is never actionable unattended, whatever else is true.
+- `auto` acts on `eligibility: auto` policy classes, and on a candidate of any
+  other class only under an authorised decision (§11.6) recorded in the plan.
+  `review` means "a decider still chooses"; it does not mean "a person must be
+  present when the choice is executed". A review-sheet acknowledgement (§11)
+  is attended-only because it binds a whole candidate list rather than each
+  candidate's state; it is not an authorised decision for `auto`. Current
+  implementation: `auto` filters to `eligibility: auto` classes and admits
+  §11.6 answers only for retained recoveries, so a review class's own
+  candidates are not yet reachable unattended.
 - Unscoped `auto` evaluates every auto class independently. A class that is not
   plannable — missing root, unreadable root, coverage failure — is skipped and
   reported under `storage_class_not_plannable`; remaining auto classes that
@@ -231,9 +274,12 @@ Additionally:
   unreported cap.
 - `auto` MUST emit its plan artifact and its outcomes in the result envelope, so
   an unattended run is as auditable after the fact as an attended one.
-- `auto` MUST NOT prompt, wait, or read a TTY, and MUST refuse any class whose
-  human gates are unsatisfied rather than treating absence of a human as
-  approval.
+- `auto` MUST NOT prompt, wait, or read a TTY: a design that works only where a
+  human can answer a prompt does not work on a headless host. A human gate is
+  satisfied by an answer, not by a presence — an authorised decision (§11.6)
+  carried by a named authority satisfies it unattended, and absence of an
+  answer never does. `auto` refuses any class whose human gates have no such
+  answer.
 - Every class MUST define an effectiveness finding for its `auto` runs: a run
   that changes nothing while its prescription says it should is that finding
   and exits nonzero. Storage's is `ineffective_reclaim`. Reporting success on
@@ -367,10 +413,16 @@ not authorisation to mutate.
 ### 6.1 Bounded-progress batches
 
 A bounded-progress batch is not a truncated plan with its flag cleared. It is
-an optional member of the additive `storage-plan/2.0` shape, valid only inside
-the same locked `auto` invocation that evaluated and projected it. `storage
-apply --plan`, including a file whose name resembles the in-process origin
-label, MUST refuse it under `plan_bounded_batch_unsupported`.
+an optional member of the additive `storage-plan/2.0` shape: a newly digested,
+complete, candidate-atomic plan over a deterministic prefix. Its safety does not
+come from the process that built it — every apply re-reads the plan once,
+validates its digest and freshness, and re-derives each target's gates from live
+state immediately before acting (§6) — so the invariants permit an attended
+`storage apply --plan` of a fresh batch exactly as of any other complete plan.
+Current implementation: file apply still refuses a batch under
+`plan_bounded_batch_unsupported`, including a file whose name resembles the
+in-process origin label, and only the locked `auto` invocation that projected a
+batch may apply it.
 
 Promotion requires all of the following:
 
@@ -381,6 +433,11 @@ Promotion requires all of the following:
   class-name then candidate-path order, or the explicitly configured critical
   pressure order (class name then descending apparent candidate bytes, with
   candidate path as the tie-break);
+  classes that may share a path window (§6) can both select nested paths, so
+  promotion walks groups in that order and defers a group nested with an
+  already kept group of another class as `candidate_overlaps_selection`. The
+  deferred candidate stays eligible and the next fresh evaluation decides what
+  remains; no class is ranked above another;
 - at least one complete candidate fits, at least one candidate remains, and no
   candidate is permanently larger than its configured ceiling;
 - selected and deferred candidate counts and apparent bytes are recorded per
@@ -473,34 +530,43 @@ claim. This detects non-hostctl edits that advisory locking cannot prevent.
 Locks are per host and per class, and classes contend only with themselves.
 Because classes are independent by construction (§2), class X MAY plan or
 apply while class Y is mid-apply; no correctness property may depend on
-cross-class exclusion. Two classes whose prescriptions claim the same resource
-is a prescription defect: config validation MUST reject an overlap it can
-state, and `doctor` MUST report one it observes. One stated exception:
-`worktree_artifacts` (staged generated-artifact basenames) and
-`worktree_reclaim` (linked worktree roots) MAY share a path window. They
-select different candidate kinds, so the pair is disjoint by handler rather
-than by `exclude_globs`. A second stated exception: two `worktree_artifacts`
-classes rooted at the same path MAY share a path window when one class requires
-`enclosing_container_has_file` and the overlapping roots state a mutual
-literal-name prune. Every `container_names` entry of that required sentinel
-MUST be a member of the other class's overlapping root `exclude_names`, and
-every `discovery.artifact_names` entry of that other class MUST be a member
-of the enclosing class's overlapping root `exclude_names`. Scope already
-applies `exclude_names` as an exact basename match at every walk depth and
-does not descend into a matching directory, so the outer scanner cannot
-select inside the named containers and the inner scanner cannot select
-inside the outer artifact directories. That is a subtree partition the
-document can prove without seeing the filesystem, not cross-class ordering
-and not glob-language covering. Different root paths remain overlapping because
-a nested root could start below the other scanner's pruning boundary. A defined but unrequired enclosing
-sentinel, a container name or outer artifact name missing from the
-corresponding `exclude_names`, or any covering that would require inferring
-names from globs keeps the overlap. Neither exception is cross-class
-ordering: either class still applies independently. The prescription source is
-the one shared input, and it needs no cross-class lock: every apply binds the
-content digest it read once, so a concurrent config update invalidates
-remaining actions through the per-action re-check rather than through
-blocking.
+cross-class exclusion. The invariant is that **every candidate has exactly one
+deciding class**, so no outcome depends on which class ran first. Overlapping
+root paths are therefore admissible exactly when the documents themselves prove
+the classes' candidate sets disjoint, without seeing the filesystem and without
+cross-class precedence. An overlap with no such proof is a prescription defect:
+config validation MUST reject an overlap it can state, and `doctor` MUST report
+one it observes. Each recognised proof is a validator rule; a new proof shape
+is additive and needs a validator change, never a host branch. The proofs
+recognised today:
+
+- **Disjoint by candidate kind.** `worktree_artifacts` (staged
+  generated-artifact basenames) and `worktree_reclaim` (linked worktree roots)
+  select different candidate kinds, so the pair is disjoint by handler rather
+  than by `exclude_globs`.
+- **Disjoint by stated subtree partition.** Two `worktree_artifacts` classes
+  rooted at the same path, when one class requires
+  `enclosing_container_has_file` and the overlapping roots state a mutual
+  literal-name prune. Every `container_names` entry of that required sentinel
+  MUST be a member of the other class's overlapping root `exclude_names`, and
+  every `discovery.artifact_names` entry of that other class MUST be a member
+  of the enclosing class's overlapping root `exclude_names`. Scope already
+  applies `exclude_names` as an exact basename match at every walk depth and
+  does not descend into a matching directory, so the outer scanner cannot
+  select inside the named containers and the inner scanner cannot select
+  inside the outer artifact directories. Different root paths remain
+  overlapping because a nested root could start below the other scanner's
+  pruning boundary. A defined but unrequired enclosing sentinel, a container
+  name or outer artifact name missing from the corresponding `exclude_names`,
+  or any covering that would require inferring names from globs is no proof.
+
+Neither proof is cross-class ordering: either class still applies
+independently. Where classes may still select nested paths, a bounded batch
+defers the nested candidate rather than ranking one class above another
+(§6.1). The prescription source is the one shared input, and it needs no
+cross-class lock: every apply binds the content digest it read once, so a
+concurrent config update invalidates remaining actions through the per-action
+re-check rather than through blocking.
 
 Status, capabilities, plans, inventory, and doctor take the shared
 per-host/per-class advisory lock; apply takes it exclusively from preflight
@@ -510,9 +576,13 @@ are released by the kernel on process death. A read-only command never creates
 the inode; if it is absent, consistency-sensitive commands fail and context
 reports the installation defect. The default is no waiting. Lock contention or
 a lock timeout is a reported refusal, including holder metadata when safely
-available. This lock only coordinates hostctl; applying while an incumbent
-actor can mutate the same class is forbidden unless that actor participates in
-the same lock protocol.
+available. This lock only coordinates hostctl. It is not the safety argument
+against other writers — those are excluded by nothing hostctl controls, which is
+why every action re-derives its gates immediately before acting (§6). What the
+lock cannot provide is a single decider: hostctl MUST NOT apply a class while
+another automated authority still acts on that class, unless that authority
+participates in the same lock protocol. One acting authority per class is the
+§12 cutover invariant, and it holds whether or not the two would race.
 
 ## 7. Doctor, and the two directions of drift
 
@@ -614,10 +684,11 @@ suggestion does not already name a selection. In particular, a class-scoped
 doctor must not suggest an unscoped plan. Source-management commands retain
 their own source authority and do not accept `--config`; class-independent status
 commands do not accept `--class`. Apply still requires its explicit frozen plan.
-Do not propagate acknowledgements, overwrite permissions, or other
-action-authorizing flags. Argument arrays remain
-arrays (including paths with spaces); a suggestion grants no permission to act
-and any declared placeholder still requires caller input.
+A suggestion is a request, and a request cannot answer itself (§11.6): it never
+carries an acknowledgement, overwrite permission, or other action-authorizing
+flag forward. Argument arrays remain arrays (including paths with spaces); a
+suggestion grants no permission to act and any declared placeholder still
+requires caller input.
 
 An apply that reclaims nothing observable while headroom is below the
 prescribed reserve, or that cannot re-probe free space after successful
@@ -629,6 +700,22 @@ concurrent writers move the baseline for the whole apply window, so byte
 agreement is not a property an honest run can promise. A disagreement beyond
 tolerance MUST be reported, with both numbers, as the
 `reclaim_measurement_divergence` warning on an otherwise successful run.
+
+Where the filesystem can say how much of a file no clone shares, apply asks it
+in the same bounded walk that measures the action and reports the answer as the
+action's `measured_private_bytes`: the part of `measured_bytes` removal can
+free. On APFS this is the per-file private size attribute; a volume or
+platform that does not answer leaves the field absent, never zero. Summaries
+add `measured_private_reclaimed_bytes` over answering actions and
+`private_unmeasured_actions` counting the rest, so "did not ask" stays distinct
+from "nothing was private". An estimated (entry-limit) measurement, a moved
+archive, or any incomplete walk has no private answer. Divergence details carry
+both figures. When a class's applied removals measure at least 1 GiB, every one
+answered, and their private bytes are under a quarter of the measured bytes,
+the run MUST name that class in a `reclaim_shared_extents` warning: it is
+deleting clones of something that survives, and a green run that freed little
+is the failure this specification exists to make loud. Private bytes are
+evidence only; they change no budget, ordering, admission or exit status.
 
 ### 7.1 The whole-host fan-out
 
@@ -741,6 +828,31 @@ to storage on disk.
   replace that receipt. A receipt write failure is an error and MUST NOT be
   reported as success. A clean checkout at a different commit
   is not called dirty, but it is unapplied and cannot authorise planning.
+  The last explicitly fetched reviewed commit lives at `refs/hostctl/reviewed`,
+  outside remote-tracking namespaces. Init starts an empty repository; init and
+  update fetch exactly the enrolled ref into that private destination with an
+  empty Git refmap, never a wildcard branch refspec or implicit tracking update.
+  Ordinary remote-tracking fetch/prune MUST NOT replace or delete this marker.
+  If the private marker is absent, read-only inspection MAY use the legacy
+  `refs/remotes/origin/hostctl-reviewed` as comparison evidence. Only a legacy
+  value equal to the applied commit in the source state can satisfy readiness
+  or be migrated. Update verifies that equality under its overlap lock before
+  any fetch, then atomically creates the private marker without overwriting an
+  existing ref. It leaves the legacy ref in place. A mismatched legacy value
+  retains the reviewed-ref mismatch and refuses update; a missing or
+  uninspectable marker remains unknown/unavailable, never implicitly trusted.
+  Status exposes registered warnings for an occupied cached legacy name
+  (`config_source_reserved_ref_collision`) and additional registered worktrees
+  (`config_source_linked_worktrees`). The former can represent a legacy marker
+  or a fetched colliding remote branch; read-only inspection cannot establish
+  remote branch presence or freshness. Worktree enumeration uses NUL-framed
+  records so paths cannot fabricate entries. Linked worktrees share refs, so
+  development SHOULD use a separate clone. These are warnings rather than
+  refusals: the private namespace isolates ordinary fetch/prune, while the
+  unchanged commit, cleanliness and ancestry gates still decide readiness.
+  Failed local ref or worktree probes are unavailable and fail closed. Warnings
+  appear in source status and command envelopes, including doctor diagnostics;
+  they do not change successful exit codes or authorise mismatched provenance.
   A derived user-supervisor unit MAY invoke `config source update` on a native
   launchd or systemd timer. That unit is computed from the binary contract, not
   from a second desired-state store: its argv is exactly `config source update`,
@@ -770,8 +882,12 @@ to storage on disk.
   so private-repo access needs no credential handling inside `hostctl` at all.
 - The source identity includes canonical path, host id, commit (when Git-backed),
   cleanliness, content digest, `reviewed_at`, and `valid_until`. Its state is
-  exactly one of `ready`, `absent`, `malformed`, `host_mismatch`, `dirty`, or
-  `stale`. `stale` means `valid_until` has passed; lack of network knowledge is
+  exactly one of `ready`, `absent`, `malformed`, `unavailable`, `host_mismatch`,
+  `dirty`, or `stale`. `unavailable` means inspection failed (including read
+  denial or a failed local Git probe), with a diagnostic and remediation; it
+  never satisfies ready-config admission. `malformed` means inspected invalid
+  content or a verified provenance mismatch. `stale` means `valid_until` has
+  passed; lack of network knowledge is
   reported separately as `remote_freshness: unknown`, never guessed to be
   current or stale. Activation receipts are operational provenance, not a
   second desired-state source.
@@ -857,8 +973,17 @@ state of a pull request in a code-hosting service.
 gate vocabulary** shipped and versioned by this binary, combined with **typed
 parameters to a closed set of compiled handlers**. There is no escape hatch: a
 prescription MUST NOT name an executable, script, expression, or template to be
-evaluated, on this host or anywhere else. Storage schema v2 (§11) is the first
-instance of this model, not a special case of it.
+evaluated, on this host or anywhere else. The reason is binding, not distrust of
+code: a prescription's digest must bind what it means, and an executable's
+meaning is not in the digest. Storage schema v2 (§11) is the first instance of
+this model, not a special case of it.
+
+**Judgement that the vocabulary cannot state comes from a decider, not from an
+executable.** A model or a person may weigh evidence no closed predicate can
+express. That judgement enters hostctl as an answer — attributable, bound to the
+exact state judged, fresh, and re-derived before acting (§11.6) — through a
+shipped reader for a named authority. The prescription names where answers come
+from and what they may decide over; it never names the program that decides.
 
 ### 10.1 The five-part skeleton
 
@@ -904,11 +1029,15 @@ unavailable prober — is a gate that did not pass, never one that did.
 
 **The monotonicity rule**, which is the reason composition is conjunction and
 not an algebra: adding a gate to a class MUST only shrink the set of items
-that can be mutated. The set can widen only through Selection, which is
-separately enumerated and coverage-floored. A construct that breaks this
-property — `or` across gates, `not` over a composite, conditional gates — MUST
-NOT be added to the vocabulary; a requirement that appears to need one is a
-design event of the same severity as the §2 hard-stop, not a schema patch.
+that can be mutated. The set widens through exactly two doors, each separately
+reviewable: Selection, which is enumerated and coverage-floored, and an
+authorised decision (§11.6), which is attributable, state-bound and recorded in
+the plan — judgment admission (§11.5) is the recorded instance. A construct that
+widens the set from inside the gate language — `or` across gates, `not` over a
+composite, conditional gates — breaks the property a reviewer relies on and is
+not added to the vocabulary. A requirement that appears to need one is almost
+always two classes of different width, or a question for a decider; it is a
+design event, not a schema patch.
 
 This is also the boundedness argument. The gate language has no iteration, no
 recursion, no references, and no user-defined terms, so evaluation is a single
@@ -938,6 +1067,12 @@ Handler parameters MAY configure only how discovery is staged, how trees are
 walked, how candidates are ranked, and how work is budgeted — never whether an
 item is destroyable.
 
+A class that admits decider answers still passes this test, because the
+reviewer can read what the decider is allowed to decide over: the authority
+named, the candidate shapes it may answer for, the gates that still hold
+regardless of the answer, and the freshness bound. A reviewer does not need
+to predict the answer; they need to know its blast radius.
+
 A known violation of this rule exists in storage schema v2 and is recorded in
 §11 rather than hidden: `sub_actions.relative_globs` names destroyable
 descendants of retained items inside handler parameters.
@@ -955,8 +1090,10 @@ admissible under this model only as a compiled predicate type that:
   which keeps §9's no-implicit-network rule intact;
 - is evaluated only by commands whose contract declares the network read;
 - treats unreachable, unauthenticated, timed-out, and ambiguous answers as
-  indeterminate — the gate did not pass — and never satisfies a gate from a
-  cached prior answer.
+  indeterminate — the gate did not pass — and satisfies a gate only from an
+  answer fresh within the bound the predicate declares. A remembered answer
+  from an earlier invocation is not fresh for a destructive gate; reuse inside
+  one bounded run is a freshness bound the predicate states explicitly.
 
 The first external predicate is now specified: `remote_change_request` in
 §11.2, arriving as a vocabulary entry under the rules below rather than as an
@@ -1156,9 +1293,10 @@ and a frozen plan must record what authorised it.
 listing exactly the candidates held by `eligibility_review`, each with the gates
 it passed, its size and age, and its filesystem identity. It is read-only and
 writes no file, exactly as `plan` is. Every candidate arrives `acknowledged:
-false` and `acknowledged_by` empty: issuing a sheet is not approving it, and
-`hostctl` MUST NOT fill in `acknowledged_by` from the invoking account, because
-the account that issued the sheet is not necessarily the person who decides.
+false` and `acknowledged_by` empty: issuing a sheet is not approving it. This
+is §11.6's attributability applied to a document: `hostctl` MUST NOT fill in
+`acknowledged_by` from the invoking account, because the account that issued
+the sheet is not necessarily the decider, and a request cannot answer itself.
 
 `storage plan --acknowledgement PATH` reads a signed document back and plans the
 candidates it approves. The flag MAY repeat, one document per class. Three
@@ -1170,8 +1308,11 @@ bindings are checked, and each failure is its own registered code:
 - **per-candidate device and inode.** A path can be reused by an entirely
   different worktree between review and plan. Approval binds to the thing, not
   the name; a changed identity drops that candidate with a warning naming it.
-- **expiry**, 24 hours from issue. A signature nobody has revisited must not
-  keep authorising removals on a host whose state has moved on.
+- **expiry**, the freshness bound: an answer nobody has revisited must not
+  keep authorising removals on a host whose state has moved on. The bound is
+  24 hours from issue in the current binary; it is a freshness parameter, not a
+  property of human review, and may become prescribable without changing the
+  rule.
 
 An acknowledgement is **not** a gate override. The class's gates are evaluated
 at plan time and re-checked per target at apply time exactly as for an `auto`
@@ -1186,10 +1327,15 @@ be stripped from one without invalidating it. The member is omitted entirely
 when no review class contributed, so plans built before the mechanism digest
 identically.
 
-`auto` has no acknowledgement flag, in any form. §5 already requires that it
-consider only `eligibility: auto` classes and never treat absence of a human as
-approval — which a stored signature from an earlier sitting would quietly
-become.
+`auto` takes no review sheet. That is not because the decider is a person; it
+is because a sheet binds candidate identity but not the state a decider saw, so
+a candidate's contents can change under an unchanged signature, and only a
+person re-running `plan` closes that gap. Absence of a human is never approval.
+Unattended action on a decider's answer — a person's or a model's — goes through
+§11.6: an answer that is attributable, bound to the exact state judged, fresh,
+and re-derived before acting. A review answer carried by an authority and bound
+per candidate to its state digest would satisfy that rule for review classes;
+the current binary implements §11.6 only for retained recoveries.
 
 Capabilities: `free_space`, `growth_rate`, `class_plan`, `class_apply`,
 `worktree_reclaim`, `clone_backed_copy`.
@@ -1205,9 +1351,20 @@ Adapter constraints that MUST be reported rather than assumed:
   closed. `lsof +D` is directory-only and emits a usage error on a regular file;
   an adapter that reads that as "in use" will silently do nothing.
 
-Non-negotiable gates for any storage handler: never remove tracked files, never
-force-remove a registered worktree, never tolerate credential markers within the declared ignored-content probe
-scope, and re-verify open handles immediately before deletion. In v1,
+The storage instance of §1's first invariant: a handler removes only content
+that is shown to be non-unique — recoverable elsewhere, a verified copy, or
+generated — or that a reviewed prescription declares disposable because it is
+never unique, or that an authorised decision (§11.6) covers after preservation.
+Unknown content retains its target. A handler never overrides a native
+authority's own safety check, and re-verifies open handles immediately before
+deletion. Every opt-in below that narrows a veto (`ignored_copies_of`,
+`ignored_disposal`, `generated_fixture_proofs`, judgment, recovery review) is a
+proof of non-uniqueness or a decider's answer, never an exemption from this
+rule. In the current vocabulary that means, without exception: never remove
+tracked files outside native worktree removal, never force-remove a registered
+worktree, never tolerate credential markers within the declared ignored-content
+probe scope unless a prescribed proof above applies, and re-verify open handles
+immediately before deletion. In v1,
 ignored content blocks deletion unless every ignored path matches a closed,
 adapter-versioned allowlist of known generated artifacts and no credential
 marker or secret-pattern probe matches. The allowlist is executable behavior,
@@ -1273,10 +1430,13 @@ credential marker.
 
 Protection remains an existing on-disk authority. Adapters recognize configured
 protect and disposable marker polarities, report their evidence, and refuse
-protect-marked targets. `hostctl` MUST NOT relocate protection into config: a
-marker inside a directory travels with that directory, survives a rename, and
-cannot go stale relative to a registry that has forgotten the path was deleted
-and recreated.
+protect-marked targets. This is §1's binding invariant applied to protection:
+a protection must be bound to the thing it protects, not to its name. A marker
+inside a directory travels with that directory, survives a rename, and cannot
+go stale relative to a registry that has forgotten the path was deleted and
+recreated, so `hostctl` MUST NOT relocate protection into path-keyed config.
+Config may add protection (exact pins only narrow); it never replaces or
+removes a marker.
 
 This has one unresolved consequence for replacing an incumbent. An incumbent may
 hold protection in a **registry** carrying provenance a bare marker lacks — a
@@ -1311,10 +1471,39 @@ schema could not say. The evidence is in
 | `entry_types` | class | select only these filesystem entry kinds |
 | `prune_at_match` | discovery | do not descend into an entry already selected |
 
-The five scope/selection members above are implemented. Storage schema is 2.5,
-which adds the `parent_has_dir` sentinel. 2.4 added
-`enclosing_container_has_file`. 2.0 through 2.4 are still accepted.
-`parent_has_dir` is malformed on those older schema versions.
+The five scope/selection members above are implemented. Storage schema is 2.6,
+which adds the `git_object_garbage` sentinel. 2.5 added `parent_has_dir` and
+2.4 added `enclosing_container_has_file`. 2.0 through 2.5 are still accepted.
+A sentinel type is malformed on schema versions older than the one that added
+it, and valid on every later one.
+
+`git_object_garbage` takes no parameters. It passes only for a regular file
+directly inside an `objects/pack` directory that Git itself reports as
+garbage. Git leaves these behind when a repack or fetch dies partway: a temp
+pack, index or reverse index that was never renamed into place. On one
+recorded host they had grown to 18 GiB, ten to fifteen new files a day, in a
+repository no reclaim class covered. The authority is the repository's own
+object store, and hostctl does not infer garbage from names. Name globs still
+narrow what a class selects, and the sentinel is the proof. The predicate:
+
+- requires `bounded_tree` with `bounded` discovery and `entry_types` exactly
+  `[file]`;
+- refuses a non-canonical path, a candidate that is not a regular file, and a
+  symlinked `pack`, `objects` or Git directory component;
+- runs Git's read-only `count-objects -v` against that Git directory, with
+  replacement objects, hooks and fsmonitor disabled and no optional locks,
+  bounded to ten seconds and 4 MiB of output;
+- understands only Git's four per-file garbage diagnostics, and requires every
+  reported path to be absolute and inside that pack directory, and the listed
+  count to equal Git's own `garbage:` total. Anything else, a failed or
+  timed-out Git, or a directory Git does not recognise as a repository is
+  indeterminate, so the gate did not pass.
+
+One evaluation pass asks Git once per object store. The apply recheck asks
+again, fresh, immediately before each removal. Age and the open-handle probe
+still apply: a repack in progress holds its temp files open, and the age
+floor is the prescription's statement of how long an abandoned temp file must
+sit before it is trusted to be abandoned.
 
 `age.critical_min_age_hours` is an optional additive age-policy member. It is
 considered only for `eligibility:auto` classes that declare it, and only when
@@ -1597,14 +1786,21 @@ drafts still require their existing preservation or generated-content proof.
 
 This option MUST NOT relax tracked content, non-ignored untracked content,
 dirty state, unique commits, claims, age, open-handle or judgment gates. If unique
-work requires whole-tree recovery, the tree stays at its original path: moving
-it into salvage would transfer the ignored credentials too. No disposable
-credential content may be written into a salvage bundle. Successful removals
+work requires whole-tree recovery, the disposable leaves are discarded in place
+first, after every other gate has passed and immediately before the transfer:
+the complete ignored-content admission runs again and any refusal unlinks
+nothing; each admitted leaf is re-opened through pinned parents and unlinked
+only while its identity and kind are unchanged; and a second admission must
+find no disposable leaf left. Any failure keeps the tree at its original path.
+A remover that cannot discard keeps the tree in place rather than transfer
+ignored credentials. No disposable credential content may be written into a
+salvage bundle or a retained recovery. Successful removals
 report optional `discarded_ignored_credentials` and `discarded_ignored_symlinks`
 counts in actions, summary and loop receipt. Counts describe inspected leaves
 within existing required probe scopes; symlinks (including credential-named
 links) count only as symlinks. Repeated gates replace counts, never accumulate
-them. Refused or recovery-retained candidates report no discarded entries.
+them. Refused candidates report no discarded entries; a recovery-retained
+candidate reports the leaves discarded before its transfer.
 No payload or symlink target enters these count fields. The shared native
 Darwin/Linux admission probe implements the same policy without a graphical
 session; Linux worktree mutation remains unavailable.
@@ -1709,10 +1905,20 @@ through existing descriptors survive there. Native move failure or timeout is
 reported as uncertain mutation with the recovery path. Cross-filesystem moves
 are refused; no copy-and-delete fallback is permitted. Relocation reports zero
 disk bytes reclaimed. Without a recovery destination these trees stay in place.
-Recovery trees MUST remain registered and MUST NOT be automatically deleted.
-Each published bundle contains `.hostctl-retained-worktree`; every storage
-removal refuses targets within such a bundle or containing that marker under a
-bounded probe. Restoring recovery trees uses native worktree move.
+Recovery trees MUST remain registered and MUST NOT be automatically deleted
+except as an authorised decision under §11.6 allows.
+Each published bundle contains `.hostctl-retained-worktree`. A marked bundle
+with a `worktree/` child is a retained recovery; one without is a patch bundle.
+Every storage removal refuses, under a bounded probe, a target within a marked
+bundle or containing a marker. A target that is itself a marked bundle is
+refused too, with one exception: bundle expiry. A `bounded_tree` action on
+exactly its candidate, a direct child of one of its class's roots, whose class
+declares only positive age floors, may remove a patch bundle whose marker is a
+regular file with the exact salvage content and which has no `worktree/` entry
+of any kind. A `worktree/` that exists in any form, an unreadable bundle or
+marker, a nested marker, or an exhausted probe budget keeps the bundle. Removing
+an authorised recovery keeps the marker, so its bundle becomes a patch bundle
+under the same expiry. Restoring recovery trees uses native worktree move.
 
 Untracked status MUST enumerate individual files (`--untracked-files=all`). A
 literal directory pattern ending in `/` matches descendants of that directory,
@@ -1845,8 +2051,9 @@ Verdicts:
   indeterminate.
 - Detached head, or no upstream from which to identify a change request: not
   passed.
-- A cached prior answer MUST NOT satisfy the gate in any form, including a
-  previous run's journal, a previous plan, or a local mirror of service state.
+- Only a fresh answer satisfies the gate (§10.4). This predicate declares no
+  cross-invocation freshness window, so a previous run's journal, a previous
+  plan, or a local mirror of service state is never fresh for it.
 
 The command evaluating this gate MUST declare the network read in its contract.
 The command contract has no such declaration today; §14 records it.
@@ -1894,8 +2101,8 @@ work starts or stops; a TTL refresh tick is a backstop, not the primary
 mechanism, so that the race window is one document write rather than one
 polling interval.
 
-`ttl_seconds` MUST be positive and MUST NOT exceed 3600. The upper bound exists
-because the TTL is a backstop: a document declaring a day of validity has made
+`ttl_seconds` MUST be positive and MUST NOT exceed 3600. This is the freshness
+invariant given a number. The upper bound exists because the TTL is a backstop: a document declaring a day of validity has made
 the backstop the mechanism, and an authority that died an hour ago is then
 indistinguishable from one answering now. A document declaring more is
 malformed.
@@ -2007,7 +2214,13 @@ absolute `document` path, and a canonical checkout-relative Markdown `policy`
 path. The policy is bytes for the external publisher, never interpreted gate
 syntax. Its SHA-256 digest binds each document to the current policy. Each class
 has a distinct output document. `max_items` defaults to 20 and MUST be 1–20;
-`max_age_seconds` defaults to 21600 and MUST be 1–21600. Judgment requires
+`max_age_seconds` defaults to 21600 and MUST be 1–21600. `run_timeout_seconds`
+defaults to 600 and MUST be 60–3600: one judge run's discovery, host evidence
+collection and model publication share a single deadline, the largest
+`run_timeout_seconds` among the classes it judges, and seven tenths of it is
+the host evidence window. A host whose discovery alone consumes most of the
+default prescribes a longer run instead of publishing almost nothing; the run
+still reports `limits` when it stops early. Judgment requires
 `age.source: self`. Existing classes without judgment retain their behavior.
 
 This deliberately widens the destroyable set: for a registered linked worktree,
@@ -2040,6 +2253,21 @@ accompany the evidence. A cap sets envelope `limits.limited` and result `limited
 the next run resumes from the verdicts actually published. The complete
 successful observed provider and model must match the publisher contract;
 substitutions fail closed.
+
+`judgment.publisher` prescribes that contract. `adapter: agentctl` passes a
+reviewed `selector` (`family` or `model`, optionally `harness` and `version`;
+plain identifiers only) to the agent supervisor, which chooses harness, model
+and provider; hostctl names no model. Every request asks for `read_only`
+access, and an envelope that does not report `read_only`, a completed outcome
+and an untruncated final assistant result is refused. The attested identity is
+`agentctl:<harness>`/`<model>` as the supervisor resolved it, and must satisfy
+any harness or model the selector pins. That identity is the supervisor's
+resolution of the request, not a provider attestation; a prescription that
+needs a specific model pins it. The supervisor's own timeout is kept inside the
+publish deadline, which is the rest of the judge run's deadline and never less
+than two minutes. Omitting `publisher`, or `adapter: omp`, is the legacy
+adapter with its fixed provider and model and no selector. A document attested
+by one adapter never answers for a class prescribing another.
 
 Local binding is bounded to 30 seconds, 4 MiB per Git metadata read or raw
 index, 64 MiB aggregate index/file bytes and 20000 Git-reported dirty paths.
@@ -2077,7 +2305,12 @@ and timeout, and a full result page is incomplete coverage, never no requests.
 Other remote hosts have no pull-request adapter; topic-only preservation is
 visibly unresolved. Missing readers, failed reads, unavailable ancestry and
 ambiguous identities cannot produce reclaim. Neither policy prose nor a model
-may override missing completion evidence. These network reads occur only during
+may override missing completion evidence: that is §1's division of labour, not
+a limit on the decider. Completion is a fact hostctl observes; whether
+concluded work is worth keeping is the judgement the model supplies. Work that
+is not shown concluded has no path to a decider in the current binary; the
+invariants admit one that preserves the work first and then asks, exactly as
+retained-recovery review does (§11.6). These network reads occur only during
 explicit judgment publication, never in evaluation or destructive admission.
 
 Slots are spent only where a verdict can be used. A candidate whose self age
@@ -2161,10 +2394,13 @@ health verdict while transient failures remain. Existing refusal/partial exit
 semantics and per-row safety gates are unchanged.
 
 Before waiting for the model, the publisher atomically checkpoints any fresh
-and carried host decisions with host attestation. Carried host timestamps stay
-unchanged; model decisions are withheld from this checkpoint, never re-attested
-as host evidence. Final publication reconciles the model normally. An interrupted
-model run therefore leaves completed host decisions usable. Publication failures
+and carried host decisions. Already verified model carries remain available under
+their original publisher attestation; all carried timestamps stay unchanged.
+Without accepted prior provenance only host carries enter the checkpoint, under
+host attestation. Pending model decisions are withheld, never re-attested as host
+evidence. Final publication reconciles the model normally, including dropping
+model carries on observed substitution. An interrupted model run therefore
+leaves completed decisions usable. Publication failures
 report whether a document was replaced and whether its durability was confirmed;
 published and carried counts describe the document actually written.
 
@@ -2175,6 +2411,13 @@ It never publishes a new model verdict, and doctor reports
 `model_failure`. An observed model substitution also drops every carried model
 verdict. Thus a publisher outage stops only the candidates that genuinely need
 judgment. Results report `host_decided`, `model_judged` and `model_deferred`.
+
+Reclaim carries that expire within the prescribed judge run timeout plus the
+plan maximum age are scheduled for fresh evidence collection, ahead of usable
+carries, even when local state is unchanged. This does not extend any verdict:
+only fresh collected evidence and a new decision can issue a new timestamp.
+Missing and expired per-candidate verdict skips report `judgment_candidate_missing`
+and `judgment_verdict_expired` respectively in the unapplied reason histogram.
 
 An assistant error from the required provider/model is
 `judgment_publisher_rate_limited` for HTTP 429 or a provider rate-limit error,
@@ -2228,7 +2471,12 @@ Schema 1 remains readable: its absent or generic Git code does not identify a
 cause. Migration ignores only an unambiguously transient leading gate-code
 prefix (after known wrapper prefixes) or a specific traversal-limit diagnostic
 without any recognized persistent phrase. Unknown, ambiguous, credential and
-content rows remain sticky. Reading never rewrites the ledger; a later apply
+content rows remain sticky. Ledger schema 3 is written by removers that discard
+ignored disposable leaves before a whole-tree recovery transfer (§ ignored
+disposal). Schema 1 and 2 rows recording the earlier remover's refusal of that
+transfer (`ignored_content_not_allowlisted` with exactly its fixed detail) are
+ignored on read, because that remover refused without attempting removal; the
+same row in schema 3 still vetoes. Reading never rewrites the ledger; a later apply
 write upgrades it. An unreadable or unknown-schema ledger withholds every judged
 candidate (`removal_refusals_unreadable`), never an empty result.
 
@@ -2269,6 +2517,123 @@ model reclaim; host-decided reclaims are published as described above.
 This is a new admission protocol, not a claim of parity with another tool; real
 host comparison evidence remains governed by §3.
 
+### 11.6 Authorised action and retained-recovery review
+
+**The principle.** hostctl does not decide what is worth keeping. A decider
+does: a person, a model, or a prescription for content that is never unique
+work. hostctl's job is to make any decider's answer safe to act on, including
+unattended. An answer authorises action when, and only while, it is:
+
+- **attributable** — it names its decider, as recorded by the authority that
+  carried it. It is never inferred from the account running hostctl, and a
+  request cannot answer itself;
+- **bound** — it names the exact thing it judged: path, device and inode, and a
+  digest of the state the decider saw (§11.5's state digest). Any change voids
+  it;
+- **fresh** — it is younger than a prescribed bound, so a stale answer cannot
+  become a standing order.
+
+Before acting, hostctl re-derives every fact the answer depended on from live
+state, probes open handles, refuses on anything it cannot establish, and
+records in the frozen plan who authorised what. These four properties are the
+invariant. Mechanisms that satisfy them may be added without new prohibitions;
+mechanisms that do not are not authorisation. The review-sheet path (§11) is
+the attended instance; this section is the first unattended one. §1 states the
+same rule for the whole document: wherever a specific prohibition exists only
+because hostctl cannot judge a case, a mechanism meeting these four properties
+is the way to lift it.
+
+**Retained recoveries.** Judged salvage (§11.5) moves a tree that held unique
+work intact under the class salvage root and marks its bundle with
+`.hostctl-retained-worktree`. The marker protects the recovery from every class;
+without a `worktree/` child it protects a patch bundle from every class except
+bundle expiry (§11.1).
+Without a decider it is kept forever, and on a busy agent host that is a leak:
+recoveries are whole checkouts plus their build output.
+
+A judged whole-worktree class with patch salvage MAY declare
+`destroy.recovery_review`:
+
+- `authority_id` — the shipped reader that carries questions and answers. The
+  only value is `anx`.
+- `workspace`, `subject_ref` — where the authority files the question
+  (`card:<slug>`).
+- `document` — where `storage judge` records requests and answers. It is
+  evidence, not desired state, and MUST lie outside the salvage root.
+- `regenerable_names` — 1 to 32 basenames of regenerable artifact directories.
+- `max_items` (1–20, default 10) — new questions per judge run.
+- `decision_max_age_hours` (1–168, default 24) — how long an answer authorises
+  action.
+
+**Two authorities, split by what is unique.** A directory inside a recovery
+whose basename is in `regenerable_names`, that Git ignores and that holds no
+tracked path, is not unique work. The prescription authorises removing it, and
+plans do so without asking (`recovery_artifact` scope). Whether the rest of the
+recovery may go is a question for the decider. `storage judge` asks it only
+after the regenerable artifacts are gone, because removing them changes the
+tree and would void an earlier answer. Until then it counts the recovery as
+`awaiting_strip`. The question offers exactly **Reclaim** and **Keep**. It
+states the recovery's branch (or detached HEAD), unique commits and size, and
+lists every other ignored path, because those are the only content a reclaim
+loses: commits stay reachable and untracked files stay in the bundle. An answer that is not
+exactly one offered option is `unclear` and authorises nothing.
+
+**Judge.** For each such class, `storage judge` binds every recovery to its
+live state, carries forward a request only while that state is unchanged,
+reads answers to open requests, and files new requests up to `max_items`. A
+removal answer that expired unused is asked again; Keep, unclear, and closed
+requests stand until the tree changes. The pass is reported under
+`recovery_reviews` with its counts. A document judge cannot read is never
+overwritten, so recorded answers survive. Any incomplete pass emits
+`recovery_review_incomplete` and marks the run limited. Judge removes nothing.
+
+Successful recovery outcomes preserve `recovery_artifact:` or
+`recovery_authorized:` in their action reason and journal detail.
+
+**Plan and apply.** Plan projection, in `auto` and `plan` alike, turns
+authorised recoveries into `recovery` actions and regenerable artifacts into
+`recovery_artifact` actions. Each is a single directory removal that is its own
+candidate, budgeted like any other, and backed by a `recovery_authorizations`
+entry inside the plan digest. Bounded batches retain admitted recovery targets;
+an unrelated class's backlog MUST NOT defer them. Per-class batch progress adds
+`selected_recovery_targets` and `selected_recovery_bytes` (omitted when zero),
+counted from complete authorized directory units. Evaluated candidate counts and
+bytes exclude those targets; `class_counts.planned_candidates` includes both.
+The digest-bound selected root order includes both kinds. Apply checks the
+recovery counters against the actions as well as their authorizations; ordinary
+candidate completeness, per-class budgets, and live recovery gates still apply.
+That member is omitted when empty, so other plans
+digest as before. Plan validation refuses a recovery action without a matching
+entry or outside a destroy-authorised worktree class. Immediately before acting,
+apply requires all of the following, or skips the candidate:
+
+- the class still prescribes the review;
+- the target is a recovery directly under its salvage root;
+- for a reclaim, the recorded answer is the one the plan was built from and is
+  still attributable, bound and fresh;
+- for an artifact, it is still an ignored, untracked, prescribed name, reached
+  through real directories with no `.git` or prescribed name above it; this is
+  re-proved for that one target, not by re-listing the recovery;
+- nothing holds the target or the recovery's registration open.
+
+The marker protection is narrowed only for that exact recovery. Workspace and
+claim gates still apply to a recovery action, but the whole-worktree candidate
+gates of its class (registration, judgment, sync) do not: a recovery target is
+not a judged worktree candidate, and the checks above are its authority.
+
+A reclaim never force-removes. It deletes an untracked file only where the
+bundle holds a copy whose digest matches the manifest and the live file. If no
+branch, tag, remote or hostctl ref contains HEAD, it first creates
+`refs/hostctl/recovered/<bundle>`, so the commits outlive the worktree. It then
+requires the tree to be clean. It removes the worktree with native
+`git worktree remove` and keeps the bundle marker: with no `worktree/` left,
+the manifest and patches are an ordinary patch bundle, protected from every
+class except bundle expiry (§11.1). Any failure keeps the recovery and its
+marker.
+
+Both platforms run the same protocol. The authority reader is a bounded
+subprocess with a closed result vocabulary, and no GUI approval is involved.
+
 
 ## 12. Scheduling and self-management
 
@@ -2279,8 +2644,10 @@ prescriptions from drifting silently cannot leave its own activation as a
 hand-written unit file that no command asserts is still correct.
 
 Storage classes MAY prescribe `evaluation_timeout_seconds`, an integer from
-1 through 900, to bound the complete discovery and eligibility evaluation.
-Omission retains the 120-second default. A parent deadline remains authoritative;
+1 through 900, to bound the complete solo discovery and eligibility evaluation.
+Scheduled shared staged-artifact discovery instead pools the per-root discovery
+allowances before starting private class evaluation deadlines, as specified
+below. Omission retains the 120-second default. A parent deadline remains authoritative;
 this setting does not extend individual authority probes, filesystem traversal
 limits, or destructive action budgets. Exhaustion makes the evaluation incomplete
 and unplannable, even if some eligible candidates were found. Both desktop and
@@ -2312,14 +2679,28 @@ Explicit `candidate_path_lexicographic` retains class-name then path order.
 Review candidates retain class/path ordering. No ordering extends deadlines,
 slices candidates, changes eligibility or relaxes a safety gate.
 
-Unattended class evaluation shares a 15-minute parent deadline across a
-two-worker pool so an hourly supervisor pass cannot hold the exclusive storage
-lock for the product of per-class timeouts. Exhaustion makes the evaluation
+Unattended class evaluation shares a parent deadline across a worker pool so
+an hourly supervisor pass cannot hold the exclusive storage lock for the
+product of per-class timeouts. `automatic.evaluation_timeout_seconds` (1
+through 2700, default 900) sets that parent deadline and
+`automatic.evaluation_workers` (1 through 8, default 2) sizes the pool. Several
+classes walking one large root can exhaust the default before the last class
+starts; raising either bound changes scheduling only, never a class's own
+timeout, traversal limits or any gate. Exhaustion makes the evaluation
 incomplete and unplannable. `doctor`, `storage plan`, and `storage inventory`
 do not inherit this parent or `automatic.planning_timeout_seconds`; each class
-keeps its own `evaluation_timeout_seconds` (default 120 seconds). The two
-workers overlap independent read-only class walks; results merge in sorted
-class-name order.
+keeps its own `evaluation_timeout_seconds` (default 120 seconds). The
+workers overlap independent read-only class evaluation with scheduled shared
+discovery jobs; results merge in sorted class-name order regardless of pool size.
+
+Derived units append their output to logs under the owner's log directory.
+`storage auto`, `storage judge` and `config source update` keep those logs
+bounded: when the process's own stdout or stderr is a derived log path's exact
+inode and that file exceeds 64 MiB, it is renamed to `<name>.1`, replacing the
+previous generation. The run keeps writing to the renamed inode, and the
+supervisor opens a fresh file for the next run. Nothing is truncated, no file
+hostctl did not derive is touched, and a rotation failure never stops the
+run.
 
 **Model: scheduled one-shot.** The storage unit invokes `hostctl <class> auto`
 (§5). The process starts, acquires its locks, does bounded work, journals it,
@@ -2366,8 +2747,12 @@ before/after snapshot tests that cover every other read path.
 only units whose identity it derives. Every other unit on the host is a fact it
 reports and never touches. The single exception is a **cutover**: displacing an
 incumbent authority requires disabling that incumbent's unit, and that step MUST
-be an explicit, recorded, individually approved action naming the exact unit,
-never a side effect of installing or repairing `hostctl`'s own.
+be an explicit, recorded, individually authorised action naming the exact unit,
+never a side effect of installing or repairing `hostctl`'s own. "Individually
+authorised" is §11.6's shape: a decider's answer attributable to that decider,
+bound to the exact unit and the state observed when it was planned, fresh, and
+re-verified by `supervisor apply` immediately before acting. The current binary
+carries that answer as an explicitly applied, digest-bound supervisor plan.
 
 **Two actors must never own one class.** A cutover is ordered: record the
 incumbent's candidate set, disable and verify-inactive the incumbent unit, then
@@ -2817,6 +3202,17 @@ existing item's ACL claim.
    amending §7 from a class design; the generalisation should be decided
    deliberately.
 
+6. **Where authorised decisions reach next.** §1 and §11.6 admit a decider's
+   answer wherever hostctl refuses only because it cannot judge. The binary
+   implements that for retained recoveries. The cases this document names as
+   admissible but not yet implemented: unattended action on a `review` class's
+   candidates under a per-candidate, state-bound, authority-carried answer
+   (§5, §11); a decider path for work not shown concluded, after preservation
+   (§11.5); attended file apply of a fresh bounded-progress batch (§6.1); and a
+   prescribable freshness bound for review acknowledgements (§11). Each is an
+   additive mechanism under §11.6 and a change to a named code gate, never a
+   relaxation of a gate in place.
+
 Resolved, recorded here so a reversal or a decision is visible rather than
 silent:
 
@@ -2860,7 +3256,8 @@ desired-state store. Read-only commands never initialize these ledgers. Workspac
 admission and reclaim share the existing storage lock. Expiry never releases
 ownership; explicit release starts retention without deleting data. Reservations
 are cooperative accounting, with `hard_quota:false`; they do not constrain arbitrary
-writes. Same-user caller IDs and attendance flags are not authenticated approvals.
+writes. Same-user caller IDs and attendance flags are not authenticated approvals:
+they are not attributable in §11.6's sense, because the request names itself.
 
 Destructive external-claim admission requires the exact held lock-inode attestation,
 in addition to existing freshness and coverage checks. This supersedes any reading
@@ -2988,6 +3385,13 @@ complete tree and fails closed, including inside generated stores.
 Directory-unit admission requires complete apparent-byte sizing. An entry-limit
 overflow defers the whole candidate as `candidate_measurement_overflow`; a measured
 lower bound must never be charged as its complete size under `max_bytes_gib`.
+A measurement that exhausts its own budget is the same unknown size and is
+deferred the same way. Each directory unit gets at most 60 seconds, or half
+the remaining planning time if that is less. Ranking measurements together
+spend at most a third of it, and a candidate too slow to rank keeps its
+evaluation's lower bound for ordering. One slow tree therefore defers itself
+and never fails the plan for every sibling. Only the planning deadline itself
+remains a whole-plan failure.
 Measurement overflow does not prevent promotion of a bounded batch containing
 complete smaller siblings. Its reason remains in batch stop reasons, per-class
 `deferred_reasons` counts and maintenance receipt gate counts. This is bounded
@@ -3102,8 +3506,98 @@ third of each class deadline divided across its roots. Discovery reads markers;
 registry and preservation checks remain fresh candidate/final gates. An unfinished
 queue is persisted, is not plannable, and resumes on the next invocation. A
 completed scan starts anew on the following invocation. This queue is scheduling
-evidence and is not a desired-state store. Bounded and staged-artifact discovery use the same queue with their existing
-selectors, exclusions, depth limits, and pruning policies. Automatic cursor writes hold the existing storage lock;
+evidence and is not a desired-state store. Bounded and staged-artifact discovery
+use the same queue with their existing selectors, exclusions, depth limits, and
+pruning policies. Non-directory children are selected directly from the directory
+reader's name and type; they MUST NOT be queued or re-statted merely for discovery.
+Metadata-dependent selection and safety gates still read live metadata. A directory
+and its inline children commit atomically; interruption leaves the directory pending,
+without committing partial found names or exclusion counts. Worktree attribution is
+retained only for pending directories and found candidates, never processed entries.
+
+The cursor's version 2 discovery payload is compact JSON compressed with gzip, split
+into parts of at most 1 MiB before base64 encoding. Expanded JSON is bounded at
+128 MiB and compressed bytes at 32 MiB. Exceeding a bound refuses checkpoint
+publication or resume; no name is silently dropped. Owner-only part reads, gzip
+integrity, manifest sizes, duplicate-member rejection and unknown-field rejection
+are required. Parts are published before the atomic manifest; failure preserves
+the previous complete checkpoint. Valid legacy payloads are discarded once and
+reported as `discarded_legacy`, restarting discovery rather than promoting file
+frontiers to the new format. Malformed or incomplete legacy state fails closed.
+Automatic output exposes `discovery_checkpoint` with format, actual JSON and stored
+bytes, both limits and the legacy-discard indicator. This describes scheduling names,
+never safety evidence; no exit code or permission is added.
+
+Operational timing is projected explicitly for CLI reporting; the core evaluation
+and evidence serialization remains deterministic and excludes live timings.
+Class reports and automatic eligibility expose `evaluation_started_at`,
+`evaluation_ended_at`, `evaluation_duration_seconds`, `discovery_duration_seconds`,
+`discovery_entries_visited` and `discovery_directories_visited`. These measure this
+invocation, including failures, rather than cumulative resumed work. Non-evaluated
+classes omit timing fields. Evaluation time includes the earliest dependent shared
+group's execution through completion of class gates without consuming its private
+gate deadline. Discovery time sums that class's root scans, including shared group
+time once per root declaration. Entry counts include inspected queue entries and
+inline non-directory children; directory counts include directory transactions.
+Repeated probes on retry count again. Shared physical work appears on every member
+and MUST NOT be summed across members. Shared root reports additionally expose
+`discovery_directories_processed` (committed transactions) and
+`discovery_pending_directories` (the remaining frontier). Envelope `limits.reason`
+distinguishes whole-run evaluation exhaustion from class discovery exhaustion and
+other class evaluation or candidate-window limits.
+
+Within one scheduled invocation, staged-artifact classes MUST share one traversal
+for an identical root path, worktree marker, and worktree maximum depth.
+Different markers or worktree depth limits MUST NOT share. Root-level name,
+glob, and marker exclusions remain per class in both phases; differing exclusions
+MUST NOT prevent sharing. Identical exclusion sets share one live exclusion probe
+per item. A class excluded from a subtree drops out only for that subtree, and
+only classes that pass exclusions, depth and directory checks and match the
+worktree marker enter phase two for that worktree. Phase two shares filesystem
+traversal only: each class retains its own artifact names, artifact depth,
+seeding exclusions, pruning and selection.
+A class that prunes a subtree MUST NOT see its descendants merely because another
+class needs them; traversal stops only when no participating class needs that
+subtree. Candidate names and enclosing-worktree attribution MUST equal solo
+discovery. Entry type, minimum size, age, gates, verdicts and candidate-atomic
+planning remain per class. This does not relax cross-class root-overlap validation.
+
+Shared discovery runs within the whole-run deadline, concurrently with independent
+class evaluations. Each group occupies one class worker slot; member classes
+become runnable only after every group they depend on finishes. Waiting MUST NOT
+consume a class worker slot or a member's private evaluation deadline. The judgment
+publisher uses this same discovery pool before sequential evidence publication.
+The configured group budget is the sum of each participant's usual allowance: class evaluation timeout divided by three and by that class's
+root count. Each class then retains its private evaluation deadline for gates;
+sharing MUST NOT consume one class's gate deadline while it waits for the group.
+Per-class root reports expose `discovery_group_id` and
+`discovery_budget_seconds` (the configured sum, which the whole-run deadline may
+shorten), and `discovery_readers`. Optional `automatic.shared_discovery_readers`
+(1 through 16, default 4) bounds concurrent directory transactions within each
+shared group independently of the class worker pool. Automatic eligibility output
+includes these root reports even when all participating classes complete. No new status or exit code is introduced.
+A shared deadline failure MUST report `discovery: deadline_exhausted` for every
+participant, expose no partial candidates, and retain the unfinished queue.
+
+The versioned shared checkpoint key binds the root and phase-one parameters,
+and the sorted set of participating class names and selector digests. It also
+binds each complete class prescription, conservatively invalidating changes to
+root exclusions, age, pins, other policy and budgets as well as traversal
+selectors. Repeated root declarations with differing policies retain independent
+participant identities and results within the group. Changed membership or
+selectors MUST discard the old queue and start anew. Pending subtrees retain the
+set of classes that have not pruned them; malformed shared state fails closed. Directory progress commits atomically so a failed directory
+read cannot duplicate candidates on retry. Readers produce private transactions;
+a single coordinator commits completed directories in queue order, including all
+names, attribution, exclusions and newly pending children together. On interruption,
+uncommitted entries remain pending and every reader joins before state persistence.
+Completed names are sorted before publication, independently of reader completion
+order. The reader count does not change checkpoint identity or traversal policy.
+Completed group results exist only for the current invocation; the next invocation scans anew. Neither completed
+nor partial scheduling names authorize a gate or a deletion. The implementation
+uses the same directory-only, no-follow traversal on macOS and headless Linux.
+
+Automatic cursor writes hold the existing storage lock;
 the non-destructive judge uses the short admission-receipt lock for cursor I/O.
 Discovery checkpoints split scheduling names into owner-only parts below the
 unchanged 4 MiB state-file limit. Parts are durable before their manifest is

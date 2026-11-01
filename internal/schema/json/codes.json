@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics; 'next_action' appears in envelope next_actions; 'refusal' codes are apply-substrate plan refusals (internal/storage/apply Codes()), checked against that enumerator rather than the AST walker, where each message's details.argv carries the exact argv the caller should run next. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
+  "description": "Closed registry of every stable code hostctl emits. Consumers key on codes, never messages (SPEC section 8). kinds: 'error' and 'warning' are envelope message codes; 'finding' appears in storage.doctor result findings; 'config_diagnostic' appears in config.diagnostics; 'next_action' appears in envelope next_actions; 'action_reason' codes are judgment and recovery action reasons enumerated by apply.ActionReasonCodes(); 'refusal' codes are apply-substrate plan refusals (internal/storage/apply Codes()), checked against that enumerator rather than the AST walker, where each message's details.argv carries the exact argv the caller should run next. A code that appears in more than one place carries an array of kinds instead of a single kind string. A code emitted in source but absent here, or listed here but never emitted, fails the registry conformance test in internal/conformance. Dynamic code construction sites are enumerated under dynamic_codes: each entry's 'match' is the '<file>#<function>#<callee>' key the conformance walker reports for that site, and each entry either lists the closed set of 'expansions' it can construct or sets 'forwarded' when it only relays a code that is already registered at its own emission site.",
   "dynamic_codes": {
     "judgment_publish_failures": {
       "site": "internal/app/judgment.go runStorageJudge",
@@ -34,7 +34,8 @@
         "config_malformed",
         "config_host_mismatch",
         "config_dirty",
-        "config_stale"
+        "config_stale",
+        "config_unavailable"
       ]
     },
     "doctor_warning_echo": {
@@ -163,6 +164,31 @@
       "kind": "finding",
       "meaning": "judgment unit not loaded",
       "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
+    },
+    "recovery_artifact": {
+      "kind": "action_reason",
+      "meaning": "A prescribed ignored, untracked regenerable directory inside a retained recovery was removed.",
+      "remediation": "Inspect the applied journal outcome and its exact target; this does not authorize removing the retained recovery itself."
+    },
+    "recovery_authorized": {
+      "kind": "action_reason",
+      "meaning": "An unchanged retained recovery was removed under its recorded attributable reclaim decision.",
+      "remediation": "Inspect the plan authorization and journal outcome for the decision and exact recovery state."
+    },
+    "needs_judgment": {
+      "kind": "action_reason",
+      "meaning": "The judgment gate withholds the candidate: no usable reclaim answer is available.",
+      "remediation": "Inspect the authority's answer and coverage. Retain or uncertain answers never authorize removal."
+    },
+    "judgment_candidate_missing": {
+      "kind": "action_reason",
+      "meaning": "The authority's current document has no verdict for this exact candidate path.",
+      "remediation": "Inspect judge coverage and publication; wait for the authority to evaluate this candidate."
+    },
+    "judgment_verdict_expired": {
+      "kind": "action_reason",
+      "meaning": "The candidate verdict exceeded its own TTL or the prescribed maximum age.",
+      "remediation": "Obtain a new judgment from fresh evidence; carrying a verdict must never renew its timestamp."
     },
     "needs_judgment_without_fresh_verdicts": {
       "kind": "finding",
@@ -886,13 +912,13 @@
     },
     "config_file_unreadable": {
       "kind": "config_diagnostic",
-      "meaning": "The storage prescription file exists but could not be read.",
-      "remediation": "Fix the file's permissions or ownership so the invoking user can read it, then re-run the command."
+      "meaning": "A prescription or identity document could not be inspected or read.",
+      "remediation": "Restore file read and parent-directory search access, or retry outside a restrictive sandbox. The document content has not been proven invalid."
     },
     "config_git_identity_unavailable": {
       "kind": "config_diagnostic",
       "meaning": "The config source is inside a Git repository whose cleanliness or commit could not be determined, so provenance cannot be proven.",
-      "remediation": "Repair the Git repository at the config source path (for example run `git status` there) so its state and HEAD can be read."
+      "remediation": "Allow local Git execution and repository reads, then retry git status at the source path or retry outside a restrictive sandbox. This failed probe does not prove the repository needs repair."
     },
     "config_glob_invalid": {
       "kind": "config_diagnostic",
@@ -939,7 +965,7 @@
     },
     "config_malformed": {
       "kind": "warning",
-      "meaning": "The prescription source could not be parsed or its provenance could not be verified, so it is not enforced; config.diagnostics names the specific defect.",
+      "meaning": "The inspected prescription source contains invalid content or a verified provenance mismatch, so it is not enforced; config.diagnostics names the defect.",
       "remediation": "Read config.diagnostics in the same envelope and fix the reported defect, then re-run the command."
     },
     "config_marker_polarity_conflict": {
@@ -1000,7 +1026,7 @@
     "config_pointer_unreadable": {
       "kind": "config_diagnostic",
       "meaning": "The config source pointer file exists but could not be read.",
-      "remediation": "Fix the permissions or ownership of /etc/hostctl/config-source so the invoking user can read it."
+      "remediation": "Restore read access to /etc/hostctl/config-source and search access to its parent directories, or retry outside a restrictive sandbox."
     },
     "config_project_dir_candidate_overlap": {
       "kind": "config_diagnostic",
@@ -1039,8 +1065,8 @@
     },
     "config_sentinel_type_invalid": {
       "kind": "config_diagnostic",
-      "meaning": "A sentinel type is not one of git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, or parent_has_dir on schema 2.5.",
-      "remediation": "Set the sentinel type to git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, or parent_has_dir. parent_has_dir requires schema_version 2.5."
+      "meaning": "A sentinel type is not one of git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, parent_has_dir (schema 2.5 or later), or git_object_garbage (schema 2.6 or later).",
+      "remediation": "Set the sentinel type to git_ignored, git_tracked_empty, parent_has_file, enclosing_container_has_file, parent_has_dir, or git_object_garbage, and raise schema_version to 2.5 for parent_has_dir or 2.6 for git_object_garbage."
     },
     "config_sentinel_undefined": {
       "kind": "config_diagnostic",
@@ -1082,6 +1108,11 @@
       "meaning": "The config source checkout has uncommitted or untracked changes, so the prescription's provenance cannot be proven.",
       "remediation": "Commit or discard the local changes in the config source checkout, then re-run the command."
     },
+    "config_source_linked_worktrees": {
+      "kind": "warning",
+      "meaning": "The managed checkout has additional registered worktrees sharing its refs. Other agents can mutate shared refs through fetches; verified private provenance remains authoritative.",
+      "remediation": "Use a separate clone for development. Inspect git worktree list --porcelain in the managed checkout and arrange with the owners to retire linked worktrees; do not remove another agent's worktree."
+    },
     "config_source_non_fast_forward": {
       "kind": "error",
       "meaning": "config source update refused because the fetched reviewed ref does not fast-forward the managed checkout.",
@@ -1120,6 +1151,11 @@
       "meaning": "config source init refused because the supplied ref is not a valid Git ref name.",
       "remediation": "Re-run `hostctl config source init` with a valid ref name, for example refs/heads/main or a tag name."
     },
+    "config_source_reserved_ref_collision": {
+      "kind": "warning",
+      "meaning": "The cached origin/hostctl-reviewed ref occupies the reserved legacy marker name. It may be a legacy marker or a colliding remote branch; read-only inspection cannot establish remote branch presence or freshness.",
+      "remediation": "Use hostctl config source update to migrate only a legacy marker matching the applied state. Inspect the remote separately before arranging to rename a colliding branch; restore mismatched legacy provenance only from independently reviewed evidence."
+    },
     "config_source_reviewed_ref_mismatch": {
       "kind": "config_diagnostic",
       "meaning": "The managed checkout differs from the last explicitly fetched reviewed ref, so the prescription in use is not the reviewed one.",
@@ -1138,12 +1174,12 @@
     "config_source_unreadable": {
       "kind": "config_diagnostic",
       "meaning": "The config source directory could not be inspected or its contents could not be read deterministically (for example it contains a symlink or a non-regular file).",
-      "remediation": "Fix the permissions and remove symlinks or special files from the config source directory, then re-run the command."
+      "remediation": "Read the diagnostic: restore read/search access or retry outside a restrictive sandbox for inspection failures; remove symlinks or special files only when explicitly reported as a verified content defect."
     },
     "config_source_unresolvable": {
       "kind": "config_diagnostic",
       "meaning": "The config source path could not be resolved to a canonical absolute path, for example because of a broken or looping symlink.",
-      "remediation": "Repair the path that --config or /etc/hostctl/config-source points at so it resolves to a real directory."
+      "remediation": "Restore path traversal access or retry outside a restrictive sandbox. Repair a looping or invalid path only when the diagnostic establishes that defect."
     },
     "config_source_update_in_progress": {
       "kind": "error",
@@ -1410,6 +1446,16 @@
       "meaning": "A mutating storage apply completed removals, but its reclaimed-byte accounting and observed free-space change disagree beyond tolerance. A positive estimated_measurements count labels accounting as a lower bound; in that case only a lower bound exceeding observed reclaim produces this warning. On copy-on-write filesystems clones, purgeable space, snapshots, and concurrent writers move these numbers independently.",
       "remediation": "Read both byte counts and estimated_measurements; a positive count means measured_reclaimed_bytes is a lower bound. Verify free space independently if the observed number matters, and treat the journal as the record of what was removed, not of what became free."
     },
+    "recovery_review_incomplete": {
+      "kind": "warning",
+      "meaning": "storage judge did not finish reviewing one class's retained recoveries: the review document could not be read or written, the salvage root could not be enumerated, or some recoveries were not asked about or their answers not read within this run's bounds. Nothing was removed and no recorded answer was discarded.",
+      "remediation": "Read details.reason or the deferred, unbound, read_errors and file_errors counts. A deferral clears on later runs; an unreadable document must be repaired or moved aside by a person, because judge never overwrites a document it cannot read."
+    },
+    "reclaim_shared_extents": {
+      "kind": "warning",
+      "meaning": "Applied removals in the named classes measured at least 1 GiB, every one answered its private (unshared) size, and those private bytes were under a quarter of the measured bytes. The removed files were mostly copy-on-write clones whose extents survive in another file, so the run freed far less than measured_reclaimed_bytes.",
+      "remediation": "Read each class's measured_private_bytes against measured_reclaimed_bytes. Reclaiming such a class mostly re-deletes clones of a surviving template; reclaim the template or the cloned originals instead, or lower the class's priority. Classes with any unanswered private size are never named here."
+    },
     "requirement_invalid": {
       "kind": "error",
       "meaning": "A --require expression is syntactically malformed: it is missing the capability.constraint=value shape or its value is not exact JSON.",
@@ -1663,6 +1709,16 @@
       "kind": "warning",
       "meaning": "Invalid persisted publisher quota state or an excessive deadline was replaced with a bounded deadline; host verdict publication continues.",
       "remediation": "Inspect judgment publisher runtime state and host clock if recovery repeats."
+    },
+    "config_unavailable": {
+      "kind": "warning",
+      "meaning": "The config source could not be inspected; its validity is unknown. Commands requiring ready config refuse.",
+      "remediation": "Restore read/search access to the pointer, checkout, and documents; allow local Git inspection and retry outside a restrictive sandbox. Do not rewrite config based on this warning."
+    },
+    "config_source_inspection_unavailable": {
+      "kind": "config_diagnostic",
+      "meaning": "Managed config provenance could not be inspected because a filesystem read or local Git probe failed.",
+      "remediation": "Restore read/search access and local Git execution, or retry outside a restrictive sandbox. Inspect the underlying diagnostic; do not treat a failed probe as an origin mismatch."
     },
     "managed_file_copy_absent": {
       "kind": "finding",

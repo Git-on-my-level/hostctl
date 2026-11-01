@@ -67,3 +67,31 @@ func TestHostPolicyForClass(t *testing.T) {
 		t.Fatalf("salvage without a root must not be treated as configured: %+v", p)
 	}
 }
+
+func TestJudgeRunTimeoutIsLargestPrescribedNeverBelowDefault(t *testing.T) {
+	storage := &config.Storage{Classes: map[string]config.Class{
+		"none":  {Judgment: &config.Judgment{}},
+		"short": {Judgment: &config.Judgment{RunTimeoutSeconds: 60}},
+		"long":  {Judgment: &config.Judgment{RunTimeoutSeconds: 2700}},
+	}}
+	cases := []struct {
+		names []string
+		want  time.Duration
+	}{
+		{[]string{"none"}, judgeDefaultRun},
+		{[]string{"short"}, judgeDefaultRun},
+		{[]string{"none", "long"}, 45 * time.Minute},
+		{[]string{"short", "long"}, 45 * time.Minute},
+	}
+	for _, tc := range cases {
+		if got := judgeRunTimeout(storage, tc.names); got != tc.want {
+			t.Errorf("judgeRunTimeout(%v)=%s want %s", tc.names, got, tc.want)
+		}
+	}
+	if got := judgeCollectWindow(judgeDefaultRun); got != 7*time.Minute {
+		t.Errorf("default collect window %s, want the historical 7m", got)
+	}
+	if got := judgeCollectWindow(45 * time.Minute); got != 31*time.Minute+30*time.Second {
+		t.Errorf("scaled collect window %s", got)
+	}
+}

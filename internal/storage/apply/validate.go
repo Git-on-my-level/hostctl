@@ -249,6 +249,16 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 		if (action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != "") && (!input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class]) {
 			addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("action path %q includes administrative removal, but class %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path, action.Class))
 		}
+		// A retained recovery is acted on only under an authorisation recorded
+		// inside this plan's digest: a decider's reclaim for the recovery
+		// itself, or the prescription's strip for an artifact inside it.
+		if storageplan.IsRecoveryScope(action.Scope) {
+			if !input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class] {
+				addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("recovery action %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path))
+			} else if !recoveryActionAuthorized(artifact.RecoveryAuthorizations, action) {
+				addAction(index, ReasonMalformedAction, fmt.Sprintf("recovery action %q has no matching recovery authorization in the plan", action.Path))
+			}
+		}
 		if first, duplicate := seen[action.Path]; duplicate {
 			addAction(index, ReasonMalformedAction, fmt.Sprintf("path %q is already planned as action %d", action.Path, first))
 		} else {
@@ -432,7 +442,7 @@ func boundedBatchMismatches(artifact storageplan.Artifact) []string {
 	if !batch.BacklogRemaining || batch.DeferredCandidates <= 0 {
 		mismatches = append(mismatches, "bounded batch does not declare a remaining backlog")
 	}
-	if batch.SelectedCandidates <= 0 || batch.SelectedCandidateBytes < 0 || batch.DeferredCandidateBytes < 0 {
+	if batch.SelectedCandidates < 0 || len(artifact.Actions) == 0 || batch.SelectedCandidateBytes < 0 || batch.DeferredCandidateBytes < 0 {
 		mismatches = append(mismatches, "bounded batch candidate counts and bytes do not describe positive progress")
 	}
 	if artifact.Limits.Truncated {
@@ -463,17 +473,31 @@ func boundedBatchMismatches(artifact storageplan.Artifact) []string {
 			continue
 		}
 		counts := artifact.ClassCounts[name]
-		if progress.EligibleCandidates != counts.EligibleCandidates || progress.SelectedCandidates != counts.PlannedCandidates {
+		if progress.EligibleCandidates != counts.EligibleCandidates || progress.SelectedCandidates+progress.SelectedRecoveryTargets != counts.PlannedCandidates {
 			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q candidate counts disagree with class_counts", name))
 		}
 		if progress.EligibleCandidates < 0 || progress.SelectedCandidates < 0 || progress.DeferredCandidates < 0 || progress.SelectedCandidateBytes < 0 || progress.DeferredCandidateBytes < 0 {
 			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q has negative counts or bytes", name))
 		}
-		if progress.DeferredCandidates != counts.EligibleCandidates-counts.PlannedCandidates {
+		if progress.DeferredCandidates != counts.EligibleCandidates-progress.SelectedCandidates {
 			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q deferred candidates disagree with eligible minus selected", name))
 		}
-		if len(selectedRoots[name]) != progress.SelectedCandidates {
-			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q selects %d candidate roots but declares %d", name, len(selectedRoots[name]), progress.SelectedCandidates))
+		if len(selectedRoots[name]) != progress.SelectedCandidates+progress.SelectedRecoveryTargets {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q selects %d candidate roots but declares %d", name, len(selectedRoots[name]), counts.PlannedCandidates))
+		}
+		recoveryCount, recoveryBytes := 0, int64(0)
+		for _, action := range artifact.Actions {
+			if action.Class == name && storageplan.IsRecoveryScope(action.Scope) {
+				recoveryCount++
+				var ok bool
+				recoveryBytes, ok = checkedAddInt64(recoveryBytes, action.Metadata.SizeBytes)
+				if !ok || action.Metadata.SizeBytes < 0 {
+					mismatches = append(mismatches, "bounded batch recovery bytes invalid or overflow int64")
+				}
+			}
+		}
+		if progress.SelectedRecoveryTargets != recoveryCount || progress.SelectedRecoveryBytes != recoveryBytes {
+			mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q recovery accounting disagrees with its actions", name))
 		}
 		selectedTotal += progress.SelectedCandidates
 		deferredTotal += progress.DeferredCandidates
@@ -591,7 +615,7 @@ func boundedBatchActionStructureMismatches(artifact storageplan.Artifact) []stri
 		for className, progress := range artifact.Batch.Classes {
 			declared := progress.SelectedCandidateOrder
 			actual := actualOrder[className]
-			if len(declared) != progress.SelectedCandidates || len(actual) != len(declared) {
+			if len(declared) != progress.SelectedCandidates+progress.SelectedRecoveryTargets || len(actual) != len(declared) {
 				mismatches = append(mismatches, fmt.Sprintf("bounded batch class %q does not declare its complete selected candidate order", className))
 				continue
 			}
@@ -738,8 +762,11 @@ func malformedAction(action storageplan.Action) []string {
 	case !pathMalformed && action.Scope != storageplan.ScopeAdministrative && action.Path != action.CandidateRoot && !strings.HasPrefix(action.Path, strings.TrimSuffix(action.CandidateRoot, "/")+"/"):
 		messages = append(messages, fmt.Sprintf("action path %q is not inside its candidate root %q", action.Path, action.CandidateRoot))
 	}
-	if action.Scope != "" && action.Scope != storageplan.ScopeAdministrative {
+	if action.Scope != "" && action.Scope != storageplan.ScopeAdministrative && !storageplan.IsRecoveryScope(action.Scope) {
 		messages = append(messages, fmt.Sprintf("action scope %q is not a known scope", action.Scope))
+	}
+	if storageplan.IsRecoveryScope(action.Scope) && (action.Path != action.CandidateRoot || action.Operation != "remove_directory" || action.ExpectedAdministrativeRoot != "") {
+		messages = append(messages, "a recovery action must be one whole directory removal that is its own candidate")
 	}
 	if action.ExpectedAdministrativeRoot != "" {
 		if action.ExpectedAdministrativeRoot == "/" || !filepath.IsAbs(action.ExpectedAdministrativeRoot) || filepath.Clean(action.ExpectedAdministrativeRoot) != action.ExpectedAdministrativeRoot || action.ExpectedAdministrativeRoot == action.CandidateRoot || strings.HasPrefix(action.ExpectedAdministrativeRoot, strings.TrimSuffix(action.CandidateRoot, "/")+"/") {
@@ -841,4 +868,23 @@ func Codes() []string {
 	}
 	sort.Strings(codes)
 	return codes
+}
+
+func recoveryActionAuthorized(authorizations []storageplan.RecoveryAuthorization, action storageplan.Action) bool {
+	for _, auth := range authorizations {
+		if auth.Class != action.Class || auth.DecidedBy == "" || auth.StateDigest == "" {
+			continue
+		}
+		switch action.Scope {
+		case storageplan.ScopeRecovery:
+			if auth.Decision == "reclaim" && auth.Recovery == action.Path {
+				return true
+			}
+		case storageplan.ScopeRecoveryArtifact:
+			if auth.Decision == "strip" && strings.HasPrefix(action.Path, strings.TrimSuffix(auth.Recovery, "/")+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }

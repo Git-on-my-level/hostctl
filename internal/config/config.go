@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -25,10 +26,26 @@ import (
 
 const DefaultPointer = "/etc/hostctl/config-source"
 const MaxDiagnostics = 50
-const StorageSchemaVersion = "2.5"
+const StorageSchemaVersion = "2.6"
 
 func AcceptedStorageSchemaVersions() []string {
-	return []string{"2.0", "2.1", "2.2", "2.3", "2.4", StorageSchemaVersion}
+	return []string{"2.0", "2.1", "2.2", "2.3", "2.4", "2.5", StorageSchemaVersion}
+}
+
+// storageSchemaAtLeast reports whether an accepted version is minimum or newer.
+// A vocabulary member stays valid on every later minor version.
+func storageSchemaAtLeast(version, minimum string) bool {
+	accepted := AcceptedStorageSchemaVersions()
+	at, min := -1, -1
+	for i, v := range accepted {
+		if v == version {
+			at = i
+		}
+		if v == minimum {
+			min = i
+		}
+	}
+	return at >= 0 && min >= 0 && at >= min
 }
 
 func acceptedStorageSchema(version string) bool {
@@ -120,7 +137,33 @@ type Judgment struct {
 	Policy        string `json:"policy"`
 	MaxItems      int    `json:"max_items,omitempty"`
 	MaxAgeSeconds int64  `json:"max_age_seconds,omitempty"`
-	PolicyRoot    string `json:"-"`
+	// RunTimeoutSeconds is the judge run's deadline in seconds (60–3600);
+	// zero means the default ten minutes.
+	RunTimeoutSeconds int64 `json:"run_timeout_seconds,omitempty"`
+	// Publisher names the adapter that publishes model verdicts. Omission is
+	// the legacy omp adapter, unchanged.
+	Publisher  *JudgmentPublisher `json:"publisher,omitempty"`
+	PolicyRoot string             `json:"-"`
+}
+
+// publisherSelectorToken matches the bundled schema's selector value pattern.
+var publisherSelectorToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
+
+// JudgmentPublisher selects a shipped publisher adapter. With agentctl the
+// selector is passed through and agentctl resolves harness, model and
+// provider; hostctl names no model.
+type JudgmentPublisher struct {
+	Adapter  string             `json:"adapter"`
+	Selector *PublisherSelector `json:"selector,omitempty"`
+}
+
+// PublisherSelector is an agent-supervisor selector; family or model is
+// required.
+type PublisherSelector struct {
+	Family  string `json:"family,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Version string `json:"version,omitempty"`
 }
 
 type GeneratedFixtureProof = fixtureproof.Proof
@@ -180,6 +223,34 @@ type MergedWork struct {
 	GitHubPulls bool `json:"github_pulls,omitempty"`
 }
 
+// RecoveryReview names the authority asked about retained recoveries and the
+// bounds on acting on its answers. It is data: the reader is shipped here.
+type RecoveryReview struct {
+	AuthorityID         string   `json:"authority_id"`
+	Workspace           string   `json:"workspace"`
+	SubjectRef          string   `json:"subject_ref"`
+	Document            string   `json:"document"`
+	RegenerableNames    []string `json:"regenerable_names"`
+	MaxItems            int      `json:"max_items,omitempty"`
+	DecisionMaxAgeHours int      `json:"decision_max_age_hours,omitempty"`
+}
+
+// EffectiveMaxItems is the number of new asks one judge run may file.
+func (r RecoveryReview) EffectiveMaxItems() int {
+	if r.MaxItems == 0 {
+		return 10
+	}
+	return r.MaxItems
+}
+
+// EffectiveDecisionMaxAgeHours bounds how long an answer authorises action.
+func (r RecoveryReview) EffectiveDecisionMaxAgeHours() int {
+	if r.DecisionMaxAgeHours == 0 {
+		return 24
+	}
+	return r.DecisionMaxAgeHours
+}
+
 type Destroy struct {
 	IgnoredDisposal string   `json:"ignored_disposal,omitempty"`
 	Scope           string   `json:"scope"`
@@ -217,6 +288,10 @@ type Destroy struct {
 	// a removal that cannot produce that bundle fails closed and keeps the
 	// tree. Zero (the default) keeps such trees forever, as before.
 	UniqueWorkSalvageAfterHours int `json:"unique_work_salvage_after_hours,omitempty"`
+	// RecoveryReview lets a named decider release retained recoveries: whole
+	// worktrees salvage kept because they held unique work. Omission keeps
+	// every retained recovery until someone removes it by hand.
+	RecoveryReview *RecoveryReview `json:"recovery_review,omitempty"`
 }
 
 type ActiveClaim struct {
@@ -274,6 +349,11 @@ type Storage struct {
 		MaxItems               int     `json:"max_items"`
 		MaxBytesGiB            float64 `json:"max_bytes_gib"`
 		PlanningTimeoutSeconds *int    `json:"planning_timeout_seconds,omitempty"`
+		// EvaluationTimeoutSeconds bounds the unattended parent class
+		// evaluation deadline; EvaluationWorkers sizes its read-only pool.
+		EvaluationTimeoutSeconds *int `json:"evaluation_timeout_seconds,omitempty"`
+		EvaluationWorkers        *int `json:"evaluation_workers,omitempty"`
+		SharedDiscoveryReaders   *int `json:"shared_discovery_readers,omitempty"`
 		// SelectionOrder is optional for backwards compatibility.  An empty
 		// value keeps the original deterministic path order; the planner may
 		// opt into a pressure-time largest-candidate order explicitly.
@@ -302,7 +382,7 @@ func ResolveClass(explicit string, liveHostID *string, now time.Time, class stri
 			if errors.Is(err, fs.ErrNotExist) {
 				return absent(nil)
 			}
-			return malformed(pointer(DefaultPointer), "", diagnostic("config_pointer_unreadable", fmt.Sprintf("config source pointer could not be read: %v", err), "/source", nil))
+			return unavailable(pointer(DefaultPointer), "", diagnostic("config_pointer_unreadable", fmt.Sprintf("config source pointer could not be read: %v", err), "/source", nil))
 		}
 		path = strings.TrimSpace(string(data))
 		if path == "" {
@@ -320,28 +400,33 @@ func ResolveClass(explicit string, liveHostID *string, now time.Time, class stri
 		if errors.Is(err, fs.ErrNotExist) {
 			return absent(pointer(path))
 		}
-		return malformed(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be resolved: %v", err), "/source", safeValue(path)))
+		return unavailable(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be resolved: %v", err), "/source", safeValue(path)))
 	}
 	canonical, err = filepath.Abs(canonical)
 	if err != nil {
-		return malformed(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be made absolute: %v", err), "/source", safeValue(path)))
+		return unavailable(pointer(path), "", diagnostic("config_source_unresolvable", fmt.Sprintf("config source path could not be made absolute: %v", err), "/source", safeValue(path)))
 	}
 	info, err := os.Stat(canonical)
 	if err != nil {
-		return malformed(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source could not be inspected: %v", err), "/source", safeValue(canonical)))
+		return unavailable(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source could not be inspected: %v", err), "/source", safeValue(canonical)))
 	}
 	if !info.IsDir() {
 		return malformed(pointer(canonical), "", diagnostic("config_source_not_directory", "config source must be a directory", "/source", safeValue(canonical)))
 	}
 	digest, err := contentDigest(canonical)
 	if err != nil {
-		return malformed(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source content could not be read deterministically: %v", err), "/source", safeValue(canonical)))
+		var pathErr *fs.PathError
+		if !errors.As(err, &pathErr) {
+			return malformed(pointer(canonical), "", diagnostic("config_source_unreadable", err.Error(), "/source", safeValue(canonical)))
+		}
+		return unavailable(pointer(canonical), "", diagnostic("config_source_unreadable", fmt.Sprintf("config source content could not be read deterministically: %v", err), "/source", safeValue(canonical)))
 	}
 	identity := contract.Config{State: "malformed", Source: pointer(canonical), Digest: pointer(digest), RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{}}
 	clean, commit, gitErr := gitIdentity(canonical)
 	identity.Clean = clean
 	identity.Commit = commit
 	if gitErr != nil {
+		identity.State = "unavailable"
 		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_git_identity_unavailable", fmt.Sprintf("config source Git identity could not be verified: %v", gitErr), "/source", safeValue(canonical))})
 		return Source{Identity: identity}
 	}
@@ -350,11 +435,15 @@ func ResolveClass(explicit string, liveHostID *string, now time.Time, class stri
 	}
 	configPath, prescriptionDiagnostics := prescriptionFile(canonical)
 	if len(prescriptionDiagnostics) != 0 {
+		if prescriptionDiagnostics[0].Code == "config_file_unreadable" {
+			identity.State = "unavailable"
+		}
 		identity.Diagnostics = boundedDiagnostics(prescriptionDiagnostics)
 		return Source{Identity: identity}
 	}
 	data, err := os.ReadFile(configPath)
 	if err != nil {
+		identity.State = "unavailable"
 		identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_file_unreadable", fmt.Sprintf("storage prescription could not be read: %v", err), "/storage", nil)})
 		return Source{Identity: identity}
 	}
@@ -422,8 +511,11 @@ func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time,
 	if !status.Configured {
 		return ResolveClass("", liveHostID, now, class), status
 	}
+	if status.State == "unavailable" {
+		return unavailable(pointer(paths.Checkout), "", diagnostic("config_source_inspection_unavailable", "managed config source could not be inspected: "+strings.Join(status.Diagnostics, "; "), "/source", nil)), status
+	}
 	if status.State == "malformed" {
-		return Source{Identity: contract.Config{State: "malformed", Source: pointer(paths.Checkout), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout could not be verified", "/source", safeValue(paths.Checkout))}}}, status
+		return Source{Identity: contract.Config{State: "malformed", Source: pointer(paths.Checkout), Commit: status.CheckoutCommit, Clean: status.CheckoutClean, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout has invalid content or a verified provenance mismatch", "/source", safeValue(paths.Checkout))}}}, status
 	}
 	if liveHostID == nil {
 		return Source{Identity: contract.Config{State: "host_mismatch", Source: pointer(paths.Checkout), RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{diagnostic("live_host_id_unavailable", "live host identity could not be verified for managed source selection", "/host/id", nil)}}}, status
@@ -439,6 +531,9 @@ func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time,
 	}
 	hostRoot := configsource.HostRoot(*status.PrescriptionPath)
 	source := ResolveClass(hostRoot, liveHostID, now, class)
+	if source.Identity.State == "unavailable" {
+		return source, status
+	}
 	switch status.State {
 	case "dirty":
 		// Resolve observes repository-wide cleanliness and normally reaches this
@@ -450,7 +545,7 @@ func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time,
 		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_unapplied_checkout", "managed checkout commit differs from its applied provenance record", "/commit", safeValue(pointerString(status.CheckoutCommit)))})
 	case "malformed":
 		source.Identity.State = "malformed"
-		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout could not be verified", "/source", safeValue(paths.Checkout))})
+		source.Identity.Diagnostics = boundedDiagnostics([]contract.ConfigDiagnostic{diagnostic("config_source_state_invalid", "managed config source state or checkout has invalid content or a verified provenance mismatch", "/source", safeValue(paths.Checkout))})
 	}
 	if status.State == "ready" && !status.InSync {
 		source.Identity.State = "malformed"
@@ -461,6 +556,12 @@ func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time,
 
 func absent(source *string) Source {
 	return Source{Identity: contract.Config{State: "absent", Source: source, RemoteFreshness: "unknown", Diagnostics: []contract.ConfigDiagnostic{}}}
+}
+
+func unavailable(source *string, digest string, diagnostics ...contract.ConfigDiagnostic) Source {
+	result := malformed(source, digest, diagnostics...)
+	result.Identity.State = "unavailable"
+	return result
 }
 
 func malformed(source *string, digest string, diagnostics ...contract.ConfigDiagnostic) Source {
@@ -539,7 +640,11 @@ func prescriptionFile(canonical string) (string, []contract.ConfigDiagnostic) {
 	configPath := ""
 	for _, candidate := range []string{"storage/ephemeral.yaml", "storage/ephemeral.yml", "storage/ephemeral.json"} {
 		candidatePath := filepath.Join(canonical, candidate)
-		if st, statErr := os.Stat(candidatePath); statErr == nil && st.Mode().IsRegular() {
+		st, statErr := os.Stat(candidatePath)
+		if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+			return "", []contract.ConfigDiagnostic{diagnostic("config_file_unreadable", fmt.Sprintf("storage prescription could not be inspected: %v", statErr), "/storage", nil)}
+		}
+		if statErr == nil && st.Mode().IsRegular() {
 			if configPath != "" {
 				return "", []contract.ConfigDiagnostic{diagnostic("config_file_ambiguous", "config source contains more than one storage prescription", "/storage", nil)}
 			}
@@ -665,11 +770,21 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		}
 	} else {
 		requireKeys(c, automatic, "/automatic", "max_items", "max_bytes_gib")
-		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib", "planning_timeout_seconds", "selection_order")
-		checkIntegers(c, automatic, "/automatic", "max_items", "planning_timeout_seconds")
+		rejectUnknown(c, automatic, "/automatic", "max_items", "max_bytes_gib", "planning_timeout_seconds", "evaluation_timeout_seconds", "evaluation_workers", "shared_discovery_readers", "selection_order")
+		checkIntegers(c, automatic, "/automatic", "max_items", "planning_timeout_seconds", "evaluation_timeout_seconds", "evaluation_workers", "shared_discovery_readers")
 		if value, present := automatic["planning_timeout_seconds"]; present && value == nil {
 			c.add("config_type_invalid", "planning timeout must be an integer", "/automatic/planning_timeout_seconds", nil)
 		}
+		if value, present := automatic["evaluation_timeout_seconds"]; present && value == nil {
+			c.add("config_type_invalid", "evaluation timeout must be an integer", "/automatic/evaluation_timeout_seconds", nil)
+		}
+		if value, present := automatic["evaluation_workers"]; present && value == nil {
+			c.add("config_type_invalid", "evaluation workers must be an integer", "/automatic/evaluation_workers", nil)
+		}
+		if value, present := automatic["shared_discovery_readers"]; present && value == nil {
+			c.add("config_type_invalid", "shared discovery readers must be an integer", "/automatic/shared_discovery_readers", nil)
+		}
+
 		checkNumbers(c, automatic, "/automatic", "max_bytes_gib")
 		if value, present := automatic["selection_order"]; present {
 			order, ok := value.(string)
@@ -828,10 +943,10 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
-		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours"}},
+		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours", "recovery_review"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote", "merged_work"}},
-		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds"}},
+		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds", "run_timeout_seconds", "publisher"}},
 	}
 	for _, item := range objects {
 		raw, exists := class[item.key]
@@ -857,6 +972,23 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 			if raw, present := object["salvage_ignored_max_bytes"]; present && (raw == float64(0) || raw == int64(0) || raw == nil) {
 				c.add("config_value_out_of_range", "salvage_ignored_max_bytes must be positive when present", path+"/salvage_ignored_max_bytes", raw)
 			}
+			if raw, present := object["recovery_review"]; present {
+				review, ok := raw.(map[string]any)
+				reviewPath := path + "/recovery_review"
+				if !ok {
+					c.add("config_type_invalid", "recovery_review must be an object", reviewPath, safeValue(raw))
+				} else {
+					rejectUnknown(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document", "regenerable_names", "max_items", "decision_max_age_hours")
+					requireKeys(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document", "regenerable_names")
+					checkStrings(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document")
+					checkIntegers(c, review, reviewPath, "max_items", "decision_max_age_hours")
+					for _, key := range []string{"max_items", "decision_max_age_hours"} {
+						if v, present := review[key]; present && (v == nil || v == float64(0) || v == int64(0)) {
+							c.add("config_value_out_of_range", key+" must be positive when present", reviewPath+"/"+key, v)
+						}
+					}
+				}
+			}
 			if raw, present := object["unique_work_salvage_after_hours"]; present {
 				if raw == nil {
 					c.add("config_type_invalid", "unique_work_salvage_after_hours must be an integer", path+"/unique_work_salvage_after_hours", nil)
@@ -865,10 +997,29 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 				}
 			}
 		case "judgment":
+			if raw, present := object["publisher"]; present {
+				pub, ok := raw.(map[string]any)
+				pubPath := path + "/publisher"
+				if !ok {
+					c.add("config_type_invalid", "judgment publisher must be an object", pubPath, safeValue(raw))
+				} else {
+					rejectUnknown(c, pub, pubPath, "adapter", "selector")
+					requireKeys(c, pub, pubPath, "adapter")
+					checkStrings(c, pub, pubPath, "adapter")
+					if sel, present := pub["selector"]; present {
+						if selector, ok := sel.(map[string]any); !ok {
+							c.add("config_type_invalid", "judgment publisher selector must be an object", pubPath+"/selector", safeValue(sel))
+						} else {
+							rejectUnknown(c, selector, pubPath+"/selector", "family", "model", "harness", "version")
+							checkStrings(c, selector, pubPath+"/selector", "family", "model", "harness", "version")
+						}
+					}
+				}
+			}
 			requireKeys(c, object, path, "authority_id", "document", "policy")
 			checkStrings(c, object, path, "authority_id", "document", "policy")
-			checkIntegers(c, object, path, "max_items", "max_age_seconds")
-			for _, key := range []string{"max_items", "max_age_seconds"} {
+			checkIntegers(c, object, path, "max_items", "max_age_seconds", "run_timeout_seconds")
+			for _, key := range []string{"max_items", "max_age_seconds", "run_timeout_seconds"} {
 				if n, ok := object[key].(float64); ok && n <= 0 {
 					c.add("config_value_out_of_range", "judgment limits must be positive", path+"/"+key, n)
 				}
@@ -1196,6 +1347,19 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		v := *s.Automatic.PlanningTimeoutSeconds
 		check(v < 1 || v > 900, "config_value_out_of_range", "planning timeout must be between 1 and 900 seconds", "/automatic/planning_timeout_seconds", v)
 	}
+	if s.Automatic.EvaluationTimeoutSeconds != nil {
+		v := *s.Automatic.EvaluationTimeoutSeconds
+		check(v < 1 || v > 2700, "config_value_out_of_range", "automatic evaluation timeout must be between 1 and 2700 seconds", "/automatic/evaluation_timeout_seconds", v)
+	}
+	if s.Automatic.EvaluationWorkers != nil {
+		v := *s.Automatic.EvaluationWorkers
+		check(v < 1 || v > 8, "config_value_out_of_range", "automatic evaluation workers must be between 1 and 8", "/automatic/evaluation_workers", v)
+	}
+	if s.Automatic.SharedDiscoveryReaders != nil {
+		v := *s.Automatic.SharedDiscoveryReaders
+		check(v < 1 || v > 16, "config_value_out_of_range", "shared discovery readers must be between 1 and 16", "/automatic/shared_discovery_readers", v)
+	}
+
 	if s.Supervisor != nil {
 		if s.Supervisor.ResourcePriority != nil {
 			v := *s.Supervisor.ResourcePriority
@@ -1265,7 +1429,18 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			judgmentDocuments[j.Document] = true
 			check(class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" || class.Age.Source != "self", "config_value_invalid", "judgment requires whole-worktree reclaim with self age", classPath+"/judgment", nil)
 			check(strings.TrimSpace(j.AuthorityID) == "" || !filepath.IsAbs(j.Document) || filepath.Clean(j.Document) != j.Document || !filepath.IsLocal(j.Policy) || j.Policy == "." || filepath.Clean(j.Policy) != j.Policy, "config_value_invalid", "judgment requires an authority, canonical absolute document and checkout-relative policy", classPath+"/judgment", nil)
-			check(j.MaxItems < 0 || j.MaxItems > 200 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600, "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
+			check(j.MaxItems < 0 || j.MaxItems > 200 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600 || (j.RunTimeoutSeconds != 0 && (j.RunTimeoutSeconds < 60 || j.RunTimeoutSeconds > 3600)), "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
+			if p := j.Publisher; p != nil {
+				pubPath := classPath + "/judgment/publisher"
+				check(p.Adapter != "agentctl" && p.Adapter != "omp", "config_value_invalid", fmt.Sprintf("class %s judgment publisher adapter must be agentctl or omp", name), pubPath+"/adapter", p.Adapter)
+				check(p.Adapter == "agentctl" && (p.Selector == nil || (p.Selector.Family == "" && p.Selector.Model == "")), "config_value_required", fmt.Sprintf("class %s agentctl publisher needs a selector naming a family or model", name), pubPath+"/selector", nil)
+				check(p.Adapter == "omp" && p.Selector != nil, "config_value_invalid", fmt.Sprintf("class %s legacy omp publisher takes no selector", name), pubPath+"/selector", nil)
+				if sel := p.Selector; sel != nil {
+					for field, value := range map[string]string{"family": sel.Family, "model": sel.Model, "harness": sel.Harness, "version": sel.Version} {
+						check(value != "" && !publisherSelectorToken.MatchString(value), "config_value_invalid", fmt.Sprintf("class %s publisher selector %s must be a plain identifier", name, field), pubPath+"/selector/"+field, value)
+					}
+				}
+			}
 		}
 		discovery := class.HandlerParameters.Discovery
 		discoveryPath := classPath + "/handler_parameters/discovery"
@@ -1319,6 +1494,22 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			for i, pattern := range class.Destroy.IgnorableUntracked {
 				check(!validUntrackedPattern(pattern), "config_value_invalid", fmt.Sprintf("class %s destroy.ignorable_untracked entry must be a literal relative artifact path or *.marker, without .. or absolute form", name), fmt.Sprintf("%s/destroy/ignorable_untracked/%d", classPath, i), pattern)
 			}
+		}
+		if class.Destroy != nil && class.Destroy.RecoveryReview != nil {
+			r := class.Destroy.RecoveryReview
+			reviewPath := classPath + "/destroy/recovery_review"
+			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree" || class.Judgment == nil || class.Destroy.Salvage != "patch" || class.Destroy.SalvageRoot == "", "config_value_invalid", fmt.Sprintf("class %s destroy.recovery_review applies only to judged whole-worktree reclaim with patch salvage", name), reviewPath, nil)
+			check(r.AuthorityID != "anx", "config_value_invalid", fmt.Sprintf("class %s recovery_review.authority_id must name a shipped reader (anx)", name), reviewPath+"/authority_id", r.AuthorityID)
+			check(!safeName(r.Workspace), "config_name_invalid", fmt.Sprintf("class %s recovery_review.workspace must be a safe name", name), reviewPath+"/workspace", r.Workspace)
+			check(!strings.HasPrefix(r.SubjectRef, "card:") || !safeName(strings.TrimPrefix(r.SubjectRef, "card:")), "config_value_invalid", fmt.Sprintf("class %s recovery_review.subject_ref must be card:<slug>", name), reviewPath+"/subject_ref", r.SubjectRef)
+			check(!filepath.IsAbs(r.Document) || filepath.Clean(r.Document) != r.Document || r.Document == "/", "config_value_invalid", fmt.Sprintf("class %s recovery_review.document must be a canonical absolute path", name), reviewPath+"/document", r.Document)
+			check(class.Destroy.SalvageRoot != "" && (r.Document == class.Destroy.SalvageRoot || strings.HasPrefix(r.Document, strings.TrimSuffix(class.Destroy.SalvageRoot, "/")+"/")), "config_value_invalid", fmt.Sprintf("class %s recovery_review.document must not lie inside the salvage root it reviews", name), reviewPath+"/document", r.Document)
+			check(len(r.RegenerableNames) == 0 || len(r.RegenerableNames) > 32 || hasDuplicates(r.RegenerableNames), "config_value_invalid", fmt.Sprintf("class %s recovery_review.regenerable_names must list 1 to 32 unique names", name), reviewPath+"/regenerable_names", nil)
+			for i, n := range r.RegenerableNames {
+				check(!safeName(n), "config_name_invalid", fmt.Sprintf("class %s recovery_review.regenerable_names entry must be a safe basename", name), fmt.Sprintf("%s/regenerable_names/%d", reviewPath, i), n)
+			}
+			check(r.MaxItems < 0 || r.MaxItems > 20, "config_value_out_of_range", fmt.Sprintf("class %s recovery_review.max_items must be between 1 and 20", name), reviewPath+"/max_items", r.MaxItems)
+			check(r.DecisionMaxAgeHours < 0 || r.DecisionMaxAgeHours > 168, "config_value_out_of_range", fmt.Sprintf("class %s recovery_review.decision_max_age_hours must be between 1 and 168", name), reviewPath+"/decision_max_age_hours", r.DecisionMaxAgeHours)
 		}
 		if class.Destroy != nil && class.Destroy.UniqueWorkSalvageAfterHours != 0 {
 			check(class.Destroy.UniqueWorkSalvageAfterHours < 0 || class.Destroy.UniqueWorkSalvageAfterHours > 8760, "config_value_out_of_range", fmt.Sprintf("class %s destroy.unique_work_salvage_after_hours must be between 1 and 8760", name), classPath+"/destroy/unique_work_salvage_after_hours", class.Destroy.UniqueWorkSalvageAfterHours)
@@ -1412,11 +1603,18 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 				check(len(sentinel.ParentDirsByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_dirs_by_candidate is only valid on parent_has_dir", name, sentinelName), sentinelPath+"/parent_dirs_by_candidate", nil)
 				validateParentFilesByCandidate(check, name, sentinelName, sentinelPath, sentinel.ParentFilesByCandidate)
 			case "parent_has_dir":
-				check(s.SchemaVersion != StorageSchemaVersion, "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s parent_has_dir requires schema_version %s", name, sentinelName, StorageSchemaVersion), sentinelPath+"/type", sentinel.Type)
+				check(!storageSchemaAtLeast(s.SchemaVersion, "2.5"), "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s parent_has_dir requires schema_version 2.5 or later", name, sentinelName), sentinelPath+"/type", sentinel.Type)
 				check(discovery.Mode != "staged_worktrees", "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_has_dir is only valid on staged_worktrees discovery", name, sentinelName), sentinelPath+"/type", sentinel.Type)
 				check(len(sentinel.ContainerNames) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names is only valid on enclosing_container_has_file", name, sentinelName), sentinelPath+"/container_names", sentinel.ContainerNames)
 				check(len(sentinel.ParentFilesByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_files_by_candidate is only valid on parent_has_file and enclosing_container_has_file", name, sentinelName), sentinelPath+"/parent_files_by_candidate", nil)
 				validateParentDirsByCandidate(check, name, sentinelName, sentinelPath, sentinel.ParentDirsByCandidate)
+			case "git_object_garbage":
+				check(!storageSchemaAtLeast(s.SchemaVersion, "2.6"), "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s git_object_garbage requires schema_version 2.6 or later", name, sentinelName), sentinelPath+"/type", sentinel.Type)
+				check(class.Handler != "bounded_tree" || discovery.Mode != "bounded", "config_value_invalid", fmt.Sprintf("class %s sentinel %s git_object_garbage is only valid on bounded_tree with bounded discovery", name, sentinelName), sentinelPath+"/type", sentinel.Type)
+				check(len(class.EntryTypes) != 1 || class.EntryTypes[0] != "file", "config_value_invalid", fmt.Sprintf("class %s sentinel %s git_object_garbage requires entry_types [file]", name, sentinelName), classPath+"/entry_types", class.EntryTypes)
+				check(len(sentinel.ContainerNames) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s container_names is only valid on enclosing_container_has_file", name, sentinelName), sentinelPath+"/container_names", sentinel.ContainerNames)
+				check(len(sentinel.ParentFilesByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_files_by_candidate is only valid on parent_has_file and enclosing_container_has_file", name, sentinelName), sentinelPath+"/parent_files_by_candidate", nil)
+				check(len(sentinel.ParentDirsByCandidate) != 0, "config_value_invalid", fmt.Sprintf("class %s sentinel %s parent_dirs_by_candidate is only valid on parent_has_dir", name, sentinelName), sentinelPath+"/parent_dirs_by_candidate", nil)
 			default:
 				check(true, "config_sentinel_type_invalid", fmt.Sprintf("class %s sentinel %s type is not supported", name, sentinelName), sentinelPath+"/type", sentinel.Type)
 			}
@@ -2029,4 +2227,12 @@ func (s *Storage) CleanupGoalFreeGiB() float64 {
 		return *s.Headroom.GoalFreeGiB
 	}
 	return s.Headroom.TargetFreeGiB
+}
+
+// SharedDiscoveryReaders is the per-group I/O bound, independent of class workers.
+func (s *Storage) SharedDiscoveryReaders() int {
+	if s != nil && s.Automatic.SharedDiscoveryReaders != nil {
+		return *s.Automatic.SharedDiscoveryReaders
+	}
+	return 4
 }

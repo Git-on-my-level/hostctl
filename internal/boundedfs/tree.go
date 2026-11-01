@@ -190,6 +190,54 @@ func Walk(ctx context.Context, path string, maxEntries, maxDepth int, fn WalkFun
 	return err
 }
 
+// Measurement separates logical bytes from bytes no clone shares. Private is
+// meaningful only when PrivateKnown: every regular file answered.
+type Measurement struct {
+	Apparent     int64
+	Private      int64
+	PrivateKnown bool
+}
+
+// MeasureDetail is Measure plus a per-file private-size query in the same walk.
+// A file whose private size is unanswered (platform, volume, or a race) makes
+// the private total unknown; it never fails the measurement.
+func MeasureDetail(ctx context.Context, path string, maxEntries int) (Measurement, error) {
+	m := Measurement{PrivateKnown: true}
+	err := Walk(ctx, path, maxEntries, MaxDepth, func(entryPath string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry == nil {
+			return errors.New("boundedfs root entry is missing")
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			if info.Size() < 0 || m.Apparent > math.MaxInt64-info.Size() {
+				return ErrLimit
+			}
+			m.Apparent += info.Size()
+			if m.PrivateKnown {
+				private, ok, perr := PrivateSize(entryPath)
+				if perr != nil || !ok || m.Private > math.MaxInt64-private {
+					m.PrivateKnown, m.Private = false, 0
+				} else {
+					m.Private += private
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		// An incomplete walk cannot state a private total, even a lower bound
+		// the caller would compare against observed free space.
+		m.PrivateKnown, m.Private = false, 0
+	}
+	return m, err
+}
+
 func Measure(ctx context.Context, path string, maxEntries int) (int64, error) {
 	total := int64(0)
 	err := Walk(ctx, path, maxEntries, MaxDepth, func(_ string, entry fs.DirEntry, walkErr error) error {

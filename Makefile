@@ -1,7 +1,16 @@
 .PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux hooks
 
 GO ?= go
+# A loaded host has measured 648s in internal/app; retain a finite per-package
+# deadline with margin for contention, including the race and container suites.
+TEST_TIMEOUT ?= 30m
 GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
+# Tests run against a throwaway HOME, so they never read this host's real
+# runtime locks or state, and a TMPDIR resolved past any symlink (macOS /var),
+# because salvage refuses symlinked ancestors. The module cache stays shared.
+TEST_ENV = home=$$(mktemp -d "$${TMPDIR:-/tmp}/hostctl-test-home.XXXXXX") && trap 'rm -rf "$$home"' EXIT && \
+	modcache=$$($(GO) env GOMODCACHE) && gopath=$$($(GO) env GOPATH) && tmp=$$(cd "$${TMPDIR:-/tmp}" && pwd -P)/ && \
+	env -u GOROOT TMPDIR="$$tmp" GOCACHE="$${TMPDIR:-/tmp}/hostctl-go-cache" GOMODCACHE="$$modcache" GOPATH="$$gopath" HOME="$$home"
 BUILD_REVISION := $(shell git rev-parse HEAD)
 BUILD_MODIFIED := $(shell test -z "$$(git status --porcelain --untracked-files=no)" && echo false || echo true)
 VERSION ?= $(shell git describe --tags --always --dirty)
@@ -24,13 +33,15 @@ vet:
 	$(GO_RUN) vet ./...
 
 test:
-	$(GO_RUN) test ./...
+	@echo "Go test per-package timeout: $(TEST_TIMEOUT)"
+	@$(TEST_ENV) $(GO) test -timeout=$(TEST_TIMEOUT) ./...
 
 test-scripts:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"
 
 test-race:
-	$(GO_RUN) test -race ./internal/app/ ./internal/lock/ ./internal/configsource/ ./internal/workspace/ ./internal/claims/ ./internal/judgment/ ./internal/maintenance/ ./internal/localstate/ ./internal/boundedexec/ ./internal/storage/eval/
+	@echo "Go race test per-package timeout: $(TEST_TIMEOUT)"
+	@$(TEST_ENV) $(GO) test -timeout=$(TEST_TIMEOUT) -race ./internal/app/ ./internal/lock/ ./internal/configsource/ ./internal/workspace/ ./internal/claims/ ./internal/judgment/ ./internal/maintenance/ ./internal/localstate/ ./internal/boundedexec/ ./internal/storage/eval/
 
 conformance:
 	$(GO_RUN) test ./internal/conformance/
@@ -71,8 +82,8 @@ test-linux:
 	@test -n "$(CONTAINER)" || { echo "test-linux needs docker or podman: the Linux half of the contract cannot be checked from Darwin alone."; echo "Run 'make ci-darwin' to run only the gates this machine can honestly check."; exit 2; }
 	@# Stream the tree instead of bind-mounting it: Docker Desktop cannot mount
 	@# worktrees on volumes outside its file-sharing allowlist.
-	COPYFILE_DISABLE=1 tar --no-xattrs -cf - . | $(CONTAINER) run --rm -i -e GOCACHE=/tmp/gocache -e HOME=/tmp $(LINUX_IMAGE) \
-		sh -c 'mkdir /work && tar -xf - -C /work && cd /work && go vet ./... && go test ./... && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"'
+	COPYFILE_DISABLE=1 tar --no-xattrs -cf - . | $(CONTAINER) run --rm -i -e GOCACHE=/tmp/gocache -e HOME=/tmp -e TEST_TIMEOUT="$(TEST_TIMEOUT)" $(LINUX_IMAGE) \
+		sh -c 'mkdir /work && tar -xf - -C /work && cd /work && go vet ./... && echo "Go test per-package timeout: $$TEST_TIMEOUT" && go test -timeout="$$TEST_TIMEOUT" ./... && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"'
 
 # ci-darwin is every gate this machine can check by itself. ci adds the Linux
 # run, because a tool that claims to work on a fleet has to be tested on more
@@ -94,6 +105,7 @@ release-darwin:
 
 hooks:
 	git config core.hooksPath .githooks
+	@echo "hooks installed: core.hooksPath=.githooks — pre-push checks now gate pushes in this checkout"
 
 release-linux:
 	mkdir -p "$(DIST_DIR)"

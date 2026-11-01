@@ -152,6 +152,7 @@ func Parsers() []string {
 	}
 	ids = append(ids, IDMacctlCleanupPlan)
 	ids = append(ids, IDTier2Worktrees)
+	ids = append(ids, IDGitCountObjectsGarbage)
 	sort.Strings(ids)
 	return ids
 }
@@ -195,6 +196,9 @@ func Parse(id, class string, stdout []byte) (comparison.CandidateSet, error) {
 	}
 	if id == IDTier2Worktrees {
 		return parseTier2Worktrees(class, stdout)
+	}
+	if id == IDGitCountObjectsGarbage {
+		return parseGitCountObjectsGarbage(class, stdout)
 	}
 	spec, known := tiers[id]
 	if !known {

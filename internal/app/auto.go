@@ -24,23 +24,24 @@ const inProcessPlanOrigin = "in-process"
 // does not fit: it names a plan by file path and identity fields, and SPEC §5
 // requires the full plan artifact plus per-action outcomes in one envelope.
 type autoResult struct {
-	Eligibility        map[string]classEligibility `json:"eligibility"`
-	GoalFreeBytes      int64                       `json:"goal_free_bytes,omitempty"`
-	TargetFreeBytes    int64                       `json:"target_free_bytes,omitempty"`
-	NextAction         string                      `json:"next_action,omitempty"`
-	Maintenance        *maintenance.State          `json:"maintenance,omitempty"`
-	DryRun             bool                        `json:"dry_run"`
-	Mutated            bool                        `json:"mutated"`
-	MutationUncertain  bool                        `json:"mutation_uncertain,omitempty"`
-	PlanOrigin         string                      `json:"plan_origin"`
-	Plan               storageplan.Artifact        `json:"plan"`
-	Validation         applyValidation             `json:"validation"`
-	Lock               mutatingLockReport          `json:"lock"`
-	Journal            mutatingJournalReport       `json:"journal"`
-	Actions            []mutatingActionReport      `json:"actions"`
-	Summary            mutatingApplySummary        `json:"summary"`
-	Effectiveness      applyEffectiveness          `json:"effectiveness"`
-	CapabilityEvidence autoCapabilityEvidence      `json:"capability_evidence"`
+	DiscoveryCheckpoint *discoveryCheckpointStats   `json:"discovery_checkpoint,omitempty"`
+	Eligibility         map[string]classEligibility `json:"eligibility"`
+	GoalFreeBytes       int64                       `json:"goal_free_bytes,omitempty"`
+	TargetFreeBytes     int64                       `json:"target_free_bytes,omitempty"`
+	NextAction          string                      `json:"next_action,omitempty"`
+	Maintenance         *maintenance.State          `json:"maintenance,omitempty"`
+	DryRun              bool                        `json:"dry_run"`
+	Mutated             bool                        `json:"mutated"`
+	MutationUncertain   bool                        `json:"mutation_uncertain,omitempty"`
+	PlanOrigin          string                      `json:"plan_origin"`
+	Plan                storageplan.Artifact        `json:"plan"`
+	Validation          applyValidation             `json:"validation"`
+	Lock                mutatingLockReport          `json:"lock"`
+	Journal             mutatingJournalReport       `json:"journal"`
+	Actions             []mutatingActionReport      `json:"actions"`
+	Summary             mutatingApplySummary        `json:"summary"`
+	Effectiveness       applyEffectiveness          `json:"effectiveness"`
+	CapabilityEvidence  autoCapabilityEvidence      `json:"capability_evidence"`
 }
 
 type autoCapabilityEvidence struct {
@@ -56,8 +57,10 @@ type autoCapabilityEvidence struct {
 func (a *App) runStorageAuto(request Request, source config.Source, envelope contract.Envelope) (returned contract.Envelope, returnExit int) {
 	var freeBefore, freeAfter *int64
 	eligibility := map[string]classEligibility{}
+	var checkpoint *discoveryCheckpointStats
 	defer func() {
 		if result, ok := returned.Result.(autoResult); ok {
+			result.DiscoveryCheckpoint = checkpoint
 			result.Eligibility = eligibility
 			returned.Result = result
 		}
@@ -245,7 +248,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		empty.Classes = map[string]config.Class{}
 		storage = &empty
 	} else {
-		evalCtx, cancelEval := context.WithTimeout(context.Background(), automaticClassEvaluationTimeout)
+		evalCtx, cancelEval := context.WithTimeout(context.Background(), automaticEvaluationTimeout(storage))
 		defer cancelEval()
 		if err := phase("evaluate"); err != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
@@ -254,6 +257,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		if err != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "evaluation cursor could not be read", map[string]any{"error": err.Error()})
 		}
+		checkpoint = &schedule.CheckpointStats
 		reports = evaluateClassesContext(scheduledContext(evalCtx, schedule), storage, a.Now(), &pressure, a.Storage)
 		eligibility = eligibilityCounts(reports)
 		if err := saveCursor(); err != nil {
@@ -261,7 +265,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		}
 		evaluationDeferred = schedule.Deferred
 		if schedule.Deferred {
-			reason := "evaluation window exhausted; next run resumes from the persisted cursor"
+			reason := schedule.LimitReason(evalCtx)
 			envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
 		}
 		storage, skipped = autoPlannableStorage(storage, reports)
@@ -286,11 +290,11 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		MeasureDirectory: a.PlanMeasure,
 		HostID:           pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
 		HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure, Reports: reports,
-		// auto never carries an acknowledgement. SPEC §5: auto considers only
-		// eligibility:auto classes, and absence of a human is not approval —
-		// which a stored signature from some earlier sitting would quietly
-		// become if it could be presented here.
+		// auto carries no review-sheet acknowledgement. Its only recorded
+		// human authority is a retained-recovery answer, admitted inside
+		// projectStoragePlan solely while attributable, state-bound and fresh.
 	}, nil)
+	envelope.Warnings = append(envelope.Warnings, planning.RecoveryWarnings...)
 	if planning.Err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be projected", map[string]any{"error": planning.Err.Error()})
 	}

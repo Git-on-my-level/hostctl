@@ -92,3 +92,181 @@ func TestPromoteBoundedBatchDefersMeasurementOverflowButRejectsUnknownReason(t *
 		t.Fatal("unknown deferral must fail closed")
 	}
 }
+
+// Other users of the host delete files while a run plans. A deferred root
+// that vanished stays backlog for the next fresh evaluation; it must not
+// fail promotion and discard the complete candidates already selected.
+func TestPromoteBoundedBatchKeepsAVanishedDeferredRootAsBacklog(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	deferred := reports["cache"].Candidates[1].Path
+	if err := os.Remove(deferred); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatalf("a vanished deferred root failed promotion: %v", err)
+	}
+	if batch.Batch == nil || batch.Batch.SelectedCandidates != 1 || batch.Batch.DeferredCandidates != 1 || len(batch.Actions) != 1 {
+		t.Fatalf("bounded accounting = %+v", batch.Batch)
+	}
+}
+
+func TestPromoteBoundedBatchStillFailsOnAnUnreadableDeferredRoot(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	deferred := reports["cache"].Candidates[1].Path
+	parent := filepath.Dir(deferred)
+	if err := os.Chmod(parent, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(parent, 0o755)
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	if _, err := PromoteBoundedBatch(artifact, storage, reports); err == nil {
+		t.Fatal("an unreadable deferred root was accepted")
+	}
+}
+
+// A whole worktree and an artifact inside it may both be eligible, in two
+// classes. One batch holds the first in its selection order and defers the
+// nested one, instead of failing apply's disjointness check.
+func TestPromoteBoundedBatchDefersNestedCandidateOfAnotherClass(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "w")
+	inner := filepath.Join(worktree, ".venv")
+	other := filepath.Join(root, "x", ".venv")
+	waiting := filepath.Join(root, "y", ".venv")
+	for _, path := range []string{inner, other, waiting} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	artifact := Artifact{
+		SchemaVersion:  SchemaVersion,
+		StorageClasses: []string{"artifacts", "worktrees"},
+		ClassCounts: map[string]ClassCounts{
+			"artifacts": {MatchedCandidates: 3, EligibleCandidates: 3, PlannedCandidates: 2, PlannedActions: 2, Truncated: true, TruncationReasons: []string{"max_action_items"}},
+			"worktrees": {MatchedCandidates: 1, EligibleCandidates: 1, PlannedCandidates: 1, PlannedActions: 1, TruncationReasons: []string{}},
+		},
+		Actions: []Action{
+			{Class: "worktrees", CandidateRoot: worktree, Path: worktree, Operation: "remove_directory", Metadata: Metadata{SizeBytes: 100}},
+			{Class: "artifacts", CandidateRoot: inner, Path: inner, Operation: "remove_directory", Metadata: Metadata{SizeBytes: 10}},
+			{Class: "artifacts", CandidateRoot: other, Path: other, Operation: "remove_directory", Metadata: Metadata{SizeBytes: 5}},
+		},
+		Limits: Limits{MaxActionItems: 2, MaxActionBytes: 1024, PlannedActionItems: 3, PlannedActionBytes: 115, Truncated: true, Reasons: []string{"max_action_items"}},
+	}
+	artifact.selectionOrder = selectionOrderLargest
+	digest, err := digestWithoutArtifactDigest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Digest = digest
+	handler := config.HandlerParameters{SubActions: []config.SubAction{}}
+	storage := &config.Storage{Classes: map[string]config.Class{"artifacts": {Handler: "worktree_artifacts", HandlerParameters: handler}, "worktrees": {Handler: "worktree_reclaim", HandlerParameters: handler}}}
+	reports := map[string]eval.Report{
+		"artifacts": {State: "healthy", Candidates: []eval.Candidate{{Path: inner, SizeBytes: 10}, {Path: other, SizeBytes: 5}, {Path: waiting, SizeBytes: 7}}},
+		"worktrees": {State: "healthy", Candidates: []eval.Candidate{{Path: worktree, SizeBytes: 100}}},
+	}
+	sourceCounts := artifact.ClassCounts["artifacts"]
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatalf("nested candidates of two classes failed promotion: %v", err)
+	}
+	if len(batch.Actions) != 2 || batch.Actions[0].CandidateRoot != worktree || batch.Actions[1].CandidateRoot != other {
+		t.Fatalf("batch actions = %+v", batch.Actions)
+	}
+	progress := batch.Batch.Classes["artifacts"]
+	if progress.SelectedCandidates != 1 || progress.DeferredCandidates != 2 {
+		t.Fatalf("artifacts progress = %+v", progress)
+	}
+	found := false
+	for _, reason := range batch.Batch.StopReasons {
+		found = found || reason == CandidateOverlapsSelection
+	}
+	if !found {
+		t.Fatalf("stop reasons %v lack %s", batch.Batch.StopReasons, CandidateOverlapsSelection)
+	}
+	if got := artifact.ClassCounts["artifacts"]; got.PlannedCandidates != sourceCounts.PlannedCandidates || len(artifact.Actions) != 3 || len(artifact.Limits.Reasons) != 1 {
+		t.Fatal("promotion mutated its source artifact")
+	}
+}
+
+// A recovery action acts on a retained recovery, not on an evaluated
+// candidate. It must remain actionable with explicit independent accounting.
+func TestPromoteBoundedBatchKeepsRecoveryActions(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	strip := filepath.Join(t.TempDir(), "salvage", "bundle", "worktree", "node_modules")
+	artifact.Actions = append(artifact.Actions, Action{Class: "cache", CandidateRoot: strip, Path: strip, Operation: "remove_directory", Scope: ScopeRecoveryArtifact, Metadata: Metadata{SizeBytes: 9}})
+	counts := artifact.ClassCounts["cache"]
+	counts.PlannedActions++
+	counts.PlannedCandidates++
+	artifact.ClassCounts["cache"] = counts
+	artifact.Limits.PlannedActionItems++
+	artifact.Limits.PlannedActionBytes += 9
+	digest, err := digestWithoutArtifactDigest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Digest = digest
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatalf("a recovery action failed promotion: %v", err)
+	}
+	progress := batch.Batch.Classes["cache"]
+	if len(batch.Actions) != 2 || batch.Actions[1].Scope != ScopeRecoveryArtifact || progress.SelectedRecoveryTargets != 1 || progress.SelectedRecoveryBytes != 9 || progress.SelectedCandidates != 1 || progress.DeferredCandidates != 1 || progress.SelectedCandidateBytes != 11 || batch.ClassCounts["cache"].DeferredReasons[RecoveryOutsideBatch] != 0 {
+		t.Fatalf("recovery lost or miscounted: actions=%+v progress=%+v", batch.Actions, progress)
+	}
+	if len(artifact.Actions) != 2 || artifact.ClassCounts["cache"].PlannedCandidates != 2 {
+		t.Fatal("promotion mutated its source artifact")
+	}
+}
+
+// A class whose only truncation is a deferred recovery has no candidate
+// backlog and must still promote; its recoveries are counted, not lost.
+func TestPromoteBoundedBatchAcceptsAClassTruncatedOnlyByRecoveries(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	tree := filepath.Join(t.TempDir(), "w")
+	if err := os.Mkdir(tree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	artifact.StorageClasses = append(artifact.StorageClasses, "worktrees")
+	artifact.ClassCounts["worktrees"] = ClassCounts{MatchedCandidates: 1, EligibleCandidates: 1, PlannedCandidates: 1, PlannedActions: 1,
+		Truncated: true, TruncationReasons: []string{CandidateMeasurementOverflow}, DeferredReasons: map[string]int{RecoveryOutsideBatch: 1}}
+	artifact.Actions = append(artifact.Actions, Action{Class: "worktrees", CandidateRoot: tree, Path: tree, Operation: "remove_directory", Metadata: Metadata{SizeBytes: 3}})
+	artifact.Limits.PlannedActionItems++
+	artifact.Limits.PlannedActionBytes += 3
+	digest, err := digestWithoutArtifactDigest(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Digest = digest
+	storage.Classes["worktrees"] = config.Class{Handler: "worktree_reclaim", HandlerParameters: config.HandlerParameters{SubActions: []config.SubAction{}}}
+	reports["worktrees"] = eval.Report{State: "healthy", Candidates: []eval.Candidate{{Path: tree, SizeBytes: 3}}}
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatalf("a class truncated only by deferred recoveries failed promotion: %v", err)
+	}
+	if got := batch.ClassCounts["worktrees"].DeferredReasons[RecoveryOutsideBatch]; got != 1 || batch.Batch.Classes["worktrees"].DeferredCandidates != 0 {
+		t.Fatalf("recovery deferral lost: %+v", batch.Batch.Classes["worktrees"])
+	}
+}
+
+func TestPromoteBoundedBatchRecoveryOnlyProgressAndLargestOrder(t *testing.T) {
+	artifact, storage, reports := boundedBatchFixture(t, "max_action_items")
+	strip := filepath.Join(t.TempDir(), "salvage", "worktree", "node_modules")
+	artifact.Actions = []Action{{Class: "cache", CandidateRoot: strip, Path: strip, Operation: "remove_directory", Scope: ScopeRecoveryArtifact, Metadata: Metadata{SizeBytes: 9}}}
+	artifact.Limits.PlannedActionBytes = 9
+	artifact.Limits.PlannedActionItems = 1
+	artifact.selectionOrder = selectionOrderLargest
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := batch.Batch.Classes["cache"]
+	if batch.Batch.SelectedCandidates != 0 || batch.Batch.DeferredCandidates != 2 || p.SelectedRecoveryTargets != 1 || len(p.SelectedCandidateOrder) != 1 || p.SelectedCandidateOrder[0] != strip {
+		t.Fatal(batch.Batch)
+	}
+	if len(batch.Actions) != 1 || batch.Actions[0].Scope != ScopeRecoveryArtifact || batch.Limits.PlannedActionBytes != 9 {
+		t.Fatal(batch)
+	}
+}

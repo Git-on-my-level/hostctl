@@ -6,6 +6,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/judgment"
+	"hostctl/internal/recovery"
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/supervisor"
 	"sort"
@@ -26,8 +27,19 @@ func hasAutoJudgment(s *config.Storage) bool {
 }
 
 type judgeResult struct {
-	Classes []judgeClassResult `json:"classes"`
-	Limited bool               `json:"limited"`
+	Classes         []judgeClassResult     `json:"classes"`
+	RecoveryReviews []recoveryReviewResult `json:"recovery_reviews,omitempty"`
+	Limited         bool                   `json:"limited"`
+}
+
+// recoveryReviewResult reports one class's retained-recovery review pass.
+type recoveryReviewResult struct {
+	Class    string `json:"class"`
+	Document string `json:"document"`
+	recovery.ReviewStats
+	Written bool   `json:"written"`
+	Limited bool   `json:"limited"`
+	Error   string `json:"error,omitempty"`
 }
 type judgeClassResult struct {
 	Class      string `json:"class"`
@@ -87,6 +99,30 @@ func judgeHostPass(backlog int) int {
 // host pass inside the run deadline without loading a busy host.
 const judgeCollectWorkers = 4
 
+// judgeDefaultRun is the whole judge run's deadline when no judged class
+// prescribes run_timeout_seconds. Seven tenths of the run is the host
+// evidence window; the rest is left for the model and publication.
+const judgeDefaultRun = 10 * time.Minute
+
+// judgeRunTimeout is the largest run_timeout_seconds among the judged classes,
+// never below the default. Discovery, evidence collection and the model share
+// one run deadline, so a host whose discovery alone takes most of the default
+// prescribes a longer run rather than publishing almost nothing.
+func judgeRunTimeout(storage *config.Storage, names []string) time.Duration {
+	run := judgeDefaultRun
+	for _, name := range names {
+		if j := storage.Classes[name].Judgment; j != nil {
+			if d := time.Duration(j.RunTimeoutSeconds) * time.Second; d > run {
+				run = d
+			}
+		}
+	}
+	return run
+}
+
+// judgeCollectWindow scales the host evidence window with the run deadline.
+func judgeCollectWindow(run time.Duration) time.Duration { return run * 7 / 10 }
+
 // hostPolicyForClass derives the host-verdict prescription from the class.
 func hostPolicyForClass(cl config.Class, now time.Time) judgment.HostPolicy {
 	p := judgment.HostPolicy{Now: now}
@@ -134,24 +170,34 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	envelope.Result = result
 	// The publisher is needed only for candidates host evidence cannot decide;
 	// its absence is reported after host verdicts are published.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	run := judgeRunTimeout(storage, names)
+	ctx, cancel := context.WithTimeout(context.Background(), run)
 	defer cancel()
 	ctx = scheduledContext(ctx, schedule)
 	names = storageeval.ScheduledClasses(ctx, names)
+	judgedClasses := map[string]config.Class{}
+	for _, name := range names {
+		judgedClasses[name] = storage.Classes[name]
+	}
+	// Discover through the same dependency-aware class pool as automatic
+	// evaluation. Publication stays sequential, after every group has joined, so
+	// saving the checkpoint cannot race a still-running discovery transaction.
+	judgedStorage := *storage
+	judgedStorage.Classes = judgedClasses
+	reports := evaluateClassesContext(storageeval.WithDiscoveryOnly(ctx), &judgedStorage, a.Now(), nil)
+	if err := saveCursor(); err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment cursor could not be saved", nil)
+	}
 	publisherExit := contract.ExitOK
 	collector := judgment.NewCollector()
 	for _, name := range names {
-		storageeval.BeginScheduledClass(ctx, name)
 		cl := storage.Classes[name]
 		j := cl.Judgment
 		policy, err := judgment.Policy(j.PolicyRoot, j.Policy)
 		if err != nil {
 			return envelope, envelope.Fail(contract.ExitRefusal, "judgment_document_invalid", "the policy could not be read within the config checkout", nil)
 		}
-		report := storageeval.EvaluateContext(storageeval.WithDiscoveryOnly(ctx), name, cl, a.Now())
-		if err := saveCursor(); err != nil {
-			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "judgment cursor could not be saved", nil)
-		}
+		report := reports[name]
 		if report.Truncated || ctx.Err() != nil {
 			reason := "judgment discovery did not complete within its bounds"
 			envelope.Limits.Limited = true
@@ -172,7 +218,10 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// is scheduling evidence only, separate from admission and model input.
 		previous := storageeval.JudgmentProbe(cl, a.Now())
 		carry := carriedVerdicts(previous)
-		prior := verdictsByPath(carry)
+		// Recollect reclaim evidence before it can expire during the next
+		// judge/plan/apply window. Local equality alone cannot renew it.
+		refreshWithin := run + time.Duration(storage.Plans.MaxAgeMinutes)*time.Minute
+		prior := reusableJudgeVerdicts(previous, carry, refreshWithin)
 		horizon := judgmentAgeHorizon(cl, report, a.Now())
 		paths := []string{}
 		seen := map[string]bool{}
@@ -191,9 +240,9 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				paths = append(paths, c.Path)
 			}
 		}
-		orderJudgePaths(paths, previous, nil)
+		orderJudgePaths(paths, previous, nil, refreshWithin)
 		sizes, sizeIncomplete := judgeSizes(ctx, paths)
-		orderJudgePaths(paths, previous, sizes)
+		orderJudgePaths(paths, previous, sizes, refreshWithin)
 		ready := paths[:0]
 		transientDeferred := 0
 		for _, path := range paths {
@@ -231,7 +280,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// scaled window inside the run deadline. Verdicts and model-slot
 		// accounting stay sequential in pass order, so publication is
 		// deterministic and the cursor is stable.
-		collectCtx, stopCollect := context.WithTimeout(ctx, 7*time.Minute)
+		collectCtx, stopCollect := context.WithTimeout(ctx, judgeCollectWindow(run))
 		collected := collectPassEvidenceWithPrevious(collectCtx, collector, pass, remote, prior)
 		stopCollect()
 		window := judgeEvidenceWindow(ctx, collected, hostRules, max)
@@ -270,9 +319,13 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		for _, c := range all {
 			live[c.Path] = !strings.HasPrefix(c.Reason, "judgment_state_changed:")
 		}
+		carriedByPath := verdictsByPath(carry)
 		for _, e := range collected {
 			if e.Path != "" {
-				live[e.Path] = e.Unchanged
+				// An intentional remote refresh is not a local state change.
+				// Preserve the still-valid carry until a new answer supersedes
+				// it; composePublication gives fresh host/model rows precedence.
+				live[e.Path] = judgeCarryMatches(e, carriedByPath)
 			}
 		}
 		kept := carry[:0]
@@ -295,7 +348,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if recovered && backoffErr == nil {
 			envelope.Warnings = append(envelope.Warnings, contract.Warn("judgment_publisher_state_recovered", "invalid or excessive publisher backoff was bounded and atomically rewritten", map[string]any{"class": name, "reset_at": backoff.ResetAt}))
 		}
-		options := judgment.PublishOptions{OnRateLimit: func(provider *judgment.ProviderError) error {
+		options := judgment.PublishOptions{Contract: storageeval.PublisherContract(j), OnRateLimit: func(provider *judgment.ProviderError) error {
 			backoff, backoffErr = judgment.PublisherBackoff(a.Now(), provider)
 			provider.ResetAt = backoff.ResetAt
 			return backoffErr
@@ -305,7 +358,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if attemptID == "" && backoff.Active(a.Now()) {
 			options.RateLimitResetAt = backoff.ResetAt
 		}
-		publishCtx, stopPublish := context.WithTimeout(context.Background(), 2*time.Minute)
+		publishCtx, stopPublish := context.WithTimeout(context.Background(), publishBudget(ctx))
 		published, code, err := judgment.Publish(publishCtx, j.Document, j.AuthorityID, policy, evidence, host, kept, previous.Document.Publisher, last, a.Now(), nil, options)
 		stopPublish()
 		failureCode := code
@@ -390,11 +443,15 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				}
 				continue
 			}
+			// The recovery review answers to its own authority, not the model
+			// publisher, so a publisher outage must not stall it.
+			a.runRecoveryReviews(storage, names, &result, &envelope)
 			return envelope, envelope.Fail(exit, failureCode, message, details)
 		}
 		result.Classes = append(result.Classes, classResult)
 		result.Limited = result.Limited || limited
 	}
+	a.runRecoveryReviews(storage, names, &result, &envelope)
 	envelope.Result = result
 	if result.Limited {
 		reason := "judgment host pass or max_items capped this run; remaining candidates await the next tick"
@@ -415,7 +472,7 @@ func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pas
 }
 
 func collectPassEvidenceWithPrevious(ctx context.Context, collector *judgment.Collector, pass []string, remote string, previous map[string]judgment.Verdict) []judgment.Evidence {
-	return collectPassEvidenceUsing(ctx, pass, remote, previous, collector.CollectRemote, judgment.Snapshot)
+	return collectPassEvidenceUsing(ctx, pass, remote, previous, collector.WithFetchContext(ctx).CollectRemote, judgment.Snapshot)
 }
 
 func collectPassEvidenceUsing(ctx context.Context, pass []string, remote string, previous map[string]judgment.Verdict, collect func(context.Context, string, string) judgment.Evidence, snapshot func(context.Context, string) (judgment.Evidence, error)) []judgment.Evidence {
@@ -524,8 +581,8 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 		}
 		// PATH and environment are necessary but insufficient proof of usable model
 		// access: require a fresh successful publisher document as runtime evidence.
-		if !judgment.Available() || !p.Answering {
-			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", "publisher readiness needs omp on PATH and a fresh verified judge run", details})
+		if publisher := storageeval.PublisherContract(cl.Judgment); !publisher.Available() || !p.Answering {
+			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", publisher.MissingReason(), details})
 		} else if p.Document.ModelFailure != "" {
 			// Host verdicts kept flowing, so the document is fresh; candidates
 			// that need the model are waiting on a failed publisher.
@@ -593,4 +650,92 @@ func judgeEvidenceWindow(ctx context.Context, collected []judgment.Evidence, rul
 		out.Model = append(out.Model, e)
 	}
 	return out
+}
+
+// publishBudget is how long one class's model publication may run. It is the
+// rest of the run's deadline, never less than two minutes: a delegated agent
+// pays a cold start before its first verdict, so a fixed two minutes judged
+// only a handful of candidates per run. Publication is detached from the run
+// context so that verified verdicts can still be written at the deadline.
+func publishBudget(run context.Context) time.Duration {
+	budget := 2 * time.Minute
+	if deadline, ok := run.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > budget {
+			budget = remaining
+		}
+	}
+	return budget
+}
+
+// runRecoveryReviews asks the prescribed authority about retained recoveries
+// and records the answers. It decides nothing and removes nothing: auto acts
+// later, and only on answers that are still attributable, bound and fresh.
+// A document it cannot read is never overwritten, so earlier answers survive.
+func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result *judgeResult, envelope *contract.Envelope) {
+	for _, name := range names {
+		cl := storage.Classes[name]
+		if cl.Destroy == nil || cl.Destroy.RecoveryReview == nil {
+			continue
+		}
+		review := *cl.Destroy.RecoveryReview
+		out := recoveryReviewResult{Class: name, Document: review.Document}
+		fail := func(reason string) {
+			out.Error, out.Limited = reason, true
+			result.RecoveryReviews = append(result.RecoveryReviews, out)
+			result.Limited = true
+			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "the retained-recovery review did not complete; no answer was lost and nothing was removed", map[string]any{"class": name, "reason": reason}))
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		previous, err := recovery.Read(review.Document)
+		if err != nil {
+			cancel()
+			fail("review document unreadable: " + err.Error())
+			continue
+		}
+		recoveries, malformed, err := recovery.Enumerate(ctx, cl.Destroy.SalvageRoot)
+		if err != nil {
+			cancel()
+			fail("salvage root could not be enumerated: " + err.Error())
+			continue
+		}
+		var authority recovery.Authority = recovery.ANX{Workspace: review.Workspace}
+		if a.RecoveryAuthority != nil {
+			authority = a.RecoveryAuthority(review)
+		}
+		doc, stats := recovery.Review(ctx, previous, recoveries, malformed, recovery.ReviewOptions{
+			Authority: authority, AuthorityID: review.AuthorityID, Workspace: review.Workspace, SubjectRef: review.SubjectRef,
+			RegenerableNames: review.RegenerableNames, MaxItems: review.EffectiveMaxItems(),
+			MaxAge: time.Duration(review.EffectiveDecisionMaxAgeHours()) * time.Hour, Now: a.Now(),
+		})
+		cancel()
+		out.ReviewStats = stats
+		if err := recovery.Write(review.Document, doc); err != nil {
+			fail("review document could not be written: " + err.Error())
+			continue
+		}
+		out.Written = true
+		if stats.Limited() {
+			out.Limited = true
+			result.Limited = true
+			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "some retained recoveries were not asked about or their answers could not be read this run", map[string]any{"class": name, "deferred": stats.Deferred, "unbound": stats.Unbound, "read_errors": stats.ReadErrors, "file_errors": stats.FileErrors}))
+		}
+		result.RecoveryReviews = append(result.RecoveryReviews, out)
+	}
+}
+
+// Reclaim carries approaching expiry must collect fresh remote evidence and,
+// when needed, a new model answer. Retain/uncertain carries keep their TTL.
+func reusableJudgeVerdicts(previous judgment.Probe, carry []judgment.Verdict, window time.Duration) map[string]judgment.Verdict {
+	out := verdictsByPath(carry)
+	for path, v := range out {
+		if v.Decision == "reclaim" && previous.ExpiresWithin(v, window) {
+			delete(out, path)
+		}
+	}
+	return out
+}
+
+func judgeCarryMatches(e judgment.Evidence, previous map[string]judgment.Verdict) bool {
+	v, ok := previous[e.Path]
+	return ok && v.StateDigest != "" && v.StateDigest == e.StateDigest
 }

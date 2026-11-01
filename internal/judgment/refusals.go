@@ -12,8 +12,16 @@ import (
 	"hostctl/internal/removalrefusal"
 )
 
-// RefusalSchema identifies the removal-refusal ledger.
-const RefusalSchema = 2
+// RefusalSchema identifies the removal-refusal ledger. Version 3 is the first
+// written by a remover that discards ignored disposable leaves before a
+// whole-tree recovery transfer instead of refusing it.
+const RefusalSchema = 3
+
+// obsoleteRecoveryTransferRefusal is the detail of the refusal earlier
+// removers recorded, without attempting removal, for every judged tree with
+// unique work under ignored disposal. Current removers no longer refuse that
+// state, so such a record says nothing about whether removal would fail.
+const obsoleteRecoveryTransferRefusal = "ignored disposal forbids whole-tree recovery transfer; unique work kept in place"
 
 // maxRefusals bounds the ledger; the oldest entries are dropped first.
 const maxRefusals = 2000
@@ -59,7 +67,7 @@ func ReadRefusals() (RefusalLedger, error) {
 		}
 		return ledger, err
 	}
-	if ledger.SchemaVersion != 1 && ledger.SchemaVersion != RefusalSchema {
+	if ledger.SchemaVersion < 1 || ledger.SchemaVersion > RefusalSchema {
 		return ledger, errors.New("removal refusal ledger has an unknown schema version")
 	}
 	if ledger.Refusals == nil {
@@ -70,6 +78,9 @@ func ReadRefusals() (RefusalLedger, error) {
 	// must no longer veto an unchanged candidate after upgrading.
 	for path, refusal := range ledger.Refusals {
 		if (ledger.SchemaVersion == 1 && (refusal.Code == "" || refusal.Code == "git_worktree_remove_refused") && legacyTransient(refusal.Detail)) || removalrefusal.Transient(refusal.Code) {
+			delete(ledger.Refusals, path)
+		}
+		if ledger.SchemaVersion < 3 && refusal.Code == "ignored_content_not_allowlisted" && refusal.Detail == obsoleteRecoveryTransferRefusal {
 			delete(ledger.Refusals, path)
 		}
 	}

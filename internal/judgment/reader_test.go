@@ -160,7 +160,7 @@ func TestCarriedVerdictExpiresOnItsOwnTimeInsideAFreshDocument(t *testing.T) {
 	if !p.Answering {
 		t.Fatal(p)
 	}
-	if got := p.Evaluate("/work/carried"); got.Decision != "indeterminate" || got.Code != "needs_judgment" {
+	if got := p.Evaluate("/work/carried"); got.Decision != "indeterminate" || got.Code != "judgment_verdict_expired" {
 		t.Fatalf("a carried verdict past its own TTL still admitted: %+v", got)
 	}
 	if got := p.Evaluate("/work/fresh"); got.Decision != "reclaim" {
@@ -176,5 +176,36 @@ func TestCarriedVerdictExpiresOnItsOwnTimeInsideAFreshDocument(t *testing.T) {
 	}
 	if p := Read(path, "reclaim", Digest([]byte("policy")), now, 0); p.Answering || p.Code != "judgment_document_invalid" {
 		t.Fatalf("a verdict judged after its document was accepted: %+v", p)
+	}
+}
+
+func TestCandidateSkipCodesMatchReaderOutcomes(t *testing.T) {
+	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
+	d := fixtureDocument(now)
+	d.Verdicts[0].JudgedAt = now.Add(-6 * time.Hour).Format(time.RFC3339Nano)
+	path := filepath.Join(t.TempDir(), "judgment.json")
+	if err := Write(path, d); err != nil {
+		t.Fatal(err)
+	}
+	p := Read(path, "reclaim", d.PolicyDigest, now, 0)
+	if !p.Answering {
+		t.Fatal(p)
+	}
+	got := map[string]bool{"needs_judgment": true} // Generic gate for non-reclaim answers.
+	for _, path := range []string{"/missing", d.Verdicts[0].Path} {
+		answer := p.Evaluate(path)
+		if answer.Decision != "indeterminate" || answer.StateDigest != "" {
+			t.Fatal(answer)
+		}
+		got[answer.Code] = true
+	}
+	for _, code := range CandidateSkipCodes() {
+		if !got[code] {
+			t.Errorf("enumerated code %q is not a reader outcome", code)
+		}
+		delete(got, code)
+	}
+	if len(got) != 0 {
+		t.Fatal("unregistered reader outcomes", got)
 	}
 }

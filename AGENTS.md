@@ -12,7 +12,7 @@ When changing code or design:
   supervisor units that invoke `hostctl`, and nothing else. Every other unit on
   the host is a fact it reports and never touches. The one exception is an
   explicit, recorded cutover step that names the exact incumbent unit being
-  disabled (SPEC §12).
+  disabled, authorised in SPEC §11.6's shape (SPEC §12).
 - Do not add a second desired-state store. Desired state lives in the per-host
   config repo. This repository holds behaviour, not machine facts.
 - Behaviour is generic; prescriptions are specific. A rule that can only be
@@ -21,7 +21,17 @@ When changing code or design:
   writing either, you have hit the expressiveness contract of SPEC §10: the
   right move is to propose a typed gate predicate or handler parameter under
   §10's admission and audit rules — never a host branch, never an executable
-  hook, and never a new composition construct in the gate language.
+  hook, and never a new composition construct in the gate language. If the
+  policy needs judgement no closed predicate can state, it belongs to a decider
+  (SPEC §11.6), not to the vocabulary.
+- hostctl decides safety, not value. Whether something is worth keeping is a
+  decider's call — a person, a model, or a prescription for content that is
+  never unique. hostctl makes any decider's answer safe to act on when it is
+  attributable, bound to the exact state judged, fresh, and re-derived from
+  live state before acting (SPEC §1, §11.6). When a rule only refuses because
+  hostctl cannot judge a case, the fix is an authorised-decision path, not a
+  new prohibition and not a relaxed gate. Deciders supply judgements, never
+  facts hostctl can observe.
 - Normative documents are written public-first. `VISION.md`, `SPEC.md`,
   `PLAN.md`, `README.md`, and this file name roles — "the incumbent authority",
   "a headless Linux host" — never real hostnames, absolute home paths, or
@@ -50,7 +60,7 @@ Before accepting a design change, check it against both a headed macOS host and
 a headless Linux host. A design that only works where a human can approve a GUI
 prompt is not done.
 
-GitHub Actions CI is disabled for this private repo. Checks run in `.githooks/pre-push`. Install with `make hooks`. `git push --no-verify` skips the hook. The fast tier (default) runs `make fmt-check vet test test-scripts check-secrets`. `PREPUSH_FULL=1` (or `.githooks/pre-push --ci`) adds the rest of the macOS host-safety job: `test-race`, `check-bundles`, `release-darwin`, the reduced-Keychain test, and a cross-compiled `release-linux`. `make ci` remains the broader local bar, including the Linux container suite, and does not build release archives.
+GitHub Actions CI is disabled for this private repo. Checks run in `.githooks/pre-push`. Run `make hooks` once per checkout — without it, pushes run no checks. `git push --no-verify` skips the hook. The fast tier (default) runs `make fmt-check vet test test-scripts check-secrets`. `PREPUSH_FULL=1` (or `.githooks/pre-push --ci`) adds the rest of the macOS host-safety job — `test-race`, `check-bundles`, `release-darwin`, the reduced-Keychain test, a cross-compiled `release-linux` — and the Linux container suite (`make test-linux`) when a working docker or podman is on PATH; with no container runtime the summary records `SKIP test-linux`, which does not fail the push. `make ci` remains the broader local bar, including the Linux container suite, and does not build release archives.
 
 Run `make ci`. Do not claim parity with an existing tool without a recorded
 comparison run on a real host — and "recorded" means a comparison bundle in
@@ -111,10 +121,12 @@ contract, not the code — update the normative document and the gate together.
 
 Recorded because each has already cost time or nearly shipped a defect.
 
-- **Gates are conjunctive. There is no `or` and no `not`.** When a requirement
+- **Gates only narrow. There is no `or` and no `not`.** When a requirement
   looks like "A or B", it is almost always two prescriptions of different width
   rather than one prescription with a disjunction. Write the narrower class and
-  the wider class; do not widen the gate language. SPEC §10.2 and §11.1.
+  the wider class; do not widen the gate language. The set of destroyable items
+  widens only through Selection or an authorised decision. SPEC §10.2, §11.1,
+  §11.6.
 - **A clean working tree is not an absence of local work.** A linked worktree
   paused mid-rebase reports an entirely empty status while holding rewritten
   commits that exist nowhere else. Verified, not theorised. Any "is this safe to
@@ -134,7 +146,11 @@ Recorded because each has already cost time or nearly shipped a defect.
 - **Prescriptions name data, never executables.** An authority is named by id
   and a document path; `hostctl` ships the reader. A prescription that names a
   tool, or a binary that scans the host for tools it recognises, has broken the
-  model.
+  model. The reason is that a prescription digest must bind its meaning; a
+  model's judgement enters as an attributable, state-bound answer, not as code.
+- **A spec permission is not a code permission.** SPEC may admit a decision path
+  the binary does not implement yet (SPEC §14, open question 6). Until the code
+  gate changes, that case still fails closed; never describe it as available.
 - **Normative documents are written public-first.** Roles, not hostnames; no
   real absolute paths, usernames, or private tool names in `SPEC.md`, `PLAN.md`,
   `VISION.md`, `AGENTS.md`, or `docs/design-*.md`. Recorded evidence under

@@ -383,7 +383,7 @@ func TestPublishCheckpointsHostBeforeSlowModel(t *testing.T) {
 				t.Fatal("model callback never started")
 			}
 			p := Read(path, "test", Digest(policy), now, 0)
-			if !p.Answering || p.Document.Publisher != HostPublisher || len(p.Document.Verdicts) != 4 || p.Document.GeneratedAt != now.Format(time.RFC3339Nano) || p.Document.TTLSeconds != DefaultTTL || p.Document.LastPath != e.Path || p.Document.ModelFailure != "" {
+			if !p.Answering || p.Document.Publisher != attested || len(p.Document.Verdicts) != 6 || p.Document.GeneratedAt != now.Format(time.RFC3339Nano) || p.Document.TTLSeconds != DefaultTTL || p.Document.LastPath != e.Path || p.Document.ModelFailure != "" {
 				t.Fatalf("checkpoint while model is blocked: %+v", p)
 			}
 			if p.Evaluate(host.Path).Decision != "reclaim" || p.Evaluate(e.Path).Decision == "reclaim" {
@@ -391,7 +391,7 @@ func TestPublishCheckpointsHostBeforeSlowModel(t *testing.T) {
 			}
 			later := Read(path, "test", Digest(policy), now.Add(31*time.Second), 0)
 			for _, v := range p.Document.Verdicts {
-				if v.Source != SourceHost {
+				if strings.HasPrefix(v.Path, "/work/carried-model-") && v.Source == SourceHost {
 					t.Fatalf("model verdict re-attested by checkpoint: %+v", v)
 				}
 				if v.Path == host.Path {

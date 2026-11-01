@@ -127,6 +127,8 @@ func (e *BackoffPersistenceFailure) Unwrap() error { return e.Err }
 
 // PublishOptions records a deliberate model skip and propagates reset write errors.
 type PublishOptions struct {
+	// Contract selects the publisher adapter; the zero value is legacy omp.
+	Contract         Contract
 	RateLimitResetAt string
 	OnRateLimit      func(*ProviderError) error
 }

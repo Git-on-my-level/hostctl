@@ -99,3 +99,22 @@ func TestGeneratedFixtureProofPlanInventoryAndFinalApplyAgree(t *testing.T) {
 		t.Fatalf("unsupported adapter ignored proof: %+v", report)
 	}
 }
+
+func TestRequiresGitObjectGarbageOnlyForRequiredSentinel(t *testing.T) {
+	garbage := map[string]config.Sentinel{"g": {Type: "git_object_garbage"}, "i": {Type: "git_ignored"}}
+	cases := []struct {
+		name  string
+		class config.Class
+		want  bool
+	}{
+		{"required", config.Class{Sentinels: garbage, RequireSentinels: []string{"g"}}, true},
+		{"declared but not required", config.Class{Sentinels: garbage, RequireSentinels: []string{"i"}}, false},
+		{"retention class", config.Class{Sentinels: garbage, RequireSentinels: []string{"g"}, Retention: &config.RetentionPolicy{}}, false},
+		{"none", config.Class{}, false},
+	}
+	for _, c := range cases {
+		if got := requiresGitObjectGarbage(c.class); got != c.want {
+			t.Fatalf("%s: got %v", c.name, got)
+		}
+	}
+}

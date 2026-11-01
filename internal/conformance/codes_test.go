@@ -38,7 +38,8 @@ const (
 	// TestApplyRefusalCodesAreRegistered, not by the AST walker: the package
 	// emits them through named constants the walker's function-scoped
 	// identifier resolution cannot see.
-	kindRefusal = "refusal"
+	kindRefusal      = "refusal"
+	kindActionReason = "action_reason"
 )
 
 // registry mirrors internal/schema/json/codes.json.
@@ -532,7 +533,7 @@ func TestCodeRegistryIsExhaustive(t *testing.T) {
 		}
 		for _, kind := range kinds {
 			switch kind {
-			case kindError, kindWarning, kindFinding, kindConfigDiagnostic, kindNextAction, kindRefusal:
+			case kindError, kindWarning, kindFinding, kindConfigDiagnostic, kindNextAction, kindRefusal, kindActionReason:
 			default:
 				t.Errorf("codes.json: %s has unknown kind %q", code, kind)
 			}
@@ -606,9 +607,9 @@ func TestCodeRegistryIsExhaustive(t *testing.T) {
 			}
 		}
 		for _, kind := range kinds {
-			if kind == kindRefusal {
-				// Checked against apply.Codes() in
-				// TestApplyRefusalCodesAreRegistered.
+			if kind == kindRefusal || kind == kindActionReason {
+				// Checked by the dedicated bidirectional enumerator tests
+				// for apply refusals and judgment candidate skip codes.
 				continue
 			}
 			if _, ok := extracted[code][kind]; !ok && !isDynamicExpansion(reg, code) {
@@ -627,7 +628,7 @@ func TestCodeRegistryIsExhaustive(t *testing.T) {
 		if isDynamicExpansion(reg, code) {
 			continue
 		}
-		if kinds, err := reg.Codes[code].kinds(); err == nil && len(kinds) == 1 && kinds[0] == kindRefusal {
+		if kinds, err := reg.Codes[code].kinds(); err == nil && len(kinds) == 1 && (kinds[0] == kindRefusal || kinds[0] == kindActionReason) {
 			continue
 		}
 		t.Errorf("codes.json registers %q but no production source site emits it; remove it or point dynamic_codes at the site that constructs it", code)
@@ -694,4 +695,31 @@ func anyValue(m map[string]string) string {
 		return m[key]
 	}
 	return "<unknown>"
+}
+
+// Judgment and recovery reasons travel inside action/journal details rather
+// than Message.Code. Pin their enumerator and registry in both directions too.
+func TestActionReasonCodesAreRegistered(t *testing.T) {
+	reg := loadRegistry(t, repoRoot(t))
+	emitted := map[string]bool{}
+	for _, code := range apply.ActionReasonCodes() {
+		emitted[code] = true
+		entry, ok := reg.Codes[code]
+		if !ok {
+			t.Errorf("unregistered action reason %q", code)
+			continue
+		}
+		kinds, err := entry.kinds()
+		if err != nil || len(kinds) != 1 || kinds[0] != kindActionReason {
+			t.Errorf("action reason %q kinds=%v err=%v", code, kinds, err)
+		}
+	}
+	for code, entry := range reg.Codes {
+		kinds, _ := entry.kinds()
+		for _, kind := range kinds {
+			if kind == kindActionReason && !emitted[code] {
+				t.Errorf("unemitted action reason %q", code)
+			}
+		}
+	}
 }

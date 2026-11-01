@@ -50,6 +50,8 @@ var knownDivergences = map[string]string{
 	"divergent-enclosing-artifact-unmapped":         "go-stricter: every discovery.artifact_names entry must be a key of a required enclosing_container_has_file sentinel's parent_files_by_candidate, two levels away",
 	"divergent-artifact-container-overlap":          "go-stricter: a required enclosing_container_has_file sentinel's container_names must be disjoint from discovery.artifact_names",
 	"divergent-parent-has-file-container-names":     "go-stricter: container_names is only valid on enclosing_container_has_file; JSON Schema cannot forbid a sibling property by sibling type without the unsupported not keyword",
+	"divergent-git-object-garbage-entry-types":      "go-stricter: git_object_garbage requires the class's entry_types to be exactly [file]; JSON Schema cannot constrain a class member from a sentinel type nested in additionalProperties",
+	"divergent-git-object-garbage-handler":          "go-stricter: git_object_garbage is only valid on bounded_tree with bounded discovery; JSON Schema cannot require a handler from a sentinel type nested in additionalProperties",
 	"divergent-parent-has-dir-not-staged":           "go-stricter: parent_has_dir is only valid on staged_worktrees discovery; JSON Schema cannot require a handler mode from a sentinel type nested in additionalProperties",
 	"divergent-parent-has-dir-unmapped":             "go-stricter: every discovery.artifact_names entry must be a key of a required parent_has_dir sentinel's parent_dirs_by_candidate, two levels away",
 	"divergent-parent-has-dir-self-match":           "go-stricter: a parent_has_dir pattern must not match any candidate basename in the same mapping; JSON Schema cannot compare a pattern to its object key",
@@ -65,6 +67,10 @@ type agreementCase struct {
 }
 
 var agreementCorpus = []agreementCase{
+	{fixture: "valid-shared-discovery-readers", accept: true},
+	{fixture: "invalid-shared-discovery-readers-zero", code: "config_value_out_of_range"},
+	{fixture: "invalid-shared-discovery-readers-overflow", code: "config_value_out_of_range"},
+	{fixture: "invalid-shared-discovery-readers-null", code: "config_type_invalid"},
 	{fixture: "valid-goal-headroom", accept: true},
 	{fixture: "divergent-goal-below-target", code: "config_value_out_of_range"},
 	{fixture: "valid-target-headroom", accept: true},
@@ -86,11 +92,24 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-judgment-max-zero", code: "config_value_out_of_range"},
 	{fixture: "invalid-judgment-max-large", code: "config_value_out_of_range"},
 	{fixture: "invalid-judgment-ttl-large", code: "config_value_out_of_range"},
+	{fixture: "valid-judgment-run-timeout", accept: true},
+	{fixture: "invalid-judgment-run-timeout-small", code: "config_value_out_of_range"},
+	{fixture: "invalid-judgment-run-timeout-large", code: "config_value_out_of_range"},
 	{fixture: "invalid-judgment-policy-escape", code: "config_value_invalid"},
 	{fixture: "invalid-judgment-missing-policy", code: "config_required_field_missing"},
 	{fixture: "invalid-judgment-wrong-handler", code: "config_value_invalid"},
 	{fixture: "invalid-judgment-recursive-age", code: "config_value_invalid"},
 	{fixture: "invalid-judgment-wrong-type", code: "config_type_invalid"},
+	{fixture: "valid-judgment-publisher-agentctl", accept: true},
+	{fixture: "valid-judgment-publisher-agentctl-model", accept: true},
+	{fixture: "valid-judgment-publisher-omp", accept: true},
+	{fixture: "invalid-judgment-publisher-adapter", code: "config_value_invalid"},
+	{fixture: "invalid-judgment-publisher-no-selector", code: "config_value_required"},
+	{fixture: "invalid-judgment-publisher-empty-selector", code: "config_value_required"},
+	{fixture: "invalid-judgment-publisher-omp-selector", code: "config_value_invalid"},
+	{fixture: "invalid-judgment-publisher-unknown", code: "config_unknown_field"},
+	{fixture: "invalid-judgment-publisher-token", code: "config_value_invalid"},
+	{fixture: "invalid-judgment-publisher-missing-adapter"},
 	{fixture: "valid-ignored-copies-of-primary", accept: true},
 	{fixture: "invalid-ignored-copies-of-unknown", code: "config_value_invalid"},
 	{fixture: "invalid-ignored-copies-of-artifacts-scope", code: "config_value_invalid"},
@@ -116,6 +135,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-entry-types-and-prune", accept: true},
 	{fixture: "valid-enclosing-container", accept: true},
 	{fixture: "valid-parent-has-dir", accept: true},
+	{fixture: "valid-git-object-garbage", accept: true},
 	{fixture: "valid-supervisor-user-default", accept: true},
 	{fixture: "valid-supervisor-user-explicit", accept: true},
 	{fixture: "valid-supervisor-system-scope", accept: true},
@@ -164,6 +184,8 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-parent-has-dir-pattern-count", code: "config_value_out_of_range"},
 	{fixture: "invalid-parent-has-dir-pattern-length", code: "config_project_dir_pattern_invalid"},
 	{fixture: "invalid-parent-has-dir-old-schema", code: "config_sentinel_type_invalid"},
+	{fixture: "invalid-git-object-garbage-old-schema", code: "config_sentinel_type_invalid"},
+	{fixture: "invalid-git-object-garbage-parameters", code: "config_value_invalid"},
 	{fixture: "invalid-supervisor-scope-unknown", code: "config_value_out_of_range"},
 	{fixture: "invalid-supervisor-system-owner-missing", code: "config_value_required"},
 	{fixture: "invalid-supervisor-system-owner-empty", code: "config_name_invalid"},
@@ -186,6 +208,8 @@ var agreementCorpus = []agreementCase{
 	{fixture: "divergent-artifact-container-overlap", code: "config_artifact_container_overlap"},
 	{fixture: "divergent-parent-has-file-container-names", code: "config_value_invalid"},
 	{fixture: "divergent-parent-has-dir-not-staged", code: "config_value_invalid"},
+	{fixture: "divergent-git-object-garbage-entry-types", code: "config_value_invalid"},
+	{fixture: "divergent-git-object-garbage-handler", code: "config_value_invalid"},
 	{fixture: "divergent-parent-has-dir-unmapped", code: "config_artifact_sentinel_unmapped"},
 	{fixture: "divergent-parent-has-dir-self-match", code: "config_project_dir_candidate_overlap"},
 	// Formerly schema-stricter divergences, closed by adding the matching
@@ -459,6 +483,35 @@ func TestPlanningTimeoutAgreement(t *testing.T) {
 		t.Run(tc.value, func(t *testing.T) {
 			data := readAgreementFixture(t, "valid-bounded-tree")
 			data = []byte(strings.Replace(string(data), `"max_items":`, fmt.Sprintf(`"planning_timeout_seconds":%s,"max_items":`, tc.value), 1))
+			ga := len(goVerdict(data)) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v", ga, sa, tc.valid)
+			}
+		})
+	}
+}
+
+func TestAutomaticEvaluationBoundsAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		member string
+		value  string
+		valid  bool
+	}{
+		{"evaluation_timeout_seconds", "1", true}, {"evaluation_timeout_seconds", "900", true}, {"evaluation_timeout_seconds", "2700", true},
+		{"evaluation_timeout_seconds", "0", false}, {"evaluation_timeout_seconds", "2701", false}, {"evaluation_timeout_seconds", "1.5", false}, {"evaluation_timeout_seconds", "null", false},
+		{"shared_discovery_readers", "1", true}, {"shared_discovery_readers", "4", true}, {"shared_discovery_readers", "16", true},
+		{"shared_discovery_readers", "0", false}, {"shared_discovery_readers", "-1", false}, {"shared_discovery_readers", "17", false}, {"shared_discovery_readers", "1.5", false}, {"shared_discovery_readers", "null", false}, {"shared_discovery_readers", `"4"`, false},
+		{"evaluation_workers", "1", true}, {"evaluation_workers", "8", true},
+		{"evaluation_workers", "0", false}, {"evaluation_workers", "9", false}, {"evaluation_workers", "2.5", false}, {"evaluation_workers", "null", false},
+	} {
+		t.Run(tc.member+"="+tc.value, func(t *testing.T) {
+			data := readAgreementFixture(t, "valid-bounded-tree")
+			data = []byte(strings.Replace(string(data), `"max_items":`, fmt.Sprintf(`"%s":%s,"max_items":`, tc.member, tc.value), 1))
 			ga := len(goVerdict(data)) == 0
 			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
 			if ga != tc.valid || sa != tc.valid {
@@ -788,4 +841,96 @@ func TestCleanupGoalConfigAgreement(t *testing.T) {
 		t.Fatal("zero goal did not preserve disabled cadence")
 	}
 
+}
+
+func TestRecoveryReviewConfigAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := func() map[string]any {
+		return map[string]any{
+			"authority_id": "anx", "workspace": "omi", "subject_ref": "card:retained-worktrees",
+			"document": "/var/tmp/hostctl/recovery-review.json", "regenerable_names": []any{"node_modules", ".venv"},
+		}
+	}
+	names := make([]any, 33)
+	for i := range names {
+		names[i] = fmt.Sprintf("n%d", i)
+	}
+	for _, tc := range []struct {
+		name           string
+		mutate         func(map[string]any)
+		withoutSalvage bool
+		valid          bool
+	}{
+		{name: "minimal", mutate: func(map[string]any) {}, valid: true},
+		{name: "bounds", mutate: func(r map[string]any) { r["max_items"] = 20; r["decision_max_age_hours"] = 168 }, valid: true},
+		{name: "unknown_member", mutate: func(r map[string]any) { r["auto_reclaim"] = true }},
+		{name: "unshipped_authority", mutate: func(r map[string]any) { r["authority_id"] = "slack" }},
+		{name: "missing_workspace", mutate: func(r map[string]any) { delete(r, "workspace") }},
+		{name: "dot_workspace", mutate: func(r map[string]any) { r["workspace"] = ".." }},
+		{name: "subject_not_card", mutate: func(r map[string]any) { r["subject_ref"] = "thread:x" }},
+		{name: "relative_document", mutate: func(r map[string]any) { r["document"] = "review.json" }},
+		{name: "empty_names", mutate: func(r map[string]any) { r["regenerable_names"] = []any{} }},
+		{name: "dot_name", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"."} }},
+		{name: "path_name", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"a/b"} }},
+		{name: "duplicate_names", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"build", "build"} }},
+		{name: "too_many_names", mutate: func(r map[string]any) { r["regenerable_names"] = names }},
+		{name: "zero_items", mutate: func(r map[string]any) { r["max_items"] = 0 }},
+		{name: "too_many_items", mutate: func(r map[string]any) { r["max_items"] = 21 }},
+		{name: "zero_age", mutate: func(r map[string]any) { r["decision_max_age_hours"] = 0 }},
+		{name: "long_age", mutate: func(r map[string]any) { r["decision_max_age_hours"] = 169 }},
+		{name: "without_salvage", mutate: func(map[string]any) {}, withoutSalvage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				destroy := raw.(map[string]any)["destroy"].(map[string]any)
+				review := valid()
+				tc.mutate(review)
+				destroy["recovery_review"] = review
+				if tc.withoutSalvage {
+					delete(destroy, "salvage")
+					delete(destroy, "salvage_root")
+				}
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagnostics := goVerdict(data)
+			ga := len(diagnostics) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, diagnostics)
+			}
+		})
+	}
+}
+
+// The document must sit outside the salvage root it reviews. JSON Schema
+// cannot compare two members, so this one rule is Go-only.
+func TestRecoveryReviewDocumentOutsideSalvageRoot(t *testing.T) {
+	var doc map[string]any
+	if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range doc["classes"].(map[string]any) {
+		destroy := raw.(map[string]any)["destroy"].(map[string]any)
+		destroy["recovery_review"] = map[string]any{
+			"authority_id": "anx", "workspace": "omi", "subject_ref": "card:c",
+			"document": destroy["salvage_root"].(string) + "/review.json", "regenerable_names": []any{"node_modules"},
+		}
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasDiagnosticCode(goVerdict(data), "config_value_invalid") {
+		t.Fatal("review document inside the salvage root was accepted")
+	}
 }
