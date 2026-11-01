@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -807,7 +808,19 @@ func (s *systemd) Derive(c config.Supervisor, p Paths) ([]Artifact, error) {
 	}
 	dir := filepath.Join(p.Home, ".config/systemd/user")
 	logs := filepath.Join(p.Home, ".local/state/hostctl")
-	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nWorkingDirectory=%s\nExecStart=%s --config %s storage auto\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, systemdQuote(p.Home), systemdQuote(p.Binary), systemdQuote(p.Config), systemdQuote(filepath.Join(logs, "storage-auto.log")), systemdQuote(filepath.Join(logs, "storage-auto.err.log")))
+	home, err := systemdPathAssignment(p.Home)
+	if err != nil {
+		return nil, fmt.Errorf("working directory: %w", err)
+	}
+	stdout, err := systemdPathAssignment(filepath.Join(logs, "storage-auto.log"))
+	if err != nil {
+		return nil, fmt.Errorf("standard output: %w", err)
+	}
+	stderr, err := systemdPathAssignment(filepath.Join(logs, "storage-auto.err.log"))
+	if err != nil {
+		return nil, fmt.Errorf("standard error: %w", err)
+	}
+	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nWorkingDirectory=%s\nExecStart=%s --config %s storage auto\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, home, systemdQuote(p.Binary), systemdQuote(p.Config), stdout, stderr)
 	if c.ResourcePriority != nil && *c.ResourcePriority == "normal" {
 		service = strings.Replace(service, "Nice=10\nIOSchedulingClass=idle\n", "Nice=0\nIOSchedulingClass=best-effort\nIOSchedulingPriority=4\n", 1)
 	}
@@ -999,7 +1012,28 @@ func xml(v string) string {
 	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
 	return r.Replace(v)
 }
+
+// systemdQuote renders an argv token for ExecStart=-style command lines, where
+// systemd applies shell-like quoting and backslash escapes (systemd.unit(5),
+// "Command lines").
 func systemdQuote(v string) string { return `"` + strings.ReplaceAll(v, `"`, `\"`) + `"` }
+
+// systemdPathAssignment validates a value interpolated into a plain systemd
+// path assignment: WorkingDirectory= and the file target of
+// StandardOutput=append: (systemd.exec(5)). Those keys take the raw remainder
+// of the line as an absolute path — quote characters are literal and make the
+// value non-absolute, so unlike ExecStart= argv they must never be quoted, and
+// characters systemd would re-interpolate cannot be admitted because a raw
+// assignment has no escaping mechanism.
+func systemdPathAssignment(v string) (string, error) {
+	if v == "" || !path.IsAbs(v) {
+		return "", errors.New("path must be absolute")
+	}
+	if hasControl(v) || strings.ContainsAny(v, `%"$\`) {
+		return "", errors.New("path is not safe for a systemd path assignment")
+	}
+	return v, nil
+}
 func persistDisableIncumbent(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("incumbent path is empty")

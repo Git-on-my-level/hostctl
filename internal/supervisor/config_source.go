@@ -91,11 +91,23 @@ func configSourceXMLArgs(binary string) string {
 func deriveSystemdConfigSource(p Paths) ([]Artifact, error) {
 	dir := filepath.Join(p.Home, ".config/systemd/user")
 	logs := filepath.Join(p.Home, ".local/state/hostctl")
+	home, err := systemdPathAssignment(p.Home)
+	if err != nil {
+		return nil, fmt.Errorf("working directory: %w", err)
+	}
+	stdout, err := systemdPathAssignment(filepath.Join(logs, "config-source-update.log"))
+	if err != nil {
+		return nil, fmt.Errorf("standard output: %w", err)
+	}
+	stderr, err := systemdPathAssignment(filepath.Join(logs, "config-source-update.err.log"))
+	if err != nil {
+		return nil, fmt.Errorf("standard error: %w", err)
+	}
 	execStart := systemdQuote(p.Binary)
 	for _, token := range ConfigSourceArgv() {
 		execStart += " " + token
 	}
-	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl config source scheduled one-shot\n[Service]\nType=oneshot\nTimeoutStartSec=%d\nWorkingDirectory=%s\nExecStart=%s\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, ConfigSourceTimeoutSeconds, systemdQuote(p.Home), execStart, systemdQuote(filepath.Join(logs, "config-source-update.log")), systemdQuote(filepath.Join(logs, "config-source-update.err.log")))
+	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl config source scheduled one-shot\n[Service]\nType=oneshot\nTimeoutStartSec=%d\nWorkingDirectory=%s\nExecStart=%s\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, ConfigSourceTimeoutSeconds, home, execStart, stdout, stderr)
 	timer := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl config source schedule\n[Timer]\nOnCalendar=*-*-* %02d:%02d:00\nOnUnitActiveSec=%ds\nPersistent=true\nUnit=%s\n[Install]\nWantedBy=timers.target\n", Marker, ConfigSourceHour, ConfigSourceMinute, ConfigSourceIntervalMinutes*60, ConfigSourceService)
 	return []Artifact{
 		{ConfigSourceService, filepath.Join(dir, ConfigSourceService), service},

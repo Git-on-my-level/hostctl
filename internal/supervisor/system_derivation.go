@@ -266,13 +266,13 @@ func deriveLinuxSystemStorage(spec config.Supervisor, paths Paths, owner SystemO
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := systemdEscape(path.Join(logDir, "storage-auto.log"))
+	stdout, err := systemdPathAssignment(path.Join(logDir, "storage-auto.log"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("standard output: %w", err)
 	}
-	stderr, err := systemdEscape(path.Join(logDir, "storage-auto.err.log"))
+	stderr, err := systemdPathAssignment(path.Join(logDir, "storage-auto.err.log"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("standard error: %w", err)
 	}
 	serviceName := systemStorageService(owner.UID)
 	timerName := systemStorageTimer(owner.UID)
@@ -295,13 +295,13 @@ func deriveLinuxSystemConfigSource(paths Paths, owner SystemOwner) ([]Artifact, 
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := systemdEscape(path.Join(logDir, "config-source-update.log"))
+	stdout, err := systemdPathAssignment(path.Join(logDir, "config-source-update.log"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("standard output: %w", err)
 	}
-	stderr, err := systemdEscape(path.Join(logDir, "config-source-update.err.log"))
+	stderr, err := systemdPathAssignment(path.Join(logDir, "config-source-update.err.log"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("standard error: %w", err)
 	}
 	serviceName := systemConfigSourceService(owner.UID)
 	timerName := systemConfigSourceTimer(owner.UID)
@@ -318,7 +318,7 @@ func deriveLinuxSystemConfigSource(paths Paths, owner SystemOwner) ([]Artifact, 
 }
 
 func linuxSystemFields(paths Paths, owner SystemOwner) (home, binary, configPath, user, group, logDir string, err error) {
-	home, err = systemdEscape(owner.Home)
+	home, err = systemdPathAssignment(owner.Home)
 	if err != nil {
 		return "", "", "", "", "", "", err
 	}
