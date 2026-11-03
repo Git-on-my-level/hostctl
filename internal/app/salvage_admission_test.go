@@ -72,7 +72,10 @@ func TestPatchCaptureAdmissionDoesNotStarveSafeSmallerCandidate(t *testing.T) {
 	}
 	run("add", ".")
 	run("commit", "-qm", "synthetic source")
-	if err := os.Remove(filepath.Join(big, "large-source")); err != nil {
+	// Use modified content: pure deletions are recorded as paths and no longer
+	// consume the patch budget. Oversized added/modified work still must not
+	// starve a smaller eligible candidate.
+	if err := os.WriteFile(filepath.Join(big, "large-source"), bytes.Repeat([]byte("changed source line\n"), 500000), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cl.Destroy.Salvage, cl.Destroy.SalvageRoot = "patch", filepath.Join(f.root, "salvage")

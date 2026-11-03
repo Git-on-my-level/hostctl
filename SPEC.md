@@ -1834,11 +1834,14 @@ absolute `destroy.salvage_root` that lies outside every root the class reclaims.
 Salvage preserves content before reclaiming the active path of a judged tree,
 including a status-clean tree. The worktree's unique local content is written into a new bundle
 under the salvage root:
-- the tracked diff against HEAD (`git diff --binary HEAD`, staged and unstaged,
-  at most 4 MiB);
+- the tracked diff against HEAD excluding deletions (`git diff --no-renames --diff-filter=d --binary HEAD`, staged and unstaged, at most 4 MiB);
+- deleted paths in the manifest's optional `deleted` array, read separately with
+  NUL-delimited Git output (non-UTF-8 paths refuse rather than losing bytes in JSON) and restored as deletions before applying the patch;
+  original deleted content remains recoverable from HEAD;
 - every untracked, non-ignored regular file (patch plus non-ignored payload at most 64 MiB);
 - a `hostctl-salvage/1` manifest naming the worktree, branch, HEAD, and every
-  file's size and SHA-256.
+  file's size and SHA-256. Deleted paths participate in final capture equality,
+  and their metadata remains subject to the 4 MiB Git transcript bound.
 
 Tracked recovery uses Git's native patch representation, including its built-in
 text and line-ending normalization. It is not a bit-identical archive of every

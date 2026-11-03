@@ -2,6 +2,7 @@ package vcs
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -681,6 +683,108 @@ func TestIgnoredSalvagePublicationFailureKeepsTree(t *testing.T) {
 			}
 			if _, err := os.Stat(tree); err != nil {
 				t.Fatal("tree lost on archive failure")
+			}
+		})
+	}
+}
+
+func TestSalvageSeparatesDeletedPathsAndRestoresThem(t *testing.T) {
+	for _, staged := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unstaged", true: "staged"}[staged], func(t *testing.T) {
+			root, repo, run := salvageFixture(t)
+			deleted := []string{"big.txt", "deleted ' [one]\nfile.txt"}
+			large := bytes.Repeat([]byte("source line\n"), 500000)
+			for _, rel := range deleted {
+				if err := os.WriteFile(filepath.Join(repo, rel), large, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run("-C", repo, "add", ".")
+			run("-C", repo, "commit", "-qm", "large deletion bases")
+			for _, rel := range deleted {
+				if staged {
+					run("--literal-pathspecs", "-C", repo, "rm", "--", rel)
+				} else if err := os.Remove(filepath.Join(repo, rel)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// A file-to-directory replacement needs deletions applied before additions.
+			if err := os.Mkdir(filepath.Join(repo, deleted[0]), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, deleted[0], "child"), []byte("replacement"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if staged {
+				run("-C", repo, "add", "big.txt/child")
+			}
+			if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("local edit\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckSalvageContentContext(context.Background(), repo); err != nil {
+				t.Fatal(err)
+			}
+			c, err := captureLocalContent(context.Background(), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(c.deleted, deleted) || len(c.patch) > 1024 {
+				t.Fatalf("deletions=%q patch size=%d", c.deleted, len(c.patch))
+			}
+			// Only the deletion set changes: restoring HEAD bytes adds no patch.
+			run("--literal-pathspecs", "-C", repo, "restore", "--source=HEAD", "--staged", "--worktree", "--", deleted[1])
+			changed, err := captureLocalContent(context.Background(), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(c.patch, changed.patch) || c.equal(changed) {
+				t.Fatal("recapture ignored changed deletion set")
+			}
+			if staged {
+				run("--literal-pathspecs", "-C", repo, "rm", "--", deleted[1])
+			} else if err := os.Remove(filepath.Join(repo, deleted[1])); err != nil {
+				t.Fatal(err)
+			}
+			bundleRoot := filepath.Join(root, "salvage")
+			if err := os.Mkdir(bundleRoot, 0700); err != nil {
+				t.Fatal(err)
+			}
+			bundle, _, err := salvage(context.Background(), repo, bundleRoot, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(bundle, "manifest.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m SalvageManifest
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(m.Deleted, deleted) {
+				t.Fatalf("manifest deletions=%q", m.Deleted)
+			}
+			_, script, ok := strings.Cut(m.Restore, "absolute destination:\n")
+			if !ok {
+				t.Fatal("missing restore command")
+			}
+			restored := filepath.Join(root, "restored")
+			cmd := exec.Command("/bin/sh", "-c", strings.ReplaceAll(script, "<dir>", salvageShellQuote(restored)))
+			cmd.Dir = bundle
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("restore: %v %s", err, out)
+			}
+			if got, err := os.ReadFile(filepath.Join(restored, deleted[0], "child")); err != nil || string(got) != "replacement" {
+				t.Fatalf("replacement not restored: %q %v", got, err)
+			}
+			for _, rel := range deleted[1:] {
+				if _, err := os.Lstat(filepath.Join(restored, rel)); !os.IsNotExist(err) {
+					t.Fatalf("deleted path restored: %q %v", rel, err)
+				}
+			}
+			if got, err := os.ReadFile(filepath.Join(restored, "tracked.txt")); err != nil || string(got) != "local edit\n" {
+				t.Fatalf("edit not restored: %q %v", got, err)
 			}
 		})
 	}
