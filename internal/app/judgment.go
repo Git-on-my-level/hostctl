@@ -284,7 +284,10 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		collected := collectPassEvidenceWithPrevious(collectCtx, collector, pass, remote, prior)
 		stopCollect()
 		window := judgeEvidenceWindow(ctx, collected, hostRules, max)
-		host, evidence := window.Host, window.Model
+		// Re-read after collection: a refusal must suppress both new answers
+		// and carried rows, even when the candidate changed during discovery.
+		refusals := storageeval.JudgmentProbe(cl, a.Now())
+		host, evidence := withoutRemovalRefusals(refusals, window.Host, window.Model)
 		modelDeferred, firstDeferred, visited := window.ModelDeferred, window.FirstDeferred, window.Visited
 		transientRetries := 0
 		unchanged := 0
@@ -330,7 +333,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		}
 		kept := carry[:0]
 		for _, v := range carry {
-			if live[v.Path] {
+			if live[v.Path] && refusals.RefusalsUnreadable == "" && !refusals.RefusalActive(v.Path, v.StateDigest) {
 				kept = append(kept, v)
 			}
 		}
@@ -518,12 +521,12 @@ func collectPassEvidenceUsing(ctx context.Context, pass []string, remote string,
 func carriedVerdicts(previous judgment.Probe) []judgment.Verdict {
 	// Publish always writes DefaultTTL. A verdict issued under a shorter TTL
 	// would outlive it once carried, so such a document carries nothing.
-	if !previous.Answering || previous.Document.TTLSeconds < judgment.DefaultTTL {
+	if !previous.Answering || previous.RefusalsUnreadable != "" || previous.Document.TTLSeconds < judgment.DefaultTTL {
 		return nil
 	}
 	carry := []judgment.Verdict{}
 	for _, v := range previous.Document.Verdicts {
-		if previous.Expired(v) {
+		if previous.Expired(v) || previous.RefusalActive(v.Path, v.StateDigest) {
 			continue
 		}
 		if v.JudgedAt == "" {
@@ -738,4 +741,23 @@ func reusableJudgeVerdicts(previous judgment.Probe, carry []judgment.Verdict, wi
 func judgeCarryMatches(e judgment.Evidence, previous map[string]judgment.Verdict) bool {
 	v, ok := previous[e.Path]
 	return ok && v.StateDigest != "" && v.StateDigest == e.StateDigest
+}
+
+// withoutRemovalRefusals keeps a live refusal from immediately being replaced
+// by another verdict on the same state. It also avoids spending a model call
+// on that state. Unreadable refusal evidence cannot authorize publication.
+func withoutRemovalRefusals(p judgment.Probe, host []judgment.Verdict, model []judgment.Evidence) ([]judgment.Verdict, []judgment.Evidence) {
+	keptHost := host[:0]
+	for _, v := range host {
+		if p.RefusalsUnreadable == "" && !p.RefusalActive(v.Path, v.StateDigest) {
+			keptHost = append(keptHost, v)
+		}
+	}
+	keptModel := model[:0]
+	for _, e := range model {
+		if p.RefusalsUnreadable == "" && !p.RefusalActive(e.Path, e.StateDigest) {
+			keptModel = append(keptModel, e)
+		}
+	}
+	return keptHost, keptModel
 }

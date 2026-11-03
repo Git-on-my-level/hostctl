@@ -1834,11 +1834,14 @@ absolute `destroy.salvage_root` that lies outside every root the class reclaims.
 Salvage preserves content before reclaiming the active path of a judged tree,
 including a status-clean tree. The worktree's unique local content is written into a new bundle
 under the salvage root:
-- the tracked diff against HEAD (`git diff --binary HEAD`, staged and unstaged,
-  at most 4 MiB);
+- the tracked diff against HEAD excluding deletions (`git diff --no-renames --diff-filter=d --binary HEAD`, staged and unstaged, at most 4 MiB);
+- deleted paths in the manifest's optional `deleted` array, read separately with
+  NUL-delimited Git output (non-UTF-8 paths refuse rather than losing bytes in JSON) and restored as deletions before applying the patch;
+  original deleted content remains recoverable from HEAD;
 - every untracked, non-ignored regular file (patch plus non-ignored payload at most 64 MiB);
 - a `hostctl-salvage/1` manifest naming the worktree, branch, HEAD, and every
-  file's size and SHA-256.
+  file's size and SHA-256. Deleted paths participate in final capture equality,
+  and their metadata remains subject to the 4 MiB Git transcript bound.
 
 Tracked recovery uses Git's native patch representation, including its built-in
 text and line-ending normalization. It is not a bit-identical archive of every
@@ -2452,15 +2455,19 @@ A judged removal refusal is recorded in a local removal-refusal ledger
 (`storage-removal-refusals.json` in the storage runtime directory, owner-only,
 at most 2000 entries, written only by apply under the storage lock) with the
 candidate's state digest at the moment of removal. Evaluation and apply recheck
-withhold an unchanged candidate as `removal_refused:<code>`; the judge does not
-re-judge it. A successful removal clears its entry.
+withhold an unchanged candidate as `removal_refused:<code>` while its refusal is
+no more than six hours old. Older entries do not veto a retry; all destructive
+gates still run again. Invalid timestamps and future-dated entries remain active.
+After evidence collection, the judge excludes new and carried verdicts whose
+state digest matches a live refusal. Changed-state evidence remains queued for
+re-judgment. A successful removal clears its entry.
 
 Removal refusals carry typed source codes through wrapping layers. Only an
 explicit allowlist of claim/in-use, cancellation/deadline, traversal/measurement,
 missing-judgment and authority-unavailable codes is transient. Every other code,
 including unknown or uncoded errors, is persistent. Credential and ignored-content
 refusals, incomplete credential probes, patch/index/filter/salvage keepers and
-non-force Git refusals remain sticky. A wrapper or path cannot change a code.
+non-force Git refusals persist for the retry window. A wrapper or path cannot change a code.
 Pre-mutation transient refusals are skipped/deferred for the current run. Failures
 after native deletion starts retain failed/uncertain mutation evidence even when
 their code is transient.
@@ -2471,7 +2478,7 @@ Schema 1 remains readable: its absent or generic Git code does not identify a
 cause. Migration ignores only an unambiguously transient leading gate-code
 prefix (after known wrapper prefixes) or a specific traversal-limit diagnostic
 without any recognized persistent phrase. Unknown, ambiguous, credential and
-content rows remain sticky. Ledger schema 3 is written by removers that discard
+content rows persist for the retry window. Ledger schema 3 is written by removers that discard
 ignored disposable leaves before a whole-tree recovery transfer (§ ignored
 disposal). Schema 1 and 2 rows recording the earlier remover's refusal of that
 transfer (`ignored_content_not_allowlisted` with exactly its fixed detail) are

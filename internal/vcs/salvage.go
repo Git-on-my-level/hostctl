@@ -14,10 +14,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"hostctl/internal/boundedexec"
 	"hostctl/internal/storage/model"
@@ -108,6 +110,7 @@ type SalvageManifest struct {
 	PatchSHA256 string        `json:"patch_sha256"`
 	PatchSize   int64         `json:"patch_size"`
 	Untracked   []SalvageFile `json:"untracked"`
+	Deleted     []string      `json:"deleted,omitempty"`
 	Ignored     []SalvageFile `json:"ignored,omitempty"`
 	Restore     string        `json:"restore"`
 	// Remote names the prescribed remote whose live advertisement decided
@@ -126,6 +129,7 @@ type salvageCapture struct {
 	head          string
 	candidateInfo fs.FileInfo
 	patch         []byte
+	deleted       []string
 	untracked     map[string][]byte
 	ignored       map[string][]byte
 	order         []string
@@ -178,7 +182,8 @@ func salvageGit(ctx context.Context, path string, args ...string) ([]byte, error
 }
 
 // captureLocalContent reads everything removal would destroy that Git does
-// not ignore: the tracked diff against HEAD (staged and unstaged, binary-safe)
+// not ignore: the non-deletion tracked diff against HEAD (binary-safe),
+// deleted paths (whose original contents are preserved by HEAD),
 // and every untracked, non-ignored regular file. Symlinks and other entry
 // types are refused, because a bundle could not restore them faithfully.
 func captureLocalContent(ctx context.Context, path string) (salvageCapture, error) {
@@ -196,11 +201,24 @@ func captureLocalContent(ctx context.Context, path string) (salvageCapture, erro
 	if err := CheckPatchPreservabilityContext(ctx, path); err != nil {
 		return c, err
 	}
-	patch, err := salvageGit(ctx, path, "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD", "--")
+	patch, err := salvageGit(ctx, path, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=d", "--binary", "HEAD", "--")
 	if err != nil {
 		return c, err
 	}
 	c.patch = patch
+	deleted, err := salvageGit(ctx, path, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=D", "--name-only", "-z", "HEAD", "--")
+	if err != nil {
+		return c, err
+	}
+	for _, rel := range strings.Split(string(deleted), "\x00") {
+		if rel == "" {
+			continue
+		}
+		if !utf8.ValidString(rel) || !filepath.IsLocal(filepath.FromSlash(rel)) || filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel))) != rel {
+			return c, errors.New("deleted path is not canonical local UTF-8")
+		}
+		c.deleted = append(c.deleted, rel)
+	}
 	total := int64(len(patch))
 	listing, err := salvageGit(ctx, path, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
@@ -416,7 +434,7 @@ func (r *salvageContextReader) Read(p []byte) (int, error) {
 }
 
 func (c salvageCapture) equal(other salvageCapture) bool {
-	if c.head != other.head || !bytes.Equal(c.patch, other.patch) || len(c.order) != len(other.order) || !c.commits.equal(other.commits) {
+	if c.head != other.head || !bytes.Equal(c.patch, other.patch) || !slices.Equal(c.deleted, other.deleted) || len(c.order) != len(other.order) || !c.commits.equal(other.commits) {
 		return false
 	}
 	for _, rel := range c.order {
@@ -664,6 +682,7 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		PatchSHA256: digestHex(capture.patch),
 		PatchSize:   int64(len(capture.patch)),
 		Untracked:   []SalvageFile{},
+		Deleted:     capture.deleted,
 		Restore:     "If worktree/ exists, keep its registration and use git worktree move to restore the complete tree, including later writes. Otherwise: keep refs/hostctl/reclaimed/ pins; removed-artifacts/ holds the original artifact inodes and may include later writes. Restore those alongside the verified snapshot.",
 	}
 	if len(capture.commits.commits) != 0 {
@@ -718,6 +737,9 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		manifest.Ignored = append(manifest.Ignored, SalvageFile{Path: rel, Size: int64(len(data)), SHA256: digestHex(data)})
 	}
 	restoreSteps := []string{salvageShellQuote(gittool.Path) + " --git-dir " + salvageShellQuote(common) + " worktree add --detach -- <dir> " + salvageShellQuote(headText)}
+	for _, rel := range capture.deleted {
+		restoreSteps = append(restoreSteps, salvageShellQuote(gittool.Path)+" --literal-pathspecs -C <dir> rm -- "+salvageShellQuote(rel))
+	}
 	if len(capture.patch) != 0 {
 		restoreSteps = append(restoreSteps, salvageShellQuote(gittool.Path)+" -C <dir> apply --index - < tracked.patch")
 	}

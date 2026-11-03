@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 )
 
 func TestSalvagePreflightUsesExactCaptureBounds(t *testing.T) {
-	for _, kind := range []string{"deletion", "binary", "combined"} {
+	for _, kind := range []string{"deletion", "binary", "added", "combined"} {
 		t.Run(kind, func(t *testing.T) {
 			_, repo, run := salvageFixture(t)
 			large := filepath.Join(repo, "large")
@@ -40,8 +41,14 @@ func TestSalvagePreflightUsesExactCaptureBounds(t *testing.T) {
 				}
 				run("-C", repo, "add", "large")
 				run("-C", repo, "commit", "-qm", "binary base")
+				if kind == "added" {
+					large = filepath.Join(repo, "added")
+				}
 				if err := os.WriteFile(large, data, 0600); err != nil {
 					t.Fatal(err)
+				}
+				if kind == "added" {
+					run("-C", repo, "add", "added")
 				}
 				if kind == "combined" {
 					p := filepath.Join(repo, "private-notes")
@@ -58,6 +65,12 @@ func TestSalvagePreflightUsesExactCaptureBounds(t *testing.T) {
 				}
 			}
 			err := CheckSalvageContentContext(context.Background(), repo)
+			if kind == "deletion" {
+				if err != nil {
+					t.Fatalf("deletion consumed patch budget: %v", err)
+				}
+				return
+			}
 			var failure *SalvagePreflightError
 			if !errors.As(err, &failure) || failure.Indeterminate() {
 				t.Fatalf("missing definite refusal: %v", err)
@@ -156,5 +169,28 @@ func TestSalvagePreflightDoesNotExecuteTrackedFilter(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("preflight executed repository helper: %v", err)
+	}
+}
+
+func TestSalvageRefusesDeletedPathNotRepresentableInManifest(t *testing.T) {
+	_, repo, run := salvageFixture(t)
+	rel := "deleted-" + string([]byte{0xff})
+	full := filepath.Join(repo, rel)
+	if err := os.WriteFile(full, []byte("base"), 0600); err != nil {
+		if errors.Is(err, syscall.EILSEQ) {
+			t.Skip("filesystem rejects non-UTF-8 names")
+		}
+		t.Fatal(err)
+	}
+	run("-C", repo, "add", "--", rel)
+	run("-C", repo, "commit", "-qm", "non-UTF-8 tracked name")
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := captureLocalContent(context.Background(), repo); err == nil {
+		t.Fatal("lossy JSON deletion path accepted")
+	}
+	if err := CheckSalvageContentContext(context.Background(), repo); err == nil {
+		t.Fatal("preflight admitted lossy deletion metadata")
 	}
 }

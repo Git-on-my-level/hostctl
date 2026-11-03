@@ -61,8 +61,10 @@ func judgmentGate(ctx context.Context, path string, p judgment.Probe) (bool, str
 		return false, "removal_refusals_unreadable: " + p.RefusalsUnreadable
 	}
 	// Removal already failed on exactly this state; retrying it every run
-	// would only repeat the failure. A changed tree is judged again.
-	if r, ok := p.Refusals[path]; ok && r.StateDigest == current.StateDigest {
+	// would only repeat the failure. Changed trees and refusals older than
+	// six hours can be tried again, with all removal gates still required.
+	if p.RefusalActive(path, current.StateDigest) {
+		r := p.Refusals[path]
 		return false, "removal_refused:" + r.Code + ": removal failed at " + r.At + " and the tree has not changed since"
 	}
 	return true, ""
