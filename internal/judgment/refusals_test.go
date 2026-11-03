@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"hostctl/internal/localstate"
 )
@@ -177,5 +178,37 @@ func TestObsoleteRecoveryTransferRefusalIsDroppedOnlyFromOldLedgers(t *testing.T
 	}
 	if _, err := ReadRefusals(); err == nil {
 		t.Fatal("a ledger from a newer writer was accepted")
+	}
+}
+
+func TestRefusalActiveRetryWindow(t *testing.T) {
+	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, at, digest string
+		want             bool
+	}{
+		{"fresh", now.Format(time.RFC3339Nano), "same", true},
+		{"boundary", now.Add(-6 * time.Hour).Format(time.RFC3339Nano), "same", true},
+		{"expired", now.Add(-6*time.Hour - time.Nanosecond).Format(time.RFC3339Nano), "same", false},
+		{"changed", now.Format(time.RFC3339Nano), "different", false},
+		{"invalid", "invalid", "same", true},
+		{"future", now.Add(time.Hour).Format(time.RFC3339Nano), "same", true},
+		{"empty digest", now.Format(time.RFC3339Nano), "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Probe{now: now, Refusals: map[string]Refusal{"/tree": {StateDigest: "same", At: tc.at}}}
+			if got := p.RefusalActive("/tree", tc.digest); got != tc.want {
+				t.Fatalf("active=%v want=%v", got, tc.want)
+			}
+			if p.RefusalActive("/missing", tc.digest) {
+				t.Fatal("absent refusal active")
+			}
+		})
+	}
+	// Missing documents must still use the supplied clock for refusal expiry.
+	p := Read(filepath.Join(t.TempDir(), "absent"), "test", "policy", now, 0)
+	p.Refusals = map[string]Refusal{"/tree": {StateDigest: "same", At: now.Add(-7 * time.Hour).Format(time.RFC3339Nano)}}
+	if p.RefusalActive("/tree", "same") {
+		t.Fatal("missing document lost refusal clock")
 	}
 }

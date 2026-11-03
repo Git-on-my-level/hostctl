@@ -28,8 +28,8 @@ const maxRefusals = 2000
 
 // Refusal records a content-based removal refusal for a judged candidate while the
 // candidate had exactly this local state. Evaluation withholds the candidate
-// until its state digest changes, so an unchanged tree is not planned, and
-// does not fail, on every run.
+// until its state digest changes or the six-hour retry window expires, so an
+// unchanged tree does not fail on every run.
 type Refusal struct {
 	StateDigest string `json:"state_digest"`
 	Code        string `json:"code"`
@@ -147,4 +147,15 @@ func legacyTransient(detail string) bool {
 	}
 	return strings.Contains(detail, "directory measurement exceeded traversal limit") &&
 		(strings.HasPrefix(detail, "path ") || strings.HasPrefix(detail, "measure directory unit ") || strings.HasPrefix(detail, "directory measurement exceeded traversal limit"))
+}
+
+// RefusalActive reports whether removal failed on this exact state within the
+// retry window. Invalid timestamps and clocks before the refusal fail closed.
+func (p Probe) RefusalActive(path, digest string) bool {
+	r, ok := p.Refusals[path]
+	if !ok || digest == "" || r.StateDigest != digest {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, r.At)
+	return err != nil || p.now.IsZero() || !p.now.After(at.Add(6*time.Hour))
 }

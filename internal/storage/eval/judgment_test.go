@@ -129,6 +129,15 @@ func TestRemovalRefusalWithholdsOnlyTheUnchangedState(t *testing.T) {
 	if len(r.Candidates) != 0 || gate.Passed || !strings.HasPrefix(gate.Reason, "removal_refused:") {
 		t.Fatalf("an unchanged refused tree was admitted: report=%+v gate=%+v", r.Candidates, gate)
 	}
+	for _, age := range []time.Duration{6 * time.Hour, 6*time.Hour + time.Nanosecond} {
+		if err := judgment.UpdateRefusal(path, &judgment.Refusal{StateDigest: e.StateDigest, Code: "git_worktree_remove_refused", At: now.Add(-age).Format(time.RFC3339Nano)}); err != nil {
+			t.Fatal(err)
+		}
+		gate := RecheckCandidate(path, cl, now)
+		if gate.Passed != (age > 6*time.Hour) {
+			t.Fatalf("retry age=%s gate=%+v", age, gate)
+		}
+	}
 	if err := judgment.UpdateRefusal(path, &judgment.Refusal{StateDigest: strings.Repeat("0", 64), Code: "git_worktree_remove_refused", Detail: "contains modified files", At: now.Format(time.RFC3339Nano)}); err != nil {
 		t.Fatal(err)
 	}

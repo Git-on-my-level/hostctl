@@ -2452,15 +2452,19 @@ A judged removal refusal is recorded in a local removal-refusal ledger
 (`storage-removal-refusals.json` in the storage runtime directory, owner-only,
 at most 2000 entries, written only by apply under the storage lock) with the
 candidate's state digest at the moment of removal. Evaluation and apply recheck
-withhold an unchanged candidate as `removal_refused:<code>`; the judge does not
-re-judge it. A successful removal clears its entry.
+withhold an unchanged candidate as `removal_refused:<code>` while its refusal is
+no more than six hours old. Older entries do not veto a retry; all destructive
+gates still run again. Invalid timestamps and future-dated entries remain active.
+After evidence collection, the judge excludes new and carried verdicts whose
+state digest matches a live refusal. Changed-state evidence remains queued for
+re-judgment. A successful removal clears its entry.
 
 Removal refusals carry typed source codes through wrapping layers. Only an
 explicit allowlist of claim/in-use, cancellation/deadline, traversal/measurement,
 missing-judgment and authority-unavailable codes is transient. Every other code,
 including unknown or uncoded errors, is persistent. Credential and ignored-content
 refusals, incomplete credential probes, patch/index/filter/salvage keepers and
-non-force Git refusals remain sticky. A wrapper or path cannot change a code.
+non-force Git refusals persist for the retry window. A wrapper or path cannot change a code.
 Pre-mutation transient refusals are skipped/deferred for the current run. Failures
 after native deletion starts retain failed/uncertain mutation evidence even when
 their code is transient.
@@ -2471,7 +2475,7 @@ Schema 1 remains readable: its absent or generic Git code does not identify a
 cause. Migration ignores only an unambiguously transient leading gate-code
 prefix (after known wrapper prefixes) or a specific traversal-limit diagnostic
 without any recognized persistent phrase. Unknown, ambiguous, credential and
-content rows remain sticky. Ledger schema 3 is written by removers that discard
+content rows persist for the retry window. Ledger schema 3 is written by removers that discard
 ignored disposable leaves before a whole-tree recovery transfer (§ ignored
 disposal). Schema 1 and 2 rows recording the earlier remover's refusal of that
 transfer (`ignored_content_not_allowlisted` with exactly its fixed detail) are

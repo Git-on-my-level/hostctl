@@ -738,3 +738,38 @@ func TestPublishBudgetUsesTheRestOfTheRunWithAFloor(t *testing.T) {
 		t.Fatalf("floor: %v", got)
 	}
 }
+
+func TestJudgeSuppressesLiveRemovalRefusals(t *testing.T) {
+	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "judgments.json")
+	digest := judgment.Digest([]byte("same"))
+	v := judgment.Verdict{Path: "/tree", Decision: "retain", Reason: "test", RemoteEvidence: []string{}, StateDigest: digest, Source: judgment.SourceHost}
+	d := judgment.Document{Protocol: judgment.Protocol, AuthorityID: "test", GeneratedAt: now.Format(time.RFC3339Nano), TTLSeconds: judgment.DefaultTTL, PolicyDigest: judgment.Digest([]byte("policy")), Publisher: judgment.HostPublisher, Verdicts: []judgment.Verdict{v}}
+	if err := judgment.Write(path, d); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, digest, at string
+		unreadable       bool
+		want             int
+	}{
+		{name: "live", digest: digest, at: now.Format(time.RFC3339Nano)},
+		{name: "expired", digest: digest, at: now.Add(-7 * time.Hour).Format(time.RFC3339Nano), want: 1},
+		{name: "changed", digest: judgment.Digest([]byte("other")), at: now.Format(time.RFC3339Nano), want: 1},
+		{name: "invalid timestamp", digest: digest, at: "invalid"},
+		{name: "unreadable", unreadable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := judgment.Read(path, "test", d.PolicyDigest, now, 0)
+			p.Refusals = map[string]judgment.Refusal{v.Path: {StateDigest: tc.digest, At: tc.at}}
+			if tc.unreadable {
+				p.RefusalsUnreadable = "unavailable"
+			}
+			host, model := withoutRemovalRefusals(p, []judgment.Verdict{v}, []judgment.Evidence{{Path: v.Path, StateDigest: digest}})
+			carry := carriedVerdicts(p)
+			if len(host) != tc.want || len(model) != tc.want || len(carry) != tc.want {
+				t.Fatalf("host=%v model=%v carry=%v want=%d", host, model, carry, tc.want)
+			}
+		})
+	}
+}

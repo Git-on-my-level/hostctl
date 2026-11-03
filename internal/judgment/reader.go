@@ -98,7 +98,7 @@ func Read(path, authority, policyDigest string, now time.Time, maxAge int64) Pro
 // ReadContract checks a document whose model verdicts must be attested by the
 // class's prescribed publisher adapter.
 func ReadContract(path, authority, policyDigest string, now time.Time, maxAge int64, contract Contract) Probe {
-	fail := func(code, reason string) Probe { return Probe{Code: code, Reason: reason} }
+	fail := func(code, reason string) Probe { return Probe{Code: code, Reason: reason, now: now} }
 	data, err := readFile(path, true, MaxDocument)
 	if os.IsNotExist(err) {
 		return fail("judgment_document_missing", "the judgment authority has not published a document")
