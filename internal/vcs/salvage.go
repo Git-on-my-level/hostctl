@@ -1024,8 +1024,7 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	if err := ctx.Err(); err != nil {
 		return SalvageResult{Bundle: bundle, Discarded: discarded}, err
 	}
-	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path,
-		gittool.ReadArgs("--git-dir", common, "worktree", "move", "--", path, recovery)...)
+	out, err := RetryWorktreeGit(ctx, common, "move", path, recovery, nativeRemovalTimeout(ctx))
 	if err != nil {
 		return SalvageResult{Bundle: bundle, Discarded: discarded}, nativeRemovalFailureCode("git_worktree_move_refused", fmt.Errorf("git worktree move to retained recovery %s: %w\n%s", recovery, err, strings.TrimSpace(string(out))))
 	}

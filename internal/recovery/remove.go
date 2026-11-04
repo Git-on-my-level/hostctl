@@ -121,8 +121,7 @@ func Remove(ctx context.Context, recovery string) error {
 	if err != nil {
 		return err
 	}
-	if out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 5*time.Minute, gittool.Path,
-		gittool.ReadArgs("--git-dir", common, "worktree", "remove", "--", recovery)...); err != nil {
+	if out, err := vcs.RetryWorktreeGit(ctx, common, "remove", recovery, "", 5*time.Minute); err != nil {
 		return fmt.Errorf("git worktree remove refused; recovery kept: %w\n%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil

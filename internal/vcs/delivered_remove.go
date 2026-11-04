@@ -12,9 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hostctl/internal/boundedexec"
 	vcsgit "hostctl/internal/vcs/git"
-	"hostctl/internal/vcs/gittool"
 )
 
 // DeliveredContext proves exact pushed-branch preservation or delivery to the
@@ -168,7 +166,7 @@ func removeDelivered(ctx context.Context, path string, opts SalvageOptions, capt
 	if err := ctx.Err(); err != nil {
 		return pin, err
 	}
-	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path, gittool.ReadArgs("--git-dir", reg.RepositoryDir, "worktree", "remove", "--", path)...)
+	out, err := RetryWorktreeGit(ctx, reg.RepositoryDir, "remove", path, "", nativeRemovalTimeout(ctx))
 	if err != nil {
 		return pin, nativeRemovalFailure(fmt.Errorf("non-force worktree removal refused: %w\n%s", err, strings.TrimSpace(string(out))))
 	}

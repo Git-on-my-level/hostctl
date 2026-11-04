@@ -97,9 +97,13 @@ func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence
 		return
 	}
 	proofs, err := readPulls(ctx, repo, e.Head)
-	if err != nil {
+	unknownCommit := githubproof.UnknownCommit(err)
+	if err != nil && !unknownCommit {
 		e.Problem = "prescribed remote pull request evidence unavailable: " + err.Error()
 		return
+	}
+	if unknownCommit {
+		proofs = nil
 	}
 	// An open exact-head task vetoes completion even if a historical merged
 	// pull request happens to share its head.
@@ -143,6 +147,10 @@ func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence
 		e.Completion = "concluded"
 		e.CompletionReason = "exact HEAD is permanently preserved by a merged GitHub pull request"
 		e.RemoteEvidence = append(e.RemoteEvidence, fmt.Sprintf("%s merged pull request %s#%d exact head %s advertised via %s equals candidate HEAD %s; merged_at %s", remote, repo, p.Number, p.HeadSHA, ref, e.Head, p.MergedAt))
+		return
+	}
+	if unknownCommit {
+		e.CompletionReason = "commit is unknown to the prescribed repository; no merged pull request preserves HEAD"
 		return
 	}
 	e.CompletionReason = "no merged pull request with exact recorded and advertised HEAD"

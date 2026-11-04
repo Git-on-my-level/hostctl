@@ -83,6 +83,14 @@ func PullRequests(ctx context.Context, repo, head string) ([]PullRequest, error)
 	return proofs, nil
 }
 
+// ErrUnknownCommit means the prescribed repository has no such object.
+// That is a negative pull-request proof, not a failed read: callers must not
+// freeze a verdict as uncertain solely because of it.
+var ErrUnknownCommit = errors.New("GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository")
+
+// UnknownCommit reports whether err is ErrUnknownCommit.
+func UnknownCommit(err error) bool { return errors.Is(err, ErrUnknownCommit) }
+
 var githubCLIHTTPError = regexp.MustCompile(`^gh: (.+) \(HTTP ([45][0-9]{2})\)$`)
 
 // Only a finite status and a fixed unknown-commit classification may escape a
@@ -115,7 +123,7 @@ func MetadataReadError(stderr []byte, runErr error) error {
 		return generic
 	}
 	if unknownCommit {
-		return errors.New("GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository")
+		return ErrUnknownCommit
 	}
 	return fmt.Errorf("GitHub metadata read failed: HTTP %s", status)
 }
