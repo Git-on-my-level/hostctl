@@ -906,8 +906,11 @@ type SalvageResult struct {
 
 // RemoveLinkedJudgedSalvagingContext publishes and verifies a patch bundle,
 // rechecks host gates and content. Explicitly enabled delivered trees use plain
-// native removal after pinning HEAD and archiving literal artifacts. Unique or
-// dirty trees move intact into registered recovery, reclaiming zero disk bytes.
+// native removal after pinning HEAD and archiving literal artifacts.
+// Unique or dirty trees move intact into registered recovery so a write that
+// raced the final recapture survives. When the recovery still matches that
+// recapture, the checkout is dropped and the bundle remains a patch bundle.
+// Unique content stays in the bundle either way.
 func RemoveLinkedJudgedSalvagingContext(ctx context.Context, path, root string, now time.Time, opts SalvageOptions) (result SalvageResult, err error) {
 	defer func() { err = removalrefusal.Wrap(removalrefusal.Unknown, err) }()
 	return removeLinkedJudgedSalvagingWithSync(ctx, path, root, now, (*os.File).Sync, opts)
@@ -1027,6 +1030,13 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	out, err := RetryWorktreeGit(ctx, common, "move", path, recovery, nativeRemovalTimeout(ctx))
 	if err != nil {
 		return SalvageResult{Bundle: bundle, Discarded: discarded}, nativeRemovalFailureCode("git_worktree_move_refused", fmt.Errorf("git worktree move to retained recovery %s: %w\n%s", recovery, err, strings.TrimSpace(string(out))))
+	}
+	// The move preserved any write that raced the final recapture. When the
+	// recovery still matches that recapture, the checkout is regenerable bulk
+	// and the bundle already holds the unique content: drop it and leave a
+	// patch bundle. A mismatch keeps the retained recovery.
+	if dropErr := dropMatchingRecoveryCheckout(ctx, recovery, common, captured); dropErr == nil {
+		return SalvageResult{Bundle: bundle, Removed: true, Discarded: discarded}, nil
 	}
 	return SalvageResult{Bundle: bundle, Discarded: discarded}, nil
 }

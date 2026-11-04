@@ -472,8 +472,11 @@ func TestSalvageOfACleanTreeRetainsARegisteredRecovery(t *testing.T) {
 	if _, err := os.Lstat(clean); !os.IsNotExist(err) {
 		t.Fatalf("clean tree still exists: %v", err)
 	}
-	if registered, err := IsRegisteredLinked(filepath.Join(result.Bundle, "worktree")); err != nil || !registered {
-		t.Fatalf("recovery not registered: %v %v", registered, err)
+	if !result.Removed {
+		t.Fatal("clean tree matching its bundle was parked instead of dropped")
+	}
+	if _, err := os.Lstat(filepath.Join(result.Bundle, "worktree")); !os.IsNotExist(err) {
+		t.Fatal("matching recovery kept its checkout")
 	}
 }
 

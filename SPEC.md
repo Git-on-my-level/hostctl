@@ -1904,12 +1904,19 @@ Unique commits, tracked modifications and unknown untracked content MUST NOT
 be deleted. When patch recovery is configured, native `git worktree move` may
 relocate the complete tree to the verified bundle's `worktree/` child, retaining
 registration and detached HEAD. Late files, index state, commits and writes
-through existing descriptors survive there. Native move failure or timeout is
+through existing descriptors survive there. After that relocation, if the
+recovery still matches the verified bundle exactly — same HEAD, same tracked
+diff, same untracked bytes — apply removes the checkout and leaves a patch
+bundle. The unique content is already in the bundle; the checkout is
+regenerable bulk. A mismatch keeps the retained recovery so the late write
+survives. Native move failure or timeout is
 reported as uncertain mutation with the recovery path. Cross-filesystem moves
-are refused; no copy-and-delete fallback is permitted. Relocation reports zero
-disk bytes reclaimed. Without a recovery destination these trees stay in place.
-Recovery trees MUST remain registered and MUST NOT be automatically deleted
-except as an authorised decision under §11.6 allows.
+are refused; no copy-and-delete fallback is permitted. A relocation that keeps
+the checkout reports zero disk bytes reclaimed. A matching checkout drop is a
+removal. Without a recovery destination these trees stay in place.
+Recovery trees that still differ from the verified bundle MUST remain
+registered and MUST NOT be automatically deleted except as an authorised
+decision under §11.6 allows.
 Each published bundle contains `.hostctl-retained-worktree`. A marked bundle
 with a `worktree/` child is a retained recovery; one without is a patch bundle.
 Every storage removal refuses, under a bounded probe, a target within a marked
