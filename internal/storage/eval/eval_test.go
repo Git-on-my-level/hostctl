@@ -1751,10 +1751,12 @@ func TestDiscoveryEntryLimitTruncatesRootKeepsMatches(t *testing.T) {
 	if report.State != "healthy" {
 		t.Fatalf("state = %q, want healthy on a truncated root", report.State)
 	}
-	// The walked prefix is what survives: with an entry budget of 1, only
-	// keep-a was visited before keep-b tripped the limit.
-	if got := candidatePaths(report); len(got) != 1 || filepath.Base(got[0]) != "keep-a" {
-		t.Fatalf("matched = %v, want the walked keep-a prefix", got)
+	// The walked prefix survives: with an entry budget of 1, exactly one
+	// candidate is visited before the limit trips. boundedfs.Walk does not
+	// sort entries, so the visited name follows the filesystem's directory
+	// order. Only the count is asserted here.
+	if got := candidatePaths(report); len(got) != 1 {
+		t.Fatalf("matched = %v, want exactly one walked candidate", got)
 	}
 	if report.MatchedCandidates != 1 {
 		t.Fatalf("matched = %d, want 1", report.MatchedCandidates)
