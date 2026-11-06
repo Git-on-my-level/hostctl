@@ -8,9 +8,10 @@
     "note": "An argv that does not match a command in this table is the one outcome that produces no envelope: hostctl writes a single usage line to stderr, nothing to stdout, and exits 1. Bare `hostctl`, `hostctl --help` and `hostctl -h` are all argv parse failures and take this path; the structured, machine-readable form of this table is `hostctl help`."
   },
   "global_flags": [
-    "--output"
+    "--output",
+    "--json"
   ],
-  "output_text": "--output text is presentation only: it renders the same envelope as one 'field: value' line per top-level envelope field, in a fixed order, with each value JSON-encoded. It never adds, removes, or reshapes a field, so a consumer that keys on codes reads the same contract in either mode. --output json remains the default and the machine-readable form.",
+  "output_text": "--output text is presentation only: it renders the same envelope as one 'field: value' line per top-level envelope field, in a fixed order, with each value JSON-encoded. It never adds, removes, or reshapes a field, so a consumer that keys on codes reads the same contract in either mode. --output json remains the default and the machine-readable form. --json is an alias for --output json and is refused together with --output text.",
   "commands": {
     "storage.activity": {
       "argv": [

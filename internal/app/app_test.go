@@ -918,6 +918,22 @@ func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	if _, err := a.Parse([]string{"--output", "xml", "version"}); err == nil {
 		t.Fatal("unsupported output format succeeded")
 	}
+	// --json is the shared-contract spelling of --output json.
+	if request, err := a.Parse([]string{"--json", "version"}); err != nil || request.Command != "version" || request.Output != "json" {
+		t.Fatalf("--json parse=%+v err=%v", request, err)
+	}
+	if request, err := a.Parse([]string{"version", "--json"}); err != nil || request.Command != "version" || request.Output != "json" {
+		t.Fatalf("trailing --json parse=%+v err=%v", request, err)
+	}
+	if request, err := a.Parse([]string{"--output", "json", "--json", "version"}); err != nil || request.Output != "json" {
+		t.Fatalf("--output json with --json parse=%+v err=%v", request, err)
+	}
+	if _, err := a.Parse([]string{"--json", "--output", "text", "version"}); err == nil {
+		t.Fatal("--json combined with --output text succeeded")
+	}
+	if _, err := a.Parse([]string{"--output", "text", "--json", "version"}); err == nil {
+		t.Fatal("--output text combined with --json succeeded")
+	}
 	initRequest, err := a.Parse([]string{"config", "source", "init", "--remote", "/tmp/repo", "--ref", "main", "--plan"})
 	if err != nil || initRequest.Command != "config.source.init" || initRequest.Remote != "/tmp/repo" || initRequest.Ref != "main" || !initRequest.Plan {
 		t.Fatalf("config source init parse=%+v err=%v", initRequest, err)
