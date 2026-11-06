@@ -1,31 +1,38 @@
 # Machine-output contract (draft v0)
 
-Status: draft. The error shape is taken from agentctl's
-`schemas/error.schema.json`, which already exists. The success shape is a
-proposal that still has to be checked against real command output in each
-producer. Until a producer confirms it, consumers must not depend on the
-success shape beyond the fields named here.
+Status: draft v0.1. The envelope below was checked on 2026-11-06 against real
+output from agentctl (`agentctl --json version`, a usage error, and a
+not-found error). The producer status table at the end records where hostctl
+differs. Consumers must not depend on any field that a producer's own status
+row does not confirm.
 
 ## Envelope
 
-Success:
+Success, as agentctl prints it:
 
 ```json
-{"ok": true, "schema": "urn:<tool>:schema:<name>:v1", "schema_version": 1, "result": {}, "warnings": []}
+{"ok": true, "schema_version": 1, "result": {}, "warnings": [], "next_actions": []}
 ```
 
-Failure:
+Failure, as agentctl prints it:
 
 ```json
 {"ok": false, "schema_version": 1,
  "error": {"code": "usage", "message": "...", "retryable": false, "exit_code": 2,
-           "details": {}, "next_actions": []}}
+           "details": {}, "next_actions": []},
+ "warnings": []}
 ```
 
+`schema` (a `urn:<tool>:schema:<name>:v1` identifier) is optional. agentctl does
+not emit it; a producer may add it, and a consumer must not require it.
+
 `error.code` values come from a closed registry in the producer. Each
-`next_actions` entry carries `label`, `argv`, `mutates` and
-`side_effect_class`, so an agent can tell whether a suggested command changes
+`next_actions` entry carries `label`, `argv`, `mutates`, `side_effect_class` and
+`preconditions`, so an agent can tell whether a suggested command changes
 state.
+
+Every machine-output command accepts `--json`, which means `--output json`. It
+is refused together with `--output text` rather than letting the last flag win.
 
 ## Exit codes
 
@@ -48,6 +55,24 @@ Baseline, taken from agentctl's error schema. A producer may use a subset.
 | 12 | `execution_cancelled` |
 | 13 | `execution_unknown`, `unknown_state` |
 | 70 | `internal` |
+
+## Producer status
+
+| Producer | Envelope | Exit codes | `--json` | Checksums |
+| --- | --- | --- | --- | --- |
+| agentctl | Matches this document. Verified 2026-11-06. | Matches the table above. Verified in `internal/output/error.go`. | Added 2026-11-06 | `SHA256SUMS` |
+| hostctl | Differs. `schema_version` is the string `"1.0"`. Success documents carry a `result`, and failures use an `errors` array with no `error` object. | Its own table: 1 usage, 2 refusal, 3 partial, 4 config, 5 operational. The table is reported by `hostctl version` as `exit_codes`. Exit 1 means usage in hostctl and degraded in this baseline. | Added 2026-11-06 | `SHA256SUMS` |
+
+Consumers of hostctl read `schema_version` as the string `"1.0"` and the exit
+codes from `hostctl version`, not from the baseline table.
+
+Remapping hostctl's exit codes to the baseline would change what exit 2 and exit
+3 mean for existing callers, so it is not done as a compatible change. It needs
+a new major version or a deprecation window, and an owner's decision.
+
+Usage errors that occur before a command runs are printed as plain text on
+stderr with exit code 1 in hostctl. Machine-output consumers must treat a
+non-JSON stdout as a failure of the invocation.
 
 ## Compatibility rules
 

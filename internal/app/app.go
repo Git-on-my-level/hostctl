@@ -1619,6 +1619,11 @@ func (a *App) Parse(args []string) (Request, error) {
 			planTakesValue = true
 		}
 	}
+	// `--json` is an alias for `--output json`, the spelling the shared JSON
+	// contract asks every machine-output tool to accept. Both flags select the
+	// same mode, so a request may repeat one of them, but mixing `--json` with
+	// `--output text` is refused rather than letting the last flag win.
+	outputSet, jsonSet := false, false
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--config":
@@ -1635,7 +1640,17 @@ func (a *App) Parse(args []string) (Request, error) {
 			if args[i] != "json" && args[i] != "text" {
 				return Request{}, fmt.Errorf("--output requires json or text")
 			}
+			if jsonSet && args[i] != "json" {
+				return Request{}, fmt.Errorf("--json conflicts with --output %s", args[i])
+			}
+			outputSet = true
 			request.Output = args[i]
+		case "--json":
+			if outputSet && request.Output != "json" {
+				return Request{}, fmt.Errorf("--json conflicts with --output %s", request.Output)
+			}
+			jsonSet = true
+			request.Output = "json"
 		case "--require":
 			if i+1 >= len(args) {
 				return Request{}, fmt.Errorf("--require needs an expression")
