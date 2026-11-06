@@ -13,14 +13,16 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 )
 
 const MaxEntries = 100000
 
 // MaxWorktreeEntries accommodates large dependency stores without making
-// per-entry action expansion unbounded. Walk still streams batches of 128
-// entries and checks its caller's deadline between entries and batches.
+// per-entry action expansion unbounded. Walk reads each directory in batches
+// of 128 entries and checks its caller's deadline between entries and batches.
 const MaxWorktreeEntries = 5_000_000
 const MaxDepth = 128
 
@@ -140,33 +142,19 @@ func Walk(ctx context.Context, path string, maxEntries, maxDepth int, fn WalkFun
 		}
 		dir := os.NewFile(uintptr(fd), current)
 		defer dir.Close()
+		// Read the whole directory before visiting any child, then visit children
+		// in name order. Directory order is filesystem-specific; sorting keeps which
+		// entries fall inside maxEntries, and the StoppedPath of a limit error, the
+		// same on every host. Memory is bounded by one directory's entry count.
+		var children []fs.DirEntry
 		for {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			entries, readErr := dir.ReadDir(128)
-			if depth == MaxDepth && len(entries) > 0 {
-				return &LimitError{Kind: "depth", Limit: MaxDepth, Consumed: depth + 1, TraversalUnit: path, StoppedPath: filepath.Join(current, entries[0].Name())}
-			}
-			for _, child := range entries {
-				count++
-				if count > maxEntries {
-					return &LimitError{Kind: "entries", Limit: maxEntries, Consumed: count, TraversalUnit: path, StoppedPath: filepath.Join(current, child.Name())}
-				}
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				childPath := filepath.Join(current, child.Name())
-				childErr := walk(childPath, child, depth+1)
-				if errors.Is(childErr, fs.SkipAll) {
-					return fs.SkipAll
-				}
-				if childErr != nil {
-					return childErr
-				}
-			}
+			batch, readErr := dir.ReadDir(128)
+			children = append(children, batch...)
 			if readErr == io.EOF {
-				return nil
+				break
 			}
 			if readErr != nil {
 				callbackErr := fn(current, entry, readErr)
@@ -182,6 +170,30 @@ func Walk(ctx context.Context, path string, maxEntries, maxDepth int, fn WalkFun
 				return callbackErr
 			}
 		}
+		slices.SortFunc(children, func(a, b fs.DirEntry) int {
+			return strings.Compare(a.Name(), b.Name())
+		})
+		if depth == MaxDepth && len(children) > 0 {
+			return &LimitError{Kind: "depth", Limit: MaxDepth, Consumed: depth + 1, TraversalUnit: path, StoppedPath: filepath.Join(current, children[0].Name())}
+		}
+		for _, child := range children {
+			count++
+			if count > maxEntries {
+				return &LimitError{Kind: "entries", Limit: maxEntries, Consumed: count, TraversalUnit: path, StoppedPath: filepath.Join(current, child.Name())}
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			childPath := filepath.Join(current, child.Name())
+			childErr := walk(childPath, child, depth+1)
+			if errors.Is(childErr, fs.SkipAll) {
+				return fs.SkipAll
+			}
+			if childErr != nil {
+				return childErr
+			}
+		}
+		return nil
 	}
 	err = walk(path, root, 0)
 	if errors.Is(err, fs.SkipAll) {
