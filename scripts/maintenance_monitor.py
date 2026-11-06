@@ -722,6 +722,190 @@ def save_state(path, state):
             os.unlink(tmp)
 
 
+# Delivery text is for a phone. policy() and rollup() stay machine-stable
+# so replay and tests can keep parsing [hostctl] ALERT / ROLLUP lines.
+_FAULT_PHRASES = {
+    "admission_invalid_outcome": "admission result unrecognized",
+    "admission_invalid_time": "admission time invalid",
+    "admission_unavailable": "admission evidence missing",
+    "admission_newer_than_receipt": "admission newer than the receipt",
+    "coverage_unknown": "coverage unknown",
+    "receipt_unavailable": "receipt missing",
+    "receipt_unavailable_or_invalid": "receipt missing or unreadable",
+    "prescription_not_current": "prescription out of date",
+    "unfinished_overdue": "cleanup still running past its budget",
+    "stale_or_invalid_time": "receipt stale or time invalid",
+    "stale_receipt": "receipt stale",
+    "stale_receipt:green_receipt": "receipt stale, last run was green",
+    "partial:failed": "cleanup run failed",
+    "partial:blocked": "cleanup blocked",
+    "partial:clear": "cleanup finished unclean",
+    "partial:uncertain": "cleanup result uncertain",
+    "partial:wrapper_outcome": "cleanup partial",
+    "failed:wrapper_outcome": "cleanup failed",
+    "no_progress:clear": "no bytes reclaimed",
+    "no_progress:blocked": "no progress, blocked",
+    "partial:clear:retention:safety_retained": "kept for safety",
+    "partial:clear:retention:budget_deferred": "deferred, budget full",
+    "partial:clear:retention:safety_and_budget": "kept for safety and budget",
+    "no_progress:clear:retention:safety_retained": "kept for safety",
+    "scheduler:unavailable": "scheduler down",
+    "scheduler:not_installed": "scheduler not installed",
+    "scheduler:not_loaded": "scheduler not loaded",
+    "scheduler:drift": "scheduler config drifted",
+    "scheduler:invalid_envelope": "scheduler report unreadable",
+    "scheduler:ssh_timeout": "scheduler check timed out",
+    "scheduler:ssh_unavailable": "scheduler host unreachable",
+    "scheduler:ssh_or_command_failed": "scheduler check failed",
+    "ssh_timeout": "host check timed out",
+    "ssh_unavailable": "host unreachable",
+    "ssh_or_command_failed": "host check failed",
+    "activity_command_failed": "activity check failed",
+    "activity_invalid_envelope": "activity report unreadable",
+    "activity_unavailable": "activity check unavailable",
+    "wrapper_observation_failed": "local receipt check failed",
+    "wrapper_invalid_state": "local receipt state invalid",
+    "storage_slo:free_below_target_or_unknown": "free space below target, or unknown",
+    "storage_slo:successful_run_overdue": "no successful cleanup in the window",
+    "storage_slo:failed_run_streak_or_unknown": "failed-run streak, or unknown",
+}
+_SCOPE_BODY_PREFIXES = (
+    "admission_", "partial:", "failed:", "no_progress:", "no_work:", "succeeded:",
+    "stale_", "receipt_", "prescription_", "native_last_exit:", "unfinished_",
+    "coverage_",
+)
+_MAX_SHOWN_FAULTS = 6
+
+
+def _pattern_phrase(text):
+    if text.startswith("admission_refused:"):
+        return "admission refused (" + text.split(":", 1)[1].replace("_", " ") + ")"
+    if text.startswith("native_last_exit:"):
+        return "last native exit " + text.split(":", 1)[1]
+    if text.endswith(":wrapper_outcome"):
+        return "cleanup " + text.split(":", 1)[0].replace("_", " ")
+    if text.startswith("partial:") or text.startswith("no_progress:"):
+        parts = text.split(":")
+        kind = "cleanup" if parts[0] == "partial" else "no progress"
+        execution = parts[1].replace("_", " ") if len(parts) > 1 else "unknown"
+        if len(parts) >= 4 and parts[2] == "retention":
+            kept = _FAULT_PHRASES.get("partial:clear:retention:" + parts[3])
+            return kept or (kind + " " + execution + ", " + parts[3].replace("_", " "))
+        return kind + " " + execution
+    if text.startswith("scheduler:"):
+        return "scheduler " + text.split(":", 1)[1].replace("_", " ")
+    if text.startswith("storage_slo:"):
+        return text.split(":", 1)[1].replace("_", " ")
+    return None
+
+
+def _split_scope(fault):
+    head, sep, rest = fault.partition(":")
+    if not sep or head in ("scheduler", "storage_slo"):
+        return None
+    if head == "whole_host":
+        return None, rest
+    if "-" in head or ":" in rest or rest.startswith(_SCOPE_BODY_PREFIXES):
+        return head, rest
+    return None
+
+
+def explain_fault(fault):
+    """Short English for one fault code. Unknown codes stay readable, never cut mid-word."""
+    if not isinstance(fault, str) or not fault:
+        return "unknown fault"
+    if fault in _FAULT_PHRASES:
+        return _FAULT_PHRASES[fault]
+    scoped = _split_scope(fault)
+    if scoped:
+        scope, text = scoped
+        phrase = _FAULT_PHRASES.get(text) or _pattern_phrase(text)
+        if phrase:
+            return phrase if scope is None else scope + ": " + phrase
+    return _pattern_phrase(fault) or fault.replace("_", " ").replace(":", ", ")
+
+
+def _render_host(record, name, tag=None):
+    bits = [name or "?"]
+    state = (record or {}).get("state") or ""
+    if tag:
+        bits.append(tag)
+    if state == "UNREACHABLE":
+        bits.append("unreachable")
+    elif state == "PENDING":
+        bits.append("pending")
+    elif state not in ("", "FAILING", "GREEN"):
+        bits.append(state.lower())
+    lines = [" · ".join(bits)]
+    faults = [f for f in ((record or {}).get("faults") or []) if isinstance(f, str)]
+    for fault in faults[:_MAX_SHOWN_FAULTS]:
+        lines.append("• " + explain_fault(fault))
+    extra = len(faults) - _MAX_SHOWN_FAULTS
+    if extra > 0:
+        lines.append("• +%d more" % extra)
+    return "\n".join(lines)
+
+
+def _render_rollup(records, rollup_line, new_hosts):
+    match = re.search(r"fleet=(GREEN|DEGRADED) (\d+)/(\d+) hosts green", rollup_line)
+    if not match:
+        return rollup_line
+    severity, green, total = match.group(1), int(match.group(2)), int(match.group(3))
+    if severity == "GREEN":
+        noun = "host" if total == 1 else "hosts"
+        return "Storage · all %d %s green" % (total, noun)
+    failing = _failing_hosts(records)
+    failing.sort(key=lambda rec: (rec.get("host") not in new_hosts, rec.get("host") or ""))
+    blocks = [_render_host(rec, rec.get("host"), "just started" if rec.get("host") in new_hosts else None)
+              for rec in failing]
+    header = "Storage · %d/%d green" % (green, total)
+    return header + ("\n\n" + "\n\n".join(blocks) if blocks else "")
+
+
+def _as_notice(word, block):
+    title, sep, body = block.partition("\n")
+    head = ("Storage alert · " + title) if word == "alert" else ("Storage · " + word + " · " + title)
+    return head + ("\n" + body if sep else "")
+
+
+def _parse_delivery(lines):
+    alerts, digests, recoveries, rollup = [], [], [], None
+    for line in lines:
+        if line.startswith("[hostctl] ROLLUP "):
+            rollup = line
+        elif line.startswith("[hostctl] RECOVERY "):
+            parts = line.split()
+            if len(parts) >= 3:
+                recoveries.append(parts[2])
+        elif line.startswith("[hostctl] ALERT ") or line.startswith("[hostctl] DIGEST "):
+            parts = line.split()
+            if len(parts) >= 3:
+                (alerts if parts[1] == "ALERT" else digests).append(parts[2])
+    return alerts, digests, recoveries, rollup
+
+
+def render_delivery(records, lines):
+    """One phone-readable message. A rollup absorbs the per-host lines it already lists."""
+    alerts, digests, recoveries, rollup = _parse_delivery(lines)
+    by_host = {rec.get("host"): rec for rec in records if isinstance(rec, dict) and rec.get("host")}
+    parts = ["Storage · %s recovered" % host for host in recoveries]
+    if rollup:
+        parts.append(_render_rollup(records, rollup, set(alerts)))
+        covered = {rec.get("host") for rec in _failing_hosts(records)}
+        alerts = [host for host in alerts if host not in covered]
+        digests = []
+    for word, hosts in (("alert", alerts), ("still down", digests)):
+        if not hosts:
+            continue
+        blocks = [_render_host(by_host.get(host), host) for host in hosts]
+        if len(blocks) == 1:
+            parts.append(_as_notice(word, blocks[0]))
+        else:
+            label = "Storage alert" if word == "alert" else "Storage · still down"
+            parts.append(label + "\n\n" + "\n\n".join(blocks))
+    return "\n\n".join(part for part in parts if part)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
@@ -757,7 +941,7 @@ def main():
     if args.json:
         print(json.dumps({"records": records, "alerts": lines}, indent=2))
     elif lines:
-        print("\n".join(lines))
+        print(render_delivery(records, lines) or "\n".join(lines))
 
 
 if __name__ == "__main__":

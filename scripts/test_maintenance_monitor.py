@@ -550,3 +550,58 @@ class AdmissionSkipTests(unittest.TestCase):
         faults, evidence = monitor._admission_observation("whole_host", row, datetime.fromtimestamp(now-100, timezone.utc).isoformat(), now, True)
         self.assertEqual(faults, [])
         self.assertEqual(evidence["outcome"], "skipped")
+
+
+class DeliveryTextTests(unittest.TestCase):
+    def test_faults_read_as_english_without_cutting_a_word(self):
+        self.assertEqual(monitor.explain_fault("whole_host:admission_invalid_outcome"),
+                         "admission result unrecognized")
+        self.assertEqual(monitor.explain_fault("whole_host:stale_or_invalid_time"),
+                         "receipt stale or time invalid")
+        self.assertEqual(monitor.explain_fault("worktree-artifacts-swift:failed:wrapper_outcome"),
+                         "worktree-artifacts-swift: cleanup failed")
+        self.assertEqual(monitor.explain_fault("whole_host:admission_refused:open_handle"),
+                         "admission refused (open handle)")
+        long = "scope:" + ("x" * 100)
+        self.assertNotIn("[truncated]", monitor.explain_fault(long))
+        self.assertIn("x" * 20, monitor.explain_fault(long))
+
+    def test_alert_plus_rollup_is_one_message_and_does_not_repeat(self):
+        records = [
+            dict(host="m4-air", state="GREEN", faults=[], maintenance_state="GREEN"),
+            dict(host="m4-mac-mini", state="GREEN", faults=[], maintenance_state="GREEN"),
+            dict(host="omi-mac-mini", state="GREEN", faults=[], maintenance_state="GREEN"),
+            dict(host="m5-mbp", state="FAILING", maintenance_state="FAILING", faults=[
+                "scheduler:unavailable", "whole_host:prescription_not_current",
+                "whole_host:stale_or_invalid_time"]),
+            dict(host="m1-mac-studio", state="FAILING", maintenance_state="FAILING", faults=[
+                "whole_host:admission_invalid_outcome", "whole_host:partial:failed"]),
+        ]
+        lines = [
+            "[hostctl] ALERT m1-mac-studio FAILING:whole_host:admission_invalid_outcome,whole_host:partial:failed",
+            monitor.rollup(records, "DEGRADED"),
+        ]
+        text = monitor.render_delivery(records, lines)
+        self.assertNotIn("[truncated]", text)
+        self.assertNotIn("FAILING:", text)
+        self.assertNotIn("whole_host:", text)
+        self.assertNotIn("[hostctl]", text)
+        self.assertIn("Storage · 3/5 green", text)
+        self.assertIn("m1-mac-studio · just started", text)
+        self.assertIn("• admission result unrecognized", text)
+        self.assertIn("• cleanup run failed", text)
+        self.assertIn("• scheduler down", text)
+        self.assertIn("• prescription out of date", text)
+        self.assertEqual(text.count("m1-mac-studio"), 1)
+        self.assertLess(text.index("just started"), text.index("m5-mbp"))
+
+    def test_alert_without_rollup_still_names_the_host(self):
+        rec = dict(host="m1-mac-studio", state="FAILING", faults=["whole_host:partial:failed"])
+        text = monitor.render_delivery([rec], ["[hostctl] ALERT m1-mac-studio FAILING:whole_host:partial:failed"])
+        self.assertTrue(text.startswith("Storage alert · m1-mac-studio"))
+        self.assertIn("• cleanup run failed", text)
+
+    def test_green_rollup_is_one_line(self):
+        rec = dict(host="a", state="GREEN", faults=[], maintenance_state="GREEN")
+        text = monitor.render_delivery([rec, rec], [monitor.rollup([rec, rec], "GREEN")])
+        self.assertEqual(text, "Storage · all 2 hosts green")
