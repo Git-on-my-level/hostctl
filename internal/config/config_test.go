@@ -992,6 +992,11 @@ func initGit(t *testing.T, root string) {
 func gitRun(t *testing.T, root string, args ...string) {
 	t.Helper()
 	cmd := exec.Command(gittool.Path, append([]string{"-C", root}, args...)...)
+	// make test points HOME at an empty directory, so the global git identity is
+	// absent. Commits made by these helpers need an identity from the environment.
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=hostctl test", "GIT_AUTHOR_EMAIL=test@invalid",
+		"GIT_COMMITTER_NAME=hostctl test", "GIT_COMMITTER_EMAIL=test@invalid")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
