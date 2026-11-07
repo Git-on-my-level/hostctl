@@ -34,7 +34,9 @@ None of them requires shared code between repositories.
 7. **Install and release.** A release publishes a checksum file named
    `SHA256SUMS`. The installer writes an immutable, versioned path, runs
    `<tool> install check`, and only then swaps a symlink. Reference:
-   `scripts/install.sh` in the hostctl repository.
+   `scripts/install.sh` in the hostctl repository. agent-nexus keeps
+   `checksums.txt` (decided 2026-11-07): its own `scripts/install-anx.sh` and
+   anx-fleet-sync's CI both read that name, so renaming it would break both.
 
 8. **Landing.** Private repositories gate pushes with a local pre-push hook
    that runs the repository's `make check`. None of them depends on hosted CI.
@@ -46,4 +48,7 @@ None of them requires shared code between repositories.
 
 10. **Works with.** Each repository's README has a short section that names the
     neighbouring tools it calls or reads, and the schema version it expects.
-    The section links to these documents rather than copying them.
+    The section links to these documents rather than copying them. Public
+    repositories (agentctl, coordkit, agent-nexus, zk-relay, tailslip) name only
+    other public tools and do not link to these private documents (decided
+    2026-11-07).
