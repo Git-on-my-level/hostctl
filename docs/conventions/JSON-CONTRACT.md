@@ -66,13 +66,17 @@ Baseline, taken from agentctl's error schema. A producer may use a subset.
 Consumers of hostctl read `schema_version` as the string `"1.0"` and the exit
 codes from `hostctl version`, not from the baseline table.
 
-Remapping hostctl's exit codes to the baseline would change what exit 2 and exit
-3 mean for existing callers, so it is not done as a compatible change. It needs
-a new major version or a deprecation window, and an owner's decision.
+Decided 2026-11-07: hostctl keeps its own exit-code table. Remapping it to the
+baseline would change what exit 2 and exit 3 mean for existing callers. The
+table is discoverable through `hostctl version`, which is enough for a consumer.
 
 Usage errors that occur before a command runs are printed as plain text on
 stderr with exit code 1 in hostctl. Machine-output consumers must treat a
 non-JSON stdout as a failure of the invocation.
+
+Decided 2026-11-07: this stays. The read-only conformance gate requires an
+argv parse failure to write usage to stderr and nothing to stdout, so a parse
+failure never looks like an envelope.
 
 ## Compatibility rules
 
