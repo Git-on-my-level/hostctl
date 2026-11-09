@@ -63,6 +63,10 @@ func TestPlanWithoutCopiesKeepsItsCanonicalShape(t *testing.T) {
 	if again, _ := Digest(artifact); again != encoded {
 		t.Fatal("an empty privileged install list changed the plan digest")
 	}
+	artifact.Refusals = []ReferenceRefusal{}
+	if again, _ := Digest(artifact); again != encoded {
+		t.Fatal("an empty refusal list changed the plan digest")
+	}
 }
 
 func TestValidateShapeRefusesUnknownCopyMismatch(t *testing.T) {

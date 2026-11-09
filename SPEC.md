@@ -2906,14 +2906,27 @@ The read commands prove source confinement, bounded exact SHA-256, and target
 `lstat` plus link text. Planning additionally binds the host, config digest and
 commit, adapter, capability digest, source digest, exact prior target state, and
 owner-controlled non-group/world-writable parent identity. A collision with any
-non-symlink refuses the whole plan. A `source_drift` or `source_missing`
-observation defers that reference and does not refuse planning of sibling
-`absent` or `wrong_link` references.
+non-symlink, or an `indeterminate` observation, refuses only that reference. The
+plan records each such refusal by reference name, exact target path and observed
+state in the additive optional `refusals` member, counts it as deferred, emits
+`managed_file_reference_refused`, and exits partial (`3`) with `ok: false`. The
+member is omitted when empty, so plans without refusals retain their previous
+canonical bytes and digest. Refused targets have no actions and MUST NOT be
+touched. Safe sibling `absent` and `wrong_link` references still plan normally;
+a `source_drift` or `source_missing` observation retains its existing deferred
+semantics. Unrecognized states and incomplete artifact-wide bindings still
+refuse the whole plan.
 
 Apply and reverse require one explicit unmodified plan artifact and the
 pre-provisioned `managed-files` class lock. Apply MUST revalidate source bytes,
 parent identity, and exact prior target state immediately before each action,
-then replace a link only by same-parent atomic rename. Reverse MUST require a
+then replace a link only by same-parent atomic rename. Forward apply, including
+its dry run, exits partial (`3`) with `ok: false` and emits
+`managed_file_reference_refused` when the frozen plan records refusals, after
+executing or revalidating every safe action as applicable. Reverse is complete
+when its own frozen reversal actions complete, without changing the recorded
+refusals. Apply-time revalidation and refusal recording do not weaken the
+plan's digest binding or per-action checks. Reverse MUST require a
 durable applied receipt and restore exact prior absence or link text in reverse
 order. Intent is durable before the target syscall; an intent without outcome is
 uncertain and MUST block retry. Neither a current-looking link nor a digest

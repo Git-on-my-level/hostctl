@@ -39,24 +39,61 @@ func TestBuildBindsAbsentTargetAndDigest(t *testing.T) {
 	}
 }
 
-func TestBuildRefusesCollisionAndUnsafeParent(t *testing.T) {
+func TestBuildDefersCollisionAndPlansAbsentSibling(t *testing.T) {
 	parent := t.TempDir()
 	sourceRoot := t.TempDir()
 	source := filepath.Join(sourceRoot, "source")
-	_ = os.WriteFile(source, []byte("x"), 0o600)
-	target := filepath.Join(parent, "target")
-	host, digest, configPath := "linux:fixture", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "/config/host"
-	prescription := &managedconfig.Config{References: map[string]managedconfig.Reference{"doc": {Name: "doc", Source: managedconfig.Source{Authority: "docs", Path: "source", SHA256: digest}, Target: managedconfig.Target{Path: target}}}, Authorities: map[string]managedconfig.Authority{"docs": {Root: sourceRoot}}}
-	base := BuildInput{HostID: host, AdapterID: "adapter", Now: time.Now(), Source: contract.Config{Source: &configPath, Digest: &digest}, Prescription: prescription, Capabilities: contract.CapabilitySet{"x": {Status: "supported", Constraints: map[string]contract.Constraint{}}}}
-	base.Observations = map[string]managedfiles.Observation{"doc": {State: "collision", SourcePath: source}}
-	if _, err := Build(base); err == nil {
-		t.Fatal("collision was planned")
+	if err := os.WriteFile(source, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	base.Observations["doc"] = managedfiles.Observation{State: "absent", SourcePath: source}
+	collisionTarget := filepath.Join(parent, "collision")
+	collisionContent := []byte("unmanaged\n")
+	if err := os.WriteFile(collisionTarget, collisionContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	absentTarget := filepath.Join(parent, "absent")
+	host, digest, configPath := "linux:fixture", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "/config/host"
+	prescription := &managedconfig.Config{References: map[string]managedconfig.Reference{
+		"collision": {Name: "collision", Source: managedconfig.Source{Authority: "docs", Path: "source", SHA256: digest}, Target: managedconfig.Target{Path: collisionTarget}},
+		"absent":    {Name: "absent", Source: managedconfig.Source{Authority: "docs", Path: "source", SHA256: digest}, Target: managedconfig.Target{Path: absentTarget}},
+	}, Authorities: map[string]managedconfig.Authority{"docs": {Root: sourceRoot}}}
+	artifact, err := Build(BuildInput{HostID: host, AdapterID: "adapter", Now: time.Now(), Source: contract.Config{Source: &configPath, Digest: &digest}, Prescription: prescription, Capabilities: contract.CapabilitySet{"x": {Status: "supported", Constraints: map[string]contract.Constraint{}}}, Observations: map[string]managedfiles.Observation{
+		"collision": {State: "collision", SourcePath: source, TargetPath: collisionTarget},
+		"absent":    {State: "absent", SourcePath: source, TargetPath: absentTarget},
+	}})
+	if err != nil {
+		t.Fatalf("collision refused safe sibling: %v", err)
+	}
+	if artifact.ReferenceCount != 2 || artifact.DeferredCount != 1 || len(artifact.Actions) != 1 || artifact.Actions[0].Name != "absent" || len(artifact.Refusals) != 1 {
+		t.Fatalf("artifact=%+v", artifact)
+	}
+	refusal := artifact.Refusals[0]
+	if refusal.Name != "collision" || refusal.TargetPath != collisionTarget || refusal.State != "collision" {
+		t.Fatalf("refusal=%+v", refusal)
+	}
+	if err := ValidateShape(artifact); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(collisionTarget); err != nil || string(got) != string(collisionContent) {
+		t.Fatalf("collision changed: content=%q err=%v", got, err)
+	}
+}
+
+func TestBuildRefusesUnsafeParent(t *testing.T) {
+	parent := t.TempDir()
+	sourceRoot := t.TempDir()
+	source := filepath.Join(sourceRoot, "source")
+	if err := os.WriteFile(source, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(parent, "target")
+	digest, configPath := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "/config/host"
+	prescription := &managedconfig.Config{References: map[string]managedconfig.Reference{"doc": {Name: "doc", Source: managedconfig.Source{Authority: "docs", Path: "source", SHA256: digest}, Target: managedconfig.Target{Path: target}}}, Authorities: map[string]managedconfig.Authority{"docs": {Root: sourceRoot}}}
 	if err := os.Chmod(parent, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Build(base); err == nil {
+	_, err := Build(BuildInput{HostID: "linux:fixture", AdapterID: "adapter", Now: time.Now(), Source: contract.Config{Source: &configPath, Digest: &digest}, Prescription: prescription, Capabilities: contract.CapabilitySet{"x": {Status: "supported", Constraints: map[string]contract.Constraint{}}}, Observations: map[string]managedfiles.Observation{"doc": {State: "absent", SourcePath: source}}})
+	if err == nil {
 		t.Fatal("world-writable parent was planned")
 	}
 }

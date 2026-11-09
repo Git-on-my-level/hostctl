@@ -993,12 +993,13 @@
         "managed-files",
         "plan"
       ],
-      "description": "Freeze source, target, parent, prescription, host, adapter, and capability preconditions for exact symlink convergence. The command writes nothing.",
+      "description": "Freeze safe source, target, parent, prescription, host, adapter, and capability preconditions for exact symlink convergence, recording per-reference unsafe states. The command writes nothing.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
         0,
         2,
+        3,
         4,
         5
       ],
@@ -1012,13 +1013,14 @@
         "managed-files",
         "apply"
       ],
-      "description": "Apply one explicit frozen managed-files plan under the pre-provisioned class lock with source revalidation, atomic same-parent symlink replacement, and durable receipts.",
+      "description": "Apply the safe actions in one explicit frozen managed-files plan under the pre-provisioned class lock with source revalidation, atomic same-parent symlink replacement, and durable receipts; report recorded refusals as partial.",
       "side_effect_class": "local_operational_write",
       "dry_run_flag_side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
         0,
         2,
+        3,
         4,
         5
       ],

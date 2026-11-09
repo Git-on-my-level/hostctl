@@ -45,6 +45,14 @@ type Action struct {
 	Prior           PriorTarget `json:"prior_target"`
 }
 
+// ReferenceRefusal records a target whose observed state cannot authorize an
+// action. It is deferred individually so safe sibling references can still plan.
+type ReferenceRefusal struct {
+	Name       string `json:"name"`
+	TargetPath string `json:"target_path"`
+	State      string `json:"state"`
+}
+
 // PrivilegedInstall names a verify-only target whose observed state differs
 // from the prescription. The plan never acts on it: repairing a root-owned copy
 // is the privileged install authority's job, and hostctl does not acquire root.
@@ -83,9 +91,10 @@ type Artifact struct {
 	AlreadyCurrentCount int           `json:"already_current_count"`
 	DeferredCount       int           `json:"deferred_count"`
 	Actions             []Action      `json:"actions"`
-	// PrivilegedInstallRequired is omitted when empty so that plans without
-	// verify-only targets keep their prior canonical bytes.
+	// PrivilegedInstallRequired and Refusals are omitted when empty so that
+	// plans without those outcomes keep their prior canonical bytes.
 	PrivilegedInstallRequired []PrivilegedInstall `json:"privileged_install_required,omitempty"`
+	Refusals                  []ReferenceRefusal  `json:"refusals,omitempty"`
 	Digest                    string              `json:"digest"`
 }
 
@@ -146,8 +155,10 @@ func Build(input BuildInput) (Artifact, error) {
 			artifact.DeferredCount++
 			continue
 		case "absent", "wrong_link":
-		case "collision":
-			return Artifact{}, fmt.Errorf("reference %s target is a non-symlink collision", reference.Name)
+		case "collision", "indeterminate":
+			artifact.DeferredCount++
+			artifact.Refusals = append(artifact.Refusals, ReferenceRefusal{Name: reference.Name, TargetPath: reference.Target.Path, State: observation.State})
+			continue
 		default:
 			return Artifact{}, fmt.Errorf("reference %s state %s is not safe to plan", reference.Name, observation.State)
 		}
@@ -227,8 +238,8 @@ func ValidateShape(artifact Artifact) error {
 		return errors.New("plan binding or counts are invalid")
 	}
 	seenNames, seenTargets := map[string]bool{}, map[string]bool{}
-	if len(artifact.PrivilegedInstallRequired) > artifact.DeferredCount {
-		return errors.New("plan privileged installs exceed deferred count")
+	if len(artifact.PrivilegedInstallRequired)+len(artifact.Refusals) > artifact.DeferredCount {
+		return errors.New("plan deferred reference details exceed deferred count")
 	}
 	for _, install := range artifact.PrivilegedInstallRequired {
 		if !validName(install.Name) || !cleanAbsolute(install.TargetPath) || !CopyDriftStates[install.State] || install.Mismatches == nil || seenNames[install.Name] || seenTargets[install.TargetPath] {
@@ -243,6 +254,12 @@ func ValidateShape(artifact Artifact) error {
 			return fmt.Errorf("plan privileged install %q has an invalid unsafe parent", install.Name)
 		}
 		seenNames[install.Name], seenTargets[install.TargetPath] = true, true
+	}
+	for _, refusal := range artifact.Refusals {
+		if !validName(refusal.Name) || !cleanAbsolute(refusal.TargetPath) || (refusal.State != "collision" && refusal.State != "indeterminate") || seenNames[refusal.Name] || seenTargets[refusal.TargetPath] {
+			return fmt.Errorf("plan refusal %q is invalid", refusal.Name)
+		}
+		seenNames[refusal.Name], seenTargets[refusal.TargetPath] = true, true
 	}
 	for _, action := range artifact.Actions {
 		if !validName(action.Name) || !cleanAbsolute(action.SourcePath) || !cleanAbsolute(action.TargetPath) || action.DesiredLinkText != action.SourcePath || !ValidDigest(action.SourceSHA256) || !validIdentity(action.Parent) || seenNames[action.Name] || seenTargets[action.TargetPath] {

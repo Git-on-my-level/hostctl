@@ -157,6 +157,24 @@ func TestValidatorAssertsCoreKeywords(t *testing.T) {
 	}
 }
 
+func TestManagedFilesPlanRefusalSchema(t *testing.T) {
+	v := newValidator(t)
+	var document map[string]any
+	data := []byte(`{"schema_version":"1.0","host_id":"darwin:TEST","class":"managed-files","adapter_id":"test","created_at":"2026-08-24T12:00:00Z","expires_at":"2026-08-24T12:15:00Z","prescription":{"source":"/config/host","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commit":null,"clean":null},"capability_digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","reference_count":1,"already_current_count":0,"deferred_count":1,"actions":[],"refusals":[{"name":"doc","target_path":"/target/doc","state":"collision"}],"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`)
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	const id = "hostctl/managed-files-plan/1.0"
+	if errs := v.Validate(id, document); len(errs) != 0 {
+		t.Fatalf("valid per-reference refusal rejected: %v", errs)
+	}
+	refusal := document["refusals"].([]any)[0].(map[string]any)
+	refusal["state"] = "absent"
+	if errs := v.Validate(id, document); len(errs) == 0 {
+		t.Fatal("refusal with an actionable state was accepted")
+	}
+}
+
 func TestValidatorFailsClosedOnUnknownKeyword(t *testing.T) {
 	v := &Validator{
 		docs:  map[string]map[string]any{"test": {"$id": "test", "patternProperties": map[string]any{}}},

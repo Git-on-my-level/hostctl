@@ -194,6 +194,11 @@ func (a *App) runManagedFilesPlan(request Request, source config.Source, envelop
 		envelope.Warnings = append(envelope.Warnings, contract.Message{Code: "managed_file_privileged_install_required", Message: "root-owned copy targets differ from the prescription; hostctl verifies them and never writes them, so rerun the reviewed privileged installer", Details: map[string]any{"references": artifact.PrivilegedInstallRequired}})
 	}
 	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_managed_files_apply_dry_run", Message: "save this frozen plan, review it, then re-check it without mutation", Details: map[string]any{"argv": []string{"hostctl", "managed-files", "apply", "--plan", "<saved-plan.json>", "--dry-run"}}})
+	if len(artifact.Refusals) != 0 {
+		envelope.OK = false
+		envelope.Errors = append(envelope.Errors, contract.Message{Code: "managed_file_reference_refused", Message: "one or more managed-file references were deferred because their observed target state cannot authorize an action", Details: map[string]any{"refusal_count": len(artifact.Refusals), "references": artifact.Refusals}})
+		return envelope, contract.ExitPartial
+	}
 	return envelope, contract.ExitOK
 }
 
@@ -229,7 +234,7 @@ func (a *App) runManagedFilesMutation(request Request, source config.Source, env
 			return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_precondition_changed", "managed-files dry run found a changed precondition", map[string]any{"error": err.Error()})
 		}
 		envelope.Result = result
-		return envelope, contract.ExitOK
+		return envelope, managedFilesMutationCompletion(&envelope, request.Command, artifact)
 	}
 	held, err := a.ManagedFilesExclusiveLock()
 	if err != nil {
@@ -256,7 +261,16 @@ func (a *App) runManagedFilesMutation(request Request, source config.Source, env
 	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "managed-file mutation completed"); changed {
 		return envelope, exit
 	}
-	return envelope, contract.ExitOK
+	return envelope, managedFilesMutationCompletion(&envelope, request.Command, artifact)
+}
+
+func managedFilesMutationCompletion(envelope *contract.Envelope, command string, artifact managedplan.Artifact) int {
+	if command != "managed-files.apply" || len(artifact.Refusals) == 0 {
+		return contract.ExitOK
+	}
+	envelope.OK = false
+	envelope.Errors = append(envelope.Errors, contract.Message{Code: "managed_file_reference_refused", Message: "managed-files apply processed the safe actions but one or more references remain refused", Details: map[string]any{"refusal_count": len(artifact.Refusals), "references": artifact.Refusals}})
+	return contract.ExitPartial
 }
 
 func directionForManagedCommand(command string) string {
@@ -304,6 +318,15 @@ func validateManagedFileActions(artifact managedplan.Artifact, prescription *man
 		}
 		if managedconfig.ExpectedSourcePath(prescription, reference) != action.SourcePath || reference.Source.SHA256 != action.SourceSHA256 || reference.Target.Path != action.TargetPath || action.DesiredLinkText != action.SourcePath {
 			return fmt.Errorf("reference %s mapping differs", action.Name)
+		}
+	}
+	for _, refusal := range artifact.Refusals {
+		reference, ok := prescription.References[refusal.Name]
+		if !ok {
+			return fmt.Errorf("refused reference %s is absent", refusal.Name)
+		}
+		if reference.Target.VerifyOnly() || reference.Target.Path != refusal.TargetPath {
+			return fmt.Errorf("refused reference %s mapping differs", refusal.Name)
 		}
 	}
 	return nil
