@@ -4,25 +4,65 @@ package host
 
 import (
 	"context"
+	"encoding/hex"
+	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"hostctl/internal/contract"
 )
 
+const (
+	hostUUIDTimeout    = 10 * time.Second
+	ioregProbeTimeout  = 10 * time.Second
+	ioregProbeAttempts = 3
+)
+
+type hostUUIDProbe func() (string, error)
+type ioregRunner func(context.Context) ([]byte, error)
+
 func Identity() contract.Host {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
-	if err != nil {
-		return contract.Host{ID: nil, Basis: "unknown"}
+	return identityWithProbes(nativeHostUUID, runIOReg, ioregProbeAttempts)
+}
+
+func identityWithProbes(native hostUUIDProbe, run ioregRunner, attempts int) contract.Host {
+	if value, err := native(); err == nil {
+		id := "darwin:" + value
+		evidence := "gethostuuid-v1"
+		return contract.Host{ID: &id, Basis: "probe", Evidence: &evidence}
 	}
-	match := platformUUID.FindSubmatch(out)
-	if len(match) != 2 {
-		return contract.Host{ID: nil, Basis: "unknown"}
+	for attempt := 0; attempt < attempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), ioregProbeTimeout)
+		out, err := run(ctx)
+		cancel()
+		if err != nil {
+			continue
+		}
+		match := platformUUID.FindSubmatch(out)
+		if len(match) != 2 {
+			return contract.Host{ID: nil, Basis: "unknown"}
+		}
+		id := "darwin:" + strings.ToUpper(string(match[1]))
+		evidence := "ioreg-IOPlatformUUID-v1"
+		return contract.Host{ID: &id, Basis: "probe", Evidence: &evidence}
 	}
-	id := "darwin:" + strings.ToUpper(string(match[1]))
-	evidence := "ioreg-IOPlatformUUID-v1"
-	return contract.Host{ID: &id, Basis: "probe", Evidence: &evidence}
+	return contract.Host{ID: nil, Basis: "unknown"}
+}
+
+func nativeHostUUID() (string, error) {
+	var uuid [16]byte
+	timeout := syscall.NsecToTimespec(hostUUIDTimeout.Nanoseconds())
+	_, _, errno := syscall.Syscall(syscall.SYS_GETHOSTUUID, uintptr(unsafe.Pointer(&uuid[0])), uintptr(unsafe.Pointer(&timeout)), 0)
+	if errno != 0 {
+		return "", errno
+	}
+	encoded := hex.EncodeToString(uuid[:])
+	return strings.ToUpper(fmt.Sprintf("%s-%s-%s-%s-%s", encoded[:8], encoded[8:12], encoded[12:16], encoded[16:20], encoded[20:])), nil
+}
+
+func runIOReg(ctx context.Context) ([]byte, error) {
+	return exec.CommandContext(ctx, "/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
 }
