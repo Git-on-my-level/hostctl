@@ -304,9 +304,10 @@ from copying content, and hostctl must not acquire privilege. So a drifted copy
 is counted in `deferred_count` and listed in the plan's
 `privileged_install_required` array (omitted when empty, so plans without
 copies keep their canonical bytes). The envelope then carries the warning
-`managed_file_privileged_install_required`. An indeterminate copy refuses
-the plan, as an indeterminate symlink reference does. Apply refuses any plan
-action that names a verify-only reference before it takes the exclusive lock.
+`managed_file_privileged_install_required`. An indeterminate copy is recorded
+in `refusals` and counted deferred, as an indeterminate symlink reference is,
+so a safe sibling still plans. Apply refuses any plan action that names a
+verify-only reference before it takes the exclusive lock.
 
 Capability assurance is additive. `managed_file_status` gains:
 

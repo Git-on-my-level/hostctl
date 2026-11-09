@@ -325,7 +325,9 @@ func validateManagedFileActions(artifact managedplan.Artifact, prescription *man
 		if !ok {
 			return fmt.Errorf("refused reference %s is absent", refusal.Name)
 		}
-		if reference.Target.VerifyOnly() || reference.Target.Path != refusal.TargetPath {
+		// A verify-only collision is a drifted copy, recorded as a privileged
+		// install. Only an indeterminate copy is a per-reference refusal.
+		if reference.Target.Path != refusal.TargetPath || (reference.Target.VerifyOnly() && refusal.State != "indeterminate") {
 			return fmt.Errorf("refused reference %s mapping differs", refusal.Name)
 		}
 	}

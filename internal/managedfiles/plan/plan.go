@@ -142,6 +142,11 @@ func Build(input BuildInput) (Artifact, error) {
 					install.UnsafeParent = observation.Copy.UnsafeParent
 				}
 				artifact.PrivilegedInstallRequired = append(artifact.PrivilegedInstallRequired, install)
+			case observation.State == "indeterminate":
+				// Unreadable bytes or an ACL with no other drift cannot authorize
+				// a privileged install, but they must not refuse every sibling.
+				artifact.DeferredCount++
+				artifact.Refusals = append(artifact.Refusals, ReferenceRefusal{Name: reference.Name, TargetPath: reference.Target.Path, State: observation.State})
 			default:
 				return Artifact{}, fmt.Errorf("reference %s state %s is not safe to plan", reference.Name, observation.State)
 			}
