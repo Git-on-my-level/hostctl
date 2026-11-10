@@ -175,8 +175,12 @@ Before mutation is designed:
 `managed-files plan` takes the pre-provisioned shared class lock and freezes the
 host, config digest and commit, adapter, capability digest, source digest,
 target state, target identity where present, and immediate parent identity.
-Planning refuses every non-symlink collision, unsafe parent, source drift,
-missing source, and indeterminate observation. A plan expires after 15 minutes.
+Planning defers source drift and missing sources per reference. Non-symlink
+collisions and indeterminate observations are also per-reference refusals:
+their names, target paths and observed states are digested into `refusals`, they
+count as deferred, safe siblings still plan, and the plan exits partial (`3`).
+Unsafe parents and other states that prevent a trustworthy artifact refuse the
+whole plan. A plan expires after 15 minutes.
 
 `managed-files apply --plan PATH` accepts only the complete canonical artifact.
 Immediately before acting it takes the pre-provisioned exclusive class lock,
@@ -184,6 +188,8 @@ revalidates the config and exact source SHA-256, opens the planned parent as an
 `os.Root`, rechecks its frozen identity, and rechecks exact prior absence or
 symlink identity and text. It creates a new symlink under a random unused name
 inside that already-open parent and renames it atomically over the target.
+Recorded refusals remain untouched and make forward apply, including its dry
+run, partial rather than successful.
 
 Before each target syscall, apply durably records an owner-only `applying`
 receipt state. It records `applied` only after the atomic mutation. An
@@ -298,9 +304,10 @@ from copying content, and hostctl must not acquire privilege. So a drifted copy
 is counted in `deferred_count` and listed in the plan's
 `privileged_install_required` array (omitted when empty, so plans without
 copies keep their canonical bytes). The envelope then carries the warning
-`managed_file_privileged_install_required`. An indeterminate copy refuses
-the plan, as an indeterminate symlink reference does. Apply refuses any plan
-action that names a verify-only reference before it takes the exclusive lock.
+`managed_file_privileged_install_required`. An indeterminate copy is recorded
+in `refusals` and counted deferred, as an indeterminate symlink reference is,
+so a safe sibling still plans. Apply refuses any plan action that names a
+verify-only reference before it takes the exclusive lock.
 
 Capability assurance is additive. `managed_file_status` gains:
 

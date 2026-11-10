@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -47,9 +48,29 @@ func TestBuildNeverActsOnRootOwnedCopies(t *testing.T) {
 	if err := ValidateShape(artifact); err != nil {
 		t.Fatal(err)
 	}
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkTarget := filepath.Join(parent, "link")
+	prescription.References["link"] = managedconfig.Reference{Name: "link", Source: managedconfig.Source{Authority: "docs", Path: "f", SHA256: digest}, Target: managedconfig.Target{Path: linkTarget}}
 	input.Observations["stale"] = managedfiles.Observation{State: "indeterminate"}
-	if _, err := Build(input); err == nil {
-		t.Fatal("indeterminate copy was planned")
+	input.Observations["link"] = managedfiles.Observation{State: "absent", SourcePath: filepath.Join(sourceRoot, "f"), TargetPath: linkTarget}
+	artifact, err = Build(input)
+	if err != nil {
+		t.Fatalf("indeterminate copy refused safe sibling: %v", err)
+	}
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Name != "link" || artifact.Actions[0].Prior.State != "absent" {
+		t.Fatalf("sibling action=%+v", artifact.Actions)
+	}
+	if len(artifact.Refusals) != 1 || artifact.Refusals[0].Name != "stale" || artifact.Refusals[0].TargetPath != "/opt/example/b" || artifact.Refusals[0].State != "indeterminate" {
+		t.Fatalf("refusals=%+v", artifact.Refusals)
+	}
+	if artifact.AlreadyCurrentCount != 1 || artifact.DeferredCount != 4 || len(artifact.PrivilegedInstallRequired) != 2 {
+		t.Fatalf("artifact=%+v", artifact)
+	}
+	if err := ValidateShape(artifact); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -62,6 +83,10 @@ func TestPlanWithoutCopiesKeepsItsCanonicalShape(t *testing.T) {
 	artifact.PrivilegedInstallRequired = []PrivilegedInstall{}
 	if again, _ := Digest(artifact); again != encoded {
 		t.Fatal("an empty privileged install list changed the plan digest")
+	}
+	artifact.Refusals = []ReferenceRefusal{}
+	if again, _ := Digest(artifact); again != encoded {
+		t.Fatal("an empty refusal list changed the plan digest")
 	}
 }
 
