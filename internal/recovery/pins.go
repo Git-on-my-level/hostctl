@@ -1,0 +1,186 @@
+package recovery
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"hostctl/internal/boundedexec"
+	"hostctl/internal/vcs/gittool"
+)
+
+// PinPrefixes are the ref namespaces worktree removal pins HEAD under. Pin
+// pruning never reads or deletes any other ref.
+var PinPrefixes = []string{"refs/hostctl/reclaimed/", "refs/hostctl/recovered/"}
+
+// maxPinDeletesPerBatch bounds one atomic update-ref transaction.
+const maxPinDeletesPerBatch = 500
+
+// PinPrune is what one repository's pin pass found and did.
+type PinPrune struct {
+	Class      string `json:"class,omitempty"`
+	Repository string `json:"repository"`
+	Pins       int    `json:"pins"`
+	// Merged pins name a commit the remote's default branch contains.
+	Merged int `json:"merged"`
+	// Expired pins were created longer ago than the prescribed age.
+	Expired int `json:"expired"`
+	// Undated pins have no readable creation time; they are kept unless merged.
+	Undated int    `json:"undated"`
+	Pruned  int    `json:"pruned"`
+	Default string `json:"default_ref,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// PrunePins deletes redundant and expired recovery pins in one Git directory.
+// A pin is redundant when the remote's default branch (refs/remotes/<remote>/HEAD)
+// contains its commit: that branch keeps the commit reachable. With a positive
+// maxAge, a pin whose reflog says it was created longer ago is expired. Each
+// deletion is compare-and-swap on the commit read, applied in atomic batches;
+// a pin that moved is left for the next run. dryRun counts without deleting.
+func PrunePins(ctx context.Context, gitDir, remote string, maxAge time.Duration, now time.Time, dryRun bool) (PinPrune, error) {
+	result := PinPrune{Repository: gitDir}
+	git := func(limit int, args ...string) ([]byte, error) {
+		return boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), 2*time.Minute, limit, gittool.Path,
+			gittool.ReadArgs(append([]string{"--git-dir", gitDir}, args...)...)...)
+	}
+	listArgs := append([]string{"for-each-ref", "--format=%(objectname) %(refname)"}, PinPrefixes...)
+	listing, err := git(4<<20, listArgs...)
+	if err != nil {
+		return result, fmt.Errorf("pins could not be listed: %w", err)
+	}
+	pins := map[string]string{}
+	var order []string
+	for _, line := range strings.Split(strings.TrimSpace(string(listing)), "\n") {
+		oid, ref, ok := strings.Cut(line, " ")
+		if !ok || !isPin(ref) {
+			continue
+		}
+		pins[ref] = oid
+		order = append(order, ref)
+	}
+	result.Pins = len(order)
+	if len(order) == 0 {
+		return result, nil
+	}
+	prune := map[string]bool{}
+	if head, err := git(4096, "symbolic-ref", "-q", "refs/remotes/"+remote+"/HEAD"); err == nil {
+		result.Default = strings.TrimSpace(string(head))
+	}
+	if result.Default != "" {
+		mergedArgs := append([]string{"for-each-ref", "--merged", result.Default, "--format=%(refname)"}, PinPrefixes...)
+		merged, err := git(4<<20, mergedArgs...)
+		if err != nil {
+			return result, fmt.Errorf("pins merged into %s could not be listed: %w", result.Default, err)
+		}
+		for _, ref := range strings.Split(strings.TrimSpace(string(merged)), "\n") {
+			if _, ok := pins[ref]; ok && !prune[ref] {
+				prune[ref] = true
+				result.Merged++
+			}
+		}
+	}
+	if maxAge > 0 {
+		format, err := git(4096, "rev-parse", "--show-ref-format")
+		if err != nil || strings.TrimSpace(string(format)) != "files" {
+			// Only the files backend keeps a reflog this pass can read.
+			result.Undated = len(order) - len(prune)
+		} else {
+			for _, ref := range order {
+				if prune[ref] {
+					continue
+				}
+				created, ok, err := pinCreated(filepath.Join(gitDir, "logs", filepath.FromSlash(ref)))
+				if err != nil {
+					return result, fmt.Errorf("pin %s reflog could not be read: %w", ref, err)
+				}
+				if !ok {
+					result.Undated++
+					continue
+				}
+				if now.Sub(created) > maxAge {
+					prune[ref] = true
+					result.Expired++
+				}
+			}
+		}
+	}
+	if dryRun {
+		return result, nil
+	}
+	var batch bytes.Buffer
+	pending := 0
+	flush := func() error {
+		if pending == 0 {
+			return nil
+		}
+		out, err := boundedexec.RunWithInput(ctx, "", gittool.ReadEnv(), 2*time.Minute, 64<<10, bytes.NewReader(batch.Bytes()), gittool.Path,
+			gittool.ReadArgs("--git-dir", gitDir, "update-ref", "--stdin")...)
+		if err != nil {
+			return fmt.Errorf("pin deletion batch refused: %w %s", err, strings.TrimSpace(string(out)))
+		}
+		result.Pruned += pending
+		batch.Reset()
+		pending = 0
+		return nil
+	}
+	for _, ref := range order {
+		if !prune[ref] {
+			continue
+		}
+		fmt.Fprintf(&batch, "delete %s %s\n", ref, pins[ref])
+		pending++
+		if pending == maxPinDeletesPerBatch {
+			if err := flush(); err != nil {
+				return result, err
+			}
+		}
+	}
+	return result, flush()
+}
+
+func isPin(ref string) bool {
+	for _, prefix := range PinPrefixes {
+		if strings.HasPrefix(ref, prefix) && len(ref) > len(prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// pinCreated reads the timestamp of a reflog's first (creation) entry:
+// "<old> <new> <ident> <unix-seconds> <tz>\t<message>". ok is false when the
+// reflog is absent or empty, or its first entry carries no timestamp.
+func pinCreated(path string) (time.Time, bool, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
+	if !scanner.Scan() {
+		return time.Time{}, false, scanner.Err()
+	}
+	head, _, _ := strings.Cut(scanner.Text(), "\t")
+	fields := strings.Fields(head)
+	if len(fields) < 2 {
+		return time.Time{}, false, nil
+	}
+	seconds, err := strconv.ParseInt(fields[len(fields)-2], 10, 64)
+	if err != nil {
+		return time.Time{}, false, nil
+	}
+	return time.Unix(seconds, 0), true, nil
+}

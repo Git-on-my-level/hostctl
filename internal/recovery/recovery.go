@@ -76,6 +76,16 @@ func Enumerate(ctx context.Context, root string) ([]Recovery, int, error) {
 	return found, malformed, nil
 }
 
+// ReadRecovery reads the recovery at path (a bundle's worktree/) exactly as
+// Enumerate would. ok is false when path is not an intact retained recovery.
+func ReadRecovery(path string) (Recovery, bool, error) {
+	rec, ok, err := readBundle(filepath.Dir(path))
+	if err != nil || !ok || rec.Path != path {
+		return Recovery{}, false, err
+	}
+	return rec, true, nil
+}
+
 // readBundle returns ok=false for an ordinary (patch-only) bundle and a
 // Recovery with an empty Path for a bundle whose worktree/ is present but
 // whose marker or manifest is not exactly as salvage writes it.

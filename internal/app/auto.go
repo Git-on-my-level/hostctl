@@ -11,6 +11,7 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/lock"
 	"hostctl/internal/maintenance"
+	"hostctl/internal/recovery"
 	storageeval "hostctl/internal/storage/eval"
 	storageplan "hostctl/internal/storage/plan"
 )
@@ -42,6 +43,7 @@ type autoResult struct {
 	Summary             mutatingApplySummary        `json:"summary"`
 	Effectiveness       applyEffectiveness          `json:"effectiveness"`
 	CapabilityEvidence  autoCapabilityEvidence      `json:"capability_evidence"`
+	PinRetention        []recovery.PinPrune         `json:"pin_retention,omitempty"`
 }
 
 type autoCapabilityEvidence struct {
@@ -341,6 +343,11 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 				result.NextAction = "inspect_no_progress"
 			}
 		}
+	}
+	if !result.DryRun && (exit == contract.ExitOK || exit == contract.ExitPartial) && !result.MutationUncertain {
+		var pinWarnings []contract.Message
+		result.PinRetention, pinWarnings = prunePrescribedPins(source.Storage, a.Now())
+		envelope.Warnings = append(envelope.Warnings, pinWarnings...)
 	}
 	envelope.Result = result
 	freeBefore = &result.Effectiveness.FreeBytesBefore

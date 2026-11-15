@@ -877,7 +877,7 @@ func recoveryActionAuthorized(authorizations []storageplan.RecoveryAuthorization
 		}
 		switch action.Scope {
 		case storageplan.ScopeRecovery:
-			if auth.Decision == "reclaim" && auth.Recovery == action.Path {
+			if (auth.Decision == "reclaim" || auth.Decision == "compact") && auth.Recovery == action.Path {
 				return true
 			}
 		case storageplan.ScopeRecoveryArtifact:

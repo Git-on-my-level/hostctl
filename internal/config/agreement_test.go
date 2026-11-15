@@ -882,6 +882,9 @@ func TestRecoveryReviewConfigAgreement(t *testing.T) {
 		{name: "zero_age", mutate: func(r map[string]any) { r["decision_max_age_hours"] = 0 }},
 		{name: "long_age", mutate: func(r map[string]any) { r["decision_max_age_hours"] = 169 }},
 		{name: "without_salvage", mutate: func(map[string]any) {}, withoutSalvage: true},
+		{name: "compact_bounds", mutate: func(r map[string]any) { r["compact_after_hours"] = 8760 }, valid: true},
+		{name: "compact_zero", mutate: func(r map[string]any) { r["compact_after_hours"] = 0 }},
+		{name: "compact_long", mutate: func(r map[string]any) { r["compact_after_hours"] = 8761 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var doc map[string]any
@@ -897,6 +900,49 @@ func TestRecoveryReviewConfigAgreement(t *testing.T) {
 					delete(destroy, "salvage")
 					delete(destroy, "salvage_root")
 				}
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagnostics := goVerdict(data)
+			ga := len(diagnostics) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, diagnostics)
+			}
+		})
+	}
+}
+
+func TestPinRetentionConfigAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		value map[string]any
+		valid bool
+	}{
+		{name: "minimal", value: map[string]any{"repositories": []any{"/repo/.git"}}, valid: true},
+		{name: "full", value: map[string]any{"repositories": []any{"/repo/.git", "/other/.git"}, "remote": "upstream", "max_age_hours": 2160}, valid: true},
+		{name: "bounds", value: map[string]any{"repositories": []any{"/repo/.git"}, "max_age_hours": 87600}, valid: true},
+		{name: "no_repositories", value: map[string]any{"repositories": []any{}}},
+		{name: "relative_repository", value: map[string]any{"repositories": []any{"repo/.git"}}},
+		{name: "duplicate_repository", value: map[string]any{"repositories": []any{"/repo/.git", "/repo/.git"}}},
+		{name: "bad_remote", value: map[string]any{"repositories": []any{"/repo/.git"}, "remote": "a/b"}},
+		{name: "short_age", value: map[string]any{"repositories": []any{"/repo/.git"}, "max_age_hours": 167}},
+		{name: "long_age", value: map[string]any{"repositories": []any{"/repo/.git"}, "max_age_hours": 87601}},
+		{name: "unknown_member", value: map[string]any{"repositories": []any{"/repo/.git"}, "all": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				raw.(map[string]any)["destroy"].(map[string]any)["pin_retention"] = tc.value
 			}
 			data, err := json.Marshal(doc)
 			if err != nil {

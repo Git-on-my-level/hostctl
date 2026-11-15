@@ -170,6 +170,11 @@
       "meaning": "A prescribed ignored, untracked regenerable directory inside a retained recovery was removed.",
       "remediation": "Inspect the applied journal outcome and its exact target; this does not authorize removing the retained recovery itself."
     },
+    "recovery_compacted": {
+      "kind": "action_reason",
+      "meaning": "A retained recovery's worktree was removed under compact_after_hours because its bundle provably held the same HEAD, tracked patch, deletions, untracked files and non-regenerable ignored files; HEAD stays reachable.",
+      "remediation": "Restore from the bundle with its manifest's restore command; the HEAD is reachable from a ref or refs/hostctl/recovered/<bundle>."
+    },
     "recovery_authorized": {
       "kind": "action_reason",
       "meaning": "An unchanged retained recovery was removed under its recorded attributable reclaim decision.",
@@ -1450,6 +1455,11 @@
       "kind": "warning",
       "meaning": "A mutating storage apply completed removals, but its reclaimed-byte accounting and observed free-space change disagree beyond tolerance. A positive estimated_measurements count labels accounting as a lower bound; in that case only a lower bound exceeding observed reclaim produces this warning. On copy-on-write filesystems clones, purgeable space, snapshots, and concurrent writers move these numbers independently.",
       "remediation": "Read both byte counts and estimated_measurements; a positive count means measured_reclaimed_bytes is a lower bound. Verify free space independently if the observed number matters, and treat the journal as the record of what was removed, not of what became free."
+    },
+    "pin_retention_incomplete": {
+      "kind": "warning",
+      "meaning": "storage auto could not finish pruning recovery pins in one repository named by destroy.pin_retention: the pins or the remote default branch could not be read, or a deletion batch was refused because a pin moved. Pins not yet deleted are kept.",
+      "remediation": "Read details.repository and details.error. A moved pin clears on the next run; an unreadable repository must be fixed or removed from the prescription."
     },
     "recovery_review_incomplete": {
       "kind": "warning",
