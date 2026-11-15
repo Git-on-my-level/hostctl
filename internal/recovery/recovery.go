@@ -108,6 +108,11 @@ func readBundle(bundle string) (Recovery, bool, error) {
 	path := filepath.Join(bundle, "worktree")
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		// An interrupted compaction is counted, never mistaken for a
+		// finished patch bundle.
+		if _, qerr := os.Lstat(filepath.Join(bundle, vcs.CompactingWorktreeName)); !errors.Is(qerr, fs.ErrNotExist) {
+			return malformed, true, nil
+		}
 		// Salvage marks every bundle; only one holding worktree/ is a recovery.
 		return Recovery{}, false, nil
 	}

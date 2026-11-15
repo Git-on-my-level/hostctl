@@ -791,7 +791,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									doRemove = func(path string) error { return recovery.Remove(removeCtx, path) }
 									if review, compact := plannedCompaction(current, artifact, action); compact {
 										doRemove = func(path string) error {
-											return recovery.Compact(removeCtx, path, review.RegenerableNames, a.Now(), time.Duration(review.CompactAfterHours)*time.Hour)
+											return recovery.Compact(removeCtx, path, review.RegenerableNames, a.Now(), time.Duration(review.CompactAfterHours)*time.Hour, a.compactionQuiescent(removeCtx))
 										}
 									}
 								}

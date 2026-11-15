@@ -86,7 +86,7 @@ func TestCompactRemovesProvablyCoveredRecovery(t *testing.T) {
 	if err := ProveLossless(ctx, mustRecovery(t, fx.recovery), compactNames, compactNow, 24*time.Hour); err != nil {
 		t.Fatalf("covered recovery refused: %v", err)
 	}
-	if err := Compact(ctx, fx.recovery, compactNames, compactNow, 24*time.Hour); err != nil {
+	if err := Compact(ctx, fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(fx.recovery); !errors.Is(err, os.ErrNotExist) {
@@ -178,7 +178,7 @@ func TestCompactRefusesAnythingTheBundleDoesNotHold(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fx := newCompactable(t)
 			mutate(t, fx)
-			err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour)
+			err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil)
 			if err == nil {
 				t.Fatal("compaction succeeded")
 			}
@@ -227,7 +227,7 @@ func TestCompactPinsReflogOnlyCommits(t *testing.T) {
 	if err != nil || len(tips) != 1 || tips[0] != orphan {
 		t.Fatalf("reflog-only commits = %v %v, want [%s]", tips, err, orphan)
 	}
-	if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour); err != nil {
+	if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err != nil {
 		t.Fatal(err)
 	}
 	pin := "refs/hostctl/recovered-reflog/" + filepath.Base(fx.bundle) + "/" + orphan
@@ -245,7 +245,7 @@ func TestCompactRefusesWhatABundleCannotRestore(t *testing.T) {
 		if err := os.Chmod(filepath.Join(fx.recovery, ".brief.md"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "executable") {
+		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err == nil || !strings.Contains(err.Error(), "executable") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -254,7 +254,7 @@ func TestCompactRefusesWhatABundleCannotRestore(t *testing.T) {
 		if err := os.Chmod(filepath.Join(fx.recovery, ".env.local"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "executable") {
+		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err == nil || !strings.Contains(err.Error(), "executable") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -269,7 +269,7 @@ func TestCompactRefusesWhatABundleCannotRestore(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(fx.bundle, "manifest.json"), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "twice") {
+		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err == nil || !strings.Contains(err.Error(), "twice") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -322,7 +322,7 @@ func TestCompactMovesBackWhenTheQuarantineProofFails(t *testing.T) {
 		}
 	}
 	defer func() { afterQuarantine = nil }()
-	err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour)
+	err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil)
 	if err == nil || !strings.Contains(err.Error(), "changed during compaction") {
 		t.Fatalf("err = %v", err)
 	}
@@ -337,5 +337,54 @@ func TestCompactMovesBackWhenTheQuarantineProofFails(t *testing.T) {
 	}
 	if _, ok, err := ReadRecovery(fx.recovery); err != nil || !ok {
 		t.Fatalf("restored tree is not a recovery again: %v %v", ok, err)
+	}
+}
+
+// The pre-removal hook (apply's open-handle probe) runs on the quarantined
+// tree; a refusal moves the tree back intact.
+func TestCompactBeforeRemoveRefusalMovesTreeBack(t *testing.T) {
+	fx := newCompactable(t)
+	var probed string
+	err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, func(path string) error {
+		probed = path
+		return errors.New("open_handle_present")
+	})
+	if err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Fatalf("err = %v", err)
+	}
+	if probed != filepath.Join(fx.bundle, CompactingName) {
+		t.Fatalf("probe ran on %q, want the quarantine", probed)
+	}
+	if _, ok, err := ReadRecovery(fx.recovery); err != nil || !ok {
+		t.Fatalf("tree not restored as a recovery: %v %v", ok, err)
+	}
+}
+
+// An interrupted compaction is never an expirable patch bundle nor silently
+// skipped: expiry refuses it and enumeration counts it as malformed.
+func TestInterruptedCompactionIsProtected(t *testing.T) {
+	fx := newCompactable(t)
+	common := git(t, fx.recovery, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	git(t, fx.repo, "--git-dir", common, "worktree", "move", fx.recovery, filepath.Join(fx.bundle, CompactingName))
+	if err := vcs.CheckRetainedRecoveryWithContext(context.Background(), fx.bundle, vcs.RecoveryCheck{ExpireBundle: true}); err == nil {
+		t.Fatal("bundle with an interrupted compaction may expire")
+	}
+	recs, malformed, err := Enumerate(context.Background(), filepath.Dir(fx.bundle))
+	if err != nil || len(recs) != 0 || malformed != 1 {
+		t.Fatalf("enumerate = %v malformed=%d err=%v", recs, malformed, err)
+	}
+}
+
+func TestProofRefusesTreesWithSubmodules(t *testing.T) {
+	fx := newCompactable(t)
+	if err := os.WriteFile(filepath.Join(fx.repo, ".git", "info", "exclude"), []byte(".gitmodules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx.recovery, ".gitmodules"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := ProveLossless(context.Background(), mustRecovery(t, fx.recovery), compactNames, compactNow, 24*time.Hour)
+	if err == nil || !strings.Contains(err.Error(), "submodules") {
+		t.Fatalf("err = %v", err)
 	}
 }

@@ -2605,8 +2605,10 @@ recovery that fails any of them falls back to strip-then-ask unchanged:
 - no merge, rebase, cherry-pick, revert, sequencer or bisect state is in the
   worktree's admin directory, and it has no `refs/worktree/`, `refs/bisect/`
   or `refs/rewritten/` refs;
-- no submodule is reported changed (`git status --porcelain=v2
-  --ignore-submodules=none`): salvage captures the superproject only;
+- the tree has no `.gitmodules` (`git worktree move` cannot relocate a tree
+  with submodules), and no submodule is reported changed
+  (`git status --porcelain=v2 --ignore-submodules=none`): salvage captures
+  the superproject only;
 - the worktree's own HEAD reflog reaches at most 256 commits that no branch,
   tag, remote or hostctl ref reaches;
 - re-capturing the tree exactly as salvage does yields the manifest's HEAD,
@@ -2633,8 +2635,11 @@ as a reclaim does. It then pins each reflog-only commit as
 that addresses it by path no longer reaches it. It proves losslessness again
 there, requiring no unpinned reflog-only commit, and only then runs
 `git worktree remove --force --force`. If that proof fails, the tree is moved
-back. A process already holding a descriptor inside the tree is the open-handle
-probe's to refuse. The proof, not a clean status, licenses discarding the local
+back. Immediately before removal, apply's open-handle probe runs again on the
+quarantined tree and its registration; a refusal moves the tree back. The
+remaining exposure is a descriptor opened in the instant between that probe
+and removal. A bundle holding `.compacting-worktree` records an interrupted
+compaction: bundle expiry refuses it and enumeration counts it as malformed. The proof, not a clean status, licenses discarding the local
 changes: the patch, deletions and copies are in the bundle. The bundle keeps its
 marker, as after a reclaim.
 
@@ -2701,7 +2706,9 @@ under the same lock, each repository's refs under `refs/hostctl/reclaimed/`,
 `refs/hostctl/recovered/` and `refs/hostctl/recovered-reflog/` are read. No
 other ref is read or deleted. The default branch is the remote's live
 advertisement (`git ls-remote --symref <remote> HEAD`), never the local
-tracking ref, which a force-push can leave stale. When that cannot be read or
+tracking ref, which a force-push can leave stale. It is read with stored
+credentials only (no askpass, credential-manager UI or interactive SSH), and
+every local read forbids a partial clone's lazy fetch. When that cannot be read or
 its commit is not present locally, the merged rule is skipped. Otherwise a pin
 whose commit that live commit contains is redundant and pruned. With
 `max_age_hours`, a pin whose reflog's first entry is older is pruned. A pin

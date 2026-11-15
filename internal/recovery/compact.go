@@ -84,6 +84,13 @@ func proveAt(ctx context.Context, rec Recovery, regenerableNames []string, now t
 	if len(bytes.TrimSpace(refs)) != 0 {
 		return nil, errors.New("the worktree has per-worktree refs")
 	}
+	// git worktree move refuses any tree with submodules, so compaction
+	// cannot quarantine one; refuse it here rather than plan it every run.
+	if _, err := os.Lstat(filepath.Join(rec.Path, ".gitmodules")); err == nil {
+		return nil, errors.New("the worktree has submodules, which compaction cannot move aside")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf(".gitmodules could not be read: %w", err)
+	}
 	if err := refuseChangedSubmodules(ctx, rec.Path); err != nil {
 		return nil, err
 	}
@@ -277,7 +284,12 @@ func insideAny(path string, dirs map[string]bool) bool {
 // manifest; with no worktree/ it is an ordinary patch bundle. A process that
 // already holds a descriptor inside the tree is apply's open-handle probe's
 // to refuse; it is not re-checked here.
-func Compact(ctx context.Context, recovery string, regenerableNames []string, now time.Time, minAge time.Duration) error {
+//
+// beforeRemove, when set, runs on the quarantined tree after the final proof
+// and immediately before removal; apply passes its open-handle probe so a
+// descriptor opened after its earlier check still refuses. What it cannot
+// see is a descriptor opened in the instant between that probe and removal.
+func Compact(ctx context.Context, recovery string, regenerableNames []string, now time.Time, minAge time.Duration, beforeRemove func(string) error) error {
 	bundle := filepath.Dir(recovery)
 	rec, ok, err := readBundle(bundle)
 	if err != nil {
@@ -338,6 +350,14 @@ func Compact(ctx context.Context, recovery string, regenerableNames []string, no
 		}
 		return fmt.Errorf("the tree changed during compaction; recovery kept: %w", err)
 	}
+	if beforeRemove != nil {
+		if err := beforeRemove(quarantine); err != nil {
+			if backErr := worktreeGit("move", "--", quarantine, recovery); backErr != nil {
+				return fmt.Errorf("the tree is in use (%v) and could not be moved back; it is kept at %s: %w", err, quarantine, backErr)
+			}
+			return fmt.Errorf("the tree is in use; recovery kept: %w", err)
+		}
+	}
 	if err := worktreeGit("remove", "--force", "--force", "--", quarantine); err != nil {
 		return fmt.Errorf("git worktree remove refused; tree kept at %s: %w", quarantine, err)
 	}
@@ -349,7 +369,7 @@ var afterQuarantine func(string)
 
 // CompactingName is the quarantine a compaction moves worktree/ to inside its
 // bundle before the final proof and removal.
-const CompactingName = ".compacting-worktree"
+const CompactingName = vcs.CompactingWorktreeName
 
 // pinReflogCommits creates refs/hostctl/recovered-reflog/<bundle>/<oid> for
 // each reflog-only commit, creation only, in one atomic transaction.

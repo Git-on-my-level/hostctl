@@ -52,7 +52,7 @@ type PinPrune struct {
 func PrunePins(ctx context.Context, gitDir, remote string, maxAge time.Duration, now time.Time, dryRun bool) (PinPrune, error) {
 	result := PinPrune{Repository: gitDir}
 	git := func(limit int, args ...string) ([]byte, error) {
-		return boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), 2*time.Minute, limit, gittool.Path,
+		return boundedexec.RunWithOutputLimit(ctx, "", localOnlyEnv(), 2*time.Minute, limit, gittool.Path,
 			gittool.ReadArgs(append([]string{"--git-dir", gitDir}, args...)...)...)
 	}
 	listArgs := append([]string{"for-each-ref", "--format=%(objectname) %(refname)"}, PinPrefixes...)
@@ -132,7 +132,7 @@ func PrunePins(ctx context.Context, gitDir, remote string, maxAge time.Duration,
 		if pending == 0 {
 			return nil
 		}
-		out, err := boundedexec.RunWithInput(ctx, "", gittool.ReadEnv(), 2*time.Minute, 64<<10, bytes.NewReader(batch.Bytes()), gittool.Path,
+		out, err := boundedexec.RunWithInput(ctx, "", localOnlyEnv(), 2*time.Minute, 64<<10, bytes.NewReader(batch.Bytes()), gittool.Path,
 			gittool.ReadArgs("--git-dir", gitDir, "update-ref", "--stdin")...)
 		if err != nil {
 			return fmt.Errorf("pin deletion batch refused: %w %s", err, strings.TrimSpace(string(out)))
@@ -160,7 +160,7 @@ func PrunePins(ctx context.Context, gitDir, remote string, maxAge time.Duration,
 // liveDefaultTip reads the remote's advertised HEAD symref and commit. Any
 // failure or ambiguity returns empty strings, which disables the merged rule.
 func liveDefaultTip(ctx context.Context, gitDir, remote string) (commit, ref string) {
-	out, err := boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), time.Minute, 64<<10, gittool.Path,
+	out, err := boundedexec.RunWithOutputLimit(ctx, "", noninteractiveRemoteEnv(), time.Minute, 64<<10, gittool.Path,
 		gittool.ReadArgs("--git-dir", gitDir, "ls-remote", "--symref", remote, "HEAD")...)
 	if err != nil {
 		return "", ""
@@ -178,6 +178,21 @@ func liveDefaultTip(ctx context.Context, gitDir, remote string) (commit, ref str
 		return "", ""
 	}
 	return commit, ref
+}
+
+// localOnlyEnv forbids a partial clone from fetching a missing object, so
+// "present locally" means present, and every pin read stays on this host.
+func localOnlyEnv() []string {
+	return append(gittool.ReadEnv(), "GIT_NO_LAZY_FETCH=1")
+}
+
+// noninteractiveRemoteEnv lets ls-remote use stored credentials but never
+// ask for one: no terminal prompt, askpass program, credential-manager UI or
+// interactive SSH.
+func noninteractiveRemoteEnv() []string {
+	return append(localOnlyEnv(),
+		"GIT_ASKPASS=/usr/bin/false", "SSH_ASKPASS=/usr/bin/false", "SSH_ASKPASS_REQUIRE=never",
+		"GCM_INTERACTIVE=never", "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 }
 
 func isPin(ref string) bool {

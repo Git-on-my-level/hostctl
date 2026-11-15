@@ -114,7 +114,7 @@ func TestRecoveryCompactVerdictAndDispatch(t *testing.T) {
 		})
 	}
 
-	if err := recovery.Compact(context.Background(), f.recovery, f.class.Destroy.RecoveryReview.RegenerableNames, now, 24*time.Hour); err != nil {
+	if err := recovery.Compact(context.Background(), f.recovery, f.class.Destroy.RecoveryReview.RegenerableNames, now, 24*time.Hour, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(f.recovery); !os.IsNotExist(err) {

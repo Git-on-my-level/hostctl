@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -145,6 +147,23 @@ func (a *App) recoveryCompactVerdict(ctx context.Context, review config.Recovery
 		}
 	}
 	return applySafetyVerdict{safe: true, reason: "recovery_compacted: bundle provably holds everything in " + strings.TrimSuffix(root, "/worktree")}
+}
+
+// compactionQuiescent re-probes open handles on a quarantined tree and its
+// registration immediately before compaction removes it.
+func (a *App) compactionQuiescent(ctx context.Context) func(string) error {
+	return func(path string) error {
+		admin, err := vcs.AdminDirContext(ctx, path)
+		if err != nil {
+			return fmt.Errorf("registration could not be read: %w", err)
+		}
+		for _, probe := range []string{path, admin} {
+			if verdict := a.recoveryOpenHandles(ctx, probe); !verdict.safe {
+				return errors.New(verdict.reason)
+			}
+		}
+		return nil
+	}
 }
 
 func (a *App) recoveryOpenHandles(ctx context.Context, path string) applySafetyVerdict {
