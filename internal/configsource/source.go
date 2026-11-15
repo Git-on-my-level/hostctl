@@ -229,7 +229,22 @@ func updateHeld(ctx context.Context, paths Paths, now time.Time) (Status, error)
 		return Status{}, err
 	}
 	if status.CheckoutClean == nil || !*status.CheckoutClean {
-		return Status{}, &Error{Code: "config_source_checkout_dirty", Message: "managed checkout is dirty; inspect and restore it instead of clobbering local edits", Refusal: true}
+		recovered, err := recoverInterruptedActivation(ctx, paths, status.CheckoutCommit)
+		if err != nil {
+			return Status{}, updateTimeout(err)
+		}
+		if !recovered {
+			return Status{}, &Error{Code: "config_source_checkout_dirty", Message: "managed checkout is dirty; inspect and restore it instead of clobbering local edits", Refusal: true}
+		}
+		status = InspectContext(ctx, paths, nil)
+		if err := updateTimeout(ctx.Err()); err != nil {
+			return Status{}, err
+		}
+		if status.CheckoutClean == nil || !*status.CheckoutClean {
+			return Status{}, &Error{Code: "config_source_checkout_dirty", Message: "managed checkout is still dirty after recovering an interrupted activation", Refusal: true}
+		}
+	} else if err := clearActivationJournal(paths); err != nil {
+		return Status{}, err
 	}
 	if status.CheckoutCommit == nil {
 		return Status{}, &Error{Code: "config_source_checkout_invalid", Message: "managed checkout commit could not be verified", Refusal: true}
@@ -251,7 +266,7 @@ func updateHeld(ctx context.Context, paths Paths, now time.Time) (Status, error)
 		return Status{}, &Error{Code: "config_source_non_fast_forward", Message: "reviewed ref does not fast-forward the managed checkout", Refusal: true, Err: err}
 	}
 	if commit != *status.CheckoutCommit {
-		if err := runGit(ctx, paths.Checkout, "checkout", "--detach", commit); err != nil {
+		if err := activate(ctx, paths, *status.CheckoutCommit, commit); err != nil {
 			return Status{}, updateTimeout(fmt.Errorf("activate fetched commit: %w", err))
 		}
 	}
@@ -271,6 +286,151 @@ func updateHeld(ctx context.Context, paths Paths, now time.Time) (Status, error)
 		return Status{}, &Error{Code: "config_source_checkout_untrusted", Message: "updated checkout did not pass final provenance verification", Refusal: true}
 	}
 	return result, nil
+}
+
+// activationJournal records an in-place checkout before it starts. If the
+// checkout dies mid-write (killed, timed out, disk full) the managed checkout
+// is left half-written with a stale index.lock. Without the journal that state
+// is indistinguishable from a local edit, so every later update refused it and
+// storage auto refused on the dirty config: on m5-mbp that blocked all reclaim
+// for 13 hours while the disk filled (2026-11-14 21:30Z).
+type activationJournal struct {
+	From      string `json:"from"`
+	To        string `json:"to"`
+	StartedAt string `json:"started_at"`
+}
+
+const activationJournalName = "activation.json"
+
+// activationTimeout bounds the in-place checkout separately from the shared
+// update deadline: a fetch that used most of that deadline must not leave the
+// checkout too little time to finish writing files.
+var activationTimeout = 5 * time.Minute
+
+func activationJournalPath(paths Paths) string {
+	return filepath.Join(paths.Base, activationJournalName)
+}
+
+func activate(ctx context.Context, paths Paths, from, to string) error {
+	data, err := json.Marshal(activationJournal{From: from, To: to, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(paths.Base, activationJournalPath(paths), append(data, '\n')); err != nil {
+		return fmt.Errorf("record activation journal: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Once files start changing, finish the checkout even if the caller's
+	// deadline passes; its own bound still applies.
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activationTimeout)
+	defer cancel()
+	if _, err := gitActivationExec(actx, paths.Checkout, "checkout", "--detach", to); err != nil {
+		return err
+	}
+	return clearActivationJournal(paths)
+}
+
+func clearActivationJournal(paths Paths) error {
+	if err := os.Remove(activationJournalPath(paths)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("clear activation journal: %w", err)
+	}
+	return nil
+}
+
+// recoverInterruptedActivation restores the checkout to the journal's From
+// commit when, and only when, the dirt is exactly what an interrupted
+// From->To checkout could have written: HEAD is still From and every dirty
+// path changes between From and To. Any other dirt is treated as a local edit
+// and left for a human (returns false).
+func recoverInterruptedActivation(ctx context.Context, paths Paths, head *string) (bool, error) {
+	raw, err := os.ReadFile(activationJournalPath(paths))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read activation journal: %w", err)
+	}
+	var journal activationJournal
+	if err := json.Unmarshal(raw, &journal); err != nil || journal.From == "" || journal.To == "" {
+		return false, nil
+	}
+	if head == nil || *head != journal.From {
+		return false, nil
+	}
+	changed, err := gitCombined(ctx, paths.Checkout, "diff", "--name-only", "--no-renames", "-z", journal.From, journal.To)
+	if err != nil {
+		// To is not available locally: the dirt cannot be attributed to the
+		// activation, so leave it for a human as before.
+		return false, nil
+	}
+	allowed := map[string]bool{}
+	for _, p := range strings.Split(changed, "\x00") {
+		if p != "" {
+			allowed[p] = true
+		}
+	}
+	dirty, err := gitCombined(ctx, paths.Checkout, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+	if err != nil {
+		return false, fmt.Errorf("list dirty paths: %w", err)
+	}
+	sawDirty := false
+	for _, entry := range strings.Split(dirty, "\x00") {
+		if len(entry) < 4 {
+			continue
+		}
+		sawDirty = true
+		if !allowed[entry[3:]] {
+			return false, nil
+		}
+	}
+	if !sawDirty {
+		return false, nil
+	}
+	// The update lock is held, so no hostctl git runs here; a lock left by
+	// the killed checkout is stale.
+	lock := filepath.Join(paths.Checkout, ".git", "index.lock")
+	if err := os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("remove stale index lock: %w", err)
+	}
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activationTimeout)
+	defer cancel()
+	if _, err := gitActivationExec(actx, paths.Checkout, "checkout", "--force", "--detach", journal.From); err != nil {
+		return false, fmt.Errorf("restore interrupted activation: %w", err)
+	}
+	if _, err := gitActivationExec(actx, paths.Checkout, "clean", "-f", "--", "."); err != nil {
+		return false, fmt.Errorf("clean interrupted activation: %w", err)
+	}
+	if err := clearActivationJournal(paths); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func writeFileAtomic(dir, dest string, data []byte) error {
+	tmp, err := os.CreateTemp(dir, ".activation-")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, dest)
 }
 
 func Inspect(paths Paths, liveHostID *string) Status {
@@ -741,11 +901,21 @@ func gitCombined(ctx context.Context, dir string, args ...string) (string, error
 }
 
 func execGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return execGitBounded(ctx, 30*time.Second, dir, args...)
+}
+
+// gitActivationExec runs the in-place checkout with the activation bound
+// instead of the 30s probe bound. A test seam like gitExec.
+var gitActivationExec = func(ctx context.Context, dir string, args ...string) (string, error) {
+	return execGitBounded(ctx, activationTimeout, dir, args...)
+}
+
+func execGitBounded(ctx context.Context, bound time.Duration, dir string, args ...string) (string, error) {
 	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
 	if dir != "" {
 		base = append(base, "-C", dir)
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 30*time.Second, gittool.Path, append(base, args...)...)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), bound, gittool.Path, append(base, args...)...)
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
