@@ -2605,10 +2605,17 @@ recovery that fails any of them falls back to strip-then-ask unchanged:
 - no merge, rebase, cherry-pick, revert, sequencer or bisect state is in the
   worktree's admin directory, and it has no `refs/worktree/`, `refs/bisect/`
   or `refs/rewritten/` refs;
+- no submodule is reported changed (`git status --porcelain=v2
+  --ignore-submodules=none`): salvage captures the superproject only;
+- the worktree's own HEAD reflog reaches at most 256 commits that no branch,
+  tag, remote or hostctl ref reaches;
 - re-capturing the tree exactly as salvage does yields the manifest's HEAD,
   a byte-identical tracked patch, the same deleted paths, and the same
-  untracked files with the same digests; the bundle's `tracked.patch` and
-  every `untracked/` copy read back with the manifest digests;
+  untracked files with the same digests, compared as sets with no duplicate
+  manifest paths; the bundle's `tracked.patch` and every `untracked/` copy
+  read back with the manifest digests;
+- no bundled untracked or ignored file is executable, because the bundle
+  stores bytes, not modes;
 - every ignored entry outside a regenerable artifact is a regular file listed
   in the manifest's `ignored` with the live file's digest, and its `ignored/`
   copy reads back. A symlink, socket, nested repository, or any ignored file
@@ -2619,11 +2626,17 @@ The plan records a `recovery` action whose authorization has decision
 recovery's state digest. No strip is planned beside it. Apply requires the
 class to still prescribe `compact_after_hours`, the state digest to be
 unchanged, the proof to hold again, and no open handle on the tree or its
-registration. The removal proves losslessness once more, pins HEAD exactly as
-a reclaim does, and then runs `git worktree remove --force --force`. The proof,
-not a clean status, licenses discarding the local changes: the patch,
-deletions and copies are in the bundle. The bundle keeps its marker, as after
-a reclaim.
+registration. The removal proves losslessness once more and pins HEAD exactly
+as a reclaim does. It then pins each reflog-only commit as
+`refs/hostctl/recovered-reflog/<bundle>/<commit>`, and moves the tree with
+`git worktree move` to `.compacting-worktree` inside its bundle, so a writer
+that addresses it by path no longer reaches it. It proves losslessness again
+there, requiring no unpinned reflog-only commit, and only then runs
+`git worktree remove --force --force`. If that proof fails, the tree is moved
+back. A process already holding a descriptor inside the tree is the open-handle
+probe's to refuse. The proof, not a clean status, licenses discarding the local
+changes: the patch, deletions and copies are in the bundle. The bundle keeps its
+marker, as after a reclaim.
 
 Successful recovery outcomes preserve `recovery_artifact:`,
 `recovery_authorized:` or `recovery_compacted:` in their action reason and
@@ -2676,7 +2689,7 @@ subprocess with a closed result vocabulary, and no GUI approval is involved.
 **Pin retention.** A whole-worktree class MAY declare `destroy.pin_retention`:
 
 - `repositories` — 1 to 32 canonical absolute Git directories whose pins it
-  prunes.
+  prunes. Only a whole-worktree `worktree_reclaim` class may declare it.
 - `remote` (default `origin`) — the remote whose `refs/remotes/<remote>/HEAD`
   names the default branch.
 - `max_age_hours` (168–87600, omitted = off) — pin age past which a pin is
@@ -2684,9 +2697,13 @@ subprocess with a closed result vocabulary, and no GUI approval is involved.
   retention, because a bundle's restore names the pinned HEAD.
 
 After a mutating `storage auto` apply that is neither refused nor uncertain,
-under the same lock, each repository's refs under `refs/hostctl/reclaimed/`
-and `refs/hostctl/recovered/` are read. No other ref is read or deleted. A pin
-whose commit the default branch contains is redundant and pruned. With
+under the same lock, each repository's refs under `refs/hostctl/reclaimed/`,
+`refs/hostctl/recovered/` and `refs/hostctl/recovered-reflog/` are read. No
+other ref is read or deleted. The default branch is the remote's live
+advertisement (`git ls-remote --symref <remote> HEAD`), never the local
+tracking ref, which a force-push can leave stale. When that cannot be read or
+its commit is not present locally, the merged rule is skipped. Otherwise a pin
+whose commit that live commit contains is redundant and pruned. With
 `max_age_hours`, a pin whose reflog's first entry is older is pruned. A pin
 with no readable reflog is counted `undated` and kept unless redundant. Each
 deletion is compare-and-swap on the commit read, in atomic batches of at most

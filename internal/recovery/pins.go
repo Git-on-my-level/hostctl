@@ -19,7 +19,7 @@ import (
 
 // PinPrefixes are the ref namespaces worktree removal pins HEAD under. Pin
 // pruning never reads or deletes any other ref.
-var PinPrefixes = []string{"refs/hostctl/reclaimed/", "refs/hostctl/recovered/"}
+var PinPrefixes = []string{"refs/hostctl/reclaimed/", "refs/hostctl/recovered/", "refs/hostctl/recovered-reflog/"}
 
 // maxPinDeletesPerBatch bounds one atomic update-ref transaction.
 const maxPinDeletesPerBatch = 500
@@ -37,7 +37,10 @@ type PinPrune struct {
 	Undated int    `json:"undated"`
 	Pruned  int    `json:"pruned"`
 	Default string `json:"default_ref,omitempty"`
-	Error   string `json:"error,omitempty"`
+	// DefaultCommit is the remote's live default-branch commit, read with
+	// ls-remote at prune time.
+	DefaultCommit string `json:"default_commit,omitempty"`
+	Error         string `json:"error,omitempty"`
 }
 
 // PrunePins deletes redundant and expired recovery pins in one Git directory.
@@ -72,11 +75,18 @@ func PrunePins(ctx context.Context, gitDir, remote string, maxAge time.Duration,
 		return result, nil
 	}
 	prune := map[string]bool{}
-	if head, err := git(4096, "symbolic-ref", "-q", "refs/remotes/"+remote+"/HEAD"); err == nil {
-		result.Default = strings.TrimSpace(string(head))
+	// Ask the remote, not the local tracking ref: after a force-push a stale
+	// tracking ref can contain a commit the remote no longer has. The live
+	// default-branch commit must already be present locally; otherwise the
+	// merged rule is skipped this run.
+	if tip, ref := liveDefaultTip(ctx, gitDir, remote); tip != "" {
+		if _, err := git(4096, "cat-file", "-e", tip+"^{commit}"); err == nil {
+			result.Default = ref
+			result.DefaultCommit = tip
+		}
 	}
-	if result.Default != "" {
-		mergedArgs := append([]string{"for-each-ref", "--merged", result.Default, "--format=%(refname)"}, PinPrefixes...)
+	if result.DefaultCommit != "" {
+		mergedArgs := append([]string{"for-each-ref", "--merged", result.DefaultCommit, "--format=%(refname)"}, PinPrefixes...)
 		merged, err := git(4<<20, mergedArgs...)
 		if err != nil {
 			return result, fmt.Errorf("pins merged into %s could not be listed: %w", result.Default, err)
@@ -145,6 +155,29 @@ func PrunePins(ctx context.Context, gitDir, remote string, maxAge time.Duration,
 		}
 	}
 	return result, flush()
+}
+
+// liveDefaultTip reads the remote's advertised HEAD symref and commit. Any
+// failure or ambiguity returns empty strings, which disables the merged rule.
+func liveDefaultTip(ctx context.Context, gitDir, remote string) (commit, ref string) {
+	out, err := boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), time.Minute, 64<<10, gittool.Path,
+		gittool.ReadArgs("--git-dir", gitDir, "ls-remote", "--symref", remote, "HEAD")...)
+	if err != nil {
+		return "", ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		switch {
+		case len(fields) == 3 && fields[0] == "ref:" && fields[2] == "HEAD":
+			ref = fields[1]
+		case len(fields) == 2 && fields[1] == "HEAD" && commit == "":
+			commit = fields[0]
+		}
+	}
+	if ref == "" || len(commit) < 40 {
+		return "", ""
+	}
+	return commit, ref
 }
 
 func isPin(ref string) bool {

@@ -209,3 +209,133 @@ func TestCompactIgnoresRegenerableArtifactsAndHonoursAge(t *testing.T) {
 		t.Fatal("compaction proceeded without a prescription")
 	}
 }
+
+// A commit only the worktree's HEAD reflog reaches is pinned before the
+// reflog is discarded with the worktree.
+func TestCompactPinsReflogOnlyCommits(t *testing.T) {
+	fx := newCompactable(t)
+	git(t, fx.recovery, "stash", "-q")
+	if err := os.WriteFile(filepath.Join(fx.recovery, "later.txt"), []byte("later\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, fx.recovery, "add", "later.txt")
+	git(t, fx.recovery, "commit", "-q", "-m", "reflog only")
+	orphan := git(t, fx.recovery, "rev-parse", "HEAD")
+	git(t, fx.recovery, "reset", "-q", "--hard", "HEAD~1")
+	git(t, fx.recovery, "stash", "pop", "-q")
+	tips, err := reflogOnlyCommits(context.Background(), fx.recovery)
+	if err != nil || len(tips) != 1 || tips[0] != orphan {
+		t.Fatalf("reflog-only commits = %v %v, want [%s]", tips, err, orphan)
+	}
+	if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	pin := "refs/hostctl/recovered-reflog/" + filepath.Base(fx.bundle) + "/" + orphan
+	if got := git(t, fx.repo, "rev-parse", pin); got != orphan {
+		t.Fatalf("pin %s = %s", pin, got)
+	}
+	if _, err := os.Lstat(filepath.Join(fx.bundle, CompactingName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("quarantine left behind: %v", err)
+	}
+}
+
+func TestCompactRefusesWhatABundleCannotRestore(t *testing.T) {
+	t.Run("executable untracked file", func(t *testing.T) {
+		fx := newCompactable(t)
+		if err := os.Chmod(filepath.Join(fx.recovery, ".brief.md"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "executable") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("executable ignored file", func(t *testing.T) {
+		fx := newCompactable(t)
+		if err := os.Chmod(filepath.Join(fx.recovery, ".env.local"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "executable") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("duplicate manifest path hides an uncaptured file", func(t *testing.T) {
+		fx := newCompactable(t)
+		if err := os.WriteFile(filepath.Join(fx.recovery, "b.txt"), []byte("b\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec := mustRecovery(t, fx.recovery)
+		rec.Manifest.Untracked = append(rec.Manifest.Untracked, rec.Manifest.Untracked[0])
+		data, _ := json.Marshal(rec.Manifest)
+		if err := os.WriteFile(filepath.Join(fx.bundle, "manifest.json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "twice") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestRefuseChangedSubmodules(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(base, "sub")
+	super := filepath.Join(base, "super")
+	for _, dir := range []string{sub, super} {
+		git(t, base, "init", "-q", "-b", "main", dir)
+		git(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	}
+	if err := os.WriteFile(filepath.Join(sub, "f.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, sub, "add", "f.txt")
+	git(t, sub, "commit", "-q", "-m", "file")
+	git(t, super, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "mod")
+	git(t, super, "commit", "-q", "-m", "add submodule")
+	ctx := context.Background()
+	if err := refuseChangedSubmodules(ctx, super); err != nil {
+		t.Fatalf("clean submodule refused: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(super, "mod", "f.txt"), []byte("edited inside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseChangedSubmodules(ctx, super); err == nil {
+		t.Fatal("modified submodule content accepted")
+	}
+	git(t, filepath.Join(super, "mod"), "checkout", "-q", "--", "f.txt")
+	if err := os.WriteFile(filepath.Join(super, "mod", "new.txt"), []byte("untracked inside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseChangedSubmodules(ctx, super); err == nil {
+		t.Fatal("untracked submodule content accepted")
+	}
+}
+
+// A write that lands after the first proof is caught by the proof on the
+// quarantined tree, and the tree is moved back intact with the write.
+func TestCompactMovesBackWhenTheQuarantineProofFails(t *testing.T) {
+	fx := newCompactable(t)
+	afterQuarantine = func(quarantine string) {
+		if err := os.WriteFile(filepath.Join(quarantine, "late.txt"), []byte("late\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { afterQuarantine = nil }()
+	err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour)
+	if err == nil || !strings.Contains(err.Error(), "changed during compaction") {
+		t.Fatalf("err = %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fx.recovery, "late.txt")); err != nil || string(data) != "late\n" {
+		t.Fatalf("late write not kept in the restored tree: %q %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(fx.bundle, CompactingName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("quarantine left behind: %v", err)
+	}
+	if !strings.Contains(git(t, fx.repo, "worktree", "list"), fx.recovery) {
+		t.Fatal("restored tree is not registered at its recovery path")
+	}
+	if _, ok, err := ReadRecovery(fx.recovery); err != nil || !ok {
+		t.Fatalf("restored tree is not a recovery again: %v %v", ok, err)
+	}
+}

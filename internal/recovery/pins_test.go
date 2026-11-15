@@ -53,7 +53,7 @@ func TestPrunePinsDeletesOnlyMergedOrExpiredPins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dry.Pins != 4 || dry.Merged != 1 || dry.Expired != 1 || dry.Undated != 1 || dry.Pruned != 0 || dry.Default != "refs/remotes/origin/main" {
+	if dry.Pins != 4 || dry.Merged != 1 || dry.Expired != 1 || dry.Undated != 1 || dry.Pruned != 0 || dry.Default != "refs/heads/main" || dry.DefaultCommit != merged {
 		t.Fatalf("dry run = %+v", dry)
 	}
 	if git(t, repo, "for-each-ref", "--count=9", "--format=%(refname)", "refs/hostctl/reclaimed/merged") == "" {
@@ -82,5 +82,35 @@ func TestPrunePinsDeletesOnlyMergedOrExpiredPins(t *testing.T) {
 	noRemote, err := PrunePins(context.Background(), gitDir, "upstream", 0, now, false)
 	if err != nil || noRemote.Pruned != 0 || noRemote.Default != "" {
 		t.Fatalf("missing remote pass = %+v %v", noRemote, err)
+	}
+}
+
+// A stale remote-tracking ref is not evidence: after the remote's default
+// branch is force-pushed away from a commit, a pin on it is kept even though
+// the local refs/remotes/origin/main still contains it.
+func TestPrunePinsUsesLiveRemoteNotStaleTrackingRef(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := filepath.Join(base, "origin.git")
+	repo := filepath.Join(base, "repo")
+	git(t, base, "init", "-q", "--bare", "-b", "main", origin)
+	git(t, base, "clone", "-q", origin, repo)
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	first := git(t, repo, "rev-parse", "HEAD")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "later dropped")
+	dropped := git(t, repo, "rev-parse", "HEAD")
+	git(t, repo, "push", "-q", "origin", "main")
+	git(t, repo, "remote", "set-head", "origin", "main")
+	git(t, repo, "update-ref", "refs/hostctl/reclaimed/dropped", dropped)
+	// Rewrite the remote without updating the local tracking ref.
+	git(t, origin, "update-ref", "refs/heads/main", first)
+	if got := git(t, repo, "rev-parse", "refs/remotes/origin/main"); got != dropped {
+		t.Fatalf("tracking ref unexpectedly refreshed: %s", got)
+	}
+	got, err := PrunePins(context.Background(), filepath.Join(repo, ".git"), "origin", 0, time.Now(), false)
+	if err != nil || got.Merged != 0 || got.Pruned != 0 || got.DefaultCommit != first {
+		t.Fatalf("stale tracking ref pruned a pin: %+v %v", got, err)
 	}
 }

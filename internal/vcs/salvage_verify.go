@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 )
@@ -40,8 +41,28 @@ func VerifySalvageCoversContext(ctx context.Context, worktree, bundle string, ma
 	if !slices.Equal(live, deleted) {
 		return errors.New("deleted paths differ from the bundle")
 	}
-	if len(capture.order) != len(manifest.Untracked) {
+	seen := make(map[string]bool, len(manifest.Untracked))
+	for _, file := range manifest.Untracked {
+		if seen[file.Path] {
+			return fmt.Errorf("manifest lists untracked %s twice", file.Path)
+		}
+		seen[file.Path] = true
+	}
+	if len(capture.order) != len(seen) {
 		return errors.New("untracked files differ from the bundle")
+	}
+	for _, rel := range capture.order {
+		if !seen[rel] {
+			return fmt.Errorf("untracked %s is not in the bundle", rel)
+		}
+		info, err := os.Lstat(filepath.Join(worktree, filepath.FromSlash(rel)))
+		if err != nil {
+			return fmt.Errorf("untracked %s could not be read: %w", rel, err)
+		}
+		if info.Mode().Perm()&0o111 != 0 {
+			// The bundle stores bytes, not modes: a restore would lose the bit.
+			return fmt.Errorf("untracked %s is executable; the bundle cannot restore its mode", rel)
+		}
 	}
 	for _, file := range manifest.Untracked {
 		data, ok := capture.untracked[file.Path]

@@ -37,6 +37,7 @@
               "undated": {"type": "integer", "minimum": 0},
               "pruned": {"type": "integer", "minimum": 0},
               "default_ref": {"type": "string", "minLength": 1},
+              "default_commit": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
               "error": {"type": "string", "minLength": 1}
             }
           }

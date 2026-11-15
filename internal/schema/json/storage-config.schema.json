@@ -156,7 +156,7 @@
               "type": "object", "additionalProperties": false,
               "required": ["repositories"],
               "properties": {
-                "repositories": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "pattern": "^/.+"}},
+                "repositories": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "pattern": "^(/([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+))+$"}},
                 "remote": {"type": "string", "pattern": "^([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+)$"},
                 "max_age_hours": {"type": "integer", "minimum": 168, "maximum": 87600}
               }
@@ -197,6 +197,7 @@
         {"if": {"properties": {"handler": {"const": "worktree_reclaim"}}}, "then": {"required": ["destroy"], "properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "linked_worktrees"}}}}}}}},
         {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["scope"], "properties": {"scope": {"const": "worktree"}}}}}, "then": {"required": ["vcs_synced"]}},
         {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["ignored_copies_of"]}}}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"properties": {"scope": {"const": "worktree"}}}}}},
+        {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["pin_retention"]}}}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"properties": {"scope": {"const": "worktree"}}}}}},
         {"if": {"required": ["destroy"], "properties": {"destroy": {"anyOf": [{"required": ["salvage"]}, {"required": ["salvage_root"]}]}}}, "then": {"required": ["judgment"], "properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"required": ["salvage", "salvage_root"], "properties": {"scope": {"const": "worktree"}}}}}}
       ]
     },
