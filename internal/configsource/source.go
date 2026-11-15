@@ -269,6 +269,12 @@ func updateHeld(ctx context.Context, paths Paths, now time.Time) (Status, error)
 		if err := activate(ctx, paths, *status.CheckoutCommit, commit); err != nil {
 			return Status{}, updateTimeout(fmt.Errorf("activate fetched commit: %w", err))
 		}
+		// The checkout now holds the new commit. Record and verify it even if
+		// the caller's deadline passed meanwhile; otherwise the next update
+		// finds a clean checkout that state never applied and refuses it.
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activationFinishTimeout)
+		defer cancel()
+		ctx = fctx
 	}
 	if err := updateTimeout(ctx.Err()); err != nil {
 		return Status{}, err
@@ -306,6 +312,10 @@ const activationJournalName = "activation.json"
 // update deadline: a fetch that used most of that deadline must not leave the
 // checkout too little time to finish writing files.
 var activationTimeout = 5 * time.Minute
+
+// activationFinishTimeout bounds recording and verifying a completed
+// activation after the caller's deadline.
+var activationFinishTimeout = 60 * time.Second
 
 func activationJournalPath(paths Paths) string {
 	return filepath.Join(paths.Base, activationJournalName)
@@ -381,22 +391,41 @@ func recoverInterruptedActivation(ctx context.Context, paths Paths, head *string
 			continue
 		}
 		sawDirty = true
-		if !allowed[entry[3:]] {
+		path := entry[3:]
+		if !allowed[path] {
+			return false, nil
+		}
+		// The path is one the checkout changes, but a person may have edited
+		// it since. Accept only content the interrupted checkout itself could
+		// have left: absent, the From blob, or a prefix of the To blob (git
+		// writes a file front to back, so a killed write leaves a prefix).
+		ok, err := activationContent(ctx, paths.Checkout, journal, path)
+		if err != nil || !ok {
 			return false, nil
 		}
 	}
 	if !sawDirty {
 		return false, nil
 	}
-	// The update lock is held, so no hostctl git runs here; a lock left by
-	// the killed checkout is stale.
+	// The update lock only serializes hostctl. Another git process may own
+	// index.lock, so remove it only once it is older than any activation
+	// could run; a fresher lock leaves the checkout for the next attempt.
 	lock := filepath.Join(paths.Checkout, ".git", "index.lock")
-	if err := os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Errorf("remove stale index lock: %w", err)
+	if info, err := os.Lstat(lock); err == nil {
+		if time.Since(info.ModTime()) < staleIndexLockAge {
+			return false, nil
+		}
+		if err := os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("remove stale index lock: %w", err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("inspect index lock: %w", err)
 	}
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activationTimeout)
 	defer cancel()
-	if _, err := gitActivationExec(actx, paths.Checkout, "checkout", "--force", "--detach", journal.From); err != nil {
+	// --no-overwrite-ignore: never discard an ignored file in the way; fail
+	// closed instead and leave the checkout for a human.
+	if _, err := gitActivationExec(actx, paths.Checkout, "checkout", "--force", "--no-overwrite-ignore", "--detach", journal.From); err != nil {
 		return false, fmt.Errorf("restore interrupted activation: %w", err)
 	}
 	if _, err := gitActivationExec(actx, paths.Checkout, "clean", "-f", "--", "."); err != nil {
@@ -406,6 +435,51 @@ func recoverInterruptedActivation(ctx context.Context, paths Paths, head *string
 		return false, err
 	}
 	return true, nil
+}
+
+// staleIndexLockAge is how old index.lock must be before recovery treats it
+// as left by a killed process rather than held by a live one.
+var staleIndexLockAge = activationTimeout + time.Minute
+
+// activationContent reports whether the working-tree state of path is one an
+// interrupted From->To checkout could have produced.
+func activationContent(ctx context.Context, checkout string, journal activationJournal, path string) (bool, error) {
+	full := filepath.Join(checkout, filepath.FromSlash(path))
+	info, err := os.Lstat(full)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var content []byte
+	switch {
+	case info.Mode().IsRegular():
+		content, err = os.ReadFile(full)
+	case info.Mode()&fs.ModeSymlink != 0:
+		var target string
+		target, err = os.Readlink(full)
+		content = []byte(target)
+	default:
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	from, fromOK := blobAt(ctx, checkout, journal.From, path)
+	if fromOK && string(content) == from {
+		return true, nil
+	}
+	to, toOK := blobAt(ctx, checkout, journal.To, path)
+	return toOK && strings.HasPrefix(to, string(content)), nil
+}
+
+func blobAt(ctx context.Context, checkout, commit, path string) (string, bool) {
+	out, err := gitCombined(ctx, checkout, "cat-file", "blob", commit+":"+path)
+	if err != nil {
+		return "", false
+	}
+	return out, true
 }
 
 func writeFileAtomic(dir, dest string, data []byte) error {

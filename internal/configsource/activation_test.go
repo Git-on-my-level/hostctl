@@ -36,7 +36,12 @@ func interruptActivation(t *testing.T, paths Paths, remote string) (from, to str
 	if err := os.WriteFile(half, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(paths.Checkout, ".git", "index.lock"), nil, 0o644); err != nil {
+	lock := filepath.Join(paths.Checkout, ".git", "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * staleIndexLockAge)
+	if err := os.Chtimes(lock, old, old); err != nil {
 		t.Fatal(err)
 	}
 	return from, to
@@ -144,5 +149,87 @@ func TestActivationOutlivesSharedDeadline(t *testing.T) {
 	after := Inspect(paths, nil)
 	if after.CheckoutCommit == nil || *after.CheckoutCommit != to || after.CheckoutClean == nil || !*after.CheckoutClean {
 		t.Fatalf("after=%+v want clean at %s", after, to)
+	}
+}
+
+func TestUpdateRefusesHumanEditOnActivationPath(t *testing.T) {
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	remote := newRemote(t, "darwin:ONE")
+	paths := testPaths(filepath.Join(t.TempDir(), "managed"))
+	if _, err := Init(paths, remote, "main", now); err != nil {
+		t.Fatal(err)
+	}
+	interruptActivation(t, paths, remote)
+	// Same path the activation changes, but content git could not have written.
+	edited := filepath.Join(paths.Checkout, "hosts", "fixture", "storage", "ephemeral.json")
+	if err := os.WriteFile(edited, []byte(`{"hand":"edit"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Update(paths, now.Add(time.Hour))
+	var sourceErr *Error
+	if !errors.As(err, &sourceErr) || sourceErr.Code != "config_source_checkout_dirty" {
+		t.Fatalf("err=%T %v want checkout_dirty refusal", err, err)
+	}
+	if got, _ := os.ReadFile(edited); string(got) != `{"hand":"edit"}` {
+		t.Fatalf("human edit discarded: %q", got)
+	}
+}
+
+func TestUpdateLeavesFreshIndexLock(t *testing.T) {
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	remote := newRemote(t, "darwin:ONE")
+	paths := testPaths(filepath.Join(t.TempDir(), "managed"))
+	if _, err := Init(paths, remote, "main", now); err != nil {
+		t.Fatal(err)
+	}
+	interruptActivation(t, paths, remote)
+	// A live git process outside hostctl may hold a fresh lock.
+	lock := filepath.Join(paths.Checkout, ".git", "index.lock")
+	fresh := time.Now()
+	if err := os.Chtimes(lock, fresh, fresh); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Update(paths, now.Add(time.Hour))
+	var sourceErr *Error
+	if !errors.As(err, &sourceErr) || sourceErr.Code != "config_source_checkout_dirty" {
+		t.Fatalf("err=%T %v want checkout_dirty refusal", err, err)
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("fresh lock removed: %v", err)
+	}
+}
+
+func TestUpdateRecordsActivationAfterDeadline(t *testing.T) {
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	remote := newRemote(t, "darwin:ONE")
+	paths := testPaths(filepath.Join(t.TempDir(), "managed"))
+	if _, err := Init(paths, remote, "main", now); err != nil {
+		t.Fatal(err)
+	}
+	writePrescription(t, remote, "darwin:ONE", "next")
+	git(t, remote, "add", ".")
+	git(t, remote, "commit", "-m", "next")
+	orig := gitActivationExec
+	t.Cleanup(func() { gitActivationExec = orig })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gitActivationExec = func(actx context.Context, dir string, args ...string) (string, error) {
+		cancel() // the shared deadline expires while files are being written
+		return orig(actx, dir, args...)
+	}
+	updated, err := UpdateContext(ctx, paths, now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("activation finished but update failed: %v", err)
+	}
+	state, err := readStateContext(context.Background(), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.CheckoutCommit == nil || state.AppliedCommit != *updated.CheckoutCommit {
+		t.Fatalf("applied=%s checkout=%v: activation not recorded", state.AppliedCommit, updated.CheckoutCommit)
+	}
+	gitActivationExec = orig
+	if again, err := Update(paths, now.Add(2*time.Hour)); err != nil || again.State != "ready" {
+		t.Fatalf("later update: %+v %v", again, err)
 	}
 }
