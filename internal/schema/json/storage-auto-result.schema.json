@@ -21,6 +21,27 @@
         "capability_evidence"
       ],
       "properties": {
+        "pin_retention": {
+          "type": "array",
+          "description": "One entry per repository a class's destroy.pin_retention names: pins found, merged into the remote default branch, expired by age, undated (kept), and pruned. Omitted when no class prescribes pin retention.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["class", "repository", "pins", "merged", "expired", "undated", "pruned"],
+            "properties": {
+              "class": {"type": "string", "minLength": 1},
+              "repository": {"type": "string", "pattern": "^/"},
+              "pins": {"type": "integer", "minimum": 0},
+              "merged": {"type": "integer", "minimum": 0},
+              "expired": {"type": "integer", "minimum": 0},
+              "undated": {"type": "integer", "minimum": 0},
+              "pruned": {"type": "integer", "minimum": 0},
+              "default_ref": {"type": "string", "minLength": 1},
+              "default_commit": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+              "error": {"type": "string", "minLength": 1}
+            }
+          }
+        },
         "goal_free_bytes": {
           "type": "integer",
           "minimum": 0

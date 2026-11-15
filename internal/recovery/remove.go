@@ -87,22 +87,8 @@ func Remove(ctx context.Context, recovery string) error {
 	if !ok || rec.Path != recovery {
 		return errors.New("recovery bundle is not intact; recovery kept")
 	}
-	// Removing the worktree must not orphan its commits: HEAD has to stay
-	// reachable from a branch, tag, remote ref or hostctl's own preservation
-	// pin after the worktree is gone.
-	refs, err := boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), 30*time.Second, 4096, gittool.Path,
-		gittool.ReadArgs("-C", recovery, "for-each-ref", "--contains", "HEAD", "--count=1", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes", "refs/hostctl")...)
-	if err != nil {
-		return fmt.Errorf("recovery HEAD reachability could not be read; recovery kept: %w", err)
-	}
-	if len(strings.TrimSpace(string(refs))) == 0 {
-		// Pin HEAD so its commits outlive the worktree, exactly as delivered
-		// removal does. Creation only: an existing ref is never moved.
-		pin := "refs/hostctl/recovered/" + filepath.Base(bundle)
-		if out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 30*time.Second, gittool.Path,
-			gittool.ReadArgs("-C", recovery, "update-ref", "--create-reflog", pin, "HEAD", "")...); err != nil {
-			return fmt.Errorf("recovery HEAD could not be pinned; recovery kept: %w\n%s", err, strings.TrimSpace(string(out)))
-		}
+	if err := pinHead(ctx, recovery, bundle); err != nil {
+		return err
 	}
 	for _, file := range rec.Manifest.Untracked {
 		if err := removeCopied(bundle, recovery, file); err != nil {
@@ -124,6 +110,27 @@ func Remove(ctx context.Context, recovery string) error {
 	if out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 5*time.Minute, gittool.Path,
 		gittool.ReadArgs("--git-dir", common, "worktree", "remove", "--", recovery)...); err != nil {
 		return fmt.Errorf("git worktree remove refused; recovery kept: %w\n%s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// pinHead keeps a recovery's HEAD reachable after its worktree is gone: from
+// a branch, tag, remote ref or hostctl's own preservation pin. When none
+// contains it, HEAD is pinned as refs/hostctl/recovered/<bundle>, creation
+// only, so an existing ref is never moved.
+func pinHead(ctx context.Context, recovery, bundle string) error {
+	refs, err := boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), 30*time.Second, 4096, gittool.Path,
+		gittool.ReadArgs("-C", recovery, "for-each-ref", "--contains", "HEAD", "--count=1", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes", "refs/hostctl")...)
+	if err != nil {
+		return fmt.Errorf("recovery HEAD reachability could not be read; recovery kept: %w", err)
+	}
+	if len(strings.TrimSpace(string(refs))) != 0 {
+		return nil
+	}
+	pin := "refs/hostctl/recovered/" + filepath.Base(bundle)
+	if out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 30*time.Second, gittool.Path,
+		gittool.ReadArgs("-C", recovery, "update-ref", "--create-reflog", pin, "HEAD", "")...); err != nil {
+		return fmt.Errorf("recovery HEAD could not be pinned; recovery kept: %w\n%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

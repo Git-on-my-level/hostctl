@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,6 +47,9 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 	}
 	switch action.Scope {
 	case storageplan.ScopeRecovery:
+		if action.Path == root && planned.Decision == recovery.DecisionCompact {
+			return a.recoveryCompactVerdict(ctx, review, root, planned)
+		}
 		if action.Path != root || planned.Decision != recovery.DecisionReclaim {
 			return unsafe("a whole-recovery removal needs a reclaim decision for that recovery")
 		}
@@ -102,6 +107,63 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 		return applySafetyVerdict{safe: true, reason: "recovery_artifact: ignored, untracked " + filepath.Base(action.Path) + " inside " + strings.TrimSuffix(root, "/worktree")}
 	}
 	return unsafe("unknown recovery scope " + action.Scope)
+}
+
+// recoveryCompactVerdict re-derives a prescription compaction: still
+// prescribed, unchanged since the plan bound it, provably lossless now, and
+// with no open handle on the tree or its registration. recovery.Compact proves
+// losslessness once more immediately before removing.
+func (a *App) recoveryCompactVerdict(ctx context.Context, review config.RecoveryReview, root string, planned *storageplan.RecoveryAuthorization) applySafetyVerdict {
+	unsafe := func(reason string) applySafetyVerdict {
+		return applySafetyVerdict{reason: "recovery_recheck: " + reason}
+	}
+	if review.CompactAfterHours <= 0 {
+		return unsafe("the class no longer prescribes compact_after_hours")
+	}
+	if planned.DecidedBy != recovery.CompactDecider {
+		return unsafe("a compaction must be authorised by the prescription")
+	}
+	live, err := recovery.Bind(ctx, root)
+	if err != nil {
+		return unsafe("the recovery could not be bound: " + err.Error())
+	}
+	if live.StateDigest != planned.StateDigest {
+		return unsafe("the recovery changed since the plan was built")
+	}
+	rec, ok, err := recovery.ReadRecovery(root)
+	if err != nil || !ok {
+		return unsafe("the recovery bundle is not intact")
+	}
+	if err := recovery.ProveLossless(ctx, rec, review.RegenerableNames, a.Now(), time.Duration(review.CompactAfterHours)*time.Hour); err != nil {
+		return unsafe("compaction is not provably lossless: " + err.Error())
+	}
+	admin, err := vcs.AdminDirContext(ctx, root)
+	if err != nil {
+		return unsafe("the recovery's registration could not be read: " + err.Error())
+	}
+	for _, path := range []string{root, admin} {
+		if verdict := a.recoveryOpenHandles(ctx, path); !verdict.safe {
+			return verdict
+		}
+	}
+	return applySafetyVerdict{safe: true, reason: "recovery_compacted: bundle provably holds everything in " + strings.TrimSuffix(root, "/worktree")}
+}
+
+// compactionQuiescent re-probes open handles on a quarantined tree and its
+// registration immediately before compaction removes it.
+func (a *App) compactionQuiescent(ctx context.Context) func(string) error {
+	return func(path string) error {
+		admin, err := vcs.AdminDirContext(ctx, path)
+		if err != nil {
+			return fmt.Errorf("registration could not be read: %w", err)
+		}
+		for _, probe := range []string{path, admin} {
+			if verdict := a.recoveryOpenHandles(ctx, probe); !verdict.safe {
+				return errors.New(verdict.reason)
+			}
+		}
+		return nil
+	}
 }
 
 func (a *App) recoveryOpenHandles(ctx context.Context, path string) applySafetyVerdict {

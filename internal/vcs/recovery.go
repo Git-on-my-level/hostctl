@@ -119,12 +119,19 @@ func checkExpirablePatchBundle(bundle string) error {
 	if err != nil || !bytes.Equal(content, retainedRecoveryMarkerContent) {
 		return errors.New("salvage bundle marker is not as salvage writes it; bundle kept")
 	}
-	_, err = os.Lstat(filepath.Join(bundle, "worktree"))
-	if err == nil {
-		return errors.New("salvage bundle holds a retained recovery; bundle kept")
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("salvage bundle recovery probe failed; bundle kept: %w", err)
+	for _, held := range []string{"worktree", CompactingWorktreeName} {
+		_, err = os.Lstat(filepath.Join(bundle, held))
+		if err == nil {
+			return errors.New("salvage bundle holds a retained recovery or an interrupted compaction; bundle kept")
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("salvage bundle recovery probe failed; bundle kept: %w", err)
+		}
 	}
 	return nil
 }
+
+// CompactingWorktreeName is where compaction moves a recovery's worktree/
+// inside its bundle before the final proof and removal. A bundle holding it
+// records an interrupted compaction and is never expired.
+const CompactingWorktreeName = ".compacting-worktree"
