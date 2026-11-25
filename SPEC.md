@@ -2555,7 +2555,8 @@ work intact under the class salvage root and marks its bundle with
 `.hostctl-retained-worktree`. The marker protects the recovery from every class;
 without a `worktree/` child it protects a patch bundle from every class except
 bundle expiry (§11.1).
-Without a decider it is kept forever, and on a busy agent host that is a leak:
+Absent both `recovery_review` and `recovery_compaction` it is kept forever, and
+on a busy agent host that is a leak:
 recoveries are whole checkouts plus their build output.
 
 A judged whole-worktree class with patch salvage MAY declare
@@ -2609,7 +2610,10 @@ It authorises exactly what the prescription authorises under
 `recovery_review`, namely regenerable-artifact strips and the compaction
 below, and nothing a decider would. `storage judge` files nothing for such a
 class and no review document is read or written. A recovery whose proof fails
-keeps its tree; only its regenerable artifacts are planned. The compaction
+keeps its tree; only its regenerable artifacts are planned, and plan projection
+reports it in a `recovery_compaction_incomplete` warning (a complete count and
+up to five named recoveries with their proof failures), because no judge will
+surface it. Planning gaps for such a class use the same code. The compaction
 authorization, its apply re-checks and its outcome reason are identical to
 those of `recovery_review` with `compact_after_hours`, so journals do not
 distinguish the two. Removing the block withdraws the authority: apply refuses
@@ -2617,7 +2621,8 @@ any planned action whose class no longer prescribes either form.
 
 **Compaction.** With `compact_after_hours`, plan projection releases a
 recovery without asking when all of the following hold, from live reads; a
-recovery that fails any of them falls back to strip-then-ask unchanged:
+recovery that fails any of them falls back to strip-then-ask unchanged when a
+review is prescribed, and to strip only under `recovery_compaction`:
 
 - the manifest's `created_at` is at least `compact_after_hours` old;
 - no merge, rebase, cherry-pick, revert, sequencer or bisect state is in the
@@ -2682,7 +2687,8 @@ digest as before. Plan validation refuses a recovery action without a matching
 entry or outside a destroy-authorised worktree class. Immediately before acting,
 apply requires all of the following, or skips the candidate:
 
-- the class still prescribes the review;
+- the class still prescribes `recovery_review` or `recovery_compaction`, and a
+  reclaim additionally still prescribes a review;
 - the target is a recovery directly under its salvage root;
 - for a reclaim, the recorded answer is the one the plan was built from and is
   still attributable, bound and fresh;

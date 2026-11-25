@@ -1461,7 +1461,12 @@
       "meaning": "storage auto could not finish pruning recovery pins in one repository named by destroy.pin_retention: the pins or the remote default branch could not be read, or a deletion batch was refused because a pin moved. Pins not yet deleted are kept.",
       "remediation": "Read details.repository and details.error. A moved pin clears on the next run; an unreadable repository must be fixed or removed from the prescription."
     },
-    "recovery_review_incomplete": {
+    "recovery_compaction_incomplete": {
+    "kind": "warning",
+    "meaning": "plan projection could not plan every retained recovery of a recovery_compaction class: the salvage root or a recovery's artifacts could not be listed, or the compaction proof refused some recoveries, which are kept with their trees. Such a class has no decider, so nothing else surfaces them. Nothing unverified was planned.",
+    "remediation": "Read details.reason, or details.unproven with details.samples naming each refused recovery and its proof failure. A recovery that is too new clears once it passes compact_after_hours; any other refusal keeps the tree until a person removes it or the content the bundle lacks is gone."
+  },
+  "recovery_review_incomplete": {
       "kind": "warning",
       "meaning": "storage judge did not finish reviewing one class's retained recoveries: the review document could not be read or written, the salvage root could not be enumerated, or some recoveries were not asked about or their answers not read within this run's bounds. Nothing was removed and no recorded answer was discarded.",
       "remediation": "Read details.reason or the deferred, unbound, read_errors and file_errors counts. A deferral clears on later runs; an unreadable document must be repaired or moved aside by a person, because judge never overwrites a document it cannot read."

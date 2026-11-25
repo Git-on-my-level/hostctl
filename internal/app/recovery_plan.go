@@ -57,9 +57,18 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 		if !ok {
 			continue
 		}
-		warn := func(reason string) {
-			warnings = append(warnings, contract.Warn("recovery_review_incomplete", "retained recoveries could not be fully planned; nothing unverified was planned", map[string]any{"class": name, "reason": reason}))
+		// A review-free class has no judge to surface what it keeps, so its
+		// planning gaps carry their own code, and so does every recovery its
+		// proof refuses: otherwise such a recovery would be kept silently.
+		code := "recovery_review_incomplete"
+		if policy.Review == nil {
+			code = "recovery_compaction_incomplete"
 		}
+		warn := func(reason string) {
+			warnings = append(warnings, contract.Warn(code, "retained recoveries could not be fully planned; nothing unverified was planned", map[string]any{"class": name, "reason": reason}))
+		}
+		var unproven []map[string]string
+		unprovenCount := 0
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		recoveries, _, err := recovery.Enumerate(ctx, class.Destroy.SalvageRoot)
 		if err != nil {
@@ -100,11 +109,18 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 				// through to the strip-then-ask path unchanged (strip only
 				// when no review is prescribed).
 				minAge := time.Duration(policy.CompactAfterHours) * time.Hour
-				if recovery.ProveLossless(ctx, rec, policy.RegenerableNames, now, minAge) == nil {
+				proof := recovery.ProveLossless(ctx, rec, policy.RegenerableNames, now, minAge)
+				if proof == nil {
 					targets[name] = append(targets[name], storageplan.RecoveryTarget{Path: rec.Path, Scope: storageplan.ScopeRecovery, Authorization: storageplan.RecoveryAuthorization{
 						Class: name, Recovery: rec.Path, Decision: recovery.DecisionCompact, DecidedBy: recovery.CompactDecider, DecidedAt: now.UTC().Format(time.RFC3339), StateDigest: live.StateDigest,
 					}})
 					continue
+				}
+				if policy.Review == nil {
+					unprovenCount++
+					if len(unproven) < maxUnprovenSamples {
+						unproven = append(unproven, map[string]string{"recovery": rec.Path, "reason": proof.Error()})
+					}
 				}
 			}
 			regenerable, err := recovery.Regenerable(ctx, rec.Path, policy.RegenerableNames)
@@ -119,6 +135,13 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 			}
 		}
 		cancel()
+		if unprovenCount > 0 {
+			warnings = append(warnings, contract.Warn("recovery_compaction_incomplete", "retained recoveries the compaction proof refused are kept; only their regenerable artifacts were planned", map[string]any{"class": name, "unproven": unprovenCount, "samples": unproven}))
+		}
 	}
 	return targets, warnings
 }
+
+// maxUnprovenSamples bounds the recoveries a recovery_compaction_incomplete
+// warning names; its count is always complete.
+const maxUnprovenSamples = 5
