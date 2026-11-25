@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"hostctl/internal/config"
@@ -70,11 +71,14 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 		var unproven []map[string]string
 		unprovenCount := 0
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		recoveries, _, err := recovery.Enumerate(ctx, class.Destroy.SalvageRoot)
+		recoveries, malformed, err := recovery.Enumerate(ctx, class.Destroy.SalvageRoot)
 		if err != nil {
 			cancel()
 			warn("salvage root could not be enumerated: " + err.Error())
 			continue
+		}
+		if malformed > 0 && policy.Review == nil {
+			warn(fmt.Sprintf("%d malformed salvage bundles were kept unplanned", malformed))
 		}
 		decisions := map[string]recovery.Item{}
 		var maxAge time.Duration
@@ -92,6 +96,12 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 		for _, rec := range recoveries {
 			live, err := recovery.Bind(ctx, rec.Path)
 			if err != nil {
+				if policy.Review == nil {
+					unprovenCount++
+					if len(unproven) < maxUnprovenSamples {
+						unproven = append(unproven, map[string]string{"recovery": rec.Path, "reason": "could not be bound: " + err.Error()})
+					}
+				}
 				continue
 			}
 			if item, ok := decisions[rec.Path]; ok {

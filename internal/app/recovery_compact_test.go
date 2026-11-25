@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -325,5 +326,22 @@ func TestRecoveryCompactionAppliedEndToEnd(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("no applied recovery_compacted outcome in journal")
+	}
+}
+
+// A compaction-only class also names malformed bundles, which nothing else
+// would surface.
+func TestRecoveryCompactionReportsMalformedBundles(t *testing.T) {
+	f, storage := compactionOnly(t)
+	bad := filepath.Join(f.salvage, "broken-bundle")
+	if err := os.MkdirAll(filepath.Join(bad, "worktree"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bad, ".hostctl-retained-worktree"), []byte("not the marker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, warnings := recoveryTargets(storage, time.Now().UTC())
+	if len(warnings) != 1 || warnings[0].Code != "recovery_compaction_incomplete" || !strings.Contains(fmt.Sprint(warnings[0].Details["reason"]), "1 malformed salvage bundles") {
+		t.Fatalf("warnings = %+v", warnings)
 	}
 }

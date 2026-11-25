@@ -1464,7 +1464,7 @@
     "recovery_compaction_incomplete": {
     "kind": "warning",
     "meaning": "plan projection could not plan every retained recovery of a recovery_compaction class: the salvage root or a recovery's artifacts could not be listed, or the compaction proof refused some recoveries, which are kept with their trees. Such a class has no decider, so nothing else surfaces them. Nothing unverified was planned.",
-    "remediation": "Read details.reason, or details.unproven with details.samples naming each refused recovery and its proof failure. A recovery that is too new clears once it passes compact_after_hours; any other refusal keeps the tree until a person removes it or the content the bundle lacks is gone."
+    "remediation": "Read details.reason, or details.unproven (always the complete count of refused or unbindable recoveries) with details.samples naming up to five of them and why. A recovery that is too new clears once it passes compact_after_hours; any other refusal keeps the tree until a person removes it or the content the bundle lacks is gone."
   },
   "recovery_review_incomplete": {
       "kind": "warning",
