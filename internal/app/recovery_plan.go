@@ -18,26 +18,32 @@ import (
 // removing a whole recovery, and only while that answer is attributable,
 // bound to the live state and fresh. With compact_after_hours, the
 // prescription also authorises removing a whole recovery once its salvage is
-// that old and the bundle provably holds everything the tree would lose.
+// that old and the bundle provably holds everything the tree would lose. A
+// recovery_compaction class has only the first and last authorities: no
+// decider, no document, nothing asked.
 // Everything is re-read here and re-checked
 // again at apply; the review document is evidence, never a standing order.
 // plannedCompaction reports whether action is a planned prescription
-// compaction and returns the current review that licenses it. Apply's
+// compaction and returns the current policy that licenses it. Apply's
 // verdict has already re-derived it; this only selects the removal.
-func plannedCompaction(current config.Source, artifact storageplan.Artifact, action storageplan.Action) (config.RecoveryReview, bool) {
+func plannedCompaction(current config.Source, artifact storageplan.Artifact, action storageplan.Action) (config.RecoveryPolicy, bool) {
 	if current.Storage == nil || action.Scope != storageplan.ScopeRecovery {
-		return config.RecoveryReview{}, false
+		return config.RecoveryPolicy{}, false
 	}
 	class, ok := current.Storage.Classes[action.Class]
-	if !ok || class.Destroy == nil || class.Destroy.RecoveryReview == nil || class.Destroy.RecoveryReview.CompactAfterHours <= 0 {
-		return config.RecoveryReview{}, false
+	if !ok {
+		return config.RecoveryPolicy{}, false
+	}
+	policy, ok := class.Destroy.RecoveryPolicy()
+	if !ok || policy.CompactAfterHours <= 0 {
+		return config.RecoveryPolicy{}, false
 	}
 	for _, auth := range artifact.RecoveryAuthorizations {
 		if auth.Class == action.Class && auth.Recovery == action.Path && auth.Decision == recovery.DecisionCompact && auth.DecidedBy == recovery.CompactDecider {
-			return *class.Destroy.RecoveryReview, true
+			return policy, true
 		}
 	}
-	return config.RecoveryReview{}, false
+	return config.RecoveryPolicy{}, false
 }
 
 func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]storageplan.RecoveryTarget, []contract.Message) {
@@ -47,10 +53,10 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 	targets := map[string][]storageplan.RecoveryTarget{}
 	var warnings []contract.Message
 	for name, class := range storage.Classes {
-		if class.Destroy == nil || class.Destroy.RecoveryReview == nil {
+		policy, ok := class.Destroy.RecoveryPolicy()
+		if !ok {
 			continue
 		}
-		review := *class.Destroy.RecoveryReview
 		warn := func(reason string) {
 			warnings = append(warnings, contract.Warn("recovery_review_incomplete", "retained recoveries could not be fully planned; nothing unverified was planned", map[string]any{"class": name, "reason": reason}))
 		}
@@ -62,15 +68,18 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 			continue
 		}
 		decisions := map[string]recovery.Item{}
-		if doc, err := recovery.Read(review.Document); err != nil {
-			// Artifact strips need no answer; whole removals do.
-			warn("review document unreadable; no whole recovery was planned: " + err.Error())
-		} else {
-			for _, item := range doc.Items {
-				decisions[item.Recovery] = item
+		var maxAge time.Duration
+		if review := policy.Review; review != nil {
+			if doc, err := recovery.Read(review.Document); err != nil {
+				// Artifact strips need no answer; whole removals do.
+				warn("review document unreadable; no whole recovery was planned: " + err.Error())
+			} else {
+				for _, item := range doc.Items {
+					decisions[item.Recovery] = item
+				}
 			}
+			maxAge = time.Duration(review.EffectiveDecisionMaxAgeHours()) * time.Hour
 		}
-		maxAge := time.Duration(review.EffectiveDecisionMaxAgeHours()) * time.Hour
 		for _, rec := range recoveries {
 			live, err := recovery.Bind(ctx, rec.Path)
 			if err != nil {
@@ -84,20 +93,21 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 					continue
 				}
 			}
-			if review.CompactAfterHours > 0 {
+			if policy.CompactAfterHours > 0 {
 				// The prescription releases a recovery its bundle provably
 				// covers; regenerable artifacts go with the tree, so no strip
 				// is planned beside it. A recovery the proof refuses falls
-				// through to the strip-then-ask path unchanged.
-				minAge := time.Duration(review.CompactAfterHours) * time.Hour
-				if recovery.ProveLossless(ctx, rec, review.RegenerableNames, now, minAge) == nil {
+				// through to the strip-then-ask path unchanged (strip only
+				// when no review is prescribed).
+				minAge := time.Duration(policy.CompactAfterHours) * time.Hour
+				if recovery.ProveLossless(ctx, rec, policy.RegenerableNames, now, minAge) == nil {
 					targets[name] = append(targets[name], storageplan.RecoveryTarget{Path: rec.Path, Scope: storageplan.ScopeRecovery, Authorization: storageplan.RecoveryAuthorization{
 						Class: name, Recovery: rec.Path, Decision: recovery.DecisionCompact, DecidedBy: recovery.CompactDecider, DecidedAt: now.UTC().Format(time.RFC3339), StateDigest: live.StateDigest,
 					}})
 					continue
 				}
 			}
-			regenerable, err := recovery.Regenerable(ctx, rec.Path, review.RegenerableNames)
+			regenerable, err := recovery.Regenerable(ctx, rec.Path, policy.RegenerableNames)
 			if err != nil {
 				warn("regenerable artifacts could not be listed for " + rec.Path + ": " + err.Error())
 				continue

@@ -75,8 +75,8 @@ func TestRecoveryCompactVerdictAndDispatch(t *testing.T) {
 	if !v.safe || !strings.HasPrefix(v.reason, "recovery_compacted:") {
 		t.Fatalf("compaction verdict = %+v", v)
 	}
-	if review, ok := plannedCompaction(current, artifact, whole); !ok || review.CompactAfterHours != 24 {
-		t.Fatalf("dispatch did not select compaction: %+v %v", review, ok)
+	if policy, ok := plannedCompaction(current, artifact, whole); !ok || policy.CompactAfterHours != 24 || policy.Review == nil {
+		t.Fatalf("dispatch did not select compaction: %+v %v", policy, ok)
 	}
 
 	for name, tc := range map[string]struct {
@@ -115,6 +115,80 @@ func TestRecoveryCompactVerdictAndDispatch(t *testing.T) {
 	}
 
 	if err := recovery.Compact(context.Background(), f.recovery, f.class.Destroy.RecoveryReview.RegenerableNames, now, 24*time.Hour, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(f.recovery); !os.IsNotExist(err) {
+		t.Fatalf("recovery still present after compaction: %v", err)
+	}
+}
+
+// compactionOnly is compactable with recovery_compaction in place of
+// recovery_review: no authority, no document, nothing asked.
+func compactionOnly(t *testing.T) (recoveryFixture, *config.Storage) {
+	t.Helper()
+	f, _ := compactable(t)
+	destroy := *f.class.Destroy
+	destroy.RecoveryCompaction = &config.RecoveryCompaction{CompactAfterHours: 24, RegenerableNames: destroy.RecoveryReview.RegenerableNames}
+	destroy.RecoveryReview = nil
+	f.class.Destroy = &destroy
+	return f, &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+}
+
+func TestRecoveryCompactionWithoutReview(t *testing.T) {
+	f, storage := compactionOnly(t)
+	now := time.Now().UTC()
+	targets, warnings := recoveryTargets(storage, now)
+	if len(warnings) != 0 || len(targets["trees"]) != 1 {
+		t.Fatalf("targets = %+v warnings = %v", targets, warnings)
+	}
+	target := targets["trees"][0]
+	if target.Scope != storageplan.ScopeRecovery || target.Path != f.recovery || target.Authorization.Decision != recovery.DecisionCompact || target.Authorization.DecidedBy != recovery.CompactDecider {
+		t.Fatalf("compaction target = %+v", target)
+	}
+
+	artifact := storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{target.Authorization}}
+	current := config.Source{Storage: storage}
+	whole := storageplan.Action{Class: "trees", Path: f.recovery, CandidateRoot: f.recovery, Scope: storageplan.ScopeRecovery}
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	if v := a.recoveryApplyVerdict(context.Background(), current, artifact, whole); !v.safe || !strings.HasPrefix(v.reason, "recovery_compacted:") {
+		t.Fatalf("compaction verdict = %+v", v)
+	}
+	if policy, ok := plannedCompaction(current, artifact, whole); !ok || policy.CompactAfterHours != 24 || policy.Review != nil {
+		t.Fatalf("dispatch did not select review-free compaction: %+v %v", policy, ok)
+	}
+
+	// A reclaim decision cannot stand in for a missing review.
+	reclaim := target.Authorization
+	reclaim.Decision = recovery.DecisionReclaim
+	reclaim.DecidedBy = "actor_ext_someone"
+	if v := a.recoveryApplyVerdict(context.Background(), current, storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{reclaim}}, whole); v.safe || !strings.Contains(v.reason, "needs a prescribed recovery review") {
+		t.Fatalf("reclaim without review verdict = %+v", v)
+	}
+
+	// Withdrawing the block withdraws the authority.
+	class := f.class
+	destroy := *class.Destroy
+	destroy.RecoveryCompaction = nil
+	class.Destroy = &destroy
+	withdrawn := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{"trees": class}}}
+	if v := a.recoveryApplyVerdict(context.Background(), withdrawn, artifact, whole); v.safe || !strings.Contains(v.reason, "no longer prescribes recovery review or compaction") {
+		t.Fatalf("withdrawn verdict = %+v", v)
+	}
+
+	// Content the bundle does not hold is stripped, never asked about, and
+	// the tree is kept.
+	if err := os.WriteFile(filepath.Join(f.recovery, "new.txt"), []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	targets, warnings = recoveryTargets(storage, now)
+	if len(warnings) != 0 || len(targets["trees"]) != 1 || targets["trees"][0].Scope != storageplan.ScopeRecoveryArtifact || targets["trees"][0].Authorization.Decision != recovery.DecisionStrip {
+		t.Fatalf("uncovered recovery planned = %+v warnings = %v", targets, warnings)
+	}
+	if err := os.Remove(filepath.Join(f.recovery, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := recovery.Compact(context.Background(), f.recovery, f.class.Destroy.RecoveryCompaction.RegenerableNames, now, 24*time.Hour, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(f.recovery); !os.IsNotExist(err) {

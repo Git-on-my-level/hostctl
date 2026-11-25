@@ -242,6 +242,42 @@ type RecoveryReview struct {
 	CompactAfterHours int `json:"compact_after_hours,omitempty"`
 }
 
+// RecoveryCompaction lets the prescription alone release a retained
+// recovery's worktree/ once its salvage is CompactAfterHours old and the
+// bundle provably holds everything the tree would lose, exactly as
+// RecoveryReview.CompactAfterHours does, but with no review authority: no
+// question is ever filed and no document is read. A recovery the proof
+// refuses keeps its tree; only its regenerable artifacts are stripped.
+type RecoveryCompaction struct {
+	CompactAfterHours int      `json:"compact_after_hours"`
+	RegenerableNames  []string `json:"regenerable_names"`
+}
+
+// RecoveryPolicy is a class's prescribed handling of retained recoveries,
+// from either recovery_review or recovery_compaction. Review is nil for a
+// compaction-only class, which has no decider and files nothing.
+type RecoveryPolicy struct {
+	RegenerableNames  []string
+	CompactAfterHours int
+	Review            *RecoveryReview
+}
+
+// RecoveryPolicy reports how retained recoveries of d may be released, and
+// false when d prescribes neither recovery_review nor recovery_compaction.
+func (d *Destroy) RecoveryPolicy() (RecoveryPolicy, bool) {
+	switch {
+	case d == nil:
+		return RecoveryPolicy{}, false
+	case d.RecoveryReview != nil:
+		r := d.RecoveryReview
+		return RecoveryPolicy{RegenerableNames: r.RegenerableNames, CompactAfterHours: r.CompactAfterHours, Review: r}, true
+	case d.RecoveryCompaction != nil:
+		c := d.RecoveryCompaction
+		return RecoveryPolicy{RegenerableNames: c.RegenerableNames, CompactAfterHours: c.CompactAfterHours}, true
+	}
+	return RecoveryPolicy{}, false
+}
+
 // PinRetention expires the HEAD pins worktree removal leaves under
 // refs/hostctl/reclaimed/ and refs/hostctl/recovered/ in the named
 // repositories. A pin whose commit the remote's default branch contains is
@@ -319,6 +355,10 @@ type Destroy struct {
 	// worktrees salvage kept because they held unique work. Omission keeps
 	// every retained recovery until someone removes it by hand.
 	RecoveryReview *RecoveryReview `json:"recovery_review,omitempty"`
+	// RecoveryCompaction releases provably covered recoveries with no
+	// decider. It excludes RecoveryReview, which can carry the same
+	// compaction alongside its questions.
+	RecoveryCompaction *RecoveryCompaction `json:"recovery_compaction,omitempty"`
 	// PinRetention prunes the recovery pins this class's removals created.
 	// Omission keeps every pin forever, as before.
 	PinRetention *PinRetention `json:"pin_retention,omitempty"`
@@ -973,7 +1013,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
-		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours", "recovery_review", "pin_retention"}},
+		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours", "recovery_review", "recovery_compaction", "pin_retention"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote", "merged_work"}},
 		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds", "run_timeout_seconds", "publisher"}},
@@ -1017,6 +1057,17 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 							c.add("config_value_out_of_range", key+" must be positive when present", reviewPath+"/"+key, v)
 						}
 					}
+				}
+			}
+			if raw, present := object["recovery_compaction"]; present {
+				compaction, ok := raw.(map[string]any)
+				compactionPath := path + "/recovery_compaction"
+				if !ok {
+					c.add("config_type_invalid", "recovery_compaction must be an object", compactionPath, safeValue(raw))
+				} else {
+					rejectUnknown(c, compaction, compactionPath, "compact_after_hours", "regenerable_names")
+					requireKeys(c, compaction, compactionPath, "compact_after_hours", "regenerable_names")
+					checkIntegers(c, compaction, compactionPath, "compact_after_hours")
 				}
 			}
 			if raw, present := object["pin_retention"]; present {
@@ -1557,6 +1608,17 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(r.MaxItems < 0 || r.MaxItems > 20, "config_value_out_of_range", fmt.Sprintf("class %s recovery_review.max_items must be between 1 and 20", name), reviewPath+"/max_items", r.MaxItems)
 			check(r.DecisionMaxAgeHours < 0 || r.DecisionMaxAgeHours > 168, "config_value_out_of_range", fmt.Sprintf("class %s recovery_review.decision_max_age_hours must be between 1 and 168", name), reviewPath+"/decision_max_age_hours", r.DecisionMaxAgeHours)
 			check(r.CompactAfterHours < 0 || r.CompactAfterHours > 8760, "config_value_out_of_range", fmt.Sprintf("class %s recovery_review.compact_after_hours must be between 1 and 8760", name), reviewPath+"/compact_after_hours", r.CompactAfterHours)
+		}
+		if class.Destroy != nil && class.Destroy.RecoveryCompaction != nil {
+			r := class.Destroy.RecoveryCompaction
+			compactionPath := classPath + "/destroy/recovery_compaction"
+			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree" || class.Judgment == nil || class.Destroy.Salvage != "patch" || class.Destroy.SalvageRoot == "", "config_value_invalid", fmt.Sprintf("class %s destroy.recovery_compaction applies only to judged whole-worktree reclaim with patch salvage", name), compactionPath, nil)
+			check(class.Destroy.RecoveryReview != nil, "config_value_invalid", fmt.Sprintf("class %s destroy.recovery_compaction excludes recovery_review; set compact_after_hours inside recovery_review instead", name), compactionPath, nil)
+			check(r.CompactAfterHours < 1 || r.CompactAfterHours > 8760, "config_value_out_of_range", fmt.Sprintf("class %s recovery_compaction.compact_after_hours must be between 1 and 8760", name), compactionPath+"/compact_after_hours", r.CompactAfterHours)
+			check(len(r.RegenerableNames) == 0 || len(r.RegenerableNames) > 32 || hasDuplicates(r.RegenerableNames), "config_value_invalid", fmt.Sprintf("class %s recovery_compaction.regenerable_names must list 1 to 32 unique names", name), compactionPath+"/regenerable_names", nil)
+			for i, n := range r.RegenerableNames {
+				check(!safeName(n), "config_name_invalid", fmt.Sprintf("class %s recovery_compaction.regenerable_names entry must be a safe basename", name), fmt.Sprintf("%s/regenerable_names/%d", compactionPath, i), n)
+			}
 		}
 		if class.Destroy != nil && class.Destroy.PinRetention != nil {
 			p := class.Destroy.PinRetention

@@ -2597,6 +2597,24 @@ requests stand until the tree changes. The pass is reported under
 overwritten, so recorded answers survive. Any incomplete pass emits
 `recovery_review_incomplete` and marks the run limited. Judge removes nothing.
 
+A class with no decider MAY instead declare `destroy.recovery_compaction`,
+for hosts whose owner has ruled salvage disposable. It excludes
+`recovery_review` and has the same class requirement (judged whole-worktree
+reclaim with patch salvage):
+
+- `compact_after_hours` (1–8760, required) — as in `recovery_review`.
+- `regenerable_names` (1–32 basenames, required) — as in `recovery_review`.
+
+It authorises exactly what the prescription authorises under
+`recovery_review`, namely regenerable-artifact strips and the compaction
+below, and nothing a decider would. `storage judge` files nothing for such a
+class and no review document is read or written. A recovery whose proof fails
+keeps its tree; only its regenerable artifacts are planned. The compaction
+authorization, its apply re-checks and its outcome reason are identical to
+those of `recovery_review` with `compact_after_hours`, so journals do not
+distinguish the two. Removing the block withdraws the authority: apply refuses
+any planned action whose class no longer prescribes either form.
+
 **Compaction.** With `compact_after_hours`, plan projection releases a
 recovery without asking when all of the following hold, from live reads; a
 recovery that fails any of them falls back to strip-then-ask unchanged:
