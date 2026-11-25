@@ -2613,7 +2613,10 @@ class and no review document is read or written. A recovery whose proof fails
 keeps its tree; only its regenerable artifacts are planned, and plan projection
 reports it in a `recovery_compaction_incomplete` warning (a complete count and
 up to five named recoveries with their proof failures), because no judge will
-surface it. Planning gaps for such a class use the same code. The compaction
+surface it. A recovery that cannot be bound is counted the same way, with
+nothing planned for it. A recovery refused only for being younger than
+`compact_after_hours` clears by itself: it is counted as `too_new` and raises
+no warning alone. Planning gaps for such a class use the same code. The compaction
 authorization, its apply re-checks and its outcome reason are identical to
 those of `recovery_review` with `compact_after_hours`, so journals do not
 distinguish the two. Removing the block withdraws the authority: apply refuses

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -343,5 +344,37 @@ func TestRecoveryCompactionReportsMalformedBundles(t *testing.T) {
 	_, warnings := recoveryTargets(storage, time.Now().UTC())
 	if len(warnings) != 1 || warnings[0].Code != "recovery_compaction_incomplete" || !strings.Contains(fmt.Sprint(warnings[0].Details["reason"]), "1 malformed salvage bundles") {
 		t.Fatalf("warnings = %+v", warnings)
+	}
+}
+
+// The warning's count is complete while its samples stop at five, and a
+// recovery that is merely too new is counted apart and warns nothing alone.
+func TestRecoveryCompactionWarningBoundsAndTooNew(t *testing.T) {
+	f, storage := compactionOnly(t)
+	now := time.Now().UTC()
+
+	f.class.Destroy.RecoveryCompaction.CompactAfterHours = 8760
+	if _, warnings := recoveryTargets(storage, now); len(warnings) != 0 {
+		t.Fatalf("a recovery that is only too new warned: %+v", warnings)
+	}
+	f.class.Destroy.RecoveryCompaction.CompactAfterHours = 24
+
+	if err := os.WriteFile(filepath.Join(f.recovery, "new.txt"), []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Dir(f.recovery)
+	for i := 0; i < 5; i++ {
+		clone := filepath.Join(f.salvage, fmt.Sprintf("copy-%d", i))
+		if out, err := exec.Command("/bin/cp", "-R", bundle, clone).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	_, warnings := recoveryTargets(storage, now)
+	if len(warnings) != 1 || warnings[0].Code != "recovery_compaction_incomplete" {
+		t.Fatalf("warnings = %+v", warnings)
+	}
+	samples, _ := warnings[0].Details["samples"].([]map[string]string)
+	if warnings[0].Details["unproven"] != 6 || len(samples) != maxUnprovenSamples || warnings[0].Details["too_new"] != 0 {
+		t.Fatalf("details = %+v", warnings[0].Details)
 	}
 }

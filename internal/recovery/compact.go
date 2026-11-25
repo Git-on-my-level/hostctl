@@ -43,6 +43,10 @@ var inProgressState = []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", 
 //     file or file salvage chose not to copy) keeps the recovery.
 //
 // Any unreadable fact is an error. A nil error is the only proof.
+// ErrTooNew is the proof's only self-clearing refusal: the salvage has not yet
+// reached compact_after_hours.
+var ErrTooNew = errors.New("salvage is younger than compact_after_hours")
+
 func ProveLossless(ctx context.Context, rec Recovery, regenerableNames []string, now time.Time, minAge time.Duration) error {
 	_, err := proveAt(ctx, rec, regenerableNames, now, minAge)
 	return err
@@ -63,7 +67,7 @@ func proveAt(ctx context.Context, rec Recovery, regenerableNames []string, now t
 		return nil, fmt.Errorf("salvage time is unreadable: %w", err)
 	}
 	if now.Sub(created) < minAge {
-		return nil, errors.New("salvage is younger than compact_after_hours")
+		return nil, ErrTooNew
 	}
 	admin, err := vcs.AdminDirContext(ctx, rec.Path)
 	if err != nil {

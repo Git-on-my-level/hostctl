@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -69,7 +70,7 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 			warnings = append(warnings, contract.Warn(code, "retained recoveries could not be fully planned; nothing unverified was planned", map[string]any{"class": name, "reason": reason}))
 		}
 		var unproven []map[string]string
-		unprovenCount := 0
+		unprovenCount, tooNew := 0, 0
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		recoveries, malformed, err := recovery.Enumerate(ctx, class.Destroy.SalvageRoot)
 		if err != nil {
@@ -126,7 +127,11 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 					}})
 					continue
 				}
-				if policy.Review == nil {
+				switch {
+				case policy.Review != nil:
+				case errors.Is(proof, recovery.ErrTooNew):
+					tooNew++
+				default:
 					unprovenCount++
 					if len(unproven) < maxUnprovenSamples {
 						unproven = append(unproven, map[string]string{"recovery": rec.Path, "reason": proof.Error()})
@@ -146,7 +151,7 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 		}
 		cancel()
 		if unprovenCount > 0 {
-			warnings = append(warnings, contract.Warn("recovery_compaction_incomplete", "retained recoveries the compaction proof refused are kept; only their regenerable artifacts were planned", map[string]any{"class": name, "unproven": unprovenCount, "samples": unproven}))
+			warnings = append(warnings, contract.Warn("recovery_compaction_incomplete", "retained recoveries were kept: the compaction proof refused them (their regenerable artifacts are still planned) or they could not be bound (nothing is planned for them)", map[string]any{"class": name, "unproven": unprovenCount, "too_new": tooNew, "samples": unproven}))
 		}
 	}
 	return targets, warnings
