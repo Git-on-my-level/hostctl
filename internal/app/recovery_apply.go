@@ -27,10 +27,13 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 		return unsafe("the current prescription has no storage classes")
 	}
 	class, ok := current.Storage.Classes[action.Class]
-	if !ok || class.Destroy == nil || class.Destroy.RecoveryReview == nil || class.Destroy.SalvageRoot == "" {
-		return unsafe("the class no longer prescribes recovery review")
+	if !ok || class.Destroy == nil || class.Destroy.SalvageRoot == "" {
+		return unsafe("the class no longer prescribes recovery review or compaction")
 	}
-	review := *class.Destroy.RecoveryReview
+	policy, ok := class.Destroy.RecoveryPolicy()
+	if !ok {
+		return unsafe("the class no longer prescribes recovery review or compaction")
+	}
 	root, ok := recovery.RecoveryRoot(action.Path)
 	if !ok || filepath.Dir(filepath.Dir(root)) != class.Destroy.SalvageRoot {
 		return unsafe("the target is not a retained recovery directly under the class salvage root")
@@ -48,10 +51,14 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 	switch action.Scope {
 	case storageplan.ScopeRecovery:
 		if action.Path == root && planned.Decision == recovery.DecisionCompact {
-			return a.recoveryCompactVerdict(ctx, review, root, planned)
+			return a.recoveryCompactVerdict(ctx, policy, root, planned)
 		}
 		if action.Path != root || planned.Decision != recovery.DecisionReclaim {
 			return unsafe("a whole-recovery removal needs a reclaim decision for that recovery")
+		}
+		review := policy.Review
+		if review == nil {
+			return unsafe("a reclaim decision needs a prescribed recovery review")
 		}
 		doc, err := recovery.Read(review.Document)
 		if err != nil {
@@ -89,12 +96,12 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 		if planned.Decision != recovery.DecisionStrip && planned.Decision != recovery.DecisionReclaim {
 			return unsafe("an artifact removal needs a strip or reclaim authorization")
 		}
-		if !slices.Contains(review.RegenerableNames, filepath.Base(action.Path)) {
+		if !slices.Contains(policy.RegenerableNames, filepath.Base(action.Path)) {
 			return unsafe("the target's name is no longer a prescribed regenerable name")
 		}
 		// Re-prove this target alone. Re-listing the whole recovery for each
 		// of its artifacts made one recovery's strip cost hours of apply time.
-		regenerable, err := recovery.IsRegenerable(ctx, root, action.Path, review.RegenerableNames)
+		regenerable, err := recovery.IsRegenerable(ctx, root, action.Path, policy.RegenerableNames)
 		if err != nil {
 			return unsafe("regenerable artifacts could not be re-proved: " + err.Error())
 		}
@@ -113,11 +120,11 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 // prescribed, unchanged since the plan bound it, provably lossless now, and
 // with no open handle on the tree or its registration. recovery.Compact proves
 // losslessness once more immediately before removing.
-func (a *App) recoveryCompactVerdict(ctx context.Context, review config.RecoveryReview, root string, planned *storageplan.RecoveryAuthorization) applySafetyVerdict {
+func (a *App) recoveryCompactVerdict(ctx context.Context, policy config.RecoveryPolicy, root string, planned *storageplan.RecoveryAuthorization) applySafetyVerdict {
 	unsafe := func(reason string) applySafetyVerdict {
 		return applySafetyVerdict{reason: "recovery_recheck: " + reason}
 	}
-	if review.CompactAfterHours <= 0 {
+	if policy.CompactAfterHours <= 0 {
 		return unsafe("the class no longer prescribes compact_after_hours")
 	}
 	if planned.DecidedBy != recovery.CompactDecider {
@@ -134,7 +141,7 @@ func (a *App) recoveryCompactVerdict(ctx context.Context, review config.Recovery
 	if err != nil || !ok {
 		return unsafe("the recovery bundle is not intact")
 	}
-	if err := recovery.ProveLossless(ctx, rec, review.RegenerableNames, a.Now(), time.Duration(review.CompactAfterHours)*time.Hour); err != nil {
+	if err := recovery.ProveLossless(ctx, rec, policy.RegenerableNames, a.Now(), time.Duration(policy.CompactAfterHours)*time.Hour); err != nil {
 		return unsafe("compaction is not provably lossless: " + err.Error())
 	}
 	admin, err := vcs.AdminDirContext(ctx, root)

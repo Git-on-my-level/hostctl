@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"hostctl/internal/config"
@@ -18,26 +20,32 @@ import (
 // removing a whole recovery, and only while that answer is attributable,
 // bound to the live state and fresh. With compact_after_hours, the
 // prescription also authorises removing a whole recovery once its salvage is
-// that old and the bundle provably holds everything the tree would lose.
+// that old and the bundle provably holds everything the tree would lose. A
+// recovery_compaction class has only the first and last authorities: no
+// decider, no document, nothing asked.
 // Everything is re-read here and re-checked
 // again at apply; the review document is evidence, never a standing order.
 // plannedCompaction reports whether action is a planned prescription
-// compaction and returns the current review that licenses it. Apply's
+// compaction and returns the current policy that licenses it. Apply's
 // verdict has already re-derived it; this only selects the removal.
-func plannedCompaction(current config.Source, artifact storageplan.Artifact, action storageplan.Action) (config.RecoveryReview, bool) {
+func plannedCompaction(current config.Source, artifact storageplan.Artifact, action storageplan.Action) (config.RecoveryPolicy, bool) {
 	if current.Storage == nil || action.Scope != storageplan.ScopeRecovery {
-		return config.RecoveryReview{}, false
+		return config.RecoveryPolicy{}, false
 	}
 	class, ok := current.Storage.Classes[action.Class]
-	if !ok || class.Destroy == nil || class.Destroy.RecoveryReview == nil || class.Destroy.RecoveryReview.CompactAfterHours <= 0 {
-		return config.RecoveryReview{}, false
+	if !ok {
+		return config.RecoveryPolicy{}, false
+	}
+	policy, ok := class.Destroy.RecoveryPolicy()
+	if !ok || policy.CompactAfterHours <= 0 {
+		return config.RecoveryPolicy{}, false
 	}
 	for _, auth := range artifact.RecoveryAuthorizations {
 		if auth.Class == action.Class && auth.Recovery == action.Path && auth.Decision == recovery.DecisionCompact && auth.DecidedBy == recovery.CompactDecider {
-			return *class.Destroy.RecoveryReview, true
+			return policy, true
 		}
 	}
-	return config.RecoveryReview{}, false
+	return config.RecoveryPolicy{}, false
 }
 
 func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]storageplan.RecoveryTarget, []contract.Message) {
@@ -47,33 +55,54 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 	targets := map[string][]storageplan.RecoveryTarget{}
 	var warnings []contract.Message
 	for name, class := range storage.Classes {
-		if class.Destroy == nil || class.Destroy.RecoveryReview == nil {
+		policy, ok := class.Destroy.RecoveryPolicy()
+		if !ok {
 			continue
 		}
-		review := *class.Destroy.RecoveryReview
-		warn := func(reason string) {
-			warnings = append(warnings, contract.Warn("recovery_review_incomplete", "retained recoveries could not be fully planned; nothing unverified was planned", map[string]any{"class": name, "reason": reason}))
+		// A review-free class has no judge to surface what it keeps, so its
+		// planning gaps carry their own code, and so does every recovery its
+		// proof refuses: otherwise such a recovery would be kept silently.
+		code := "recovery_review_incomplete"
+		if policy.Review == nil {
+			code = "recovery_compaction_incomplete"
 		}
+		warn := func(reason string) {
+			warnings = append(warnings, contract.Warn(code, "retained recoveries could not be fully planned; nothing unverified was planned", map[string]any{"class": name, "reason": reason}))
+		}
+		var unproven []map[string]string
+		unprovenCount, tooNew := 0, 0
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		recoveries, _, err := recovery.Enumerate(ctx, class.Destroy.SalvageRoot)
+		recoveries, malformed, err := recovery.Enumerate(ctx, class.Destroy.SalvageRoot)
 		if err != nil {
 			cancel()
 			warn("salvage root could not be enumerated: " + err.Error())
 			continue
 		}
-		decisions := map[string]recovery.Item{}
-		if doc, err := recovery.Read(review.Document); err != nil {
-			// Artifact strips need no answer; whole removals do.
-			warn("review document unreadable; no whole recovery was planned: " + err.Error())
-		} else {
-			for _, item := range doc.Items {
-				decisions[item.Recovery] = item
-			}
+		if malformed > 0 && policy.Review == nil {
+			warn(fmt.Sprintf("%d malformed salvage bundles were kept unplanned", malformed))
 		}
-		maxAge := time.Duration(review.EffectiveDecisionMaxAgeHours()) * time.Hour
+		decisions := map[string]recovery.Item{}
+		var maxAge time.Duration
+		if review := policy.Review; review != nil {
+			if doc, err := recovery.Read(review.Document); err != nil {
+				// Artifact strips need no answer; whole removals do.
+				warn("review document unreadable; no whole recovery was planned: " + err.Error())
+			} else {
+				for _, item := range doc.Items {
+					decisions[item.Recovery] = item
+				}
+			}
+			maxAge = time.Duration(review.EffectiveDecisionMaxAgeHours()) * time.Hour
+		}
 		for _, rec := range recoveries {
 			live, err := recovery.Bind(ctx, rec.Path)
 			if err != nil {
+				if policy.Review == nil {
+					unprovenCount++
+					if len(unproven) < maxUnprovenSamples {
+						unproven = append(unproven, map[string]string{"recovery": rec.Path, "reason": "could not be bound: " + err.Error()})
+					}
+				}
 				continue
 			}
 			if item, ok := decisions[rec.Path]; ok {
@@ -84,20 +113,32 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 					continue
 				}
 			}
-			if review.CompactAfterHours > 0 {
+			if policy.CompactAfterHours > 0 {
 				// The prescription releases a recovery its bundle provably
 				// covers; regenerable artifacts go with the tree, so no strip
 				// is planned beside it. A recovery the proof refuses falls
-				// through to the strip-then-ask path unchanged.
-				minAge := time.Duration(review.CompactAfterHours) * time.Hour
-				if recovery.ProveLossless(ctx, rec, review.RegenerableNames, now, minAge) == nil {
+				// through to the strip-then-ask path unchanged (strip only
+				// when no review is prescribed).
+				minAge := time.Duration(policy.CompactAfterHours) * time.Hour
+				proof := recovery.ProveLossless(ctx, rec, policy.RegenerableNames, now, minAge)
+				if proof == nil {
 					targets[name] = append(targets[name], storageplan.RecoveryTarget{Path: rec.Path, Scope: storageplan.ScopeRecovery, Authorization: storageplan.RecoveryAuthorization{
 						Class: name, Recovery: rec.Path, Decision: recovery.DecisionCompact, DecidedBy: recovery.CompactDecider, DecidedAt: now.UTC().Format(time.RFC3339), StateDigest: live.StateDigest,
 					}})
 					continue
 				}
+				switch {
+				case policy.Review != nil:
+				case errors.Is(proof, recovery.ErrTooNew):
+					tooNew++
+				default:
+					unprovenCount++
+					if len(unproven) < maxUnprovenSamples {
+						unproven = append(unproven, map[string]string{"recovery": rec.Path, "reason": proof.Error()})
+					}
+				}
 			}
-			regenerable, err := recovery.Regenerable(ctx, rec.Path, review.RegenerableNames)
+			regenerable, err := recovery.Regenerable(ctx, rec.Path, policy.RegenerableNames)
 			if err != nil {
 				warn("regenerable artifacts could not be listed for " + rec.Path + ": " + err.Error())
 				continue
@@ -109,6 +150,13 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 			}
 		}
 		cancel()
+		if unprovenCount > 0 {
+			warnings = append(warnings, contract.Warn("recovery_compaction_incomplete", "retained recoveries were kept: the compaction proof refused them (their regenerable artifacts are still planned) or they could not be bound (nothing is planned for them)", map[string]any{"class": name, "unproven": unprovenCount, "too_new": tooNew, "samples": unproven}))
+		}
 	}
 	return targets, warnings
 }
+
+// maxUnprovenSamples bounds the recoveries a recovery_compaction_incomplete
+// warning names; its count is always complete.
+const maxUnprovenSamples = 5

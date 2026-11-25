@@ -1,15 +1,22 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"hostctl/internal/config"
+	"hostctl/internal/contract"
+	"hostctl/internal/lock"
 	"hostctl/internal/recovery"
+	"hostctl/internal/storage/apply"
 	storageplan "hostctl/internal/storage/plan"
 )
 
@@ -75,8 +82,8 @@ func TestRecoveryCompactVerdictAndDispatch(t *testing.T) {
 	if !v.safe || !strings.HasPrefix(v.reason, "recovery_compacted:") {
 		t.Fatalf("compaction verdict = %+v", v)
 	}
-	if review, ok := plannedCompaction(current, artifact, whole); !ok || review.CompactAfterHours != 24 {
-		t.Fatalf("dispatch did not select compaction: %+v %v", review, ok)
+	if policy, ok := plannedCompaction(current, artifact, whole); !ok || policy.CompactAfterHours != 24 || policy.Review == nil {
+		t.Fatalf("dispatch did not select compaction: %+v %v", policy, ok)
 	}
 
 	for name, tc := range map[string]struct {
@@ -119,5 +126,255 @@ func TestRecoveryCompactVerdictAndDispatch(t *testing.T) {
 	}
 	if _, err := os.Lstat(f.recovery); !os.IsNotExist(err) {
 		t.Fatalf("recovery still present after compaction: %v", err)
+	}
+}
+
+// compactionOnly is compactable with recovery_compaction in place of
+// recovery_review: no authority, no document, nothing asked.
+func compactionOnly(t *testing.T) (recoveryFixture, *config.Storage) {
+	t.Helper()
+	f, _ := compactable(t)
+	destroy := *f.class.Destroy
+	destroy.RecoveryCompaction = &config.RecoveryCompaction{CompactAfterHours: 24, RegenerableNames: destroy.RecoveryReview.RegenerableNames}
+	destroy.RecoveryReview = nil
+	f.class.Destroy = &destroy
+	return f, &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+}
+
+func TestRecoveryCompactionWithoutReview(t *testing.T) {
+	f, storage := compactionOnly(t)
+	now := time.Now().UTC()
+	targets, warnings := recoveryTargets(storage, now)
+	if len(warnings) != 0 || len(targets["trees"]) != 1 {
+		t.Fatalf("targets = %+v warnings = %v", targets, warnings)
+	}
+	target := targets["trees"][0]
+	if target.Scope != storageplan.ScopeRecovery || target.Path != f.recovery || target.Authorization.Decision != recovery.DecisionCompact || target.Authorization.DecidedBy != recovery.CompactDecider {
+		t.Fatalf("compaction target = %+v", target)
+	}
+
+	artifact := storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{target.Authorization}}
+	current := config.Source{Storage: storage}
+	whole := storageplan.Action{Class: "trees", Path: f.recovery, CandidateRoot: f.recovery, Scope: storageplan.ScopeRecovery}
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	if v := a.recoveryApplyVerdict(context.Background(), current, artifact, whole); !v.safe || !strings.HasPrefix(v.reason, "recovery_compacted:") {
+		t.Fatalf("compaction verdict = %+v", v)
+	}
+	if policy, ok := plannedCompaction(current, artifact, whole); !ok || policy.CompactAfterHours != 24 || policy.Review != nil {
+		t.Fatalf("dispatch did not select review-free compaction: %+v %v", policy, ok)
+	}
+
+	// A reclaim decision cannot stand in for a missing review.
+	reclaim := target.Authorization
+	reclaim.Decision = recovery.DecisionReclaim
+	reclaim.DecidedBy = "actor_ext_someone"
+	if v := a.recoveryApplyVerdict(context.Background(), current, storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{reclaim}}, whole); v.safe || !strings.Contains(v.reason, "needs a prescribed recovery review") {
+		t.Fatalf("reclaim without review verdict = %+v", v)
+	}
+
+	// Withdrawing the block withdraws the authority.
+	class := f.class
+	destroy := *class.Destroy
+	destroy.RecoveryCompaction = nil
+	class.Destroy = &destroy
+	withdrawn := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{"trees": class}}}
+	if v := a.recoveryApplyVerdict(context.Background(), withdrawn, artifact, whole); v.safe || !strings.Contains(v.reason, "no longer prescribes recovery review or compaction") {
+		t.Fatalf("withdrawn verdict = %+v", v)
+	}
+
+	// Content the bundle does not hold is stripped, never asked about, and
+	// the tree is kept.
+	if err := os.WriteFile(filepath.Join(f.recovery, "new.txt"), []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	targets, warnings = recoveryTargets(storage, now)
+	if len(warnings) != 1 || warnings[0].Code != "recovery_compaction_incomplete" || len(targets["trees"]) != 1 || targets["trees"][0].Scope != storageplan.ScopeRecoveryArtifact || targets["trees"][0].Authorization.Decision != recovery.DecisionStrip {
+		t.Fatalf("uncovered recovery planned = %+v warnings = %v", targets, warnings)
+	}
+	if err := os.Remove(filepath.Join(f.recovery, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := recovery.Compact(context.Background(), f.recovery, f.class.Destroy.RecoveryCompaction.RegenerableNames, now, 24*time.Hour, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(f.recovery); !os.IsNotExist(err) {
+		t.Fatalf("recovery still present after compaction: %v", err)
+	}
+}
+
+// A compaction-only class surfaces every recovery its proof refuses, ignores
+// any review document left over from an earlier recovery_review, and is never
+// judged.
+func TestRecoveryCompactionSurfacesUnprovenAndIgnoresReviews(t *testing.T) {
+	f, storage := compactionOnly(t)
+	now := time.Now().UTC()
+	// A reclaim answer from a former review must not authorise anything.
+	f.answer(t, recovery.DecisionReclaim, now.Add(-time.Hour))
+	if err := os.WriteFile(filepath.Join(f.recovery, "new.txt"), []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	targets, warnings := recoveryTargets(storage, now)
+	for _, target := range targets["trees"] {
+		if target.Scope == storageplan.ScopeRecovery {
+			t.Fatalf("whole recovery planned without proof or review: %+v", target)
+		}
+	}
+	if len(warnings) != 1 || warnings[0].Code != "recovery_compaction_incomplete" {
+		t.Fatalf("warnings = %+v", warnings)
+	}
+	details := warnings[0].Details
+	samples, _ := details["samples"].([]map[string]string)
+	if details["unproven"] != 1 || len(samples) != 1 || samples[0]["recovery"] != f.recovery || samples[0]["reason"] == "" {
+		t.Fatalf("warning details = %+v", warnings[0].Details)
+	}
+
+	before, err := os.ReadFile(f.document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Now: func() time.Time { return now }}
+	result := &judgeResult{}
+	envelope := &contract.Envelope{}
+	a.runRecoveryReviews(storage, []string{"trees"}, result, envelope)
+	if len(result.RecoveryReviews) != 0 || len(envelope.Warnings) != 0 {
+		t.Fatalf("judge acted on a compaction-only class: %+v %+v", result.RecoveryReviews, envelope.Warnings)
+	}
+	after, err := os.ReadFile(f.document)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("review document changed: %v", err)
+	}
+}
+
+// storage.apply runs a planned review-free compaction end to end: the tree
+// goes, the bundle and its marker stay, and plan, result and journal carry
+// recovery_compacted.
+func TestRecoveryCompactionAppliedEndToEnd(t *testing.T) {
+	f, a, _, cl, _ := appJudgmentFixture(t)
+	rec, _ := compactionOnly(t)
+	cl.Destroy = rec.class.Destroy
+	cl.ExactPins = []string{"task"} // This fixture's ordinary worktree stays retained.
+	file := filepath.Join(f.configDir, "storage", "ephemeral.yaml")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["classes"] = map[string]config.Class{"targets": cl}
+	if raw, err = json.Marshal(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	appInitGit(t, f.configDir)
+	if raw, err = os.ReadFile(cl.ActiveClaim.Document); err != nil {
+		t.Fatal(err)
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		t.Fatal(err)
+	}
+	claims["coverage_roots"] = []string{filepath.Join(f.root, "trees"), rec.salvage}
+	if raw, err = json.Marshal(claims); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cl.ActiveClaim.Document, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.Storage = &recoveryJournalStorage{}
+	provisionApplyLock(t)
+	artifact := f.planWithApp(t, a)
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Scope != storageplan.ScopeRecovery || artifact.Actions[0].Path != rec.recovery {
+		t.Fatalf("plan=%+v", artifact)
+	}
+	env, exit := a.Run(Request{Command: "storage.apply", ConfigPath: f.configDir, PlanPath: writePlanFile(t, artifact)})
+	if exit != contract.ExitOK {
+		t.Fatalf("exit=%d env=%+v", exit, env)
+	}
+	result := mutatingResultOf(t, env)
+	if result.Summary.Applied != 1 || !strings.HasPrefix(result.Actions[0].Reason, "recovery_compacted: ") {
+		t.Fatal(result)
+	}
+	if _, err := os.Lstat(rec.recovery); !os.IsNotExist(err) {
+		t.Fatalf("recovery tree not removed: %v", err)
+	}
+	bundle := filepath.Dir(rec.recovery)
+	for _, kept := range []string{".hostctl-retained-worktree", "manifest.json", "tracked.patch"} {
+		if _, err := os.Stat(filepath.Join(bundle, kept)); err != nil {
+			t.Fatalf("bundle lost %s: %v", kept, err)
+		}
+	}
+	journalPath, err := lock.JournalPath("storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err = os.ReadFile(journalPath); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var record apply.Record
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Kind == apply.KindOutcome && record.Path == rec.recovery && record.Result != nil && *record.Result == string(apply.ResultApplied) {
+			found = strings.HasPrefix(record.Detail, "recovery_compacted: ")
+		}
+	}
+	if !found {
+		t.Fatal("no applied recovery_compacted outcome in journal")
+	}
+}
+
+// A compaction-only class also names malformed bundles, which nothing else
+// would surface.
+func TestRecoveryCompactionReportsMalformedBundles(t *testing.T) {
+	f, storage := compactionOnly(t)
+	bad := filepath.Join(f.salvage, "broken-bundle")
+	if err := os.MkdirAll(filepath.Join(bad, "worktree"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bad, ".hostctl-retained-worktree"), []byte("not the marker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, warnings := recoveryTargets(storage, time.Now().UTC())
+	if len(warnings) != 1 || warnings[0].Code != "recovery_compaction_incomplete" || !strings.Contains(fmt.Sprint(warnings[0].Details["reason"]), "1 malformed salvage bundles") {
+		t.Fatalf("warnings = %+v", warnings)
+	}
+}
+
+// The warning's count is complete while its samples stop at five, and a
+// recovery that is merely too new is counted apart and warns nothing alone.
+func TestRecoveryCompactionWarningBoundsAndTooNew(t *testing.T) {
+	f, storage := compactionOnly(t)
+	now := time.Now().UTC()
+
+	f.class.Destroy.RecoveryCompaction.CompactAfterHours = 8760
+	if _, warnings := recoveryTargets(storage, now); len(warnings) != 0 {
+		t.Fatalf("a recovery that is only too new warned: %+v", warnings)
+	}
+	f.class.Destroy.RecoveryCompaction.CompactAfterHours = 24
+
+	if err := os.WriteFile(filepath.Join(f.recovery, "new.txt"), []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Dir(f.recovery)
+	for i := 0; i < 5; i++ {
+		clone := filepath.Join(f.salvage, fmt.Sprintf("copy-%d", i))
+		if out, err := exec.Command("/bin/cp", "-R", bundle, clone).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	_, warnings := recoveryTargets(storage, now)
+	if len(warnings) != 1 || warnings[0].Code != "recovery_compaction_incomplete" {
+		t.Fatalf("warnings = %+v", warnings)
+	}
+	samples, _ := warnings[0].Details["samples"].([]map[string]string)
+	if warnings[0].Details["unproven"] != 6 || len(samples) != maxUnprovenSamples || warnings[0].Details["too_new"] != 0 {
+		t.Fatalf("details = %+v", warnings[0].Details)
 	}
 }

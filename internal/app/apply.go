@@ -789,9 +789,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								// by rm; an artifact inside one keeps the directory-unit removal.
 								if action.Scope == storageplan.ScopeRecovery {
 									doRemove = func(path string) error { return recovery.Remove(removeCtx, path) }
-									if review, compact := plannedCompaction(current, artifact, action); compact {
+									if policy, compact := plannedCompaction(current, artifact, action); compact {
 										doRemove = func(path string) error {
-											return recovery.Compact(removeCtx, path, review.RegenerableNames, a.Now(), time.Duration(review.CompactAfterHours)*time.Hour, a.compactionQuiescent(removeCtx))
+											return recovery.Compact(removeCtx, path, policy.RegenerableNames, a.Now(), time.Duration(policy.CompactAfterHours)*time.Hour, a.compactionQuiescent(removeCtx))
 										}
 									}
 								}

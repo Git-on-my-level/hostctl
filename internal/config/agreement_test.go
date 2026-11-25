@@ -915,6 +915,78 @@ func TestRecoveryReviewConfigAgreement(t *testing.T) {
 	}
 }
 
+// recovery_compaction is the review-free form of compact_after_hours: Go and
+// the schema agree on its members, bounds, salvage requirement and its
+// exclusion of recovery_review.
+func TestRecoveryCompactionConfigAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := func() map[string]any {
+		return map[string]any{"compact_after_hours": 6, "regenerable_names": []any{"node_modules", ".venv"}}
+	}
+	names := make([]any, 33)
+	for i := range names {
+		names[i] = fmt.Sprintf("n%d", i)
+	}
+	for _, tc := range []struct {
+		name           string
+		mutate         func(map[string]any)
+		withoutSalvage bool
+		withReview     bool
+		valid          bool
+	}{
+		{name: "minimal", mutate: func(map[string]any) {}, valid: true},
+		{name: "bounds", mutate: func(r map[string]any) { r["compact_after_hours"] = 8760 }, valid: true},
+		{name: "unknown_member", mutate: func(r map[string]any) { r["document"] = "/var/tmp/x.json" }},
+		{name: "missing_hours", mutate: func(r map[string]any) { delete(r, "compact_after_hours") }},
+		{name: "zero_hours", mutate: func(r map[string]any) { r["compact_after_hours"] = 0 }},
+		{name: "long_hours", mutate: func(r map[string]any) { r["compact_after_hours"] = 8761 }},
+		{name: "missing_names", mutate: func(r map[string]any) { delete(r, "regenerable_names") }},
+		{name: "empty_names", mutate: func(r map[string]any) { r["regenerable_names"] = []any{} }},
+		{name: "dot_name", mutate: func(r map[string]any) { r["regenerable_names"] = []any{".."} }},
+		{name: "path_name", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"a/b"} }},
+		{name: "duplicate_names", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"build", "build"} }},
+		{name: "too_many_names", mutate: func(r map[string]any) { r["regenerable_names"] = names }},
+		{name: "without_salvage", mutate: func(map[string]any) {}, withoutSalvage: true},
+		{name: "with_review", mutate: func(map[string]any) {}, withReview: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				destroy := raw.(map[string]any)["destroy"].(map[string]any)
+				compaction := valid()
+				tc.mutate(compaction)
+				destroy["recovery_compaction"] = compaction
+				if tc.withReview {
+					destroy["recovery_review"] = map[string]any{
+						"authority_id": "anx", "workspace": "omi", "subject_ref": "card:retained-worktrees",
+						"document": "/var/tmp/hostctl/recovery-review.json", "regenerable_names": []any{"node_modules"},
+					}
+				}
+				if tc.withoutSalvage {
+					delete(destroy, "salvage")
+					delete(destroy, "salvage_root")
+				}
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagnostics := goVerdict(data)
+			ga := len(diagnostics) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, diagnostics)
+			}
+		})
+	}
+}
+
 // pin_retention is valid only on a whole-worktree reclaim class; both the
 // schema and Go refuse it on an artifacts class.
 func TestPinRetentionRefusedOnArtifactsClass(t *testing.T) {
