@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -79,6 +80,43 @@ func TestBuildDefersCollisionAndPlansAbsentSibling(t *testing.T) {
 	}
 }
 
+func TestBuildDefersMissingParentAndPlansSibling(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	parent := filepath.Join(root, "unprovisioned")
+	deferredTarget := filepath.Join(parent, "link")
+	siblingTarget := filepath.Join(root, "sibling")
+	configPath, digest := "/fixture/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	input := BuildInput{
+		HostID: "linux:fixture", AdapterID: "adapter", Now: time.Now(),
+		Source:       contract.Config{Source: &configPath, Digest: &digest},
+		Capabilities: contract.CapabilitySet{"x": {Status: "supported", Constraints: map[string]contract.Constraint{}}},
+		Prescription: &managedconfig.Config{References: map[string]managedconfig.Reference{
+			"deferred": {Name: "deferred", Source: managedconfig.Source{SHA256: digest}, Target: managedconfig.Target{Path: deferredTarget}},
+			"sibling":  {Name: "sibling", Source: managedconfig.Source{SHA256: digest}, Target: managedconfig.Target{Path: siblingTarget}},
+		}},
+		Observations: map[string]managedfiles.Observation{
+			"deferred": {State: "absent", SourcePath: source, TargetPath: deferredTarget},
+			"sibling":  {State: "absent", SourcePath: source, TargetPath: siblingTarget},
+		},
+	}
+	artifact, err := Build(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ReferenceRefusal{Name: "deferred", TargetPath: deferredTarget, State: "parent_missing", ParentPath: parent}
+	if artifact.ReferenceCount != 2 || artifact.DeferredCount != 1 || len(artifact.Refusals) != 1 || artifact.Refusals[0] != want || len(artifact.Actions) != 1 || artifact.Actions[0].Name != "sibling" {
+		t.Fatalf("artifact=%+v", artifact)
+	}
+	if err := ValidateShape(artifact); err != nil {
+		t.Fatal(err)
+	}
+	artifact.Refusals[0].ParentPath = root
+	if err := ValidateShape(artifact); err == nil {
+		t.Fatal("accepted a missing parent path that was not the target's immediate parent")
+	}
+}
+
 func TestBuildRefusesUnsafeParent(t *testing.T) {
 	parent := t.TempDir()
 	sourceRoot := t.TempDir()
@@ -138,5 +176,58 @@ func TestBuildPlansWrongLinkWhenSiblingHasSourceDrift(t *testing.T) {
 	}
 	if artifact.DeferredCount != 1 || len(artifact.Actions) != 1 || artifact.Actions[0].Name != "git" {
 		t.Fatalf("artifact=%+v", artifact)
+	}
+}
+
+// This pre-change artifact pins the canonical bytes of a plan without refusals.
+func TestRefusalFreePlanDigestGolden(t *testing.T) {
+	const fixture = `
+{
+  "actions": [
+    {
+      "desired_link_text": "/fixture/source",
+      "name": "doc",
+      "parent_identity": {
+        "device": "1",
+        "inode": "2",
+        "mode": 2147484096,
+        "uid": 123
+      },
+      "prior_target": {
+        "identity": null,
+        "link_text": null,
+        "state": "absent"
+      },
+      "source_path": "/fixture/source",
+      "source_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "target_path": "/fixture/target"
+    }
+  ],
+  "adapter_id": "adapter",
+  "already_current_count": 0,
+  "capability_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "class": "managed-files",
+  "created_at": "2026-08-24T12:00:00Z",
+  "deferred_count": 0,
+  "digest": "",
+  "expires_at": "2026-08-24T12:15:00Z",
+  "host_id": "linux:fixture",
+  "prescription": {
+    "clean": null,
+    "commit": null,
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": "/fixture/config"
+  },
+  "reference_count": 1,
+  "schema_version": "1.0"
+}
+`
+	var artifact Artifact
+	if err := json.Unmarshal([]byte(fixture), &artifact); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Digest(artifact)
+	if want := "sha256:35a8c4b5e5b0789dd289b4da2726297af3d17f9c6173695b6582b62ff364798d"; err != nil || got != want {
+		t.Fatalf("digest=%s err=%v want=%s", got, err, want)
 	}
 }

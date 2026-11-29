@@ -51,6 +51,7 @@ type ReferenceRefusal struct {
 	Name       string `json:"name"`
 	TargetPath string `json:"target_path"`
 	State      string `json:"state"`
+	ParentPath string `json:"parent_path,omitempty"`
 }
 
 // PrivilegedInstall names a verify-only target whose observed state differs
@@ -160,14 +161,31 @@ func Build(input BuildInput) (Artifact, error) {
 			artifact.DeferredCount++
 			continue
 		case "absent", "wrong_link":
-		case "collision", "indeterminate":
+		case "indeterminate":
+			// A failed target lookup can itself be caused by an unsafe parent,
+			// for example when the immediate parent is a regular file.
+			if observation.IndeterminateBy != nil && *observation.IndeterminateBy == managedfiles.TargetLstatFailed {
+				if _, err := inspectParent(filepath.Dir(reference.Target.Path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return Artifact{}, fmt.Errorf("reference %s parent: %w", reference.Name, err)
+				}
+			}
+			fallthrough
+		case "collision":
 			artifact.DeferredCount++
 			artifact.Refusals = append(artifact.Refusals, ReferenceRefusal{Name: reference.Name, TargetPath: reference.Target.Path, State: observation.State})
 			continue
 		default:
 			return Artifact{}, fmt.Errorf("reference %s state %s is not safe to plan", reference.Name, observation.State)
 		}
-		parent, err := inspectParent(filepath.Dir(reference.Target.Path))
+		parentPath := filepath.Dir(reference.Target.Path)
+		parent, err := inspectParent(parentPath)
+		if observation.State == "absent" && errors.Is(err, fs.ErrNotExist) {
+			artifact.DeferredCount++
+			artifact.Refusals = append(artifact.Refusals, ReferenceRefusal{
+				Name: reference.Name, TargetPath: reference.Target.Path, State: "parent_missing", ParentPath: parentPath,
+			})
+			continue
+		}
 		if err != nil {
 			return Artifact{}, fmt.Errorf("reference %s parent: %w", reference.Name, err)
 		}
@@ -261,8 +279,20 @@ func ValidateShape(artifact Artifact) error {
 		seenNames[install.Name], seenTargets[install.TargetPath] = true, true
 	}
 	for _, refusal := range artifact.Refusals {
-		if !validName(refusal.Name) || !cleanAbsolute(refusal.TargetPath) || (refusal.State != "collision" && refusal.State != "indeterminate") || seenNames[refusal.Name] || seenTargets[refusal.TargetPath] {
+		if !validName(refusal.Name) || !cleanAbsolute(refusal.TargetPath) || seenNames[refusal.Name] || seenTargets[refusal.TargetPath] {
 			return fmt.Errorf("plan refusal %q is invalid", refusal.Name)
+		}
+		switch refusal.State {
+		case "collision", "indeterminate":
+			if refusal.ParentPath != "" {
+				return fmt.Errorf("plan refusal %q unexpectedly names a parent", refusal.Name)
+			}
+		case "parent_missing":
+			if refusal.ParentPath != filepath.Dir(refusal.TargetPath) {
+				return fmt.Errorf("plan refusal %q has an invalid missing parent", refusal.Name)
+			}
+		default:
+			return fmt.Errorf("plan refusal %q has an invalid state", refusal.Name)
 		}
 		seenNames[refusal.Name], seenTargets[refusal.TargetPath] = true, true
 	}
