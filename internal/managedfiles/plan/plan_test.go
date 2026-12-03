@@ -167,19 +167,19 @@ func TestBuildIndeterminateTargetParent(t *testing.T) {
 		name       string
 		parent     string
 		refusePlan bool
+		lookupErr  error
 	}{
-		{"inspection loop", filepath.Join(loop, "nested"), false},
-		{"symlink parent", loop, true},
-		{"non-directory parent", file, true},
-		{"wrong owner", wrongOwner, true},
-		{"group writable", groupWritable, true},
-		{"world writable", worldWritable, true},
+		{"inspection loop", filepath.Join(loop, "nested"), false, syscall.ELOOP},
+		{"symlink parent", loop, true, nil},
+		{"non-directory parent", file, true, nil},
+		{"non-directory ancestor", filepath.Join(file, "nested"), true, syscall.ENOTDIR},
+		{"wrong owner", wrongOwner, true, nil},
+		{"group writable", groupWritable, true, nil},
+		{"world writable", worldWritable, true, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if !test.refusePlan {
-				if _, err := os.Lstat(test.parent); !errors.Is(err, syscall.ELOOP) {
-					t.Fatalf("parent lstat: want ELOOP, got %v", err)
-				}
+			if _, err := os.Lstat(test.parent); !errors.Is(err, test.lookupErr) {
+				t.Fatalf("parent lstat: want %v, got %v", test.lookupErr, err)
 			}
 			target := filepath.Join(test.parent, "target")
 			sibling := filepath.Join(root, "sibling")

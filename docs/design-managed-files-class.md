@@ -183,8 +183,10 @@ collisions and indeterminate observations refuse only the affected reference,
 subject to the parent safety check. If a target `lstat` failed, an immediate
 parent that is a symlink, is another non-directory, is owned by a different
 uid than the effective uid, or permits group or world writes refuses the whole
-plan. A parent inspection failure such as `EACCES`, `ELOOP` or `EIO` leaves
-that target indeterminate and refuses only that reference.
+plan. An `ENOTDIR` lookup error also refuses the whole plan because it
+identifies a non-directory ancestor in the parent path. A parent inspection
+failure such as `EACCES`, `ELOOP` or `EIO` leaves that target indeterminate
+and refuses only that reference.
 
 For an absent symlink target, `ENOENT` from the immediate parent's `lstat`
 records a per-reference `parent_missing` refusal with the immediate parent in

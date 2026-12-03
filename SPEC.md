@@ -3033,11 +3033,12 @@ a `source_drift` or `source_missing` observation retains its existing deferred
 semantics. For an indeterminate symlink target whose `lstat` failed, planning
 checks the immediate parent. A symlink, another non-directory, an owner
 different from the effective uid, or group or world write permission refuses
-the whole plan. A parent inspection failure, including `EACCES`, `ELOOP` or
-`EIO`, leaves the refusal per-reference. For an absent target, every parent
-failure except `ENOENT` refuses the whole plan. An unsafe or uninspectable
-parent for a `wrong_link` target, unrecognized states, and incomplete
-artifact-wide bindings also refuse the whole plan.
+the whole plan. An `ENOTDIR` lookup error also refuses the whole plan because
+it identifies a non-directory ancestor in the parent path. A parent inspection
+failure such as `EACCES`, `ELOOP` or `EIO` leaves the refusal per-reference.
+For an absent target, every parent failure except `ENOENT` refuses the whole
+plan. An unsafe or uninspectable parent for a `wrong_link` target, unrecognized
+states, and incomplete artifact-wide bindings also refuse the whole plan.
 
 Apply and reverse require one explicit unmodified plan artifact and the
 pre-provisioned `managed-files` class lock. Apply MUST revalidate source bytes,

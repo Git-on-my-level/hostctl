@@ -163,7 +163,7 @@ func Build(input BuildInput) (Artifact, error) {
 		case "absent", "wrong_link":
 		case "indeterminate":
 			// A failed target lookup can itself be caused by an unsafe parent,
-			// for example when the immediate parent is a regular file.
+			// for example when a component of the parent path is a regular file.
 			if observation.IndeterminateBy != nil && *observation.IndeterminateBy == managedfiles.TargetLstatFailed {
 				_, err := inspectParent(filepath.Dir(reference.Target.Path))
 				var unsafe *unsafeParentError
@@ -331,12 +331,17 @@ func IdentityFromInfo(info fs.FileInfo) (Identity, error) {
 
 type unsafeParentError struct {
 	reason string
+	cause  error
 }
 
 func (err *unsafeParentError) Error() string { return err.reason }
+func (err *unsafeParentError) Unwrap() error { return err.cause }
 
 func inspectParent(path string) (Identity, error) {
 	info, err := os.Lstat(path)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return Identity{}, &unsafeParentError{reason: err.Error(), cause: err}
+	}
 	if err != nil {
 		return Identity{}, err
 	}
