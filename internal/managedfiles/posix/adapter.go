@@ -173,9 +173,13 @@ func (a *Adapter) Inspect(config *managedconfig.Config, reference managedconfig.
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			observation.State = "absent"
+			parent := filepath.Dir(reference.Target.Path)
+			if _, err := os.Lstat(parent); errors.Is(err, fs.ErrNotExist) {
+				observation.ParentPath = parent
+			}
 			return observation
 		}
-		return indeterminate(observation, "target_lstat_failed")
+		return indeterminate(observation, managedfiles.TargetLstatFailed)
 	}
 	if targetInfo.Mode()&os.ModeSymlink == 0 {
 		observation.State = "collision"

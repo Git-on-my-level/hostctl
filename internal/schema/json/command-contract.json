@@ -936,7 +936,7 @@
         "managed-files",
         "status"
       ],
-      "description": "Inspect prescribed regular source documents and exact symlink text without following target links or emitting content.",
+      "description": "Inspect prescribed regular source documents and exact symlink text and identify missing target parents without following target links or emitting content.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
@@ -955,7 +955,7 @@
         "managed-files",
         "inventory"
       ],
-      "description": "Report managed-file states, bounded source metadata, and capability assurance without file content.",
+      "description": "Report managed-file states, missing target parents, bounded source metadata, and capability assurance without file content.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
@@ -974,7 +974,7 @@
         "managed-files",
         "doctor"
       ],
-      "description": "Fail closed on source drift, missing or wrong links, collisions, indeterminacy, or an unmet current-reference floor.",
+      "description": "Fail closed on source drift, missing target parents, missing or wrong links, collisions, indeterminacy, or an unmet current-reference floor.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
@@ -993,7 +993,7 @@
         "managed-files",
         "plan"
       ],
-      "description": "Freeze safe source, target, parent, prescription, host, adapter, and capability preconditions for exact symlink convergence, recording per-reference unsafe states. The command writes nothing.",
+      "description": "Freeze safe source, target, parent, prescription, host, adapter, and capability preconditions for exact symlink convergence, recording per-reference collisions, indeterminate observations, and missing target parents as partial outcomes. The command writes nothing.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [

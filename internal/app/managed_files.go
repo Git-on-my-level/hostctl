@@ -133,6 +133,12 @@ func (a *App) runManagedFiles(request Request, source config.Source, envelope co
 		}
 		switch result.Observation.State {
 		case "absent":
+			if result.Observation.ParentPath != "" {
+				evidence["target_path"] = result.Observation.TargetPath
+				evidence["parent_path"] = result.Observation.ParentPath
+				findings = append(findings, finding{Code: "managed_file_parent_missing", Severity: "critical", Message: "the host provisioning authority must create the missing target parent before the managed-file link can be applied", Evidence: evidence})
+				continue
+			}
 			findings = append(findings, finding{Code: "managed_file_absent", Severity: "critical", Message: "managed-file target is absent", Evidence: evidence})
 		case "wrong_link":
 			findings = append(findings, finding{Code: "managed_file_wrong_link", Severity: "critical", Message: "managed-file target has different link text", Evidence: evidence})
@@ -327,6 +333,7 @@ func validateManagedFileActions(artifact managedplan.Artifact, prescription *man
 		}
 		// A verify-only collision is a drifted copy, recorded as a privileged
 		// install. Only an indeterminate copy is a per-reference refusal.
+		// Symlink refusals, including parent_missing, bind to the target path.
 		if reference.Target.Path != refusal.TargetPath || (reference.Target.VerifyOnly() && refusal.State != "indeterminate") {
 			return fmt.Errorf("refused reference %s mapping differs", refusal.Name)
 		}

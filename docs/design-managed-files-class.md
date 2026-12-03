@@ -176,11 +176,18 @@ Before mutation is designed:
 host, config digest and commit, adapter, capability digest, source digest,
 target state, target identity where present, and immediate parent identity.
 Planning defers source drift and missing sources per reference. Non-symlink
-collisions and indeterminate observations are also per-reference refusals:
-their names, target paths and observed states are digested into `refusals`, they
-count as deferred, safe siblings still plan, and the plan exits partial (`3`).
-Unsafe parents and other states that prevent a trustworthy artifact refuse the
-whole plan. A plan expires after 15 minutes.
+collisions, indeterminate observations and missing parents of absent symlink
+targets are also per-reference refusals. Their names, target paths and states
+are digested into `refusals`. A `parent_missing` refusal also records the
+missing directory in `parent_path`. Refusals count as deferred, safe siblings
+still plan, and the plan exits partial (`3`). Unsafe parents and other parent
+inspection failures refuse the whole plan, as do other states that prevent a
+trustworthy artifact. A plan expires after 15 minutes.
+
+Status and inventory include `observation.parent_path` for an absent symlink
+with a missing immediate parent. Doctor reports that directory with a critical
+`managed_file_parent_missing` finding. The host provisioning authority must
+create the directory before the link can be applied.
 
 `managed-files apply --plan PATH` accepts only the complete canonical artifact.
 Immediately before acting it takes the pre-provisioned exclusive class lock,
