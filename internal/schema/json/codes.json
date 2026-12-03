@@ -360,13 +360,13 @@
     },
     "managed_file_parent_missing": {
       "kind": "finding",
-      "meaning": "A prescribed managed-file symlink is absent because its immediate target parent is missing. The evidence identifies the reference, target and parent paths.",
-      "remediation": "Have the host provisioning authority create the named directory before planning and applying the managed-file link."
+      "meaning": "A prescribed managed-file symlink is absent and its immediate target parent did not resolve. The evidence identifies the reference, target path and first unresolvable ancestor.",
+      "remediation": "Have the host provisioning authority inspect the named ancestor, resolve it, and provision the immediate target parent before planning and applying the managed-file link."
     },
     "managed_file_reference_refused": {
       "kind": "error",
       "meaning": "A managed-files plan recorded one or more collisions, indeterminate observations, or missing target parents and deferred only those targets; planning or forward apply completed for the safe references but is partial overall.",
-      "remediation": "Inspect the named target paths and observed states. Preserve or reconcile collisions, repair indeterminate observations, and have the host provisioning authority create any named missing parent before generating a fresh plan."
+      "remediation": "Inspect the named target paths and observed states. Preserve or reconcile collisions, repair indeterminate observations, and use managed-files doctor to identify the first unresolvable ancestor of any missing parent before generating a fresh plan."
     },
     "managed_file_plan_invalid": {
       "kind": "error",

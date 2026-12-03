@@ -175,7 +175,7 @@ func (a *Adapter) Inspect(config *managedconfig.Config, reference managedconfig.
 			observation.State = "absent"
 			parent := filepath.Dir(reference.Target.Path)
 			if _, err := os.Lstat(parent); errors.Is(err, fs.ErrNotExist) {
-				observation.ParentPath = parent
+				observation.ParentPath = firstUnresolvableParent(parent)
 			}
 			return observation
 		}
@@ -196,6 +196,20 @@ func (a *Adapter) Inspect(config *managedconfig.Config, reference managedconfig.
 	}
 	observation.State = "current"
 	return observation
+}
+
+// firstUnresolvableParent starts at a parent whose lstat returned ENOENT.
+func firstUnresolvableParent(parent string) string {
+	for ancestor := filepath.Dir(parent); ancestor != parent; ancestor = filepath.Dir(parent) {
+		// Follow symlinks here to distinguish a traversable directory from a
+		// dangling ancestor. The immediate-parent safety check uses lstat.
+		info, err := os.Stat(ancestor)
+		if err == nil && info.IsDir() {
+			break
+		}
+		parent = ancestor
+	}
+	return parent
 }
 
 func indeterminate(observation managedfiles.Observation, reason string) managedfiles.Observation {

@@ -18,7 +18,7 @@ type Observation struct {
 	SourceBytes     *int64  `json:"source_bytes"`
 	ObservedLink    *string `json:"observed_link"`
 	IndeterminateBy *string `json:"indeterminate_by"`
-	// ParentPath is present when an absent symlink target's immediate parent is missing.
+	// ParentPath names the first unresolvable ancestor when an absent symlink target's immediate parent is missing.
 	ParentPath string `json:"parent_path,omitempty"`
 	// Copy is present only for verify-only root-owned copy targets.
 	Copy *CopyObservation `json:"copy,omitempty"`

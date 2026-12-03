@@ -165,7 +165,9 @@ func Build(input BuildInput) (Artifact, error) {
 			// A failed target lookup can itself be caused by an unsafe parent,
 			// for example when the immediate parent is a regular file.
 			if observation.IndeterminateBy != nil && *observation.IndeterminateBy == managedfiles.TargetLstatFailed {
-				if _, err := inspectParent(filepath.Dir(reference.Target.Path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				_, err := inspectParent(filepath.Dir(reference.Target.Path))
+				var unsafe *unsafeParentError
+				if errors.As(err, &unsafe) {
 					return Artifact{}, fmt.Errorf("reference %s parent: %w", reference.Name, err)
 				}
 			}
@@ -327,23 +329,29 @@ func IdentityFromInfo(info fs.FileInfo) (Identity, error) {
 	return identity(info, stat), nil
 }
 
+type unsafeParentError struct {
+	reason string
+}
+
+func (err *unsafeParentError) Error() string { return err.reason }
+
 func inspectParent(path string) (Identity, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return Identity{}, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return Identity{}, errors.New("parent is not a real directory")
+		return Identity{}, &unsafeParentError{reason: "parent is not a real directory"}
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return Identity{}, errors.New("parent identity unavailable")
 	}
 	if int(stat.Uid) != os.Geteuid() {
-		return Identity{}, fmt.Errorf("parent uid %d is not the effective uid", stat.Uid)
+		return Identity{}, &unsafeParentError{reason: fmt.Sprintf("parent uid %d is not the effective uid", stat.Uid)}
 	}
 	if info.Mode().Perm()&0o022 != 0 {
-		return Identity{}, fmt.Errorf("parent mode %04o permits group or world writes", info.Mode().Perm())
+		return Identity{}, &unsafeParentError{reason: fmt.Sprintf("parent mode %04o permits group or world writes", info.Mode().Perm())}
 	}
 	return identity(info, stat), nil
 }

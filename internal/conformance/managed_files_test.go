@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -40,7 +41,8 @@ func TestManagedFilesMissingParentEnvelopes(t *testing.T) {
 	if err := os.WriteFile(sourcePath, sourceContent, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	parent := filepath.Join(root, "unprovisioned")
+	firstMissing := filepath.Join(root, "unprovisioned")
+	parent := filepath.Join(firstMissing, "nested")
 	deferredTarget := filepath.Join(parent, "link")
 	siblingTarget := filepath.Join(root, "sibling")
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(sourceContent))
@@ -115,7 +117,7 @@ func TestManagedFilesMissingParentEnvelopes(t *testing.T) {
 					ref := references[i].(map[string]any)
 					obs := ref["observation"].(map[string]any)
 					if ref["name"] != name || obs["state"] != "absent" ||
-						(name == "deferred" && obs["parent_path"] != parent) || (name == "sibling" && obs["parent_path"] != nil) {
+						(name == "deferred" && obs["parent_path"] != firstMissing) || (name == "sibling" && obs["parent_path"] != nil) {
 						t.Fatalf("reference=%v", ref)
 					}
 				}
@@ -127,7 +129,7 @@ func TestManagedFilesMissingParentEnvelopes(t *testing.T) {
 						continue
 					}
 					evidence := finding["evidence"].(map[string]any)
-					if finding["severity"] != "critical" || evidence["reference"] != "deferred" || evidence["target_path"] != deferredTarget || evidence["parent_path"] != parent {
+					if finding["severity"] != "critical" || evidence["reference"] != "deferred" || evidence["target_path"] != deferredTarget || evidence["parent_path"] != firstMissing {
 						t.Fatalf("finding=%v", finding)
 					}
 					found = true
@@ -175,7 +177,54 @@ func TestManagedFilesMissingParentEnvelopes(t *testing.T) {
 		t.Fatalf("deferred parent should still be absent, lstat err=%v", err)
 	}
 
+	t.Run("EACCES defers only the indeterminate target", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can search the permission-denied fixture")
+		}
+		if err := os.Mkdir(firstMissing, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Remove(firstMissing); err != nil {
+				t.Error(err)
+			}
+		})
+		target := deferredTarget
+		if _, err := os.Lstat(filepath.Dir(target)); !errors.Is(err, syscall.EACCES) {
+			t.Fatalf("parent lstat: want EACCES, got %v", err)
+		}
+		if _, err := os.Lstat(target); !errors.Is(err, syscall.EACCES) {
+			t.Fatalf("target lstat: want EACCES, got %v", err)
+		}
+
+		command := table.Commands["managed-files.plan"]
+		request, err := a.Parse(append(append([]string{}, command.Argv...), "--config", configPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		envelope, exit := a.Run(request)
+		harnessAssertEnvelope(t, command, envelope, exit, variantBase, true)
+		harnessAssertDeclaredResultSchema(t, validator, command, envelope, variantBase)
+		data, err := json.Marshal(envelope.Result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("exit=%d result=%s", exit, data)
+		if exit != contract.ExitPartial || len(envelope.Errors) != 1 || envelope.Errors[0].Code != referenceRefused {
+			t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+		}
+		artifact := envelope.Result.(managedplan.Artifact)
+		want := managedplan.ReferenceRefusal{Name: "deferred", TargetPath: target, State: "indeterminate"}
+		if artifact.DeferredCount != 1 || len(artifact.Refusals) != 1 || artifact.Refusals[0] != want ||
+			len(artifact.Actions) != 1 || artifact.Actions[0].Name != "sibling" || artifact.Actions[0].Prior.State != "absent" {
+			t.Fatalf("artifact=%+v", artifact)
+		}
+	})
+
 	t.Run("non-directory parent refuses the plan", func(t *testing.T) {
+		if err := os.Mkdir(firstMissing, 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(parent, []byte("unmanaged file"), 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -109,8 +109,11 @@ At observation time the adapter:
    earlier observation;
 4. compares its identity before and after the read and refuses a raced source;
 5. computes SHA-256 in process and emits only the digest and byte count;
-6. `lstat`s the target and, if it is a symlink, reads link text without
-   resolving it.
+6. `lstat`s the symlink target path and, if it finds a symlink, reads the link
+   text without resolving it;
+7. for an absent symlink target, `lstat`s the immediate parent. If that returns
+   `ENOENT`, it checks ancestor directories to identify the first unresolvable
+   component.
 
 No source or target content is emitted. A permission error, identity race,
 oversized source, or ambiguous filesystem result is indeterminate, never
@@ -176,18 +179,28 @@ Before mutation is designed:
 host, config digest and commit, adapter, capability digest, source digest,
 target state, target identity where present, and immediate parent identity.
 Planning defers source drift and missing sources per reference. Non-symlink
-collisions, indeterminate observations and missing parents of absent symlink
-targets are also per-reference refusals. Their names, target paths and states
-are digested into `refusals`. A `parent_missing` refusal also records the
-missing directory in `parent_path`. Refusals count as deferred, safe siblings
-still plan, and the plan exits partial (`3`). Unsafe parents and other parent
-inspection failures refuse the whole plan, as do other states that prevent a
-trustworthy artifact. A plan expires after 15 minutes.
+collisions and indeterminate observations refuse only the affected reference,
+subject to the parent safety check. If a target `lstat` failed, an immediate
+parent that is a symlink, is another non-directory, is owned by a different
+uid than the effective uid, or permits group or world writes refuses the whole
+plan. A parent inspection failure such as `EACCES`, `ELOOP` or `EIO` leaves
+that target indeterminate and refuses only that reference.
 
-Status and inventory include `observation.parent_path` for an absent symlink
-with a missing immediate parent. Doctor reports that directory with a critical
+For an absent symlink target, `ENOENT` from the immediate parent's `lstat`
+records a per-reference `parent_missing` refusal with the immediate parent in
+`parent_path`. Any other parent failure for an absent target refuses the whole
+plan. An unsafe or uninspectable parent also refuses the whole plan for a
+`wrong_link` target. Other states that prevent a trustworthy artifact still
+refuse the whole plan. The plan digests each refusal's name, target path,
+state and any `parent_path`. Refusals count as deferred, safe siblings still
+plan, and the plan exits partial (`3`). A plan expires after 15 minutes.
+
+Status and inventory report the first unresolvable ancestor in
+`observation.parent_path` when an absent symlink's immediate parent returns
+`ENOENT`. Doctor uses that same path in its critical
 `managed_file_parent_missing` finding. The host provisioning authority must
-create the directory before the link can be applied.
+resolve the named ancestor and provision the immediate parent before the link
+can be applied.
 
 `managed-files apply --plan PATH` accepts only the complete canonical artifact.
 Immediately before acting it takes the pre-provisioned exclusive class lock,
