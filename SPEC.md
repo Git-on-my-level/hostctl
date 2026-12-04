@@ -3008,11 +3008,13 @@ deferred, lists it in `privileged_install_required` and warns
 a verify-only target, and apply refuses one that does.
 
 The read commands prove source confinement, bounded exact SHA-256, and target
-`lstat` plus link text. Status and inventory include `observation.parent_path`
-when an absent symlink's immediate target parent is missing. Managed-files
+`lstat` plus link text. For an absent symlink target, the adapter `lstat`s
+the immediate parent. If that returns `ENOENT`, status and inventory report
+the first unresolvable ancestor in `observation.parent_path`. Managed-files
 doctor reports this as a critical `managed_file_parent_missing` finding with
 `reference`, `target_path` and `parent_path` evidence. The host provisioning
-authority must create that directory before the link can be applied.
+authority must resolve the named ancestor and provision the immediate parent
+before the link can be applied.
 
 Planning additionally binds the host, config digest and commit, adapter,
 capability digest, source digest, exact prior target state, and owner-controlled
@@ -3020,7 +3022,7 @@ non-group/world-writable parent identity. A collision with any non-symlink or
 an `indeterminate` observation refuses only that reference, subject to the
 parent safety check. If an absent symlink target's immediate parent returns
 `ENOENT` from `lstat`, planning defers that reference with state
-`parent_missing` and the missing directory in `parent_path`. The plan
+`parent_missing` and the immediate parent in the refusal's `parent_path`. The plan
 records each refusal by reference name, exact target path and state in the
 additive optional `refusals` member, counts it as deferred, emits
 `managed_file_reference_refused`, and exits partial (`3`) with `ok: false`. The
@@ -3028,8 +3030,15 @@ member is omitted when empty, so plans without refusals retain their previous
 canonical bytes and digest. Refused targets have no actions and MUST NOT be
 touched. Safe sibling `absent` and `wrong_link` references still plan normally;
 a `source_drift` or `source_missing` observation retains its existing deferred
-semantics. Unsafe parents, other parent inspection failures, unrecognized
-states and incomplete artifact-wide bindings still refuse the whole plan.
+semantics. For an indeterminate symlink target whose `lstat` failed, planning
+checks the immediate parent. A symlink, another non-directory, an owner
+different from the effective uid, or group or world write permission refuses
+the whole plan. An `ENOTDIR` lookup error also refuses the whole plan because
+it identifies a non-directory ancestor in the parent path. A parent inspection
+failure such as `EACCES`, `ELOOP` or `EIO` leaves the refusal per-reference.
+For an absent target, every parent failure except `ENOENT` refuses the whole
+plan. An unsafe or uninspectable parent for a `wrong_link` target, unrecognized
+states, and incomplete artifact-wide bindings also refuse the whole plan.
 
 Apply and reverse require one explicit unmodified plan artifact and the
 pre-provisioned `managed-files` class lock. Apply MUST revalidate source bytes,

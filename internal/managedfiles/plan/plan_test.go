@@ -2,8 +2,10 @@ package plan
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -133,6 +135,82 @@ func TestBuildRefusesUnsafeParent(t *testing.T) {
 	_, err := Build(BuildInput{HostID: "linux:fixture", AdapterID: "adapter", Now: time.Now(), Source: contract.Config{Source: &configPath, Digest: &digest}, Prescription: prescription, Capabilities: contract.CapabilitySet{"x": {Status: "supported", Constraints: map[string]contract.Constraint{}}}, Observations: map[string]managedfiles.Observation{"doc": {State: "absent", SourcePath: source}}})
 	if err == nil {
 		t.Fatal("world-writable parent was planned")
+	}
+}
+
+func TestBuildIndeterminateTargetParent(t *testing.T) {
+	root := t.TempDir()
+	loop := filepath.Join(root, "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	groupWritable, worldWritable := t.TempDir(), t.TempDir()
+	if err := os.Chmod(groupWritable, 0o720); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(worldWritable, 0o702); err != nil {
+		t.Fatal(err)
+	}
+	wrongOwner := string(filepath.Separator)
+	if os.Geteuid() == 0 {
+		wrongOwner = t.TempDir()
+		if err := os.Chown(wrongOwner, 1, -1); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, test := range []struct {
+		name       string
+		parent     string
+		refusePlan bool
+		lookupErr  error
+	}{
+		{"inspection loop", filepath.Join(loop, "nested"), false, syscall.ELOOP},
+		{"symlink parent", loop, true, nil},
+		{"non-directory parent", file, true, nil},
+		{"non-directory ancestor", filepath.Join(file, "nested"), true, syscall.ENOTDIR},
+		{"wrong owner", wrongOwner, true, nil},
+		{"group writable", groupWritable, true, nil},
+		{"world writable", worldWritable, true, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := os.Lstat(test.parent); !errors.Is(err, test.lookupErr) {
+				t.Fatalf("parent lstat: want %v, got %v", test.lookupErr, err)
+			}
+			target := filepath.Join(test.parent, "target")
+			sibling := filepath.Join(root, "sibling")
+			source := filepath.Join(root, "source")
+			reason := managedfiles.TargetLstatFailed
+			configPath, digest := "/fixture/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			artifact, err := Build(BuildInput{
+				HostID: "linux:fixture", AdapterID: "adapter", Now: time.Now(),
+				Source: contract.Config{Source: &configPath, Digest: &digest},
+				Prescription: &managedconfig.Config{References: map[string]managedconfig.Reference{
+					"deferred": {Name: "deferred", Target: managedconfig.Target{Path: target}},
+					"sibling":  {Name: "sibling", Target: managedconfig.Target{Path: sibling}, Source: managedconfig.Source{SHA256: digest}},
+				}},
+				Observations: map[string]managedfiles.Observation{
+					"deferred": {State: "indeterminate", SourcePath: source, TargetPath: target, IndeterminateBy: &reason},
+					"sibling":  {State: "absent", SourcePath: source, TargetPath: sibling},
+				},
+			})
+			if test.refusePlan {
+				var unsafe *unsafeParentError
+				if !errors.As(err, &unsafe) || artifact.Digest != "" {
+					t.Fatalf("want unsafe-parent error without an artifact: artifact=%+v err=%v", artifact, err)
+				}
+				return
+			}
+			want := ReferenceRefusal{Name: "deferred", TargetPath: target, State: "indeterminate"}
+			if err != nil || artifact.DeferredCount != 1 || len(artifact.Refusals) != 1 || artifact.Refusals[0] != want ||
+				len(artifact.Actions) != 1 || artifact.Actions[0].Name != "sibling" {
+				t.Fatalf("want one refusal and one sibling action: artifact=%+v err=%v", artifact, err)
+			}
+		})
 	}
 }
 
