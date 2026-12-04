@@ -349,6 +349,8 @@ if [ ! -f "$target" ]; then
 elif ! cmp -s "$stage" "$target"; then
   echo "install: archived binary does not match the candidate checksum" >&2
   exit 2
+else
+  rm -f "$stage"
 fi
 
 if ! admit_candidate "$target"; then

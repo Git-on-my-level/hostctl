@@ -80,6 +80,15 @@ func TestInstallerPlanIdempotencyUpgradeAndLegacyMigration(t *testing.T) {
 		}
 	}
 
+	run(t, script, "--binary", v1, "--prefix", prefix)
+	if got, want := readFile(t, launcher), readFile(t, v1); got != want {
+		t.Fatal("rollback did not activate the archived executable")
+	}
+	stagedCopies, err := filepath.Glob(filepath.Join(prefix, "lib", "hostctl", ".hostctl-stage.*"))
+	if err != nil || len(stagedCopies) != 0 {
+		t.Fatalf("rollback left staging copies: %v %v", stagedCopies, err)
+	}
+
 	legacyPrefix := filepath.Join(t.TempDir(), "prefix")
 	if err := os.MkdirAll(filepath.Join(legacyPrefix, "bin"), 0o755); err != nil {
 		t.Fatal(err)
