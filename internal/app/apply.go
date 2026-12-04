@@ -410,7 +410,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 	}
 	requiredCapabilities := []string{"class_apply"}
-	if artifactDestroysWorktree(artifact, source.Storage) {
+	if artifactRequiresStrictWorktreeSafety(artifact, source.Storage) {
 		requiredCapabilities = append(requiredCapabilities, "worktree_reclaim")
 	}
 	refusals := apply.Validate(artifact, apply.ValidateInput{
@@ -670,7 +670,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								}
 							}
 							if verdict.safe && !storageplan.IsRecoveryScope(action.Scope) {
-								if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+								if class.EphemeralReclaim() {
+									verdict = ephemeralWorktreeActivity(applyParent, a.Storage, action.CandidateRoot, "")
+								} else if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 									leftover, leftoverErr := vcs.UnregisteredLeftover(action.CandidateRoot)
 									if leftoverErr != nil {
 										verdict = applySafetyVerdict{code: "authority_unavailable", reason: "worktree_registry_indeterminate: " + leftoverErr.Error()}
@@ -791,9 +793,37 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 									doRemove = func(path string) error { return recovery.Remove(removeCtx, path) }
 									if policy, compact := plannedCompaction(current, artifact, action); compact {
 										doRemove = func(path string) error {
-											return recovery.Compact(removeCtx, path, policy.RegenerableNames, a.Now(), time.Duration(policy.CompactAfterHours)*time.Hour, a.compactionQuiescent(removeCtx))
+											return recovery.Compact(removeCtx, path, policy.RegenerableNames, a.Now(), time.Duration(policy.CompactAfterHours)*time.Hour, policy.DisposableIgnored, a.compactionQuiescent(removeCtx))
 										}
 									}
+								}
+							} else if class := current.Storage.Classes[action.Class]; class.EphemeralReclaim() {
+								doRemove = func(path string) error {
+									removed, err := vcs.RemoveEphemeralWorktreeContext(removeCtx, path, class.Destroy.SalvageRoot, a.Now(), func(ctx context.Context, admin string) error {
+										fresh, _ := a.resolveConfig(request.ConfigPath, envelope.Host.ID, a.Now())
+										if configChanged(source, fresh) {
+											return errors.New("prescription changed during salvage")
+										}
+										if reason := symlinkParentReason(path); reason != "" {
+											return errors.New(reason)
+										}
+										currentInfo, err := os.Lstat(path)
+										if err != nil || !os.SameFile(info, currentInfo) {
+											return errors.New("worktree identity changed during salvage")
+										}
+										if verdict := applyWorkspaceVerdict(held, fresh, path, a.Now()); !verdict.safe {
+											return codedActivityGateError(verdict.code, verdict.reason)
+										}
+										if gate := storageeval.RecheckCandidateContext(ctx, path, class, a.Now(), artifact.Pressure); !gate.Passed {
+											return activityRefusal(gate.Err)
+										}
+										if verdict := ephemeralWorktreeActivity(ctx, a.Storage, path, admin); !verdict.safe {
+											return codedActivityGateError(verdict.code, verdict.reason)
+										}
+										return ctx.Err()
+									})
+									salvageBundle, removalPin = removed.Bundle, removed.Pin
+									return err
 								}
 							} else {
 								probeTimeout := applyStageTimeout(false, budget.Deadline.Sub(a.Now()))
@@ -941,7 +971,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 							break
 						}
 						if current.Storage != nil {
-							if class := current.Storage.Classes[action.Class]; class.Judgment != nil && action.Path == action.CandidateRoot && !storageplan.IsRecoveryScope(action.Scope) {
+							if class := current.Storage.Classes[action.Class]; class.Judgment != nil && !class.EphemeralReclaim() && action.Path == action.CandidateRoot && !storageplan.IsRecoveryScope(action.Scope) {
 								gate := storageeval.RecheckCandidate(action.Path, class, a.Now())
 								if !gate.Passed {
 									if cancelRemove != nil {
@@ -1060,7 +1090,11 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								} else {
 									report.MeasuredBytes = max(0, measuredBytes-preserved)
 								}
-								report.Reason += "; verified artifact archive retained at " + salvageBundle
+								if current.Storage.Classes[action.Class].EphemeralReclaim() {
+									report.Reason += "; patch-only archive retained at " + salvageBundle
+								} else {
+									report.Reason += "; verified artifact archive retained at " + salvageBundle
+								}
 							}
 							if judgedRemoval {
 								_ = judgment.UpdateRefusal(action.Path, nil)
@@ -1184,7 +1218,7 @@ func applyTimeSyncVerdict(class config.Class, candidate string) applySafetyVerdi
 }
 
 func applyTimeSyncVerdictAt(class config.Class, candidate string, now time.Time) applySafetyVerdict {
-	if class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" {
+	if class.EphemeralReclaim() || class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" {
 		return applySafetyVerdict{safe: true}
 	}
 	if class.Judgment != nil {
@@ -1450,6 +1484,24 @@ func deriveApplyBudget(override *ApplyBudget, artifact storageplan.Artifact) App
 	return budget
 }
 
+func ephemeralWorktreeActivity(ctx context.Context, adapter StorageAdapter, path, admin string) applySafetyVerdict {
+	prober, ok := adapter.(StorageOpenHandleProber)
+	if !ok {
+		return applySafetyVerdict{code: "authority_unavailable", reason: "the adapter cannot probe worktree open handles"}
+	}
+	paths := []string{path}
+	if admin != "" {
+		paths = append(paths, admin)
+	}
+	for _, target := range paths {
+		safety := prober.ProbeOpenHandles(ctx, target, true)
+		if !safety.Safe {
+			return applySafetyVerdict{code: safety.Code, reason: safety.Code + ": " + safety.Detail}
+		}
+	}
+	return applySafetyVerdict{safe: true}
+}
+
 func supportsWorktreeApply(adapter StorageAdapter) bool {
 	_, ok := adapter.(StorageWorktreeApplySafetyProber)
 	return ok
@@ -1490,14 +1542,14 @@ func plannedAdministrativeRoots(artifact storageplan.Artifact) map[string]string
 	return roots
 }
 
-func artifactDestroysWorktree(artifact storageplan.Artifact, storage *config.Storage) bool {
+func artifactRequiresStrictWorktreeSafety(artifact storageplan.Artifact, storage *config.Storage) bool {
 	for _, action := range artifact.Actions {
 		if action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != "" {
 			return true
 		}
 		if storage != nil {
 			class := storage.Classes[action.Class]
-			if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" && action.Path == action.CandidateRoot {
+			if !class.EphemeralReclaim() && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" && action.Path == action.CandidateRoot {
 				return true
 			}
 		}

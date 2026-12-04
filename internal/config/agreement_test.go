@@ -114,6 +114,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-ignored-copies-of-unknown", code: "config_value_invalid"},
 	{fixture: "invalid-ignored-copies-of-artifacts-scope", code: "config_value_invalid"},
 	{fixture: "valid-judged-salvage", accept: true},
+	{fixture: "valid-ephemeral-reclaim", accept: true},
 	{fixture: "invalid-salvage-root-missing", code: "config_value_invalid"},
 	{fixture: "invalid-salvage-without-judgment", code: "config_value_invalid"},
 	{fixture: "valid-worktree-reclaim-rules", accept: true},

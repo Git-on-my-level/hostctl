@@ -141,7 +141,7 @@ func (a *App) recoveryCompactVerdict(ctx context.Context, policy config.Recovery
 	if err != nil || !ok {
 		return unsafe("the recovery bundle is not intact")
 	}
-	if err := recovery.ProveLossless(ctx, rec, policy.RegenerableNames, a.Now(), time.Duration(policy.CompactAfterHours)*time.Hour); err != nil {
+	if err := recovery.ProveCompaction(ctx, rec, policy.RegenerableNames, a.Now(), time.Duration(policy.CompactAfterHours)*time.Hour, policy.DisposableIgnored); err != nil {
 		return unsafe("compaction is not provably lossless: " + err.Error())
 	}
 	admin, err := vcs.AdminDirContext(ctx, root)
@@ -153,7 +153,7 @@ func (a *App) recoveryCompactVerdict(ctx context.Context, policy config.Recovery
 			return verdict
 		}
 	}
-	return applySafetyVerdict{safe: true, reason: "recovery_compacted: bundle provably holds everything in " + strings.TrimSuffix(root, "/worktree")}
+	return applySafetyVerdict{safe: true, reason: "recovery_compacted: bundle covers the retained content in " + strings.TrimSuffix(root, "/worktree")}
 }
 
 // compactionQuiescent re-probes open handles on a quarantined tree and its

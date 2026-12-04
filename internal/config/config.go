@@ -58,6 +58,7 @@ func acceptedStorageSchema(version string) bool {
 }
 
 type Root struct {
+	Optional       bool     `json:"optional,omitempty"`
 	Lifecycle      string   `json:"lifecycle,omitempty"`
 	Path           string   `json:"path"`
 	MaxDepth       int      `json:"max_depth"`
@@ -249,6 +250,7 @@ type RecoveryReview struct {
 // question is ever filed and no document is read. A recovery the proof
 // refuses keeps its tree; only its regenerable artifacts are stripped.
 type RecoveryCompaction struct {
+	DisposableIgnored bool     `json:"disposable_ignored,omitempty"`
 	CompactAfterHours int      `json:"compact_after_hours"`
 	RegenerableNames  []string `json:"regenerable_names"`
 }
@@ -257,6 +259,7 @@ type RecoveryCompaction struct {
 // from either recovery_review or recovery_compaction. Review is nil for a
 // compaction-only class, which has no decider and files nothing.
 type RecoveryPolicy struct {
+	DisposableIgnored bool
 	RegenerableNames  []string
 	CompactAfterHours int
 	Review            *RecoveryReview
@@ -273,7 +276,7 @@ func (d *Destroy) RecoveryPolicy() (RecoveryPolicy, bool) {
 		return RecoveryPolicy{RegenerableNames: r.RegenerableNames, CompactAfterHours: r.CompactAfterHours, Review: r}, true
 	case d.RecoveryCompaction != nil:
 		c := d.RecoveryCompaction
-		return RecoveryPolicy{RegenerableNames: c.RegenerableNames, CompactAfterHours: c.CompactAfterHours}, true
+		return RecoveryPolicy{RegenerableNames: c.RegenerableNames, CompactAfterHours: c.CompactAfterHours, DisposableIgnored: c.DisposableIgnored}, true
 	}
 	return RecoveryPolicy{}, false
 }
@@ -315,9 +318,10 @@ func (r RecoveryReview) EffectiveDecisionMaxAgeHours() int {
 }
 
 type Destroy struct {
-	IgnoredDisposal string   `json:"ignored_disposal,omitempty"`
-	Scope           string   `json:"scope"`
-	ArtifactNames   []string `json:"artifact_names,omitempty"`
+	EphemeralTTLReclaim bool     `json:"ephemeral_ttl_reclaim,omitempty"`
+	IgnoredDisposal     string   `json:"ignored_disposal,omitempty"`
+	Scope               string   `json:"scope"`
+	ArtifactNames       []string `json:"artifact_names,omitempty"`
 	// IgnoredCopiesOf names the reference an ignored file is compared with at
 	// apply time. The only value is "primary_worktree": an ignored file that is
 	// byte-identical to the same path in the primary checkout, or a symlink
@@ -362,6 +366,11 @@ type Destroy struct {
 	// PinRetention prunes the recovery pins this class's removals created.
 	// Omission keeps every pin forever, as before.
 	PinRetention *PinRetention `json:"pin_retention,omitempty"`
+}
+
+// EphemeralReclaim reports whether this class opts into TTL and patch-only removal.
+func (c Class) EphemeralReclaim() bool {
+	return c.Handler == "worktree_reclaim" && c.Destroy != nil && c.Destroy.Scope == "worktree" && c.Destroy.EphemeralTTLReclaim
 }
 
 type ActiveClaim struct {
@@ -958,13 +967,13 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 					continue
 				}
 				requireKeys(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names")
-				rejectUnknown(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names", "exclude_globs", "exclude_markers", "lifecycle")
+				rejectUnknown(c, root, rootPath, "path", "max_depth", "all_children", "exclude_names", "exclude_globs", "exclude_markers", "lifecycle", "optional")
 				checkStrings(c, root, rootPath, "path", "lifecycle")
 				if v, present := root["lifecycle"]; present && v != "ephemeral" && v != "durable" {
 					c.add("config_value_invalid", "root lifecycle must be ephemeral or durable", rootPath+"/lifecycle", nil)
 				}
 				checkIntegers(c, root, rootPath, "max_depth")
-				checkBools(c, root, rootPath, "all_children")
+				checkBools(c, root, rootPath, "all_children", "optional")
 				checkStringArrays(c, root, rootPath, "exclude_names", "exclude_globs", "exclude_markers")
 			}
 		}
@@ -1013,7 +1022,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 		{"handler_parameters", []string{"discovery", "sub_actions"}},
 		{"age", []string{"source", "min_age_hours", "critical_min_age_hours", "exclude_globs"}},
 		{"retention", []string{"keep_most_recent", "size_floor_mib", "below_floor_min_age_hours"}},
-		{"destroy", []string{"scope", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours", "recovery_review", "recovery_compaction", "pin_retention"}},
+		{"destroy", []string{"scope", "ephemeral_ttl_reclaim", "artifact_names", "ignored_copies_of", "ignored_disposal", "salvage", "salvage_root", "salvage_ignored", "salvage_ignored_max_bytes", "ignorable_untracked", "unique_work_salvage_after_hours", "recovery_review", "recovery_compaction", "pin_retention"}},
 		{"active_claim", []string{"authority_id", "document"}},
 		{"vcs_synced", []string{"remote", "merged_work"}},
 		{"judgment", []string{"authority_id", "document", "policy", "max_items", "max_age_seconds", "run_timeout_seconds", "publisher"}},
@@ -1037,7 +1046,7 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 			}
 			// The decoded integer uses zero for omission; inspect presence here so
 			// explicit zero cannot silently disable a prescribed salvage age.
-			checkBools(c, object, path, "salvage_ignored")
+			checkBools(c, object, path, "salvage_ignored", "ephemeral_ttl_reclaim")
 			checkIntegers(c, object, path, "salvage_ignored_max_bytes")
 			if raw, present := object["salvage_ignored_max_bytes"]; present && (raw == float64(0) || raw == int64(0) || raw == nil) {
 				c.add("config_value_out_of_range", "salvage_ignored_max_bytes must be positive when present", path+"/salvage_ignored_max_bytes", raw)
@@ -1065,7 +1074,8 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 				if !ok {
 					c.add("config_type_invalid", "recovery_compaction must be an object", compactionPath, safeValue(raw))
 				} else {
-					rejectUnknown(c, compaction, compactionPath, "compact_after_hours", "regenerable_names")
+					rejectUnknown(c, compaction, compactionPath, "compact_after_hours", "regenerable_names", "disposable_ignored")
+					checkBools(c, compaction, compactionPath, "disposable_ignored")
 					requireKeys(c, compaction, compactionPath, "compact_after_hours", "regenerable_names")
 					checkIntegers(c, compaction, compactionPath, "compact_after_hours")
 				}
@@ -1551,7 +1561,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			if class.Destroy != nil && class.Destroy.Scope == "worktree" && discovery.WorktreeMaxDepth < 0 {
 				check(true, "config_value_out_of_range", fmt.Sprintf("class %s worktree_max_depth must not be negative", name), discoveryPath+"/worktree_max_depth", discovery.WorktreeMaxDepth)
 			}
-			if class.Destroy != nil && class.Destroy.Scope == "worktree" && (class.VcsSynced == nil || strings.TrimSpace(class.VcsSynced.Remote) == "") {
+			if class.Destroy != nil && class.Destroy.Scope == "worktree" && !class.EphemeralReclaim() && (class.VcsSynced == nil || strings.TrimSpace(class.VcsSynced.Remote) == "") {
 				check(true, "config_vcs_synced_required", fmt.Sprintf("class %s destroys whole worktrees and must name the remote whose advertised refs prove the head is recoverable", name), classPath+"/vcs_synced", nil)
 			}
 		}
@@ -1575,11 +1585,14 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(d.SalvageIgnored && (d.Salvage != "patch" || d.Scope != "worktree" || class.Handler != "worktree_reclaim"), "config_value_invalid", "salvage_ignored requires whole-worktree patch salvage", classPath+"/destroy/salvage_ignored", nil)
 		}
 
+		if d := class.Destroy; d != nil && d.EphemeralTTLReclaim {
+			check(!class.EphemeralReclaim() || class.Age.Source != "self" || d.SalvageRoot == "" || d.Salvage != "patch", "config_value_invalid", "ephemeral_ttl_reclaim requires whole-worktree reclaim with self age and a patch salvage root", classPath+"/destroy/ephemeral_ttl_reclaim", nil)
+		}
 		if class.Destroy != nil && (class.Destroy.Salvage != "" || class.Destroy.SalvageRoot != "") {
 			d := class.Destroy
 			check(d.Salvage != "patch", "config_value_invalid", fmt.Sprintf("class %s destroy.salvage must be patch", name), classPath+"/destroy/salvage", d.Salvage)
 			check(!filepath.IsAbs(d.SalvageRoot) || filepath.Clean(d.SalvageRoot) != d.SalvageRoot || d.SalvageRoot == "/", "config_value_invalid", fmt.Sprintf("class %s destroy.salvage_root must be a canonical absolute directory", name), classPath+"/destroy/salvage_root", d.SalvageRoot)
-			check(class.Handler != "worktree_reclaim" || d.Scope != "worktree" || class.Judgment == nil, "config_value_invalid", fmt.Sprintf("class %s destroy.salvage applies only to judged whole-worktree reclaim", name), classPath+"/destroy/salvage", nil)
+			check(class.Handler != "worktree_reclaim" || d.Scope != "worktree" || (class.Judgment == nil && !class.EphemeralReclaim()), "config_value_invalid", fmt.Sprintf("class %s destroy.salvage requires judged or ephemeral whole-worktree reclaim", name), classPath+"/destroy/salvage", nil)
 			for _, root := range class.Roots {
 				check(root.Path == d.SalvageRoot || strings.HasPrefix(d.SalvageRoot, strings.TrimSuffix(root.Path, "/")+"/"), "config_value_invalid", fmt.Sprintf("class %s destroy.salvage_root must not lie inside a root it reclaims", name), classPath+"/destroy/salvage_root", d.SalvageRoot)
 			}
@@ -1612,7 +1625,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		if class.Destroy != nil && class.Destroy.RecoveryCompaction != nil {
 			r := class.Destroy.RecoveryCompaction
 			compactionPath := classPath + "/destroy/recovery_compaction"
-			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree" || class.Judgment == nil || class.Destroy.Salvage != "patch" || class.Destroy.SalvageRoot == "", "config_value_invalid", fmt.Sprintf("class %s destroy.recovery_compaction applies only to judged whole-worktree reclaim with patch salvage", name), compactionPath, nil)
+			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree" || (class.Judgment == nil && !class.EphemeralReclaim()) || class.Destroy.Salvage != "patch" || class.Destroy.SalvageRoot == "", "config_value_invalid", fmt.Sprintf("class %s destroy.recovery_compaction requires judged or ephemeral whole-worktree reclaim with patch salvage", name), compactionPath, nil)
 			check(class.Destroy.RecoveryReview != nil, "config_value_invalid", fmt.Sprintf("class %s destroy.recovery_compaction excludes recovery_review; set compact_after_hours inside recovery_review instead", name), compactionPath, nil)
 			check(r.CompactAfterHours < 1 || r.CompactAfterHours > 8760, "config_value_out_of_range", fmt.Sprintf("class %s recovery_compaction.compact_after_hours must be between 1 and 8760", name), compactionPath+"/compact_after_hours", r.CompactAfterHours)
 			check(len(r.RegenerableNames) == 0 || len(r.RegenerableNames) > 32 || hasDuplicates(r.RegenerableNames), "config_value_invalid", fmt.Sprintf("class %s recovery_compaction.regenerable_names must list 1 to 32 unique names", name), compactionPath+"/regenerable_names", nil)

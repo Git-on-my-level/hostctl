@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hostctl/internal/config"
+	"hostctl/internal/vcs"
 )
 
 // SharedDiscoveryQueue persists only traversal names, including the classes
@@ -98,7 +99,7 @@ func stagedGroups(classes map[string]config.Class) []stagedGroup {
 				Root, Marker string
 				Depth        int
 			}{root.Path, d.WorktreeMarker, d.WorktreeMaxDepth}
-			key := discoveryHash(phase)
+			key := discoveryHash(phase) + ":gitfile-kind"
 			byPhase[key] = append(byPhase[key], stagedParticipant{name: name, class: class, root: root, exclusionDigest: rootExclusionDigest(root)})
 		}
 	}
@@ -170,7 +171,7 @@ func prepareSharedGroups(ctx context.Context, classes map[string]config.Class) [
 	}
 	for _, group := range groups {
 		for _, p := range group.roots {
-			delete(s.Discovery, p.name+":"+selectorDigest(p.class)+":"+p.root.Path)
+			delete(s.Discovery, discoveryQueueKey(p.name, p.class, p.root))
 		}
 	}
 	return groups
@@ -480,6 +481,7 @@ func processSharedDirectory(item SharedDiscoveryEntry, root config.Root, partici
 	// share live probes for this item only, never across items or resumes.
 	scopeExclusions := map[string]bool{}
 	var markerChecked, markerFound bool
+	var gitFileChecked, linked, submodule bool
 	for _, name := range item.Active {
 		p := participants[name]
 		d := p.class.HandlerParameters.Discovery
@@ -511,6 +513,18 @@ func processSharedDirectory(item SharedDiscoveryEntry, root config.Root, partici
 		}
 		if depth > maxDepth || !entry.IsDir() {
 			continue // Lstat and directory-only children never follow links
+		}
+		if item.Path != root.Path && item.Path != item.Worktree {
+			if !gitFileChecked {
+				linked, submodule, err = vcs.WorktreeGitFileContext(context.Background(), item.Path)
+				if err != nil {
+					return sharedDirectoryResult{err: err}
+				}
+				gitFileChecked = true
+			}
+			if submodule || (linked && item.Worktree != "") {
+				continue
+			}
 		}
 		if item.Worktree == "" && item.Path != root.Path {
 			if !markerChecked {

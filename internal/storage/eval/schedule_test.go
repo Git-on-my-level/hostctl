@@ -46,7 +46,7 @@ func TestDiscoveryQueueSurvivesDeadlineAndDoesNotCacheAdmission(t *testing.T) {
 	}
 	class := config.Class{HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}}}
 	r := config.Root{Path: root, MaxDepth: 1}
-	key := ":" + selectorDigest(class) + ":" + root
+	key := discoveryQueueKey("", class, r)
 	s := &Schedule{Discovery: map[string]*DiscoveryQueue{key: {Pending: []string{filepath.Join(root, "b"), filepath.Join(root, "c")}, Found: []string{filepath.Join(root, "a")}, Discovered: 1}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -76,7 +76,8 @@ type budgetContext struct {
 
 func (c *budgetContext) Err() error {
 	c.calls++
-	if c.calls > 2 {
+	// The first child checks its gitfile in addition to the queue deadline.
+	if c.calls > 3 {
 		return context.DeadlineExceeded
 	}
 	return nil
@@ -94,7 +95,7 @@ func TestDiscoveryQueueActuallyMakesProgressBeforeDeadline(t *testing.T) {
 	if _, err := s.discoverLinked(&budgetContext{Context: context.Background()}, r, class, &Report{}); err == nil {
 		t.Fatal("deadline missing")
 	}
-	key := ":" + selectorDigest(class) + ":" + root
+	key := discoveryQueueKey("", class, r)
 	if len(s.Discovery[key].Found) != 1 || len(s.Discovery[key].Pending) != 2 {
 		t.Fatal(s.Discovery[key])
 	}

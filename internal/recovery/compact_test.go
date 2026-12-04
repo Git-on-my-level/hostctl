@@ -83,10 +83,10 @@ func TestCompactRemovesProvablyCoveredRecovery(t *testing.T) {
 	head := git(t, fx.recovery, "rev-parse", "HEAD")
 	git(t, fx.repo, "branch", "-q", "-D", fx.branch)
 	ctx := context.Background()
-	if err := ProveLossless(ctx, mustRecovery(t, fx.recovery), compactNames, compactNow, 24*time.Hour); err != nil {
+	if err := ProveCompaction(ctx, mustRecovery(t, fx.recovery), compactNames, compactNow, 24*time.Hour, false); err != nil {
 		t.Fatalf("covered recovery refused: %v", err)
 	}
-	if err := Compact(ctx, fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err != nil {
+	if err := Compact(ctx, fx.recovery, compactNames, compactNow, 24*time.Hour, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(fx.recovery); !errors.Is(err, os.ErrNotExist) {
@@ -178,7 +178,7 @@ func TestCompactRefusesAnythingTheBundleDoesNotHold(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fx := newCompactable(t)
 			mutate(t, fx)
-			err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil)
+			err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, false, nil)
 			if err == nil {
 				t.Fatal("compaction succeeded")
 			}
@@ -195,17 +195,17 @@ func TestCompactIgnoresRegenerableArtifactsAndHonoursAge(t *testing.T) {
 	ctx := context.Background()
 	rec := mustRecovery(t, fx.recovery)
 	// node_modules holds bytes the bundle never copied; it is regenerable.
-	if err := ProveLossless(ctx, rec, compactNames, compactNow, 24*time.Hour); err != nil {
+	if err := ProveCompaction(ctx, rec, compactNames, compactNow, 24*time.Hour, false); err != nil {
 		t.Fatalf("regenerable artifact blocked compaction: %v", err)
 	}
-	if err := ProveLossless(ctx, rec, nil, compactNow, 24*time.Hour); err == nil {
+	if err := ProveCompaction(ctx, rec, nil, compactNow, 24*time.Hour, false); err == nil {
 		t.Fatal("unprescribed node_modules was treated as covered")
 	}
 	young := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	if err := ProveLossless(ctx, rec, compactNames, young, 24*time.Hour); err == nil {
+	if err := ProveCompaction(ctx, rec, compactNames, young, 24*time.Hour, false); err == nil {
 		t.Fatal("salvage younger than compact_after_hours was compacted")
 	}
-	if err := ProveLossless(ctx, rec, compactNames, compactNow, 0); err == nil {
+	if err := ProveCompaction(ctx, rec, compactNames, compactNow, 0, false); err == nil {
 		t.Fatal("compaction proceeded without a prescription")
 	}
 }
@@ -227,7 +227,7 @@ func TestCompactPinsReflogOnlyCommits(t *testing.T) {
 	if err != nil || len(tips) != 1 || tips[0] != orphan {
 		t.Fatalf("reflog-only commits = %v %v, want [%s]", tips, err, orphan)
 	}
-	if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err != nil {
+	if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	pin := "refs/hostctl/recovered-reflog/" + filepath.Base(fx.bundle) + "/" + orphan
@@ -245,7 +245,7 @@ func TestCompactRefusesWhatABundleCannotRestore(t *testing.T) {
 		if err := os.Chmod(filepath.Join(fx.recovery, ".brief.md"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err == nil || !strings.Contains(err.Error(), "executable") {
+		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, false, nil); err == nil || !strings.Contains(err.Error(), "executable") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -254,7 +254,7 @@ func TestCompactRefusesWhatABundleCannotRestore(t *testing.T) {
 		if err := os.Chmod(filepath.Join(fx.recovery, ".env.local"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err == nil || !strings.Contains(err.Error(), "executable") {
+		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, false, nil); err == nil || !strings.Contains(err.Error(), "executable") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -269,7 +269,7 @@ func TestCompactRefusesWhatABundleCannotRestore(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(fx.bundle, "manifest.json"), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil); err == nil || !strings.Contains(err.Error(), "twice") {
+		if err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, false, nil); err == nil || !strings.Contains(err.Error(), "twice") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -322,7 +322,7 @@ func TestCompactMovesBackWhenTheQuarantineProofFails(t *testing.T) {
 		}
 	}
 	defer func() { afterQuarantine = nil }()
-	err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, nil)
+	err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "changed during compaction") {
 		t.Fatalf("err = %v", err)
 	}
@@ -345,7 +345,7 @@ func TestCompactMovesBackWhenTheQuarantineProofFails(t *testing.T) {
 func TestCompactBeforeRemoveRefusalMovesTreeBack(t *testing.T) {
 	fx := newCompactable(t)
 	var probed string
-	err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, func(path string) error {
+	err := Compact(context.Background(), fx.recovery, compactNames, compactNow, 24*time.Hour, false, func(path string) error {
 		probed = path
 		return errors.New("open_handle_present")
 	})
@@ -383,7 +383,7 @@ func TestProofRefusesTreesWithSubmodules(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fx.recovery, ".gitmodules"), []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := ProveLossless(context.Background(), mustRecovery(t, fx.recovery), compactNames, compactNow, 24*time.Hour)
+	err := ProveCompaction(context.Background(), mustRecovery(t, fx.recovery), compactNames, compactNow, 24*time.Hour, false)
 	if err == nil || !strings.Contains(err.Error(), "submodules") {
 		t.Fatalf("err = %v", err)
 	}

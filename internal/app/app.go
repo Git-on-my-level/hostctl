@@ -1231,7 +1231,12 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	}
 	var fixtureGate storageeval.GeneratedFixtureGate
 	var ignoredGate storageeval.WorktreeIgnoredContentGate
+	var activityGate storageeval.WorktreeActivityGate
 	if len(adapters) != 0 {
+		activityGate = func(ctx context.Context, path string) (bool, string) {
+			verdict := ephemeralWorktreeActivity(ctx, adapters[0], path, "")
+			return verdict.safe, verdict.reason
+		}
 		if prober, supported := adapters[0].(StorageGeneratedFixtureProber); supported {
 			fixtureGate = func(ctx context.Context, path string, proofs []config.GeneratedFixtureProof) (bool, string) {
 				verdict := prober.ProbeGeneratedFixtureCredentials(ctx, path, proofs)
@@ -1258,7 +1263,7 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	storageeval.RunScheduledClasses(parent, storage.Classes, names, workers, storage.SharedDiscoveryReaders(), func(name string) {
 		storageeval.BeginScheduledClass(parent, name)
 		class := storage.Classes[name]
-		report := storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate)
+		report := storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate, activityGate)
 		results <- result{name: name, report: report}
 	})
 	close(results)
