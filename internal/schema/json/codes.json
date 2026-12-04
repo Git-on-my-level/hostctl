@@ -366,7 +366,7 @@
     "managed_file_reference_refused": {
       "kind": "error",
       "meaning": "A managed-files plan recorded one or more collisions, indeterminate observations, or missing target parents and deferred only those targets; planning or forward apply completed for the safe references but is partial overall.",
-      "remediation": "Inspect the named target paths and observed states. Preserve or reconcile collisions, repair indeterminate observations, and use managed-files doctor to identify the first unresolvable ancestor of any missing parent before generating a fresh plan."
+      "remediation": "Inspect the named target paths and observed states. Preserve or reconcile collisions, repair indeterminate observations, and have the host provisioning authority resolve the path in each parent_missing refusal and provision the immediate target parent before generating a fresh plan."
     },
     "managed_file_plan_invalid": {
       "kind": "error",

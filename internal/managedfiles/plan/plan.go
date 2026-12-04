@@ -182,9 +182,14 @@ func Build(input BuildInput) (Artifact, error) {
 		parentPath := filepath.Dir(reference.Target.Path)
 		parent, err := inspectParent(parentPath)
 		if observation.State == "absent" && errors.Is(err, fs.ErrNotExist) {
+			// The parent can disappear between observation and planning.
+			missingParent := observation.ParentPath
+			if missingParent == "" {
+				missingParent = parentPath
+			}
 			artifact.DeferredCount++
 			artifact.Refusals = append(artifact.Refusals, ReferenceRefusal{
-				Name: reference.Name, TargetPath: reference.Target.Path, State: "parent_missing", ParentPath: parentPath,
+				Name: reference.Name, TargetPath: reference.Target.Path, State: "parent_missing", ParentPath: missingParent,
 			})
 			continue
 		}
@@ -290,7 +295,8 @@ func ValidateShape(artifact Artifact) error {
 				return fmt.Errorf("plan refusal %q unexpectedly names a parent", refusal.Name)
 			}
 		case "parent_missing":
-			if refusal.ParentPath != filepath.Dir(refusal.TargetPath) {
+			relative, err := filepath.Rel(refusal.ParentPath, filepath.Dir(refusal.TargetPath))
+			if !cleanAbsolute(refusal.ParentPath) || err != nil || !filepath.IsLocal(relative) {
 				return fmt.Errorf("plan refusal %q has an invalid missing parent", refusal.Name)
 			}
 		default:

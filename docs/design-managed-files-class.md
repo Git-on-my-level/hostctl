@@ -189,9 +189,11 @@ failure such as `EACCES`, `ELOOP` or `EIO` leaves that target indeterminate
 and refuses only that reference.
 
 For an absent symlink target, `ENOENT` from the immediate parent's `lstat`
-records a per-reference `parent_missing` refusal with the immediate parent in
-`parent_path`. Any other parent failure for an absent target refuses the whole
-plan. An unsafe or uninspectable parent also refuses the whole plan for a
+records a per-reference `parent_missing` refusal. Its `parent_path` carries
+the first unresolvable ancestor from the observation and falls back to the
+immediate parent if planning first detects the missing parent. Any other
+parent failure for an absent target refuses the whole plan. An unsafe or
+uninspectable parent also refuses the whole plan for a
 `wrong_link` target. Other states that prevent a trustworthy artifact still
 refuse the whole plan. The plan digests each refusal's name, target path,
 state and any `parent_path`. Refusals count as deferred, safe siblings still
