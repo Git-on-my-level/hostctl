@@ -72,6 +72,7 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 		}
 		var unproven []map[string]string
 		unprovenCount, tooNew := 0, 0
+		protectedRecoveries, protectedArtifacts := 0, 0
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		recoveries, malformed, err := recovery.Enumerate(ctx, class.Destroy.SalvageRoot)
 		if err != nil {
@@ -100,7 +101,11 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 			if err != nil {
 				warn("recovery protection could not be checked for " + rec.Path + ": " + err.Error())
 			}
-			if err != nil || marker != "" {
+			if err != nil {
+				continue
+			}
+			if marker != "" {
+				protectedRecoveries++
 				continue
 			}
 			live, err := recovery.Bind(ctx, rec.Path)
@@ -156,7 +161,11 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 				if err != nil {
 					warn("recovery artifact protection could not be checked for " + path + ": " + err.Error())
 				}
-				if err != nil || marker != "" {
+				if err != nil {
+					continue
+				}
+				if marker != "" {
+					protectedArtifacts++
 					continue
 				}
 				targets[name] = append(targets[name], storageplan.RecoveryTarget{Path: path, Scope: storageplan.ScopeRecoveryArtifact, Authorization: storageplan.RecoveryAuthorization{
@@ -165,6 +174,9 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 			}
 		}
 		cancel()
+		if protectedRecoveries+protectedArtifacts > 0 {
+			warnings = append(warnings, contract.Warn("recovery_protected", "keep markers excluded retained recoveries or their artifacts from planning", map[string]any{"class": name, "recoveries": protectedRecoveries, "artifacts": protectedArtifacts}))
+		}
 		if unprovenCount > 0 {
 			warnings = append(warnings, contract.Warn("recovery_compaction_incomplete", "retained recoveries were kept: the compaction proof refused them (their regenerable artifacts are still planned) or they could not be bound (nothing is planned for them)", map[string]any{"class": name, "unproven": unprovenCount, "too_new": tooNew, "samples": unproven}))
 		}

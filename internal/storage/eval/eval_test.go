@@ -1834,3 +1834,27 @@ func TestDiscoveryDepthLimitStillIndeterminate(t *testing.T) {
 		t.Fatalf("budget = %+v, want a depth LimitError", rr.Budget)
 	}
 }
+
+func TestProtectionMarkerFollowsOnlyDeclaredBoundaryAlias(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	target := filepath.Join(root, "checkout", "build")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "checkout", "KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	class := config.Class{ProtectMarkers: []string{"KEEP"}}
+	ctx := context.Background()
+	if marker, err := ProtectionMarkerWithin(ctx, filepath.Join(alias, "checkout", "build"), alias, class); marker != "KEEP" || err != nil {
+		t.Fatalf("boundary alias: marker=%q err=%v", marker, err)
+	}
+	if marker, err := ProtectionMarkerWithin(ctx, filepath.Join(alias, "checkout", "build"), parent, class); marker != "" || err == nil {
+		t.Fatalf("symlink below boundary: marker=%q err=%v", marker, err)
+	}
+}

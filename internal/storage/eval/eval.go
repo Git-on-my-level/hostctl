@@ -2439,8 +2439,9 @@ func CandidateProtectionMarker(ctx context.Context, path string, class config.Cl
 }
 
 // ProtectionMarkerWithin checks a directory and its enclosing directories
-// down from boundary. Symlinked or unreadable components cannot prove a pin
-// absent. Lstat also treats a symlink at the marker name itself as a pin.
+// down from boundary. A configured boundary may be an alias for a directory.
+// Below it, symlinked or unreadable components cannot prove a pin absent.
+// A symlink at the marker name itself is a pin.
 func ProtectionMarkerWithin(ctx context.Context, path, boundary string, class config.Class) (string, error) {
 	markers := class.ProtectMarkers
 	if class.Judgment != nil {
@@ -2466,7 +2467,11 @@ func ProtectionMarkerWithin(ctx context.Context, path, boundary string, class co
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		info, err := os.Lstat(dir)
+		stat := os.Lstat
+		if dir == boundary && dir != path {
+			stat = os.Stat
+		}
+		info, err := stat(dir)
 		if err != nil {
 			return "", err
 		}

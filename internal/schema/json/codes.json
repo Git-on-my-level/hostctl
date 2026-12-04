@@ -1471,6 +1471,11 @@
     "meaning": "plan projection could not plan every retained recovery of a recovery_compaction class: the salvage root or a recovery's artifacts could not be listed, or the compaction proof refused some recoveries, which are kept with their trees. Such a class has no decider, so nothing else surfaces them. Nothing unverified was planned.",
     "remediation": "Read details.reason, or details.unproven (always the complete count of refused or unbindable recoveries) with details.samples naming up to five of them and why. details.too_new counts recoveries merely younger than compact_after_hours, which clear by themselves and never raise this warning alone. A recovery that is too new clears once it passes compact_after_hours; any other refusal keeps the tree until a person removes it or the content the bundle lacks is gone."
   },
+    "recovery_protected": {
+      "kind": "warning",
+      "meaning": "Planning intentionally retained recoveries or their regenerable artifacts because they inherit or carry a keep marker.",
+      "remediation": "Read details.class, details.recoveries and details.artifacts for the protected class and counts."
+    },
   "recovery_review_incomplete": {
       "kind": "warning",
       "meaning": "storage judge did not finish reviewing one class's retained recoveries: the review document could not be read or written, the salvage root could not be enumerated, or some recoveries were not asked about or their answers not read within this run's bounds. Nothing was removed and no recorded answer was discarded.",

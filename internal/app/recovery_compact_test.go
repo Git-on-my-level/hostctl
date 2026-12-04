@@ -220,8 +220,9 @@ func TestRecoveryBundleMarkerBlocksCompactionAfterPlanning(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(f.recovery), "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if targets, _ := recoveryTargets(storage, now); len(targets["trees"]) != 0 {
-		t.Fatalf("protected recovery was planned: %+v", targets)
+	targets, warnings := recoveryTargets(storage, now)
+	if len(targets["trees"]) != 0 || len(warnings) != 1 || warnings[0].Code != "recovery_protected" || warnings[0].Details["recoveries"] != 1 {
+		t.Fatalf("protected recovery: targets=%+v warnings=%+v", targets, warnings)
 	}
 	if verdict := a.recoveryApplyVerdict(context.Background(), config.Source{Storage: storage}, artifact, action); verdict.safe || !strings.Contains(verdict.reason, "protect_marker:DISK_SPACE_KEEP") {
 		t.Fatalf("protected recovery passed apply recheck: %+v", verdict)

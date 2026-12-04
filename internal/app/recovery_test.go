@@ -405,3 +405,33 @@ func TestRecoveryStripAppliedOutcomePreservesItsGateReason(t *testing.T) {
 		t.Fatal("no applied recovery outcome in journal")
 	}
 }
+
+func TestRecoveryReviewLeavesMarkedRecoveryAndPriorAnswerUntouched(t *testing.T) {
+	f := newAppRecovery(t)
+	now := time.Now().UTC()
+	prior := f.answer(t, recovery.DecisionReclaim, now.Add(-365*24*time.Hour))
+	f.class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.recovery), "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	app := &App{
+		Now: func() time.Time { return now },
+		RecoveryAuthority: func(config.RecoveryReview) recovery.Authority {
+			return nil // Any attempt to read or file an ask fails this test.
+		},
+	}
+	var result judgeResult
+	var envelope contract.Envelope
+	app.runRecoveryReviews(storage, []string{"trees"}, &result, &envelope)
+	if len(result.RecoveryReviews) != 1 || result.RecoveryReviews[0].Protected != 1 || result.Limited {
+		t.Fatalf("protected recovery review = %+v, warnings=%+v", result, envelope.Warnings)
+	}
+	doc, err := recovery.Read(f.document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Items) != 1 || doc.Items[0] != prior {
+		t.Fatalf("prior decision changed: %+v", doc.Items)
+	}
+}

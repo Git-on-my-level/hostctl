@@ -709,6 +709,9 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 			Authority: authority, AuthorityID: review.AuthorityID, Workspace: review.Workspace, SubjectRef: review.SubjectRef,
 			RegenerableNames: review.RegenerableNames, MaxItems: review.EffectiveMaxItems(),
 			MaxAge: time.Duration(review.EffectiveDecisionMaxAgeHours()) * time.Hour, Now: a.Now(),
+			Protection: func(ctx context.Context, path string) (string, error) {
+				return storageeval.ProtectionMarkerWithin(ctx, path, cl.Destroy.SalvageRoot, cl)
+			},
 		})
 		cancel()
 		out.ReviewStats = stats

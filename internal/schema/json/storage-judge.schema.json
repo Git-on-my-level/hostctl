@@ -143,6 +143,11 @@
             "type": "integer",
             "minimum": 0
           },
+          "protected": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Recoveries intentionally skipped because of a keep marker."
+          },
           "unbound": {
             "type": "integer",
             "minimum": 0
