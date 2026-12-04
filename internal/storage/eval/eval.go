@@ -106,7 +106,16 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 	if class.Retention != nil {
 		return CandidateRecheck{Reason: "retention_policy_requires_set_aware_recheck"}
 	}
-	if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+	if class.EphemeralReclaim() {
+		inScope, err := ephemeralDiscoveryScope(ctx, path, class)
+		if err != nil || !inScope {
+			return CandidateRecheck{Err: err, Reason: "worktree_outside_scope: path is not in the prescribed worktree discovery scope"}
+		}
+		linked, err := vcs.IsLinkedWorktreeContext(ctx, path)
+		if err != nil || !linked {
+			return CandidateRecheck{Err: err, Reason: "worktree_not_registered: linked worktree marker absent or unreadable"}
+		}
+	} else if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 		registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
 		if err != nil {
 			return CandidateRecheck{Err: removalrefusal.Wrap("authority_unavailable", err), Reason: "worktree_registration_indeterminate:" + err.Error()}
@@ -123,7 +132,7 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 	}
 	report := Report{Name: "apply-recheck", State: "healthy", EvidenceSample: []Evidence{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}}
 	probe := askClaimAuthority(class, now, &report)
-	if class.Judgment != nil {
+	if class.Judgment != nil && !class.EphemeralReclaim() {
 		p := JudgmentProbe(class, now)
 		report.judgment = &p
 	}
@@ -149,7 +158,7 @@ func RecheckCandidateContext(ctx context.Context, path string, class config.Clas
 // Run only after logical admission, pins, claims and age. This is a fresh read,
 // never a persisted refusal or a replacement for the remover's final capture.
 func checkJudgedSalvageContent(ctx context.Context, path string, class config.Class) (bool, string, error) {
-	if class.Judgment == nil || class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" || class.Destroy.Salvage != "patch" {
+	if class.EphemeralReclaim() || class.Judgment == nil || class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" || class.Destroy.Salvage != "patch" {
 		return true, "", nil
 	}
 	registered, err := vcs.IsRegisteredLinkedContext(ctx, path)
@@ -413,22 +422,29 @@ type GeneratedFixtureGate func(context.Context, string, []config.GeneratedFixtur
 // copies afresh. It is not cached by judgment's local state digest.
 type WorktreeIgnoredContentGate func(context.Context, string, bool) (bool, string)
 
+// WorktreeActivityGate observes process cwd and open handles.
+type WorktreeActivityGate func(context.Context, string) (bool, string)
+
 func EvaluateContextWithCache(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGates ...GeneratedFixtureGate) Report {
 	var fixtureGate GeneratedFixtureGate
 	if len(fixtureGates) > 0 {
 		fixtureGate = fixtureGates[0]
 	}
-	return evaluateContextWithGates(parent, name, class, now, pressure, trackedCache, fixtureGate, nil, false)
+	return evaluateContextWithGates(parent, name, class, now, pressure, trackedCache, fixtureGate, nil, nil, false)
 }
 
 // EvaluateContextWithAdmissionGates adds native read assurances used by CLI
 // evaluation. A missing ignored-content reader visibly withholds registered
 // whole-worktree admissions, so blocked large roots cannot spend plan quotas.
-func EvaluateContextWithAdmissionGates(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGate GeneratedFixtureGate, ignoredGate WorktreeIgnoredContentGate) Report {
-	return evaluateContextWithGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate, true)
+func EvaluateContextWithAdmissionGates(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGate GeneratedFixtureGate, ignoredGate WorktreeIgnoredContentGate, activityGates ...WorktreeActivityGate) Report {
+	var activityGate WorktreeActivityGate
+	if len(activityGates) != 0 {
+		activityGate = activityGates[0]
+	}
+	return evaluateContextWithGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate, activityGate, true)
 }
 
-func evaluateContextWithGates(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGate GeneratedFixtureGate, ignoredGate WorktreeIgnoredContentGate, nativeAdmission bool) (report Report) {
+func evaluateContextWithGates(parent context.Context, name string, class config.Class, now time.Time, pressure *PressureEvidence, trackedCache *TrackedStateCache, fixtureGate GeneratedFixtureGate, ignoredGate WorktreeIgnoredContentGate, activityGate WorktreeActivityGate, nativeAdmission bool) (report Report) {
 	started := time.Now()
 	timingStarted := started
 	defer func() {
@@ -444,7 +460,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 	report = Report{Name: name, State: "healthy", EvidenceSample: []Evidence{}, Candidates: []Candidate{}, Retained: []Candidate{}, vanishedPaths: map[string]struct{}{}, encounteredGitDirs: map[string]struct{}{}, candidateWorktrees: map[string]string{}, trackedStates: map[string]vcs.TrackedState{}}
 	if class.Handler == "worktree_reclaim" {
 		report.registry = vcs.NewRegistryCache()
-		if class.VcsSynced != nil && class.VcsSynced.MergedWork != nil {
+		if !class.EphemeralReclaim() && class.VcsSynced != nil && class.VcsSynced.MergedWork != nil {
 			report.delivered = newDeliveredProbe(class.VcsSynced.Remote, judgment.CompletionOptions{
 				PatchEquivalence: class.VcsSynced.MergedWork.PatchEquivalence,
 				GitHubPulls:      class.VcsSynced.MergedWork.GitHubPulls,
@@ -489,19 +505,16 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 			rr.DiscoveryGroupID = shared.group
 			rr.DiscoveryBudgetSeconds = shared.budget.Seconds()
 			rr.DiscoveryReaders = shared.readers
-			if shared.err != nil {
-				rr.Status, report.State = "indeterminate", "indeterminate"
-				rr.Error = explainBoundError("discovery", shared.err).Error()
-				rr.ExclusionCoverage = "visited_entries_only"
-				report.Roots = append(report.Roots, rr)
-				continue
-			}
 		}
 		excludedBefore := report.excludedEntries
 		info, err := os.Stat(root.Path)
 		if err != nil {
 			rr.Error = err.Error()
-			if errors.Is(err, fs.ErrNotExist) {
+			if os.IsNotExist(err) && (root.Optional || class.Coverage.AllowNoMatches != nil) {
+				rr.Status = "absent_allowed"
+				rr.DiscoveryComplete = true
+				addEvidence(&report, root.Path, rr.Status, rr.Error)
+			} else if errors.Is(err, fs.ErrNotExist) {
 				rr.Status, report.State = "missing", "drift"
 			} else {
 				rr.Status, report.State = "indeterminate", "indeterminate"
@@ -511,6 +524,13 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		}
 		if !info.IsDir() {
 			rr.Status, rr.Error, report.State = "invalid", "root is not a directory", "drift"
+			report.Roots = append(report.Roots, rr)
+			continue
+		}
+		if sharing && shared.err != nil {
+			rr.Status, report.State = "indeterminate", "indeterminate"
+			rr.Error = explainBoundError("discovery", shared.err).Error()
+			rr.ExclusionCoverage = "visited_entries_only"
 			report.Roots = append(report.Roots, rr)
 			continue
 		}
@@ -643,7 +663,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 	// immutable while candidates are evaluated concurrently. Linked worktrees
 	// that are not destroy-scoped use the same cache and must be populated here
 	// too: evaluateCandidate never writes the shared map.
-	if class.Judgment != nil {
+	if class.Judgment != nil && !class.EphemeralReclaim() {
 		p := JudgmentProbe(class, now)
 		report.judgment = &p
 	}
@@ -708,7 +728,17 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 				if class.Retention != nil && candidate.SizeBytes < int64(class.Retention.SizeFloorMiB*(1<<20)) {
 					admissionAge = class.Retention.BelowFloorMinAgeHours
 				}
-				if err == nil && safe && !pinned && oldEnough(candidate.AgeTime, now, admissionAge) && nativeAdmission && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+				if err == nil && safe && !pinned && oldEnough(candidate.AgeTime, now, admissionAge) && nativeAdmission && class.EphemeralReclaim() {
+					if activityGate == nil {
+						safe, candidate.Reason = false, "indeterminate:apply_safety_probe_unavailable: adapter cannot inspect worktree process activity"
+					} else {
+						safe, candidate.Reason = activityGate(ctx, path)
+					}
+					if !safe {
+						admissionCode = admissionRejectionCode(candidate.Reason)
+					}
+				}
+				if err == nil && safe && !pinned && oldEnough(candidate.AgeTime, now, admissionAge) && nativeAdmission && !class.EphemeralReclaim() && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 					// A known leftover has no registered Git ignored-file authority.
 					// Its separate final leftover safety path remains unchanged.
 					leftover, leftoverErr := report.registry.LeftoverContext(ctx, path)
@@ -953,6 +983,13 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 			return nil
 		}
 		if entry.IsDir() {
+			_, submodule, err := vcs.WorktreeGitFileContext(ctx, path)
+			if err != nil {
+				return err
+			}
+			if submodule {
+				return filepath.SkipDir
+			}
 			if _, err := os.Lstat(filepath.Join(path, d.WorktreeMarker)); err == nil {
 				worktrees = append(worktrees, path)
 				reportProgress(ctx, "discovery_worktree", path)
@@ -1015,8 +1052,17 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 						}
 						return nil
 					}
-					if entry.IsDir() && seedingArtifactName(entry.Name(), d.ArtifactNames) {
-						return filepath.SkipDir
+					if entry.IsDir() {
+						if seedingArtifactName(entry.Name(), d.ArtifactNames) {
+							return filepath.SkipDir
+						}
+						linked, submodule, err := vcs.WorktreeGitFileContext(ctx, path)
+						if err != nil {
+							return err
+						}
+						if linked || submodule {
+							return filepath.SkipDir
+						}
 					}
 					rel, _ := filepath.Rel(worktree, path)
 					if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
@@ -1072,6 +1118,50 @@ func discoverStaged(ctx context.Context, root config.Root, class config.Class, r
 	return matches, nil
 }
 
+// ephemeralDiscoveryScope rechecks the bounded traversal that selected a
+// directory before a plan can use native force-removal or orphan removal.
+func ephemeralDiscoveryScope(ctx context.Context, path string, class config.Class) (bool, error) {
+	if unselectableReason(path, class) != "" {
+		return false, nil
+	}
+	for _, root := range class.Roots {
+		base := filepath.Clean(root.Path)
+		rel, err := filepath.Rel(base, path)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) || pathDepth(rel) > class.HandlerParameters.Discovery.WorktreeMaxDepth {
+			continue
+		}
+		allowed := true
+		for dir := filepath.Clean(path); dir != base; dir = filepath.Dir(dir) {
+			info, err := os.Lstat(dir)
+			if err != nil {
+				return false, err
+			}
+			excluded, err := excludedByRoot(root, dir, fs.FileInfoToDirEntry(info), nil)
+			if err != nil {
+				return false, err
+			}
+			if !info.IsDir() || excluded {
+				allowed = false
+				break
+			}
+			if dir != path {
+				linked, submodule, err := vcs.WorktreeGitFileContext(ctx, dir)
+				if err != nil {
+					return false, err
+				}
+				if linked || submodule {
+					allowed = false
+					break
+				}
+			}
+		}
+		if allowed {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func discoverLinked(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
 	maxDepth := class.HandlerParameters.Discovery.WorktreeMaxDepth
 	var matched []string
@@ -1102,7 +1192,7 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 		if pathDepth(rel) > maxDepth {
 			return filepath.SkipDir
 		}
-		linked, err := vcs.IsLinkedWorktreeContext(ctx, path)
+		linked, submodule, err := vcs.WorktreeGitFileContext(ctx, path)
 		if err != nil {
 			// A deadline on this path is not a class failure. Retain it and
 			// keep discovering siblings; an unseen tree is not deleted.
@@ -1112,11 +1202,18 @@ func discoverLinked(ctx context.Context, root config.Root, class config.Class, r
 			}
 			return err
 		}
+		if submodule {
+			return filepath.SkipDir
+		}
 		if !linked {
 			return nil
 		}
 		report.DiscoveredCandidates++
 		reportProgress(ctx, "discovered", path)
+		if class.EphemeralReclaim() {
+			matched = append(matched, path)
+			return filepath.SkipDir
+		}
 		registered, err := report.registry.ContainsContext(ctx, path)
 		if err != nil {
 			// One unreadable registry must not refuse every sibling. The path
@@ -1377,7 +1474,7 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 	// its reason is never masked by derived state, and so a pinned candidate
 	// never costs a subprocess or a remote query.
 	markers := class.ProtectMarkers
-	if class.Judgment != nil {
+	if class.Judgment != nil || class.EphemeralReclaim() {
 		markers = append(append([]string{}, markers...), "DISK_SPACE_KEEP")
 	}
 	for _, marker := range markers {
@@ -1391,6 +1488,21 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		if present {
 			c.Reason = "protect_marker:" + marker
 			return c, false, false, nil
+		}
+	}
+	if class.EphemeralReclaim() {
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			present, err := markerPresent(dir, "DISK_SPACE_KEEP")
+			if err != nil {
+				return c, false, false, err
+			}
+			if present {
+				c.Reason = "protect_marker:DISK_SPACE_KEEP"
+				return c, false, false, nil
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
 		}
 	}
 	// Liveness is asked before the version-control gates and after the operator's
@@ -1410,6 +1522,10 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			c.Reason += answer.Reason
 			return c, false, false, nil
 		}
+	}
+	potentialAdmission := class.Judgment == nil
+	if class.EphemeralReclaim() {
+		goto afterVersionControl
 	}
 	if class.Judgment != nil && contains(class.ExactPins, c.Identifier) {
 		c.Reason = "exact_pin"
@@ -1432,7 +1548,6 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 	// verdict could be consumed; every potential admission and final remover
 	// still performs the full guard. This avoids probing an entire large class
 	// before judge's bounded evidence window can even start.
-	potentialAdmission := class.Judgment == nil
 	if class.Judgment != nil && report != nil && report.judgment != nil {
 		potentialAdmission = report.judgment.Evaluate(path).Decision == "reclaim"
 	}
@@ -1467,7 +1582,7 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 				c.Reason = reason
 				return c, false, false, nil
 			}
-			goto afterVCS
+			goto afterVersionControl
 		}
 		leftover, leftoverErr := report.registry.LeftoverContext(ctx, path)
 		if leftoverErr != nil {
@@ -1476,7 +1591,7 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 		if leftover {
 			// Unregistered leftovers cannot be origin-synced or git-removed.
 			// Claims, age, and apply-time handle probes still apply.
-			goto afterVCS
+			goto afterVersionControl
 		}
 
 		var clean bool
@@ -1552,7 +1667,7 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 			}
 		}
 	}
-afterVCS:
+afterVersionControl:
 	for _, name := range class.RequireSentinels {
 		ok, detail, err := evaluateSentinel(ctx, path, class, class.Sentinels[name])
 		if err != nil {
@@ -2525,7 +2640,7 @@ func rootsHealthy(roots []RootReport) bool {
 	for _, root := range roots {
 		// A truncated root is present; its discovery just hit the entry
 		// budget, which is recorded on the root and in report.Truncated.
-		if root.Status != "present" && root.Status != "truncated" {
+		if root.Status != "present" && root.Status != "truncated" && root.Status != "absent_allowed" {
 			return false
 		}
 	}

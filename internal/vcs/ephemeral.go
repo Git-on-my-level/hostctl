@@ -1,0 +1,343 @@
+package vcs
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"hostctl/internal/boundedexec"
+	"hostctl/internal/boundedfs"
+	"hostctl/internal/vcs/gittool"
+)
+
+const (
+	maxEphemeralUntrackedBytes = 16 << 20
+	maxEphemeralUntrackedFiles = 1024
+)
+
+// RemoveEphemeralWorktreeContext keeps a bounded local snapshot where needed
+// and removes the original without relocating it. The caller rechecks claims,
+// keep markers, identity and process activity in beforeRemove after archive IO.
+func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now time.Time, beforeRemove func(context.Context, string) error) (SalvageResult, error) {
+	var result SalvageResult
+	if linked, err := IsLinkedWorktreeContext(ctx, path); err != nil || !linked {
+		return result, errors.New("linked worktree marker absent or unreadable")
+	}
+	registered, registryErr := IsRegisteredLinkedContext(ctx, path)
+	admin, _ := AdminDirContext(ctx, path)
+	if resolved, err := filepath.EvalSymlinks(admin); err == nil {
+		admin = resolved
+	}
+	common := ""
+	if admin != "" {
+		common, _ = CommonGitDirContext(ctx, admin)
+	}
+	if registered && common == "" {
+		// The worktree still exists in Git's registry. Do not treat it as an
+		// orphan if we cannot address native removal.
+		return result, errors.New("registered worktree repository could not be resolved")
+	}
+
+	head, headErr := salvageGit(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
+	patch, patchErr, indexErr := ephemeralPatch(ctx, path, admin)
+	listing, listErr := salvageGit(ctx, path, "ls-files", "-z", "--others", "--exclude-standard")
+	remoteRefs, refErr := salvageGit(ctx, path, "for-each-ref", "--count=1", "--contains", "HEAD", "--format=%(refname)", "refs/remotes")
+	// Local tracking refs only decide whether to write a patch archive.
+	// They are never a prerequisite for reclaim and Git never queries a remote.
+	if !registered || headErr != nil || patchErr != nil || indexErr != nil || listErr != nil || refErr != nil || len(patch)+len(listing) != 0 || len(remoteRefs) == 0 {
+		manifest := SalvageManifest{
+			Schema: SalvageSchema, Worktree: path, Head: strings.TrimSpace(string(head)),
+			CreatedAt: now.UTC().Format(time.RFC3339Nano), PatchSHA256: digestHex(patch), PatchSize: int64(len(patch)),
+			Untracked: []SalvageFile{},
+			Restore:   "Check out the recorded HEAD (or head_pin) in the source repository. Apply tracked.patch if nonempty, then restore the files under untracked/.",
+		}
+		branch, _ := salvageGit(ctx, path, "symbolic-ref", "--quiet", "--short", "HEAD")
+		origin, _ := salvageGit(ctx, path, "remote", "get-url", "origin")
+		manifest.Branch = strings.TrimSpace(string(branch))
+		manifest.Origin = archiveOrigin(strings.TrimSpace(string(origin)))
+		if headErr != nil {
+			manifest.CaptureNotes = append(manifest.CaptureNotes, "HEAD unavailable")
+		}
+		if patchErr != nil {
+			manifest.CaptureNotes = append(manifest.CaptureNotes, "tracked patch unavailable or exceeded 4 MiB")
+		}
+		files := strings.Split(string(listing), "\x00")
+		if indexErr != nil {
+			manifest.CaptureNotes = append(manifest.CaptureNotes, "some tracked index flags could not be cleared for patch capture")
+		}
+		if listErr != nil {
+			// A broken pointer can leave a complete directory with no usable
+			// Git index. Save the small local files we can still read.
+			manifest.CaptureNotes = append(manifest.CaptureNotes, "Git file listing unavailable; sampled local files")
+			files = nil
+			walkErr := boundedfs.Walk(ctx, path, boundedfs.MaxWorktreeEntries, boundedfs.MaxDepth, func(file string, entry fs.DirEntry, err error) error {
+				if err != nil || file == path {
+					return err
+				}
+				rel, err := filepath.Rel(path, file)
+				if err != nil {
+					return err
+				}
+				if ephemeralGeneratedPath(rel) {
+					if entry.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if entry.Type().IsRegular() {
+					files = append(files, rel)
+				}
+				return nil
+			})
+			if walkErr != nil {
+				manifest.CaptureNotes = append(manifest.CaptureNotes, "local file scan incomplete")
+			}
+		}
+		var err error
+		result.Bundle, result.Pin, err = writeEphemeralBundle(ctx, path, root, &manifest, patch, files)
+		if err != nil {
+			return result, err
+		}
+	}
+
+	// If the first registry probe was inconclusive, try once more after Git
+	// has resolved the repository. A usable common dir can directly remove
+	// an entry that Git still owns. Only the orphan path uses filesystem rm.
+	if registryErr != nil && common != "" && admin != common {
+		registered, _ = IsRegisteredLinkedContext(ctx, path)
+	}
+	if !registered {
+		admin = "" // A stale pointer may name a different worktree's admin dir.
+	}
+	if err := beforeRemove(ctx, admin); err != nil {
+		return result, err
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if registered {
+		out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path,
+			gittool.ReadArgs("--git-dir", common, "worktree", "remove", "--force", "--force", "--", path)...)
+		if err != nil {
+			return result, nativeRemovalFailure(fmt.Errorf("git worktree remove: %w\n%s", err, strings.TrimSpace(string(out))))
+		}
+	} else {
+		if _, err := boundedexec.Run(ctx, "", nil, nativeRemovalTimeout(ctx), "/bin/rm", "-rf", "--", path); err != nil {
+			return result, err
+		}
+		if common != "" {
+			_, _ = boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path,
+				gittool.ReadArgs("--git-dir", common, "worktree", "prune")...)
+		}
+	}
+	result.Removed = true
+	return result, nil
+}
+
+// ephemeralPatch clears hidden-file flags on a temporary index so they do
+// not hide changes from the archive. The live worktree index is untouched.
+func ephemeralPatch(ctx context.Context, path, admin string) (patch []byte, patchErr, indexErr error) {
+	diff := []string{"diff", "--no-ext-diff", "--no-textconv", "--binary", "--ignore-submodules=none", "HEAD", "--"}
+	listing, indexErr := salvageGit(ctx, path, "ls-files", "-v", "-z")
+	var flagged bytes.Buffer
+	if indexErr == nil {
+		for _, entry := range bytes.Split(listing, []byte{0}) {
+			if len(entry) < 3 || entry[1] != ' ' {
+				continue
+			}
+			flag := entry[0]
+			if flag == 'S' || flag == 's' {
+				// Missing sparse-checkout files are deliberately absent.
+				if _, err := os.Lstat(filepath.Join(path, string(entry[2:]))); os.IsNotExist(err) {
+					continue
+				}
+			} else if flag < 'a' || flag > 'z' {
+				continue
+			}
+			flagged.Write(entry[2:])
+			flagged.WriteByte(0)
+		}
+	}
+	if flagged.Len() != 0 {
+		patch, indexErr = diffEphemeralIndex(ctx, path, admin, flagged.Bytes(), diff)
+		if indexErr == nil {
+			return patch, nil, nil
+		}
+	}
+	patch, patchErr = salvageGit(ctx, path, diff...)
+	return patch, patchErr, indexErr
+}
+
+func diffEphemeralIndex(ctx context.Context, path, admin string, flagged []byte, diff []string) ([]byte, error) {
+	if !filepath.IsAbs(admin) {
+		return nil, errors.New("worktree index location unavailable")
+	}
+	index, err := os.Open(filepath.Join(admin, "index"))
+	if err != nil {
+		return nil, err
+	}
+	defer index.Close()
+	tmp, err := os.MkdirTemp("", "hostctl-ephemeral-index-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	target := filepath.Join(tmp, "index")
+	copyFile, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	const maxIndexBytes = 16 << 20
+	written, copyErr := io.Copy(copyFile, io.LimitReader(index, maxIndexBytes+1))
+	closeErr := copyFile.Close()
+	if copyErr != nil || closeErr != nil || written > maxIndexBytes {
+		return nil, errors.New("worktree index could not be copied within the temporary byte limit")
+	}
+	env := append(gittool.ReadEnv(), "GIT_INDEX_FILE="+target)
+	args := func(tail ...string) []string {
+		return gittool.ReadArgs(append([]string{"-C", path, "-c", "core.sparseCheckout=false"}, tail...)...)
+	}
+	for _, flag := range []string{"--no-assume-unchanged", "--no-skip-worktree"} {
+		_, err := boundedexec.RunWithInput(ctx, "", env, 20*time.Second, maxSalvageGitOutput, bytes.NewReader(flagged), gittool.Path,
+			args("update-index", flag, "-z", "--stdin")...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	out, _, err := boundedexec.RunSeparate(ctx, "", env, 30*time.Second, maxSalvageGitOutput, gittool.Path, args(diff...)...)
+	return out, err
+}
+
+func archiveOrigin(origin string) string {
+	if !strings.Contains(origin, "://") {
+		if user, hostPath, ok := strings.Cut(origin, "@"); ok && !strings.Contains(user, "/") && strings.Contains(hostPath, ":") {
+			return hostPath
+		}
+		return origin
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return ""
+	}
+	parsed.User, parsed.RawQuery, parsed.Fragment = nil, "", ""
+	return parsed.String()
+}
+
+func ephemeralGeneratedPath(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		switch part {
+		case ".git", "node_modules", ".venv", "venv", ".build", "build", "target", "DerivedData", ".next", ".dart_tool", "Pods", "dist", "__pycache__":
+			return true
+		}
+	}
+	return false
+}
+
+func writeEphemeralBundle(ctx context.Context, path, root string, manifest *SalvageManifest, patch []byte, files []string) (string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
+		return "", "", errors.New("salvage root must be a canonical absolute directory")
+	}
+	if err := checkSalvageRoot(path, root); err != nil {
+		return "", "", err
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", "", err
+	}
+	stage, err := os.MkdirTemp(root, ".ephemeral-")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(stage)
+	bundle := filepath.Join(root, strings.TrimPrefix(filepath.Base(stage), "."))
+	if err := writeSynced(filepath.Join(stage, "tracked.patch"), patch); err != nil {
+		return "", "", err
+	}
+	remaining := int64(maxEphemeralUntrackedBytes)
+	omitted := 0
+	for _, rel := range files {
+		if err := ctx.Err(); err != nil {
+			return "", "", err
+		}
+		if rel == "" || ephemeralGeneratedPath(rel) {
+			continue
+		}
+		if !utf8.ValidString(rel) || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel || remaining == 0 || len(manifest.Untracked) == maxEphemeralUntrackedFiles {
+			omitted++
+			continue
+		}
+		data, err := readSalvageFile(ctx, path, rel, remaining, nil)
+		if err != nil {
+			omitted++
+			continue
+		}
+		dest := filepath.Join(stage, "untracked", rel)
+		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+			return "", "", err
+		}
+		if err := writeSynced(dest, data); err != nil {
+			return "", "", err
+		}
+		remaining -= int64(len(data))
+		manifest.Untracked = append(manifest.Untracked, SalvageFile{Path: filepath.ToSlash(rel), Size: int64(len(data)), SHA256: digestHex(data)})
+	}
+	if omitted > 0 {
+		manifest.CaptureNotes = append(manifest.CaptureNotes, fmt.Sprintf("%d local files exceeded archive limits or could not be copied", omitted))
+	}
+	if manifest.Head != "" {
+		pin := "refs/hostctl/reclaimed/" + filepath.Base(bundle)
+		if _, err := salvageGit(ctx, path, "update-ref", "--create-reflog", pin, manifest.Head, strings.Repeat("0", len(manifest.Head))); err == nil {
+			manifest.HeadPin = pin
+		} else {
+			manifest.CaptureNotes = append(manifest.CaptureNotes, "HEAD could not be pinned")
+		}
+	}
+	payload, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return "", manifest.HeadPin, err
+	}
+	if err := writeSynced(filepath.Join(stage, "manifest.json"), payload); err != nil {
+		return "", manifest.HeadPin, err
+	}
+	if err := writeSynced(filepath.Join(stage, RetainedRecoveryMarker), retainedRecoveryMarkerContent); err != nil {
+		return "", manifest.HeadPin, err
+	}
+	var dirs []string
+	if err := filepath.WalkDir(stage, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			dirs = append(dirs, path)
+		}
+		return err
+	}); err != nil {
+		return "", manifest.HeadPin, err
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := syncSalvageDirectory(dirs[i], (*os.File).Sync); err != nil {
+			return "", manifest.HeadPin, err
+		}
+	}
+	if err := os.Rename(stage, bundle); err != nil {
+		return "", manifest.HeadPin, err
+	}
+	for dir := root; ; dir = filepath.Dir(dir) {
+		if err := syncSalvageDirectory(dir, (*os.File).Sync); err != nil {
+			return bundle, manifest.HeadPin, err
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	return bundle, manifest.HeadPin, nil
+}

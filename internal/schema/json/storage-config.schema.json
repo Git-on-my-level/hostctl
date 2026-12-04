@@ -129,6 +129,7 @@
           "required": ["scope"],
           "properties": {
             "scope": {"enum": ["worktree", "artifacts"]},
+            "ephemeral_ttl_reclaim": {"type": "boolean"},
             "artifact_names": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[^/]+$"}},
             "ignored_copies_of": {"enum": ["primary_worktree"]},
             "ignored_disposal": {"enum": ["credentials_and_symlinks"]},
@@ -156,6 +157,7 @@
               "type": "object", "additionalProperties": false,
               "required": ["compact_after_hours", "regenerable_names"],
               "properties": {
+                "disposable_ignored": {"type": "boolean"},
                 "compact_after_hours": {"type": "integer", "minimum": 1, "maximum": 8760},
                 "regenerable_names": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "pattern": "^([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+)$"}}
               }
@@ -204,16 +206,17 @@
         {"if": {"properties": {"handler": {"const": "bounded_tree"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "bounded"}}}}}}}},
         {"if": {"properties": {"handler": {"const": "worktree_artifacts"}}}, "then": {"properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "staged_worktrees"}}}}}}}},
         {"if": {"properties": {"handler": {"const": "worktree_reclaim"}}}, "then": {"required": ["destroy"], "properties": {"handler_parameters": {"properties": {"discovery": {"properties": {"mode": {"const": "linked_worktrees"}}}}}}}},
-        {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["scope"], "properties": {"scope": {"const": "worktree"}}}}}, "then": {"required": ["vcs_synced"]}},
+        {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["scope"], "properties": {"scope": {"const": "worktree"}}}}}, "then": {"if": {"properties": {"destroy": {"required": ["ephemeral_ttl_reclaim"], "properties": {"ephemeral_ttl_reclaim": {"const": true}}}}}, "else": {"required": ["vcs_synced"]}}},
         {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["ignored_copies_of"]}}}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"properties": {"scope": {"const": "worktree"}}}}}},
         {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["pin_retention"]}}}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"properties": {"scope": {"const": "worktree"}}}}}},
-        {"if": {"required": ["destroy"], "properties": {"destroy": {"anyOf": [{"required": ["salvage"]}, {"required": ["salvage_root"]}]}}}, "then": {"required": ["judgment"], "properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"required": ["salvage", "salvage_root"], "properties": {"scope": {"const": "worktree"}}}}}}
+        {"if": {"required": ["destroy"], "properties": {"destroy": {"anyOf": [{"required": ["salvage"]}, {"required": ["salvage_root"]}]}}}, "then": {"anyOf": [{"required": ["judgment"]}, {"properties": {"destroy": {"required": ["ephemeral_ttl_reclaim"], "properties": {"ephemeral_ttl_reclaim": {"const": true}}}}}], "properties": {"handler": {"const": "worktree_reclaim"}, "destroy": {"required": ["salvage", "salvage_root"], "properties": {"scope": {"const": "worktree"}}}}}},
+        {"if": {"required": ["destroy"], "properties": {"destroy": {"required": ["ephemeral_ttl_reclaim"], "properties": {"ephemeral_ttl_reclaim": {"const": true}}}}}, "then": {"properties": {"handler": {"const": "worktree_reclaim"}, "age": {"properties": {"source": {"const": "self"}}}, "destroy": {"required": ["salvage", "salvage_root"], "properties": {"scope": {"const": "worktree"}}}}}}
       ]
     },
     "root": {
       "type": "object", "additionalProperties": false,
       "required": ["path", "max_depth", "all_children", "exclude_names"],
-      "properties": {"lifecycle": {"enum": ["ephemeral", "durable"]}, "path": {"type": "string", "pattern": "^/"}, "max_depth": {"type": "integer", "minimum": 0}, "all_children": {"type": "boolean"}, "exclude_names": {"type": "array", "items": {"type": "string"}}, "exclude_globs": {"type": "array", "items": {"type": "string"}}, "exclude_markers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}}}
+      "properties": {"optional": {"type": "boolean"}, "lifecycle": {"enum": ["ephemeral", "durable"]}, "path": {"type": "string", "pattern": "^/"}, "max_depth": {"type": "integer", "minimum": 0}, "all_children": {"type": "boolean"}, "exclude_names": {"type": "array", "items": {"type": "string"}}, "exclude_globs": {"type": "array", "items": {"type": "string"}}, "exclude_markers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[^/]+$"}}}
     },
     "handler_parameters": {
       "type": "object", "additionalProperties": false, "required": ["discovery", "sub_actions"],

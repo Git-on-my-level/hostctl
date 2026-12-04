@@ -1592,7 +1592,34 @@ derived from a single implementation, which is the costume failure §3 forbids.
 `destroy.artifact_names` is required when and only when scope is `artifacts`,
 and names the destroyable descendants of a retained candidate.
 
-**Discovery: roots scan, registry confirms.** Scope remains enumerable roots
+**Ephemeral TTL reclaim.** A whole-worktree class can explicitly set
+`destroy.ephemeral_ttl_reclaim: true` with self age, `salvage: patch`, and a
+salvage root outside the reclaim roots. This policy uses the selected normal or
+critical age floor and the current claims and process activity, with
+`DISK_SPACE_KEEP` protecting both the worktree and descendants of a marked
+ancestor. It does not consult judgment or remote completion. The plan
+contains one directory action per candidate. Apply rechecks those gates
+immediately before removing the exact tree. An unregistered directory can
+participate if it still carries a non-submodule Git file.
+
+A clean checkout whose HEAD is contained in a local remote-tracking ref needs
+no archive. Otherwise the remover publishes a manifest, a Git patch (bounded
+to 4 MiB), and up to 16 MiB and 1,024 files of regular non-generated untracked
+content. It pins HEAD in the local repository when possible, records capture
+omissions in the manifest, and removes the original directory without retaining
+a worktree copy. A patch-only archive depends on the shared repository for
+the base commit. The separate `recovery_compaction.disposable_ignored` option
+allows compaction of previously retained copies to discard ignored content
+while still verifying the tracked patch and untracked snapshot and preserving
+the necessary commit refs.
+
+A storage root with `optional: true`, or a root in a class with a
+`coverage.allow_no_matches` exception, reports `absent_allowed` on ENOENT.
+Other filesystem errors and coverage floors retain their existing effect.
+Linked and staged discovery exclude submodule Git files and stop looking for
+worktree roots once they have found a worktree.
+
+**Discovery: roots scan, registry confirms.** For standard reclaim, scope remains enumerable roots
 (§10.1). The version-control registry MUST NOT be the scope: a registry is
 computed, unbounded, and cannot be reviewed in advance. Discovery scans the
 configured roots; the registry then confirms each candidate. The two disagree in
