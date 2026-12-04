@@ -148,3 +148,80 @@ func TestEphemeralCleanSubmoduleNeedsNoArchive(t *testing.T) {
 		t.Fatalf("clean submodule created a salvage root: %v", err)
 	}
 }
+
+func TestSubmoduleLinkedWorktreeNotMisclassifiedAsSubmodule(t *testing.T) {
+	cases := []struct {
+		gitdir string
+		want   bool
+	}{
+		{"/repo/.git/worktrees/wt1", false},
+		{"/repo/.git/modules/sub", true},
+		{"/repo/.git/modules/worktrees", true},
+		{"/repo/.git/modules/sub/modules/inner", true},
+		{"/repo/.git/worktrees/wt1/modules/sub", true},
+		{"/repo/.git/modules/sub/worktrees/linked", false},
+		{"/repo/.git/modules/sub/worktrees/linked/modules/inner", true},
+	}
+	for _, tc := range cases {
+		if got := submoduleGitDir(tc.gitdir); got != tc.want {
+			t.Errorf("submoduleGitDir(%q) = %t, want %t", tc.gitdir, got, tc.want)
+		}
+	}
+
+	root, repo, git := salvageFixture(t)
+	submodule := filepath.Join(root, "submodule")
+	git("init", "-b", "main", submodule)
+	git("-C", submodule, "commit", "--allow-empty", "-m", "submodule base")
+	git("-C", repo, "-c", "protocol.file.allow=always", "submodule", "add", submodule, "module")
+	git("-C", repo, "commit", "-m", "record submodule")
+	subWt := filepath.Join(root, "sub-wt")
+	git("-C", filepath.Join(repo, "module"), "worktree", "add", "--detach", subWt)
+	if linked, sub, err := WorktreeGitFileContext(context.Background(), subWt); err != nil || !linked || sub {
+		t.Fatalf("submodule linked worktree classified as linked=%t submodule=%t err=%v", linked, sub, err)
+	}
+}
+
+func TestEphemeralReclaimRefusesPostCaptureEdits(t *testing.T) {
+	root, repo, git := salvageFixture(t)
+	archive := filepath.Join(root, "archive")
+	git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+	// Clean worktree edited after capture before removal must be refused.
+	clean := filepath.Join(root, "clean-raced")
+	git("-C", repo, "worktree", "add", "--detach", clean)
+	got, err := RemoveEphemeralWorktreeContext(context.Background(), clean, archive, time.Now(), func(context.Context, string) error {
+		return os.WriteFile(filepath.Join(clean, "tracked.txt"), []byte("late edit\n"), 0o600)
+	})
+	if err == nil || got.Removed {
+		t.Fatalf("clean worktree with post-capture edit was removed: %+v, %v", got, err)
+	}
+	if _, statErr := os.Stat(clean); statErr != nil {
+		t.Fatalf("refused clean worktree missing: %v", statErr)
+	}
+
+	// Dirty worktree whose tracked file changes after patch capture must be refused.
+	dirty := filepath.Join(root, "dirty-raced")
+	git("-C", repo, "worktree", "add", "--detach", dirty)
+	if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = RemoveEphemeralWorktreeContext(context.Background(), dirty, archive, time.Now(), func(context.Context, string) error {
+		return os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("v2\n"), 0o600)
+	})
+	if err == nil || got.Removed {
+		t.Fatalf("dirty worktree with post-capture tracked edit was removed: %+v, %v", got, err)
+	}
+
+	// Dirty worktree whose archived untracked file changes after capture must be refused.
+	untracked := filepath.Join(root, "untracked-raced")
+	git("-C", repo, "worktree", "add", "--detach", untracked)
+	if err := os.WriteFile(filepath.Join(untracked, "draft.txt"), []byte("v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = RemoveEphemeralWorktreeContext(context.Background(), untracked, archive, time.Now(), func(context.Context, string) error {
+		return os.WriteFile(filepath.Join(untracked, "draft.txt"), []byte("v2"), 0o600)
+	})
+	if err == nil || got.Removed {
+		t.Fatalf("worktree with post-capture untracked edit was removed: %+v, %v", got, err)
+	}
+}

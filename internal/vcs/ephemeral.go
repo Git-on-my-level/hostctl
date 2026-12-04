@@ -52,6 +52,7 @@ func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now 
 	patch, patchErr, indexErr := ephemeralPatch(ctx, path, admin)
 	listing, listErr := salvageGit(ctx, path, "ls-files", "-z", "--others", "--exclude-standard")
 	remoteRefs, refErr := salvageGit(ctx, path, "for-each-ref", "--count=1", "--contains", "HEAD", "--format=%(refname)", "refs/remotes")
+	var capturedManifest *SalvageManifest
 	// Local tracking refs only decide whether to write a patch archive.
 	// They are never a prerequisite for reclaim and Git never queries a remote.
 	if !registered || headErr != nil || patchErr != nil || indexErr != nil || listErr != nil || refErr != nil || len(patch)+len(listing) != 0 || len(remoteRefs) == 0 {
@@ -108,6 +109,7 @@ func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now 
 		if err != nil {
 			return result, err
 		}
+		capturedManifest = &manifest
 	}
 
 	// If the first registry probe was inconclusive, try once more after Git
@@ -120,6 +122,9 @@ func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now 
 		admin = "" // A stale pointer may name a different worktree's admin dir.
 	}
 	if err := beforeRemove(ctx, admin); err != nil {
+		return result, err
+	}
+	if err := verifyEphemeralUnchanged(ctx, path, admin, head, headErr, patch, patchErr, indexErr, listing, listErr, capturedManifest); err != nil {
 		return result, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -142,6 +147,34 @@ func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now 
 	}
 	result.Removed = true
 	return result, nil
+}
+
+// verifyEphemeralUnchanged re-checks captured Git state and archived untracked
+// files after beforeRemove so edits made after archive capture cannot be lost.
+func verifyEphemeralUnchanged(ctx context.Context, path, admin string, head []byte, headErr error, patch []byte, patchErr, indexErr error, listing []byte, listErr error, manifest *SalvageManifest) error {
+	if headErr == nil && patchErr == nil && indexErr == nil && listErr == nil {
+		headNow, err := salvageGit(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
+		if err != nil || !bytes.Equal(headNow, head) {
+			return errors.New("worktree HEAD changed after capture; refusing removal")
+		}
+		patchNow, pErr, iErr := ephemeralPatch(ctx, path, admin)
+		if pErr != nil || iErr != nil || !bytes.Equal(patchNow, patch) {
+			return errors.New("worktree tracked content changed after capture; refusing removal")
+		}
+		listingNow, err := salvageGit(ctx, path, "ls-files", "-z", "--others", "--exclude-standard")
+		if err != nil || !bytes.Equal(listingNow, listing) {
+			return errors.New("worktree untracked file list changed after capture; refusing removal")
+		}
+	}
+	if manifest != nil {
+		for _, archived := range manifest.Untracked {
+			data, err := readSalvageFile(ctx, path, filepath.FromSlash(archived.Path), archived.Size+1, nil)
+			if err != nil || int64(len(data)) != archived.Size || digestHex(data) != archived.SHA256 {
+				return errors.New("archived untracked file changed after capture; refusing removal")
+			}
+		}
+	}
+	return nil
 }
 
 // ephemeralPatch clears hidden-file flags on a temporary index so they do

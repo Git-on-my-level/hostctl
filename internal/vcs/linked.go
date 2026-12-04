@@ -73,13 +73,23 @@ func WorktreeGitFileContext(ctx context.Context, path string) (linked, submodule
 }
 
 func submoduleGitDir(path string) bool {
-	path = "/" + strings.Trim(filepath.ToSlash(filepath.Clean(path)), "/") + "/"
-	if strings.Contains(path, "/.git/modules/") {
-		return true
+	clean := filepath.ToSlash(filepath.Clean(path))
+	idx := strings.LastIndex(clean, "/.git/")
+	if idx < 0 {
+		return false
 	}
-	_, admin, linked := strings.Cut(path, "/.git/worktrees/")
-	_, child, hasChild := strings.Cut(admin, "/")
-	return linked && hasChild && strings.HasPrefix(child, "modules/")
+	rest := "/" + strings.Trim(clean[idx+len("/.git/"):], "/") + "/"
+	lastMod := strings.LastIndex(rest, "/modules/")
+	if lastMod < 0 {
+		return false
+	}
+	lastWt := -1
+	if wt := strings.LastIndex(rest, "/worktrees/"); wt >= 0 {
+		if strings.Trim(rest[wt+len("/worktrees/"):], "/") != "" {
+			lastWt = wt
+		}
+	}
+	return lastMod > lastWt
 }
 
 // IsRegisteredLinked asks the repository named by path's .git pointer whether
