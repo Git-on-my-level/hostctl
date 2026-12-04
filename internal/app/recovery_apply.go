@@ -11,6 +11,7 @@ import (
 
 	"hostctl/internal/config"
 	"hostctl/internal/recovery"
+	storageeval "hostctl/internal/storage/eval"
 	storageplan "hostctl/internal/storage/plan"
 	"hostctl/internal/vcs"
 )
@@ -37,6 +38,9 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 	root, ok := recovery.RecoveryRoot(action.Path)
 	if !ok || filepath.Dir(filepath.Dir(root)) != class.Destroy.SalvageRoot {
 		return unsafe("the target is not a retained recovery directly under the class salvage root")
+	}
+	if err := checkRecoveryProtection(ctx, action.Path, class); err != nil {
+		return unsafe(err.Error())
 	}
 	var planned *storageplan.RecoveryAuthorization
 	for i, auth := range artifact.RecoveryAuthorizations {
@@ -156,9 +160,20 @@ func (a *App) recoveryCompactVerdict(ctx context.Context, policy config.Recovery
 	return applySafetyVerdict{safe: true, reason: "recovery_compacted: bundle provably holds everything in " + strings.TrimSuffix(root, "/worktree")}
 }
 
-// compactionQuiescent re-probes open handles on a quarantined tree and its
-// registration immediately before compaction removes it.
-func (a *App) compactionQuiescent(ctx context.Context) func(string) error {
+func checkRecoveryProtection(ctx context.Context, path string, class config.Class) error {
+	marker, err := storageeval.ProtectionMarkerWithin(ctx, path, class.Destroy.SalvageRoot, class)
+	if err != nil {
+		return fmt.Errorf("recovery protection could not be checked: %w", err)
+	}
+	if marker != "" {
+		return fmt.Errorf("protect_marker:%s", marker)
+	}
+	return nil
+}
+
+// compactionQuiescent rechecks handles and protection on the quarantined tree
+// immediately before removal. The bundle still encloses the tree after its move.
+func (a *App) compactionQuiescent(ctx context.Context, class config.Class) func(string) error {
 	return func(path string) error {
 		admin, err := vcs.AdminDirContext(ctx, path)
 		if err != nil {
@@ -169,7 +184,7 @@ func (a *App) compactionQuiescent(ctx context.Context) func(string) error {
 				return errors.New(verdict.reason)
 			}
 		}
-		return nil
+		return checkRecoveryProtection(ctx, path, class)
 	}
 }
 

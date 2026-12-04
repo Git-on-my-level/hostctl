@@ -1044,6 +1044,18 @@ func TestGeneratedArtifactSurvivesParentTrackedModification(t *testing.T) {
 	if report.State != "healthy" || report.EligibleCandidates != 1 {
 		t.Fatalf("tracked parent edit blocked a proven generated candidate: state=%s eligible=%d withheld=%+v evidence=%+v", report.State, report.EligibleCandidates, report.Withheld, report.EvidenceSample)
 	}
+	class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	if err := os.WriteFile(filepath.Join(worktree, "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report = Evaluate("artifacts", class, time.Now().Add(time.Second))
+	if report.EligibleCandidates != 0 || len(report.Withheld) != 1 || report.Withheld[0].Reason != "protect_marker:DISK_SPACE_KEEP" {
+		t.Fatalf("protected checkout's artifact was not retained: %+v", report)
+	}
+	gate := RecheckCandidate(filepath.Join(worktree, "build"), class, time.Now().Add(time.Second))
+	if gate.Passed || gate.Reason != "protect_marker:DISK_SPACE_KEEP" {
+		t.Fatalf("protected checkout's artifact passed apply recheck: %+v", gate)
+	}
 }
 
 func TestGeneratedArtifactExceptionRequiresSentinelsToPass(t *testing.T) {

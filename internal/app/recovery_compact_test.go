@@ -203,6 +203,34 @@ func TestRecoveryCompactionWithoutReview(t *testing.T) {
 	}
 }
 
+func TestRecoveryBundleMarkerBlocksCompactionAfterPlanning(t *testing.T) {
+	f, storage := compactionOnly(t)
+	class := storage.Classes["trees"]
+	class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	storage.Classes["trees"] = class
+	now := time.Now()
+	targets, _ := recoveryTargets(storage, now)
+	if len(targets["trees"]) != 1 || targets["trees"][0].Authorization.Decision != recovery.DecisionCompact {
+		t.Fatalf("unmarked recovery did not plan compaction: %+v", targets)
+	}
+	target := targets["trees"][0]
+	artifact := storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{target.Authorization}}
+	action := storageplan.Action{Class: "trees", Path: target.Path, CandidateRoot: target.Path, Scope: target.Scope}
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.recovery), "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if targets, _ := recoveryTargets(storage, now); len(targets["trees"]) != 0 {
+		t.Fatalf("protected recovery was planned: %+v", targets)
+	}
+	if verdict := a.recoveryApplyVerdict(context.Background(), config.Source{Storage: storage}, artifact, action); verdict.safe || !strings.Contains(verdict.reason, "protect_marker:DISK_SPACE_KEEP") {
+		t.Fatalf("protected recovery passed apply recheck: %+v", verdict)
+	}
+	if err := a.compactionQuiescent(context.Background(), class)(f.recovery); err == nil || !strings.Contains(err.Error(), "protect_marker:DISK_SPACE_KEEP") {
+		t.Fatalf("protected recovery passed the final compaction callback: %v", err)
+	}
+}
+
 // A compaction-only class surfaces every recovery its proof refuses, ignores
 // any review document left over from an earlier recovery_review, and is never
 // judged.

@@ -217,6 +217,30 @@ func TestRecoveryApplyVerdictRederivesEveryFact(t *testing.T) {
 	})
 }
 
+func TestRecoveryArtifactInheritsBundleMarker(t *testing.T) {
+	f := newAppRecovery(t)
+	f.class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	now := time.Now()
+	targets, _ := recoveryTargets(storage, now)
+	if len(targets["trees"]) != 1 || targets["trees"][0].Scope != storageplan.ScopeRecoveryArtifact {
+		t.Fatalf("unmarked recovery did not plan an artifact: %+v", targets)
+	}
+	target := targets["trees"][0]
+	artifact := storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{target.Authorization}}
+	action := storageplan.Action{Class: "trees", Path: target.Path, CandidateRoot: target.Path, Scope: target.Scope}
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.recovery), "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if targets, _ := recoveryTargets(storage, now); len(targets["trees"]) != 0 {
+		t.Fatalf("protected recovery artifact was planned: %+v", targets)
+	}
+	if v := a.recoveryApplyVerdict(context.Background(), config.Source{Storage: storage}, artifact, action); v.safe || !strings.Contains(v.reason, "protect_marker:DISK_SPACE_KEEP") {
+		t.Fatalf("protected recovery artifact passed apply recheck: %+v", v)
+	}
+}
+
 // recovery_review is valid only on a judged whole-worktree class, whose
 // apply-time sync gate asks whether the target is itself a registered, judged
 // worktree. An artifact inside a recovery never is, so every strip was

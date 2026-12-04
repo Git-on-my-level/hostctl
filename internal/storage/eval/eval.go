@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1376,19 +1377,12 @@ func evaluateCandidate(ctx context.Context, path string, class config.Class, pro
 	// The protect marker is the operator's explicit pin: it is judged first so
 	// its reason is never masked by derived state, and so a pinned candidate
 	// never costs a subprocess or a remote query.
-	markers := class.ProtectMarkers
-	if class.Judgment != nil {
-		markers = append(append([]string{}, markers...), "DISK_SPACE_KEEP")
-	}
-	for _, marker := range markers {
-		if !pathInfo.IsDir() {
-			break
-		}
-		present, err := markerPresent(path, marker)
+	if pathInfo.IsDir() {
+		marker, err := CandidateProtectionMarker(ctx, path, class)
 		if err != nil {
 			return c, false, false, err
 		}
-		if present {
+		if marker != "" {
 			c.Reason = "protect_marker:" + marker
 			return c, false, false, nil
 		}
@@ -2429,6 +2423,64 @@ func markerPresent(dir, marker string) (bool, error) {
 		return false, nil
 	}
 	return false, err
+}
+
+// CandidateProtectionMarker checks the candidate's pins. Staged worktree
+// artifacts also inherit pins from enclosing directories within the managed
+// discovery root. The same boundary is derived at evaluation and at apply.
+func CandidateProtectionMarker(ctx context.Context, path string, class config.Class) (string, error) {
+	boundary := path
+	if class.Handler == "worktree_artifacts" && class.HandlerParameters.Discovery.Mode == "staged_worktrees" {
+		if root := lexicalEnclosingBoundary(path, class); root != "" {
+			boundary = root
+		}
+	}
+	return ProtectionMarkerWithin(ctx, path, boundary, class)
+}
+
+// ProtectionMarkerWithin checks a directory and its enclosing directories
+// down from boundary. Symlinked or unreadable components cannot prove a pin
+// absent. Lstat also treats a symlink at the marker name itself as a pin.
+func ProtectionMarkerWithin(ctx context.Context, path, boundary string, class config.Class) (string, error) {
+	markers := class.ProtectMarkers
+	if class.Judgment != nil {
+		markers = append(append([]string{}, markers...), "DISK_SPACE_KEEP")
+	}
+	if len(markers) == 0 {
+		return "", nil
+	}
+	if !filepath.IsAbs(boundary) || filepath.Clean(boundary) != boundary || filepath.Clean(path) != path ||
+		(path != boundary && !literalParentPrefix(boundary, path)) {
+		return "", fmt.Errorf("path %s is outside protection boundary %s", path, boundary)
+	}
+	dirs := []string{path}
+	for dir := path; dir != boundary; {
+		if len(dirs) > boundedfs.MaxDepth {
+			return "", fmt.Errorf("protection boundary %s exceeds depth limit for %s", boundary, path)
+		}
+		dir = filepath.Dir(dir)
+		dirs = append(dirs, dir)
+	}
+	slices.Reverse(dirs)
+	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("protection path %s is not a real directory", dir)
+		}
+		for _, marker := range markers {
+			present, err := markerPresent(dir, marker)
+			if err != nil || present {
+				return marker, err
+			}
+		}
+	}
+	return "", nil
 }
 
 func containsAnyMarker(dir string, markers []string) (bool, error) {

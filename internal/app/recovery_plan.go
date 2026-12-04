@@ -9,6 +9,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/recovery"
+	storageeval "hostctl/internal/storage/eval"
 	storageplan "hostctl/internal/storage/plan"
 )
 
@@ -95,6 +96,13 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 			maxAge = time.Duration(review.EffectiveDecisionMaxAgeHours()) * time.Hour
 		}
 		for _, rec := range recoveries {
+			marker, err := storageeval.ProtectionMarkerWithin(ctx, rec.Path, class.Destroy.SalvageRoot, class)
+			if err != nil {
+				warn("recovery protection could not be checked for " + rec.Path + ": " + err.Error())
+			}
+			if err != nil || marker != "" {
+				continue
+			}
 			live, err := recovery.Bind(ctx, rec.Path)
 			if err != nil {
 				if policy.Review == nil {
@@ -144,6 +152,13 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 				continue
 			}
 			for _, path := range regenerable {
+				marker, err := storageeval.ProtectionMarkerWithin(ctx, path, class.Destroy.SalvageRoot, class)
+				if err != nil {
+					warn("recovery artifact protection could not be checked for " + path + ": " + err.Error())
+				}
+				if err != nil || marker != "" {
+					continue
+				}
 				targets[name] = append(targets[name], storageplan.RecoveryTarget{Path: path, Scope: storageplan.ScopeRecoveryArtifact, Authorization: storageplan.RecoveryAuthorization{
 					Class: name, Recovery: rec.Path, Decision: recovery.DecisionStrip, DecidedBy: recovery.PrescriptionDecider, DecidedAt: now.UTC().Format(time.RFC3339), StateDigest: live.StateDigest,
 				}})
