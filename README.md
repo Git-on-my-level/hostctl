@@ -168,8 +168,18 @@ change remotes, or pull a binary.
 
 On macOS, `make release VERSION=vX.Y.Z` builds stamped `darwin/arm64` and
 `linux/amd64` binaries plus `SHA256SUMS`. Use `DARWIN_ARCH=amd64` on Intel Macs.
-Darwin releases require CGO and native execution of the signed artifact to verify
-Keychain support. On Linux use `make release-linux VERSION=vX.Y.Z`. Install without a target Go toolchain using:
+Darwin releases require CGO and a valid Developer ID Application identity in
+the local Keychain. By default (`CODESIGN_IDENTITY=auto`), the signer selects the
+valid identity whose certificate expires latest. Set `CODESIGN_IDENTITY` to a
+certificate SHA-1 or an exact, unique identity name to pin the signer. Set
+`CODESIGN_IDENTITY=-` for ad-hoc builds used in local testing. Release signing
+fails if no eligible identity is available. The release verifies the stable
+identifier (`CODESIGN_IDENTIFIER`, default `dev.hostctl.hostctl`), the
+Developer ID signature, team identifier, hardened runtime and secure timestamp,
+then runs the artifact to verify native Keychain support. Keep the identifier
+and Developer ID team consistent across releases for macOS privacy grants.
+On Linux use `make release-linux VERSION=vX.Y.Z`. Install without a target Go
+toolchain using:
 
 ```text
 scripts/install.sh --binary dist/hostctl_vX.Y.Z_darwin_arm64 --plan
@@ -178,13 +188,23 @@ scripts/install.sh --binary dist/hostctl_vX.Y.Z_darwin_arm64
 
 The installer writes every release to a new immutable path, runs the staged
 candidate's `install check` against this host's prescribed secret backings, and
-only then atomically swaps a symlink. A successful upgrade preserves the previous
-install as `hostctl.old`. `--plan` runs that same check read-only
-and creates nothing. A candidate that lacks `install check`, or that cannot
-support a prescribed backing, is refused and leaves the current symlink,
-`hostctl.old`, and every lock inode unchanged. Absent or locked credentials do
-not fail this check. There is no latest-pull or bypass flag. Its default prefix
-is `~/.local`; use an explicit absolute `--prefix` for a system install.
+only then atomically activates it at `<prefix>/bin/hostctl`. On macOS this is a
+regular executable. On Linux it is a symlink to the archived binary. A
+successful upgrade preserves the previous install as `hostctl.old`. `--plan`
+runs that same check read-only and creates nothing. A candidate that lacks
+`install check` or cannot support a prescribed backing leaves the active
+executable, `hostctl.old`, and every lock inode unchanged. Absent or locked
+credentials do not fail this check. The default prefix is `~/.local`. Use an
+explicit absolute `--prefix` for a system install.
+
+macOS identifies an unbundled privacy client by its resolved executable path
+and checks its code requirement. When migrating from an older install, grant
+the permission to the new regular executable at `~/.local/bin/hostctl` in
+System Settings. A grant for a versioned symlink target or an ad-hoc signature
+will not transfer to the new identity. Use the updated installer for subsequent
+upgrades or to reinstall a prior Developer ID release for rollback. Full Disk
+Access and Removable Volumes are separate permissions. The installer enrolls
+neither permission.
 
 Planning emits a frozen, digested artifact but never writes it. `storage apply`
 re-checks a saved plan against the host. `--dry-run` reports what a mutating

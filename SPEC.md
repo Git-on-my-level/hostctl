@@ -3268,11 +3268,14 @@ unenrolled host. A host with a managed source but no prescription of its own is
 compatible. Absent or locked credentials do not fail this check.
 
 The installer stages a candidate at an immutable path, runs that candidate's
-`install check`, and activates the symlink only after a proven compatible
-result. `--plan` runs the same check read-only and creates nothing. A candidate
-that lacks the command cannot prove compatibility and MUST NOT be activated.
-There is no latest-pull or bypass flag. A refused candidate leaves the current
-symlink, previous-binary evidence, and every lock inode unchanged.
+`install check`, and atomically activates the candidate only after a proven
+compatible result. Darwin installs a regular executable at the stable launcher
+path for path-based privacy permissions. Linux activates a symlink to the
+immutable candidate. `--plan` runs the same check read-only and creates nothing.
+A candidate that lacks the command cannot prove compatibility and MUST NOT be
+activated. There is no latest-pull or bypass flag. A refused candidate leaves
+the current executable, previous-binary evidence, and every lock inode
+unchanged.
 
 `status` and `inventory` are read-only and attributes-only. `doctor` is
 `local_operational_write` because references configured for non-interactive

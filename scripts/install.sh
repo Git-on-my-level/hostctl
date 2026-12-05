@@ -7,6 +7,7 @@ usage() {
   exit 1
 }
 
+platform=$(uname -s)
 binary=
 prefix=
 runtime_dir=
@@ -69,7 +70,7 @@ esac
 #   linux:  ${XDG_STATE_HOME:-~/.local/state}/hostctl/runtime
 if [ -z "$runtime_dir" ]; then
   [ -n "${HOME:-}" ] || { echo "install: HOME is required to resolve the runtime directory" >&2; exit 2; }
-  case "$(uname -s)" in
+  case "$platform" in
     Darwin) runtime_dir="$HOME/Library/Application Support/hostctl/runtime" ;;
     Linux)
       if [ -n "${XDG_STATE_HOME:-}" ]; then
@@ -114,7 +115,7 @@ fi
 
 store=$prefix/lib/hostctl
 bindir=$prefix/bin
-link=$bindir/hostctl
+launcher=$bindir/hostctl
 old=$bindir/hostctl.old
 sentinel=$store/.hostctl-install
 digest_short=$(printf '%s\n' "$digest" | cut -c1-12)
@@ -157,8 +158,8 @@ provision_runtime() {
 
 # Kept inline so the reviewed installer checksum also covers reload behavior.
 rebootstrap_launchd() {
-  [ "$(uname -s)" = Darwin ] || return 0
-  python3 - "$link" "$storage_lock" <<'HOSTCTL_LAUNCHD_PY'
+  [ "$platform" = Darwin ] || return 0
+  python3 - "$launcher" "$storage_lock" <<'HOSTCTL_LAUNCHD_PY'
 #!/usr/bin/env python3
 """Reload only installed, explicitly hostctl-derived user LaunchAgents.
 
@@ -282,7 +283,17 @@ if [ "$check" = true ]; then
   exit 0
 fi
 
-if [ -f "$sentinel" ] && [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ] && [ -f "$target" ]; then
+already_installed() {
+  [ -f "$sentinel" ] && [ -f "$target" ] || return 1
+  if [ "$platform" = Darwin ]; then
+    [ ! -L "$launcher" ] && [ -f "$launcher" ] && [ -x "$launcher" ] &&
+      grep -Fxq "target=$target" "$sentinel" && cmp -s "$binary" "$target" && cmp -s "$target" "$launcher"
+  else
+    [ -L "$launcher" ] && [ "$(readlink "$launcher")" = "$target" ]
+  fi
+}
+
+if already_installed; then
   if [ "$plan" = false ]; then
     provision_runtime
     rebootstrap_launchd
@@ -297,13 +308,17 @@ if [ "$plan" = true ]; then
   echo "  verify executable version $version and sha256 $digest"
   echo "  prove candidate secret-backing compatibility via install check"
   echo "  stage a new inode under $store"
-  echo "  activate immutable binary $target"
-  if [ -e "$link" ] || [ -L "$link" ]; then
-    echo "  preserve current $link as $old"
+  echo "  retain immutable release at $target"
+  if [ -e "$launcher" ] || [ -L "$launcher" ]; then
+    echo "  preserve current $launcher as $old"
   else
-    echo "  no existing $link to preserve"
+    echo "  no existing $launcher to preserve"
   fi
-  echo "  atomically replace $link with a symlink to $target"
+  if [ "$platform" = Darwin ]; then
+    echo "  atomically replace $launcher with a regular executable for path-based privacy grants"
+  else
+    echo "  atomically replace $launcher with a symlink to $target"
+  fi
   echo "  write sentinel $sentinel"
   echo "  re-bootstrap enrolled hostctl-derived user launchd agents and verify no spawn failures (Darwin)"
   echo "  create owner-only runtime lock directory $lockdir (mode 0700)"
@@ -316,10 +331,11 @@ fi
 mkdir -p "$store" "$bindir"
 stage=$(mktemp "$store/.hostctl-stage.XXXXXX")
 old_stage=
-link_stage=$link.new.$$
+activation_stage=
 sentinel_stage=
 cleanup() {
-  rm -f "$stage" "$link_stage"
+  rm -f "$stage"
+  [ -z "$activation_stage" ] || rm -f "$activation_stage"
   [ -z "$old_stage" ] || rm -f "$old_stage"
   [ -z "$sentinel_stage" ] || rm -f "$sentinel_stage"
 }
@@ -330,6 +346,9 @@ created_target=false
 if [ ! -f "$target" ]; then
   mv "$stage" "$target"
   created_target=true
+elif ! cmp -s "$stage" "$target"; then
+  echo "install: archived binary does not match the candidate checksum" >&2
+  exit 2
 else
   rm -f "$stage"
 fi
@@ -344,24 +363,38 @@ if ! admit_candidate "$target"; then
 fi
 provision_runtime
 
-if [ -e "$link" ] || [ -L "$link" ]; then
+if [ -e "$launcher" ] || [ -L "$launcher" ]; then
   old_stage=$old.new.$$
-  if [ -L "$link" ]; then
-    ln -s "$(readlink "$link")" "$old_stage"
-  elif [ -f "$link" ]; then
-    cp "$link" "$old_stage"
+  if [ -L "$launcher" ]; then
+    ln -s "$(readlink "$launcher")" "$old_stage"
+  elif [ -f "$launcher" ]; then
+    cp "$launcher" "$old_stage"
     chmod 0755 "$old_stage"
   else
-    echo "install: existing $link is neither a file nor a symlink" >&2
+    echo "install: existing $launcher is neither a file nor a symlink" >&2
+    exit 2
+  fi
+  if [ -d "$old" ]; then
+    echo "install: previous executable path is a directory: $old" >&2
     exit 2
   fi
   mv -f "$old_stage" "$old"
   old_stage=
 fi
 
-ln -s "$target" "$link_stage"
-mv -f "$link_stage" "$link"
-link_stage=
+if [ "$platform" = Darwin ]; then
+  # TCC identifies an unbundled CLI by its resolved executable path as well
+  # as its code requirement. Keep that path stable even as the inode changes.
+  activation_stage=$(mktemp "$launcher.new.XXXXXX")
+  cp "$target" "$activation_stage"
+  chmod 0755 "$activation_stage"
+  python3 -c 'import os, sys; os.replace(*sys.argv[1:])' "$activation_stage" "$launcher"
+else
+  activation_stage=$launcher.new.$$
+  ln -s "$target" "$activation_stage"
+  mv -f "$activation_stage" "$launcher"
+fi
+activation_stage=
 sentinel_stage=$store/.hostctl-install.new.$$
 {
   echo "schema_version=1"
@@ -374,4 +407,4 @@ mv -f "$sentinel_stage" "$sentinel"
 sentinel_stage=
 trap - EXIT HUP INT TERM
 rebootstrap_launchd
-echo "install: installed $version at $target"
+echo "install: installed $version at $launcher (archive: $target)"
