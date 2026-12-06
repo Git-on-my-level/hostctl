@@ -911,9 +911,17 @@ func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	if _, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "status"}); err == nil || !strings.Contains(err.Error(), "storage census") || !strings.Contains(err.Error(), "storage activity") || !strings.Contains(err.Error(), "storage judge") {
 		t.Fatalf("--class diagnostic = %v", err)
 	}
-	for _, args := range [][]string{{"--class", "labelled-trash", "storage", "census"}, {"--class", "labelled-trash", "storage", "activity"}, {"--class", "labelled-trash", "storage", "judge"}} {
-		if _, err := a.Parse(args); err != nil {
-			t.Fatalf("Parse(%v) = %v", args, err)
+	for _, tc := range []struct {
+		args []string
+		cmd  string
+	}{
+		{[]string{"--class", "labelled-trash", "storage", "census"}, "storage.census"},
+		{[]string{"--class", "labelled-trash", "storage", "activity"}, "storage.activity"},
+		{[]string{"--class", "labelled-trash", "storage", "judge"}, "storage.judge"},
+	} {
+		req, err := a.Parse(tc.args)
+		if err != nil || req.Command != tc.cmd || req.Class != "labelled-trash" {
+			t.Fatalf("Parse(%v) = %+v err=%v", tc.args, req, err)
 		}
 	}
 	request, err := a.Parse([]string{"--output", "text", "version"})

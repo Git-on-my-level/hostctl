@@ -1813,8 +1813,27 @@ func (a *App) Parse(args []string) (Request, error) {
 		// that did not exist. `doctor` really is a top-level verb now, and the
 		// per-subsystem verbs are grouped under the subsystem they belong to.
 		rejected := ""
-		if len(positionals) > 0 {
-			rejected = "unknown command " + strconv.Quote(strings.Join(positionals, " ")) + "\n"
+		var unknownFlag string
+		var commandWords []string
+		for _, tok := range positionals {
+			if strings.HasPrefix(tok, "-") {
+				if tok != "--help" && tok != "-h" && unknownFlag == "" {
+					unknownFlag = tok
+				}
+				continue
+			}
+			commandWords = append(commandWords, tok)
+		}
+		switch {
+		case unknownFlag != "":
+			rejected = "unknown flag " + strconv.Quote(unknownFlag) + "\n"
+		case len(commandWords) > 0:
+			// Never echo stray trailing arguments after `secrets <verb>`, which
+			// might be a secret value passed on argv by mistake instead of stdin.
+			if commandWords[0] == "secrets" && len(commandWords) > 2 {
+				commandWords = commandWords[:2]
+			}
+			rejected = "unknown command " + strconv.Quote(strings.Join(commandWords, " ")) + "\n"
 		}
 		return Request{}, fmt.Errorf("%s", rejected+"usage: hostctl [--config DIR] [--output json|text] <command>\n"+
 			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
