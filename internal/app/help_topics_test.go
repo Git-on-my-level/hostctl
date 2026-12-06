@@ -40,4 +40,7 @@ func TestConsumerHelpJourneys(t *testing.T) {
 	if _, err := a.Parse([]string{"secrets", "set", "--ref", "my/token", "ghp_secret_value"}); err == nil || strings.Contains(err.Error(), "ghp_secret_value") {
 		t.Fatalf("Parse(secrets set with trailing arg) leaked secret: %v", err)
 	}
+	if _, err := a.Parse([]string{"secrets", "set", "--ref", "my/token", "--secret-starting-with-dash"}); err == nil || strings.Contains(err.Error(), "secret-starting-with-dash") {
+		t.Fatalf("Parse(secrets set with dash-prefixed arg) leaked secret: %v", err)
+	}
 }

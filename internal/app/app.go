@@ -1826,7 +1826,13 @@ func (a *App) Parse(args []string) (Request, error) {
 		}
 		switch {
 		case unknownFlag != "":
-			rejected = "unknown flag " + strconv.Quote(unknownFlag) + "\n"
+			if len(commandWords) > 0 && commandWords[0] == "secrets" {
+				// Never echo unrecognized flag-shaped tokens after `secrets`,
+				// which could be a secret value starting with `-`.
+				rejected = "unknown flag for secrets command\n"
+			} else {
+				rejected = "unknown flag " + strconv.Quote(unknownFlag) + "\n"
+			}
 		case len(commandWords) > 0:
 			// Never echo stray trailing arguments after `secrets <verb>`, which
 			// might be a secret value passed on argv by mistake instead of stdin.
