@@ -1812,7 +1812,36 @@ func (a *App) Parse(args []string) (Request, error) {
 		// which is how `hostctl doctor` came to look like a typo for something
 		// that did not exist. `doctor` really is a top-level verb now, and the
 		// per-subsystem verbs are grouped under the subsystem they belong to.
-		return Request{}, fmt.Errorf("%s", "usage: hostctl [--config DIR] [--output json|text] <command>\n"+
+		rejected := ""
+		var unknownFlag string
+		var commandWords []string
+		for _, tok := range positionals {
+			if strings.HasPrefix(tok, "-") {
+				if tok != "--help" && tok != "-h" && unknownFlag == "" {
+					unknownFlag = tok
+				}
+				continue
+			}
+			commandWords = append(commandWords, tok)
+		}
+		switch {
+		case unknownFlag != "":
+			if len(commandWords) > 0 && commandWords[0] == "secrets" {
+				// Never echo unrecognized flag-shaped tokens after `secrets`,
+				// which could be a secret value starting with `-`.
+				rejected = "unknown flag for secrets command\n"
+			} else {
+				rejected = "unknown flag " + strconv.Quote(unknownFlag) + "\n"
+			}
+		case len(commandWords) > 0:
+			// Never echo stray trailing arguments after `secrets <verb>`, which
+			// might be a secret value passed on argv by mistake instead of stdin.
+			if commandWords[0] == "secrets" && len(commandWords) > 2 {
+				commandWords = commandWords[:2]
+			}
+			rejected = "unknown command " + strconv.Quote(strings.Join(commandWords, " ")) + "\n"
+		}
+		return Request{}, fmt.Errorf("%s", rejected+"usage: hostctl [--config DIR] [--output json|text] <command>\n"+
 			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
 			"  install:       install check\n"+
 			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n"+
@@ -1854,7 +1883,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		return Request{}, fmt.Errorf("storage census requires --class NAME")
 	}
 	if request.Class != "" && request.Command != "storage.census" && request.Command != "storage.activity" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.judge" && request.Command != "storage.inventory" && request.Command != "storage.review" && request.Command != "storage.preview" {
-		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, storage inventory, storage review, and storage preview")
+		return Request{}, fmt.Errorf("--class is valid only for storage census, storage activity, storage plan, storage doctor, storage apply, storage auto, storage judge, storage inventory, storage review, and storage preview")
 	}
 	// A review sheet is issued for one named class. Issuing one document
 	// covering several classes would make a single signature approve work in
