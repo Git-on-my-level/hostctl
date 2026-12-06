@@ -908,8 +908,13 @@ func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	if request, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "plan"}); err != nil || request.Command != "storage.plan" || request.Class != "scratch-tmp" {
 		t.Fatalf("storage plan --class parse=%+v err=%v", request, err)
 	}
-	if _, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "status"}); err == nil {
-		t.Fatal("--class was accepted for storage status")
+	if _, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "status"}); err == nil || !strings.Contains(err.Error(), "storage census") || !strings.Contains(err.Error(), "storage activity") || !strings.Contains(err.Error(), "storage judge") {
+		t.Fatalf("--class diagnostic = %v", err)
+	}
+	for _, args := range [][]string{{"--class", "labelled-trash", "storage", "census"}, {"--class", "labelled-trash", "storage", "activity"}, {"--class", "labelled-trash", "storage", "judge"}} {
+		if _, err := a.Parse(args); err != nil {
+			t.Fatalf("Parse(%v) = %v", args, err)
+		}
 	}
 	request, err := a.Parse([]string{"--output", "text", "version"})
 	if err != nil || request.Output != "text" {

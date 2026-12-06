@@ -26,4 +26,7 @@ func TestConsumerHelpJourneys(t *testing.T) {
 	if _, err := a.Parse([]string{"secrets", "list"}); err == nil || !strings.Contains(err.Error(), "secrets inventory") {
 		t.Fatal(err)
 	}
+	if _, err := a.Parse([]string{"storge", "plan"}); err == nil || !strings.Contains(err.Error(), "unknown command \"storge plan\"") {
+		t.Fatal(err)
+	}
 }
