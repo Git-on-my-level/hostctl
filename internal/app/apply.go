@@ -19,7 +19,6 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/boundedexec"
 	"hostctl/internal/boundedfs"
 	"hostctl/internal/claims"
 	"hostctl/internal/config"
@@ -456,7 +455,6 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		}
 	}
 	result.Lock = mutatingLockReport{Path: held.Path(), Acquired: true, Detail: "exclusive non-blocking class lock acquired"}
-
 	journalPath, err := lock.JournalPath("storage")
 	if err == nil {
 		err = ensureJournalDirectory(filepath.Dir(journalPath))
@@ -500,6 +498,12 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		envelope.Warnings = append(envelope.Warnings, contract.Warn("apply_journal_uncertain_actions",
 			"a previous apply recorded actions as started with no outcome; they are resolved only by re-checking their exact targets",
 			map[string]any{"journal": journalPath, "uncertain_prior_actions": journalReport.UncertainPriorActions}))
+	}
+
+	if !automatic {
+		// A frozen apply does not evaluate whole classes. Record capacity only
+		// rather than treating its selected paths as whole-class observations.
+		recordGrowthHistory(&envelope, before, a.Now(), nil)
 	}
 
 	budget := deriveApplyBudget(a.ApplyBudget, artifact)
@@ -782,8 +786,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								// delete a tree and would spend apply-time failing
 								// "directory not empty" on every unit.
 								doRemove = func(path string) error {
-									_, err := boundedexec.Run(removeCtx, "", nil, removeTimeout, "/bin/rm", "-rf", "--", path)
-									return directoryRemovalFailure(err)
+									return directoryRemovalFailure(boundedfs.RemoveTree(removeCtx, path, info))
 								}
 							}
 							if storageplan.IsRecoveryScope(action.Scope) {
@@ -2253,7 +2256,7 @@ type applySafetyVerdict struct {
 
 // reclaimableBytes is what the journal should compare to df. A directory inode
 // size is metadata, not the tree. Directory-unit apply must count regular files
-// before RemoveAll or ineffective_reclaim fires on every real reclaim.
+// before removal or ineffective_reclaim fires on every real reclaim.
 // withinTree reports whether path lies strictly beneath root. String prefixes
 // alone would make /a/bc look like a child of /a/b.
 func withinTree(root, path string) bool {

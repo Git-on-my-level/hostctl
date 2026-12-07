@@ -15,6 +15,7 @@ import (
 	"hostctl/internal/boundedexec"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
+	"hostctl/internal/storage/procclaims"
 )
 
 const (
@@ -51,17 +52,18 @@ type FSStat struct {
 }
 
 type Adapter struct {
-	Runner   Runner
-	Now      func() time.Time
-	Timeout  time.Duration
-	ReadFile func(string) ([]byte, error)
-	StatFS   func(string) (FSStat, error)
-	ReadDir  func(string) ([]os.DirEntry, error)
-	ReadLink func(string) (string, error)
+	Runner        Runner
+	Now           func() time.Time
+	Timeout       time.Duration
+	ReadFile      func(string) ([]byte, error)
+	StatFS        func(string) (FSStat, error)
+	ReadDir       func(string) ([]os.DirEntry, error)
+	ReadLink      func(string) (string, error)
+	processClaims func(string, string, string) (bool, error)
 }
 
 func New() *Adapter {
-	return &Adapter{Runner: ExecRunner{}, Now: time.Now, Timeout: 5 * time.Second, ReadFile: os.ReadFile, StatFS: statFilesystem}
+	return &Adapter{Runner: ExecRunner{}, Now: time.Now, Timeout: 5 * time.Second, ReadFile: os.ReadFile, StatFS: statFilesystem, processClaims: procclaims.ProcFSClaims}
 }
 
 func (*Adapter) AdapterID() string { return AdapterID }

@@ -5,6 +5,7 @@
     "exit": 1,
     "stdout": "empty",
     "stderr": "usage",
+    "rejected_argv": [[], ["--help"], ["-h"]],
     "note": "An argv that does not match a command in this table is the one outcome that produces no envelope: hostctl writes a single usage line to stderr, nothing to stdout, and exits 1. Bare `hostctl`, `hostctl --help` and `hostctl -h` are all argv parse failures and take this path; the structured, machine-readable form of this table is `hostctl help`."
   },
   "global_flags": [

@@ -41,10 +41,13 @@
     "doctor_warning_echo": {
       "site": "internal/app/app.go runStorage",
       "match": "internal/app/app.go#runStorage#Warn",
-      "pattern": "contract.Warn(finding.Code, ...) echoing each warning-severity storage doctor finding into envelope.warnings",
+      "pattern": "contract.Warn(finding.Code, ...) echoing each warning-severity storage status or doctor finding into envelope.warnings",
       "expansions": [
         "storage_warn_free_space",
-        "storage_growth_rate_high"
+        "storage_growth_rate_high",
+        "storage_class_growth_anomaly",
+        "storage_free_space_drop_anomaly",
+        "storage_growth_history_unavailable"
       ]
     },
     "doctor_subsystem_warning_relay": {
@@ -1565,6 +1568,21 @@
       "kind": "finding",
       "meaning": "Measured free space on the capacity is at or below the prescription's critical threshold.",
       "remediation": "Free space on this host now; `hostctl storage plan` shows the reclaim actions the prescription permits."
+    },
+    "storage_class_growth_anomaly": {
+      "kind": ["finding", "warning"],
+      "meaning": "Comparable class observations crossed the historical class growth threshold.",
+      "remediation": "Inspect the named class and its recent consumers before deciding whether to reclaim anything."
+    },
+    "storage_free_space_drop_anomaly": {
+      "kind": ["finding", "warning"],
+      "meaning": "Historical free space fell at a rate of at least 20 GiB per day.",
+      "remediation": "Inspect capacity and the class growth attribution, then identify the growing consumers."
+    },
+    "storage_growth_history_unavailable": {
+      "kind": ["finding", "warning"],
+      "meaning": "The owner-only historical growth observations could not be read or persisted.",
+      "remediation": "Check the reported state error and restore safe access to the storage runtime directory."
     },
     "storage_growth_rate_high": {
       "kind": [

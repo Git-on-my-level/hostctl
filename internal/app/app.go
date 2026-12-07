@@ -673,7 +673,13 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		if source.Identity.State != "ready" {
 			prescription = nil
 		}
-		envelope.Result = statusResult(second, growth, prescription)
+		result := statusResult(second, growth, prescription)
+		history, findings := growthHistoryResult(second, a.Now())
+		result["growth_history"] = history
+		for _, item := range findings {
+			envelope.Warnings = append(envelope.Warnings, contract.Warn(item.Code, item.Message, item.Evidence))
+		}
+		envelope.Result = result
 		return envelope, contract.ExitOK
 	}
 	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the host was probed"); changed {
@@ -691,6 +697,9 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 	}
 	result, _ := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
+	history, growthFindings := growthHistoryResult(second, a.Now())
+	result["observation"].(map[string]any)["growth_history"] = history
+	result["findings"] = append(result["findings"].([]finding), growthFindings...)
 	a.addJudgmentHealth(result, source, planning.Reports, &envelope)
 	addMaintenanceHealth(result, a.Now(), source.Storage.Supervisor != nil, maintenanceFreshness(source.Storage.Supervisor))
 	if source.Storage.Supervisor != nil {

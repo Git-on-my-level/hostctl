@@ -61,7 +61,7 @@ func TestPlatformAdaptersShareCommandAndResultShape(t *testing.T) {
 	wantKeys := map[string][]string{
 		"context":              {"config_pointer", "config_source", "host_summary", "human_gates", "prescriptions", "runtime_lock", "service_orientation"},
 		"capabilities.storage": {"adapter", "capabilities", "class", "requirements"},
-		"storage.status":       {"adapter", "capacity", "growth", "headroom"},
+		"storage.status":       {"adapter", "capacity", "growth", "growth_history", "headroom"},
 		"storage.inventory":    {"adapter", "capacity", "devices", "observed_at"},
 	}
 	for _, adapterID := range []string{"storage/darwin-apfs", "storage/linux-fs"} {

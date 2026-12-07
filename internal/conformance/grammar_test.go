@@ -27,6 +27,11 @@ func TestParseComparisonLiteralsAreDeclaredInContractTable(t *testing.T) {
 		"json": true,
 		"text": true,
 	}
+	for _, argv := range table.ArgvParseFailure.RejectedArgv {
+		for _, token := range argv {
+			declared[token] = true
+		}
+	}
 	for _, flag := range table.GlobalFlags {
 		declared[flag] = true
 	}

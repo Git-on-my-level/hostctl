@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -59,6 +60,7 @@ type Candidate struct {
 	SizeBytes    int64     `json:"size_bytes"`
 	Reason       string    `json:"reason"`
 	gateEvidence []string  `json:"-"`
+	sizeComplete bool
 }
 
 // CandidateRecheck is the apply-time answer for one frozen candidate. It
@@ -266,6 +268,12 @@ type Report struct {
 	EvaluationMetrics `json:"-"`
 	emitMetrics       bool
 	excludedEntries   int
+	sizeIncomplete    bool
+
+	// ObservedBytes uses only measurements already made by candidate evaluation.
+	ObservedBytes        int64 `json:"-"`
+	ObservedSizeComplete bool  `json:"-"`
+	ObservedCandidates   int   `json:"-"`
 
 	judgment             *judgment.Probe
 	Name                 string            `json:"name"`
@@ -817,12 +825,49 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		}
 		return report.Candidates[i].AgeTime.Before(report.Candidates[j].AgeTime)
 	})
+	accountObservedSizes(&report, results)
 	report.EligibleCandidates = len(report.Candidates)
 	if report.State == "healthy" && report.EligibleCandidates == 0 && withheldOnlyUnevaluable(&report) {
 		report.State = "indeterminate"
 	}
 	coverageAssertions(class, now, &report)
 	return report
+}
+
+// accountObservedSizes walks only the ordered evaluation results. A measured
+// parent already includes its descendants. Partial walks and candidates that
+// stopped before their size probe do not establish a whole-class total.
+func accountObservedSizes(report *Report, results []candidateResult) {
+	complete := !report.Truncated && len(results) == report.MatchedCandidates
+	// Sorted paths can have unrelated entries between a directory and its
+	// children (e.g. a, a-other, a/child), so use an ancestor set.
+	parents := make(map[string]bool)
+	for _, result := range results {
+		c := result.candidate.candidate
+		covered := false
+		for ancestor := filepath.Dir(c.Path); ancestor != "/" && ancestor != "."; ancestor = filepath.Dir(ancestor) {
+			if parents[ancestor] {
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
+		if c.AgeTime.IsZero() || c.SizeBytes < 0 {
+			complete = false
+			continue
+		}
+		report.ObservedCandidates++
+		complete = complete && c.sizeComplete
+		if c.SizeBytes > math.MaxInt64-report.ObservedBytes {
+			complete = false
+			continue
+		}
+		report.ObservedBytes += c.SizeBytes
+		parents[c.Path] = true
+	}
+	report.ObservedSizeComplete = complete
 }
 
 // withheldOnlyUnevaluable is SPEC §11.1 saturation: every matched candidate
@@ -1693,6 +1738,7 @@ afterVersionControl:
 		if err != nil {
 			return c, false, false, err
 		}
+		c.sizeComplete = !report.sizeIncomplete && len(report.vanishedPaths) == 0
 	}
 	c.AgeTime, c.AgeAt, c.SizeBytes = ageAt, ageAt.UTC().Format(time.RFC3339Nano), size
 	pinned := contains(class.ExactPins, c.Identifier)
@@ -2370,6 +2416,7 @@ func ageAndSizeContext(ctx context.Context, path string, policy config.AgePolicy
 		newest = selfAge
 	}
 	if boundedfs.EntryLimit(err) {
+		report.sizeIncomplete = true
 		return newest, size, nil
 	}
 	return newest, size, err
