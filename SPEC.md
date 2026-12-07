@@ -3049,9 +3049,12 @@ non-group/world-writable parent identity. A collision with any non-symlink or
 an `indeterminate` observation refuses only that reference, subject to the
 parent safety check. If an absent symlink target's immediate parent returns
 `ENOENT` from `lstat`, planning defers that reference with state
-`parent_missing` and the immediate parent in the refusal's `parent_path`. The plan
-records each refusal by reference name, exact target path and state in the
-additive optional `refusals` member, counts it as deferred, emits
+`parent_missing` and copies the observation's first unresolvable ancestor to
+the refusal's `parent_path`. If planning detects the missing parent after an
+observation without that evidence, it records the immediate parent. Readers
+accept the immediate parent or any of its ancestors. The plan records each
+refusal by reference name, exact target path and state in the additive optional
+`refusals` member, counts it as deferred, emits
 `managed_file_reference_refused`, and exits partial (`3`) with `ok: false`. The
 member is omitted when empty, so plans without refusals retain their previous
 canonical bytes and digest. Refused targets have no actions and MUST NOT be

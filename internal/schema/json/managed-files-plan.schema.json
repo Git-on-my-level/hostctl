@@ -16,7 +16,7 @@
       "properties": {
         "name": {"type": "string"}, "target_path": {"type": "string", "pattern": "^/"},
         "state": {"enum": ["collision", "indeterminate", "parent_missing"]},
-        "parent_path": {"type": "string", "pattern": "^/"}
+        "parent_path": {"type": "string", "pattern": "^/", "description": "First unresolvable ancestor from the observation, or the immediate parent if planning first detects it missing. Must be a clean absolute path to the immediate parent or one of its ancestors."}
       },
       "if": {"properties": {"state": {"const": "parent_missing"}}},
       "then": {"required": ["parent_path"]},

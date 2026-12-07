@@ -71,6 +71,7 @@ func TestManagedFilesMissingParentEnvelopes(t *testing.T) {
 	}
 	const referenceRefused = "managed_file_reference_refused"
 	planPath := filepath.Join(root, "plan.json")
+	var doctorParentPath string
 	for _, row := range []struct {
 		command string
 		variant harnessVariant
@@ -132,6 +133,8 @@ func TestManagedFilesMissingParentEnvelopes(t *testing.T) {
 					if finding["severity"] != "critical" || evidence["reference"] != "deferred" || evidence["target_path"] != deferredTarget || evidence["parent_path"] != firstMissing {
 						t.Fatalf("finding=%v", finding)
 					}
+					doctorParentPath = evidence["parent_path"].(string)
+					t.Logf("doctor evidence: %v", evidence)
 					found = true
 				}
 				if !found {
@@ -139,7 +142,8 @@ func TestManagedFilesMissingParentEnvelopes(t *testing.T) {
 				}
 			case "managed-files.plan":
 				artifact := envelope.Result.(managedplan.Artifact)
-				want := managedplan.ReferenceRefusal{Name: "deferred", State: "parent_missing", TargetPath: deferredTarget, ParentPath: parent}
+				t.Logf("plan refusals: %v", result["refusals"])
+				want := managedplan.ReferenceRefusal{Name: "deferred", State: "parent_missing", TargetPath: deferredTarget, ParentPath: doctorParentPath}
 				if artifact.DeferredCount != 1 || len(artifact.Refusals) != 1 || artifact.Refusals[0] != want || len(artifact.Actions) != 1 || artifact.Actions[0].Name != "sibling" {
 					t.Fatalf("artifact=%+v", artifact)
 				}

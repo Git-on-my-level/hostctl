@@ -86,7 +86,7 @@ func TestBuildDefersMissingParentAndPlansSibling(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
 	parent := filepath.Join(root, "unprovisioned")
-	deferredTarget := filepath.Join(parent, "link")
+	deferredTarget := filepath.Join(parent, "nested", "link")
 	siblingTarget := filepath.Join(root, "sibling")
 	configPath, digest := "/fixture/config", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	input := BuildInput{
@@ -98,7 +98,7 @@ func TestBuildDefersMissingParentAndPlansSibling(t *testing.T) {
 			"sibling":  {Name: "sibling", Source: managedconfig.Source{SHA256: digest}, Target: managedconfig.Target{Path: siblingTarget}},
 		}},
 		Observations: map[string]managedfiles.Observation{
-			"deferred": {State: "absent", SourcePath: source, TargetPath: deferredTarget},
+			"deferred": {State: "absent", SourcePath: source, TargetPath: deferredTarget, ParentPath: parent},
 			"sibling":  {State: "absent", SourcePath: source, TargetPath: siblingTarget},
 		},
 	}
@@ -113,9 +113,28 @@ func TestBuildDefersMissingParentAndPlansSibling(t *testing.T) {
 	if err := ValidateShape(artifact); err != nil {
 		t.Fatal(err)
 	}
-	artifact.Refusals[0].ParentPath = root
-	if err := ValidateShape(artifact); err == nil {
-		t.Fatal("accepted a missing parent path that was not the target's immediate parent")
+	for _, path := range []string{filepath.Dir(deferredTarget), root, string(filepath.Separator)} {
+		artifact.Refusals[0].ParentPath = path
+		if err := ValidateShape(artifact); err != nil {
+			t.Fatalf("rejected ancestor %q: %v", path, err)
+		}
+	}
+	for _, path := range []string{"", "relative", root + "/../" + filepath.Base(root), parent + "-other", deferredTarget} {
+		artifact.Refusals[0].ParentPath = path
+		if err := ValidateShape(artifact); err == nil {
+			t.Fatalf("accepted invalid missing parent %q", path)
+		}
+	}
+
+	observation := input.Observations["deferred"]
+	observation.ParentPath = ""
+	input.Observations["deferred"] = observation
+	artifact, err = Build(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := artifact.Refusals[0].ParentPath; got != filepath.Dir(deferredTarget) {
+		t.Fatalf("parent_path without observation evidence=%q, want %q", got, filepath.Dir(deferredTarget))
 	}
 }
 
