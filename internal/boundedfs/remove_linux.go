@@ -32,19 +32,8 @@ func chmodRemovalEntry(parent int, name string, expected unix.Stat_t, mount uint
 		return err
 	}
 	defer unix.Close(fd)
-	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil {
+	if _, err := verifyRemovalDirectory(fd, expected, mount); err != nil {
 		return err
-	}
-	if !sameEntry(expected, stat) || expected.Uid != stat.Uid {
-		return unix.ESTALE
-	}
-	actualMount, err := directoryMount(fd, "")
-	if err != nil {
-		return err
-	}
-	if actualMount != mount {
-		return unix.EXDEV
 	}
 	return unix.Fchmodat(fd, "", mode, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW)
 }

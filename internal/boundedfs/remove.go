@@ -120,16 +120,6 @@ func removeEntryAt(ctx context.Context, parent *removalDir, name, path string, d
 			return err
 		}
 		modeChanged = true
-		defer func() {
-			// The reopened descriptor takes over restoration after its
-			// identity is verified. Before that, touch only the same entry.
-			if result != nil && modeChanged {
-				restoreErr := chmodRemovalEntry(parent.fd, name, entry, mount, uint32(entry.Mode)&07777)
-				if !errors.Is(restoreErr, unix.ENOENT) {
-					result = errors.Join(result, restoreErr)
-				}
-			}
-		}()
 		fd, err = unix.Openat(parent.fd, name, directoryFlags, 0)
 	}
 	if err != nil {
@@ -137,26 +127,21 @@ func removeEntryAt(ctx context.Context, parent *removalDir, name, path string, d
 	}
 	dir := os.NewFile(uintptr(fd), path)
 	defer dir.Close()
-	var opened unix.Stat_t
-	if err := unix.Fstat(fd, &opened); err != nil {
-		return err
-	}
-	openedMount, err := directoryMount(fd, "")
-	if err != nil {
-		return err
-	}
-	if !sameEntry(entry, opened) || openedMount != mount {
-		return unix.ESTALE
-	}
-	childParent := &removalDir{fd: fd, stat: opened, mount: mount, owned: opened.Uid == uint32(os.Geteuid()), changed: modeChanged}
-	modeChanged = false // The verified descriptor now owns restoration.
+	childParent := &removalDir{fd: fd, mount: mount, owned: entry.Uid == uint32(os.Geteuid()), changed: modeChanged}
 	defer func() {
-		// A completed unlink leaves no visible inode to restore. On partial
-		// failure, restore original permissions through the pinned descriptor.
-		if result != nil && childParent.changed {
+		if result == nil || !childParent.changed {
+			return
+		}
+		// Only restore permissions through the reopened, verified inode.
+		// If reopening or verification fails, the path may name a replacement.
+		if _, err := verifyRemovalDirectory(fd, entry, mount); err == nil {
 			result = errors.Join(result, unix.Fchmod(fd, uint32(entry.Mode)&07777))
 		}
 	}()
+	childParent.stat, err = verifyRemovalDirectory(fd, entry, mount)
+	if err != nil {
+		return err
+	}
 	const batchSize = 1024
 	for {
 		if err := ctx.Err(); err != nil {
@@ -191,6 +176,24 @@ func removeEntryAt(ctx context.Context, parent *removalDir, name, path string, d
 		return unix.ESTALE
 	}
 	return parent.unlink(name, unix.AT_REMOVEDIR)
+}
+
+func verifyRemovalDirectory(fd int, expected unix.Stat_t, mount uint64) (unix.Stat_t, error) {
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return stat, err
+	}
+	if !sameEntry(expected, stat) || expected.Uid != stat.Uid {
+		return stat, unix.ESTALE
+	}
+	actualMount, err := directoryMount(fd, "")
+	if err != nil {
+		return stat, err
+	}
+	if actualMount != mount {
+		return stat, unix.EXDEV
+	}
+	return stat, nil
 }
 
 func sameEntry(a, b unix.Stat_t) bool {
