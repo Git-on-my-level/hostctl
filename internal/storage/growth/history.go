@@ -59,11 +59,7 @@ func Record(path string, sample Sample) error {
 	if err != nil {
 		return err
 	}
-	for _, previous := range samples {
-		if previous.At.After(sample.At) {
-			return errors.New("growth observation predates recorded history")
-		}
-	}
+	// Compaction drops future-dated samples after a clock correction.
 	return localstate.Write(path, compact(append([]Sample{sample}, samples...), sample.At))
 }
 
@@ -213,11 +209,11 @@ func Analyze(samples []Sample, current Sample) Report {
 }
 
 func dailyBaseline(samples []Sample, end time.Time, usable func(Sample) bool) (baseline Sample, found bool) {
-	bestDistance := recent
+	var bestDistance time.Duration
 	for _, sample := range samples {
 		age := end.Sub(sample.At)
 		distance := (age - day).Abs()
-		if age >= day/2 && age <= recent && distance < bestDistance && usable(sample) {
+		if age >= day/2 && age <= recent && (!found || distance < bestDistance) && usable(sample) {
 			baseline, found, bestDistance = sample, true, distance
 		}
 	}

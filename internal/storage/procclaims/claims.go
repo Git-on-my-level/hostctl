@@ -19,7 +19,7 @@ type process struct {
 }
 
 func contains(target, path string) bool {
-	if !filepath.IsAbs(path) {
+	if target == "" || !filepath.IsAbs(path) {
 		return false
 	}
 	path = filepath.Clean(path)
@@ -33,16 +33,18 @@ func (p process) claims(target string) (bool, error) {
 	if contains(target, p.cwd) || contains(target, strings.TrimSuffix(p.cwd, " (deleted)")) {
 		return true, nil
 	}
-	for _, value := range p.buildPaths() {
-		if contains(target, value) {
-			return true, nil
-		}
-		resolved, err := resolvePath(value)
-		if err != nil {
-			return false, errors.New("explicit build path could not be resolved")
-		}
-		if contains(target, resolved) {
-			return true, nil
+	if target != "" {
+		for _, value := range p.buildPaths() {
+			if contains(target, value) {
+				return true, nil
+			}
+			resolved, err := resolvePath(value)
+			if err != nil {
+				return false, errors.New("explicit build path could not be resolved")
+			}
+			if contains(target, resolved) {
+				return true, nil
+			}
 		}
 	}
 	if p.envRedacted && len(p.argv) > 0 {

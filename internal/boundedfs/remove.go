@@ -116,10 +116,20 @@ func removeEntryAt(ctx context.Context, parent *removalDir, name, path string, d
 	fd, err := unix.Openat(parent.fd, name, directoryFlags, 0)
 	modeChanged := false
 	if permissionError(err) && entry.Uid == uint32(os.Geteuid()) {
-		if err := unix.Fchmodat(parent.fd, name, 0700, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if err := chmodRemovalEntry(parent.fd, name, entry, mount, 0700); err != nil {
 			return err
 		}
 		modeChanged = true
+		defer func() {
+			// The reopened descriptor takes over restoration after its
+			// identity is verified. Before that, touch only the same entry.
+			if result != nil && modeChanged {
+				restoreErr := chmodRemovalEntry(parent.fd, name, entry, mount, uint32(entry.Mode)&07777)
+				if !errors.Is(restoreErr, unix.ENOENT) {
+					result = errors.Join(result, restoreErr)
+				}
+			}
+		}()
 		fd, err = unix.Openat(parent.fd, name, directoryFlags, 0)
 	}
 	if err != nil {
@@ -139,6 +149,7 @@ func removeEntryAt(ctx context.Context, parent *removalDir, name, path string, d
 		return unix.ESTALE
 	}
 	childParent := &removalDir{fd: fd, stat: opened, mount: mount, owned: opened.Uid == uint32(os.Geteuid()), changed: modeChanged}
+	modeChanged = false // The verified descriptor now owns restoration.
 	defer func() {
 		// A completed unlink leaves no visible inode to restore. On partial
 		// failure, restore original permissions through the pinned descriptor.

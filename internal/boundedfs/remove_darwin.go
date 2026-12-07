@@ -13,3 +13,14 @@ func chmodRemovalDirectory(fd int) error {
 	}
 	return err
 }
+
+func chmodRemovalEntry(parent int, name string, expected unix.Stat_t, _ uint64, mode uint32) error {
+	var stat unix.Stat_t
+	if err := unix.Fstatat(parent, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return err
+	}
+	if !sameEntry(expected, stat) || expected.Uid != stat.Uid {
+		return unix.ESTALE
+	}
+	return unix.Fchmodat(parent, name, mode, unix.AT_SYMLINK_NOFOLLOW)
+}

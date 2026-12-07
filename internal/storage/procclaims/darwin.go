@@ -24,14 +24,17 @@ const (
 
 // argv and environment visibility on Darwin is user-scoped. Inspect own-user
 // processes and keep lsof as the separate open-handle authority across users.
+// An empty target checks metadata visibility without resolving build paths.
 func ScanDarwin(ctx context.Context, target string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if !filepath.IsAbs(target) {
-		return false, errors.New("process-claim target is not absolute")
+	if target != "" {
+		if !filepath.IsAbs(target) {
+			return false, errors.New("process-claim target is not absolute")
+		}
+		target = filepath.Clean(target)
 	}
-	target = filepath.Clean(target)
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return false, err

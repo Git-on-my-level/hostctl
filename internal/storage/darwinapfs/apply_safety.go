@@ -293,6 +293,21 @@ func (a *Adapter) applyCapability(now time.Time) contract.Capability {
 	state := a.probeApplyTools()
 	constraints := applyBaselineConstraints()
 	constraints["apply_probe_tools"] = constraint([]string{"/usr/sbin/lsof", "/usr/bin/git"}, "probe", state.evidence, "direct")
+	if state.status == "supported" && a.processClaims != nil {
+		ctx, cancel := a.probeContext()
+		_, err := a.processClaims(ctx, "")
+		timedOut := ctx.Err() != nil
+		cancel()
+		if timedOut || err != nil {
+			state.status, state.executable = "unavailable", false
+			state.probeState, state.reason = "failed", "process_metadata_incomplete"
+			if timedOut {
+				state.probeState, state.reason = "timeout", "process_metadata_timeout"
+			}
+			state.evidence = "darwin-native-process-claims@1"
+			constraints["open_handle_probe"] = contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
+		}
+	}
 	if state.status != "supported" {
 		constraints["availability_reason"] = constraint(state.reason, "probe", state.evidence, "direct")
 	}

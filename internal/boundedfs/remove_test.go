@@ -136,3 +136,31 @@ func TestRemoveTreeHandlesMultipleDirectoryBatches(t *testing.T) {
 		t.Fatalf("large directory remains: %v", err)
 	}
 }
+
+func TestPermissionRepairRefusesSubstitutedDirectory(t *testing.T) {
+	parent := t.TempDir()
+	for _, name := range []string{"original", "replacement"} {
+		if err := os.Mkdir(filepath.Join(parent, name), 0555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fd, err := unix.Open(parent, directoryFlags, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	var original unix.Stat_t
+	if err := unix.Fstatat(fd, "original", &original, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		t.Fatal(err)
+	}
+	mount, err := directoryMount(fd, "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chmodRemovalEntry(fd, "replacement", original, mount, 0700); !errors.Is(err, unix.ESTALE) {
+		t.Fatalf("substituted directory reached permission repair: %v", err)
+	}
+	if replacement, err := os.Stat(filepath.Join(parent, "replacement")); err != nil || replacement.Mode().Perm() != 0555 {
+		t.Fatalf("replacement permissions changed: %v, %v", replacement, err)
+	}
+}

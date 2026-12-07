@@ -106,3 +106,17 @@ func TestRecordAndReadHistory(t *testing.T) {
 		t.Fatalf("unexpected history directory=%v err=%v", entries, err)
 	}
 }
+
+func TestRecordRecoversFromBackwardClockCorrection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime", "storage-growth-history.json")
+	now := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
+	for _, at := range []time.Time{now.Add(-time.Hour), now.Add(7 * day), now} {
+		if err := Record(path, growthSample(at, 100*gib, gib)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	samples, err := Read(path)
+	if err != nil || len(samples) != 2 || !samples[1].At.Equal(now) {
+		t.Fatalf("history after clock correction=%+v err=%v", samples, err)
+	}
+}

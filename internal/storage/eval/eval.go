@@ -615,6 +615,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		if class.MinSizeBytes > 0 {
 			size, err := candidateSizeContext(ctx, path, &report)
 			if err != nil {
+				report.sizeIncomplete = true
 				if recordVanished(&report, path, err) {
 					continue
 				}
@@ -628,6 +629,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		if len(class.EntryTypes) > 0 {
 			ok, err := matchesEntryType(path, class.EntryTypes)
 			if err != nil {
+				report.sizeIncomplete = true
 				if recordVanished(&report, path, err) {
 					continue
 				}
@@ -834,40 +836,41 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 	return report
 }
 
-// accountObservedSizes walks only the ordered evaluation results. A measured
-// parent already includes its descendants. Partial walks and candidates that
-// stopped before their size probe do not establish a whole-class total.
+// A measured parent already includes its descendants, even when a scheduled
+// cursor evaluates those descendants first. Partial walks and unevaluated
+// candidates cannot establish a whole-class total.
 func accountObservedSizes(report *Report, results []candidateResult) {
-	complete := !report.Truncated && len(results) == report.MatchedCandidates
-	// Sorted paths can have unrelated entries between a directory and its
-	// children (e.g. a, a-other, a/child), so use an ancestor set.
-	parents := make(map[string]bool)
+	complete := !report.Truncated && !report.sizeIncomplete && len(results) == report.MatchedCandidates
+	measured := make(map[string]struct{})
 	for _, result := range results {
 		c := result.candidate.candidate
-		covered := false
-		for ancestor := filepath.Dir(c.Path); ancestor != "/" && ancestor != "."; ancestor = filepath.Dir(ancestor) {
-			if parents[ancestor] {
-				covered = true
-				break
-			}
+		if !c.AgeTime.IsZero() && c.SizeBytes >= 0 {
+			measured[c.Path] = struct{}{}
 		}
-		if covered {
+	}
+	for _, result := range results {
+		c := result.candidate.candidate
+		if hasMeasuredAncestor(c.Path, measured) {
 			continue
 		}
-		if c.AgeTime.IsZero() || c.SizeBytes < 0 {
+		if _, ok := measured[c.Path]; !ok || c.SizeBytes > math.MaxInt64-report.ObservedBytes {
 			complete = false
 			continue
 		}
 		report.ObservedCandidates++
 		complete = complete && c.sizeComplete
-		if c.SizeBytes > math.MaxInt64-report.ObservedBytes {
-			complete = false
-			continue
-		}
 		report.ObservedBytes += c.SizeBytes
-		parents[c.Path] = true
 	}
 	report.ObservedSizeComplete = complete
+}
+
+func hasMeasuredAncestor(path string, measured map[string]struct{}) bool {
+	for dir := filepath.Dir(path); dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+		if _, ok := measured[dir]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // withheldOnlyUnevaluable is SPEC §11.1 saturation: every matched candidate

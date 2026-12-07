@@ -213,3 +213,16 @@ func TestUnattendedEvaluationPassesIneligiblePrefixWithoutItemWindow(t *testing.
 		t.Fatal("pins lost")
 	}
 }
+
+func TestObservedSizesIgnoreDescendantsEvaluatedBeforeTheirParent(t *testing.T) {
+	now := time.Now()
+	report := Report{MatchedCandidates: 3}
+	accountObservedSizes(&report, []candidateResult{
+		{candidate: evaluatedCandidate{candidate: Candidate{Path: "/targets/a/nested", AgeTime: now, SizeBytes: 6, sizeComplete: true}}},
+		{candidate: evaluatedCandidate{candidate: Candidate{Path: "/targets/a-other", AgeTime: now, SizeBytes: 3, sizeComplete: true}}},
+		{candidate: evaluatedCandidate{candidate: Candidate{Path: "/targets/a", AgeTime: now, SizeBytes: 9, sizeComplete: true}}},
+	})
+	if report.ObservedBytes != 12 || !report.ObservedSizeComplete {
+		t.Fatalf("observed byte count=%d complete=%t", report.ObservedBytes, report.ObservedSizeComplete)
+	}
+}

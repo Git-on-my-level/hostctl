@@ -25,3 +25,26 @@ func chmodRemovalDirectory(fd int) error {
 	}
 	return err
 }
+
+func chmodRemovalEntry(parent int, name string, expected unix.Stat_t, mount uint64, mode uint32) error {
+	fd, err := unix.Openat(parent, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if !sameEntry(expected, stat) || expected.Uid != stat.Uid {
+		return unix.ESTALE
+	}
+	actualMount, err := directoryMount(fd, "")
+	if err != nil {
+		return err
+	}
+	if actualMount != mount {
+		return unix.EXDEV
+	}
+	return unix.Fchmodat(fd, "", mode, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW)
+}
