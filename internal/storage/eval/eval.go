@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -59,6 +60,7 @@ type Candidate struct {
 	SizeBytes    int64     `json:"size_bytes"`
 	Reason       string    `json:"reason"`
 	gateEvidence []string  `json:"-"`
+	sizeComplete bool
 }
 
 // CandidateRecheck is the apply-time answer for one frozen candidate. It
@@ -266,6 +268,12 @@ type Report struct {
 	EvaluationMetrics `json:"-"`
 	emitMetrics       bool
 	excludedEntries   int
+	sizeIncomplete    bool
+
+	// ObservedBytes uses only measurements already made by candidate evaluation.
+	ObservedBytes        int64 `json:"-"`
+	ObservedSizeComplete bool  `json:"-"`
+	ObservedCandidates   int   `json:"-"`
 
 	judgment             *judgment.Probe
 	Name                 string            `json:"name"`
@@ -607,6 +615,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		if class.MinSizeBytes > 0 {
 			size, err := candidateSizeContext(ctx, path, &report)
 			if err != nil {
+				report.sizeIncomplete = true
 				if recordVanished(&report, path, err) {
 					continue
 				}
@@ -620,6 +629,7 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		if len(class.EntryTypes) > 0 {
 			ok, err := matchesEntryType(path, class.EntryTypes)
 			if err != nil {
+				report.sizeIncomplete = true
 				if recordVanished(&report, path, err) {
 					continue
 				}
@@ -817,12 +827,50 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 		}
 		return report.Candidates[i].AgeTime.Before(report.Candidates[j].AgeTime)
 	})
+	accountObservedSizes(&report, results)
 	report.EligibleCandidates = len(report.Candidates)
 	if report.State == "healthy" && report.EligibleCandidates == 0 && withheldOnlyUnevaluable(&report) {
 		report.State = "indeterminate"
 	}
 	coverageAssertions(class, now, &report)
 	return report
+}
+
+// A measured parent already includes its descendants, even when a scheduled
+// cursor evaluates those descendants first. Partial walks and unevaluated
+// candidates cannot establish a whole-class total.
+func accountObservedSizes(report *Report, results []candidateResult) {
+	complete := !report.Truncated && !report.sizeIncomplete && len(results) == report.MatchedCandidates
+	measured := make(map[string]struct{})
+	for _, result := range results {
+		c := result.candidate.candidate
+		if !c.AgeTime.IsZero() && c.SizeBytes >= 0 {
+			measured[c.Path] = struct{}{}
+		}
+	}
+	for _, result := range results {
+		c := result.candidate.candidate
+		if hasMeasuredAncestor(c.Path, measured) {
+			continue
+		}
+		if _, ok := measured[c.Path]; !ok || c.SizeBytes > math.MaxInt64-report.ObservedBytes {
+			complete = false
+			continue
+		}
+		report.ObservedCandidates++
+		complete = complete && c.sizeComplete
+		report.ObservedBytes += c.SizeBytes
+	}
+	report.ObservedSizeComplete = complete
+}
+
+func hasMeasuredAncestor(path string, measured map[string]struct{}) bool {
+	for dir := filepath.Dir(path); dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+		if _, ok := measured[dir]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // withheldOnlyUnevaluable is SPEC §11.1 saturation: every matched candidate
@@ -1693,6 +1741,7 @@ afterVersionControl:
 		if err != nil {
 			return c, false, false, err
 		}
+		c.sizeComplete = !report.sizeIncomplete && len(report.vanishedPaths) == 0
 	}
 	c.AgeTime, c.AgeAt, c.SizeBytes = ageAt, ageAt.UTC().Format(time.RFC3339Nano), size
 	pinned := contains(class.ExactPins, c.Identifier)
@@ -2370,6 +2419,7 @@ func ageAndSizeContext(ctx context.Context, path string, policy config.AgePolicy
 		newest = selfAge
 	}
 	if boundedfs.EntryLimit(err) {
+		report.sizeIncomplete = true
 		return newest, size, nil
 	}
 	return newest, size, err

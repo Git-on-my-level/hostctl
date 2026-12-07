@@ -131,9 +131,10 @@ func (c harnessCommand) variants() []harnessVariant {
 type harnessContract struct {
 	SchemaVersion    string `json:"schema_version"`
 	ArgvParseFailure struct {
-		Exit   int    `json:"exit"`
-		Stdout string `json:"stdout"`
-		Stderr string `json:"stderr"`
+		Exit         int        `json:"exit"`
+		Stdout       string     `json:"stdout"`
+		Stderr       string     `json:"stderr"`
+		RejectedArgv [][]string `json:"rejected_argv"`
 	} `json:"argv_parse_failure"`
 	GlobalFlags []string                  `json:"global_flags"`
 	Commands    map[string]harnessCommand `json:"commands"`

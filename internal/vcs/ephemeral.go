@@ -30,6 +30,10 @@ const (
 // keep markers, identity and process activity in beforeRemove after archive IO.
 func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now time.Time, beforeRemove func(context.Context, string) error) (SalvageResult, error) {
 	var result SalvageResult
+	initial, err := os.Lstat(path)
+	if err != nil {
+		return result, err
+	}
 	if linked, err := IsLinkedWorktreeContext(ctx, path); err != nil || !linked {
 		return result, errors.New("linked worktree marker absent or unreadable")
 	}
@@ -114,7 +118,7 @@ func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now 
 
 	// If the first registry probe was inconclusive, try once more after Git
 	// has resolved the repository. A usable common dir can directly remove
-	// an entry that Git still owns. Only the orphan path uses filesystem rm.
+	// an entry that Git still owns. Only the orphan path uses filesystem removal.
 	if registryErr != nil && common != "" && admin != common {
 		registered, _ = IsRegisteredLinkedContext(ctx, path)
 	}
@@ -137,8 +141,8 @@ func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now 
 			return result, nativeRemovalFailure(fmt.Errorf("git worktree remove: %w\n%s", err, strings.TrimSpace(string(out))))
 		}
 	} else {
-		if _, err := boundedexec.Run(ctx, "", nil, nativeRemovalTimeout(ctx), "/bin/rm", "-rf", "--", path); err != nil {
-			return result, err
+		if err := boundedfs.RemoveTree(ctx, path, initial); err != nil {
+			return result, nativeRemovalFailure(err)
 		}
 		if common != "" {
 			_, _ = boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path,

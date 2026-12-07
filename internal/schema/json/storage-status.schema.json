@@ -17,6 +17,7 @@
         "growth_warn_bytes_per_hour": {"type": ["number", "null"]}
       }
     },
+    "growth_history": {"$ref": "#/$defs/growth_history"},
     "growth": {
       "type": "object", "additionalProperties": false,
       "required": ["bytes_per_hour", "window_seconds", "start_free_bytes", "end_free_bytes", "quality", "evidence"],
@@ -28,6 +29,43 @@
     }
   },
   "$defs": {
+    "growth_history": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "summary", "classes", "anomalies"],
+      "properties": {
+        "status": {"enum": ["available", "insufficient_history", "unavailable"]},
+        "summary": {"type": "string", "minLength": 1},
+        "latest_at": {"type": "string", "format": "date-time"},
+        "net_burn_bytes_per_day": {"type": "number"},
+        "estimated_hours_to_full": {"type": "number", "minimum": 0},
+        "classes": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["class", "observed_at", "observed_bytes", "complete"],
+            "properties": {
+              "class": {"type": "string"},
+              "observed_at": {"type": "string", "format": "date-time"},
+              "observed_bytes": {"type": "integer", "minimum": 0},
+              "complete": {"type": "boolean"},
+              "bytes_per_day": {"type": "number"},
+              "window_hours": {"type": "number", "minimum": 12}
+            }
+          }
+        },
+        "anomalies": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["kind", "bytes_per_day", "window_hours"],
+            "properties": {
+              "kind": {"enum": ["class_growth", "free_space_drop"]},
+              "class": {"type": "string"},
+              "bytes_per_day": {"type": "number", "minimum": 0},
+              "window_hours": {"type": "number", "minimum": 12}
+            }
+          }
+        }
+      }
+    },
     "adapter": {
       "type": "object", "additionalProperties": false, "required": ["id", "version"],
       "properties": {"id": {"enum": ["storage/darwin-apfs", "storage/linux-fs"]}, "version": {"type": "string"}}
