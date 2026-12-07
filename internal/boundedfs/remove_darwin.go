@@ -22,5 +22,13 @@ func chmodRemovalEntry(parent int, name string, expected unix.Stat_t, _ uint64, 
 	if !sameEntry(expected, stat) || expected.Uid != stat.Uid {
 		return unix.ESTALE
 	}
-	return unix.Fchmodat(parent, name, mode, unix.AT_SYMLINK_NOFOLLOW)
+	return chmodDirectoryAt(parent, name, mode)
+}
+
+func chmodDirectoryAt(parent int, name string, mode uint32) error {
+	// <sys/fcntl.h> defines AT_SYMLINK_NOFOLLOW_ANY. A trailing slash
+	// requires a directory, while this flag also rejects a symlink in
+	// that position. A swapped regular hard link cannot be chmodded.
+	const atSymlinkNoFollowAny = 0x0800
+	return unix.Fchmodat(parent, name+"/", mode, unix.AT_SYMLINK_NOFOLLOW|atSymlinkNoFollowAny)
 }
