@@ -13,9 +13,10 @@ import (
 	"hostctl/internal/vcs/githubproof"
 )
 
-// UnknownCommitCompletionReason records the prescribed repository's negative
-// answer for HEAD, as opposed to a pull-request read that failed.
-const UnknownCommitCompletionReason = "prescribed repository answered that HEAD is an unknown commit (HTTP 422 no commit found); no pull request, open or merged, preserves HEAD"
+// UnknownCommitCompletionReason records that the commits lookup did not find
+// HEAD and a separate read of open requests, including fork heads, found none
+// whose head equals or contains it. It is not the answer of a failed read.
+const UnknownCommitCompletionReason = "prescribed repository answered that HEAD is an unknown commit (HTTP 422 no commit found); no open pull request head equals or contains HEAD"
 
 // collectCompletion proves either default-branch delivery or exact live pushed
 // preservation. Both still require local-content, idle, and activity gates.
@@ -102,11 +103,27 @@ func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence
 	}
 	proofs, err := readPulls(ctx, repo, e.Head)
 	if githubproof.UnknownCommit(err) {
-		// The repository answered definitively that it holds no such commit,
-		// so no pull request of it, open or merged, can have a head that is or
-		// contains HEAD. That is a negative proof: completion is unresolved,
-		// never concluded, and it is not missing evidence. Recording it in the
-		// reason keeps it distinguishable from a failed read.
+		// The commits lookup can 422 for a fork head the base repository does
+		// not hold, including just after a fork push, and that answer is not
+		// stable. Do not record unresolved completion until open requests,
+		// fork heads included, have been examined. A failed examination stays
+		// missing evidence, so salvage cannot proceed.
+		number, absent, examErr := githubproof.ExamineOpenRequests(ctx, repo, e.Head, func(headSHA string) (bool, error) {
+			return ancestorWith(ctx, path, e.Head, headSHA, readGit)
+		})
+		if examErr != nil || (!absent && number == 0) {
+			reason := "open pull request evidence unavailable"
+			if examErr != nil {
+				reason = examErr.Error()
+			}
+			e.Problem = "prescribed remote pull request evidence unavailable: " + reason
+			return
+		}
+		if number > 0 {
+			e.Completion = "open"
+			e.CompletionReason = fmt.Sprintf("prescribed remote pull request %s#%d is open at HEAD", repo, number)
+			return
+		}
 		e.CompletionReason = UnknownCommitCompletionReason
 		return
 	}

@@ -144,13 +144,20 @@ func TestUnknownCommitIsNotDeliveredAndFailedReadsStayIndeterminate(t *testing.T
 	for _, tc := range []struct {
 		name   string
 		stderr func(head string) string
+		open   func(head string) string
+		fail   bool
 		want   SyncStatus
+		reason string
 	}{
-		{"unknown commit", func(head string) string { return "gh: No commit found for SHA: " + head + " (HTTP 422)\n" }, SyncFailed},
-		{"other 422", func(string) string { return "gh: Validation Failed (HTTP 422)\n" }, SyncIndeterminate},
-		{"rate limit", func(string) string { return "gh: API rate limit exceeded (HTTP 403)\n" }, SyncIndeterminate},
-		{"server error", func(string) string { return "gh: server error (HTTP 500)\n" }, SyncIndeterminate},
-		{"transport", func(string) string { return "error connecting to api.github.com\n" }, SyncIndeterminate},
+		{name: "unknown commit", stderr: func(head string) string { return "gh: No commit found for SHA: " + head + " (HTTP 422)\n" }, open: func(string) string { return "[]" }, want: SyncFailed, reason: "unknown commit"},
+		{name: "open fork head", stderr: func(head string) string { return "gh: No commit found for SHA: " + head + " (HTTP 422)\n" }, open: func(head string) string {
+			return `[{"number":7,"state":"open","head_sha":"` + head + `"}]`
+		}, want: SyncFailed, reason: "open GitHub task keeps this tree"},
+		{name: "open list failed", stderr: func(head string) string { return "gh: No commit found for SHA: " + head + " (HTTP 422)\n" }, fail: true, want: SyncIndeterminate},
+		{name: "other 422", stderr: func(string) string { return "gh: Validation Failed (HTTP 422)\n" }, want: SyncIndeterminate},
+		{name: "rate limit", stderr: func(string) string { return "gh: API rate limit exceeded (HTTP 403)\n" }, want: SyncIndeterminate},
+		{name: "server error", stderr: func(string) string { return "gh: server error (HTTP 500)\n" }, want: SyncIndeterminate},
+		{name: "transport", stderr: func(string) string { return "error connecting to api.github.com\n" }, want: SyncIndeterminate},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, _, main, run := salvageRemoteFixture(t)
@@ -173,11 +180,51 @@ func TestUnknownCommitIsNotDeliveredAndFailedReadsStayIndeterminate(t *testing.T
 			if err := os.WriteFile(stderr, []byte(tc.stderr(head)), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n/bin/cat \"$GH_STDERR_FIXTURE\" >&2\nexit 1\n"), 0700); err != nil {
+			openBody := "[]"
+			if tc.open != nil {
+				openBody = tc.open(head)
+			}
+			openPath := filepath.Join(root, "open.json")
+			if err := os.WriteFile(openPath, []byte(openBody), 0600); err != nil {
+				t.Fatal(err)
+			}
+			script := `#!/bin/sh
+endpoint=
+for arg in "$@"; do
+  case "$arg" in
+    repos/*) endpoint="$arg" ;;
+  esac
+done
+if printf '%s\n' "$endpoint" | /bin/grep -q '/pulls/.*/commits'; then
+  /bin/echo '[]'
+  exit 0
+fi
+if printf '%s\n' "$endpoint" | /bin/grep -q '/commits/'; then
+  /bin/cat "$GH_STDERR_FIXTURE" >&2
+  exit 1
+fi
+if printf '%s\n' "$endpoint" | /bin/grep -q 'state=open'; then
+  if [ "$GH_OPEN_FAIL" = 1 ]; then
+    /bin/echo 'gh: unavailable (HTTP 503)' >&2
+    exit 1
+  fi
+  /bin/cat "$GH_OPEN_FIXTURE"
+  exit 0
+fi
+/bin/cat "$GH_STDERR_FIXTURE" >&2
+exit 1
+`
+			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin)
 			t.Setenv("GH_STDERR_FIXTURE", stderr)
+			t.Setenv("GH_OPEN_FIXTURE", openPath)
+			if tc.fail {
+				t.Setenv("GH_OPEN_FAIL", "1")
+			} else {
+				t.Setenv("GH_OPEN_FAIL", "0")
+			}
 			read := func(ctx context.Context, path string, args ...string) (string, error) {
 				if args[0] == "remote" {
 					return "git@github.com:owner/repo.git", nil
@@ -187,8 +234,8 @@ func TestUnknownCommitIsNotDeliveredAndFailedReadsStayIndeterminate(t *testing.T
 			proof := func(ctx context.Context, path, remote string) deliveryEvidence {
 				return deliveryContextWith(ctx, path, remote, read)
 			}
-			if got := proof(t.Context(), tree, "origin"); got.Status != tc.want || got.number != 0 {
-				t.Fatalf("delivery = %+v, want %s", got, tc.want)
+			if got := proof(t.Context(), tree, "origin"); got.Status != tc.want || got.number != 0 || (tc.reason != "" && !strings.Contains(got.Reason, tc.reason)) {
+				t.Fatalf("delivery = %+v, want %s %s", got, tc.want, tc.reason)
 			}
 			result, err := removeLinkedDeliveredWithProof(t.Context(), tree, SalvageOptions{Remote: "origin"}, proof)
 			if err == nil || result.Removed {

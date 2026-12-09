@@ -54,11 +54,33 @@ func deliveryContextWith(ctx context.Context, path, remote string, readGit func(
 	}
 	proofs, err := githubproof.PullRequests(ctx, repo, head)
 	if githubproof.UnknownCommit(err) {
-		// A definitive "no such commit" answer proves non-delivery; it never
-		// proves delivery. It only moves the verdict from indeterminate to
-		// not delivered, which keeps the tree out of delivered removal and
-		// leaves it to the salvage path that preserves the work first.
-		return deliveryEvidence{SyncVerdict: SyncVerdict{SyncFailed, "prescribed repository answered that HEAD is an unknown commit; no merged GitHub PR preserves it"}}
+		// A 422 from the commits lookup is not proof that no open request
+		// preserves HEAD. Fork heads are invisible to that lookup until the
+		// base repository holds them. Examine open requests before treating
+		// the tree as not delivered; an unfinished examination stays
+		// indeterminate so salvage cannot proceed.
+		number, absent, examErr := githubproof.ExamineOpenRequests(ctx, repo, head, func(headSHA string) (bool, error) {
+			_, ancErr := readGit(ctx, path, "merge-base", "--is-ancestor", head, headSHA)
+			if ancErr == nil {
+				return true, nil
+			}
+			var exit *exec.ExitError
+			if errors.As(ancErr, &exit) && exit.ExitCode() == 1 {
+				return false, nil
+			}
+			return false, ancErr
+		})
+		if examErr != nil || (!absent && number == 0) {
+			reason := "open pull request evidence unavailable"
+			if examErr != nil {
+				reason = examErr.Error()
+			}
+			return deliveryEvidence{SyncVerdict: SyncVerdict{SyncIndeterminate, "merged GitHub proof unavailable: " + reason}}
+		}
+		if number > 0 {
+			return deliveryEvidence{SyncVerdict: SyncVerdict{SyncFailed, "open GitHub task keeps this tree"}}
+		}
+		return deliveryEvidence{SyncVerdict: SyncVerdict{SyncFailed, "prescribed repository answered that HEAD is an unknown commit; no open pull request head equals or contains it"}}
 	}
 	if err != nil {
 		return deliveryEvidence{SyncVerdict: SyncVerdict{SyncIndeterminate, "merged GitHub proof unavailable: " + err.Error()}}

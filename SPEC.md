@@ -2369,16 +2369,22 @@ coverage, never evidence that a request head is absent. Other exact ref reads
 may also be cached within the run; later invocations always refresh them.
 The metadata reader uses the installed authenticated `gh` with bounded output
 and timeout, and a full result page is incomplete coverage, never no requests.
-One refusal is an answer rather than a failed read: the code-hosting service's
-definitive statement that the prescribed repository holds no commit with the
-candidate HEAD's exact object ID (for GitHub, HTTP 422 with its fixed "no
-commit found" message naming that object ID). No request of that repository,
-open or merged, can then preserve or contain HEAD, so completion is
-`unresolved` — never concluded — and its reason records that the repository
-answered, keeping the negative proof distinguishable from missing evidence in
-the verdict and in the apply-time delivery check. Every other refusal,
-including any other 422, a different object ID, rate limiting, authentication,
-server and transport failures, remains incomplete evidence.
+The commits-to-pulls lookup's HTTP 422 with its fixed "no commit found"
+message naming the candidate object ID means that object is not in the
+prescribed repository. That is not proof no request preserves or contains
+HEAD: an open request head may live on a fork the base repository does not
+yet hold, including a short window after a fork push, and the same lookup is
+not a stable negative. Completion may record the 422 as `unresolved` — never
+concluded — only after a separate read of the repository's open requests,
+including fork heads, shows none equals the candidate or contains it. Local
+ancestry decides containment when the head object is present; a missing
+object is read from that request's commit list, and a full or failed page is
+incomplete coverage. A failed or undecided open-request read stays incomplete
+evidence, so the verdict remains uncertain and salvage cannot proceed. The
+apply-time delivery check uses the same rule and stays indeterminate until
+the veto is decided. Every other refusal, including any other 422, a
+different object ID, rate limiting, authentication, server and transport
+failures, remains incomplete evidence.
 Other remote hosts have no pull-request adapter; topic-only preservation is
 visibly unresolved. Missing readers, failed reads, unavailable ancestry and
 ambiguous identities cannot produce reclaim. Neither policy prose nor a model
