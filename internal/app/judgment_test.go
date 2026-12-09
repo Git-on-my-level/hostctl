@@ -803,20 +803,53 @@ func prescribeHostPublisher(t *testing.T, f *applyFixture, cl config.Class) conf
 func TestJudgeWithHostAdapterNeedsNoPublisher(t *testing.T) {
 	f, a, path, cl, _ := appJudgmentFixture(t)
 	judgeFixtureOrigin(t, f.root)
+	// max_items bounds model calls only: with no model, both undecided
+	// trees must be published in one run even with a limit of one.
+	cl.Judgment.MaxItems = 1
 	cl = prescribeHostPublisher(t, f, cl)
-	clean := filepath.Join(filepath.Dir(path), "clean")
-	if b, e := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", "clean", clean).CombinedOutput(); e != nil {
-		t.Fatalf("%v %s", e, b)
+	add := func(name string) string {
+		t.Helper()
+		tree := filepath.Join(filepath.Dir(path), name)
+		if b, e := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", name, tree).CombinedOutput(); e != nil {
+			t.Fatalf("%v %s", e, b)
+		}
+		os.Chtimes(tree, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour))
+		return tree
 	}
-	os.Chtimes(clean, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour))
+	clean := add("clean")
+	dirty := add("dirty")
+	if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("other local\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	os.Chtimes(dirty, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour))
 	if err := os.Remove(cl.Judgment.Document); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
+	// Unreadable shared publisher state is not this contract's business.
+	runtime, err := lock.RuntimeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(runtime, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backoff := filepath.Join(runtime, "judgment-publisher.json")
+	if err := os.WriteFile(backoff, []byte(`{"reset_at":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
 	if exit != contract.ExitOK || len(env.Errors) != 0 {
 		t.Fatalf("host-only judge must not need a publisher: exit=%d errors=%+v", exit, env.Errors)
+	}
+	for _, w := range env.Warnings {
+		if w.Code == "judgment_publisher_state_recovered" {
+			t.Fatalf("host-only judge touched publisher state: %+v", w)
+		}
+	}
+	if data, _ := os.ReadFile(backoff); string(data) != `{"reset_at":` {
+		t.Fatalf("host-only judge rewrote publisher state: %q", data)
 	}
 	p := storageeval.JudgmentProbe(cl, f.now)
 	if !p.Answering || p.Document.Publisher != judgment.HostPublisher || p.Document.ModelFailure != "" {
@@ -825,9 +858,11 @@ func TestJudgeWithHostAdapterNeedsNoPublisher(t *testing.T) {
 	if got := p.Evaluate(clean); got.Decision != "reclaim" {
 		t.Fatalf("clean tree contained in origin = %+v", got)
 	}
-	got := p.Evaluate(path)
-	if got.Decision != "retain" || !strings.Contains(got.Reason, "adapter host") {
-		t.Fatalf("undecided tree must be an explicit host retain: %+v", got)
+	for _, tree := range []string{path, dirty} {
+		got := p.Evaluate(tree)
+		if got.Decision != "retain" || !strings.Contains(got.Reason, "adapter host") {
+			t.Fatalf("undecided tree %s must be an explicit host retain: %+v", tree, got)
+		}
 	}
 
 	result := map[string]any{"findings": []finding{}}

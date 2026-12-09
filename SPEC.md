@@ -2383,8 +2383,10 @@ adapter with its fixed provider and model and no selector. `adapter: host`
 runs no model and takes no selector: a candidate host evidence decides is
 published as usual, and every other candidate is published as a host `retain`
 that names the missing publisher as its reason, so it is visibly looked at
-and kept rather than missing from the document. A host contract accepts no
-model attestation, touches no shared publisher quota, and is never reported
+and kept rather than missing from the document. `max_items` bounds model
+calls, so under a host contract it defers nothing. A host contract accepts no
+model attestation, never reads or repairs the shared publisher quota state,
+and is never reported
 as an unavailable publisher; it is strictly narrower than any model adapter.
 A document attested by one adapter never answers for a class prescribing
 another.
@@ -2823,6 +2825,9 @@ and invokes nothing.
 - **Reading.** The answers file MUST be a regular file, not a symlink, owned
   by the user hostctl runs as, with no group or other permission bits, and at
   most 1 MiB; it is decoded strictly (unknown or duplicate fields refuse).
+  Before every read and write the exchange directory is resolved through
+  symlinks and refused when it resolves to or inside the resolved salvage
+  root, which the lexical config check alone cannot establish.
   No file, or no entry for an ask, is pending: the decider has not answered.
   Any other failure is a read error that makes the pass incomplete and decides
   nothing; it is never read as an empty answer.

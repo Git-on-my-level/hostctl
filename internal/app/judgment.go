@@ -287,12 +287,18 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		collectCtx, stopCollect := context.WithTimeout(ctx, judgeCollectWindow(run))
 		collected := collectPassEvidenceWithPrevious(collectCtx, collector, pass, remote, prior)
 		stopCollect()
-		window := judgeEvidenceWindow(ctx, collected, hostRules, max)
+		publisherContract := storageeval.PublisherContract(j)
+		windowMax := max
+		if publisherContract.HostOnly() {
+			// max_items bounds model calls; with no model every collected
+			// candidate gets its host verdict this run.
+			windowMax = len(collected) + 1
+		}
+		window := judgeEvidenceWindow(ctx, collected, hostRules, windowMax)
 		// Re-read after collection: a refusal must suppress both new answers
 		// and carried rows, even when the candidate changed during discovery.
 		refusals := storageeval.JudgmentProbe(cl, a.Now())
 		host, evidence := withoutRemovalRefusals(refusals, window.Host, window.Model)
-		publisherContract := storageeval.PublisherContract(j)
 		if publisherContract.HostOnly() {
 			// No model is prescribed: what the host cannot decide is kept by
 			// an explicit host verdict, and no publisher quota is touched.
@@ -347,7 +353,13 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				kept = append(kept, v)
 			}
 		}
-		backoff, backoffErr := judgment.PublisherBackoff(a.Now(), nil)
+		// A host-only contract has no publisher: it never reads, repairs or
+		// fails on the shared publisher backoff state.
+		var backoff judgment.RateLimitState
+		var backoffErr error
+		if !publisherContract.HostOnly() {
+			backoff, backoffErr = judgment.PublisherBackoff(a.Now(), nil)
+		}
 		recovered := backoff.Recovered
 		attemptID := ""
 		if backoffErr == nil && !backoff.Active(a.Now()) && len(evidence) > 0 {
@@ -722,7 +734,7 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 			fail("salvage root could not be enumerated: " + err.Error())
 			continue
 		}
-		authority, err := recovery.AuthorityFor(review.AuthorityID, review.Workspace, review.ExchangeDir, a.Now)
+		authority, err := recovery.AuthorityFor(review.AuthorityID, review.Workspace, review.ExchangeDir, cl.Destroy.SalvageRoot, a.Now)
 		if a.RecoveryAuthority != nil {
 			authority, err = a.RecoveryAuthority(review), nil
 		}

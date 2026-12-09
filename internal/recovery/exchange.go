@@ -103,7 +103,11 @@ type ExchangeAnswers struct {
 // once per value, so one review pass sees one consistent answers document.
 type Exchange struct {
 	Dir string
-	Now func() time.Time
+	// SalvageRoot is the root this review is about. The exchange directory
+	// must not resolve inside it, through symlinks or otherwise: filing an
+	// ask replaces asks.json, which must never be salvaged content.
+	SalvageRoot string
+	Now         func() time.Time
 
 	loaded  bool
 	answers map[string]ExchangeAnswer
@@ -128,7 +132,14 @@ func (e *Exchange) File(_ context.Context, ask Ask) (string, string, error) {
 	at := now.Format(time.RFC3339Nano)
 	sum := sha256.Sum256([]byte(ask.Recovery + "\x00" + ask.StateDigest + "\x00" + at))
 	id := exchangeAskPrefix + hex.EncodeToString(sum[:16])
-	path := filepath.Join(e.Dir, ExchangeAsksFile)
+	if err := os.MkdirAll(e.Dir, 0o700); err != nil {
+		return "", "", err
+	}
+	dir, err := e.resolvedDir()
+	if err != nil {
+		return "", "", err
+	}
+	path := filepath.Join(dir, ExchangeAsksFile)
 	current, err := ReadExchangeAsks(path)
 	if err != nil {
 		return "", "", err
@@ -160,7 +171,15 @@ func (e *Exchange) File(_ context.Context, ask Ask) (string, string, error) {
 func (e *Exchange) Read(_ context.Context, askID string) (Answer, error) {
 	if !e.loaded {
 		e.loaded = true
-		e.answers, e.loadErr = loadExchangeAnswers(filepath.Join(e.Dir, ExchangeAnswersFile))
+		e.answers, e.loadErr = nil, nil
+		dir, err := e.resolvedDir()
+		if errors.Is(err, os.ErrNotExist) {
+			e.answers = map[string]ExchangeAnswer{}
+		} else if err != nil {
+			e.loadErr = err
+		} else {
+			e.answers, e.loadErr = loadExchangeAnswers(filepath.Join(dir, ExchangeAnswersFile))
+		}
 	}
 	if e.loadErr != nil {
 		return Answer{}, e.loadErr
@@ -174,6 +193,27 @@ func (e *Exchange) Read(_ context.Context, askID string) (Answer, error) {
 	}
 	at, _ := time.Parse(time.RFC3339Nano, answer.AnsweredAt)
 	return Answer{Outcome: OutcomeAnswered, Text: answer.Answer, Responder: answer.Responder, At: at.UTC().Format(time.RFC3339Nano)}, nil
+}
+
+// resolvedDir resolves the exchange directory immediately before use and
+// refuses it when it resolves to, or inside, the resolved salvage root.
+func (e *Exchange) resolvedDir() (string, error) {
+	dir, err := filepath.EvalSymlinks(e.Dir)
+	if err != nil {
+		return "", err
+	}
+	if e.SalvageRoot != "" {
+		root, err := filepath.EvalSymlinks(e.SalvageRoot)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("review exchange cannot verify it lies outside the salvage root: %w", err)
+		}
+		if err == nil {
+			if rel, relErr := filepath.Rel(root, dir); relErr != nil || rel == "." || filepath.IsLocal(rel) {
+				return "", errors.New("review exchange directory resolves inside the salvage root it reviews")
+			}
+		}
+	}
+	return dir, nil
 }
 
 func loadExchangeAnswers(path string) (map[string]ExchangeAnswer, error) {
@@ -344,12 +384,12 @@ func readOwnedPrivate(path string, limit int64) ([]byte, error) {
 }
 
 // AuthorityFor builds the shipped authority a prescription names.
-func AuthorityFor(authorityID, workspace, exchangeDir string, now func() time.Time) (Authority, error) {
+func AuthorityFor(authorityID, workspace, exchangeDir, salvageRoot string, now func() time.Time) (Authority, error) {
 	switch authorityID {
 	case AuthorityANX:
 		return ANX{Workspace: workspace}, nil
 	case AuthorityExchange:
-		return &Exchange{Dir: exchangeDir, Now: now}, nil
+		return &Exchange{Dir: exchangeDir, SalvageRoot: salvageRoot, Now: now}, nil
 	}
 	return nil, fmt.Errorf("review authority %q is not shipped by this build", authorityID)
 }

@@ -234,16 +234,53 @@ func TestExchangeDropsAsksForVanishedRecoveries(t *testing.T) {
 }
 
 func TestAuthorityForShippedReaders(t *testing.T) {
-	if a, err := AuthorityFor(AuthorityANX, "ops", "", nil); err != nil || a.(ANX).Workspace != "ops" {
+	if a, err := AuthorityFor(AuthorityANX, "ops", "", "", nil); err != nil || a.(ANX).Workspace != "ops" {
 		t.Fatalf("anx = %+v %v", a, err)
 	}
-	if a, err := AuthorityFor(AuthorityExchange, "", "/x", nil); err != nil || a.(*Exchange).Dir != "/x" {
+	if a, err := AuthorityFor(AuthorityExchange, "", "/x", "/s", nil); err != nil || a.(*Exchange).Dir != "/x" {
 		t.Fatalf("exchange = %+v %v", a, err)
 	}
-	if _, err := AuthorityFor("other", "", "", nil); err == nil {
+	if _, err := AuthorityFor("other", "", "", "", nil); err == nil {
 		t.Fatal("unshipped authority was built")
 	}
 	if AuthorityAssurance(AuthorityANX) == AuthorityAssurance(AuthorityExchange) || AuthorityAssurance("other") != "" {
 		t.Fatal("authorities with different responder attribution are indistinguishable")
+	}
+}
+
+// An exchange directory that resolves into the salvage root, through a
+// symlink the lexical config check cannot see, files and reads nothing, so
+// no salvaged file named asks.json can be replaced.
+func TestExchangeRefusesDirectoryResolvingIntoSalvageRoot(t *testing.T) {
+	base := t.TempDir()
+	salvage := filepath.Join(base, "salvage")
+	if err := os.MkdirAll(salvage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	salvaged := filepath.Join(salvage, ExchangeAsksFile)
+	if err := os.WriteFile(salvaged, []byte("salvaged content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "review-exchange")
+	if err := os.Symlink(salvage, link); err != nil {
+		t.Fatal(err)
+	}
+	e := &Exchange{Dir: link, SalvageRoot: salvage}
+	if _, _, err := e.File(context.Background(), Ask{Recovery: filepath.Join(salvage, "b", "worktree"), StateDigest: "d", Recommend: AnswerKeep}); err == nil {
+		t.Fatal("ask filed into the salvage root")
+	}
+	if data, _ := os.ReadFile(salvaged); string(data) != "salvaged content" {
+		t.Fatalf("salvaged file replaced: %q", data)
+	}
+	if _, err := e.Read(context.Background(), "exchange:a"); err == nil {
+		t.Fatal("answers read from inside the salvage root")
+	}
+	inside := &Exchange{Dir: filepath.Join(salvage, "sub"), SalvageRoot: salvage}
+	if _, _, err := inside.File(context.Background(), Ask{Recovery: "/x/worktree", StateDigest: "d"}); err == nil {
+		t.Fatal("ask filed below the salvage root")
+	}
+	outside := &Exchange{Dir: filepath.Join(base, "elsewhere"), SalvageRoot: salvage}
+	if _, _, err := outside.File(context.Background(), Ask{Recovery: "/x/worktree", StateDigest: "d"}); err != nil {
+		t.Fatalf("exchange outside the salvage root refused: %v", err)
 	}
 }
