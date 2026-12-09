@@ -13,26 +13,27 @@ const ProcessClaimsAuthorityID = "hostctl-processes"
 
 // ClaimsPublisher prescribes hostctl's built-in process-observation claims
 // publisher. It names data only: where to publish and which locations the
-// observer speaks for. The schedule is derived from RefreshSeconds.
+// observer speaks for. The schedule is derived from RefreshMinutes.
 type ClaimsPublisher struct {
 	Document       string   `json:"document"`
 	CoverageRoots  []string `json:"coverage_roots"`
-	RefreshSeconds *int     `json:"refresh_seconds,omitempty"`
+	RefreshMinutes *int     `json:"refresh_minutes,omitempty"`
 	TTLSeconds     *int     `json:"ttl_seconds,omitempty"`
 	LingerSeconds  *int     `json:"linger_seconds,omitempty"`
 }
 
 const (
-	defaultClaimsRefreshSeconds = 60
+	defaultClaimsRefreshMinutes = 1
 	defaultClaimsLingerSeconds  = 600
 )
 
-// Refresh is the derived unit's interval in seconds.
+// Refresh is the derived unit's interval in minutes. Whole minutes, because
+// the derived unit shares the supervisor's minute-granular schedule.
 func (p ClaimsPublisher) Refresh() int {
-	if p.RefreshSeconds != nil {
-		return *p.RefreshSeconds
+	if p.RefreshMinutes != nil {
+		return *p.RefreshMinutes
 	}
-	return defaultClaimsRefreshSeconds
+	return defaultClaimsRefreshMinutes
 }
 
 // TTL is the published ttl_seconds; by default three refresh intervals, so
@@ -41,7 +42,7 @@ func (p ClaimsPublisher) TTL() int {
 	if p.TTLSeconds != nil {
 		return *p.TTLSeconds
 	}
-	return 3 * p.Refresh()
+	return 3 * 60 * p.Refresh()
 }
 
 // Linger is how long a path stays claimed after its last process left.
@@ -77,8 +78,8 @@ func validateClaimsPublisher(s *Storage, check func(bool, string, string, string
 		check(!canonicalAbsolute(root) || root == "/", "config_value_invalid", "claims publisher coverage roots must be canonical absolute paths other than /", fmt.Sprintf("%s/coverage_roots/%d", base, i), root)
 	}
 	refresh, ttl, linger := p.Refresh(), p.TTL(), p.Linger()
-	check(refresh < 60 || refresh > 900, "config_value_out_of_range", "claims publisher refresh_seconds must be between 60 and 900", base+"/refresh_seconds", refresh)
-	check(ttl < 2*refresh || ttl > 3600, "config_value_out_of_range", "claims publisher ttl_seconds must be at least twice refresh_seconds and at most 3600", base+"/ttl_seconds", ttl)
+	check(refresh < 1 || refresh > 15, "config_value_out_of_range", "claims publisher refresh_minutes must be between 1 and 15", base+"/refresh_minutes", refresh)
+	check(ttl < 2*60*refresh || ttl > 3600, "config_value_out_of_range", "claims publisher ttl_seconds must be at least two refresh intervals and at most 3600", base+"/ttl_seconds", ttl)
 	check(linger < 0 || linger > 86400, "config_value_out_of_range", "claims publisher linger_seconds must be between 0 and 86400", base+"/linger_seconds", linger)
 
 	names := make([]string, 0, len(s.Classes))
@@ -122,9 +123,9 @@ func checkClaimsPublisherShape(c *diagnosticCollector, top map[string]any) {
 		return
 	}
 	requireKeys(c, object, "/claims_publisher", "document", "coverage_roots")
-	rejectUnknown(c, object, "/claims_publisher", "document", "coverage_roots", "refresh_seconds", "ttl_seconds", "linger_seconds")
-	checkIntegers(c, object, "/claims_publisher", "refresh_seconds", "ttl_seconds", "linger_seconds")
-	for _, key := range []string{"refresh_seconds", "ttl_seconds", "linger_seconds"} {
+	rejectUnknown(c, object, "/claims_publisher", "document", "coverage_roots", "refresh_minutes", "ttl_seconds", "linger_seconds")
+	checkIntegers(c, object, "/claims_publisher", "refresh_minutes", "ttl_seconds", "linger_seconds")
+	for _, key := range []string{"refresh_minutes", "ttl_seconds", "linger_seconds"} {
 		if value, present := object[key]; present && value == nil {
 			c.add("config_type_invalid", key+" must be an integer", joinPointer("/claims_publisher", key), nil)
 		}

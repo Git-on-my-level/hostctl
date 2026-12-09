@@ -21,7 +21,7 @@
     "coverage_roots": [
       "/var/tmp/worktrees"
     ],
-    "refresh_seconds": 30
+    "refresh_minutes": 0
   },
   "classes": {
     "ephemeral-worktrees": {

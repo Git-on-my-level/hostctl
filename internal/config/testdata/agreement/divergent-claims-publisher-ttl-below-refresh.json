@@ -21,7 +21,7 @@
     "coverage_roots": [
       "/var/tmp/worktrees"
     ],
-    "refresh_seconds": 300,
+    "refresh_minutes": 5,
     "ttl_seconds": 300
   },
   "classes": {

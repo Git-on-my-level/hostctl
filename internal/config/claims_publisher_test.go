@@ -6,11 +6,11 @@ import (
 
 func TestClaimsPublisherDefaultsAndPathRules(t *testing.T) {
 	p := ClaimsPublisher{Document: "/state/claims.json", CoverageRoots: []string{"/w"}}
-	if p.Refresh() != 60 || p.TTL() != 180 || p.Linger() != 600 {
+	if p.Refresh() != 1 || p.TTL() != 180 || p.Linger() != 600 {
 		t.Fatalf("defaults: %d %d %d", p.Refresh(), p.TTL(), p.Linger())
 	}
-	refresh := 300
-	p.RefreshSeconds = &refresh
+	refresh := 5
+	p.RefreshMinutes = &refresh
 	if p.TTL() != 900 {
 		t.Fatalf("ttl follows refresh: %d", p.TTL())
 	}

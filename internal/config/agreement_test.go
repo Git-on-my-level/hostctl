@@ -61,7 +61,7 @@ var knownDivergences = map[string]string{
 	"divergent-claims-publisher-authority-mismatch": "go-stricter: a class active_claim naming the claims_publisher document must name hostctl-processes; JSON Schema cannot compare a class member with a top-level member",
 	"divergent-claims-publisher-foreign-document":   "go-stricter: a class naming hostctl-processes must read the claims_publisher document; JSON Schema cannot compare a class member with a top-level member",
 	"divergent-claims-publisher-coverage-gap":       "go-stricter: class roots reading the publisher's document must lie under claims_publisher.coverage_roots, a cross-member path ancestry rule",
-	"divergent-claims-publisher-ttl-below-refresh":  "go-stricter: ttl_seconds >= 2 x refresh_seconds compares two instance values",
+	"divergent-claims-publisher-ttl-below-refresh":  "go-stricter: ttl_seconds >= 2 x 60 x refresh_minutes compares two instance values",
 	"divergent-cross-class-staged-artifact-overlap": "go-stricter: staged worktree artifact subtree partition compares required enclosing container_names and discovery.artifact_names against the other class root exclude_names, which JSON Schema cannot express across class object members",
 }
 
