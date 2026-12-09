@@ -1,4 +1,4 @@
-.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux hooks
+.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
 
 GO ?= go
 # A loaded host has measured 648s in internal/app; retain a finite per-package
@@ -110,6 +110,22 @@ release-darwin:
 		"$$binary" version > "$$stage/version.json"; \
 		python3 scripts/check_native_release.py < "$$stage/version.json"; \
 		mv -f "$$binary" "$(DIST_DIR)/"
+
+# The only sanctioned merge path: runs `make ci` on the PR head merged into the
+# current main in a throwaway worktree, records hostctl/make-ci on the head and
+# merges only on success. MERGE_PR_FLAGS may carry --dry-run or --fixes-main.
+merge-pr:
+	@test -n "$(PR)" || { echo "usage: make merge-pr PR=<number> [MERGE_PR_FLAGS='--dry-run --fixes-main']"; exit 2; }
+	scripts/merge-pr.sh $(MERGE_PR_FLAGS) "$(PR)"
+
+# Exit 0 only when main's tip carries a passing hostctl/make-ci record.
+main-status:
+	@scripts/merge-pr.sh --main-status
+
+# Run make ci on main's tip and record the result there, so a red main is
+# recorded red. Run after any merge that bypassed merge-pr.
+main-check:
+	scripts/merge-pr.sh --check-main
 
 hooks:
 	git config core.hooksPath .githooks
