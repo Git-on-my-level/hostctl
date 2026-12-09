@@ -333,7 +333,28 @@ func (a *Adapter) procVisibility() error {
 	if !privileged {
 		return &procProbeError{detail: "/proc is mounted with hidepid and this process lacks CAP_SYS_PTRACE; other users' processes are not visible"}
 	}
+	// The kernel checks CAP_SYS_PTRACE against each target's user namespace.
+	// A capability held in a nested user namespace does not reach processes
+	// outside it, so the bypass counts only in the initial user namespace.
+	uidMap, err := a.readProcFile("/proc/self/uid_map")
+	if err != nil {
+		return newProcProbeError(fmt.Sprintf("could not read this process's user namespace mapping: %v", err), err)
+	}
+	if !initialUserNamespace(uidMap) {
+		return &procProbeError{detail: "/proc is mounted with hidepid and CAP_SYS_PTRACE is held only in a nested user namespace; processes outside it are not visible"}
+	}
 	return nil
+}
+
+// initialUserNamespace reports whether a /proc/self/uid_map is the identity
+// map of the initial user namespace: exactly one full-range 0 0 4294967295.
+func initialUserNamespace(uidMap []byte) bool {
+	lines := strings.Split(strings.TrimSpace(string(uidMap)), "\n")
+	if len(lines) != 1 {
+		return false
+	}
+	fields := strings.Fields(lines[0])
+	return len(fields) == 3 && fields[0] == "0" && fields[1] == "0" && fields[2] == "4294967295"
 }
 
 const capSysPtrace = 19
@@ -545,7 +566,7 @@ func linuxOpenHandleConstraint() contract.Constraint {
 		"directory_scope": "whole_subtree",
 		"process_scope":   "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_unreadable_pids_refuse",
 		"path_namespace":  "paths_as_resolved_in_hostctl_mount_namespace",
-		"proc_visibility": "hidepid_restricted_proc_without_CAP_SYS_PTRACE_refuses",
+		"proc_visibility": "hidepid_restricted_proc_refuses_unless_CAP_SYS_PTRACE_in_initial_user_namespace",
 		"failure_mode":    "closed",
 	}, "implementation", "linux-proc-open-handle@5", "guarantee")
 }

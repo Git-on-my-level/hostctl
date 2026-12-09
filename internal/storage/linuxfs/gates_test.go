@@ -757,14 +757,18 @@ func TestProcHidesProcesses(t *testing.T) {
 
 func TestHidepidWithoutPtraceRefusesScanAndCapabilities(t *testing.T) {
 	hidden := "22 1 0:21 / /proc rw - proc proc rw,hidepid=invisible\n"
+	initial := "         0          0 4294967295\n"
+	nested := "         0     100000      65536\n"
 	for name, tc := range map[string]struct {
-		status string
-		safe   bool
+		status, uidMap string
+		safe           bool
 	}{
-		"unprivileged":     {"Name:\thostctl\nCapEff:\t0000000000000000\n", false},
-		"cap_sys_ptrace":   {"Name:\thostctl\nCapEff:\t0000000000080000\n", true},
-		"missing CapEff":   {"Name:\thostctl\n", false},
-		"malformed CapEff": {"CapEff:\tzz\n", false},
+		"unprivileged":                  {"Name:\thostctl\nCapEff:\t0000000000000000\n", initial, false},
+		"cap_sys_ptrace initial userns": {"Name:\thostctl\nCapEff:\t0000000000080000\n", initial, true},
+		"cap_sys_ptrace nested userns":  {"Name:\thostctl\nCapEff:\t0000000000080000\n", nested, false},
+		"cap_sys_ptrace unreadable map": {"Name:\thostctl\nCapEff:\t0000000000080000\n", "", false},
+		"missing CapEff":                {"Name:\thostctl\n", initial, false},
+		"malformed CapEff":              {"CapEff:\tzz\n", initial, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := closedWorldAdapter(t)
@@ -775,6 +779,11 @@ func TestHidepidWithoutPtraceRefusesScanAndCapabilities(t *testing.T) {
 					return []byte(hidden), nil
 				case "/proc/self/status":
 					return []byte(tc.status), nil
+				case "/proc/self/uid_map":
+					if tc.uidMap == "" {
+						return nil, os.ErrPermission
+					}
+					return []byte(tc.uidMap), nil
 				}
 				return nil, os.ErrNotExist
 			}
@@ -797,5 +806,20 @@ func TestRealProcVisibilityCheckRuns(t *testing.T) {
 	a := requireRealProc(t)
 	if err := a.procVisibility(); err != nil {
 		t.Fatalf("real visibility check failed on an unrestricted /proc: %v", err)
+	}
+}
+
+func TestInitialUserNamespace(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"         0          0 4294967295\n": true,
+		"0 0 4294967295":                     true,
+		"0 100000 65536\n":                   false,
+		"0 0 4294967295\n1000 1000 1\n":      false,
+		"0 0 1000":                           false,
+		"":                                   false,
+	} {
+		if got := initialUserNamespace([]byte(raw)); got != want {
+			t.Errorf("%q: got %v want %v", raw, got, want)
+		}
 	}
 }
