@@ -42,8 +42,13 @@ func TestStorageAutoRecordsAlreadyRunningSkipWithoutCreatingExecutionReceipt(t *
 		t.Fatal(err)
 	}
 	attempt, err := store.Read()
-	if err != nil || attempt.Outcome != "skipped" || attempt.Code != "" || attempt.ExitCode == nil || *attempt.ExitCode != contract.ExitOK {
+	// A contention skip is recorded as its own kind of event: a registered
+	// code, the bounded-wait evidence, and one more in the skip streak.
+	if err != nil || attempt.Outcome != "skipped" || attempt.Code != maintenance.AdmissionLockContendedCode || attempt.ExitCode == nil || *attempt.ExitCode != contract.ExitOK {
 		t.Fatalf("admission=%+v err=%v", attempt, err)
+	}
+	if streak, err := store.ReadStreak("targets"); err != nil || streak.ConsecutiveLockSkips != 1 || streak.LockWait == nil {
+		t.Fatalf("streak=%+v err=%v", streak, err)
 	}
 	execution, err := maintenance.ScopedStore("targets")
 	if err != nil {

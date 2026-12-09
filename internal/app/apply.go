@@ -795,8 +795,9 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								if action.Scope == storageplan.ScopeRecovery {
 									doRemove = func(path string) error { return recovery.Remove(removeCtx, path) }
 									if policy, compact := plannedCompaction(current, artifact, action); compact {
+										class := current.Storage.Classes[action.Class]
 										doRemove = func(path string) error {
-											return recovery.Compact(removeCtx, path, policy.RegenerableNames, a.Now(), time.Duration(policy.CompactAfterHours)*time.Hour, policy.DisposableIgnored, a.compactionQuiescent(removeCtx))
+											return recovery.Compact(removeCtx, path, policy.RegenerableNames, a.Now(), time.Duration(policy.CompactAfterHours)*time.Hour, policy.DisposableIgnored, a.compactionQuiescent(removeCtx, class, policy.RegenerableNames))
 										}
 									}
 								}
@@ -1005,7 +1006,10 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								if !ok {
 									return errors.New("recovery action target is in no retained recovery")
 								}
-								return recovery.CheckTarget(ctx, path, root, action.Scope == storageplan.ScopeRecovery)
+								if err := recovery.CheckTarget(ctx, path, root, action.Scope == storageplan.ScopeRecovery); err != nil {
+									return err
+								}
+								return checkRecoveryProtection(ctx, path, current.Storage.Classes[action.Class])
 							}
 						}
 						if err := recoveryCheck(applyParent, action.Path); err != nil {
@@ -1019,6 +1023,21 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 								report.Reason = "retained recovery safety probe incomplete: " + err.Error()
 							}
 							break
+						}
+						if directoryUnit && current.Storage != nil && current.Storage.Classes[action.Class].Handler == "worktree_artifacts" {
+							marker, err := storageeval.CandidateProtectionMarker(applyParent, action.Path, current.Storage.Classes[action.Class])
+							if err != nil || marker != "" {
+								if cancelRemove != nil {
+									cancelRemove()
+								}
+								report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+								if err != nil {
+									report.Reason = "candidate_gate_indeterminate: " + err.Error()
+								} else {
+									report.Reason = "protect_marker:" + marker
+								}
+								break
+							}
 						}
 						started, recordErr := apply.StartedRecord(artifact.Digest, index, action, a.Now())
 						if recordErr == nil {

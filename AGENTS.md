@@ -60,7 +60,7 @@ Before accepting a design change, check it against both a headed macOS host and
 a headless Linux host. A design that only works where a human can approve a GUI
 prompt is not done.
 
-GitHub Actions CI is disabled for this private repo. Checks run in `.githooks/pre-push`. Run `make hooks` once per checkout — without it, pushes run no checks. `git push --no-verify` skips the hook. The fast tier (default) runs `make fmt-check vet test test-scripts check-secrets`. `PREPUSH_FULL=1` (or `.githooks/pre-push --ci`) adds the rest of the macOS host-safety job — `test-race`, `check-bundles`, `release-darwin`, the reduced-Keychain test, a cross-compiled `release-linux` — and the Linux container suite (`make test-linux`) when a working docker or podman is on PATH; with no container runtime the summary records `SKIP test-linux`, which does not fail the push. `make ci` remains the broader local bar, including the Linux container suite, and does not build release archives.
+GitHub Actions CI is disabled for this private repo and branch protection is unavailable, so nothing server-side checks a push or a merge. Checks run in `.githooks/pre-push` on push, and `make merge-pr` (see Merging) on merge. Run `make hooks` once per checkout — without it, pushes run no checks. `git push --no-verify` skips the hook. The fast tier (default) runs `make fmt-check vet test test-scripts check-secrets`. `PREPUSH_FULL=1` (or `.githooks/pre-push --ci`) adds the rest of the macOS host-safety job — `test-race`, `check-bundles`, `release-darwin`, the reduced-Keychain test, a cross-compiled `release-linux` — and the Linux container suite (`make test-linux`) when a working docker or podman is on PATH; with no container runtime the summary records `SKIP test-linux`, which does not fail the push. `make ci` remains the broader local bar, including the Linux container suite, and does not build release archives.
 
 Run `make ci`. Do not claim parity with an existing tool without a recorded
 comparison run on a real host — and "recorded" means a comparison bundle in
@@ -71,6 +71,34 @@ That bar applies to **every class, without exception**, including classes that
 only read. A class with no incumbent is compared against the platform's own
 authoritative tooling; a class with nothing to compare against at all is not
 ready to be specified (SPEC §3).
+
+## Merging
+
+Merges to `main` go through `make merge-pr PR=<n>`. It builds the merge commit
+of the PR head into the current tip of `main` in a throwaway worktree, runs
+`make ci` on exactly that commit, records the result as the commit status
+`hostctl/make-ci` on the PR head, and on a pass lands the tested commit itself
+with a plain, never forced, push to `main`. The push is accepted only as a
+fast-forward of the tested base, so if `main` moved, nothing lands and the run
+asks for a rerun. GitHub then shows the PR as merged, and the same record is
+posted on the landed commit. The push runs this checkout's own pre-push hook
+when it is installed; that is expected, not bypassed.
+
+- The GitHub merge button and a hand-typed `gh pr merge` skip the only check of
+  the PR merged into current `main`. Do not use them. The pre-push hook tests a
+  branch, never the merge.
+- `make main-status` exits 0 only when `main`'s tip carries a passing
+  `hostctl/make-ci` record. Anything else means `main` is red or unverified.
+- A red `main` is fixed before anything else merges: `merge-pr` refuses while
+  `main`'s tip is recorded as failing, except for the fix itself, merged with
+  `MERGE_PR_FLAGS=--fixes-main` (recorded in the status). `MERGE_PR_FLAGS=--dry-run`
+  runs the check without recording or merging.
+- `make main-check` runs `make ci` on `main`'s tip and records the result
+  there, so a red `main` is recorded red. Run it after any merge that did not go
+  through `merge-pr`, and whenever `make main-status` shows no passing record.
+- `merge-pr` creates its throwaway worktree under `$TMPDIR`; on a host whose git
+  only allows linked worktrees under a managed root, set
+  `HOSTCTL_MERGE_WORKTREE_DIR` to a directory there.
 
 ## Enforced contract gates
 

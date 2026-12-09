@@ -2077,3 +2077,42 @@ func TestJudgmentDiagnosticCannotBecomeASafetyOnlySkip(t *testing.T) {
 		t.Fatal("judgment refusal was relabelled as a harmless probe skip")
 	}
 }
+
+func TestStorageApplyHonorsLateWorktreeKeepMarkerWithRetention(t *testing.T) {
+	fixture := newApplyFixture(t)
+	worktree := filepath.Join(fixture.targets, "keep")
+	appInitGit(t, worktree)
+	target := filepath.Join(worktree, "build")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "payload"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	class := fmt.Sprintf(`{"eligibility":"auto","handler":"worktree_artifacts","handler_parameters":{"discovery":{"mode":"staged_worktrees","worktree_marker":".git","worktree_max_depth":1,"artifact_names":["build"],"artifact_max_depth":1,"prune_at_artifact_match":true},"sub_actions":[]},"roots":[{"path":%q,"max_depth":1,"all_children":false,"exclude_names":[]}],"name_globs":[],"disposable_markers":[],"sentinels":{},"require_sentinels":[],"exact_pins":[],"age":{"source":"self","min_age_hours":0},"retention":{"keep_most_recent":0,"size_floor_mib":0,"below_floor_min_age_hours":0},"protect_markers":["DISK_SPACE_KEEP"],"coverage":{"min_discovered_items":1,"min_matched_items":1},"description":"worktree keep marker fixture"}`, fixture.targets)
+	cfg := fmt.Sprintf(`{"schema_version":"2.0","host_id":%q,"reviewed_at":%q,"valid_until":%q,"headroom":{"warn_free_gib":300,"critical_free_gib":150,"protected_reserve_gib":150,"growth_warn_gib_per_hour":100},"plans":{"max_age_minutes":30},"automatic":{"max_items":1,"max_bytes_gib":200},"classes":{"targets":%s}}`, fixture.hostID, fixture.now.Add(-time.Hour).Format(time.RFC3339), fixture.now.Add(time.Hour).Format(time.RFC3339), class)
+	appWriteConfig(t, fixture.configDir, cfg)
+	appInitGit(t, fixture.configDir)
+	app := fixture.mutatingApp()
+	artifact := fixture.planWithApp(t, app)
+	if len(artifact.Actions) != 1 || artifact.Actions[0].Path != target {
+		t.Fatalf("unexpected plan actions: %+v", artifact.Actions)
+	}
+	planPath := writePlanFile(t, artifact)
+	provisionApplyLock(t)
+	if err := os.WriteFile(filepath.Join(worktree, "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.ApplyRemoveDirectory = func(context.Context, string) error {
+		t.Fatal("apply attempted removal after the enclosing worktree was protected")
+		return nil
+	}
+	envelope, exit := app.Run(Request{Command: "storage.apply", ConfigPath: fixture.configDir, PlanPath: planPath})
+	result := mutatingResultOf(t, envelope)
+	if exit != contract.ExitPartial || result.Summary.SkippedGate != 1 || len(result.Actions) != 1 || result.Actions[0].Reason != "protect_marker:DISK_SPACE_KEEP" {
+		t.Fatalf("exit=%d result=%+v", exit, result)
+	}
+	if _, err := os.Stat(filepath.Join(target, "payload")); err != nil {
+		t.Fatal(err)
+	}
+}

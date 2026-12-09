@@ -115,6 +115,8 @@
           "document",
           "recoveries",
           "malformed_bundles",
+          "protected",
+          "protection_errors",
           "unbound",
           "asked",
           "answered",
@@ -142,6 +144,16 @@
           "malformed_bundles": {
             "type": "integer",
             "minimum": 0
+          },
+          "protected": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Recoveries intentionally skipped because of a keep marker."
+          },
+          "protection_errors": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Recoveries skipped because the keep-marker probe failed; nothing was asked or decided about them."
           },
           "unbound": {
             "type": "integer",

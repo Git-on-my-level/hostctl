@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"hostctl/internal/boundedexec"
+	"hostctl/internal/changestamp"
 	"hostctl/internal/storage/model"
 	"hostctl/internal/vcs/gittool"
 )
@@ -174,6 +175,8 @@ type SalvageOptions struct {
 	afterPin              func(string) error
 	// Deterministic regression seam for a write after the final recapture.
 	beforeMove func(string) error
+	// Regression seam for activity arriving during the submodule proof.
+	afterSubmoduleProof func(string) error
 }
 
 func salvageGit(ctx context.Context, path string, args ...string) ([]byte, error) {
@@ -367,7 +370,13 @@ func readSalvageFile(ctx context.Context, candidate, rel string, remaining int64
 		parent = next
 	}
 	name := parts[len(parts)-1]
-	before, err := parent.Lstat(name)
+	// Bind the leaf only once its ctime is a full timestamp granule old
+	// (changestamp): otherwise a same-size rewrite with a restored mtime inside
+	// that granule would pass every later state comparison.
+	before, err := changestamp.Settle(ctx, func() (fs.FileInfo, error) { return parent.Lstat(name) })
+	if errors.Is(err, changestamp.ErrUnsettled) {
+		return nil, errors.New("salvage file changed before read")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1027,6 +1036,12 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	if err := ctx.Err(); err != nil {
 		return SalvageResult{Bundle: bundle, Discarded: discarded}, err
 	}
+	// Git refuses to move a tree with submodules. That refusal deliberately
+	// stands: unlike removal, no submodule release precedes the move. The move
+	// reclaims nothing and exists to keep the tree whole, including writes
+	// after the final recapture; release would leave a recovery whose
+	// submodules can only be refetched from remotes that may since have
+	// changed. Such a tree stays where it is.
 	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path,
 		gittool.ReadArgs("--git-dir", common, "worktree", "move", "--", path, recovery)...)
 	if err != nil {

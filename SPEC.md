@@ -584,7 +584,9 @@ are released by the kernel on process death. A read-only command never creates
 the inode; if it is absent, consistency-sensitive commands fail and context
 reports the installation defect. The default is no waiting. Lock contention or
 a lock timeout is a reported refusal, including holder metadata when safely
-available. This lock only coordinates hostctl. It is not the safety argument
+available. Unattended `storage auto` is the one bounded exception: it polls the
+same inode with capped backoff for at most three minutes, below the shortest
+admissible supervisor interval, and cancels that wait on SIGINT or SIGTERM. This lock only coordinates hostctl. It is not the safety argument
 against other writers — those are excluded by nothing hostctl controls, which is
 why every action re-derives its gates immediately before acting (§6). What the
 lock cannot provide is a single decider: hostctl MUST NOT apply a class while
@@ -1857,7 +1859,7 @@ verdict. Opting in never refuses a candidate that needs no waiver.
 Regular-file comparisons MUST stream under the worktree gate's context deadline
 through descriptor-rooted paths with no symlink components. Both files MUST be
 rechecked after both hashes for descriptor and path identity, size, mode, mtime
-and ctime; rooted parent and root path identities MUST remain unchanged. A
+and ctime, under the change-time trust rule below; rooted parent and root path identities MUST remain unchanged. A
 primary reference that aliases the candidate through a symlink proves no copy
 and MUST retain the ordinary veto. The comparison runs at the same apply
 boundary as every other worktree gate. Omission keeps every veto unchanged. The
@@ -1981,6 +1983,24 @@ open-handle/cwd and ignored-content gates under the same storage lock. It MUST
 recapture HEAD as well as untracked and tracked content and compare them with
 the bundle capture. A failed probe, timeout, changed HEAD or changed content
 keeps the active tree and reports the published recovery path.
+
+Change-time trust. Every descriptor-rooted read that rechecks a leaf's
+identity, size, mode, mtime and ctime (salvage reads here, primary-copy
+comparisons and disposable leaves above, and judgment's local binding in
+§11.5) binds its first observation of that leaf only once the clock the
+platform stamps file times from, read before the observation, is at least one
+timestamp granule past the leaf's ctime. mtime is caller-settable, and a
+kernel or filesystem that stamps from a coarse clock gives a same-size rewrite
+with a restored mtime made within the same granule an identical ctime, so an
+equality recheck of a younger observation proves nothing. The granule is the
+platform floor widened to the coarsest decimal granule the stamp's
+sub-second digits are consistent with, and to two seconds for whole-second
+stamps. A too-young leaf is re-observed once after a bounded wait on that
+clock; a leaf that is still too young, a ctime ahead of the stamping clock, an
+unreadable stamping clock or a missing ctime refuses the read as changed.
+Quiescent files are bound without waiting. Times stamped by another machine's
+clock (network filesystems) are trusted only as far as that clock agrees with
+this host's.
 
 A storage lock does not exclude ordinary filesystem or Git writers. Delivered,
 status-clean trees MAY be deleted using plain `git worktree remove -- <path>`,
@@ -2389,7 +2409,7 @@ Local binding of clean trees does not trigger a recursive filesystem walk. Dirty
 raw bytes through descriptors anchored to the root and every parent directory,
 without following symlinks; index bytes distinguish staged and unstaged state.
 Two captures must agree, and descriptor identity, size, mode, mtime and ctime
-must remain stable. Links, nonregular files or dirty submodules encountered in
+must remain stable under the change-time trust rule of §11.1. Links, nonregular files or dirty submodules encountered in
 that enumeration, split indexes, hidden index flags, exceeded bounds and races
 withhold admission with controlled diagnostic reasons. Git can omit special or
 ignored entries; this binding does not replace the final filesystem safety
@@ -2622,8 +2642,63 @@ safety decision; stale or changed evidence produces `skip_gate`. Explicit apply
 may consume judged worktree plans, subject to the same adapter assurances as
 auto. Registered removal still uses `git worktree remove --` without force.
 Git refusing a dirty tree leaves both the tree and administrative state intact;
-judged administrative paths are never separately unlinked. Thus eligible is an
-admission decision, not a promise that non-force Git removal will succeed.
+judged administrative paths are never separately unlinked, with the one
+exception of submodule release below. Thus eligible is an admission decision,
+not a promise that non-force Git removal will succeed.
+
+**Submodule release.** Native Git refuses to remove or move any linked worktree
+whose administrative directory holds per-worktree submodule repositories or
+whose index names a populated submodule, however clean. Only when a delivered
+removal is refused with exactly that refusal (matched on Git's untranslated
+diagnostic and exit status) may the remover release the worktree's submodule
+state and then retry the same non-force removal exactly once. Release MUST
+first prove, for a linked worktree only and never for a primary checkout,
+whose modules live in the shared repository:
+
+- every module repository in the worktree's private store, nested and stale
+  ones included, is a plain Git directory with no symlink or special file
+  anywhere in it, no paused or in-progress operation, and no linked worktree of
+  its own;
+- every commit reachable from its HEAD, from any ref other than
+  remote-tracking refs, or from the reflogs of HEAD and of those refs other
+  than tags, is contained in a branch or tag its surviving remotes advertise in
+  a live read. Remote-tracking refs are not evidence: the release deletes them.
+  A remote is read by name at the URL Git resolves for it; a local repository
+  inside the worktree or its administrative directory, which removal deletes,
+  and a relative or unresolvable local path do not count.
+  An annotated tag object must itself be advertised. With no remote, any
+  reachable commit refuses. Reflog-only commits refuse because, unlike a
+  superproject worktree's, nothing of a module repository survives and nothing
+  can be pinned in it;
+- every populated submodule checkout links to exactly one module in that store,
+  resolves through Git to that pair, carries no index flags that hide content
+  or tracked content filter, and has an empty status with untracked and
+  ignored files listed and submodules not ignored. An ignored file inside a
+  submodule refuses: the ignored-content and credential gates read only the
+  superproject's ignored set and never examined it;
+- every unpopulated module's index equals its HEAD, and its recorded work tree
+  and every unpopulated submodule directory is absent or empty;
+- the superproject's status is empty with submodules not ignored.
+
+When the worktree has a per-worktree module store or declares submodules, the
+proof, with its live remote reads, runs read-only before the host claim,
+completion and activity gates, the HEAD pin and the final local content
+checks, so all of them follow it and no remote IO separates them from
+deletion. Release then re-runs the entire proof without
+remote IO against the advertisements already read, requires the identical
+module and checkout set, and removes only each checkout's Git link file and the
+private module store, through descriptor-verified deletion that never follows
+symlinks. It never runs `git submodule deinit`, which in a linked worktree
+rewrites the configuration shared with every other worktree. A failed or
+ambiguous proof changes nothing and the original refusal stands with its
+original code. A release that stops part way reports
+`submodule_release_incomplete`, and a retry Git still refuses reports
+`git_worktree_remove_refused_after_submodule_release`; both keep the worktree,
+state that its submodules were released, and persist like other non-force Git
+refusals. Recovery removal and judged salvage's transfer into retained
+recovery never release submodules; Git's refusal stands for both. The transfer
+reclaims nothing and exists to keep the tree whole, and Git cannot move a
+populated submodule into a recovery in the first place.
 
 Supervisor desired state adds one hostctl-owned unscoped judge unit every twenty
 minutes when any auto class declares judgment, including a judge-only schedule
@@ -2718,6 +2793,31 @@ requests stand until the tree changes. The pass is reported under
 `recovery_reviews` with its counts. A document judge cannot read is never
 overwritten, so recorded answers survive. Any incomplete pass emits
 `recovery_review_incomplete` and marks the run limited. Judge removes nothing.
+
+**Keep markers.** A recovery, or a regenerable artifact inside one, is pinned
+when it or any directory between it and the salvage root carries one of the
+class's protect markers (judged classes always include `DISK_SPACE_KEEP`).
+Planning skips a pinned recovery or artifact and reports the complete counts
+and the marker names in a `recovery_protected` warning. Judge files no
+question for a pinned recovery, keeps any recorded answer unchanged, and
+counts it as `protected`.
+
+Compaction deletes a recovery's regenerable artifacts with its tree, so a pin
+on the recovery, on any ancestor within the salvage root, or on any of its
+regenerable artifacts keeps the whole recovery from compaction. Its unpinned
+artifacts are still stripped, and the withheld compaction is counted as
+`compaction_withheld`. The probe covers exactly those paths. A marker
+elsewhere inside the tree, below a directory that is not a regenerable
+artifact, is content the bundle holds, so it does not veto compaction.
+
+Apply re-checks the marker on the exact path before acting. For a compaction
+it also re-probes every regenerable artifact, and the final pre-removal check
+probes them again at their quarantined paths; a pin found there refuses and
+moves the tree back. A marker probe that fails is neither a pin nor an
+absence. Planning reports it as a planning gap and plans nothing for that
+recovery when compaction is prescribed; judge counts it as
+`protection_errors` and marks the pass incomplete. The salvage root may be a
+symlink; a symlinked or unreadable directory below it fails closed.
 
 A class with no decider MAY instead declare `destroy.recovery_compaction`,
 for hosts whose owner has ruled salvage disposable. It excludes
@@ -3898,9 +3998,34 @@ the next acquires it and recomputes all gates. No progress or refusal stops the
 cleanup loop. At or above goal the next action is `hourly`; the prescribed
 supervisor cadence remains unchanged.
 An expired-only, unmutated automatic plan may trigger one fresh invocation; its
-artifact is never renewed. Every other refusal stops. A held storage lock yields
-exit 0, `outcome: skipped`, `reason: already running`, and a completed `skipped`
-admission receipt; it cannot refresh the maintenance execution receipt.
+artifact is never renewed. Every other refusal stops. A storage lock still held
+when that bounded wait ends yields exit 0, `outcome: skipped`, `reason: already
+running`, `limits.limited` with reason `storage_lock_wait_deadline`, a
+`storage_auto_lock_contended` warning, and `lock_wait` evidence (time waited,
+deadline, attempts, holder mode from one non-blocking shared probe, and holder
+identity always `unknown`: flock exposes none and hostctl never guesses one).
+Its admission receipt completes as `skipped` with code
+`storage_auto_lock_contended`. The receipt's on-disk shape is unchanged, so a
+rolled-back release still decodes it; a present receipt this build cannot decode
+is replaced as no readable latest evidence, while I/O, ownership and permission
+faults stay fatal. Contention is aggregated per scope in a sibling lock-skip
+streak file, written only under the short admission lock and independent of
+which attempt owns the latest receipt: an attempt that acquires the storage lock
+resets `consecutive_lock_skips` and sets `last_admitted_at` at that moment, before
+any cleanup (failure to record it refuses with exit 5); a contention skip
+increments it, records its `lock_wait`, and is not counted when an admission was
+recorded at or after that skip's own attempt began. Interruptions and other
+refusals leave it unchanged; an undecodable streak is replaced and marked
+`replaced_unreadable_at`. Observers (`storage activity`) see the streak overlaid
+on the admission row. A skip cannot refresh the maintenance execution receipt,
+so it never refreshes freshness or clears begun-but-unfinished evidence. Storage
+doctor reports `storage_auto_lock_starved` once the unscoped streak reaches
+three: critical while an unattended unit is prescribed and the newest skip is
+inside the freshness window, information otherwise; a present but unreadable
+streak is the warning `storage_auto_lock_streak_unreadable`. A missing admitted
+run within the freshness window remains `storage_maintenance_unhealthy`. A
+signal during the wait exits 5 with `storage_lock_wait_interrupted` and a
+`refused` admission.
 
 Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records
@@ -3943,7 +4068,8 @@ enrollment record when launchd has no loaded unit, including after interrupted
 bootout. Installation bootstraps that unit directly and retries a transient
 bootstrap failure once, so an idempotent retry can recover it. It takes the existing storage lock
 before reload and refuses active jobs. A verification kickstart of storage-auto
-therefore skips while the installer holds that lock. `launchctl print` must show
+therefore waits, bounded, while the installer holds that lock; it runs once the
+installer releases it, or records a contention skip at its deadline. `launchctl print` must show
 a running process or a completed successful spawn, with no spawn/LWCR failure,
 before installation reports success. Failure is loud; an idempotent retry also
 performs this verification. System-owned units still require their incumbent

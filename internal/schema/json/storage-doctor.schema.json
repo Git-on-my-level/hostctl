@@ -55,7 +55,9 @@
               "gate_indeterminate_saturation",
               "supervisor_unavailable",
               "supervisor_unit_drift",
-              "storage_maintenance_unhealthy"
+              "storage_maintenance_unhealthy",
+              "storage_auto_lock_starved",
+              "storage_auto_lock_streak_unreadable"
             ]
           },
           "severity": {

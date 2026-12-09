@@ -217,6 +217,30 @@ func TestRecoveryApplyVerdictRederivesEveryFact(t *testing.T) {
 	})
 }
 
+func TestRecoveryArtifactInheritsBundleMarker(t *testing.T) {
+	f := newAppRecovery(t)
+	f.class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	now := time.Now()
+	targets, _ := recoveryTargets(storage, now)
+	if len(targets["trees"]) != 1 || targets["trees"][0].Scope != storageplan.ScopeRecoveryArtifact {
+		t.Fatalf("unmarked recovery did not plan an artifact: %+v", targets)
+	}
+	target := targets["trees"][0]
+	artifact := storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{target.Authorization}}
+	action := storageplan.Action{Class: "trees", Path: target.Path, CandidateRoot: target.Path, Scope: target.Scope}
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.recovery), "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if targets, _ := recoveryTargets(storage, now); len(targets["trees"]) != 0 {
+		t.Fatalf("protected recovery artifact was planned: %+v", targets)
+	}
+	if v := a.recoveryApplyVerdict(context.Background(), config.Source{Storage: storage}, artifact, action); v.safe || !strings.Contains(v.reason, "protect_marker:DISK_SPACE_KEEP") {
+		t.Fatalf("protected recovery artifact passed apply recheck: %+v", v)
+	}
+}
+
 // recovery_review is valid only on a judged whole-worktree class, whose
 // apply-time sync gate asks whether the target is itself a registered, judged
 // worktree. An artifact inside a recovery never is, so every strip was
@@ -379,5 +403,95 @@ func TestRecoveryStripAppliedOutcomePreservesItsGateReason(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("no applied recovery outcome in journal")
+	}
+}
+
+func TestRecoveryReviewLeavesMarkedRecoveryAndPriorAnswerUntouched(t *testing.T) {
+	f := newAppRecovery(t)
+	now := time.Now().UTC()
+	prior := f.answer(t, recovery.DecisionReclaim, now.Add(-365*24*time.Hour))
+	f.class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.recovery), "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	app := &App{
+		Now: func() time.Time { return now },
+		RecoveryAuthority: func(config.RecoveryReview) recovery.Authority {
+			return nil // Any attempt to read or file an ask fails this test.
+		},
+	}
+	var result judgeResult
+	var envelope contract.Envelope
+	app.runRecoveryReviews(storage, []string{"trees"}, &result, &envelope)
+	if len(result.RecoveryReviews) != 1 || result.RecoveryReviews[0].Protected != 1 || result.Limited {
+		t.Fatalf("protected recovery review = %+v, warnings=%+v", result, envelope.Warnings)
+	}
+	doc, err := recovery.Read(f.document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Items) != 1 || doc.Items[0] != prior {
+		t.Fatalf("prior decision changed: %+v", doc.Items)
+	}
+}
+
+// A marker inside the recovery's tree, on a regenerable artifact, keeps that
+// artifact alone, and the keep is counted and named rather than dropped.
+func TestRecoveryArtifactMarkerIsReportedNotSilent(t *testing.T) {
+	f := newAppRecovery(t)
+	f.class.ProtectMarkers = []string{"KEEP"}
+	if err := os.WriteFile(filepath.Join(f.recovery, "node_modules", "KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	targets, warnings := recoveryTargets(storage, time.Now())
+	if len(targets["trees"]) != 0 {
+		t.Fatalf("protected recovery artifact was planned: %+v", targets)
+	}
+	if len(warnings) != 1 || warnings[0].Code != "recovery_protected" || warnings[0].Details["recoveries"] != 0 || warnings[0].Details["artifacts"] != 1 {
+		t.Fatalf("protected artifact was not accounted for: %+v", warnings)
+	}
+	if markers, _ := warnings[0].Details["markers"].([]string); len(markers) != 1 || markers[0] != "KEEP" {
+		t.Fatalf("marker names = %#v", warnings[0].Details["markers"])
+	}
+}
+
+// "Did not look" is not "looked and found a pin": a marker probe that fails
+// plans nothing, files no ask, and is reported as incomplete work rather than
+// as an intentional keep.
+func TestRecoveryProtectionProbeFailureIsNotProtection(t *testing.T) {
+	f := newAppRecovery(t)
+	// A name longer than any filesystem allows makes every probe fail with
+	// ENAMETOOLONG, on both platforms and regardless of privilege.
+	f.class.ProtectMarkers = []string{strings.Repeat("k", 300)}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	targets, warnings := recoveryTargets(storage, time.Now())
+	if len(targets["trees"]) != 0 {
+		t.Fatalf("recovery with an unreadable protection state was planned: %+v", targets)
+	}
+	if len(warnings) != 1 || warnings[0].Code != "recovery_review_incomplete" || !strings.Contains(warnings[0].Details["reason"].(string), "protection could not be checked") {
+		t.Fatalf("probe failure was not reported as incomplete planning: %+v", warnings)
+	}
+
+	now := time.Now().UTC()
+	app := &App{
+		Now: func() time.Time { return now },
+		RecoveryAuthority: func(config.RecoveryReview) recovery.Authority {
+			return nil // Any attempt to read or file an ask fails this test.
+		},
+	}
+	var result judgeResult
+	var envelope contract.Envelope
+	app.runRecoveryReviews(storage, []string{"trees"}, &result, &envelope)
+	if len(result.RecoveryReviews) != 1 {
+		t.Fatalf("reviews = %+v", result.RecoveryReviews)
+	}
+	stats := result.RecoveryReviews[0].ReviewStats
+	if stats.ProtectionErrors != 1 || stats.Protected != 0 || stats.Unbound != 0 || stats.Asked != 0 || !result.Limited {
+		t.Fatalf("probe failure stats = %+v limited=%v", stats, result.Limited)
+	}
+	if len(envelope.Warnings) != 1 || envelope.Warnings[0].Code != "recovery_review_incomplete" || envelope.Warnings[0].Details["protection_errors"] != 1 {
+		t.Fatalf("probe failure warning = %+v", envelope.Warnings)
 	}
 }
