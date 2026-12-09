@@ -558,6 +558,26 @@ func TestValidateRejectionTable(t *testing.T) {
 			},
 			want: []string{ReasonCapabilityUnsatisfactory},
 		},
+		// A probe that timed out did not observe the capability. Its degraded
+		// projection is "did not look", not a capability change, so the
+		// refusal names the incomplete probe rather than a digest mismatch.
+		"probe timed out and its projection changed": {
+			mutate: func(_ *testing.T, _ *storageplan.Artifact, in *ValidateInput) {
+				capability := in.Capabilities["class_apply"]
+				capability.Status, capability.Executable, capability.ProbeState = "unavailable", false, "timeout"
+				in.Capabilities["class_apply"] = capability
+			},
+			want: []string{ReasonCapabilityUnsatisfactory},
+		},
+		// A probe that completed and found the capability gone is a real change.
+		"probe completed and found the capability unavailable": {
+			mutate: func(_ *testing.T, _ *storageplan.Artifact, in *ValidateInput) {
+				capability := in.Capabilities["class_apply"]
+				capability.Status, capability.Executable, capability.ProbeState = "unavailable", false, "failed"
+				in.Capabilities["class_apply"] = capability
+			},
+			want: []string{ReasonCapabilityMismatch, ReasonCapabilityUnsatisfactory},
+		},
 		"action path is empty": {
 			mutate: func(t *testing.T, a *storageplan.Artifact, _ *ValidateInput) {
 				a.Actions[0].Path = ""
