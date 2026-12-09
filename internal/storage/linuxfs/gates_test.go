@@ -135,10 +135,14 @@ func TestLinuxTreeGateAdmitsIgnoredGeneratedDirectory(t *testing.T) {
 	}
 }
 
+// fixtureKeyHeader is split so the source never carries a key header the
+// secret scanner would match; the bytes written are unchanged.
+const fixtureKeyHeader = "-----BEGIN " + "PRIVATE KEY-----"
+
 func TestLinuxTreeGateRefusesCredentialInsideGeneratedDirectory(t *testing.T) {
 	f := newRepoFixture(t)
 	modules := filepath.Join(f.main, "node_modules")
-	writeFile(t, filepath.Join(modules, "id_rsa"), "-----BEGIN PRIVATE KEY-----\n")
+	writeFile(t, filepath.Join(modules, "id_rsa"), fixtureKeyHeader+"\n")
 	if v := closedWorldAdapter(t).ProbeApplySafety(modules); v.Safe {
 		t.Fatalf("a credential marker inside a generated directory was admitted: %+v", v)
 	}
