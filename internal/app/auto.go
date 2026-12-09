@@ -140,7 +140,8 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	admissionCode := ""
 	admissionRecorded := false
 	// Registered before the storage-lock defers, so it runs after the lock is
-	// released and never takes the admission lock while storage is held.
+	// released. The only admission write under the storage lock is
+	// RecordAdmitted, which is bounded and part of no lock-order cycle.
 	defer func() {
 		if admissionRecorded {
 			return
@@ -189,6 +190,13 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			returned.Result = result
 		}
 	}()
+	// Admission resets the lock-skip streak at the moment the lock is held,
+	// not at completion: a long admitted run must not leave a stale streak for
+	// a newer waiter to build on. No cleanup starts without this evidence.
+	if _, err := admissionStore.RecordAdmitted(admissionAttempt, a.Now()); err != nil {
+		admissionOutcome, admissionCode = "refused", "maintenance_state_unavailable"
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "storage-auto admission could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error()})
+	}
 	// A valid plan for a subset cannot establish whole-host backlog coverage.
 	backlogCoverageComplete := false
 	evaluationDeferred := false
@@ -579,18 +587,22 @@ func autoLockWaitEvidence(wait lock.WaitReport) maintenance.LockWait {
 func (a *App) recordAutoLockSkip(envelope contract.Envelope, store maintenance.AdmissionStore, attempt maintenance.Admission, wait lock.WaitReport, recorded *bool) (contract.Envelope, int) {
 	evidence := autoLockWaitEvidence(wait)
 	*recorded = true
-	stored, superseded, err := store.CompleteWith(attempt, maintenance.AdmissionCompletion{Outcome: "skipped", ExitCode: contract.ExitOK, Code: maintenance.AdmissionLockContendedCode, LockWait: &evidence, At: a.Now()})
+	completed, superseded, err := store.CompleteWith(attempt, maintenance.AdmissionCompletion{Outcome: "skipped", ExitCode: contract.ExitOK, Code: maintenance.AdmissionLockContendedCode, LockWait: &evidence, At: a.Now()})
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "storage-auto lock-contention skip could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error(), "lock_wait": evidence})
 	}
+	skips := 0
+	if completed.ConsecutiveLockSkips != nil {
+		skips = *completed.ConsecutiveLockSkips
+	}
 	result := map[string]any{
 		"outcome": "skipped", "reason": "already running", "next_action": "wait_for_running_apply",
-		"lock_wait": evidence, "consecutive_lock_skips": stored.ConsecutiveLockSkips,
+		"lock_wait": evidence, "consecutive_lock_skips": skips,
 		"lock_starved_after": maintenance.LockStarvedAfter, "admission_superseded": superseded,
 	}
 	envelope.Result = result
 	reason := "storage_lock_wait_deadline"
 	envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
-	envelope.Warnings = append(envelope.Warnings, contract.Warn("storage_auto_lock_contended", "the storage lock stayed held past storage auto's bounded wait; this run skipped and was recorded as a contention skip", map[string]any{"lock_wait": evidence, "consecutive_lock_skips": stored.ConsecutiveLockSkips, "lock_starved_after": maintenance.LockStarvedAfter}))
+	envelope.Warnings = append(envelope.Warnings, contract.Warn("storage_auto_lock_contended", "the storage lock stayed held past storage auto's bounded wait; this run skipped and was recorded as a contention skip", map[string]any{"lock_wait": evidence, "consecutive_lock_skips": skips, "lock_starved_after": maintenance.LockStarvedAfter}))
 	return envelope, contract.ExitOK
 }

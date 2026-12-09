@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -56,7 +57,18 @@ func readUnscopedAdmission(t *testing.T) maintenance.Admission {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return admission
+	streak, err := store.ReadStreak("")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return admission.WithStreak(streak)
+}
+
+func skipsOf(a maintenance.Admission) int {
+	if a.ConsecutiveLockSkips == nil {
+		return -1
+	}
+	return *a.ConsecutiveLockSkips
 }
 
 func TestStorageAutoWaitsForLockReleasedBeforeDeadlineAndRuns(t *testing.T) {
@@ -83,7 +95,7 @@ func TestStorageAutoWaitsForLockReleasedBeforeDeadlineAndRuns(t *testing.T) {
 		t.Fatalf("pauses=%d slept=%v", clock.pauses, clock.slept)
 	}
 	admission := readUnscopedAdmission(t)
-	if admission.Outcome != "admitted" || admission.ConsecutiveLockSkips != 0 || admission.LastAdmittedAt == "" || admission.LockWait != nil {
+	if admission.Outcome != "admitted" || skipsOf(admission) != 0 || admission.LastAdmittedAt == "" || admission.LockWait != nil {
 		t.Fatalf("admission=%+v", admission)
 	}
 }
@@ -137,7 +149,7 @@ func TestStorageAutoRecordsContendedSkipAfterBoundedWait(t *testing.T) {
 			t.Fatalf("run %d result=%s", run, data)
 		}
 		admission := readUnscopedAdmission(t)
-		if admission.Outcome != "skipped" || admission.Code != maintenance.AdmissionLockContendedCode || admission.ConsecutiveLockSkips != run || admission.LockWait == nil || admission.LockWait.WaitedMS != 180000 {
+		if admission.Outcome != "skipped" || admission.Code != maintenance.AdmissionLockContendedCode || skipsOf(admission) != run || admission.LockWait == nil || admission.LockWait.WaitedMS != 180000 {
 			t.Fatalf("run %d admission=%+v", run, admission)
 		}
 		raw, err := json.Marshal(admission)
@@ -171,7 +183,7 @@ func TestStorageAutoAdmittedRunResetsSkipStreak(t *testing.T) {
 			t.Fatal(exit)
 		}
 	}
-	if got := readUnscopedAdmission(t).ConsecutiveLockSkips; got != 2 {
+	if got := skipsOf(readUnscopedAdmission(t)); got != 2 {
 		t.Fatalf("streak=%d", got)
 	}
 	_ = holder.Close()
@@ -179,12 +191,17 @@ func TestStorageAutoAdmittedRunResetsSkipStreak(t *testing.T) {
 	if envelope, exit := a.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir}); exit != contract.ExitOK {
 		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
 	}
-	if admission := readUnscopedAdmission(t); admission.Outcome != "admitted" || admission.ConsecutiveLockSkips != 0 {
+	if admission := readUnscopedAdmission(t); admission.Outcome != "admitted" || skipsOf(admission) != 0 {
 		t.Fatalf("admitted run did not reset the streak: %+v", admission)
 	}
 }
 
 func doctorHasFinding(t *testing.T, envelope contract.Envelope, code string) bool {
+	t.Helper()
+	return doctorFindingSeverity(t, envelope, code) != ""
+}
+
+func doctorFindingSeverity(t *testing.T, envelope contract.Envelope, code string) string {
 	t.Helper()
 	result, ok := envelope.Result.(map[string]any)
 	if !ok {
@@ -192,13 +209,13 @@ func doctorHasFinding(t *testing.T, envelope contract.Envelope, code string) boo
 	}
 	for _, f := range result["findings"].([]finding) {
 		if f.Code == code {
-			return true
+			return f.Severity
 		}
 	}
-	return false
+	return ""
 }
 
-func TestStorageDoctorFlagsSustainedLockContentionWithoutRefreshingFreshness(t *testing.T) {
+func TestStorageDoctorReportsLockContentionWithoutRefreshingFreshness(t *testing.T) {
 	fixture, _ := newMixedEligibilityFixture(t)
 	provisionApplyLock(t)
 	a, clock := lockWaitApp(t, fixture, 0)
@@ -243,12 +260,12 @@ func TestStorageDoctorFlagsSustainedLockContentionWithoutRefreshingFreshness(t *
 		t.Fatalf("contention skips rewrote the execution receipt: err=%v", err)
 	}
 
-	envelope, exit := a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
-	if exit != contract.ExitRefusal || envelope.OK || !doctorHasFinding(t, envelope, "storage_auto_lock_starved") {
-		t.Fatalf("doctor did not flag sustained contention: exit=%d errors=%+v", exit, envelope.Errors)
-	}
-	if healthy, _ := envelope.Result.(map[string]any)["healthy"].(bool); healthy {
-		t.Fatal("starved maintenance reported healthy")
+	// This fixture prescribes no supervisor, so the streak is reported, but
+	// as information: only a scheduled unit's current streak is critical
+	// (TestLockStarvationSeverityFollowsScheduleAndFreshness).
+	envelope, _ := a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
+	if got := doctorFindingSeverity(t, envelope, "storage_auto_lock_starved"); got != "information" {
+		t.Fatalf("unscheduled streak severity=%q errors=%+v", got, envelope.Errors)
 	}
 	// The skips could not refresh freshness: beyond the window the receipt is
 	// stale even though the most recent invocations all exited 0.
@@ -260,7 +277,7 @@ func TestStorageDoctorFlagsSustainedLockContentionWithoutRefreshingFreshness(t *
 	// here the first run emptied the fixture, so it refuses on coverage drift.
 	clock.now = clock.now.Add(time.Minute)
 	a.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir})
-	if admission := readUnscopedAdmission(t); admission.Outcome != "admitted" || admission.ConsecutiveLockSkips != 0 {
+	if admission := readUnscopedAdmission(t); admission.Outcome != "admitted" || skipsOf(admission) != 0 {
 		t.Fatalf("admission=%+v", admission)
 	}
 	envelope, _ = a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
@@ -301,7 +318,7 @@ func TestStorageAutoCancelledDuringLockWaitExitsCleanly(t *testing.T) {
 		t.Fatalf("wait continued after cancellation: pauses=%d", clock.pauses)
 	}
 	admission := readUnscopedAdmission(t)
-	if admission.Outcome != "refused" || admission.Code != "storage_lock_wait_interrupted" || admission.ConsecutiveLockSkips != 1 || admission.LockWait != nil {
+	if admission.Outcome != "refused" || admission.Code != "storage_lock_wait_interrupted" || skipsOf(admission) != 1 {
 		t.Fatalf("interrupted wait corrupted the admission record: %+v", admission)
 	}
 	execution, err := maintenance.DefaultStore()
@@ -314,5 +331,94 @@ func TestStorageAutoCancelledDuringLockWaitExitsCleanly(t *testing.T) {
 	// The holder's lock is untouched and the inode is still usable afterwards.
 	if _, err := lock.AcquireExclusive("storage"); err == nil {
 		t.Fatal("waiter disturbed the holder's lock")
+	}
+}
+
+func writeStreak(t *testing.T, streak maintenance.LockSkipStreak) maintenance.AdmissionStore {
+	t.Helper()
+	store, err := maintenance.DefaultAdmissionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(store.StreakPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(streak)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store.StreakPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func starvationFindings(now time.Time, scheduled bool) []finding {
+	result := map[string]any{"findings": []finding{}}
+	addLockStarvation(result, now, scheduled, maintenance.FreshFor)
+	return result["findings"].([]finding)
+}
+
+// F3: critical only for a prescribed unit whose newest skip is current.
+func TestLockStarvationSeverityFollowsScheduleAndFreshness(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	wait := &maintenance.LockWait{WaitedMS: 180000, DeadlineMS: 180000, Attempts: 9, HolderMode: "exclusive", HolderIdentity: "unknown"}
+	if fs := starvationFindings(now, true); len(fs) != 0 {
+		t.Fatalf("absent streak produced %+v", fs)
+	}
+	for _, tc := range []struct {
+		name      string
+		skips     int
+		lastSkip  time.Time
+		scheduled bool
+		want      string
+	}{
+		{"below threshold", 2, now.Add(-time.Hour), true, ""},
+		{"scheduled and current", 3, now.Add(-time.Hour), true, "critical"},
+		{"not scheduled", 3, now.Add(-time.Hour), false, "information"},
+		{"stale newest skip", 7, now.Add(-maintenance.FreshFor - time.Minute), true, "information"},
+		{"skip in the future", 3, now.Add(time.Hour), true, "information"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeStreak(t, maintenance.LockSkipStreak{SchemaVersion: maintenance.LockSkipStreakSchemaVersion, ConsecutiveLockSkips: tc.skips, LastSkipAt: tc.lastSkip.Format(time.RFC3339Nano), LockWait: wait})
+			fs := starvationFindings(now, tc.scheduled)
+			got := ""
+			if len(fs) == 1 && fs[0].Code == "storage_auto_lock_starved" {
+				got = fs[0].Severity
+			} else if len(fs) > 1 {
+				t.Fatalf("findings=%+v", fs)
+			}
+			if got != tc.want {
+				t.Fatalf("severity=%q want %q findings=%+v", got, tc.want, fs)
+			}
+			critical, _ := doctorVerdict(fs)
+			if critical != (tc.want == "critical") {
+				t.Fatalf("doctor verdict critical=%v for %q", critical, tc.want)
+			}
+		})
+	}
+}
+
+// F4: a present but unreadable streak is a warning, never silence.
+func TestLockStarvationUnreadableStreakIsAWarning(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	store := writeStreak(t, maintenance.LockSkipStreak{SchemaVersion: maintenance.LockSkipStreakSchemaVersion})
+	for name, corrupt := range map[string]func(){
+		"undecodable": func() { _ = os.WriteFile(store.StreakPath, []byte(`{broken`), 0o600) },
+		"insecure":    func() { _ = os.Chmod(store.StreakPath, 0o644) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			corrupt()
+			fs := starvationFindings(now, true)
+			if len(fs) != 1 || fs[0].Code != "storage_auto_lock_streak_unreadable" || fs[0].Severity != "warning" {
+				t.Fatalf("findings=%+v", fs)
+			}
+		})
 	}
 }

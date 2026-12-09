@@ -3850,16 +3850,27 @@ running`, `limits.limited` with reason `storage_lock_wait_deadline`, a
 deadline, attempts, holder mode from one non-blocking shared probe, and holder
 identity always `unknown`: flock exposes none and hostctl never guesses one).
 Its admission receipt completes as `skipped` with code
-`storage_auto_lock_contended`, the same `lock_wait`, and
-`consecutive_lock_skips`, which Begin carries forward, each contention skip
-increments, only an admitted completion resets, and other refusals or
-interruptions leave unchanged. The receipt is written under the short
-admission lock, never the storage lock. A skip cannot refresh the maintenance
-execution receipt, so it never refreshes freshness or clears begun-but-unfinished
-evidence. Storage doctor reports the critical `storage_auto_lock_starved`
-finding once the unscoped streak reaches three; a missing admitted run within the
-freshness window remains `storage_maintenance_unhealthy`. A signal during the
-wait exits 5 with `storage_lock_wait_interrupted` and a `refused` admission.
+`storage_auto_lock_contended`. The receipt's on-disk shape is unchanged, so a
+rolled-back release still decodes it; a present receipt this build cannot decode
+is replaced as no readable latest evidence, while I/O, ownership and permission
+faults stay fatal. Contention is aggregated per scope in a sibling lock-skip
+streak file, written only under the short admission lock and independent of
+which attempt owns the latest receipt: an attempt that acquires the storage lock
+resets `consecutive_lock_skips` and sets `last_admitted_at` at that moment, before
+any cleanup (failure to record it refuses with exit 5); a contention skip
+increments it, records its `lock_wait`, and is not counted when an admission was
+recorded at or after that skip's own attempt began. Interruptions and other
+refusals leave it unchanged; an undecodable streak is replaced and marked
+`replaced_unreadable_at`. Observers (`storage activity`) see the streak overlaid
+on the admission row. A skip cannot refresh the maintenance execution receipt,
+so it never refreshes freshness or clears begun-but-unfinished evidence. Storage
+doctor reports `storage_auto_lock_starved` once the unscoped streak reaches
+three: critical while an unattended unit is prescribed and the newest skip is
+inside the freshness window, information otherwise; a present but unreadable
+streak is the warning `storage_auto_lock_streak_unreadable`. A missing admitted
+run within the freshness window remains `storage_maintenance_unhealthy`. A
+signal during the wait exits 5 with `storage_lock_wait_interrupted` and a
+`refused` admission.
 
 Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records

@@ -657,7 +657,7 @@
         },
         "admission_superseded": {
           "type": "boolean",
-          "description": "True when a newer attempt replaced the admission receipt before this skip was recorded; consecutive_lock_skips then describes that newer receipt."
+          "description": "True when a newer attempt replaced the admission receipt before this skip was recorded, so the receipt kept that newer attempt. The skip is still counted in the scope streak that consecutive_lock_skips reports."
         }
       }
     }
