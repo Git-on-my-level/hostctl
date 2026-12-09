@@ -13,6 +13,7 @@ import (
 
 type process struct {
 	cwd         string
+	root        string
 	argv        []string
 	env         []string
 	envRedacted bool
