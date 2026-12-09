@@ -584,7 +584,9 @@ are released by the kernel on process death. A read-only command never creates
 the inode; if it is absent, consistency-sensitive commands fail and context
 reports the installation defect. The default is no waiting. Lock contention or
 a lock timeout is a reported refusal, including holder metadata when safely
-available. This lock only coordinates hostctl. It is not the safety argument
+available. Unattended `storage auto` is the one bounded exception: it polls the
+same inode with capped backoff for at most three minutes, below the shortest
+admissible supervisor interval, and cancels that wait on SIGINT or SIGTERM. This lock only coordinates hostctl. It is not the safety argument
 against other writers — those are excluded by nothing hostctl controls, which is
 why every action re-derives its gates immediately before acting (§6). What the
 lock cannot provide is a single decider: hostctl MUST NOT apply a class while
@@ -2619,8 +2621,63 @@ safety decision; stale or changed evidence produces `skip_gate`. Explicit apply
 may consume judged worktree plans, subject to the same adapter assurances as
 auto. Registered removal still uses `git worktree remove --` without force.
 Git refusing a dirty tree leaves both the tree and administrative state intact;
-judged administrative paths are never separately unlinked. Thus eligible is an
-admission decision, not a promise that non-force Git removal will succeed.
+judged administrative paths are never separately unlinked, with the one
+exception of submodule release below. Thus eligible is an admission decision,
+not a promise that non-force Git removal will succeed.
+
+**Submodule release.** Native Git refuses to remove or move any linked worktree
+whose administrative directory holds per-worktree submodule repositories or
+whose index names a populated submodule, however clean. Only when a delivered
+removal is refused with exactly that refusal (matched on Git's untranslated
+diagnostic and exit status) may the remover release the worktree's submodule
+state and then retry the same non-force removal exactly once. Release MUST
+first prove, for a linked worktree only and never for a primary checkout,
+whose modules live in the shared repository:
+
+- every module repository in the worktree's private store, nested and stale
+  ones included, is a plain Git directory with no symlink or special file
+  anywhere in it, no paused or in-progress operation, and no linked worktree of
+  its own;
+- every commit reachable from its HEAD, from any ref other than
+  remote-tracking refs, or from the reflogs of HEAD and of those refs other
+  than tags, is contained in a branch or tag its surviving remotes advertise in
+  a live read. Remote-tracking refs are not evidence: the release deletes them.
+  A remote is read by name at the URL Git resolves for it; a local repository
+  inside the worktree or its administrative directory, which removal deletes,
+  and a relative or unresolvable local path do not count.
+  An annotated tag object must itself be advertised. With no remote, any
+  reachable commit refuses. Reflog-only commits refuse because, unlike a
+  superproject worktree's, nothing of a module repository survives and nothing
+  can be pinned in it;
+- every populated submodule checkout links to exactly one module in that store,
+  resolves through Git to that pair, carries no index flags that hide content
+  or tracked content filter, and has an empty status with untracked and
+  ignored files listed and submodules not ignored. An ignored file inside a
+  submodule refuses: the ignored-content and credential gates read only the
+  superproject's ignored set and never examined it;
+- every unpopulated module's index equals its HEAD, and its recorded work tree
+  and every unpopulated submodule directory is absent or empty;
+- the superproject's status is empty with submodules not ignored.
+
+When the worktree has a per-worktree module store or declares submodules, the
+proof, with its live remote reads, runs read-only before the host claim,
+completion and activity gates, the HEAD pin and the final local content
+checks, so all of them follow it and no remote IO separates them from
+deletion. Release then re-runs the entire proof without
+remote IO against the advertisements already read, requires the identical
+module and checkout set, and removes only each checkout's Git link file and the
+private module store, through descriptor-verified deletion that never follows
+symlinks. It never runs `git submodule deinit`, which in a linked worktree
+rewrites the configuration shared with every other worktree. A failed or
+ambiguous proof changes nothing and the original refusal stands with its
+original code. A release that stops part way reports
+`submodule_release_incomplete`, and a retry Git still refuses reports
+`git_worktree_remove_refused_after_submodule_release`; both keep the worktree,
+state that its submodules were released, and persist like other non-force Git
+refusals. Recovery removal and judged salvage's transfer into retained
+recovery never release submodules; Git's refusal stands for both. The transfer
+reclaims nothing and exists to keep the tree whole, and Git cannot move a
+populated submodule into a recovery in the first place.
 
 Supervisor desired state adds one hostctl-owned unscoped judge unit every twenty
 minutes when any auto class declares judgment, including a judge-only schedule
@@ -3895,9 +3952,34 @@ the next acquires it and recomputes all gates. No progress or refusal stops the
 cleanup loop. At or above goal the next action is `hourly`; the prescribed
 supervisor cadence remains unchanged.
 An expired-only, unmutated automatic plan may trigger one fresh invocation; its
-artifact is never renewed. Every other refusal stops. A held storage lock yields
-exit 0, `outcome: skipped`, `reason: already running`, and a completed `skipped`
-admission receipt; it cannot refresh the maintenance execution receipt.
+artifact is never renewed. Every other refusal stops. A storage lock still held
+when that bounded wait ends yields exit 0, `outcome: skipped`, `reason: already
+running`, `limits.limited` with reason `storage_lock_wait_deadline`, a
+`storage_auto_lock_contended` warning, and `lock_wait` evidence (time waited,
+deadline, attempts, holder mode from one non-blocking shared probe, and holder
+identity always `unknown`: flock exposes none and hostctl never guesses one).
+Its admission receipt completes as `skipped` with code
+`storage_auto_lock_contended`. The receipt's on-disk shape is unchanged, so a
+rolled-back release still decodes it; a present receipt this build cannot decode
+is replaced as no readable latest evidence, while I/O, ownership and permission
+faults stay fatal. Contention is aggregated per scope in a sibling lock-skip
+streak file, written only under the short admission lock and independent of
+which attempt owns the latest receipt: an attempt that acquires the storage lock
+resets `consecutive_lock_skips` and sets `last_admitted_at` at that moment, before
+any cleanup (failure to record it refuses with exit 5); a contention skip
+increments it, records its `lock_wait`, and is not counted when an admission was
+recorded at or after that skip's own attempt began. Interruptions and other
+refusals leave it unchanged; an undecodable streak is replaced and marked
+`replaced_unreadable_at`. Observers (`storage activity`) see the streak overlaid
+on the admission row. A skip cannot refresh the maintenance execution receipt,
+so it never refreshes freshness or clears begun-but-unfinished evidence. Storage
+doctor reports `storage_auto_lock_starved` once the unscoped streak reaches
+three: critical while an unattended unit is prescribed and the newest skip is
+inside the freshness window, information otherwise; a present but unreadable
+streak is the warning `storage_auto_lock_streak_unreadable`. A missing admitted
+run within the freshness window remains `storage_maintenance_unhealthy`. A
+signal during the wait exits 5 with `storage_lock_wait_interrupted` and a
+`refused` admission.
 
 Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records
@@ -3940,7 +4022,8 @@ enrollment record when launchd has no loaded unit, including after interrupted
 bootout. Installation bootstraps that unit directly and retries a transient
 bootstrap failure once, so an idempotent retry can recover it. It takes the existing storage lock
 before reload and refuses active jobs. A verification kickstart of storage-auto
-therefore skips while the installer holds that lock. `launchctl print` must show
+therefore waits, bounded, while the installer holds that lock; it runs once the
+installer releases it, or records a contention skip at its deadline. `launchctl print` must show
 a running process or a completed successful spawn, with no spawn/LWCR failure,
 before installation reports success. Failure is loud; an idempotent retry also
 performs this verification. System-owned units still require their incumbent

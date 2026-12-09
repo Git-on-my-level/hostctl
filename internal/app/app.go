@@ -149,7 +149,17 @@ type App struct {
 	// document that is stale at the moment a candidate is checked. Zero never
 	// waits (tests); production waits a few publish intervals.
 	ClaimFreshWait time.Duration
-	Input          io.Reader
+	// AutoLockWait bounds how long storage auto waits for the exclusive
+	// storage lock before recording a contention skip. Zero never waits
+	// (tests); production uses defaultAutoLockWait.
+	AutoLockWait time.Duration
+	// LockWaitSleep is the cancellable pause between storage-lock attempts.
+	// Nil uses a real timer; tests inject a fake clock through it and Now.
+	LockWaitSleep func(context.Context, time.Duration) error
+	// Context is the parent of cancellable waits. Nil means Background;
+	// storage auto additionally cancels its lock wait on SIGINT or SIGTERM.
+	Context context.Context
+	Input   io.Reader
 	// ProcessLookup is the application-readiness pid probe. Production leaves
 	// it nil and reads the kernel process table.
 	ProcessLookup procfact.Inspector
@@ -159,11 +169,19 @@ type App struct {
 // authority without letting one stale document stall a run indefinitely.
 const defaultClaimFreshWait = 150 * time.Second
 
+// defaultAutoLockWait is storage auto's bounded wait for the storage lock. It
+// stays below the five-minute minimum supervisor interval the config validator
+// admits, so a waiting tick gives up before the fastest permitted next tick is
+// due, and is a small fraction of the hourly default cadence and of the
+// fifteen-minute evaluation budget that follows admission. It is long enough
+// to outlast a doctor, plan, review, or short per-class apply.
+const defaultAutoLockWait = 3 * time.Minute
+
 // claimFreshPoll is how often a stale claims document is re-read while waiting.
 const claimFreshPoll = 5 * time.Second
 
 func New() *App {
-	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Secrets: defaultSecretsAdapter(), Packages: defaultPackagesAdapter(), ManagedFiles: defaultManagedFilesAdapter(), Services: defaultServicesAdapter(), ManagedFilesSharedLock: defaultManagedFilesSharedLock, ManagedFilesExclusiveLock: defaultManagedFilesExclusiveLock, Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths, ClaimFreshWait: defaultClaimFreshWait, Input: os.Stdin}
+	return &App{Now: time.Now, Sleep: time.Sleep, Storage: defaultStorageAdapter(), Secrets: defaultSecretsAdapter(), Packages: defaultPackagesAdapter(), ManagedFiles: defaultManagedFilesAdapter(), Services: defaultServicesAdapter(), ManagedFilesSharedLock: defaultManagedFilesSharedLock, ManagedFilesExclusiveLock: defaultManagedFilesExclusiveLock, Supervisor: supervisor.Default(), Host: host.Identity, SourcePaths: configsource.DefaultPaths, SupervisorPaths: defaultSupervisorPaths, ClaimFreshWait: defaultClaimFreshWait, AutoLockWait: defaultAutoLockWait, Input: os.Stdin}
 }
 
 type Request struct {

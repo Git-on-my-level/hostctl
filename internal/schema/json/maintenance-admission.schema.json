@@ -16,7 +16,22 @@
     "outcome": {"enum": ["attempted", "admitted", "refused", "skipped"]},
     "exit_code": {"type": "integer"},
     "code": {"type": "string", "minLength": 1},
-    "storage_lock_path": {"type": "string", "pattern": "^/"}
+    "storage_lock_path": {"type": "string", "pattern": "^/"},
+    "consecutive_lock_skips": {"type": "integer", "minimum": 0, "description": "Overlaid by readers from the scope's lock-skip streak file; never stored in the receipt, whose on-disk shape stays the one earlier releases decode. Contention skips since the last admission (the moment an attempt acquired the storage lock); a skip whose own wait began before that admission is not counted."},
+    "last_admitted_at": {"type": "string", "format": "date-time", "description": "Overlaid from the streak file: when the last admitted attempt acquired the storage lock."},
+    "lock_wait": {
+      "description": "Overlaid from the streak file: the most recent contention skip's bounded wait, whatever the latest receipt's outcome.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["waited_ms", "deadline_ms", "attempts", "holder_mode", "holder_identity"],
+      "properties": {
+        "waited_ms": {"type": "integer", "minimum": 0},
+        "deadline_ms": {"type": "integer", "minimum": 0},
+        "attempts": {"type": "integer", "minimum": 1},
+        "holder_mode": {"enum": ["exclusive", "shared_or_released", "unknown"]},
+        "holder_identity": {"const": "unknown"}
+      }
+    }
   },
   "allOf": [
     {
