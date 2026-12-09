@@ -152,9 +152,13 @@ func BuildProcessDocument(p ProcessPublication, observation procclaims.Observati
 
 	claimsOut := []Claim{}
 	next := ObservedState{Schema: ObservedStateSchema, Entries: []ObservedEntry{}}
+	// seenAt is the latest instant recorded for a path still running. It starts
+	// at this pass and only moves forward, including across a backward clock step.
+	seenAt := map[string]time.Time{}
 	for k := range current {
 		claimsOut = append(claimsOut, Claim{Path: k.path, Holder: k.holder, State: StateRunning})
 		next.Entries = append(next.Entries, ObservedEntry{Path: k.path, Holder: k.holder, LastSeen: stamp})
+		seenAt[k.path] = generated
 	}
 	running := len(claimsOut)
 
@@ -169,6 +173,16 @@ func BuildProcessDocument(p ProcessPublication, observation procclaims.Observati
 			return Document{}, ObservedState{}, PublishResult{}, errors.New("linger state entry is malformed")
 		}
 		// A last_seen in the future (the clock stepped back) stays claimed.
+		// While the path is still running the prior entry is dropped, so the
+		// running entry keeps the later stamp that linger will be measured from.
+		if claimedPaths[entry.Path] && last.After(seenAt[entry.Path]) {
+			seenAt[entry.Path] = last
+			for i := range next.Entries {
+				if next.Entries[i].Path == entry.Path {
+					next.Entries[i].LastSeen = entry.LastSeen
+				}
+			}
+		}
 		if claimedPaths[entry.Path] || lingered[entry.Path] || generated.Sub(last) >= p.Linger {
 			continue
 		}

@@ -150,7 +150,8 @@ func (a *App) addClaimsPublisherHealth(result map[string]any, source config.Sour
 	}); ok && err == nil {
 		state = observer.ObserveClaimsPublisher(spec, paths, a.Now())
 	}
-	if err != nil || !state.Installed || !state.Loaded || len(state.Drift) != 0 {
+	unitNeedsInstall := err != nil || !state.Installed || !state.Loaded || len(state.Drift) != 0
+	if unitNeedsInstall {
 		evidence := map[string]any{"installed": state.Installed, "loaded": state.Loaded, "drift": len(state.Drift), "evidence": state.Evidence}
 		if err != nil {
 			evidence["error"] = err.Error()
@@ -158,7 +159,9 @@ func (a *App) addClaimsPublisherHealth(result map[string]any, source config.Sour
 		findings = append(findings, finding{"claims_publisher_unit_not_loaded", "critical", "the derived claims publisher unit is absent, unloaded, or drifted", evidence})
 	}
 	result["findings"] = findings
-	if !probe.Answering || err != nil || !state.Loaded {
+	// Drift leaves the unit loaded. The install follow-up uses the same
+	// condition as the finding, including when the document is fresh.
+	if !probe.Answering || unitNeedsInstall {
 		envelope.NextActions = append(envelope.NextActions,
 			contract.Message{Code: "next_storage_publish_claims", Message: "Run hostctl storage publish-claims to publish a fresh process-observation claims document", Details: map[string]any{"argv": []string{"hostctl", "storage", "publish-claims"}}},
 			contract.Message{Code: "next_claims_publisher_supervisor", Message: "Use hostctl supervisor plan --operation install, then hostctl supervisor apply --plan PATH; repeat with enable", Details: map[string]any{"argv": []string{"hostctl", "supervisor", "plan", "--operation", "install"}}})

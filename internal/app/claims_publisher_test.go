@@ -221,6 +221,55 @@ func TestClaimsPublisherDoctorHealth(t *testing.T) {
 	}
 }
 
+// loadedDriftSupervisor reports one fixed observation of the claims unit.
+type loadedDriftSupervisor struct{ state supervisor.State }
+
+func (f *loadedDriftSupervisor) ID() string { return "supervisor/launchd-user" }
+func (f *loadedDriftSupervisor) Derive(_ config.Supervisor, p supervisor.Paths) ([]supervisor.Artifact, error) {
+	return []supervisor.Artifact{{Name: "hostctl.test", Path: filepath.Join(p.Home, "unit"), Content: "hostctl-derived-v1\n"}}, nil
+}
+func (f *loadedDriftSupervisor) Observe(config.Supervisor, supervisor.Paths, []supervisor.Artifact) supervisor.State {
+	return f.state
+}
+func (f *loadedDriftSupervisor) Apply(string, config.Supervisor, supervisor.Paths, []supervisor.Artifact) error {
+	return nil
+}
+
+func TestClaimsPublisherDoctorDriftNamesSupervisorAction(t *testing.T) {
+	f, a, document, argv := claimsPublisherFixture(t, map[string]any{})
+	a.ObserveProcesses = func(context.Context) (procclaims.Observation, error) { return procclaims.Observation{}, nil }
+	if _, exit := runArgv(t, a, argv); exit != contract.ExitOK {
+		t.Fatalf("publish exit=%d", exit)
+	}
+	a.SupervisorPaths = func(config.Source) (supervisor.Paths, error) {
+		return supervisor.Paths{Home: t.TempDir(), Binary: "/bin/hostctl", Config: f.configDir}, nil
+	}
+	source := config.Source{Storage: &config.Storage{ClaimsPublisher: &config.ClaimsPublisher{Document: document, CoverageRoots: []string{f.targets}}}}
+	drift := []supervisor.Drift{{Artifact: "dev.hostctl.storage-claims", Property: "content", Expected: "digest", Actual: "different"}}
+	check := func(state supervisor.State, wantFinding, wantAction bool) {
+		t.Helper()
+		a.Supervisor = &loadedDriftSupervisor{state: state}
+		result := map[string]any{"findings": []finding{}}
+		env := contract.Envelope{}
+		a.addClaimsPublisherHealth(result, source, &env)
+		codes := map[string]bool{}
+		for _, item := range result["findings"].([]finding) {
+			codes[item.Code] = true
+		}
+		for _, action := range env.NextActions {
+			codes[action.Code] = true
+		}
+		if codes["claims_publisher_not_fresh"] || codes["claims_publisher_unit_not_loaded"] != wantFinding || codes["next_claims_publisher_supervisor"] != wantAction {
+			t.Fatalf("state loaded=%v installed=%v drift=%d codes=%v", state.Loaded, state.Installed, len(state.Drift), codes)
+		}
+	}
+	// A loaded unit whose plist drifted is still a critical finding, and the
+	// follow-up has to name the supervisor install. A healthy unit stays quiet.
+	check(supervisor.State{Available: true, Installed: true, Loaded: true, Drift: drift}, true, true)
+	check(supervisor.State{Available: true, Installed: false, Loaded: true, Drift: drift}, true, true)
+	check(supervisor.State{Available: true, Installed: true, Loaded: true}, false, false)
+}
+
 func TestSupervisorInputsComposeThePublisherOnlyWhenPrescribed(t *testing.T) {
 	for _, goos := range []string{"darwin", "linux"} {
 		a := &App{

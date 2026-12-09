@@ -3,6 +3,7 @@ package claims
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -116,6 +117,45 @@ func TestProcessPublicationLingersAfterTheProcessLeaves(t *testing.T) {
 	doc, _, _, err = BuildProcessDocument(pub, procclaims.Observation{}, state, t0.Add(time.Second))
 	if err != nil || len(doc.Claims) != 0 {
 		t.Fatalf("linger disabled: %+v %v", doc, err)
+	}
+}
+
+func TestRunningClaimDoesNotMoveLastSeenBackward(t *testing.T) {
+	roots, _, pub := publisherFixture(t)
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	busy := filepath.Join(roots, "busy")
+	observation := procclaims.Observation{Processes: []procclaims.Observed{{PID: 1, Paths: []string{busy}}}}
+	_, state, _, err := BuildProcessDocument(pub, observation, ObservedState{}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A later observation still advances the stamp. Only a backward step is refused.
+	_, forward, _, err := BuildProcessDocument(pub, observation, state, t0.Add(time.Minute))
+	if err != nil || len(forward.Entries) != 1 || forward.Entries[0].LastSeen != t0.Add(time.Minute).Format(time.RFC3339) {
+		t.Fatalf("later observation: %+v %v", forward.Entries, err)
+	}
+	// The same path stays running after the clock steps back, including under a new pid.
+	// The prior sidecar entry is not kept while the path is claimed, so the running
+	// entry has to carry the later stamp or grace is measured from the earlier clock.
+	for _, pid := range []int{1, 2} {
+		doc, next, _, err := BuildProcessDocument(pub, procclaims.Observation{Processes: []procclaims.Observed{{PID: pid, Paths: []string{busy}}}}, state, t0.Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Claims) != 1 || doc.Claims[0].State != StateRunning || doc.Claims[0].Holder != "pid-"+strconv.Itoa(pid) {
+			t.Fatalf("pid %d still running: %+v", pid, doc.Claims)
+		}
+		if len(next.Entries) != 1 || next.Entries[0].LastSeen != t0.Format(time.RFC3339) {
+			t.Fatalf("pid %d last_seen moved backward: %+v", pid, next.Entries)
+		}
+		kept, _, _, err := BuildProcessDocument(pub, procclaims.Observation{}, next, t0.Add(9*time.Minute))
+		if err != nil || len(kept.Claims) != 1 || kept.Claims[0].State != StateRecentlyObserved {
+			t.Fatalf("pid %d inside grace after the clock is corrected: %+v %v", pid, kept.Claims, err)
+		}
+		gone, _, _, err := BuildProcessDocument(pub, procclaims.Observation{}, next, t0.Add(10*time.Minute))
+		if err != nil || len(gone.Claims) != 0 {
+			t.Fatalf("pid %d after grace: %+v %v", pid, gone.Claims, err)
+		}
 	}
 }
 
