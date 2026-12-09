@@ -135,6 +135,9 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 	if err := checkDeadline(procPath); err != nil {
 		return "", err
 	}
+	if err := a.procVisibility(); err != nil {
+		return "", err
+	}
 	entries, err := a.readDir(procPath)
 	if err != nil {
 		return "", newProcProbeError(fmt.Sprintf("could not list %s: %v", procPath, err), err)
@@ -281,6 +284,96 @@ func (a *Adapter) probeNow() time.Time {
 		return a.Now()
 	}
 	return time.Now()
+}
+
+// procVisibility proves that listing /proc names every process. A procfs
+// mounted with hidepid (noaccess, invisible or ptraceable) omits or hides
+// other users' processes from a caller without CAP_SYS_PTRACE, so an empty
+// answer from such a view means "did not look", not "nothing is using this".
+func (a *Adapter) procVisibility() error {
+	if a.ProcVisibility != nil {
+		return a.ProcVisibility()
+	}
+	mountinfo, err := a.readProcFile("/proc/self/mountinfo")
+	if err != nil {
+		return newProcProbeError(fmt.Sprintf("could not read the /proc mount options: %v", err), err)
+	}
+	restricted, err := procHidesProcesses(mountinfo)
+	if err != nil {
+		return &procProbeError{detail: err.Error()}
+	}
+	if !restricted {
+		return nil
+	}
+	status, err := a.readProcFile("/proc/self/status")
+	if err != nil {
+		return newProcProbeError(fmt.Sprintf("could not read this process's capabilities: %v", err), err)
+	}
+	privileged, err := hasCapability(status, capSysPtrace)
+	if err != nil {
+		return &procProbeError{detail: err.Error()}
+	}
+	if !privileged {
+		return &procProbeError{detail: "/proc is mounted with hidepid and this process lacks CAP_SYS_PTRACE; other users' processes are not visible"}
+	}
+	return nil
+}
+
+const capSysPtrace = 19
+
+// procHidesProcesses reads the topmost procfs mounted at /proc and reports
+// whether its hidepid option restricts what an unprivileged caller sees.
+func procHidesProcesses(mountinfo []byte) (bool, error) {
+	found := false
+	restricted := false
+	for _, line := range strings.Split(string(mountinfo), "\n") {
+		fields := strings.Fields(line)
+		separator := -1
+		for i, field := range fields {
+			if field == "-" {
+				separator = i
+				break
+			}
+		}
+		if separator < 6 || len(fields) < separator+4 || fields[4] != procPath || fields[separator+1] != "proc" {
+			continue
+		}
+		found, restricted = true, false
+		for _, option := range strings.Split(fields[separator+3], ",") {
+			value, ok := strings.CutPrefix(option, "hidepid=")
+			if !ok {
+				continue
+			}
+			switch value {
+			case "0", "off":
+				restricted = false
+			case "1", "2", "4", "noaccess", "invisible", "ptraceable":
+				restricted = true
+			default:
+				return false, fmt.Errorf("unrecognised procfs hidepid value %q", value)
+			}
+		}
+	}
+	if !found {
+		return false, fmt.Errorf("no procfs is mounted at %s in this mount namespace", procPath)
+	}
+	return restricted, nil
+}
+
+// hasCapability reads the effective capability set from /proc/self/status.
+func hasCapability(status []byte, capability uint) (bool, error) {
+	for _, line := range strings.Split(string(status), "\n") {
+		value, ok := strings.CutPrefix(line, "CapEff:")
+		if !ok {
+			continue
+		}
+		mask, err := strconv.ParseUint(strings.TrimSpace(value), 16, 64)
+		if err != nil {
+			return false, fmt.Errorf("malformed CapEff in /proc/self/status")
+		}
+		return mask&(1<<capability) != 0, nil
+	}
+	return false, fmt.Errorf("/proc/self/status has no CapEff line")
 }
 
 // exitSettle bounds how long the scan waits for a process that looks like it
@@ -435,6 +528,7 @@ func linuxOpenHandleConstraint() contract.Constraint {
 		"directory_scope": "whole_subtree",
 		"process_scope":   "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_unreadable_pids_refuse",
 		"path_namespace":  "paths_as_resolved_in_hostctl_mount_namespace",
+		"proc_visibility": "hidepid_restricted_proc_without_CAP_SYS_PTRACE_refuses",
 		"failure_mode":    "closed",
 	}, "implementation", "linux-proc-open-handle@5", "guarantee")
 }

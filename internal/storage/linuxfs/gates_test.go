@@ -27,6 +27,7 @@ func closedWorldAdapter(t *testing.T) *Adapter {
 	t.Helper()
 	requireSystemGit(t)
 	a := New()
+	a.ProcVisibility = visibleProc
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == procPath {
 			return []os.DirEntry{}, nil
@@ -462,6 +463,7 @@ func TestLinuxApplyCapabilitiesFollowGitAndProc(t *testing.T) {
 	}
 	t.Run("supported", func(t *testing.T) {
 		a := New()
+		a.ProcVisibility = visibleProc
 		a.ReadDir = emptyProc
 		a.ApplyToolProbe = func(context.Context, string) error { return nil }
 		set := project(t, a)
@@ -505,6 +507,7 @@ func TestLinuxApplyCapabilitiesFollowGitAndProc(t *testing.T) {
 	}
 	t.Run("proc_visibility_incomplete", func(t *testing.T) {
 		a := New()
+		a.ProcVisibility = visibleProc
 		a.ReadDir = func(string) ([]os.DirEntry, error) { return nil, os.ErrPermission }
 		a.ApplyToolProbe = func(context.Context, string) error { return nil }
 		set := project(t, a)
@@ -654,5 +657,76 @@ func TestLinuxScanTreatsESRCHAsExitInProgress(t *testing.T) {
 	}
 	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe {
 		t.Fatalf("ESRCH on a process that never exited was skipped: %+v", v)
+	}
+}
+
+func TestProcHidesProcesses(t *testing.T) {
+	line := func(mount, fstype, options string) string {
+		return "22 1 0:21 / " + mount + " rw,nosuid shared:5 - " + fstype + " proc " + options + "\n"
+	}
+	for name, tc := range map[string]struct {
+		mountinfo  string
+		restricted bool
+		fails      bool
+	}{
+		"default":            {line("/proc", "proc", "rw"), false, false},
+		"explicit off":       {line("/proc", "proc", "rw,hidepid=0"), false, false},
+		"numeric invisible":  {line("/proc", "proc", "rw,hidepid=2,gid=10"), true, false},
+		"named noaccess":     {line("/proc", "proc", "rw,hidepid=noaccess"), true, false},
+		"named ptraceable":   {line("/proc", "proc", "rw,hidepid=ptraceable,subset=pid"), true, false},
+		"topmost mount wins": {line("/proc", "proc", "rw") + line("/proc", "proc", "rw,hidepid=invisible"), true, false},
+		"other mount point":  {line("/srv/proc", "proc", "rw,hidepid=2") + line("/proc", "proc", "rw"), false, false},
+		"no procfs":          {line("/proc", "tmpfs", "rw"), false, true},
+		"unknown value":      {line("/proc", "proc", "rw,hidepid=9"), false, true},
+	} {
+		restricted, err := procHidesProcesses([]byte(tc.mountinfo))
+		if (err != nil) != tc.fails || (err == nil && restricted != tc.restricted) {
+			t.Errorf("%s: restricted=%v err=%v", name, restricted, err)
+		}
+	}
+}
+
+func TestHidepidWithoutPtraceRefusesScanAndCapabilities(t *testing.T) {
+	hidden := "22 1 0:21 / /proc rw - proc proc rw,hidepid=invisible\n"
+	for name, tc := range map[string]struct {
+		status string
+		safe   bool
+	}{
+		"unprivileged":     {"Name:\thostctl\nCapEff:\t0000000000000000\n", false},
+		"cap_sys_ptrace":   {"Name:\thostctl\nCapEff:\t0000000000080000\n", true},
+		"missing CapEff":   {"Name:\thostctl\n", false},
+		"malformed CapEff": {"CapEff:\tzz\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := closedWorldAdapter(t)
+			a.ProcVisibility = nil
+			a.ReadProcFile = func(path string) ([]byte, error) {
+				switch path {
+				case "/proc/self/mountinfo":
+					return []byte(hidden), nil
+				case "/proc/self/status":
+					return []byte(tc.status), nil
+				}
+				return nil, os.ErrNotExist
+			}
+			if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe != tc.safe {
+				t.Fatalf("probe verdict %+v", v)
+			}
+			a.ApplyToolProbe = func(context.Context, string) error { return nil }
+			now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+			set := a.Capabilities(&model.Observation{CapacityReference: "1:0", AllocationUnit: 4096, Facts: map[string]model.Fact{"shared_free_pool": {Known: true, Value: false, Evidence: "x", ProbeState: "complete"}}}, nil, now)
+			for _, capability := range []string{"class_apply", "worktree_reclaim"} {
+				if supported := set[capability].Status == "supported"; supported != tc.safe {
+					t.Fatalf("%s = %+v", capability, set[capability])
+				}
+			}
+		})
+	}
+}
+
+func TestRealProcVisibilityCheckRuns(t *testing.T) {
+	a := requireRealProc(t)
+	if err := a.procVisibility(); err != nil {
+		t.Fatalf("real visibility check failed on an unrestricted /proc: %v", err)
 	}
 }

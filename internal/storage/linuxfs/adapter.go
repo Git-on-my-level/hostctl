@@ -61,8 +61,11 @@ type Adapter struct {
 	ReadDir  func(string) ([]os.DirEntry, error)
 	ReadLink func(string) (string, error)
 	// ReadProcFile reads one bounded /proc text file (a process's maps).
-	ReadProcFile  func(string) ([]byte, error)
-	processClaims func(string, string, string) (bool, error)
+	ReadProcFile func(string) ([]byte, error)
+	// ProcVisibility replaces the check that listing /proc names every
+	// process (no hidepid restriction applies to this caller).
+	ProcVisibility func() error
+	processClaims  func(string, string, string) (bool, error)
 	// ApplyRunner runs Git for the shared apply gates; nil means the native
 	// bounded runner. ApplyToolProbe proves the Git executable is usable.
 	ApplyRunner    darwinapfs.ApplyProbeRunner

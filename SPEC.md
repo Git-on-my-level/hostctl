@@ -1408,7 +1408,10 @@ mapped into memory (`/proc/<pid>/maps`, including unlinked mappings), which is
 how a running binary or a loaded native module stays in use after its
 descriptor closes. An exited process awaiting its parent's wait whose only
 task is its leader holds nothing and is skipped; a zombie leader with live
-threads, or a process whose state cannot be read, refuses. Linux compares paths as resolved in hostctl's own mount
+threads, or a process whose state cannot be read, refuses. A `/proc` mounted
+with `hidepid` hides other users' processes from a caller without
+`CAP_SYS_PTRACE`; such a view is incomplete, so every scan refuses and
+`class_apply` and `worktree_reclaim` are `unavailable`. Linux compares paths as resolved in hostctl's own mount
 namespace; a process in another mount namespace that reaches the target only
 through a bind mount is not translated, and the capability constraint says so. Darwin checks processes with the caller's
 effective user (all users for a privileged caller) alongside the existing
