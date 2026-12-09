@@ -36,6 +36,10 @@ type judgeResult struct {
 type recoveryReviewResult struct {
 	Class    string `json:"class"`
 	Document string `json:"document"`
+	// AuthorityID and AuthorityAssurance say who answers and how strongly
+	// the responder is attributed.
+	AuthorityID        string `json:"authority_id,omitempty"`
+	AuthorityAssurance string `json:"authority_assurance,omitempty"`
 	recovery.ReviewStats
 	Written bool   `json:"written"`
 	Limited bool   `json:"limited"`
@@ -283,11 +287,23 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		collectCtx, stopCollect := context.WithTimeout(ctx, judgeCollectWindow(run))
 		collected := collectPassEvidenceWithPrevious(collectCtx, collector, pass, remote, prior)
 		stopCollect()
-		window := judgeEvidenceWindow(ctx, collected, hostRules, max)
+		publisherContract := storageeval.PublisherContract(j)
+		windowMax := max
+		if publisherContract.HostOnly() {
+			// max_items bounds model calls; with no model every collected
+			// candidate gets its host verdict this run.
+			windowMax = len(collected) + 1
+		}
+		window := judgeEvidenceWindow(ctx, collected, hostRules, windowMax)
 		// Re-read after collection: a refusal must suppress both new answers
 		// and carried rows, even when the candidate changed during discovery.
 		refusals := storageeval.JudgmentProbe(cl, a.Now())
 		host, evidence := withoutRemovalRefusals(refusals, window.Host, window.Model)
+		if publisherContract.HostOnly() {
+			// No model is prescribed: what the host cannot decide is kept by
+			// an explicit host verdict, and no publisher quota is touched.
+			host, evidence = append(host, judgment.UndecidedByHost(evidence)...), nil
+		}
 		modelDeferred, firstDeferred, visited := window.ModelDeferred, window.FirstDeferred, window.Visited
 		transientRetries := 0
 		unchanged := 0
@@ -337,7 +353,13 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 				kept = append(kept, v)
 			}
 		}
-		backoff, backoffErr := judgment.PublisherBackoff(a.Now(), nil)
+		// A host-only contract has no publisher: it never reads, repairs or
+		// fails on the shared publisher backoff state.
+		var backoff judgment.RateLimitState
+		var backoffErr error
+		if !publisherContract.HostOnly() {
+			backoff, backoffErr = judgment.PublisherBackoff(a.Now(), nil)
+		}
 		recovered := backoff.Recovered
 		attemptID := ""
 		if backoffErr == nil && !backoff.Active(a.Now()) && len(evidence) > 0 {
@@ -351,7 +373,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if recovered && backoffErr == nil {
 			envelope.Warnings = append(envelope.Warnings, contract.Warn("judgment_publisher_state_recovered", "invalid or excessive publisher backoff was bounded and atomically rewritten", map[string]any{"class": name, "reset_at": backoff.ResetAt}))
 		}
-		options := judgment.PublishOptions{Contract: storageeval.PublisherContract(j), OnRateLimit: func(provider *judgment.ProviderError) error {
+		options := judgment.PublishOptions{Contract: publisherContract, OnRateLimit: func(provider *judgment.ProviderError) error {
 			backoff, backoffErr = judgment.PublisherBackoff(a.Now(), provider)
 			provider.ResetAt = backoff.ResetAt
 			return backoffErr
@@ -584,9 +606,20 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 		}
 		// PATH and environment are necessary but insufficient proof of usable model
 		// access: require a fresh successful publisher document as runtime evidence.
-		if publisher := storageeval.PublisherContract(cl.Judgment); !publisher.Available() || !p.Answering {
-			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", publisher.MissingReason(), details})
-		} else if p.Document.ModelFailure != "" {
+		publisher := storageeval.PublisherContract(cl.Judgment)
+		switch {
+		case publisher.HostOnly():
+			// No publisher is prescribed, so none can be unavailable; a stale
+			// or missing document is already its own finding above.
+		case !publisher.Available():
+			missing := map[string]any{"adapter": publisher.Name()}
+			for k, v := range details {
+				missing[k] = v
+			}
+			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", publisher.MissingReason(), missing})
+		case !p.Answering:
+			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", "publisher readiness needs a fresh verified judge run", details})
+		case p.Document.ModelFailure != "":
 			// Host verdicts kept flowing, so the document is fresh; candidates
 			// that need the model are waiting on a failed publisher.
 			failed := map[string]any{"model_failure": p.Document.ModelFailure}
@@ -681,7 +714,7 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 			continue
 		}
 		review := *cl.Destroy.RecoveryReview
-		out := recoveryReviewResult{Class: name, Document: review.Document}
+		out := recoveryReviewResult{Class: name, Document: review.Document, AuthorityID: review.AuthorityID, AuthorityAssurance: recovery.AuthorityAssurance(review.AuthorityID)}
 		fail := func(reason string) {
 			out.Error, out.Limited = reason, true
 			result.RecoveryReviews = append(result.RecoveryReviews, out)
@@ -701,9 +734,14 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 			fail("salvage root could not be enumerated: " + err.Error())
 			continue
 		}
-		var authority recovery.Authority = recovery.ANX{Workspace: review.Workspace}
+		authority, err := recovery.AuthorityFor(review.AuthorityID, review.Workspace, review.ExchangeDir, cl.Destroy.SalvageRoot, a.Now)
 		if a.RecoveryAuthority != nil {
-			authority = a.RecoveryAuthority(review)
+			authority, err = a.RecoveryAuthority(review), nil
+		}
+		if err != nil {
+			cancel()
+			fail(err.Error())
+			continue
 		}
 		doc, stats := recovery.Review(ctx, previous, recoveries, malformed, recovery.ReviewOptions{
 			Authority: authority, AuthorityID: review.AuthorityID, Workspace: review.Workspace, SubjectRef: review.SubjectRef,
@@ -723,7 +761,13 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 		if stats.Limited() {
 			out.Limited = true
 			result.Limited = true
-			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "some retained recoveries were not asked about or their answers could not be read this run", map[string]any{"class": name, "deferred": stats.Deferred, "unbound": stats.Unbound, "protection_errors": stats.ProtectionErrors, "read_errors": stats.ReadErrors, "file_errors": stats.FileErrors}))
+			details := map[string]any{"class": name, "deferred": stats.Deferred, "unbound": stats.Unbound, "protection_errors": stats.ProtectionErrors, "read_errors": stats.ReadErrors, "file_errors": stats.FileErrors}
+			if probe, ok := authority.(interface{ Available() error }); ok && stats.ReadErrors+stats.FileErrors > 0 {
+				if err := probe.Available(); err != nil {
+					details["authority_unavailable"] = err.Error()
+				}
+			}
+			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "some retained recoveries were not asked about or their answers could not be read this run", details))
 		}
 		result.RecoveryReviews = append(result.RecoveryReviews, out)
 	}

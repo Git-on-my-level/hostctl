@@ -78,6 +78,9 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 		if item == nil {
 			return unsafe("the review document no longer records this recovery")
 		}
+		if !doc.RecordedBy(review.AuthorityID) {
+			return unsafe("the review document was recorded by a different authority than the prescription names")
+		}
 		if item.DecidedBy != planned.DecidedBy || item.DecidedAt != planned.DecidedAt || item.StateDigest != planned.StateDigest || item.AskID != planned.AskID {
 			return unsafe("the recorded decision is not the one this plan was built from")
 		}

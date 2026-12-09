@@ -92,7 +92,9 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 			if doc, err := recovery.Read(review.Document); err != nil {
 				// Artifact strips need no answer; whole removals do.
 				warn("review document unreadable; no whole recovery was planned: " + err.Error())
-			} else {
+			} else if doc.RecordedBy(review.AuthorityID) {
+				// Answers recorded under another authority are not this
+				// prescription's answers, so they authorise no removal.
 				for _, item := range doc.Items {
 					decisions[item.Recovery] = item
 				}

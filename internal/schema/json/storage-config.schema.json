@@ -81,7 +81,7 @@
             "policy"
           ],
           "properties": {
-            "publisher": {"type": "object", "additionalProperties": false, "required": ["adapter"], "properties": {"adapter": {"enum": ["agentctl", "omp"]}, "selector": {"type": "object", "additionalProperties": false, "anyOf": [{"required": ["family"]}, {"required": ["model"]}], "properties": {"family": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, "model": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, "harness": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, "version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}}}}, "allOf": [{"if": {"properties": {"adapter": {"const": "agentctl"}}}, "then": {"required": ["selector"]}}, {"if": {"properties": {"adapter": {"const": "omp"}}}, "then": {"properties": {"selector": false}}}]},
+            "publisher": {"type": "object", "additionalProperties": false, "required": ["adapter"], "properties": {"adapter": {"enum": ["agentctl", "omp", "host"]}, "selector": {"type": "object", "additionalProperties": false, "anyOf": [{"required": ["family"]}, {"required": ["model"]}], "properties": {"family": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, "model": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, "harness": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, "version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}}}}, "allOf": [{"if": {"properties": {"adapter": {"const": "agentctl"}}}, "then": {"required": ["selector"]}}, {"if": {"properties": {"adapter": {"const": "omp"}}}, "then": {"properties": {"selector": false}}}, {"if": {"properties": {"adapter": {"const": "host"}}}, "then": {"properties": {"selector": false}}}]},
             "authority_id": {
               "type": "string",
               "minLength": 1,
@@ -141,11 +141,16 @@
             "unique_work_salvage_after_hours": {"type": "integer", "minimum": 1, "maximum": 8760},
             "recovery_review": {
               "type": "object", "additionalProperties": false,
-              "required": ["authority_id", "workspace", "subject_ref", "document", "regenerable_names"],
+              "required": ["authority_id", "document", "regenerable_names"],
+              "allOf": [
+                {"if": {"properties": {"authority_id": {"const": "anx"}}}, "then": {"required": ["workspace", "subject_ref"], "properties": {"exchange_dir": false}}},
+                {"if": {"properties": {"authority_id": {"const": "exchange"}}}, "then": {"required": ["exchange_dir"], "properties": {"workspace": false, "subject_ref": false}}}
+              ],
               "properties": {
-                "authority_id": {"const": "anx"},
+                "authority_id": {"enum": ["anx", "exchange"]},
                 "workspace": {"type": "string", "pattern": "^([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+)$"},
                 "subject_ref": {"type": "string", "pattern": "^card:([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+)$"},
+                "exchange_dir": {"type": "string", "pattern": "^(/([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+))+$"},
                 "document": {"type": "string", "pattern": "^/.+"},
                 "regenerable_names": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "pattern": "^([^/.][^/]*|\\.[^/.][^/]*|\\.\\.[^/]+)$"}},
                 "max_items": {"type": "integer", "minimum": 1, "maximum": 20},

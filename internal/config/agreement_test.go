@@ -104,6 +104,8 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-judgment-publisher-agentctl", accept: true},
 	{fixture: "valid-judgment-publisher-agentctl-model", accept: true},
 	{fixture: "valid-judgment-publisher-omp", accept: true},
+	{fixture: "valid-judgment-publisher-host", accept: true},
+	{fixture: "invalid-judgment-publisher-host-selector", code: "config_value_invalid"},
 	{fixture: "invalid-judgment-publisher-adapter", code: "config_value_invalid"},
 	{fixture: "invalid-judgment-publisher-no-selector", code: "config_value_required"},
 	{fixture: "invalid-judgment-publisher-empty-selector", code: "config_value_required"},
@@ -863,6 +865,11 @@ func TestRecoveryReviewConfigAgreement(t *testing.T) {
 			"document": "/var/tmp/hostctl/recovery-review.json", "regenerable_names": []any{"node_modules", ".venv"},
 		}
 	}
+	asExchange := func(r map[string]any) {
+		delete(r, "workspace")
+		delete(r, "subject_ref")
+		r["authority_id"], r["exchange_dir"] = "exchange", "/var/tmp/hostctl/review-exchange"
+	}
 	names := make([]any, 33)
 	for i := range names {
 		names[i] = fmt.Sprintf("n%d", i)
@@ -894,6 +901,17 @@ func TestRecoveryReviewConfigAgreement(t *testing.T) {
 		{name: "compact_bounds", mutate: func(r map[string]any) { r["compact_after_hours"] = 8760 }, valid: true},
 		{name: "compact_zero", mutate: func(r map[string]any) { r["compact_after_hours"] = 0 }},
 		{name: "compact_long", mutate: func(r map[string]any) { r["compact_after_hours"] = 8761 }},
+		{name: "unshipped_authority", mutate: func(r map[string]any) { r["authority_id"] = "other" }},
+		{name: "anx_with_exchange_dir", mutate: func(r map[string]any) { r["exchange_dir"] = "/var/tmp/hostctl/review-exchange" }},
+		{name: "exchange", mutate: asExchange, valid: true},
+		{name: "exchange_without_dir", mutate: func(r map[string]any) { asExchange(r); delete(r, "exchange_dir") }},
+		{name: "exchange_relative_dir", mutate: func(r map[string]any) { asExchange(r); r["exchange_dir"] = "review-exchange" }},
+		{name: "exchange_trailing_slash_dir", mutate: func(r map[string]any) { asExchange(r); r["exchange_dir"] = "/var/tmp/x/" }},
+		{name: "exchange_dotdot_dir", mutate: func(r map[string]any) { asExchange(r); r["exchange_dir"] = "/var/tmp/../x" }},
+		{name: "exchange_root_dir", mutate: func(r map[string]any) { asExchange(r); r["exchange_dir"] = "/" }},
+		{name: "exchange_with_workspace", mutate: func(r map[string]any) { asExchange(r); r["workspace"] = "omi" }},
+		{name: "exchange_with_subject", mutate: func(r map[string]any) { asExchange(r); r["subject_ref"] = "card:c" }},
+		{name: "exchange_bounds", mutate: func(r map[string]any) { asExchange(r); r["max_items"] = 20; r["compact_after_hours"] = 24 }, valid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var doc map[string]any
@@ -1133,5 +1151,41 @@ func TestSentinelsWithoutParentHasDirEncodeUnchanged(t *testing.T) {
 	const want = `worktree-artifacts={"ignored":{"type":"git_ignored"},"parents":{"type":"parent_has_file","parent_files_by_candidate":{".build":{"all_of":[],"any_of":["Package.swift"]},"node_modules":{"all_of":[],"any_of":["package.json"]}}}}`
 	if got != want {
 		t.Fatalf("sentinel encoding without parent_has_dir moved:\n got %s\nwant %s", got, want)
+	}
+}
+
+// The exchange directory is written by deciders: hostctl's own review record
+// must not live there, and neither may it sit inside the salvage root it
+// reviews. JSON Schema cannot compare two members, so these are Go-only.
+func TestRecoveryReviewExchangeDirectoryPlacement(t *testing.T) {
+	for name, place := range map[string]func(destroy map[string]any) (string, string){
+		"document_inside_exchange": func(map[string]any) (string, string) {
+			return "/var/tmp/review-exchange", "/var/tmp/review-exchange/review.json"
+		},
+		"document_is_exchange": func(map[string]any) (string, string) {
+			return "/var/tmp/review-exchange", "/var/tmp/review-exchange"
+		},
+		"exchange_inside_salvage": func(destroy map[string]any) (string, string) {
+			return destroy["salvage_root"].(string) + "/exchange", "/var/tmp/review.json"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				destroy := raw.(map[string]any)["destroy"].(map[string]any)
+				dir, document := place(destroy)
+				destroy["recovery_review"] = map[string]any{"authority_id": "exchange", "exchange_dir": dir, "document": document, "regenerable_names": []any{"node_modules"}}
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !hasDiagnosticCode(goVerdict(data), "config_value_invalid") {
+				t.Fatal("misplaced exchange was accepted")
+			}
+		})
 	}
 }

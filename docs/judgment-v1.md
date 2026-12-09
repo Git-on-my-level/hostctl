@@ -25,7 +25,19 @@ Existing `active_claim` remains mandatory for auto worktrees; a process-cwd
 publisher does not acquire coordination semantics.
 
 Run `hostctl storage judge --config /path/to/config-source`, or add `--class`
-to select one auto class. The publisher is the existing `omp` executable on PATH,
+to select one auto class. `judgment.publisher.adapter` chooses who answers the
+candidates host evidence cannot decide, and every choice is optional tooling:
+
+- `agentctl` — any harness and model the agent supervisor
+  ([agentctl](https://github.com/Git-on-my-level/agentctl)) resolves from a
+  reviewed `selector`, always read-only (SPEC §11.5);
+- `host` — no model at all: those candidates are published as host `retain`
+  verdicts and kept; nothing needs to be installed;
+- `omp` — the legacy adapter, and the default when `publisher` is omitted.
+
+A class whose adapter is not installed still validates and still publishes host
+verdicts; `storage doctor` names the missing adapter and the alternatives. The
+rest of this paragraph describes the legacy adapter: the `omp` executable on PATH,
 invoked with `-p --mode json --model zai/glm-5.3-flash --auto-approve`.
 Tools, session persistence, extensions, skills, rules and repository prewalk are
 disabled for this one-shot. Hostctl has no model client, agent loop, or API key.

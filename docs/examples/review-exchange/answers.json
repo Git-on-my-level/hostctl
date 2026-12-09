@@ -1,0 +1,12 @@
+{
+  "schema": "hostctl-review-answers/1",
+  "answers": [
+    {
+      "ask_id": "exchange:4f1c2a9e0b7d4c3e8a6f5b2d1c0e9f87",
+      "outcome": "answered",
+      "answer": "Reclaim",
+      "responder": "operator",
+      "answered_at": "2026-12-09T15:30:00Z"
+    }
+  ]
+}

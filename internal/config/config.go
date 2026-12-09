@@ -152,7 +152,8 @@ var publisherSelectorToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{
 
 // JudgmentPublisher selects a shipped publisher adapter. With agentctl the
 // selector is passed through and agentctl resolves harness, model and
-// provider; hostctl names no model.
+// provider; hostctl names no model. host runs no model: candidates host
+// evidence cannot decide are retained.
 type JudgmentPublisher struct {
 	Adapter  string             `json:"adapter"`
 	Selector *PublisherSelector `json:"selector,omitempty"`
@@ -227,9 +228,13 @@ type MergedWork struct {
 // RecoveryReview names the authority asked about retained recoveries and the
 // bounds on acting on its answers. It is data: the reader is shipped here.
 type RecoveryReview struct {
-	AuthorityID         string   `json:"authority_id"`
-	Workspace           string   `json:"workspace"`
-	SubjectRef          string   `json:"subject_ref"`
+	AuthorityID string `json:"authority_id"`
+	// Workspace and SubjectRef route an anx ask; the exchange takes neither.
+	Workspace  string `json:"workspace,omitempty"`
+	SubjectRef string `json:"subject_ref,omitempty"`
+	// ExchangeDir is where the exchange authority writes asks.json and reads
+	// answers.json; only the exchange takes it.
+	ExchangeDir         string   `json:"exchange_dir,omitempty"`
 	Document            string   `json:"document"`
 	RegenerableNames    []string `json:"regenerable_names"`
 	MaxItems            int      `json:"max_items,omitempty"`
@@ -1057,9 +1062,15 @@ func validateKnownNestedObjects(c *diagnosticCollector, className, classPath str
 				if !ok {
 					c.add("config_type_invalid", "recovery_review must be an object", reviewPath, safeValue(raw))
 				} else {
-					rejectUnknown(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document", "regenerable_names", "max_items", "decision_max_age_hours", "compact_after_hours")
-					requireKeys(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document", "regenerable_names")
-					checkStrings(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document")
+					rejectUnknown(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "exchange_dir", "document", "regenerable_names", "max_items", "decision_max_age_hours", "compact_after_hours")
+					// The exchange authority routes by directory; anx by
+					// workspace and subject.
+					if review["authority_id"] == "exchange" {
+						requireKeys(c, review, reviewPath, "authority_id", "exchange_dir", "document", "regenerable_names")
+					} else {
+						requireKeys(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "document", "regenerable_names")
+					}
+					checkStrings(c, review, reviewPath, "authority_id", "workspace", "subject_ref", "exchange_dir", "document")
 					checkIntegers(c, review, reviewPath, "max_items", "decision_max_age_hours", "compact_after_hours")
 					for _, key := range []string{"max_items", "decision_max_age_hours", "compact_after_hours"} {
 						if v, present := review[key]; present && (v == nil || v == float64(0) || v == int64(0)) {
@@ -1539,9 +1550,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(j.MaxItems < 0 || j.MaxItems > 200 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600 || (j.RunTimeoutSeconds != 0 && (j.RunTimeoutSeconds < 60 || j.RunTimeoutSeconds > 3600)), "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
 			if p := j.Publisher; p != nil {
 				pubPath := classPath + "/judgment/publisher"
-				check(p.Adapter != "agentctl" && p.Adapter != "omp", "config_value_invalid", fmt.Sprintf("class %s judgment publisher adapter must be agentctl or omp", name), pubPath+"/adapter", p.Adapter)
+				check(p.Adapter != "agentctl" && p.Adapter != "omp" && p.Adapter != "host", "config_value_invalid", fmt.Sprintf("class %s judgment publisher adapter must be agentctl, omp or host", name), pubPath+"/adapter", p.Adapter)
 				check(p.Adapter == "agentctl" && (p.Selector == nil || (p.Selector.Family == "" && p.Selector.Model == "")), "config_value_required", fmt.Sprintf("class %s agentctl publisher needs a selector naming a family or model", name), pubPath+"/selector", nil)
 				check(p.Adapter == "omp" && p.Selector != nil, "config_value_invalid", fmt.Sprintf("class %s legacy omp publisher takes no selector", name), pubPath+"/selector", nil)
+				check(p.Adapter == "host" && p.Selector != nil, "config_value_invalid", fmt.Sprintf("class %s host publisher runs no model and takes no selector", name), pubPath+"/selector", nil)
 				if sel := p.Selector; sel != nil {
 					for field, value := range map[string]string{"family": sel.Family, "model": sel.Model, "harness": sel.Harness, "version": sel.Version} {
 						check(value != "" && !publisherSelectorToken.MatchString(value), "config_value_invalid", fmt.Sprintf("class %s publisher selector %s must be a plain identifier", name, field), pubPath+"/selector/"+field, value)
@@ -1609,9 +1621,17 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			r := class.Destroy.RecoveryReview
 			reviewPath := classPath + "/destroy/recovery_review"
 			check(class.Handler != "worktree_reclaim" || class.Destroy.Scope != "worktree" || class.Judgment == nil || class.Destroy.Salvage != "patch" || class.Destroy.SalvageRoot == "", "config_value_invalid", fmt.Sprintf("class %s destroy.recovery_review applies only to judged whole-worktree reclaim with patch salvage", name), reviewPath, nil)
-			check(r.AuthorityID != "anx", "config_value_invalid", fmt.Sprintf("class %s recovery_review.authority_id must name a shipped reader (anx)", name), reviewPath+"/authority_id", r.AuthorityID)
-			check(!safeName(r.Workspace), "config_name_invalid", fmt.Sprintf("class %s recovery_review.workspace must be a safe name", name), reviewPath+"/workspace", r.Workspace)
-			check(!strings.HasPrefix(r.SubjectRef, "card:") || !safeName(strings.TrimPrefix(r.SubjectRef, "card:")), "config_value_invalid", fmt.Sprintf("class %s recovery_review.subject_ref must be card:<slug>", name), reviewPath+"/subject_ref", r.SubjectRef)
+			check(r.AuthorityID != "anx" && r.AuthorityID != "exchange", "config_value_invalid", fmt.Sprintf("class %s recovery_review.authority_id must name a shipped reader (anx or exchange)", name), reviewPath+"/authority_id", r.AuthorityID)
+			if r.AuthorityID == "exchange" {
+				check(r.Workspace != "" || r.SubjectRef != "", "config_value_invalid", fmt.Sprintf("class %s recovery_review.workspace and subject_ref route anx asks; the exchange takes neither", name), reviewPath, nil)
+				check(!filepath.IsAbs(r.ExchangeDir) || filepath.Clean(r.ExchangeDir) != r.ExchangeDir || r.ExchangeDir == "/", "config_value_invalid", fmt.Sprintf("class %s recovery_review.exchange_dir must be a canonical absolute directory", name), reviewPath+"/exchange_dir", r.ExchangeDir)
+				check(r.ExchangeDir != "" && (r.Document == r.ExchangeDir || strings.HasPrefix(r.Document, strings.TrimSuffix(r.ExchangeDir, "/")+"/")), "config_value_invalid", fmt.Sprintf("class %s recovery_review.document must not lie inside the exchange directory deciders write to", name), reviewPath+"/document", r.Document)
+				check(r.ExchangeDir != "" && class.Destroy.SalvageRoot != "" && (r.ExchangeDir == class.Destroy.SalvageRoot || strings.HasPrefix(r.ExchangeDir, strings.TrimSuffix(class.Destroy.SalvageRoot, "/")+"/")), "config_value_invalid", fmt.Sprintf("class %s recovery_review.exchange_dir must not lie inside the salvage root it reviews", name), reviewPath+"/exchange_dir", r.ExchangeDir)
+			} else {
+				check(r.ExchangeDir != "", "config_value_invalid", fmt.Sprintf("class %s recovery_review.exchange_dir applies only to the exchange authority", name), reviewPath+"/exchange_dir", r.ExchangeDir)
+				check(!safeName(r.Workspace), "config_name_invalid", fmt.Sprintf("class %s recovery_review.workspace must be a safe name", name), reviewPath+"/workspace", r.Workspace)
+				check(!strings.HasPrefix(r.SubjectRef, "card:") || !safeName(strings.TrimPrefix(r.SubjectRef, "card:")), "config_value_invalid", fmt.Sprintf("class %s recovery_review.subject_ref must be card:<slug>", name), reviewPath+"/subject_ref", r.SubjectRef)
+			}
 			check(!filepath.IsAbs(r.Document) || filepath.Clean(r.Document) != r.Document || r.Document == "/", "config_value_invalid", fmt.Sprintf("class %s recovery_review.document must be a canonical absolute path", name), reviewPath+"/document", r.Document)
 			check(class.Destroy.SalvageRoot != "" && (r.Document == class.Destroy.SalvageRoot || strings.HasPrefix(r.Document, strings.TrimSuffix(class.Destroy.SalvageRoot, "/")+"/")), "config_value_invalid", fmt.Sprintf("class %s recovery_review.document must not lie inside the salvage root it reviews", name), reviewPath+"/document", r.Document)
 			check(len(r.RegenerableNames) == 0 || len(r.RegenerableNames) > 32 || hasDuplicates(r.RegenerableNames), "config_value_invalid", fmt.Sprintf("class %s recovery_review.regenerable_names must list 1 to 32 unique names", name), reviewPath+"/regenerable_names", nil)

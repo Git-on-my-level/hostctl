@@ -1,0 +1,22 @@
+{
+  "schema": "hostctl-review-asks/1",
+  "generated_at": "2026-12-09T14:00:00.123456Z",
+  "asker": "hostctl",
+  "options": [
+    "Reclaim",
+    "Keep"
+  ],
+  "asks": [
+    {
+      "ask_id": "exchange:4f1c2a9e0b7d4c3e8a6f5b2d1c0e9f87",
+      "recovery": "/srv/work/salvage/feature-login-3b9e1c2d4f5a/worktree",
+      "state_digest": "9d2f6c1e0a4b8d7c3e5f1a2b6c9d0e4f7a8b1c2d3e4f5a6b7c8d9e0f1a2b3c4d",
+      "head": "3b9e1c2d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c",
+      "branch": "feature/login",
+      "title": "Retained worktree feature/login: reclaim or keep?",
+      "body": "## Decision\n\nWhat should happen to the retained worktree for `feature/login`?\n\n## Context\n\nhostctl moved this worktree into salvage because it held work no remote contained. It is kept whole until someone decides.\n\n- Path: `/srv/work/salvage/feature-login-3b9e1c2d4f5a/worktree`\n- HEAD: `3b9e1c2d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c` (kept reachable after a reclaim: on its branch, or pinned under refs/hostctl/recovered/)\n- Unique commits recorded at salvage: 2\n- Size: 1.4 MiB (regenerable artifacts were already removed)\n\nNo ignored files besides regenerable artifacts: a reclaim loses nothing the branch and bundle do not keep.\n\n## Options\n\n- **Reclaim**: remove the worktree. The branch, the salvage patches and the manifest stay.\n- **Keep**: change nothing. You are asked again only if the worktree changes.\n\n## Recommendation\n\nReclaim\n\n## Evidence\n\nhostctl acts on an answer only while the worktree is unchanged since this ask and for a bounded time after you answer. Any change voids it and asks again.\n",
+      "recommend": "Reclaim",
+      "asked_at": "2026-12-09T14:00:00.123456Z"
+    }
+  ]
+}
