@@ -1,0 +1,391 @@
+"""merge-pr.sh is the merge gate: it must test the PR merged into current main,
+record the result, and merge only on a fresh pass.
+
+Every test runs against a throwaway git repository with a bare "origin" and
+fake `gh` and `make` executables first on PATH. Nothing touches the network or
+the repository this file lives in.
+"""
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("merge-pr.sh").resolve()
+PR = 7
+IDENT_NAME = "hostctl-test"
+IDENT_EMAIL = "hostctl-test@example.invalid"
+
+FAKE_GH = textwrap.dedent(
+    """\
+    #!{python}
+    import json, os, subprocess, sys, tempfile
+    argv = sys.argv[1:]
+    with open(os.environ["FAKE_GH_LOG"], "a") as log:
+        log.write(json.dumps(argv) + "\\n")
+    with open(os.environ["FAKE_GH_SCENARIO"]) as handle:
+        scenario = json.load(handle)
+    state_path = os.environ["FAKE_GH_SCENARIO"] + ".merged"
+
+    def git(*args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    if argv[:2] == ["pr", "view"]:
+        if "mergeCommit" in " ".join(argv):
+            print(open(state_path).read().strip())
+            sys.exit(0)
+        pr = scenario["pr"]
+        print("\\t".join([str(pr["number"]), pr["state"], "true" if pr["isDraft"] else "false",
+                         pr["baseRefName"], pr["headRefOid"], pr["headRefName"]]))
+        sys.exit(0)
+    if argv[:2] == ["pr", "merge"]:
+        if scenario.get("merge_fails"):
+            sys.exit(1)
+        work = tempfile.mkdtemp(dir=os.environ["FAKE_SCRATCH"])
+        git("clone", "-q", scenario["origin"], work)
+        git("fetch", "-q", "origin", "refs/pull/%s/head" % argv[2], cwd=work)
+        git("merge", "-q", "--no-ff", "--no-edit", "FETCH_HEAD", cwd=work)
+        if scenario.get("merge_alters_tree"):
+            with open(os.path.join(work, "surprise.txt"), "w") as handle:
+                handle.write("not what was tested\\n")
+            git("add", "surprise.txt", cwd=work)
+            git("commit", "-q", "--amend", "--no-edit", cwd=work)
+        git("push", "-q", "origin", "HEAD:main", cwd=work)
+        with open(state_path, "w") as handle:
+            handle.write(git("rev-parse", "HEAD", cwd=work))
+        sys.exit(0)
+    if argv[:1] == ["api"]:
+        path = [arg for arg in argv[1:] if arg.startswith("repos/")][0]
+        if "/statuses/" in path:
+            if scenario.get("post_fails"):
+                print("HTTP 403", file=sys.stderr)
+                sys.exit(1)
+            print("{{}}")
+            sys.exit(0)
+        if path.endswith("/status"):
+            if scenario.get("status_read_fails"):
+                sys.exit(1)
+            sha = path.split("/")[-2]
+            state = scenario.get("statuses", {{}}).get(sha, "")
+            if state:
+                print(state)
+            sys.exit(0)
+    print("fake gh: unexpected argv %r" % argv, file=sys.stderr)
+    sys.exit(99)
+    """
+)
+
+FAKE_MAKE = textwrap.dedent(
+    """\
+    #!{python}
+    import json, os, subprocess, sys
+    record = {{
+        "argv": sys.argv[1:],
+        "cwd": os.getcwd(),
+        "MAKEFLAGS": os.environ.get("MAKEFLAGS"),
+        "GO": os.environ.get("GO"),
+        "head_parents": subprocess.run(["git", "rev-list", "--parents", "-n", "1", "HEAD"],
+                                       capture_output=True, text=True).stdout.split(),
+    }}
+    with open(os.environ["FAKE_MAKE_LOG"], "a") as log:
+        log.write(json.dumps(record) + "\\n")
+    hook = os.environ.get("FAKE_MAKE_HOOK")
+    if hook:
+        subprocess.run(hook, shell=True, check=True)
+    print("fake make ci output")
+    sys.exit(int(os.environ.get("FAKE_MAKE_EXIT", "0")))
+    """
+)
+
+
+class MergePRTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name).resolve()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for name, body in (("gh", FAKE_GH), ("make", FAKE_MAKE)):
+            path = self.bin / name
+            path.write_text(body.format(python=sys.executable))
+            path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        self.wt_dir = self.root / "wt"
+        self.wt_dir.mkdir()
+        (self.root / "scratch").mkdir()
+        # Run git's own binary from its exec path, so a host-level wrapper
+        # around `git` on PATH (worktree placement or identity policy) cannot
+        # change what these fixtures and the script do.
+        core = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, check=True).stdout.strip()
+        (self.bin / "git").symlink_to(Path(core) / "git")
+        (self.root / "gitconfig").write_text(f"[user]\n\tname = {IDENT_NAME}\n\temail = {IDENT_EMAIL}\n")
+        self.gh_log = self.root / "gh.log"
+        self.make_log = self.root / "make.log"
+        self.scenario_path = self.root / "scenario.json"
+        self.env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(("GIT_", "GH_", "MAKE", "HOSTCTL_"))
+            and key not in {"GITHUB_TOKEN", "MFLAGS", "GO", "TMPDIR"}
+        }
+        self.env.update(
+            PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            HOME=str(self.root),
+            TMPDIR=str(self.root / "scratch"),
+            GIT_CONFIG_GLOBAL=str(self.root / "gitconfig"),
+            GIT_CONFIG_NOSYSTEM="1",
+            HOSTCTL_MERGE_WORKTREE_DIR=str(self.wt_dir),
+            FAKE_GH_LOG=str(self.gh_log), FAKE_MAKE_LOG=str(self.make_log),
+            FAKE_GH_SCENARIO=str(self.scenario_path), FAKE_SCRATCH=str(self.root / "scratch"),
+        )
+        self.origin = self.root / "origin.git"
+        self.git("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=self.root)
+        self.local = self.root / "local"
+        self.git("clone", "-q", str(self.origin), str(self.local), cwd=self.root)
+        self.commit("a.txt", "base\n", "base")
+        self.git("push", "-q", "origin", "HEAD:main")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    # --- helpers -----------------------------------------------------------
+    def git(self, *args: str, cwd: Path | None = None) -> str:
+        return subprocess.run(["git", *args], cwd=cwd or self.local, env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name: str, content: str, message: str) -> str:
+        (self.local / name).write_text(content)
+        self.git("add", name)
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def main_sha(self) -> str:
+        return self.git("rev-parse", "main", cwd=self.origin)
+
+    def open_pr(self, name: str = "b.txt", content: str = "feature\n", **pr) -> str:
+        base = self.main_sha()
+        self.git("checkout", "-q", "-b", "feature", base)
+        head = self.commit(name, content, "feature")
+        self.git("push", "-q", "origin", f"HEAD:refs/pull/{PR}/head")
+        self.git("checkout", "-q", "--detach", base)
+        fields = {"number": PR, "state": "OPEN", "isDraft": False, "baseRefName": "main",
+                  "headRefOid": head, "headRefName": "feature"}
+        fields.update(pr)
+        self.write_scenario(pr=fields)
+        return head
+
+    def advance_main(self, name: str, content: str) -> str:
+        self.git("checkout", "-q", "--detach", self.main_sha())
+        sha = self.commit(name, content, "main moves")
+        self.git("push", "-q", "origin", "HEAD:main")
+        return sha
+
+    def write_scenario(self, **updates) -> None:
+        scenario = json.loads(self.scenario_path.read_text()) if self.scenario_path.exists() else {}
+        scenario.setdefault("origin", str(self.origin))
+        scenario.update(updates)
+        self.scenario_path.write_text(json.dumps(scenario))
+
+    def run_script(self, *args: str, extra_env: dict | None = None) -> subprocess.CompletedProcess:
+        env = dict(self.env, **(extra_env or {}))
+        return subprocess.run(["bash", str(SCRIPT), *args], cwd=self.local, env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    def gh_calls(self) -> list[list[str]]:
+        if not self.gh_log.exists():
+            return []
+        return [json.loads(line) for line in self.gh_log.read_text().splitlines()]
+
+    def make_calls(self) -> list[dict]:
+        if not self.make_log.exists():
+            return []
+        return [json.loads(line) for line in self.make_log.read_text().splitlines()]
+
+    def merge_calls(self) -> list[list[str]]:
+        return [call for call in self.gh_calls() if call[:2] == ["pr", "merge"]]
+
+    def status_posts(self) -> list[dict]:
+        posts = []
+        for call in self.gh_calls():
+            paths = [arg for arg in call if "/statuses/" in arg]
+            if call[:1] == ["api"] and paths:
+                fields = dict(call[i + 1].split("=", 1) for i, arg in enumerate(call) if arg == "-f")
+                fields["sha"] = paths[0].rsplit("/", 1)[1]
+                posts.append(fields)
+        return posts
+
+    def assert_no_worktree_left(self) -> None:
+        listing = self.git("worktree", "list", "--porcelain")
+        self.assertEqual(listing.count("worktree "), 1, listing)
+        leftovers = [p.name for p in self.wt_dir.iterdir() if p.is_dir()]
+        self.assertEqual(leftovers, [])
+
+    def assert_only_ci_target(self) -> None:
+        for call in self.make_calls():
+            self.assertEqual(call["argv"], ["ci"])
+            self.assertIsNone(call["MAKEFLAGS"])
+            self.assertIsNone(call["GO"])
+
+    # --- refusals before anything runs -------------------------------------
+    def assert_refused_early(self, result, needle: str) -> None:
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(needle, result.stderr)
+        self.assertEqual(self.make_calls(), [])
+        self.assertEqual(self.merge_calls(), [])
+        self.assertEqual(self.status_posts(), [])
+        self.assert_no_worktree_left()
+
+    def test_draft_is_refused_and_nothing_runs(self) -> None:
+        self.open_pr(isDraft=True)
+        self.assert_refused_early(self.run_script(str(PR)), "is a draft")
+
+    def test_closed_pr_is_refused(self) -> None:
+        self.open_pr(state="CLOSED")
+        self.assert_refused_early(self.run_script(str(PR)), "is CLOSED, not OPEN")
+
+    def test_non_main_base_is_refused(self) -> None:
+        self.open_pr(baseRefName="release")
+        self.assert_refused_early(self.run_script(str(PR)), "targets release, not main")
+
+    def test_head_mismatch_is_refused(self) -> None:
+        self.open_pr(headRefOid="1" * 40)
+        self.assert_refused_early(self.run_script(str(PR)), "head moved")
+
+    def test_bad_arguments_are_refused(self) -> None:
+        self.open_pr()
+        for args in ([], ["abc"], ["0"], ["--target=check", str(PR)], [str(PR), "8"]):
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(self.make_calls(), [])
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_conflict_is_refused_and_worktree_removed(self) -> None:
+        self.open_pr(name="a.txt", content="from the branch\n")
+        self.advance_main("a.txt", "from main\n")
+        self.assert_refused_early(self.run_script(str(PR)), "merge main into the branch first")
+
+    # --- CI outcomes -------------------------------------------------------
+    def test_ci_failure_posts_failure_and_does_not_merge(self) -> None:
+        head = self.open_pr()
+        result = self.run_script(str(PR), extra_env={"FAKE_MAKE_EXIT": "2"})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("make ci FAILED", result.stderr)
+        self.assertEqual([(p["sha"], p["state"]) for p in self.status_posts()], [(head, "failure")])
+        self.assertEqual(self.merge_calls(), [])
+        self.assert_only_ci_target()
+        self.assert_no_worktree_left()
+
+    def test_ci_pass_records_success_and_merges_once_at_head(self) -> None:
+        base = self.main_sha()
+        head = self.open_pr()
+        result = self.run_script(str(PR), extra_env={"MAKEFLAGS": " -- GO=true", "GO": "true"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("fake make ci output", result.stdout)
+        self.assertEqual(self.merge_calls(), [["pr", "merge", str(PR), "--merge", "--match-head-commit", head]])
+        calls = self.make_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["head_parents"][1:], [base, head], "make ci must run on the merge")
+        self.assert_only_ci_target()
+        merge_commit = self.main_sha()
+        posts = self.status_posts()
+        self.assertEqual([(p["sha"], p["state"]) for p in posts], [(head, "success"), (merge_commit, "success")])
+        for post in posts:
+            self.assertEqual(post["context"], "hostctl/make-ci")
+            self.assertEqual(post["description"], f"make ci on {head[:7]} merged into main {base[:7]}")
+            self.assertLessEqual(len(post["description"]), 140)
+        log_lines = [line for line in result.stdout.splitlines() if line.startswith("merge-pr: log: ")]
+        self.assertEqual(len(log_lines), 1)
+        self.assertIn("fake make ci output", Path(log_lines[0].split(": ", 2)[2]).read_text())
+        self.assert_no_worktree_left()
+
+    def test_main_moving_during_ci_blocks_the_merge(self) -> None:
+        self.open_pr()
+        mover = self.root / "mover"
+        self.git("clone", "-q", str(self.origin), str(mover), cwd=self.root)
+        hook = f"git -C '{mover}' commit -q --allow-empty -m move && git -C '{mover}' push -q origin HEAD:main"
+        result = self.run_script(str(PR), extra_env={"FAKE_MAKE_HOOK": hook})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("main moved from", result.stderr)
+        self.assertIn("rerun", result.stderr)
+        self.assertEqual(self.merge_calls(), [])
+        self.assert_no_worktree_left()
+
+    def test_status_post_failure_blocks_the_merge(self) -> None:
+        self.open_pr()
+        self.write_scenario(post_fails=True)
+        result = self.run_script(str(PR))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("could not post", result.stderr)
+        self.assertEqual(self.merge_calls(), [])
+        self.assert_no_worktree_left()
+
+    def test_merged_tree_differing_from_tested_tree_is_loud(self) -> None:
+        head = self.open_pr()
+        self.write_scenario(merge_alters_tree=True)
+        result = self.run_script(str(PR))
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("main's tree is not the tested tree", result.stderr)
+        self.assertEqual([p["sha"] for p in self.status_posts()], [head])
+        self.assert_no_worktree_left()
+
+    # --- red main ----------------------------------------------------------
+    def test_red_main_refuses_without_fixes_main(self) -> None:
+        self.write_scenario(statuses={self.main_sha(): "failure"})
+        self.open_pr()
+        self.assert_refused_early(self.run_script(str(PR)), "fix main first")
+
+    def test_red_main_allows_fixes_main_and_records_it(self) -> None:
+        self.write_scenario(statuses={self.main_sha(): "failure"})
+        head = self.open_pr()
+        result = self.run_script("--fixes-main", str(PR))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.merge_calls()), 1)
+        posts = self.status_posts()
+        self.assertEqual(posts[0]["sha"], head)
+        self.assertTrue(all(p["description"].endswith("(fixes-main)") for p in posts), posts)
+        self.assert_no_worktree_left()
+
+    def test_unrecorded_main_warns_but_proceeds(self) -> None:
+        self.open_pr()
+        result = self.run_script(str(PR))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("WARNING: main at", result.stderr)
+
+    def test_unreadable_main_status_fails_closed(self) -> None:
+        self.open_pr()
+        self.write_scenario(status_read_fails=True)
+        self.assert_refused_early(self.run_script(str(PR)), "could not read")
+
+    # --- dry run -----------------------------------------------------------
+    def test_dry_run_posts_nothing_and_merges_nothing(self) -> None:
+        self.open_pr()
+        result = self.run_script("--dry-run", str(PR))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("dry-run: would run gh pr merge", result.stdout)
+        self.assertEqual(self.status_posts(), [])
+        self.assertEqual(self.merge_calls(), [])
+        self.assertEqual(len(self.make_calls()), 1)
+        self.assert_only_ci_target()
+        self.assert_no_worktree_left()
+
+    # --- main-status -------------------------------------------------------
+    def test_main_status(self) -> None:
+        sha = self.main_sha()
+        for state, code in (("success", 0), ("failure", 1), (None, 1)):
+            with self.subTest(state=state):
+                self.write_scenario(statuses={sha: state} if state else {})
+                result = self.run_script("--main-status")
+                self.assertEqual(result.returncode, code, result.stderr)
+                if code:
+                    self.assertIn(f"main has no passing make-ci record at {sha[:7]}", result.stderr)
+        self.write_scenario(status_read_fails=True)
+        self.assertEqual(self.run_script("--main-status").returncode, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
