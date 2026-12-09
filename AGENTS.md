@@ -74,12 +74,15 @@ ready to be specified (SPEC §3).
 
 ## Merging
 
-Merges to `main` go through `make merge-pr PR=<n>`. It merges the PR head into
-the current tip of `main` in a throwaway worktree, runs `make ci` on exactly
-that merge, records the result as the commit status `hostctl/make-ci` on the PR
-head, and merges only on a pass, only if `main` has not moved, and only at the
-tested head. When `main`'s resulting tree is the tested tree, the same record is
-posted on the merge commit.
+Merges to `main` go through `make merge-pr PR=<n>`. It builds the merge commit
+of the PR head into the current tip of `main` in a throwaway worktree, runs
+`make ci` on exactly that commit, records the result as the commit status
+`hostctl/make-ci` on the PR head, and on a pass lands the tested commit itself
+with a plain, never forced, push to `main`. The push is accepted only as a
+fast-forward of the tested base, so if `main` moved, nothing lands and the run
+asks for a rerun. GitHub then shows the PR as merged, and the same record is
+posted on the landed commit. The push runs this checkout's own pre-push hook
+when it is installed; that is expected, not bypassed.
 
 - The GitHub merge button and a hand-typed `gh pr merge` skip the only check of
   the PR merged into current `main`. Do not use them. The pre-push hook tests a

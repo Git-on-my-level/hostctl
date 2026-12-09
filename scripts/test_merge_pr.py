@@ -25,40 +25,28 @@ IDENT_EMAIL = "hostctl-test@example.invalid"
 FAKE_GH = textwrap.dedent(
     """\
     #!{python}
-    import json, os, subprocess, sys, tempfile
+    import json, os, subprocess, sys
     argv = sys.argv[1:]
     with open(os.environ["FAKE_GH_LOG"], "a") as log:
         log.write(json.dumps(argv) + "\\n")
     with open(os.environ["FAKE_GH_SCENARIO"]) as handle:
         scenario = json.load(handle)
-    state_path = os.environ["FAKE_GH_SCENARIO"] + ".merged"
-
-    def git(*args, cwd=None):
-        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
     if argv[:2] == ["pr", "view"]:
-        if "mergeCommit" in " ".join(argv):
-            print(open(state_path).read().strip())
-            sys.exit(0)
         pr = scenario["pr"]
-        print("\\t".join([str(pr["number"]), pr["state"], "true" if pr["isDraft"] else "false",
-                         pr["baseRefName"], pr["headRefOid"], pr["headRefName"]]))
-        sys.exit(0)
-    if argv[:2] == ["pr", "merge"]:
-        if scenario.get("merge_fails"):
-            sys.exit(1)
-        work = tempfile.mkdtemp(dir=os.environ["FAKE_SCRATCH"])
-        git("clone", "-q", scenario["origin"], work)
-        git("fetch", "-q", "origin", "refs/pull/%s/head" % argv[2], cwd=work)
-        git("merge", "-q", "--no-ff", "--no-edit", "FETCH_HEAD", cwd=work)
-        if scenario.get("merge_alters_tree"):
-            with open(os.path.join(work, "surprise.txt"), "w") as handle:
-                handle.write("not what was tested\\n")
-            git("add", "surprise.txt", cwd=work)
-            git("commit", "-q", "--amend", "--no-edit", cwd=work)
-        git("push", "-q", "origin", "HEAD:main", cwd=work)
-        with open(state_path, "w") as handle:
-            handle.write(git("rev-parse", "HEAD", cwd=work))
+        fields = argv[argv.index("--json") + 1]
+        if fields == "title":
+            print(pr["title"])
+        elif fields == "state":
+            # GitHub marks a PR merged once main contains its head commit.
+            contained = subprocess.run(
+                ["git", "--git-dir", scenario["origin"], "merge-base", "--is-ancestor",
+                 pr["headRefOid"], "refs/heads/main"]).returncode == 0
+            print("MERGED" if contained else pr["state"])
+        else:
+            print("\\t".join([str(pr["number"]), pr["state"], "true" if pr["isDraft"] else "false",
+                             pr["baseRefName"], pr["headRefOid"], pr["headRefName"],
+                             pr["headRepositoryOwner"]]))
         sys.exit(0)
     if argv[:1] == ["api"]:
         path = [arg for arg in argv[1:] if arg.startswith("repos/")][0]
@@ -149,6 +137,8 @@ class MergePRTests(unittest.TestCase):
         self.commit("a.txt", "base\n", "base")
         self.git("push", "-q", "origin", "HEAD:main")
 
+    head = ""
+
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
@@ -173,9 +163,11 @@ class MergePRTests(unittest.TestCase):
         self.git("push", "-q", "origin", f"HEAD:refs/pull/{PR}/head")
         self.git("checkout", "-q", "--detach", base)
         fields = {"number": PR, "state": "OPEN", "isDraft": False, "baseRefName": "main",
-                  "headRefOid": head, "headRefName": "feature"}
+                  "headRefOid": head, "headRefName": "feature", "headRepositoryOwner": "octo",
+                  "title": "Add the feature"}
         fields.update(pr)
         self.write_scenario(pr=fields)
+        self.head = head
         return head
 
     def advance_main(self, name: str, content: str) -> str:
@@ -206,7 +198,12 @@ class MergePRTests(unittest.TestCase):
         return [json.loads(line) for line in self.make_log.read_text().splitlines()]
 
     def merge_calls(self) -> list[list[str]]:
+        """The gate lands the tested commit itself; it never asks GitHub to merge."""
         return [call for call in self.gh_calls() if call[:2] == ["pr", "merge"]]
+
+    def landed(self, sha: str) -> bool:
+        return subprocess.run(["git", "--git-dir", str(self.origin), "merge-base", "--is-ancestor",
+                               sha, "refs/heads/main"], env=self.env).returncode == 0
 
     def status_posts(self) -> list[dict]:
         posts = []
@@ -237,6 +234,8 @@ class MergePRTests(unittest.TestCase):
         self.assertEqual(self.make_calls(), [])
         self.assertEqual(self.merge_calls(), [])
         self.assertEqual(self.status_posts(), [])
+        if self.head:
+            self.assertFalse(self.landed(self.head), "a refused PR must not reach main")
         self.assert_no_worktree_left()
 
     def test_draft_is_refused_and_nothing_runs(self) -> None:
@@ -277,21 +276,29 @@ class MergePRTests(unittest.TestCase):
         self.assertIn("make ci FAILED", result.stderr)
         self.assertEqual([(p["sha"], p["state"]) for p in self.status_posts()], [(head, "failure")])
         self.assertEqual(self.merge_calls(), [])
+        self.assertFalse(self.landed(head))
         self.assert_only_ci_target()
         self.assert_no_worktree_left()
 
-    def test_ci_pass_records_success_and_merges_once_at_head(self) -> None:
+    def test_ci_pass_lands_exactly_the_tested_merge_commit(self) -> None:
         base = self.main_sha()
         head = self.open_pr()
         result = self.run_script(str(PR), extra_env={"MAKEFLAGS": " -- GO=true", "GO": "true"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("fake make ci output", result.stdout)
-        self.assertEqual(self.merge_calls(), [["pr", "merge", str(PR), "--merge", "--match-head-commit", head]])
+        self.assertEqual(self.merge_calls(), [], "the gate pushes the tested commit; GitHub never merges")
         calls = self.make_calls()
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["head_parents"][1:], [base, head], "make ci must run on the merge")
+        tested, *parents = calls[0]["head_parents"]
+        self.assertEqual(parents, [base, head], "make ci must run on the merge")
         self.assert_only_ci_target()
         merge_commit = self.main_sha()
+        self.assertEqual(merge_commit, tested, "origin/main must be the tested merge commit")
+        self.assertEqual(self.git("rev-list", "--parents", "-n", "1", merge_commit, cwd=self.origin).split()[1:],
+                         [base, head])
+        self.assertEqual(self.git("log", "-1", "--format=%B", merge_commit, cwd=self.origin),
+                         f"Merge pull request #{PR} from octo/feature\n\nAdd the feature")
+        self.assertNotIn("note: GitHub does not show", result.stdout)
         posts = self.status_posts()
         self.assertEqual([(p["sha"], p["state"]) for p in posts], [(head, "success"), (merge_commit, "success")])
         for post in posts:
@@ -313,7 +320,40 @@ class MergePRTests(unittest.TestCase):
         self.assertIn("main moved from", result.stderr)
         self.assertIn("rerun", result.stderr)
         self.assertEqual(self.merge_calls(), [])
+        self.assertFalse(self.landed(self.head))
         self.assert_no_worktree_left()
+
+    def test_main_moving_after_the_final_check_rejects_the_push(self) -> None:
+        # A pre-push hook in the caller's checkout runs after the script's last
+        # fetch of main and before the remote applies the update: the exact
+        # window a hand-off to `gh pr merge` used to leave open. The rejection
+        # here is git's own non-fast-forward refusal from a real bare origin.
+        self.open_pr()
+        mover = self.root / "mover"
+        self.git("clone", "-q", str(self.origin), str(mover), cwd=self.root)
+        hook = self.local / ".git" / "hooks" / "pre-push"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ngit -C '{mover}' commit -q --allow-empty -m race && "
+                        f"git -C '{mover}' push -q origin HEAD:main\n")
+        hook.chmod(0o755)
+        result = self.run_script(str(PR))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("main moved from", result.stderr)
+        self.assertIn("push rejected, nothing merged; rerun", result.stderr)
+        self.assertEqual(self.main_sha(), self.git("rev-parse", "HEAD", cwd=mover))
+        self.assertFalse(self.landed(self.head))
+        self.assertEqual([p["state"] for p in self.status_posts()], ["success"], "only the head is recorded")
+        self.assert_no_worktree_left()
+
+    def test_landing_push_is_never_forced_or_unhooked(self) -> None:
+        text = SCRIPT.read_text()
+        self.assertNotIn("--no-verify", text)
+        self.assertNotIn("gh pr merge", text)
+        pushes = [line for line in text.splitlines() if "git push" in line and not line.lstrip().startswith("#")]
+        self.assertEqual(len(pushes), 1, pushes)
+        for flag in ("--force", "-f ", "--force-with-lease", "--mirror", "--delete", "+"):
+            self.assertNotIn(flag, pushes[0])
+        self.assertIn('"$tested_sha:refs/heads/main"', pushes[0])
 
     def test_status_post_failure_blocks_the_merge(self) -> None:
         self.open_pr()
@@ -322,16 +362,23 @@ class MergePRTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("could not post", result.stderr)
         self.assertEqual(self.merge_calls(), [])
+        self.assertFalse(self.landed(self.head))
         self.assert_no_worktree_left()
 
-    def test_merged_tree_differing_from_tested_tree_is_loud(self) -> None:
-        head = self.open_pr()
-        self.write_scenario(merge_alters_tree=True)
+    def test_main_not_the_pushed_commit_is_loud(self) -> None:
+        # Something on the server moves main straight after the push lands.
+        self.open_pr()
+        hook = self.origin / "hooks" / "post-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nread old new ref\n"
+                        "bot=$(git commit-tree -p \"$new\" -m bot \"$new^{tree}\") && "
+                        "git update-ref refs/heads/main \"$bot\"\n")
+        hook.chmod(0o755)
         result = self.run_script(str(PR))
         self.assertEqual(result.returncode, 3, result.stderr)
-        self.assertIn("main's tree is not the tested tree", result.stderr)
+        self.assertIn("not the pushed commit", result.stderr)
         self.assertIn("run make main-check next", result.stderr)
-        self.assertEqual([p["sha"] for p in self.status_posts()], [head])
+        self.assertEqual([p["sha"] for p in self.status_posts()], [self.head])
         self.assert_no_worktree_left()
 
     # --- red main ----------------------------------------------------------
@@ -345,7 +392,7 @@ class MergePRTests(unittest.TestCase):
         head = self.open_pr()
         result = self.run_script("--fixes-main", str(PR))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.merge_calls()), 1)
+        self.assertTrue(self.landed(head))
         posts = self.status_posts()
         self.assertEqual(posts[0]["sha"], head)
         self.assertTrue(all(p["description"].endswith("(fixes-main)") for p in posts), posts)
@@ -367,7 +414,8 @@ class MergePRTests(unittest.TestCase):
         self.open_pr()
         result = self.run_script("--dry-run", str(PR))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("dry-run: would run gh pr merge", result.stdout)
+        self.assertIn("dry-run: would push the tested merge", result.stdout)
+        self.assertFalse(self.landed(self.head))
         self.assertEqual(self.status_posts(), [])
         self.assertEqual(self.merge_calls(), [])
         self.assertEqual(len(self.make_calls()), 1)

@@ -2,11 +2,18 @@
 # merge-pr.sh: the one sanctioned way to merge a pull request into main.
 #
 # GitHub Actions is off for this repository and branch protection is not
-# available, so nothing server-side tests a merge. This script tests the exact
-# merge that will land — the PR head merged into the current tip of main — by
-# running `make ci` on it in a throwaway worktree, records the result as the
-# commit status `hostctl/make-ci` on the PR head, and merges only on success,
-# only if main has not moved, and only at the tested head commit.
+# available, so nothing server-side tests a merge. This script builds the merge
+# commit — the PR head merged into the current tip of main — in a throwaway
+# worktree, runs `make ci` on that exact commit, records the result as the
+# commit status `hostctl/make-ci` on the PR head, and on success lands the
+# tested commit itself with a plain (never forced) `git push <sha>:main`. That
+# push is a fast-forward only while main is still the tested base, so if main
+# moved the remote rejects it and nothing is merged. GitHub marks the PR merged
+# because its head is now contained in main.
+#
+# The landing push goes through this checkout's own git hooks: where the
+# repository's pre-push hook is installed it re-runs its fast tier on the way
+# out. That is accepted, never bypassed.
 #
 # Usage:
 #   scripts/merge-pr.sh [--dry-run] [--fixes-main] <PR number>
@@ -19,12 +26,12 @@
 # Exit codes:
 #   0  merged (or, with --dry-run, would merge; with --main-status, main is
 #      green; with --check-main, make ci passed on main and was recorded)
-#   1  gate failed: make ci failed, a status could not be posted, or the merge
-#      call failed; nothing was merged. --main-status: no passing record.
+#   1  gate failed: make ci failed, a status could not be posted, or the
+#      landing push failed; nothing was merged. --main-status: no passing record.
 #   2  refused before merging (usage, PR state, conflict, red main, main moved,
 #      unreadable state, worktree setup). Nothing was merged.
-#   3  merged, but main's resulting tree is not proven to be the tested tree;
-#      run `make main-check` next.
+#   3  the push succeeded, but origin/main is not the pushed commit, or its
+#      status could not be recorded; run `make main-check` next.
 #
 # Settings: HOSTCTL_MERGE_WORKTREE_DIR is where the throwaway worktree and its
 # log go (default $TMPDIR, else /tmp); set it on hosts whose git only allows
@@ -177,11 +184,13 @@ case "$pr" in
 esac
 
 # --- 1. Resolve the PR ------------------------------------------------------
-pr_fields="$(gh pr view "$pr" --json number,state,isDraft,baseRefName,headRefOid,headRefName \
-  --jq '[.number, .state, .isDraft, .baseRefName, .headRefOid, .headRefName] | @tsv')" \
+pr_fields="$(gh pr view "$pr" --json number,state,isDraft,baseRefName,headRefOid,headRefName,headRepositoryOwner \
+  --jq '[.number, .state, .isDraft, .baseRefName, .headRefOid, .headRefName, .headRepositoryOwner.login] | @tsv')" \
   || die 2 "could not read PR #$pr"
-IFS=$'\t' read -r pr_number pr_state pr_draft pr_base head_sha head_name <<<"$pr_fields" \
+IFS=$'\t' read -r pr_number pr_state pr_draft pr_base head_sha head_name head_owner <<<"$pr_fields" \
   || die 2 "could not parse PR #$pr"
+pr_title="$(gh pr view "$pr" --json title --jq '.title')" || die 2 "could not read the title of PR #$pr"
+[ -n "$head_name" ] && [ -n "$head_owner" ] || die 2 "PR #$pr has no head branch or owner"
 [ "$pr_number" = "$pr" ] || die 2 "gh answered for PR #$pr_number, not #$pr"
 [ "$pr_state" = OPEN ] || die 2 "PR #$pr is $pr_state, not OPEN"
 [ "$pr_draft" = false ] || die 2 "PR #$pr is a draft"
@@ -217,19 +226,18 @@ esac
 
 # --- 4. Merge in a throwaway worktree ----------------------------------------
 make_worktree "$base_sha"
-# The local merge commit is never pushed; only its tree matters. Use the
-# caller's identity when there is one so host git policy sees a real owner.
-merge_git=(git -C "$merge_wt" -c commit.gpgsign=false)
-if ! git -C "$merge_wt" var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
-  merge_git+=(-c user.name=hostctl-merge-pr -c user.email=hostctl-merge-pr@example.invalid)
-fi
-if ! "${merge_git[@]}" merge -q --no-ff --no-edit "$head_sha" >/dev/null 2>&1; then
+# This merge commit is the commit that lands on main, so it carries the
+# caller's own identity and the conventional GitHub merge message.
+git -C "$merge_wt" var GIT_COMMITTER_IDENT >/dev/null 2>&1 \
+  || die 2 "git has no committer identity here; set user.name and user.email"
+if ! git -C "$merge_wt" merge -q --no-ff \
+  -m "Merge pull request #$pr from $head_owner/$head_name" -m "$pr_title" "$head_sha" >/dev/null 2>&1; then
   if [ -n "$(git -C "$merge_wt" diff --name-only --diff-filter=U)" ]; then
     die 2 "PR #$pr conflicts with main at ${base_sha:0:7}; merge main into the branch first"
   fi
   die 2 "could not merge PR #$pr into main at ${base_sha:0:7}"
 fi
-tested_tree="$(git -C "$merge_wt" rev-parse 'HEAD^{tree}')"
+tested_sha="$(git -C "$merge_wt" rev-parse 'HEAD^{commit}')"
 
 # --- 5. make ci on the merge -------------------------------------------------
 ci_ok=0
@@ -250,26 +258,43 @@ say "make ci passed"
 post_status "$head_sha" success \
   || die 1 "could not post the $status_context status on ${head_sha:0:7}; not merging"
 
-# --- 6. Merge only if main is still the tested base --------------------------
+# --- 6. Land the tested commit, only as a fast-forward of the tested base ---
 now_main="$(fetch_main)" || die 2 "could not re-fetch origin/main; not merging"
 [ "$now_main" = "$base_sha" ] \
   || die 2 "main moved from ${base_sha:0:7} to ${now_main:0:7}; rerun"
 
 if [ "$dry_run" -eq 1 ]; then
-  say "dry-run: would run gh pr merge $pr --merge --match-head-commit $head_sha"
+  say "dry-run: would push the tested merge ${tested_sha:0:7} to main (fast-forward of ${base_sha:0:7})"
   exit 0
 fi
-gh pr merge "$pr" --merge --match-head-commit "$head_sha" || die 1 "gh pr merge failed for PR #$pr"
-
-# --- 7. Record the result on main only if it is the tested tree --------------
-merge_commit="$(gh pr view "$pr" --json mergeCommit --jq '.mergeCommit.oid')" \
-  || die 3 "merged, but could not read PR #$pr's merge commit; main's tree is not verified; run make main-check next"
-fetch_main >/dev/null || die 3 "merged, but could not re-fetch main; main's tree is not verified; run make main-check next"
-merged_tree="$(git rev-parse --verify -q "${merge_commit}^{tree}")" \
-  || die 3 "merged, but merge commit ${merge_commit:0:7} is not in the fetched history; main's tree is not verified; run make main-check next"
-if [ "$merged_tree" != "$tested_tree" ]; then
-  die 3 "merged, but main's tree is not the tested tree (merge commit ${merge_commit:0:7}); run make main-check next"
+# A plain push: the remote accepts it only as a fast-forward of main, so a main
+# that moved after the check above rejects it and nothing lands.
+if ! git push -q origin "$tested_sha:refs/heads/main"; then
+  now_main="$(fetch_main)" || die 1 "push of ${tested_sha:0:7} to main failed and main could not be re-fetched; nothing is known to have merged"
+  if [ "$now_main" != "$tested_sha" ]; then
+    if [ "$now_main" != "$base_sha" ]; then
+      die 2 "main moved from ${base_sha:0:7} to ${now_main:0:7}; push rejected, nothing merged; rerun"
+    fi
+    die 1 "push of ${tested_sha:0:7} to main failed; nothing merged"
+  fi
+  warn "push reported failure, but main is the tested merge ${tested_sha:0:7}"
 fi
-post_status "$merge_commit" success \
-  || die 3 "merged, but could not post the $status_context status on merge commit ${merge_commit:0:7}; run make main-check next"
-say "merged PR #$pr as ${merge_commit:0:7}; recorded $status_context success on it"
+
+# --- 7. Record the result on the landed commit ------------------------------
+landed="$(fetch_main)" \
+  || die 3 "pushed ${tested_sha:0:7}, but could not re-fetch main to confirm it; run make main-check next"
+[ "$landed" = "$tested_sha" ] \
+  || die 3 "pushed ${tested_sha:0:7}, but origin/main is ${landed:0:7}, not the pushed commit; run make main-check next"
+post_status "$tested_sha" success \
+  || die 3 "merged as ${tested_sha:0:7}, but could not post the $status_context status on it; run make main-check next"
+say "merged PR #$pr as ${tested_sha:0:7}; recorded $status_context success on it"
+
+merged_state=""
+for _ in 1 2 3 4 5; do
+  merged_state="$(gh pr view "$pr" --json state --jq '.state' 2>/dev/null || true)"
+  [ "$merged_state" = MERGED ] && break
+  sleep 2
+done
+if [ "$merged_state" != MERGED ]; then
+  say "note: GitHub does not show PR #$pr as MERGED yet (state: ${merged_state:-unknown}); the merge did land on main as ${tested_sha:0:7}"
+fi
