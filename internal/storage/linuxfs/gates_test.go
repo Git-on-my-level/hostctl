@@ -755,35 +755,24 @@ func TestProcHidesProcesses(t *testing.T) {
 	}
 }
 
-func TestHidepidWithoutPtraceRefusesScanAndCapabilities(t *testing.T) {
-	hidden := "22 1 0:21 / /proc rw - proc proc rw,hidepid=invisible\n"
-	initial := "         0          0 4294967295\n"
-	nested := "         0     100000      65536\n"
+func TestHidepidRefusesScanAndCapabilities(t *testing.T) {
 	for name, tc := range map[string]struct {
-		status, uidMap string
-		safe           bool
+		mountinfo string
+		readErr   error
+		safe      bool
 	}{
-		"unprivileged":                  {"Name:\thostctl\nCapEff:\t0000000000000000\n", initial, false},
-		"cap_sys_ptrace initial userns": {"Name:\thostctl\nCapEff:\t0000000000080000\n", initial, true},
-		"cap_sys_ptrace nested userns":  {"Name:\thostctl\nCapEff:\t0000000000080000\n", nested, false},
-		"cap_sys_ptrace unreadable map": {"Name:\thostctl\nCapEff:\t0000000000080000\n", "", false},
-		"missing CapEff":                {"Name:\thostctl\n", initial, false},
-		"malformed CapEff":              {"CapEff:\tzz\n", initial, false},
+		"unrestricted":      {"22 1 0:21 / /proc rw - proc proc rw\n", nil, true},
+		"hidepid invisible": {"22 1 0:21 / /proc rw - proc proc rw,hidepid=invisible\n", nil, false},
+		"hidepid with gid":  {"22 1 0:21 / /proc rw - proc proc rw,hidepid=2,gid=10\n", nil, false},
+		"unreadable":        {"", os.ErrPermission, false},
+		"no procfs mounted": {"22 1 0:21 / /proc rw - tmpfs tmpfs rw\n", nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := closedWorldAdapter(t)
 			a.ProcVisibility = nil
 			a.ReadProcFile = func(path string) ([]byte, error) {
-				switch path {
-				case "/proc/self/mountinfo":
-					return []byte(hidden), nil
-				case "/proc/self/status":
-					return []byte(tc.status), nil
-				case "/proc/self/uid_map":
-					if tc.uidMap == "" {
-						return nil, os.ErrPermission
-					}
-					return []byte(tc.uidMap), nil
+				if path == "/proc/self/mountinfo" {
+					return []byte(tc.mountinfo), tc.readErr
 				}
 				return nil, os.ErrNotExist
 			}
@@ -806,20 +795,5 @@ func TestRealProcVisibilityCheckRuns(t *testing.T) {
 	a := requireRealProc(t)
 	if err := a.procVisibility(); err != nil {
 		t.Fatalf("real visibility check failed on an unrestricted /proc: %v", err)
-	}
-}
-
-func TestInitialUserNamespace(t *testing.T) {
-	for raw, want := range map[string]bool{
-		"         0          0 4294967295\n": true,
-		"0 0 4294967295":                     true,
-		"0 100000 65536\n":                   false,
-		"0 0 4294967295\n1000 1000 1\n":      false,
-		"0 0 1000":                           false,
-		"":                                   false,
-	} {
-		if got := initialUserNamespace([]byte(raw)); got != want {
-			t.Errorf("%q: got %v want %v", raw, got, want)
-		}
 	}
 }

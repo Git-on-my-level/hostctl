@@ -304,9 +304,11 @@ func (a *Adapter) probeNow() time.Time {
 }
 
 // procVisibility proves that listing /proc names every process. A procfs
-// mounted with hidepid (noaccess, invisible or ptraceable) omits or hides
-// other users' processes from a caller without CAP_SYS_PTRACE, so an empty
-// answer from such a view means "did not look", not "nothing is using this".
+// mounted with hidepid (noaccess, invisible or ptraceable) hides or omits
+// processes the caller cannot ptrace. Whether a capability lifts that for
+// every process depends on user-namespace ancestry that procfs files cannot
+// prove, so any hidepid restriction makes the view incomplete: an empty
+// answer from it means "did not look", not "nothing is using this".
 func (a *Adapter) procVisibility() error {
 	if a.ProcVisibility != nil {
 		return a.ProcVisibility()
@@ -319,45 +321,11 @@ func (a *Adapter) procVisibility() error {
 	if err != nil {
 		return &procProbeError{detail: err.Error()}
 	}
-	if !restricted {
-		return nil
-	}
-	status, err := a.readProcFile("/proc/self/status")
-	if err != nil {
-		return newProcProbeError(fmt.Sprintf("could not read this process's capabilities: %v", err), err)
-	}
-	privileged, err := hasCapability(status, capSysPtrace)
-	if err != nil {
-		return &procProbeError{detail: err.Error()}
-	}
-	if !privileged {
-		return &procProbeError{detail: "/proc is mounted with hidepid and this process lacks CAP_SYS_PTRACE; other users' processes are not visible"}
-	}
-	// The kernel checks CAP_SYS_PTRACE against each target's user namespace.
-	// A capability held in a nested user namespace does not reach processes
-	// outside it, so the bypass counts only in the initial user namespace.
-	uidMap, err := a.readProcFile("/proc/self/uid_map")
-	if err != nil {
-		return newProcProbeError(fmt.Sprintf("could not read this process's user namespace mapping: %v", err), err)
-	}
-	if !initialUserNamespace(uidMap) {
-		return &procProbeError{detail: "/proc is mounted with hidepid and CAP_SYS_PTRACE is held only in a nested user namespace; processes outside it are not visible"}
+	if restricted {
+		return &procProbeError{detail: "/proc is mounted with hidepid; processes this caller cannot ptrace are not visible"}
 	}
 	return nil
 }
-
-// initialUserNamespace reports whether a /proc/self/uid_map is the identity
-// map of the initial user namespace: exactly one full-range 0 0 4294967295.
-func initialUserNamespace(uidMap []byte) bool {
-	lines := strings.Split(strings.TrimSpace(string(uidMap)), "\n")
-	if len(lines) != 1 {
-		return false
-	}
-	fields := strings.Fields(lines[0])
-	return len(fields) == 3 && fields[0] == "0" && fields[1] == "0" && fields[2] == "4294967295"
-}
-
-const capSysPtrace = 19
 
 // procHidesProcesses reads the topmost procfs mounted at /proc and reports
 // whether its hidepid option restricts what an unprivileged caller sees.
@@ -396,22 +364,6 @@ func procHidesProcesses(mountinfo []byte) (bool, error) {
 		return false, fmt.Errorf("no procfs is mounted at %s in this mount namespace", procPath)
 	}
 	return restricted, nil
-}
-
-// hasCapability reads the effective capability set from /proc/self/status.
-func hasCapability(status []byte, capability uint) (bool, error) {
-	for _, line := range strings.Split(string(status), "\n") {
-		value, ok := strings.CutPrefix(line, "CapEff:")
-		if !ok {
-			continue
-		}
-		mask, err := strconv.ParseUint(strings.TrimSpace(value), 16, 64)
-		if err != nil {
-			return false, fmt.Errorf("malformed CapEff in /proc/self/status")
-		}
-		return mask&(1<<capability) != 0, nil
-	}
-	return false, fmt.Errorf("/proc/self/status has no CapEff line")
 }
 
 // exitSettle bounds how long the scan waits for a process that looks like it
@@ -566,7 +518,7 @@ func linuxOpenHandleConstraint() contract.Constraint {
 		"directory_scope": "whole_subtree",
 		"process_scope":   "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_unreadable_pids_refuse",
 		"path_namespace":  "paths_as_resolved_in_hostctl_mount_namespace",
-		"proc_visibility": "hidepid_restricted_proc_refuses_unless_CAP_SYS_PTRACE_in_initial_user_namespace",
+		"proc_visibility": "hidepid_restricted_proc_refuses",
 		"failure_mode":    "closed",
 	}, "implementation", "linux-proc-open-handle@5", "guarantee")
 }
