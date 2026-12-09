@@ -15,9 +15,21 @@ import (
 	"time"
 
 	"hostctl/internal/contract"
+	"hostctl/internal/storage/procclaims/proctest"
 	"hostctl/internal/vcs"
 	vcsgit "hostctl/internal/vcs/git"
 )
+
+// newQuiet is New with a closed-world process table, for tests whose subject
+// is not the live process table: the claim scan runs unchanged over a table
+// that holds only a process rooted at "/". The live table is exercised by the
+// tests that build a real holder (a child's working directory or an open
+// descriptor) and assert only that it refuses, which holds on any host.
+func newQuiet() *Adapter {
+	a := New()
+	a.UseProcessTable(proctest.Quiet())
+	return a
+}
 
 type applyRunnerFunc func(context.Context, string, ...string) (ApplyProbeOutput, error)
 
@@ -27,7 +39,7 @@ func (f applyRunnerFunc) Run(ctx context.Context, name string, args ...string) (
 
 func TestOpenHandleProbeSelectsFileAndDirectoryLsofModes(t *testing.T) {
 	var calls [][]string
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(_ context.Context, _ string, args ...string) (ApplyProbeOutput, error) {
 		calls = append(calls, append([]string(nil), args...))
 		return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
@@ -49,7 +61,7 @@ func TestOpenHandleProbeSelectsFileAndDirectoryLsofModes(t *testing.T) {
 func TestOpenHandleProbeSkipsRecursiveLsofOnEmptyDirectory(t *testing.T) {
 	empty := t.TempDir()
 	var calls [][]string
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(_ context.Context, _ string, args ...string) (ApplyProbeOutput, error) {
 		calls = append(calls, append([]string(nil), args...))
 		return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
@@ -78,7 +90,7 @@ func TestLsofDirectoryFlagUsageErrorOnRegularFileIsNeverSafe(t *testing.T) {
 	if err == nil || out.ExitCode != 1 || !strings.Contains(string(out.Stderr), "not a directory") {
 		t.Fatalf("lsof +D regular file = exit %d stderr=%q err=%v", out.ExitCode, out.Stderr, err)
 	}
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(context.Context, string, ...string) (ApplyProbeOutput, error) {
 		return out, err
 	})
@@ -94,7 +106,7 @@ func TestLsofClosedRegularFileAndDirectoryAreBothProvenClear(t *testing.T) {
 	if err := os.WriteFile(file, []byte("closed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := New()
+	a := newQuiet()
 	if verdict := a.probeOpenHandles(file, false); !verdict.Safe || verdict.Code != "open_handle_probe_clear" {
 		t.Fatalf("closed regular file verdict = %+v", verdict)
 	}
@@ -146,7 +158,7 @@ func TestOpenHandleProbeFailuresAreClosedAndDistinct(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			a := New()
+			a := newQuiet()
 			a.Timeout = time.Millisecond
 			a.ApplyRunner = test.run
 			verdict := a.probeOpenHandles("/tmp/closed", false)
@@ -162,7 +174,7 @@ func TestApplySafetyRejectsMissingGitAfterClearOpenHandleProbe(t *testing.T) {
 	if err := os.WriteFile(target, []byte("closed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(_ context.Context, name string, _ ...string) (ApplyProbeOutput, error) {
 		if name == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
@@ -180,7 +192,7 @@ func TestApplySafetyRejectsTrackedContent(t *testing.T) {
 	gitRun(t, repo, "add", ".gitignore", "tracked/file.txt")
 	// This test targets Git's tracked-content gate. External indexers can open
 	// a fresh fixture and make the independent handle gate run first.
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
 		if name == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("fixture has no open handles")
@@ -251,7 +263,7 @@ func TestApplySafetyIgnoredAllowlistAndCredentialGates(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			repo := newGitProbeFixture(t, test.path, test.content, test.ignore)
-			verdict := New().ProbeApplySafety(filepath.Join(repo, strings.Split(test.path, "/")[0]))
+			verdict := newQuiet().ProbeApplySafety(filepath.Join(repo, strings.Split(test.path, "/")[0]))
 			if verdict.Safe != test.safe || (!test.safe && verdict.Code != test.wantCode) {
 				t.Fatalf("verdict = %+v, want safe=%v code=%s", verdict, test.safe, test.wantCode)
 			}
@@ -470,7 +482,7 @@ func TestVersionedVirtualenvToolFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeVenv(t, repo)
-		verdict := New().ProbeApplySafety(filepath.Join(repo, "work"))
+		verdict := newQuiet().ProbeApplySafety(filepath.Join(repo, "work"))
 		if !verdict.Safe {
 			t.Fatalf("git listing: %+v", verdict)
 		}
@@ -634,10 +646,10 @@ func TestVendoredActionlintAndStagedNode(t *testing.T) {
 		if err := os.WriteFile(node, fat, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if verdict := New().ProbeApplySafety(filepath.Join(repo, ".bin")); !verdict.Safe {
+		if verdict := newQuiet().ProbeApplySafety(filepath.Join(repo, ".bin")); !verdict.Safe {
 			t.Fatalf("git actionlint: %+v", verdict)
 		}
-		if verdict := New().ProbeApplySafety(filepath.Join(repo, "Desktop")); !verdict.Safe {
+		if verdict := newQuiet().ProbeApplySafety(filepath.Join(repo, "Desktop")); !verdict.Safe {
 			t.Fatalf("git node: %+v", verdict)
 		}
 	})
@@ -1119,7 +1131,7 @@ func TestAnxImportInventoryStaysVetoed(t *testing.T) {
 func TestWorktreeApplySafetyRequiresLiveCleanRegisteredRemoteContainedState(t *testing.T) {
 	requireDarwinProbeTools(t)
 	worktree := newLinkedWorktreeProbeFixture(t)
-	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); !verdict.Safe || verdict.Code != "worktree_apply_safety_complete" {
+	if verdict := newQuiet().ProbeWorktreeApplySafety(worktree, "origin"); !verdict.Safe || verdict.Code != "worktree_apply_safety_complete" {
 		t.Fatalf("safe linked worktree verdict = %+v", verdict)
 	}
 
@@ -1127,7 +1139,7 @@ func TestWorktreeApplySafetyRequiresLiveCleanRegisteredRemoteContainedState(t *t
 	if err := os.WriteFile(untracked, []byte("unique"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe || verdict.Code != "worktree_not_clean" {
+	if verdict := newQuiet().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe || verdict.Code != "worktree_not_clean" {
 		t.Fatalf("untracked linked worktree verdict = %+v", verdict)
 	}
 }
@@ -1146,16 +1158,16 @@ func TestJudgedWorktreeApplySafetyRetainsUniqueIgnoredDraftsAndCredentials(t *te
 	if err := os.WriteFile(filepath.Join(worktree, ".issue-drafts", "pr.md"), []byte("draft"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe {
+	if verdict := newQuiet().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe {
 		t.Fatalf("mechanical probe should still refuse this leftover: %+v", verdict)
 	}
-	if verdict := New().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
+	if verdict := newQuiet().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe || verdict.Code != "ignored_content_not_allowlisted" {
 		t.Fatalf("judged probe waived unique ignored drafts: %+v", verdict)
 	}
 	if err := os.WriteFile(filepath.Join(worktree, ".env"), []byte("TOKEN=x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if verdict := New().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+	if verdict := newQuiet().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe || verdict.Code != "ignored_credential_marker" {
 		t.Fatalf("judged probe dropped credential gate: %+v", verdict)
 	}
 }
@@ -1192,7 +1204,7 @@ func TestWorktreeApplySafetyRefusesContentPatchSalvageCannotPreserve(t *testing.
 				t.Fatal(err)
 			}
 			for _, judged := range []bool{false, true} {
-				verdict := New().probeWorktreeSafety(context.Background(), worktree, "origin", judged)
+				verdict := newQuiet().probeWorktreeSafety(context.Background(), worktree, "origin", judged)
 				if verdict.Safe || verdict.Code != "worktree_patch_not_preservable" {
 					t.Fatalf("judged=%v: unsupported content admitted: %+v", judged, verdict)
 				}
@@ -1213,14 +1225,14 @@ func TestWorktreeApplySafetyChecksAdministrativeDirectoryHandles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer handle.Close()
-	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe || verdict.Code != "worktree_admin_open_handle_present" {
+	if verdict := newQuiet().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe || verdict.Code != "worktree_admin_open_handle_present" {
 		t.Fatalf("administrative handle verdict = %+v", verdict)
 	}
 }
 
 func TestWorktreeApplySafetyRefusesOrdinaryDirectory(t *testing.T) {
 	requireDarwinProbeTools(t)
-	if verdict := New().ProbeWorktreeApplySafety(t.TempDir(), "origin"); verdict.Safe || verdict.Code != "worktree_not_registered" {
+	if verdict := newQuiet().ProbeWorktreeApplySafety(t.TempDir(), "origin"); verdict.Safe || verdict.Code != "worktree_not_registered" {
 		t.Fatalf("ordinary directory verdict = %+v", verdict)
 	}
 }
@@ -1230,7 +1242,7 @@ func TestLeftoverWorktreeApplySafetyAcceptsGitdirFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(leftover, ".git"), []byte("gitdir: /missing-admin\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(context.Context, string, ...string) (ApplyProbeOutput, error) {
 		return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
 	})
@@ -1245,7 +1257,7 @@ func TestLeftoverWorktreeApplySafetyRefusesNestedClone(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	verdict := New().ProbeLeftoverWorktreeApplySafety(clone)
+	verdict := newQuiet().ProbeLeftoverWorktreeApplySafety(clone)
 	if verdict.Safe || verdict.Code != "worktree_not_leftover" {
 		t.Fatalf("nested clone leftover verdict = %+v", verdict)
 	}
@@ -1339,7 +1351,7 @@ func TestApplySafetyProbesInsideAnIgnoredDirectoryGitWouldNotDescend(t *testing.
 			if err := os.WriteFile(filepath.Join(vendored, test.nested), []byte(test.content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			verdict := New().ProbeApplySafety(filepath.Join(repo, ".build"))
+			verdict := newQuiet().ProbeApplySafety(filepath.Join(repo, ".build"))
 			if verdict.Safe != test.safe || (!test.safe && verdict.Code != test.wantCode) {
 				t.Fatalf("verdict = %+v, want safe=%v code=%s", verdict, test.safe, test.wantCode)
 			}
@@ -1377,7 +1389,7 @@ func TestUnreadableIgnoredFilePassesButAnUnwalkableSubtreeDoesNot(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer os.Chmod(file, 0o600)
-	if verdict := New().ProbeApplySafety(filepath.Join(repo, ".build")); !verdict.Safe {
+	if verdict := newQuiet().ProbeApplySafety(filepath.Join(repo, ".build")); !verdict.Safe {
 		t.Fatalf("unreadable ignored file still blocks reclaim: %+v", verdict)
 	}
 
@@ -1432,7 +1444,7 @@ func TestClassApplyCapabilityProjectionFollowsToolProbeState(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			a := New()
+			a := newQuiet()
 			a.ApplyToolProbe = test.probe
 			if test.timeout != 0 {
 				a.Timeout = test.timeout
@@ -1452,7 +1464,7 @@ func TestClassApplyCapabilityProjectionFollowsToolProbeState(t *testing.T) {
 func TestDarwinHostApplyToolsProduceSupportedCapability(t *testing.T) {
 	requireDarwinProbeTools(t)
 	now := time.Now().UTC()
-	capability := New().applyCapability(now)
+	capability := newQuiet().applyCapability(now)
 	if capability.Status != "supported" || !capability.Executable || capability.ProbeState != "complete" {
 		t.Fatalf("current Darwin apply tool capability = %+v", capability)
 	}
@@ -1466,7 +1478,7 @@ func TestProbeApplyToolsDoesNotRequirePATHGit(t *testing.T) {
 	requireDarwinProbeTools(t)
 	t.Setenv("PATH", t.TempDir())
 	now := time.Now().UTC()
-	capability := New().applyCapability(now)
+	capability := newQuiet().applyCapability(now)
 	if capability.Status != "supported" || !capability.Executable || capability.ProbeState != "complete" {
 		t.Fatalf("PATH without git made apply unavailable: %+v", capability)
 	}
@@ -1475,11 +1487,11 @@ func TestProbeApplyToolsDoesNotRequirePATHGit(t *testing.T) {
 func TestProbeApplySafetyAllowsRegisteredLinkedWorktree(t *testing.T) {
 	requireDarwinProbeTools(t)
 	main, linked := linkedWorktreeFixture(t)
-	verdict := New().ProbeApplySafety(linked)
+	verdict := newQuiet().ProbeApplySafety(linked)
 	if !verdict.Safe || verdict.Code != "apply_safety_worktree_destroy" {
 		t.Fatalf("linked worktree verdict = %+v", verdict)
 	}
-	verdict = New().ProbeApplySafety(main)
+	verdict = newQuiet().ProbeApplySafety(main)
 	if verdict.Safe || verdict.Code != "git_repository_root_target" {
 		t.Fatalf("primary checkout verdict = %+v", verdict)
 	}
@@ -1498,7 +1510,7 @@ func TestProbeApplySafetyRejectsSpotlessWorktreeWithPausedOperation(t *testing.T
 	if status := strings.TrimSpace(gitOutput(t, linked, "status", "--porcelain=v1")); status != "" {
 		t.Fatalf("precondition: paused-operation fixture must look clean, got %q", status)
 	}
-	verdict := New().ProbeApplySafety(linked)
+	verdict := newQuiet().ProbeApplySafety(linked)
 	if verdict.Safe || verdict.Code != "vcs_clean_recheck_failed" || !strings.Contains(verdict.Detail, "operation is paused") || !strings.Contains(verdict.Detail, "rebase-merge") {
 		t.Fatalf("paused operation verdict = %+v", verdict)
 	}
@@ -1521,7 +1533,7 @@ func TestProbeApplySafetyRejectsSpotlessWorktreeWithPrivateRef(t *testing.T) {
 	if status := strings.TrimSpace(gitOutput(t, linked, "status", "--porcelain=v1")); status != "" {
 		t.Fatalf("precondition: private-ref fixture must look clean, got %q", status)
 	}
-	verdict := New().ProbeApplySafety(linked)
+	verdict := newQuiet().ProbeApplySafety(linked)
 	if verdict.Safe || verdict.Code != "vcs_clean_recheck_failed" || !strings.Contains(verdict.Detail, "private refs under refs/rewritten") {
 		t.Fatalf("worktree-private ref verdict = %+v", verdict)
 	}
@@ -1560,7 +1572,7 @@ func TestProbeApplySafetyRejectsIgnoredCredentialInWholeWorktree(t *testing.T) {
 	if out, err := commit.CombinedOutput(); err != nil {
 		t.Fatalf("commit: %v: %s", err, out)
 	}
-	verdict := New().ProbeApplySafety(linked)
+	verdict := newQuiet().ProbeApplySafety(linked)
 	if verdict.Safe || (verdict.Code != "ignored_credential_marker" && verdict.Code != "ignored_content_not_allowlisted") || !strings.Contains(verdict.Detail, ".env") {
 		t.Fatalf("ignored credential verdict = %+v", verdict)
 	}
@@ -1578,11 +1590,11 @@ func TestProbeApplySafetyInnerCompilerOutputIgnoresSiblingCheckoutMarker(t *test
 	if err := os.MkdirAll(filepath.Join(repo, ".build", "release"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	whole := New().ProbeApplySafety(filepath.Join(repo, ".build"))
+	whole := newQuiet().ProbeApplySafety(filepath.Join(repo, ".build"))
 	if whole.Safe || whole.Code != "ignored_credential_marker" {
 		t.Fatalf("whole .build must still refuse the checkout marker: %+v", whole)
 	}
-	inner := New().ProbeApplySafety(filepath.Join(repo, ".build", "debug"))
+	inner := newQuiet().ProbeApplySafety(filepath.Join(repo, ".build", "debug"))
 	if !inner.Safe {
 		t.Fatalf("inner compiler output was blocked by a sibling checkout marker: %+v", inner)
 	}
@@ -1597,11 +1609,11 @@ func TestProbeApplySafetyInnerCompilerOutputRefusesOwnCredentialMarker(t *testin
 	if err := os.MkdirAll(filepath.Join(repo, ".build", "release"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	debug := New().ProbeApplySafety(filepath.Join(repo, ".build", "debug"))
+	debug := newQuiet().ProbeApplySafety(filepath.Join(repo, ".build", "debug"))
 	if debug.Safe || debug.Code != "ignored_credential_marker" {
 		t.Fatalf("credential inside compiler output was not refused: %+v", debug)
 	}
-	release := New().ProbeApplySafety(filepath.Join(repo, ".build", "release"))
+	release := newQuiet().ProbeApplySafety(filepath.Join(repo, ".build", "release"))
 	if !release.Safe {
 		t.Fatalf("sibling compiler output was blocked by another candidate's marker: %+v", release)
 	}
@@ -1617,11 +1629,11 @@ func TestProbeApplySafetyInnerCompilerOutputRefusesTrackedContent(t *testing.T) 
 		t.Fatal(err)
 	}
 	gitRun(t, repo, "add", "-f", ".build/debug/a.o")
-	debug := New().ProbeApplySafety(filepath.Join(repo, ".build", "debug"))
+	debug := newQuiet().ProbeApplySafety(filepath.Join(repo, ".build", "debug"))
 	if debug.Safe || debug.Code != "tracked_content_present" {
 		t.Fatalf("tracked inner compiler output was not refused: %+v", debug)
 	}
-	release := New().ProbeApplySafety(filepath.Join(repo, ".build", "release"))
+	release := newQuiet().ProbeApplySafety(filepath.Join(repo, ".build", "release"))
 	if !release.Safe {
 		t.Fatalf("tracked content poisoned an unrelated sibling compiler output: %+v", release)
 	}
@@ -1805,7 +1817,7 @@ func TestLargeIgnoredTreeUsesShallowDirectoryProofAndKeepsCredentialGate(t *test
 	if !errors.Is(err, boundedexec.ErrOutputLimit) {
 		t.Fatalf("fixture must exceed output bound: %v", err)
 	}
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
 		if name == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
@@ -1828,7 +1840,7 @@ func TestNestedGeneratedDirectoryUsesBoundedLeavesAndKeepsCredentialGate(t *test
 	repo := newGitProbeFixture(t, ".build/arm64/debug/ModuleCache/object.o", "generated", ".build/\n")
 	target := filepath.Join(repo, ".build", "arm64", "debug", "ModuleCache")
 	runner := ExecApplyProbeRunner{}
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
 		if name == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
@@ -1856,7 +1868,7 @@ func TestGeneratedDirectoryProofDoesNotSerializeIgnoredLeaves(t *testing.T) {
 	target := filepath.Join(repo, ".build", "arm64-apple-macosx", "debug")
 	runner := ExecApplyProbeRunner{}
 	var ignoredLeafListing bool
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
 		if name == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
@@ -1891,7 +1903,7 @@ func TestGeneratedDirectoryProofDoesNotSerializeIgnoredLeaves(t *testing.T) {
 func TestGeneratedDirectoryRejectsUnignoredContent(t *testing.T) {
 	repo := newGitProbeFixture(t, ".build/kept.txt", "mutable", ".build/*\n!.build/kept.txt\n")
 	runner := ExecApplyProbeRunner{}
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
 		if name == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
@@ -1929,7 +1941,7 @@ func TestDependencyServiceAccountSourceModulesKeepCredentialDocumentsProtected(t
 
 func gitExit128Runner(t *testing.T, failGit bool, gitErr error, gitStderr string) *Adapter {
 	t.Helper()
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(_ context.Context, name string, _ ...string) (ApplyProbeOutput, error) {
 		if name == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
@@ -1996,7 +2008,7 @@ func TestSwiftBuildCacheKeepsCredentialMarker(t *testing.T) {
 }
 
 func TestApplyCapabilityRefusesIncompleteProcessMetadata(t *testing.T) {
-	a := New()
+	a := newQuiet()
 	a.ApplyToolProbe = func(context.Context, string) error { return nil }
 	a.processClaims = func(_ context.Context, target string) (bool, error) {
 		if target != "" {

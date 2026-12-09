@@ -39,7 +39,7 @@ func writeFixtureFile(t *testing.T, path, content string) {
 }
 
 func probeWithCopies(worktree string, judged bool) model.ApplySafety {
-	return New().ProbeWorktreeApplySafetyOptions(context.Background(), worktree, model.WorktreeSafetyOptions{Remote: "origin", Judged: judged, IgnoredCopiesOfPrimary: true})
+	return newQuiet().ProbeWorktreeApplySafetyOptions(context.Background(), worktree, model.WorktreeSafetyOptions{Remote: "origin", Judged: judged, IgnoredCopiesOfPrimary: true})
 }
 
 func TestIgnoredCredentialIdenticalToPrimaryDoesNotKeepWorktree(t *testing.T) {
@@ -48,7 +48,7 @@ func TestIgnoredCredentialIdenticalToPrimaryDoesNotKeepWorktree(t *testing.T) {
 	writeFixtureFile(t, filepath.Join(primary, "app", ".env"), "TOKEN=shared\n")
 	writeFixtureFile(t, filepath.Join(worktree, "app", ".env"), "TOKEN=shared\n")
 
-	if verdict := New().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe || verdict.Code != "ignored_credential_marker" {
+	if verdict := newQuiet().ProbeWorktreeApplySafety(worktree, "origin"); verdict.Safe || verdict.Code != "ignored_credential_marker" {
 		t.Fatalf("without the opt-in the credential must still refuse: %+v", verdict)
 	}
 	for _, judged := range []bool{false, true} {
@@ -84,7 +84,7 @@ func TestIgnoredCredentialSymlinkOutsideTreeHoldsNothingUnique(t *testing.T) {
 	if err := os.Symlink(filepath.Join(primary, "app", ".env"), filepath.Join(worktree, "app", ".env")); err != nil {
 		t.Fatal(err)
 	}
-	if verdict := New().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe {
+	if verdict := newQuiet().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe {
 		t.Fatalf("without the opt-in a credential-named symlink must still refuse: %+v", verdict)
 	}
 	if verdict := probeWithCopies(worktree, true); !verdict.Safe {
@@ -98,7 +98,7 @@ func TestDotProfileEnvIsACredentialMarker(t *testing.T) {
 	writeFixtureFile(t, filepath.Join(worktree, "app", ".dev.env"), "API_KEY=only-here\n")
 	// A judged reclaim retains unknown ignored content. A profile env file
 	// keeps its specific credential verdict rather than an unknown-content one.
-	if verdict := New().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe || verdict.Code != "ignored_credential_marker" || !strings.Contains(verdict.Detail, ".dev.env") {
+	if verdict := newQuiet().ProbeJudgedWorktreeApplySafety(worktree); verdict.Safe || verdict.Code != "ignored_credential_marker" || !strings.Contains(verdict.Detail, ".dev.env") {
 		t.Fatalf("judged probe did not protect app/.dev.env: %+v", verdict)
 	}
 	writeFixtureFile(t, filepath.Join(primary, "app", ".dev.env"), "API_KEY=only-here\n")
@@ -364,7 +364,7 @@ func TestIgnoredLargeIndependentCopyPassesFullWorktreeGate(t *testing.T) {
 }
 
 func TestIgnoredCopyCapabilityDescribesBoundAndStableReferenceProof(t *testing.T) {
-	capability := New().worktreeReclaimCapability(time.Now())
+	capability := newQuiet().worktreeReclaimCapability(time.Now())
 	proof := capability.Constraints["ignored_copies_of_primary"]
 	if proof.Evidence == nil || *proof.Evidence != "darwin-ignored-copies-of-primary@2" {
 		t.Fatalf("stale copy assurance: %+v", proof)
