@@ -517,6 +517,11 @@ class MergePRTests(unittest.TestCase):
         self.write_scenario(status_read_fails=True)
         self.assertEqual(self.run_script("--main-status").returncode, 1)
 
+    def test_no_environment_variable_selects_the_make_binary(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn("HOSTCTL_MERGE_MAKE", text)
+        self.assertIn('make_bin="make"', text)
+
 
 if __name__ == "__main__":
     unittest.main()

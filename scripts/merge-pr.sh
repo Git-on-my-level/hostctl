@@ -36,9 +36,8 @@
 #
 # Settings: HOSTCTL_MERGE_WORKTREE_DIR is where the throwaway worktree and its
 # log go (default $TMPDIR, else /tmp); set it on hosts whose git only allows
-# linked worktrees under a managed root. HOSTCTL_MERGE_MAKE names the make
-# binary and exists for tests only. No flag or variable selects a target other
-# than `ci`.
+# linked worktrees under a managed root. No flag or variable selects the make
+# binary or a target other than `ci`; tests put a fake make first on PATH.
 set -euo pipefail
 
 status_context="hostctl/make-ci"
@@ -106,7 +105,7 @@ fi
 # Never let the caller's make invocation leak into `make ci`: `make merge-pr
 # PR=1 GO=true` would otherwise pass every Go step through MAKEFLAGS.
 unset MAKEFLAGS MFLAGS MAKEOVERRIDES MAKELEVEL GNUMAKEFLAGS GO CONTAINER GOFLAGS
-make_bin="${HOSTCTL_MERGE_MAKE:-make}"
+make_bin="make"
 description=""
 
 post_status() { # post_status <sha> <state>; uses $description
@@ -171,11 +170,16 @@ if [ "$check_main" -eq 1 ]; then
   if run_ci main "main ${main_sha:0:7}"; then
     post_status "$main_sha" success \
       || die 1 "make ci passed on main ${main_sha:0:7}, but the $status_context status could not be posted"
-    say "make ci passed on main ${main_sha:0:7}; recorded $status_context success"
+    if [ "$dry_run" -eq 1 ]; then
+      say "make ci passed on main ${main_sha:0:7}; dry-run, nothing recorded"
+    else
+      say "make ci passed on main ${main_sha:0:7}; recorded $status_context success"
+    fi
     exit 0
   fi
   post_status "$main_sha" failure \
     || die 1 "make ci FAILED on main ${main_sha:0:7}, and the failure status could not be posted (log: $log_file)"
+  [ "$dry_run" -eq 1 ] && die 1 "make ci FAILED on main ${main_sha:0:7}; dry-run, nothing recorded (log: $log_file)"
   die 1 "make ci FAILED on main ${main_sha:0:7}; recorded $status_context failure; ordinary merges are blocked until a --fixes-main PR lands (log: $log_file)"
 fi
 
