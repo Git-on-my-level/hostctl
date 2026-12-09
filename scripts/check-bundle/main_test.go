@@ -261,3 +261,11 @@ func TestDirectoryChecksEveryBundleAndFailsClosed(t *testing.T) {
 		t.Fatalf("a missing path exited %d, want 2", code)
 	}
 }
+
+// TestCommittedExampleBundlesConform checks the worked example recorded in
+// this repository, so `go test` alone notices if it stops conforming.
+func TestCommittedExampleBundlesConform(t *testing.T) {
+	if code := run([]string{filepath.Join("..", "..", "docs", "comparison")}); code != 0 {
+		t.Fatalf("the committed example bundles exited %d", code)
+	}
+}

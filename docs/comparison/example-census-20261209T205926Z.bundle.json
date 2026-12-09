@@ -1,0 +1,192 @@
+{
+  "schema_version": "1.0",
+  "milestone": "worked-example",
+  "host_id": "linux:0123456789abcdef0123456789abcdef",
+  "interval": {
+    "started_at": "2026-12-09T20:59:27Z",
+    "ended_at": "2026-12-09T20:59:27Z"
+  },
+  "hostctl": {
+    "version": "0.4.0-dev",
+    "binary_digest": "sha256:bb49a4ba29f5cf6e6a983caf0c80bbfdcb83f8901d3ee9698c817d829c8df916"
+  },
+  "adapter": {
+    "id": "storage/linux-fs",
+    "version": "0.1.0"
+  },
+  "config": {
+    "path": "/srv/example/config",
+    "commit": "52f6465e88a258c73d3c0ba9636e99115e19de5e",
+    "content_digest": "sha256:7b01d4ace2cacc4cef596f162546277967435230ae90ef217ae4419f08a0d27e",
+    "state": "ready"
+  },
+  "commands": [
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/opt/hostctl/bin/hostctl",
+        "version"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:241dbb5f2b336cce10d56763a5d2439e7f8c2499006d70b3399d24b2778099ef",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-12-09T20:59:27Z",
+        "ended_at": "2026-12-09T20:59:27Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/opt/hostctl/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/srv/example/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:19d8ff4ce906fdda6f898b6782a0356d4dbf5f1990fada67219cf179a34bb14a",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-12-09T20:59:27Z",
+        "ended_at": "2026-12-09T20:59:27Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/opt/hostctl/bin/hostctl",
+        "storage",
+        "census",
+        "--class",
+        "example-census",
+        "--config",
+        "/srv/example/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:2deff7329828da21f91503c7db8e9873592e4582007bc7a6ba05acd7ca2afacc",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-12-09T20:59:27Z",
+        "ended_at": "2026-12-09T20:59:27Z"
+      }
+    },
+    {
+      "actor": "incumbent",
+      "argv": [
+        "/usr/bin/python3",
+        "/src/hostctl/scripts/comparison/census-authority.py",
+        "/srv/example/tree"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:f89ac1eee369cda1e939db654365fcca34f3278f0e3241911ac0bc9e65f6f8f0",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-12-09T20:59:27Z",
+        "ended_at": "2026-12-09T20:59:27Z"
+      }
+    },
+    {
+      "actor": "hostctl",
+      "argv": [
+        "/opt/hostctl/bin/hostctl",
+        "storage",
+        "inventory",
+        "--config",
+        "/srv/example/config"
+      ],
+      "exit_code": 0,
+      "stdout_digest": "sha256:9391f90ae1693a4bffa3e82b53b9d4b7e4083ff0947db10da60e65e2bf687209",
+      "stderr_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interval": {
+        "started_at": "2026-12-09T20:59:27Z",
+        "ended_at": "2026-12-09T20:59:27Z"
+      }
+    }
+  ],
+  "comparison": [
+    {
+      "field": "complete",
+      "finding": "equal",
+      "hostctl_value": true,
+      "incumbent_value": true,
+      "evidence": "hostctl's /roots/0/complete and the incumbent's /complete decode to the same JSON value"
+    },
+    {
+      "field": "visited_entries",
+      "finding": "equal",
+      "hostctl_value": 3,
+      "incumbent_value": 3,
+      "evidence": "hostctl's /roots/0/visited_entries and the incumbent's /visited_entries decode to the same JSON value"
+    },
+    {
+      "field": "excluded_entries",
+      "finding": "equal",
+      "hostctl_value": 1,
+      "incumbent_value": 1,
+      "evidence": "hostctl's /roots/0/excluded_entries and the incumbent's /excluded_entries decode to the same JSON value"
+    }
+  ],
+  "evidence": {
+    "before": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the fixture tree the census walks; a read-only run must not change it",
+        "path": "/srv/example/tree",
+        "digest": "sha256:7ecdc7dbdf2d53b48ef45b046e1ae19323c532699ee414945010f93b222949c9",
+        "captured_at": "2026-12-09T20:59:27Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the fixture prescription; a read-only run must not touch it",
+        "path": "/srv/example/config",
+        "digest": "sha256:36215f711c59842a91b4bcb92900981fca36ed9e6e7b5605f09ebccd4403cbd2",
+        "captured_at": "2026-12-09T20:59:27Z"
+      }
+    ],
+    "after": [
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the fixture tree the census walks; a read-only run must not change it",
+        "path": "/srv/example/tree",
+        "digest": "sha256:7ecdc7dbdf2d53b48ef45b046e1ae19323c532699ee414945010f93b222949c9",
+        "captured_at": "2026-12-09T20:59:27Z"
+      },
+      {
+        "kind": "filesystem_snapshot",
+        "description": "the fixture prescription; a read-only run must not touch it",
+        "path": "/srv/example/config",
+        "digest": "sha256:36215f711c59842a91b4bcb92900981fca36ed9e6e7b5605f09ebccd4403cbd2",
+        "captured_at": "2026-12-09T20:59:27Z"
+      }
+    ]
+  },
+  "redactions": [
+    {
+      "field": "commands[].stdout",
+      "reason": "raw command output is digested rather than embedded so a claim about output cannot be edited without the digest moving; the bytes are in the sidecar directory named in notes",
+      "method": "digest_only"
+    },
+    {
+      "field": "commands[].stderr",
+      "reason": "as commands[].stdout",
+      "method": "digest_only"
+    },
+    {
+      "field": "evidence.before[].content, evidence.after[].content",
+      "reason": "filesystem listings, process tables, and launchd listings are digested rather than embedded",
+      "method": "digest_only"
+    }
+  ],
+  "complete": true,
+  "notes": [
+    "hostctl_binary \"/opt/hostctl/bin/hostctl\" resolved to /opt/hostctl/bin/hostctl",
+    "structural quiescence basis: Worked example in a disposable Linux container: a read-only census of a fixed fixture tree compared with an independent walk by the platform filesystem. Capacity counters of the container's filesystem move with unrelated activity and are declared volatile; the structural inventory (adapter, filesystem reference, allocation unit, device membership) must be unchanged.",
+    "structural quiescence pointers removed before digesting: /observed_at, /capacity/free_bytes, /capacity/used_bytes, /devices/*/used_bytes",
+    "structural inventory digest before=sha256:3f098915a2095b483c7f31e66b6b77677e3697d307cc8c24f2711d6f655774d9 after=sha256:3f098915a2095b483c7f31e66b6b77677e3697d307cc8c24f2711d6f655774d9",
+    "recipe /src/hostctl/docs/comparison/example-census.recipe.json sha256=sha256:3acde585b64fcbcfa3b188d91b6db3479514bb6f5bf1cff5c7eb77a7c6983c79",
+    "recipe git state: tracked and clean at record time, so its tolerances were fixed before the run",
+    "raw stdout, stderr, and evidence payloads are written next to this bundle in example-census-20261209T205926Z.bundle.raw/, one file per digest",
+    "complete = true: every recipe observation was recorded and the window held."
+  ]
+}
