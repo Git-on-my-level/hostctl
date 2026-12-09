@@ -11,18 +11,26 @@
 # Usage:
 #   scripts/merge-pr.sh [--dry-run] [--fixes-main] <PR number>
 #   scripts/merge-pr.sh --main-status
+#   scripts/merge-pr.sh [--dry-run] --check-main
+#
+# --check-main runs `make ci` on the tip of origin/main itself and records the
+# result there, so a red main is recorded red and blocks ordinary merges.
 #
 # Exit codes:
-#   0  merged (or, with --dry-run, would merge; with --main-status, main is green)
+#   0  merged (or, with --dry-run, would merge; with --main-status, main is
+#      green; with --check-main, make ci passed on main and was recorded)
 #   1  gate failed: make ci failed, a status could not be posted, or the merge
 #      call failed; nothing was merged. --main-status: no passing record.
 #   2  refused before merging (usage, PR state, conflict, red main, main moved,
-#      unreadable state). Nothing was merged.
-#   3  merged, but main's resulting tree is not proven to be the tested tree.
+#      unreadable state, worktree setup). Nothing was merged.
+#   3  merged, but main's resulting tree is not proven to be the tested tree;
+#      run `make main-check` next.
 #
-# Overrides (tests only): HOSTCTL_MERGE_MAKE names the make binary;
-# HOSTCTL_MERGE_WORKTREE_DIR is where the throwaway worktree and log go.
-# No flag or variable selects a target other than `ci`.
+# Settings: HOSTCTL_MERGE_WORKTREE_DIR is where the throwaway worktree and its
+# log go (default $TMPDIR, else /tmp); set it on hosts whose git only allows
+# linked worktrees under a managed root. HOSTCTL_MERGE_MAKE names the make
+# binary and exists for tests only. No flag or variable selects a target other
+# than `ci`.
 set -euo pipefail
 
 status_context="hostctl/make-ci"
@@ -36,19 +44,21 @@ say() { printf 'merge-pr: %s\n' "$*"; }
 warn() { printf 'merge-pr: WARNING: %s\n' "$*" >&2; }
 
 usage() {
-  printf 'usage: scripts/merge-pr.sh [--dry-run] [--fixes-main] <PR number>\n       scripts/merge-pr.sh --main-status\n' >&2
+  printf 'usage: scripts/merge-pr.sh [--dry-run] [--fixes-main] <PR number>\n       scripts/merge-pr.sh --main-status\n       scripts/merge-pr.sh [--dry-run] --check-main\n' >&2
   exit 2
 }
 
 dry_run=0
 fixes_main=0
 main_status_only=0
+check_main=0
 pr=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
     --fixes-main) fixes_main=1 ;;
     --main-status) main_status_only=1 ;;
+    --check-main) check_main=1 ;;
     -h|--help) usage ;;
     -*) printf 'merge-pr: unknown flag %s\n' "$arg" >&2; usage ;;
     *)
@@ -74,7 +84,7 @@ fetch_main() { # prints the fetched tip of origin/main
 }
 
 if [ "$main_status_only" -eq 1 ]; then
-  [ -z "$pr" ] && [ "$dry_run" -eq 0 ] && [ "$fixes_main" -eq 0 ] || usage
+  [ -z "$pr" ] && [ "$dry_run" -eq 0 ] && [ "$fixes_main" -eq 0 ] && [ "$check_main" -eq 0 ] || usage
   main_sha="$(fetch_main)" || die 1 "could not fetch origin/main"
   state="$(main_make_ci_state "$main_sha")" || die 1 "could not read the $status_context status of main at ${main_sha:0:7}"
   state="$(printf '%s\n' "$state" | head -n 1)"
@@ -85,15 +95,86 @@ if [ "$main_status_only" -eq 1 ]; then
   die 1 "main has no passing make-ci record at ${main_sha:0:7}${state:+ (recorded: $state)}"
 fi
 
-[ -n "$pr" ] || usage
-case "$pr" in
-  ''|0*|*[!0-9]*) printf 'merge-pr: PR must be a positive number, got %s\n' "$pr" >&2; usage ;;
-esac
-
 # Never let the caller's make invocation leak into `make ci`: `make merge-pr
 # PR=1 GO=true` would otherwise pass every Go step through MAKEFLAGS.
 unset MAKEFLAGS MFLAGS MAKEOVERRIDES MAKELEVEL GNUMAKEFLAGS GO CONTAINER GOFLAGS
 make_bin="${HOSTCTL_MERGE_MAKE:-make}"
+description=""
+
+post_status() { # post_status <sha> <state>; uses $description
+  if [ "$dry_run" -eq 1 ]; then
+    say "dry-run: would post $status_context=$2 on ${1:0:7}: $description"
+    return 0
+  fi
+  gh api --method POST "repos/{owner}/{repo}/statuses/$1" \
+    -f "state=$2" -f "context=$status_context" -f "description=$description" >/dev/null
+}
+
+work_parent=""
+wt_prefix=""
+merge_wt=""
+
+# Remove exactly the worktree this run created: never an empty path, never a
+# path outside the mktemp prefix. Failing to clean up beats deleting the wrong
+# directory.
+cleanup_merge_worktree() {
+  [ -n "$merge_wt" ] && [ -n "$wt_prefix" ] || return 0
+  case "$merge_wt" in
+    "$wt_prefix"?*) ;;
+    *) warn "not removing unexpected worktree path"; return 0 ;;
+  esac
+  if git -C "$repo_root" worktree list --porcelain | grep -qxF "worktree $merge_wt"; then
+    git -C "$repo_root" worktree remove --force "$merge_wt" >/dev/null 2>&1 \
+      || warn "could not remove the temporary worktree $merge_wt"
+  fi
+  if [ -d "$merge_wt" ] && ! git -C "$repo_root" worktree list --porcelain | grep -qxF "worktree $merge_wt"; then
+    rm -rf -- "$merge_wt"
+  fi
+  return 0
+}
+
+# make_worktree <commit>: a throwaway detached worktree of <commit> in $merge_wt.
+make_worktree() {
+  work_parent="${HOSTCTL_MERGE_WORKTREE_DIR:-${TMPDIR:-/tmp}}"
+  work_parent="$(cd "$work_parent" && pwd -P)" || die 2 "worktree directory is not usable"
+  wt_prefix="$work_parent/hostctl-merge-pr."
+  trap cleanup_merge_worktree EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  merge_wt="$(mktemp -d "${wt_prefix}XXXXXX")" || die 2 "could not create a temporary directory"
+  git worktree add -q --detach "$merge_wt" "$1" || die 2 "could not create the temporary worktree"
+}
+
+# run_ci <log label> <what>: runs exactly `make ci` in $merge_wt, streaming to
+# the terminal and a log file. Sets $log_file; returns make's status.
+log_file=""
+run_ci() {
+  log_file="$(mktemp "$work_parent/hostctl-merge-pr-$1.XXXXXX")" || die 2 "could not create a log file"
+  say "running '$make_bin $ci_target' on $2"
+  say "log: $log_file"
+  (cd "$merge_wt" && "$make_bin" "$ci_target") 2>&1 | tee "$log_file"
+}
+
+if [ "$check_main" -eq 1 ]; then
+  [ -z "$pr" ] && [ "$fixes_main" -eq 0 ] || usage
+  main_sha="$(fetch_main)" || die 2 "could not fetch origin/main"
+  make_worktree "$main_sha"
+  description="make ci on main ${main_sha:0:7}"
+  if run_ci main "main ${main_sha:0:7}"; then
+    post_status "$main_sha" success \
+      || die 1 "make ci passed on main ${main_sha:0:7}, but the $status_context status could not be posted"
+    say "make ci passed on main ${main_sha:0:7}; recorded $status_context success"
+    exit 0
+  fi
+  post_status "$main_sha" failure \
+    || die 1 "make ci FAILED on main ${main_sha:0:7}, and the failure status could not be posted (log: $log_file)"
+  die 1 "make ci FAILED on main ${main_sha:0:7}; recorded $status_context failure; ordinary merges are blocked until a --fixes-main PR lands (log: $log_file)"
+fi
+
+[ -n "$pr" ] || usage
+case "$pr" in
+  ''|0*|*[!0-9]*) printf 'merge-pr: PR must be a positive number, got %s\n' "$pr" >&2; usage ;;
+esac
 
 # --- 1. Resolve the PR ------------------------------------------------------
 pr_fields="$(gh pr view "$pr" --json number,state,isDraft,baseRefName,headRefOid,headRefName \
@@ -135,35 +216,7 @@ case "$main_state" in
 esac
 
 # --- 4. Merge in a throwaway worktree ----------------------------------------
-work_parent="${HOSTCTL_MERGE_WORKTREE_DIR:-${TMPDIR:-/tmp}}"
-work_parent="$(cd "$work_parent" && pwd -P)" || die 2 "worktree directory is not usable"
-wt_prefix="$work_parent/hostctl-merge-pr."
-merge_wt=""
-
-# Remove exactly the worktree this run created: never an empty path, never a
-# path outside the mktemp prefix. Failing to clean up beats deleting the wrong
-# directory.
-cleanup_merge_worktree() {
-  [ -n "$merge_wt" ] || return 0
-  case "$merge_wt" in
-    "$wt_prefix"?*) ;;
-    *) warn "not removing unexpected worktree path"; return 0 ;;
-  esac
-  if git -C "$repo_root" worktree list --porcelain | grep -qxF "worktree $merge_wt"; then
-    git -C "$repo_root" worktree remove --force "$merge_wt" >/dev/null 2>&1 \
-      || warn "could not remove the temporary worktree $merge_wt"
-  fi
-  if [ -d "$merge_wt" ] && ! git -C "$repo_root" worktree list --porcelain | grep -qxF "worktree $merge_wt"; then
-    rm -rf -- "$merge_wt"
-  fi
-  return 0
-}
-trap cleanup_merge_worktree EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-merge_wt="$(mktemp -d "${wt_prefix}XXXXXX")" || die 2 "could not create a temporary directory"
-git worktree add -q --detach "$merge_wt" "$base_sha" || die 2 "could not create the temporary worktree"
+make_worktree "$base_sha"
 # The local merge commit is never pushed; only its tree matters. Use the
 # caller's identity when there is one so host git policy sees a real owner.
 merge_git=(git -C "$merge_wt" -c commit.gpgsign=false)
@@ -179,11 +232,8 @@ fi
 tested_tree="$(git -C "$merge_wt" rev-parse 'HEAD^{tree}')"
 
 # --- 5. make ci on the merge -------------------------------------------------
-log_file="$(mktemp "$work_parent/hostctl-merge-pr-$pr.XXXXXX")" || die 2 "could not create a log file"
-say "running '$make_bin $ci_target' on ${head_sha:0:7} merged into main ${base_sha:0:7}"
-say "log: $log_file"
 ci_ok=0
-if (cd "$merge_wt" && "$make_bin" "$ci_target") 2>&1 | tee "$log_file"; then
+if run_ci "$pr" "${head_sha:0:7} merged into main ${base_sha:0:7}"; then
   ci_ok=1
 fi
 
@@ -191,15 +241,6 @@ description="make ci on ${head_sha:0:7} merged into main ${base_sha:0:7}"
 if [ "$fixes_main" -eq 1 ]; then
   description="$description (fixes-main)"
 fi
-
-post_status() { # post_status <sha> <state>
-  if [ "$dry_run" -eq 1 ]; then
-    say "dry-run: would post $status_context=$2 on ${1:0:7}: $description"
-    return 0
-  fi
-  gh api --method POST "repos/{owner}/{repo}/statuses/$1" \
-    -f "state=$2" -f "context=$status_context" -f "description=$description" >/dev/null
-}
 
 if [ "$ci_ok" -ne 1 ]; then
   post_status "$head_sha" failure || warn "could not post the failure status on ${head_sha:0:7}"
@@ -222,13 +263,13 @@ gh pr merge "$pr" --merge --match-head-commit "$head_sha" || die 1 "gh pr merge 
 
 # --- 7. Record the result on main only if it is the tested tree --------------
 merge_commit="$(gh pr view "$pr" --json mergeCommit --jq '.mergeCommit.oid')" \
-  || die 3 "merged, but could not read PR #$pr's merge commit; main's tree is not verified"
-fetch_main >/dev/null || die 3 "merged, but could not re-fetch main; main's tree is not verified"
+  || die 3 "merged, but could not read PR #$pr's merge commit; main's tree is not verified; run make main-check next"
+fetch_main >/dev/null || die 3 "merged, but could not re-fetch main; main's tree is not verified; run make main-check next"
 merged_tree="$(git rev-parse --verify -q "${merge_commit}^{tree}")" \
-  || die 3 "merged, but merge commit ${merge_commit:0:7} is not in the fetched history; main's tree is not verified"
+  || die 3 "merged, but merge commit ${merge_commit:0:7} is not in the fetched history; main's tree is not verified; run make main-check next"
 if [ "$merged_tree" != "$tested_tree" ]; then
-  die 3 "merged, but main's tree is not the tested tree (merge commit ${merge_commit:0:7}); run make ci on main now"
+  die 3 "merged, but main's tree is not the tested tree (merge commit ${merge_commit:0:7}); run make main-check next"
 fi
 post_status "$merge_commit" success \
-  || die 3 "merged, but could not post the $status_context status on merge commit ${merge_commit:0:7}"
+  || die 3 "merged, but could not post the $status_context status on merge commit ${merge_commit:0:7}; run make main-check next"
 say "merged PR #$pr as ${merge_commit:0:7}; recorded $status_context success on it"

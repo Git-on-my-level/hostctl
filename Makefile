@@ -1,4 +1,4 @@
-.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux hooks merge-pr main-status
+.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
 
 GO ?= go
 # A loaded host has measured 648s in internal/app; retain a finite per-package
@@ -121,6 +121,11 @@ merge-pr:
 # Exit 0 only when main's tip carries a passing hostctl/make-ci record.
 main-status:
 	@scripts/merge-pr.sh --main-status
+
+# Run make ci on main's tip and record the result there, so a red main is
+# recorded red. Run after any merge that bypassed merge-pr.
+main-check:
+	scripts/merge-pr.sh --check-main
 
 hooks:
 	git config core.hooksPath .githooks

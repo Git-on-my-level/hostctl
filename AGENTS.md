@@ -90,6 +90,12 @@ posted on the merge commit.
   `main`'s tip is recorded as failing, except for the fix itself, merged with
   `MERGE_PR_FLAGS=--fixes-main` (recorded in the status). `MERGE_PR_FLAGS=--dry-run`
   runs the check without recording or merging.
+- `make main-check` runs `make ci` on `main`'s tip and records the result
+  there, so a red `main` is recorded red. Run it after any merge that did not go
+  through `merge-pr`, and whenever `make main-status` shows no passing record.
+- `merge-pr` creates its throwaway worktree under `$TMPDIR`; on a host whose git
+  only allows linked worktrees under a managed root, set
+  `HOSTCTL_MERGE_WORKTREE_DIR` to a directory there.
 
 ## Enforced contract gates
 

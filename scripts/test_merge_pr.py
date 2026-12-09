@@ -330,6 +330,7 @@ class MergePRTests(unittest.TestCase):
         result = self.run_script(str(PR))
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertIn("main's tree is not the tested tree", result.stderr)
+        self.assertIn("run make main-check next", result.stderr)
         self.assertEqual([p["sha"] for p in self.status_posts()], [head])
         self.assert_no_worktree_left()
 
@@ -372,6 +373,50 @@ class MergePRTests(unittest.TestCase):
         self.assertEqual(len(self.make_calls()), 1)
         self.assert_only_ci_target()
         self.assert_no_worktree_left()
+
+    # --- check-main --------------------------------------------------------
+    def test_check_main_pass_records_success_on_main_tip(self) -> None:
+        sha = self.main_sha()
+        self.write_scenario()
+        result = self.run_script("--check-main", extra_env={"MAKEFLAGS": " -- GO=true"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.make_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["head_parents"], [sha], "make ci must run on main's tip")
+        self.assert_only_ci_target()
+        posts = self.status_posts()
+        self.assertEqual([(p["sha"], p["state"]) for p in posts], [(sha, "success")])
+        self.assertEqual(posts[0]["context"], "hostctl/make-ci")
+        self.assertEqual(posts[0]["description"], f"make ci on main {sha[:7]}")
+        self.assertEqual(self.merge_calls(), [])
+        self.assert_no_worktree_left()
+
+    def test_check_main_failure_records_failure(self) -> None:
+        sha = self.main_sha()
+        self.write_scenario()
+        result = self.run_script("--check-main", extra_env={"FAKE_MAKE_EXIT": "2"})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"make ci FAILED on main {sha[:7]}", result.stderr)
+        self.assertEqual([(p["sha"], p["state"]) for p in self.status_posts()], [(sha, "failure")])
+        self.assert_only_ci_target()
+        self.assert_no_worktree_left()
+
+    def test_check_main_status_post_failure_exits_1(self) -> None:
+        self.write_scenario(post_fails=True)
+        for make_exit in ("0", "2"):
+            with self.subTest(make_exit=make_exit):
+                result = self.run_script("--check-main", extra_env={"FAKE_MAKE_EXIT": make_exit})
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("could not be posted", result.stderr)
+        self.assert_only_ci_target()
+        self.assert_no_worktree_left()
+
+    def test_check_main_rejects_a_pr_argument(self) -> None:
+        self.open_pr()
+        for args in (["--check-main", str(PR)], ["--check-main", "--fixes-main"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_script(*args).returncode, 2)
+        self.assertEqual(self.make_calls(), [])
 
     # --- main-status -------------------------------------------------------
     def test_main_status(self) -> None:
