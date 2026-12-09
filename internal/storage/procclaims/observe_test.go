@@ -10,8 +10,8 @@ import (
 
 type fakeProc struct {
 	cwd, root, cmdline, environ, stat string
-	noCwd                               bool
-	mode                                os.FileMode
+	noCwd                             bool
+	mode                              os.FileMode
 }
 
 func writeFakeProc(t *testing.T, procs map[string]fakeProc) string {
