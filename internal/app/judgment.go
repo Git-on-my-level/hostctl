@@ -36,6 +36,10 @@ type judgeResult struct {
 type recoveryReviewResult struct {
 	Class    string `json:"class"`
 	Document string `json:"document"`
+	// AuthorityID and AuthorityAssurance say who answers and how strongly
+	// the responder is attributed.
+	AuthorityID        string `json:"authority_id,omitempty"`
+	AuthorityAssurance string `json:"authority_assurance,omitempty"`
 	recovery.ReviewStats
 	Written bool   `json:"written"`
 	Limited bool   `json:"limited"`
@@ -698,7 +702,7 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 			continue
 		}
 		review := *cl.Destroy.RecoveryReview
-		out := recoveryReviewResult{Class: name, Document: review.Document}
+		out := recoveryReviewResult{Class: name, Document: review.Document, AuthorityID: review.AuthorityID, AuthorityAssurance: recovery.AuthorityAssurance(review.AuthorityID)}
 		fail := func(reason string) {
 			out.Error, out.Limited = reason, true
 			result.RecoveryReviews = append(result.RecoveryReviews, out)
@@ -718,9 +722,14 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 			fail("salvage root could not be enumerated: " + err.Error())
 			continue
 		}
-		var authority recovery.Authority = recovery.ANX{Workspace: review.Workspace}
+		authority, err := recovery.AuthorityFor(review.AuthorityID, review.Workspace, review.ExchangeDir, a.Now)
 		if a.RecoveryAuthority != nil {
-			authority = a.RecoveryAuthority(review)
+			authority, err = a.RecoveryAuthority(review), nil
+		}
+		if err != nil {
+			cancel()
+			fail(err.Error())
+			continue
 		}
 		doc, stats := recovery.Review(ctx, previous, recoveries, malformed, recovery.ReviewOptions{
 			Authority: authority, AuthorityID: review.AuthorityID, Workspace: review.Workspace, SubjectRef: review.SubjectRef,
@@ -740,7 +749,13 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 		if stats.Limited() {
 			out.Limited = true
 			result.Limited = true
-			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "some retained recoveries were not asked about or their answers could not be read this run", map[string]any{"class": name, "deferred": stats.Deferred, "unbound": stats.Unbound, "protection_errors": stats.ProtectionErrors, "read_errors": stats.ReadErrors, "file_errors": stats.FileErrors}))
+			details := map[string]any{"class": name, "deferred": stats.Deferred, "unbound": stats.Unbound, "protection_errors": stats.ProtectionErrors, "read_errors": stats.ReadErrors, "file_errors": stats.FileErrors}
+			if probe, ok := authority.(interface{ Available() error }); ok && stats.ReadErrors+stats.FileErrors > 0 {
+				if err := probe.Available(); err != nil {
+					details["authority_unavailable"] = err.Error()
+				}
+			}
+			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "some retained recoveries were not asked about or their answers could not be read this run", details))
 		}
 		result.RecoveryReviews = append(result.RecoveryReviews, out)
 	}

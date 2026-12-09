@@ -68,3 +68,15 @@ func TestOwnerPrescriptionShapesArePinned(t *testing.T) {
 		})
 	}
 }
+
+// The public worked example (host-only judgment, exchange review) is a
+// prescription hostctl itself accepts, not only one its schema accepts.
+func TestReviewExchangeExamplePrescriptionValidates(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "examples", "review-exchange", "storage-class.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diagnostics := goVerdict(data); len(diagnostics) != 0 {
+		t.Fatalf("worked example refused: %v", diagnostics)
+	}
+}

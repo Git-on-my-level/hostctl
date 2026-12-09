@@ -495,3 +495,71 @@ func TestRecoveryProtectionProbeFailureIsNotProtection(t *testing.T) {
 		t.Fatalf("probe failure warning = %+v", envelope.Warnings)
 	}
 }
+
+// With the exchange authority no review tool is involved: the judge run
+// writes the ask to the prescribed directory, names the authority and its
+// responder assurance, and an unanswered ask is pending rather than an error.
+func TestRecoveryReviewThroughExchangeNeedsNoTool(t *testing.T) {
+	f := newAppRecovery(t)
+	if err := os.RemoveAll(filepath.Join(f.recovery, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	exchange := filepath.Join(t.TempDir(), "review-exchange")
+	review := f.class.Destroy.RecoveryReview
+	review.AuthorityID, review.Workspace, review.SubjectRef, review.ExchangeDir = recovery.AuthorityExchange, "", "", exchange
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	now := time.Now().UTC()
+	app := &App{Now: func() time.Time { return now }}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	var result judgeResult
+	var envelope contract.Envelope
+	app.runRecoveryReviews(storage, []string{"trees"}, &result, &envelope)
+	if len(result.RecoveryReviews) != 1 {
+		t.Fatalf("reviews = %+v", result.RecoveryReviews)
+	}
+	out := result.RecoveryReviews[0]
+	if out.Error != "" || out.Asked != 1 || out.FileErrors != 0 || !out.Written {
+		t.Fatalf("exchange review = %+v warnings=%+v", out, envelope.Warnings)
+	}
+	if out.AuthorityID != recovery.AuthorityExchange || out.AuthorityAssurance != recovery.AssuranceFileOwner {
+		t.Fatalf("authority not named with its assurance: %+v", out)
+	}
+	asks, err := recovery.ReadExchangeAsks(filepath.Join(exchange, recovery.ExchangeAsksFile))
+	if err != nil || len(asks.Asks) != 1 || asks.Asks[0].Recovery != f.recovery {
+		t.Fatalf("asks = %+v %v", asks, err)
+	}
+
+	result, envelope = judgeResult{}, contract.Envelope{}
+	app.runRecoveryReviews(storage, []string{"trees"}, &result, &envelope)
+	if out := result.RecoveryReviews[0]; out.Pending != 1 || out.ReadErrors != 0 || out.Asked != 0 {
+		t.Fatalf("unanswered exchange ask = %+v", out)
+	}
+}
+
+// A prescription naming anx on a host without anx still runs, decides
+// nothing, and says which authority is missing and what to prescribe instead.
+func TestRecoveryReviewNamesMissingANX(t *testing.T) {
+	f := newAppRecovery(t)
+	if err := os.RemoveAll(filepath.Join(f.recovery, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	now := time.Now().UTC()
+	app := &App{Now: func() time.Time { return now }}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	var result judgeResult
+	var envelope contract.Envelope
+	app.runRecoveryReviews(storage, []string{"trees"}, &result, &envelope)
+	if out := result.RecoveryReviews[0]; out.FileErrors != 1 || out.Asked != 0 || !result.Limited {
+		t.Fatalf("missing anx review = %+v", out)
+	}
+	if len(envelope.Warnings) != 1 {
+		t.Fatalf("warnings = %+v", envelope.Warnings)
+	}
+	reason, _ := envelope.Warnings[0].Details["authority_unavailable"].(string)
+	if !strings.Contains(reason, "anx") || !strings.Contains(reason, "authority_id exchange") {
+		t.Fatalf("missing anx not explained: %+v", envelope.Warnings[0])
+	}
+}

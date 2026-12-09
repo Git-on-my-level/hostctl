@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/review-exchange-answers/1.0",
+  "description": "answers.json, written by any decider into a recovery_review exchange_dir (SPEC 11.6, hostctl-review-exchange/1). Must be a regular file owned by the hostctl user, mode 0600, at most 1 MiB. hostctl also refuses repeated ask_id values, which JSON Schema cannot express.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "answers"],
+  "properties": {
+    "schema": {"const": "hostctl-review-answers/1"},
+    "answers": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ask_id", "outcome", "responder", "answered_at"],
+        "properties": {
+          "ask_id": {"type": "string", "pattern": "^exchange:.+"},
+          "outcome": {"enum": ["answered", "closed"]},
+          "answer": {"type": "string", "pattern": "\\S"},
+          "responder": {"type": "string", "pattern": "\\S"},
+          "answered_at": {"type": "string", "format": "date-time", "pattern": "Z$"}
+        },
+        "allOf": [
+          {"if": {"properties": {"outcome": {"const": "answered"}}}, "then": {"required": ["answer"]}},
+          {"if": {"properties": {"outcome": {"const": "closed"}}}, "then": {"properties": {"answer": false}}}
+        ]
+      }
+    }
+  }
+}

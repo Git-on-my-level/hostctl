@@ -235,7 +235,7 @@ func askFor(item Item, otherIgnored []string, subject string) Ask {
 	fmt.Fprintf(&b, "## Options\n\n- **%s**: remove the worktree. The branch, the salvage patches and the manifest stay.\n- **%s**: change nothing. You are asked again only if the worktree changes.\n\n", AnswerReclaim, AnswerKeep)
 	fmt.Fprintf(&b, "## Recommendation\n\n%s\n\n", recommend)
 	fmt.Fprintf(&b, "## Evidence\n\nhostctl acts on an answer only while the worktree is unchanged since this ask and for a bounded time after you answer. Any change voids it and asks again.\n")
-	return Ask{Title: title, Body: b.String(), SubjectRef: subject, Recommend: recommend}
+	return Ask{Title: title, Body: b.String(), SubjectRef: subject, Recommend: recommend, Recovery: item.Recovery, StateDigest: item.StateDigest, Head: item.Head, Branch: item.Branch}
 }
 
 func shortID(head string) string {

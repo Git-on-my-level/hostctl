@@ -14,7 +14,8 @@ import (
 	"hostctl/internal/boundedexec"
 )
 
-// AuthorityANX is the only review authority this build ships a reader for.
+// AuthorityANX is the shipped reader for the anx decision service, an
+// optional integration. AuthorityExchange is the tool-neutral authority.
 const AuthorityANX = "anx"
 
 // Offered answers. A response authorises a decision only when it is exactly
@@ -39,6 +40,10 @@ func DecisionFor(text string) string {
 type Ask struct {
 	Title, Body, SubjectRef string
 	Recommend               string
+	// Recovery, StateDigest, Head and Branch bind the ask to the recovery it
+	// is about. An authority that keeps its own record (the exchange) uses
+	// them; anx receives the same facts in Body.
+	Recovery, StateDigest, Head, Branch string
 }
 
 // Answer is what the authority says about one request now.
@@ -80,7 +85,14 @@ func (a ANX) binary() (string, error) {
 			return path, nil
 		}
 	}
-	return "", errors.New("review authority anx is unavailable")
+	return "", errors.New("review authority anx was not found on PATH or in ~/.local/bin; anx is an optional integration: prescribe recovery_review.authority_id exchange to review through files instead")
+}
+
+// Available reports why this authority cannot be reached, or nil. It is a
+// readiness hint for reporting only; a filed ask remains the proof.
+func (a ANX) Available() error {
+	_, err := a.binary()
+	return err
 }
 
 func (a ANX) run(ctx context.Context, timeout time.Duration, args ...string) ([]byte, int, error) {
