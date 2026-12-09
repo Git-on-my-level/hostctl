@@ -174,6 +174,8 @@ type SalvageOptions struct {
 	afterPin              func(string) error
 	// Deterministic regression seam for a write after the final recapture.
 	beforeMove func(string) error
+	// Regression seam for activity arriving during the submodule proof.
+	afterSubmoduleProof func(string) error
 }
 
 func salvageGit(ctx context.Context, path string, args ...string) ([]byte, error) {

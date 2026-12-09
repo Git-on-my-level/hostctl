@@ -1,6 +1,7 @@
 package vcs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +15,10 @@ import (
 	"hostctl/internal/removalrefusal"
 	"hostctl/internal/vcs/gittool"
 )
+
+// fixedIdentity pins author, committer and dates so fixture commit ids are
+// deterministic, including commits a rebase replays.
+var fixedIdentity = []string{"GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid", "GIT_AUTHOR_DATE=2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2026-01-01T00:00:00Z"}
 
 type submoduleFixture struct {
 	root, main, tree, admin, subOrigin string
@@ -38,7 +43,7 @@ func newSubmoduleFixture(t *testing.T, nested bool) submoduleFixture {
 	run := func(dir string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command(gittool.Path, append([]string{"-c", "protocol.file.allow=always", "-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		cmd.Env = append(os.Environ(), fixedIdentity...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git -C %s %v: %v\n%s", dir, args, err, out)
@@ -91,6 +96,19 @@ func newSubmoduleFixture(t *testing.T, nested bool) submoduleFixture {
 		t.Fatalf("fixture has no per-worktree module store: %v", err)
 	}
 	return submoduleFixture{root: root, main: main, tree: tree, admin: admin, subOrigin: subOrigin, run: run}
+}
+
+// unpushedSubmoduleCommit records a submodule commit no remote holds in a
+// delivered superproject commit, so only the submodule's remotes decide.
+func unpushedSubmoduleCommit(t *testing.T, fx submoduleFixture) {
+	t.Helper()
+	writeFile(t, filepath.Join(fx.sub(), "file.txt"), "local only\n")
+	fx.run(fx.sub(), "commit", "-qam", "unpushed")
+	// A branch, so any repository cloned from the module advertises it.
+	fx.run(fx.sub(), "branch", "-q", "keep")
+	fx.run(fx.tree, "add", "sub")
+	fx.run(fx.tree, "commit", "-qm", "record unpushed submodule commit")
+	fx.run(fx.tree, "push", "-q", "origin", "HEAD:refs/heads/record")
 }
 
 // snapshotPaths records every path and its type below the given roots, so a
@@ -230,6 +248,37 @@ func TestDeliveredRemovalReleasesOnlyRegenerableSubmodules(t *testing.T) {
 			fx.run(fx.root, "--git-dir", fx.subOrigin, "update-ref", "-d", "refs/heads/feature")
 			fx.run(fx.sub(), "rev-parse", "--verify", "refs/remotes/origin/feature")
 		}},
+		// Each remote below advertises the unpushed commit but is deleted
+		// with the worktree, or cannot be located, so it vouches for nothing.
+		{name: "remote is the module repository itself", reason: "reachable locally but from no advertised branch or tag", setup: func(t *testing.T, fx submoduleFixture) {
+			unpushedSubmoduleCommit(t, fx)
+			fx.run(fx.sub(), "remote", "set-url", "origin", filepath.Join(fx.modules(), "sub"))
+		}},
+		{name: "remote is a bare mirror inside the module store", reason: "reachable locally but from no advertised branch or tag", setup: func(t *testing.T, fx submoduleFixture) {
+			unpushedSubmoduleCommit(t, fx)
+			mirror := filepath.Join(fx.modules(), "sub", "mirror.git")
+			fx.run(fx.root, "clone", "-q", "--bare", filepath.Join(fx.modules(), "sub"), mirror)
+			fx.run(fx.sub(), "remote", "set-url", "origin", mirror)
+		}},
+		{name: "remote is a bare repository under the worktree", reason: "reachable locally but from no advertised branch or tag", setup: func(t *testing.T, fx submoduleFixture) {
+			unpushedSubmoduleCommit(t, fx)
+			mirror := filepath.Join(fx.tree, "vendor-mirror.git")
+			fx.run(fx.root, "clone", "-q", "--bare", filepath.Join(fx.modules(), "sub"), mirror)
+			writeFile(t, filepath.Join(fx.main, ".git", "info", "exclude"), "vendor-mirror.git/\n")
+			fx.run(fx.sub(), "remote", "set-url", "origin", "file://"+mirror)
+		}},
+		{name: "remote is a relative path", reason: "reachable locally but from no advertised branch or tag", setup: func(t *testing.T, fx submoduleFixture) {
+			unpushedSubmoduleCommit(t, fx)
+			mirror := filepath.Join(fx.root, "relative-mirror.git")
+			fx.run(fx.root, "clone", "-q", "--bare", filepath.Join(fx.modules(), "sub"), mirror)
+			fx.run(fx.sub(), "remote", "set-url", "origin", "../../relative-mirror.git")
+		}},
+		{name: "external local file remote holding the commit", removed: true, setup: func(t *testing.T, fx submoduleFixture) {
+			unpushedSubmoduleCommit(t, fx)
+			mirror := filepath.Join(fx.root, "external-mirror.git")
+			fx.run(fx.root, "clone", "-q", "--bare", filepath.Join(fx.modules(), "sub"), mirror)
+			fx.run(fx.sub(), "remote", "set-url", "origin", "file://"+mirror)
+		}},
 		{name: "nested clean", nested: true, removed: true},
 		{name: "nested dirty", reason: "superproject has changes", nested: true, setup: func(t *testing.T, fx submoduleFixture) {
 			writeFile(t, filepath.Join(fx.sub(), "leaf", "file.txt"), "nested edit\n")
@@ -250,8 +299,11 @@ func TestDeliveredRemovalReleasesOnlyRegenerableSubmodules(t *testing.T) {
 			fx.run(fx.tree, "submodule", "deinit", "-q", "-f", "sub")
 		}},
 		{name: "module paused mid-rebase", reason: "paused or in progress (rebase-merge)", setup: func(t *testing.T, fx submoduleFixture) {
+			// Fixed dates make the replayed commit byte-identical, so the
+			// submodule HEAD still matches the gitlink and only the paused
+			// rebase can refuse.
 			cmd := exec.Command(gittool.Path, "-C", fx.sub(), "rebase", "--exec", "false", "HEAD~1")
-			cmd.Env = append(os.Environ(), "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+			cmd.Env = append(os.Environ(), fixedIdentity...)
 			_ = cmd.Run()
 			if _, err := os.Stat(filepath.Join(fx.modules(), "sub", "rebase-merge")); err != nil {
 				t.Fatalf("fixture rebase did not pause: %v", err)
@@ -504,5 +556,36 @@ func TestSubmoduleReleaseIncompleteKeepsItsOwnPersistentCode(t *testing.T) {
 	var native *NativeRemovalError
 	if !errors.As(err, &native) || removalrefusal.Code(err) != "submodule_release_incomplete" || removalrefusal.Transient(removalrefusal.Code(err)) {
 		t.Fatalf("incomplete release lost its code: %s %v", removalrefusal.Code(err), err)
+	}
+}
+
+// A claim or other host gate arriving while the submodule proof reads its
+// remotes is caught: the host gates run after the proof, and a refusal there
+// leaves every submodule and the tree exactly as they were.
+func TestHostGatesFollowTheSubmoduleProof(t *testing.T) {
+	fx := newSubmoduleFixture(t, false)
+	before := snapshotPaths(t, fx.tree, fx.admin)
+	claimed, proved := false, false
+	opts := SalvageOptions{Remote: "origin",
+		afterSubmoduleProof: func(string) error {
+			proved, claimed = true, true
+			return nil
+		},
+		BeforeRemove: func(context.Context, string) error {
+			if !proved {
+				t.Fatal("host gates ran before the submodule proof")
+			}
+			if claimed {
+				return removalrefusal.New("active_claim_claimed", "claimed during the proof window")
+			}
+			return nil
+		},
+	}
+	result, err := RemoveLinkedDeliveredContext(t.Context(), fx.tree, opts)
+	if err == nil || result.Removed || removalrefusal.Code(err) != "active_claim_claimed" {
+		t.Fatalf("claim acquired during the proof was not honoured: %+v %s %v", result, removalrefusal.Code(err), err)
+	}
+	if after := snapshotPaths(t, fx.tree, fx.admin); !slices.Equal(before, after) {
+		t.Fatal("refused removal changed the tree or its administrative state")
 	}
 }

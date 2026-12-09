@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,11 +85,13 @@ func IsSubmoduleRefusal(output []byte, err error) bool {
 //     of its own;
 //   - every commit reachable from its HEAD, from any local ref other than
 //     refs/remotes/*, or from the reflogs of HEAD and of those refs (tags
-//     excepted), is contained in a branch or tag its configured remotes
+//     excepted), is contained in a branch or tag its surviving remotes
 //     advertise live. Remote-tracking refs are not trusted: they are a local
-//     cache the release would delete. An annotated tag object must itself be
-//     advertised. No remote, or no advertised tip present locally, leaves
-//     nothing excluded, so any reachable commit refuses;
+//     cache the release would delete. A local remote inside the worktree or
+//     its administrative directory is deleted too and does not count. An
+//     annotated tag object must itself be advertised. No surviving remote, or
+//     no advertised tip present locally, leaves nothing excluded, so any
+//     reachable commit refuses;
 //   - each populated submodule checkout is bound to exactly one module in this
 //     worktree's store, has no index flags that hide content, no tracked
 //     content filter, and an empty status with untracked and ignored files
@@ -539,9 +542,16 @@ func (r *SubmoduleRelease) proveModule(ctx context.Context, module, checkout str
 	return nil
 }
 
-// advertisement reads, live, every branch and tag each configured remote of
-// module advertises, keeping the tips present locally. On the offline re-proof
-// it reuses that reading, provided the remote configuration is unchanged.
+// advertisement reads, live, every branch and tag each surviving remote of
+// module advertises, keeping the tips present locally. A remote counts only
+// when it outlives the removal: a local repository inside the worktree being
+// removed or its administrative directory (the module itself, a mirror in the
+// module store, a bare repository in the tree) is deleted with what it would
+// vouch for, and a local path that cannot be resolved, or is relative, is not
+// trusted. Remotes are read by name with the URL Git resolves for them, after
+// url.*.insteadOf rewriting; a pushurl-only remote has no fetch URL here and
+// is never consulted. On the offline re-proof the reading is reused, provided
+// the remote configuration and resolved URLs are unchanged.
 func (r *SubmoduleRelease) advertisement(ctx context.Context, module string) ([]string, error) {
 	config, err := releaseGit(ctx, "--git-dir", module, "config", "--file", filepath.Join(module, "config"), "--get-regexp", `^remote\..*\.url$`)
 	if err != nil {
@@ -551,14 +561,7 @@ func (r *SubmoduleRelease) advertisement(ctx context.Context, module string) ([]
 		}
 		config = nil
 	}
-	if r.offline {
-		cached, ok := r.remotes[module]
-		if !ok || cached.config != string(config) {
-			return nil, errors.New("remote configuration changed since its live advertisement was read")
-		}
-		return cached.tips, nil
-	}
-	var oids []string
+	var names []string
 	for _, line := range strings.Split(strings.TrimSpace(string(config)), "\n") {
 		key, _, ok := strings.Cut(line, " ")
 		if !ok {
@@ -568,6 +571,34 @@ func (r *SubmoduleRelease) advertisement(ctx context.Context, module string) ([]
 		if name == "" || strings.HasPrefix(name, "-") {
 			return nil, fmt.Errorf("remote name %q is not usable", name)
 		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	fingerprint := string(config)
+	var surviving []string
+	for _, name := range names {
+		// --get-url resolves without network access.
+		url, err := releaseGit(ctx, "--git-dir", module, "ls-remote", "--get-url", name)
+		if err != nil {
+			return nil, fmt.Errorf("URL of remote %s could not be resolved: %w", name, err)
+		}
+		resolved := strings.TrimSuffix(string(url), "\n")
+		counted := r.remoteOutlivesRemoval(resolved)
+		fingerprint += fmt.Sprintf("\x00%s\x00%s\x00%t", name, resolved, counted)
+		if counted {
+			surviving = append(surviving, name)
+		}
+	}
+	if r.offline {
+		cached, ok := r.remotes[module]
+		if !ok || cached.config != fingerprint {
+			return nil, errors.New("remote configuration changed since its live advertisement was read")
+		}
+		return cached.tips, nil
+	}
+	var oids []string
+	for _, name := range surviving {
 		out, err := releaseGit(ctx, "--git-dir", module, "ls-remote", "--quiet", name, "refs/heads/*", "refs/tags/*")
 		if err != nil {
 			return nil, fmt.Errorf("live advertisement of remote %s unavailable: %w", name, err)
@@ -582,8 +613,53 @@ func (r *SubmoduleRelease) advertisement(ctx context.Context, module string) ([]
 	if err != nil {
 		return nil, err
 	}
-	r.remotes[module] = moduleAdvertisement{config: string(config), tips: tips}
+	r.remotes[module] = moduleAdvertisement{config: fingerprint, tips: tips}
 	return tips, nil
+}
+
+// remoteOutlivesRemoval classifies a resolved remote URL the way Git chooses
+// a transport: scheme://, then scp-like host:path when no slash precedes the
+// first colon, otherwise a local path. Network and ssh remotes outlive the
+// removal; a remote helper (name::address) or an unresolvable or relative
+// local path is not trusted; a local repository survives only outside the
+// worktree root and its administrative directory, which removal deletes.
+func (r *SubmoduleRelease) remoteOutlivesRemoval(url string) bool {
+	if url == "" || strings.Contains(url, "::") || strings.ContainsAny(url, "\n\x00") {
+		return false
+	}
+	if scheme, rest, ok := strings.Cut(url, "://"); ok && scheme != "" && !strings.Contains(scheme, "/") {
+		if !strings.EqualFold(scheme, "file") {
+			return true
+		}
+		parsed, err := neturl.Parse(url)
+		if err != nil || (parsed.Host != "" && parsed.Host != "localhost") || rest == "" {
+			return false
+		}
+		return r.localRemoteOutlivesRemoval(parsed.Path)
+	}
+	colon, slash := strings.Index(url, ":"), strings.Index(url, "/")
+	if colon > 0 && (slash < 0 || colon < slash) {
+		return true
+	}
+	return r.localRemoteOutlivesRemoval(url)
+}
+
+func (r *SubmoduleRelease) localRemoteOutlivesRemoval(path string) bool {
+	// A relative remote resolves against whichever directory Git settled
+	// in, which depends on core.worktree; it is not trusted.
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	for _, removed := range []string{r.root, r.admin} {
+		if real == removed || strings.HasPrefix(real, removed+string(os.PathSeparator)) {
+			return false
+		}
+	}
+	return true
 }
 
 // presentObjects keeps the advertised commits and tags that exist locally; a

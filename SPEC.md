@@ -2572,11 +2572,11 @@ not a promise that non-force Git removal will succeed.
 **Submodule release.** Native Git refuses to remove or move any linked worktree
 whose administrative directory holds per-worktree submodule repositories or
 whose index names a populated submodule, however clean. Only when a delivered
-removal or a recovery removal is refused with exactly that refusal (matched on
-Git's untranslated diagnostic and exit status) may the remover release the
-worktree's submodule state and then retry the same non-force removal exactly
-once. Release MUST first prove, for a linked worktree only and never for a
-primary checkout, whose modules live in the shared repository:
+removal is refused with exactly that refusal (matched on Git's untranslated
+diagnostic and exit status) may the remover release the worktree's submodule
+state and then retry the same non-force removal exactly once. Release MUST
+first prove, for a linked worktree only and never for a primary checkout,
+whose modules live in the shared repository:
 
 - every module repository in the worktree's private store, nested and stale
   ones included, is a plain Git directory with no symlink or special file
@@ -2584,8 +2584,11 @@ primary checkout, whose modules live in the shared repository:
   its own;
 - every commit reachable from its HEAD, from any ref other than
   remote-tracking refs, or from the reflogs of HEAD and of those refs other
-  than tags, is contained in a branch or tag its configured remotes advertise in
+  than tags, is contained in a branch or tag its surviving remotes advertise in
   a live read. Remote-tracking refs are not evidence: the release deletes them.
+  A remote is read by name at the URL Git resolves for it; a local repository
+  inside the worktree or its administrative directory, which removal deletes,
+  and a relative or unresolvable local path do not count.
   An annotated tag object must itself be advertised. With no remote, any
   reachable commit refuses. Reflog-only commits refuse because, unlike a
   superproject worktree's, nothing of a module repository survives and nothing
@@ -2600,8 +2603,11 @@ primary checkout, whose modules live in the shared repository:
   and every unpopulated submodule directory is absent or empty;
 - the superproject's status is empty with submodules not ignored.
 
-The live remote reads precede the final local content and activity gates,
-which run again before release. Release then re-runs the entire proof without
+When the worktree has a per-worktree module store or declares submodules, the
+proof, with its live remote reads, runs read-only before the host claim,
+completion and activity gates, the HEAD pin and the final local content
+checks, so all of them follow it and no remote IO separates them from
+deletion. Release then re-runs the entire proof without
 remote IO against the advertisements already read, requires the identical
 module and checkout set, and removes only each checkout's Git link file and the
 private module store, through descriptor-verified deletion that never follows
@@ -2612,9 +2618,10 @@ original code. A release that stops part way reports
 `submodule_release_incomplete`, and a retry Git still refuses reports
 `git_worktree_remove_refused_after_submodule_release`; both keep the worktree,
 state that its submodules were released, and persist like other non-force Git
-refusals. Judged salvage's transfer into retained recovery does not release
-submodules: it reclaims nothing and exists to keep the tree whole, so Git's
-refusal of that move stands.
+refusals. Recovery removal and judged salvage's transfer into retained
+recovery never release submodules; Git's refusal stands for both. The transfer
+reclaims nothing and exists to keep the tree whole, and Git cannot move a
+populated submodule into a recovery in the first place.
 
 Supervisor desired state adds one hostctl-owned unscoped judge unit every twenty
 minutes when any auto class declares judgment, including a judge-only schedule

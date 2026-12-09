@@ -3,17 +3,18 @@ package recovery
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"hostctl/internal/vcs"
 )
 
-// newSubmoduleRecovery builds a retained recovery whose submodule was
-// populated after the move (Git refuses to move a populated one).
+// newSubmoduleRecovery builds a retained recovery whose clean, pushed
+// submodule was populated after the move (Git refuses to move a populated one).
 func newSubmoduleRecovery(t *testing.T) fixture {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -57,38 +58,41 @@ func newSubmoduleRecovery(t *testing.T) fixture {
 	return fixture{repo: repo, bundle: bundle, recovery: recovery, branch: "lane/work"}
 }
 
-func TestRemoveReleasesRegenerableSubmodules(t *testing.T) {
+// Submodule release applies to delivered removal only. A retained recovery
+// with submodule state, even fully regenerable state, keeps Git's refusal.
+func TestRemoveRefusesRecoveryWithSubmoduleState(t *testing.T) {
 	fx := newSubmoduleRecovery(t)
-	if err := Remove(context.Background(), fx.recovery); err != nil {
-		t.Fatalf("regenerable submodule kept the recovery: %v", err)
-	}
-	if _, err := os.Lstat(fx.recovery); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("recovery still present: %v", err)
-	}
-	if strings.Contains(git(t, fx.repo, "worktree", "list"), fx.recovery) {
-		t.Fatal("worktree still registered")
-	}
-	git(t, fx.repo, "rev-parse", "--verify", "refs/heads/"+fx.branch)
-}
-
-func TestRemoveKeepsRecoveryWithUniqueSubmoduleWork(t *testing.T) {
-	fx := newSubmoduleRecovery(t)
-	sub := filepath.Join(fx.recovery, "sub")
-	if err := os.WriteFile(filepath.Join(sub, "file.txt"), []byte("unpushed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	git(t, sub, "commit", "-qam", "unpushed")
-	git(t, fx.recovery, "add", "sub")
-	git(t, fx.recovery, "commit", "-qm", "record unpushed")
 	admin := git(t, fx.recovery, "rev-parse", "--absolute-git-dir")
-	err := Remove(context.Background(), fx.recovery)
-	if err == nil || !strings.Contains(err.Error(), "submodule release withheld, nothing changed") {
-		t.Fatalf("unique submodule commit did not keep the recovery: %v", err)
+	snapshot := func() []string {
+		var paths []string
+		for _, root := range []string{fx.recovery, admin} {
+			if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				paths = append(paths, path+"|"+entry.Type().String())
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return paths
 	}
-	if _, err := os.Lstat(filepath.Join(sub, ".git")); err != nil {
-		t.Fatalf("submodule link removed: %v", err)
+	before := snapshot()
+	err := Remove(context.Background(), fx.recovery)
+	if err == nil || !strings.Contains(err.Error(), "working trees containing submodules cannot be moved or removed") {
+		t.Fatalf("recovery with submodules was not refused by Git: %v", err)
+	}
+	if strings.Contains(err.Error(), "submodule release") {
+		t.Fatalf("recovery removal attempted a submodule release: %v", err)
+	}
+	if after := snapshot(); !slices.Equal(before, after) {
+		t.Fatal("refused recovery removal changed the recovery or its administrative state")
 	}
 	if _, err := os.Lstat(filepath.Join(admin, "modules", "sub")); err != nil {
 		t.Fatalf("module repository removed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(fx.recovery, "sub", ".git")); err != nil {
+		t.Fatalf("submodule link removed: %v", err)
 	}
 }
