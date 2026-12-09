@@ -1836,7 +1836,7 @@ verdict. Opting in never refuses a candidate that needs no waiver.
 Regular-file comparisons MUST stream under the worktree gate's context deadline
 through descriptor-rooted paths with no symlink components. Both files MUST be
 rechecked after both hashes for descriptor and path identity, size, mode, mtime
-and ctime; rooted parent and root path identities MUST remain unchanged. A
+and ctime, under the change-time trust rule below; rooted parent and root path identities MUST remain unchanged. A
 primary reference that aliases the candidate through a symlink proves no copy
 and MUST retain the ordinary veto. The comparison runs at the same apply
 boundary as every other worktree gate. Omission keeps every veto unchanged. The
@@ -1960,6 +1960,24 @@ open-handle/cwd and ignored-content gates under the same storage lock. It MUST
 recapture HEAD as well as untracked and tracked content and compare them with
 the bundle capture. A failed probe, timeout, changed HEAD or changed content
 keeps the active tree and reports the published recovery path.
+
+Change-time trust. Every descriptor-rooted read that rechecks a leaf's
+identity, size, mode, mtime and ctime (salvage reads here, primary-copy
+comparisons and disposable leaves above, and judgment's local binding in
+§11.5) binds its first observation of that leaf only once the clock the
+platform stamps file times from, read before the observation, is at least one
+timestamp granule past the leaf's ctime. mtime is caller-settable, and a
+kernel or filesystem that stamps from a coarse clock gives a same-size rewrite
+with a restored mtime made within the same granule an identical ctime, so an
+equality recheck of a younger observation proves nothing. The granule is the
+platform floor widened to the coarsest decimal granule the stamp's
+sub-second digits are consistent with, and to two seconds for whole-second
+stamps. A too-young leaf is re-observed once after a bounded wait on that
+clock; a leaf that is still too young, a ctime ahead of the stamping clock, an
+unreadable stamping clock or a missing ctime refuses the read as changed.
+Quiescent files are bound without waiting. Times stamped by another machine's
+clock (network filesystems) are trusted only as far as that clock agrees with
+this host's.
 
 A storage lock does not exclude ordinary filesystem or Git writers. Delivered,
 status-clean trees MAY be deleted using plain `git worktree remove -- <path>`,
@@ -2368,7 +2386,7 @@ Local binding of clean trees does not trigger a recursive filesystem walk. Dirty
 raw bytes through descriptors anchored to the root and every parent directory,
 without following symlinks; index bytes distinguish staged and unstaged state.
 Two captures must agree, and descriptor identity, size, mode, mtime and ctime
-must remain stable. Links, nonregular files or dirty submodules encountered in
+must remain stable under the change-time trust rule of §11.1. Links, nonregular files or dirty submodules encountered in
 that enumeration, split indexes, hidden index flags, exceeded bounds and races
 withhold admission with controlled diagnostic reasons. Git can omit special or
 ignored entries; this binding does not replace the final filesystem safety

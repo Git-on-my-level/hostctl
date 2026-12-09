@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"hostctl/internal/boundedexec"
+	"hostctl/internal/changestamp"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -187,9 +188,15 @@ func snapshotFile(ctx context.Context, base, rel string, limit int64, allowMissi
 		parent = next
 	}
 	name := parts[len(parts)-1]
-	before, err := parent.Lstat(name)
+	// The leaf's ctime is the only stamp a same-size rewrite with a restored
+	// mtime cannot forge; it proves stability only once it is a full timestamp
+	// granule old (changestamp), so a just-changed file is waited out or refused.
+	before, err := changestamp.Settle(ctx, func() (fs.FileInfo, error) { return parent.Lstat(name) })
 	if errors.Is(err, fs.ErrNotExist) && allowMissing {
 		return "", 0, 0, true, nil
+	}
+	if errors.Is(err, changestamp.ErrUnsettled) {
+		return "", 0, 0, false, snapshotFail("local content changed during capture")
 	}
 	if err != nil {
 		return "", 0, 0, false, snapshotFail("local content is unreadable")
