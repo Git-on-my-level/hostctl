@@ -3563,6 +3563,12 @@ existing item's ACL claim.
    reachable in it MUST be scanned for credentials before it is first pushed
    (`make check-publishable`).
 
+   Starting a public copy leaves this repository's history in place, and that
+   history is the only copy of the recordings. Any recording still relied on
+   as evidence MUST be copied into the private config repository, and
+   re-verified there with `make check-bundles BUNDLES=<dir>`, before this
+   repository's history is rewritten or the repository is deleted.
+
 2. **Protection provenance on cutover.** §11 states the two compatible shapes —
    a `protect` verb that writes a marker carrying reason and owner, or a
    migration that materialises incumbent registry entries as markers and refuses
