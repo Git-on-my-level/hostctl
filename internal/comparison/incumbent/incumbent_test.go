@@ -256,7 +256,7 @@ func TestParseFailsClosed(t *testing.T) {
 		{
 			name:    "header without its min_idle trailer cannot delimit a root with spaces",
 			id:      IDTier4DevBundles,
-			stdout:  "[tier4 DRY RUN] root=/Users/dazheng/Library/Application Support/Omi Dev Bundles keep=5\nEligible identities: 0  reclaimable=0.0 B\n",
+			stdout:  "[tier4 DRY RUN] root=/Users/operator/Library/Application Support/Omi Dev Bundles keep=5\nEligible identities: 0  reclaimable=0.0 B\n",
 			wantErr: "missing its trailing min_idle= field",
 		},
 		{
@@ -310,7 +310,7 @@ func TestParseFailsClosed(t *testing.T) {
 		{
 			name:    "eligible count exceeds the enumeration with no truncation marker",
 			id:      IDTier4DevBundles,
-			stdout:  "[tier4 DRY RUN] root=/Users/dazheng/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h\nEligible identities: 3  reclaimable=0.0 B\n       0.0 B  idle=    1.0h  bundle-a\n",
+			stdout:  "[tier4 DRY RUN] root=/Users/operator/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h\nEligible identities: 3  reclaimable=0.0 B\n       0.0 B  idle=    1.0h  bundle-a\n",
 			wantErr: "enumerated 1 entries but reports 3 eligible",
 		},
 		{
@@ -340,7 +340,7 @@ func TestParseFailsClosed(t *testing.T) {
 		{
 			name:    "tier4 STATS names disagreeing with what it printed",
 			id:      IDTier4DevBundles,
-			stdout:  "[tier4 DRY RUN] root=/Users/dazheng/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h\nEligible identities: 1  reclaimable=0.0 B\n       0.0 B  idle=    1.0h  bundle-a\nSTATS\t0\t0\t0\tbundle-b\t1\t0\n",
+			stdout:  "[tier4 DRY RUN] root=/Users/operator/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h\nEligible identities: 1  reclaimable=0.0 B\n       0.0 B  idle=    1.0h  bundle-a\nSTATS\t0\t0\t0\tbundle-b\t1\t0\n",
 			wantErr: "printed \"bundle-a\" at position 0 but its STATS names field has \"bundle-b\"",
 		},
 		{
@@ -424,7 +424,7 @@ func TestParseWithoutStatsTrailerSaysSo(t *testing.T) {
 // its skip tally and that it never names. That gap is evidence about the
 // incumbent, so the parser has to surface it.
 func TestParseTier4CrashSnapshotsAreRecordedAsUnobservable(t *testing.T) {
-	stdout := "[tier4 DRY RUN] root=/Users/dazheng/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h\n" +
+	stdout := "[tier4 DRY RUN] root=/Users/operator/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h\n" +
 		"Eligible identities: 0  reclaimable=0.0 B\n" +
 		"Would prune 6 crash snapshots; 1.2 GiB.\n" +
 		"DRY RUN ONLY - nothing deleted.\n" +
@@ -463,7 +463,7 @@ func TestParseReaperClassMustAgree(t *testing.T) {
 // the reason the header is parsed by trimming its known trailers rather than by
 // splitting on whitespace.
 func TestParseRootWithSpaces(t *testing.T) {
-	stdout := "[tier4 DRY RUN] root=/Users/dazheng/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h\n" +
+	stdout := "[tier4 DRY RUN] root=/Users/operator/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h\n" +
 		"Eligible identities: 1  reclaimable=0.0 B\n" +
 		"       0.0 B  idle=   96.0h  omi dev 42\n" +
 		"DRY RUN ONLY - nothing deleted.\n"
@@ -471,7 +471,7 @@ func TestParseRootWithSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
-	want := []string{"/Users/dazheng/Library/Application Support/Omi Dev Bundles/omi dev 42"}
+	want := []string{"/Users/operator/Library/Application Support/Omi Dev Bundles/omi dev 42"}
 	if !reflect.DeepEqual(got.EligiblePaths.Paths, want) {
 		t.Errorf("EligiblePaths = %q, want %q", got.EligiblePaths.Paths, want)
 	}
