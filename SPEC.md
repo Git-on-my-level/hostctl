@@ -2662,6 +2662,18 @@ requests stand until the tree changes. The pass is reported under
 overwritten, so recorded answers survive. Any incomplete pass emits
 `recovery_review_incomplete` and marks the run limited. Judge removes nothing.
 
+**Keep markers.** A recovery, or a regenerable artifact inside one, is pinned
+when it or any directory between it and the salvage root carries one of the
+class's protect markers (judged classes always include `DISK_SPACE_KEEP`).
+Planning skips it and reports the complete counts and the marker names in a
+`recovery_protected` warning; judge files no question for it, keeps any
+recorded answer unchanged, and counts it as `protected`. Apply and the final
+compaction callback re-check the marker on the exact path before acting. A
+marker probe that fails is not a pin and not an absence: planning reports it
+as a planning gap, judge counts it as `protection_errors` and marks the pass
+incomplete, and nothing is planned or asked for it. The salvage root may be a
+symlink; a symlinked or unreadable directory below it fails closed.
+
 A class with no decider MAY instead declare `destroy.recovery_compaction`,
 for hosts whose owner has ruled salvage disposable. It excludes
 `recovery_review` and has the same class requirement (judged whole-worktree

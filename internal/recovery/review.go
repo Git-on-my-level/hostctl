@@ -28,14 +28,19 @@ type ReviewOptions struct {
 type ReviewStats struct {
 	Recoveries int `json:"recoveries"`
 	Malformed  int `json:"malformed_bundles"`
-	Protected  int `json:"protected,omitempty"`
-	Unbound    int `json:"unbound"`
-	Asked      int `json:"asked"`
-	Answered   int `json:"answered"`
-	Pending    int `json:"pending"`
-	Unclear    int `json:"unclear"`
-	Closed     int `json:"closed"`
-	Deferred   int `json:"deferred"`
+	// Protected counts recoveries left alone because they or an enclosing
+	// directory carry a keep marker: looked, and found a pin.
+	Protected int `json:"protected"`
+	// ProtectionErrors counts recoveries whose keep-marker probe failed:
+	// nobody looked, so they are neither asked about nor called protected.
+	ProtectionErrors int `json:"protection_errors"`
+	Unbound          int `json:"unbound"`
+	Asked            int `json:"asked"`
+	Answered         int `json:"answered"`
+	Pending          int `json:"pending"`
+	Unclear          int `json:"unclear"`
+	Closed           int `json:"closed"`
+	Deferred         int `json:"deferred"`
 	// AwaitingStrip counts recoveries not yet asked about because their
 	// regenerable artifacts are still present: stripping them changes the
 	// tree, which would void any answer given first.
@@ -46,7 +51,7 @@ type ReviewStats struct {
 
 // Limited reports a pass that left reviewable work for a later run.
 func (s ReviewStats) Limited() bool {
-	return s.Deferred > 0 || s.Unbound > 0 || s.ReadErrors > 0 || s.FileErrors > 0
+	return s.Deferred > 0 || s.Unbound > 0 || s.ProtectionErrors > 0 || s.ReadErrors > 0 || s.FileErrors > 0
 }
 
 // Review reconciles previous with the recoveries on disk: it carries requests
@@ -74,7 +79,7 @@ func Review(ctx context.Context, previous Document, recoveries []Recovery, malfo
 			marker, err := opts.Protection(ctx, rec.Path)
 			if err != nil || marker != "" {
 				if err != nil {
-					stats.Unbound++
+					stats.ProtectionErrors++
 				} else {
 					stats.Protected++
 				}

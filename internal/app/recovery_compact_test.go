@@ -225,6 +225,9 @@ func TestRecoveryBundleMarkerBlocksCompactionAfterPlanning(t *testing.T) {
 	if len(targets["trees"]) != 0 || len(warnings) != 1 || warnings[0].Code != "recovery_protected" || warnings[0].Details["recoveries"] != 1 {
 		t.Fatalf("protected recovery: targets=%+v warnings=%+v", targets, warnings)
 	}
+	if markers, _ := warnings[0].Details["markers"].([]string); len(markers) != 1 || markers[0] != "DISK_SPACE_KEEP" {
+		t.Fatalf("protected recovery warning does not name its marker: %+v", warnings[0].Details)
+	}
 	if verdict := a.recoveryApplyVerdict(context.Background(), config.Source{Storage: storage}, artifact, action); verdict.safe || !strings.Contains(verdict.reason, "protect_marker:DISK_SPACE_KEEP") {
 		t.Fatalf("protected recovery passed apply recheck: %+v", verdict)
 	}

@@ -435,3 +435,63 @@ func TestRecoveryReviewLeavesMarkedRecoveryAndPriorAnswerUntouched(t *testing.T)
 		t.Fatalf("prior decision changed: %+v", doc.Items)
 	}
 }
+
+// A marker inside the recovery's tree, on a regenerable artifact, keeps that
+// artifact alone, and the keep is counted and named rather than dropped.
+func TestRecoveryArtifactMarkerIsReportedNotSilent(t *testing.T) {
+	f := newAppRecovery(t)
+	f.class.ProtectMarkers = []string{"KEEP"}
+	if err := os.WriteFile(filepath.Join(f.recovery, "node_modules", "KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	targets, warnings := recoveryTargets(storage, time.Now())
+	if len(targets["trees"]) != 0 {
+		t.Fatalf("protected recovery artifact was planned: %+v", targets)
+	}
+	if len(warnings) != 1 || warnings[0].Code != "recovery_protected" || warnings[0].Details["recoveries"] != 0 || warnings[0].Details["artifacts"] != 1 {
+		t.Fatalf("protected artifact was not accounted for: %+v", warnings)
+	}
+	if markers, _ := warnings[0].Details["markers"].([]string); len(markers) != 1 || markers[0] != "KEEP" {
+		t.Fatalf("marker names = %#v", warnings[0].Details["markers"])
+	}
+}
+
+// "Did not look" is not "looked and found a pin": a marker probe that fails
+// plans nothing, files no ask, and is reported as incomplete work rather than
+// as an intentional keep.
+func TestRecoveryProtectionProbeFailureIsNotProtection(t *testing.T) {
+	f := newAppRecovery(t)
+	// A name longer than any filesystem allows makes every probe fail with
+	// ENAMETOOLONG, on both platforms and regardless of privilege.
+	f.class.ProtectMarkers = []string{strings.Repeat("k", 300)}
+	storage := &config.Storage{Classes: map[string]config.Class{"trees": f.class}}
+	targets, warnings := recoveryTargets(storage, time.Now())
+	if len(targets["trees"]) != 0 {
+		t.Fatalf("recovery with an unreadable protection state was planned: %+v", targets)
+	}
+	if len(warnings) != 1 || warnings[0].Code != "recovery_review_incomplete" || !strings.Contains(warnings[0].Details["reason"].(string), "protection could not be checked") {
+		t.Fatalf("probe failure was not reported as incomplete planning: %+v", warnings)
+	}
+
+	now := time.Now().UTC()
+	app := &App{
+		Now: func() time.Time { return now },
+		RecoveryAuthority: func(config.RecoveryReview) recovery.Authority {
+			return nil // Any attempt to read or file an ask fails this test.
+		},
+	}
+	var result judgeResult
+	var envelope contract.Envelope
+	app.runRecoveryReviews(storage, []string{"trees"}, &result, &envelope)
+	if len(result.RecoveryReviews) != 1 {
+		t.Fatalf("reviews = %+v", result.RecoveryReviews)
+	}
+	stats := result.RecoveryReviews[0].ReviewStats
+	if stats.ProtectionErrors != 1 || stats.Protected != 0 || stats.Unbound != 0 || stats.Asked != 0 || !result.Limited {
+		t.Fatalf("probe failure stats = %+v limited=%v", stats, result.Limited)
+	}
+	if len(envelope.Warnings) != 1 || envelope.Warnings[0].Code != "recovery_review_incomplete" || envelope.Warnings[0].Details["protection_errors"] != 1 {
+		t.Fatalf("probe failure warning = %+v", envelope.Warnings)
+	}
+}

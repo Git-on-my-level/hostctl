@@ -723,7 +723,7 @@ func (a *App) runRecoveryReviews(storage *config.Storage, names []string, result
 		if stats.Limited() {
 			out.Limited = true
 			result.Limited = true
-			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "some retained recoveries were not asked about or their answers could not be read this run", map[string]any{"class": name, "deferred": stats.Deferred, "unbound": stats.Unbound, "read_errors": stats.ReadErrors, "file_errors": stats.FileErrors}))
+			envelope.Warnings = append(envelope.Warnings, contract.Warn("recovery_review_incomplete", "some retained recoveries were not asked about or their answers could not be read this run", map[string]any{"class": name, "deferred": stats.Deferred, "unbound": stats.Unbound, "protection_errors": stats.ProtectionErrors, "read_errors": stats.ReadErrors, "file_errors": stats.FileErrors}))
 		}
 		result.RecoveryReviews = append(result.RecoveryReviews, out)
 	}
