@@ -41,9 +41,27 @@ that `agentctl` exists: the one place they meet is a generic gate asking whether
 another authority still claims a directory, which is the only honest way to
 avoid reclaiming a worktree an agent is working in right now. Planning and
 mutating apply each ask that authority; a plan-time absence is never reused as
-proof that nobody claimed the directory before apply. Destructive apply now also
-requires the authority's start/release protocol to share the storage lock; a
-periodic observation alone is not reclamation permission.
+proof that nobody claimed the directory before apply, and apply re-reads it
+under the held storage lock before each candidate. An orchestrator that also
+publishes start and release under that lock closes the race between work
+starting and cleanup; a periodic observation does not, and the open-handle and
+process checks at the moment of deletion still run either way.
+
+A host with no orchestrator can still answer that gate. Add
+`storage.claims_publisher` to the storage prescription and `hostctl` derives one
+more unit of its own that runs `hostctl storage publish-claims` every minute.
+That command observes the working directory, root and explicit build paths of
+every process it may read, and publishes a `claims-v1` document as
+`hostctl-processes`. A path stays claimed for ten minutes after its last process
+leaves. If the observation is incomplete, nothing is published, the old document
+expires, and cleanup of those worktrees stops rather than guessing. It cannot see:
+- a paused session with no local process once that grace period passes;
+- work done from another machine over a network mount;
+- other users' processes;
+- work that starts between its refresh and apply.
+
+See [SPEC §11.3.1](SPEC.md#1131-the-built-in-process-observer) and the
+[claims contract](docs/claims-authority-contract.md#the-built-in-process-publisher).
 
 `hostctl` does not orchestrate fleets and does not report on them. A fleet
 observer observes and reports; `hostctl` acts and answers; `hostctl`'s

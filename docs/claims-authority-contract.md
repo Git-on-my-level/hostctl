@@ -146,14 +146,92 @@ The class's `active_claim` block in the result reports whether the authority
 answered, its freshness, its coverage roots, and the per-outcome counts, which
 is enough to tell a coverage mistake from a staleness mistake without guessing.
 
-On Darwin, `scripts/publish-process-cwd-claims.py` is a generic fallback
-publisher for process working directories. It reports one claim per PID and
-CWD beneath explicitly configured coverage roots. Its `lsof` probe is
-fail-closed: command failure or malformed output leaves the previous document
-untouched rather than authorising an empty claim set. A supervisor-native
-publisher remains preferable because it can name an execution id and rewrite
-synchronously at execution state transitions, including intervals without a
-live local process.
+On Darwin, `scripts/publish-process-cwd-claims.py` is an older standalone
+fallback publisher for process working directories. It needs its own
+scheduler. New hosts should use the built-in publisher below instead.
+
+## The built-in process publisher
+
+`hostctl` ships one authority of its own, a process observer, so that a host with no
+orchestrator can still answer `active_claim_absent`. It is an ordinary
+authority from the reader's point of view: same document, same verdicts, same
+doctor codes. Enable it in the storage prescription:
+
+```json
+"claims_publisher": {
+  "document": "/absolute/state/dir/hostctl-claims.json",
+  "coverage_roots": ["/absolute/worktree/root"],
+  "refresh_minutes": 1,
+  "ttl_seconds": 180,
+  "linger_seconds": 600
+}
+```
+
+and point each class at it:
+
+```json
+"active_claim": {"authority_id": "hostctl-processes", "document": "/absolute/state/dir/hostctl-claims.json"}
+```
+
+The document's directory must be an owner-only 0700 directory. `hostctl
+supervisor plan --operation install` (then `enable`) adds the derived
+`storage-claims` unit, which runs `hostctl storage publish-claims` every
+`refresh_minutes`. `config lint` refuses a class that reads this document
+under another authority id, names `hostctl-processes` at another document, or
+has roots outside the coverage roots.
+
+What one run does:
+
+1. Takes its own publisher lock (not the storage lock) and reads its linger
+   memory, `<document>.observed`.
+2. Records `generated_at`, then reads every process it may inspect: its
+   working directory, its root when not `/`, and the explicit build paths the
+   apply-time process check recognises (`go -C`, `make -C`,
+   `cargo --target-dir`, `CARGO_TARGET_DIR`, …). Linux reads `/proc`; Darwin
+   uses `sysctl` and `proc_pidinfo`, so it does not run `lsof`.
+3. Publishes one claim per observed path at or below a coverage root, as
+   `pid-<pid>` / `running`, in both the resolved and the configured spelling
+   of a symlinked root. A path stays claimed as `recently_observed` for
+   `linger_seconds` after its last process was seen.
+4. Writes the sidecar and the document atomically (owner-only, fsynced, renamed
+   into place).
+
+It fails closed. A failed or partial process listing, an unreadable process
+owned by the caller, an unresolvable build path, a redacted Cargo environment,
+corrupt linger memory, lock contention or a refused write each exit non-zero.
+They leave the previous document untouched, so its TTL expires and every
+candidate becomes indeterminate. It never publishes "I could not look" as
+an empty claim set.
+
+It does **not** write `coordination` and does not take the storage lock. A
+process observer sees work only after it starts, so it cannot attest the
+start/release protocol below. Holding the storage lock would also queue it
+behind `storage auto` until its own document expired. Its assurance is the
+observation-only one: apply re-reads the document under the held storage lock
+before each candidate, and the open-handle and process checks run again at
+deletion.
+
+What it cannot see:
+
+- **A paused session with no local process.** An agent between turns whose
+  shell has exited, a suspended VM, or a session waiting on a person is
+  invisible once `linger_seconds` has passed.
+- **Work from another machine** over a network mount. There is no local
+  process to observe.
+- **Other users' processes** when the publisher is not privileged, processes
+  hidden by `hidepid`, and processes in another PID namespace. These are
+  counted in `observation.not_visible` and raise the warning
+  `claims_processes_not_visible`; on Linux this includes the caller's own
+  non-dumpable processes.
+- **Open files without a working directory** in the tree. The apply-time
+  open-handle check covers those, but only at the moment of deletion.
+- **The start-versus-reclaim race.** Work that starts after the last refresh is
+  not in the document. Only apply's own process check can see it, and only at
+  deletion.
+
+An orchestrator that publishes synchronously at start and stop, and attests
+coordination, remains the stronger authority. Where one exists, point classes at
+it instead.
 
 
 ## Coordinated admission and reclamation
@@ -168,8 +246,9 @@ separate conjunctive gates.
 
 Observation-only providers cannot close the start-versus-reclaim race. Automatic
 reclaim accepts this weaker assurance for otherwise eligible unclaimed candidates;
-open-handle and all other destructive gates still run. A process/cwd poller MUST
-NOT publish coordination it cannot attest. No start/release publisher is implied.
+open-handle and all other destructive gates still run. A process/cwd poller,
+including hostctl's built-in publisher, MUST NOT publish coordination it cannot
+attest. No start/release publisher is implied.
 
 Cooperative publishers can additionally attest admission coordination with:
 
