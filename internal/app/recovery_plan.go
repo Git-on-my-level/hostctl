@@ -149,14 +149,20 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 					continue
 				}
 				pins[i] = marker
-				pinned = pinned || marker != ""
+				if marker != "" {
+					// Recorded now, so a sibling's failed probe below cannot
+					// hide a pin that was found.
+					pinned = true
+					protectedArtifacts++
+					protectedMarkers[marker] = true
+				}
+			}
+			if pinned && policy.CompactAfterHours > 0 {
+				compactionWithheld++
 			}
 			if probeFailed && policy.CompactAfterHours > 0 {
 				// Neither pinned nor clear: nothing is planned for it.
 				continue
-			}
-			if pinned && policy.CompactAfterHours > 0 {
-				compactionWithheld++
 			}
 			if policy.CompactAfterHours > 0 && !pinned {
 				// The prescription releases a recovery its bundle provably
@@ -184,13 +190,7 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 				}
 			}
 			for i, path := range regenerable {
-				marker := pins[i]
-				if marker == probeFailedPin {
-					continue
-				}
-				if marker != "" {
-					protectedArtifacts++
-					protectedMarkers[marker] = true
+				if pins[i] != "" { // pinned (counted above) or unprobed
 					continue
 				}
 				targets[name] = append(targets[name], storageplan.RecoveryTarget{Path: path, Scope: storageplan.ScopeRecoveryArtifact, Authorization: storageplan.RecoveryAuthorization{

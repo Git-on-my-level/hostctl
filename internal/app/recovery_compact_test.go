@@ -585,3 +585,46 @@ func TestRecoveryArtifactMarkerRefusesQuarantinedCompaction(t *testing.T) {
 		t.Fatalf("quarantine left behind: %v", err)
 	}
 }
+
+// A pin found on one artifact is reported even when a sibling's probe fails:
+// the recovery stays unplanned, the failure is a planning gap, and the known
+// keep still names its marker.
+func TestRecoveryArtifactPinSurvivesSiblingProbeFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission bits do not deny root")
+	}
+	f, storage, _ := pinnedCompactable(t)
+	if err := os.WriteFile(filepath.Join(f.recovery, "node_modules", "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sibling := filepath.Join(f.recovery, "pkg", "node_modules")
+	if err := os.MkdirAll(sibling, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sibling, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sibling, 0o755) })
+	targets, warnings := recoveryTargets(storage, time.Now())
+	if len(targets["trees"]) != 0 {
+		t.Fatalf("recovery with an unprobed artifact was planned: %+v", targets)
+	}
+	var incomplete, protected *contract.Message
+	for i := range warnings {
+		switch warnings[i].Code {
+		case "recovery_compaction_incomplete":
+			incomplete = &warnings[i]
+		case "recovery_protected":
+			protected = &warnings[i]
+		}
+	}
+	if incomplete == nil || !strings.Contains(incomplete.Details["reason"].(string), "recovery artifact protection could not be checked for "+sibling) {
+		t.Fatalf("sibling probe failure was not reported: %+v", warnings)
+	}
+	if protected == nil || protected.Details["artifacts"] != 1 || protected.Details["compaction_withheld"] != 1 {
+		t.Fatalf("found pin was not reported: %+v", warnings)
+	}
+	if markers, _ := protected.Details["markers"].([]string); len(markers) != 1 || markers[0] != "DISK_SPACE_KEEP" {
+		t.Fatalf("marker names = %#v", protected.Details["markers"])
+	}
+}
