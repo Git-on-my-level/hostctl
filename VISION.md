@@ -147,7 +147,9 @@ Two honest qualifications:
   their digests independently checkable. Redacting them would weaken the
   evidence, so a host's bundles live unredacted in its owner's private config
   repository, recorded and re-verified with the public tooling here. This
-  repository keeps only a synthetic worked example (`SPEC.md` §14.1).
+  repository's tree keeps only a synthetic worked example, and the earlier
+  history that held real recordings is private for the same reason
+  (`SPEC.md` §14.1).
 
 ## Neighbours
 

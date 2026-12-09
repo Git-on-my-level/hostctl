@@ -3518,7 +3518,8 @@ existing item's ACL claim.
 
 ## 14. Open questions
 
-1. **Publishing recorded evidence.** *Resolved.* Comparison bundles are
+1. **Publishing recorded evidence.** *Resolved for the tree; the history
+   condition below still binds publication.* Comparison bundles are
    deliberately raw — real command lines, real absolute paths, real incumbent
    tool names — because that rawness is what makes their digests independently
    checkable by someone who was not present. Redaction would weaken that, so
@@ -3532,6 +3533,13 @@ existing item's ACL claim.
    repository carries that tooling and one synthetic worked example recorded at
    role paths in a disposable container, so the rule stays demonstrable and its
    tests stay meaningful without publishing a real host's layout.
+
+   Removing the recordings from the tree does not remove them from history.
+   Commits before the removal still hold them, and some early recordings
+   captured credentials in process listings. That history is private for the
+   same reason the recordings are. A public copy of this repository MUST start
+   from a commit that has none of that history as an ancestor, and every object
+   reachable in it MUST be scanned for credentials before it is first pushed.
 
 2. **Protection provenance on cutover.** §11 states the two compatible shapes —
    a `protect` verb that writes a marker carrying reason and owner, or a
