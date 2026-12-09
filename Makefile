@@ -1,4 +1,4 @@
-.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles check-secrets ci ci-darwin release release-darwin release-linux hooks
+.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles example-bundle check-secrets ci ci-darwin release release-darwin release-linux hooks
 
 GO ?= go
 # A loaded host has measured 648s in internal/app; retain a finite per-package
@@ -51,20 +51,39 @@ conformance:
 
 # Record a comparison bundle from a committed recipe. RECIPE and OUT are
 # required; the recipe must be committed first, since a tolerance is only
-# "fixed before the run" if it was in version control before the run.
+# "fixed before the run" if it was in version control before the run. A host
+# owner records from a recipe committed in their private config repository and
+# writes OUT next to it there; see docs/comparison/README.md.
 bundle:
-	@test -n "$(RECIPE)" || { echo "usage: make bundle RECIPE=docs/comparison/<host>.recipe.json OUT=docs/comparison/<host>-<UTC>.bundle.json"; exit 2; }
+	@test -n "$(RECIPE)" || { echo "usage: make bundle RECIPE=<config-repo>/comparison/<name>.recipe.json OUT=<config-repo>/comparison/<name>-<UTC>.bundle.json"; exit 2; }
 	@test -n "$(OUT)" || { echo "usage: make bundle RECIPE=... OUT=..."; exit 2; }
 	$(GO_RUN) run ./scripts/bundle record --recipe "$(RECIPE)" --out "$(OUT)"
 
-# Re-check every bundle already recorded in the repository. A bundle that stops
-# conforming because the schema moved is a breaking change to recorded evidence.
+# Re-check every bundle under BUNDLES, which defaults to the worked example in
+# this repository. Point it at the comparison directory of a private config
+# repository to re-verify real-host evidence. A bundle that stops conforming
+# because the schema moved is a breaking change to recorded evidence, and a
+# directory with no bundles fails rather than passing vacuously.
+BUNDLES ?= docs/comparison
 check-bundles:
-	@set -e; found=0; for bundle in docs/comparison/*.bundle.json; do \
-		[ -e "$$bundle" ] || continue; found=1; \
-		$(GO_RUN) run ./scripts/check-bundle "$$bundle"; \
-	done; \
-	if [ "$$found" = 0 ]; then echo "no recorded bundles in docs/comparison/"; fi
+	$(GO_RUN) run ./scripts/check-bundle "$(BUNDLES)"
+
+# Re-record the worked example from the committed HEAD inside a disposable
+# Linux container. The container gets a clone of HEAD, so the recorder can see
+# that the recipe was committed before the run; commit any recipe change first.
+# The new bundle and its .raw/ sidecar are written to docs/comparison/.
+example-bundle:
+	@test -n "$(CONTAINER)" || { echo "example-bundle needs docker or podman"; exit 2; }
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	git bundle create "$$tmp/src.bundle" HEAD; \
+	$(CONTAINER) run --rm -i -e GOCACHE=/tmp/gocache -e HOME=/tmp $(LINUX_IMAGE) sh -c '\
+		set -e; cat > /tmp/src.bundle; git clone -q /tmp/src.bundle /src/hostctl >&2; cd /src/hostctl; \
+		go build -o /opt/hostctl/bin/hostctl ./cmd/hostctl >&2; \
+		sh scripts/comparison/example-census-fixture.sh >&2; \
+		out=docs/comparison/example-census-$$(date -u +%Y%m%dT%H%M%SZ).bundle.json; \
+		go run ./scripts/bundle record --recipe docs/comparison/example-census.recipe.json --out "$$out" >&2; \
+		tar -cf - "$$out" "$${out%.json}.raw"' < "$$tmp/src.bundle" > "$$tmp/out.tar"; \
+	tar -xf "$$tmp/out.tar" -C .
 
 # Scan tracked repository text for credential material. The scanner prints
 # locations and rule names only, never the matched value.

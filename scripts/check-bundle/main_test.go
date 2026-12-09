@@ -210,3 +210,54 @@ func TestCheckBundleSeparatesUnreadableFromInvalid(t *testing.T) {
 		t.Fatal("unparseable JSON was accepted as a bundle")
 	}
 }
+
+// TestDirectoryChecksEveryBundleAndFailsClosed covers checking bundles kept
+// outside this repository: a directory is walked for every bundle, sidecars
+// are not mistaken for bundles, one bad bundle fails the run, and a directory
+// with nothing in it is a harness error rather than a pass.
+func TestDirectoryChecksEveryBundleAndFailsClosed(t *testing.T) {
+	valid, err := os.ReadFile(filepath.Join("testdata", "bundle-valid.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("host-a/one.bundle.json", valid)
+	write("host-b/two.bundle.json", valid)
+	write("host-b/two.bundle.raw/not-a.bundle.json", []byte("{not json"))
+	write(".git/stray.bundle.json", []byte("{not json"))
+	write("host-b/two.recipe.json", []byte("{}"))
+
+	paths, err := BundlePaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(root, "host-a", "one.bundle.json"), filepath.Join(root, "host-b", "two.bundle.json")}
+	if strings.Join(paths, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("BundlePaths = %v, want %v", paths, want)
+	}
+	if code := run([]string{root}); code != 0 {
+		t.Fatalf("a directory of conforming bundles exited %d", code)
+	}
+
+	write("host-c/bad.bundle.json", []byte(`{"schema_version":"1.0"}`))
+	if code := run([]string{root}); code != 1 {
+		t.Fatalf("a directory holding a nonconforming bundle exited %d, want 1", code)
+	}
+
+	if code := run([]string{t.TempDir()}); code != 2 {
+		t.Fatalf("an empty directory exited %d, want 2", code)
+	}
+	if code := run([]string{filepath.Join(root, "absent")}); code != 2 {
+		t.Fatalf("a missing path exited %d, want 2", code)
+	}
+}

@@ -12,7 +12,7 @@ import (
 // LoadRecipe rather than imported, so these tests do not depend on the incumbent
 // package's contents.
 func testParsers() []string {
-	return []string{"git_count_objects_garbage", "macctl_cleanup_plan", "tier1_worktree_artifacts", "tier2_worktrees", "tier3_scratch_tmp", "tier4_dev_bundles"}
+	return []string{"git_count_objects_garbage", "tier1_worktree_artifacts", "tier2_worktrees", "tier3_scratch_tmp", "tier4_dev_bundles"}
 }
 
 // baseRecipe is a valid recipe as a decoded document, so a test can invalidate
@@ -571,5 +571,83 @@ func TestLoadRecipeFailsClosedOnTheStatusStep(t *testing.T) {
 func TestLoadRecipeMissingFile(t *testing.T) {
 	if _, err := LoadRecipe(filepath.Join(t.TempDir(), "absent.json"), testParsers()); err == nil {
 		t.Fatal("a missing recipe was accepted")
+	}
+}
+
+// TestCommittedRecipesLoad holds every committed recipe to the loader: the
+// worked example under docs/comparison/ and the synthetic fixtures under
+// testdata/recipes/.
+//
+// Real-host recipes live in each host owner's private config repository, next
+// to the bundles recorded from them, and are re-checked there. The fixtures
+// here carry the shapes those recipes use -- every registered incumbent
+// parser, a free-space tolerance, every status field kind including a scaled
+// numeric, every evidence kind, and after-only evidence -- with role paths
+// instead of real ones. A validation rule tightened later must therefore
+// either keep accepting them or be recognised as invalidating recorded
+// evidence, which is what this test is for.
+func TestCommittedRecipesLoad(t *testing.T) {
+	var paths []string
+	for _, pattern := range []string{
+		filepath.Join("..", "..", "docs", "comparison", "*.recipe.json"),
+		filepath.Join("testdata", "recipes", "*.recipe.json"),
+	} {
+		matched, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(matched) == 0 {
+			t.Fatalf("no recipes match %s; the loader has no committed shape to check", pattern)
+		}
+		paths = append(paths, matched...)
+	}
+	seenParsers := map[string]bool{}
+	seenFieldKinds := map[StatusFieldKind]bool{}
+	seenEvidenceKinds := map[EvidenceKind]bool{}
+	afterOnly, freeSpace := false, false
+	for _, path := range paths {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			recipe, err := LoadRecipe(path, testParsers())
+			if err != nil {
+				t.Fatalf("committed recipe does not load: %v", err)
+			}
+			if len(recipe.Classes) == 0 && recipe.Status == nil && recipe.FreeSpace == nil {
+				t.Error("recipe compares nothing")
+			}
+			for _, class := range recipe.Classes {
+				seenParsers[class.Parser] = true
+			}
+			if recipe.Status != nil {
+				for _, field := range recipe.Status.Fields {
+					seenFieldKinds[field.Kind] = true
+				}
+			}
+			for _, item := range recipe.Evidence {
+				seenEvidenceKinds[item.Kind] = true
+				afterOnly = afterOnly || item.Capture == EvidenceCaptureAfter
+			}
+			freeSpace = freeSpace || recipe.FreeSpace != nil
+		})
+	}
+	for _, parser := range testParsers() {
+		if !seenParsers[parser] {
+			t.Errorf("no committed recipe uses incumbent parser %q", parser)
+		}
+	}
+	for _, kind := range StatusFieldKinds() {
+		if !seenFieldKinds[kind] {
+			t.Errorf("no committed recipe uses status field kind %q", kind)
+		}
+	}
+	for _, kind := range []EvidenceKind{EvidenceFilesystemSnapshot, EvidenceProcessSnapshot, EvidenceFreeSpace, EvidenceLaunchdDomain, EvidenceCommandOutput} {
+		if !seenEvidenceKinds[kind] {
+			t.Errorf("no committed recipe uses evidence kind %q", kind)
+		}
+	}
+	if !afterOnly {
+		t.Error("no committed recipe uses after-only evidence")
+	}
+	if !freeSpace {
+		t.Error("no committed recipe compares free space")
 	}
 }
