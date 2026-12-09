@@ -566,6 +566,24 @@ class DeliveryTextTests(unittest.TestCase):
         self.assertNotIn("[truncated]", monitor.explain_fault(long))
         self.assertIn("x" * 20, monitor.explain_fault(long))
 
+    def test_emitted_probe_faults_are_sentences(self):
+        # These are the strings observe_supervisor and run_bounded store.
+        # A scheduler: prefix on an already scheduler-named code must not
+        # double the word, and a local timeout must not stay snake_case.
+        cases = {
+            "scheduler:scheduler_command_failed": "scheduler check failed",
+            "scheduler:scheduler_ssh_or_command_failed": "scheduler check failed",
+            "scheduler:hostctl_timeout": "scheduler check timed out",
+            "scheduler:hostctl_unavailable": "scheduler check unavailable",
+            "scheduler:activity_output_limit": "scheduler report too large",
+            "hostctl_timeout": "activity check timed out",
+            "hostctl_unavailable": "activity check unavailable",
+            "activity_output_limit": "activity report too large",
+        }
+        for fault, text in cases.items():
+            with self.subTest(fault=fault):
+                self.assertEqual(monitor.explain_fault(fault), text)
+
     def test_alert_plus_rollup_is_one_message_and_does_not_repeat(self):
         records = [
             dict(host="m4-air", state="GREEN", faults=[], maintenance_state="GREEN"),
