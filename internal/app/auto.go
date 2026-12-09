@@ -546,7 +546,14 @@ func (a *App) acquireAutoStorageLock() (*lock.Exclusive, lock.WaitReport, error)
 	}
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return lock.AcquireExclusiveWait(ctx, path, lock.WaitOptions{Timeout: a.AutoLockWait, Now: a.Now, Sleep: a.LockWaitSleep})
+	held, report, err := lock.AcquireExclusiveWait(ctx, path, lock.WaitOptions{Timeout: a.AutoLockWait, Now: a.Now, Sleep: a.LockWaitSleep})
+	if err == nil && ctx.Err() != nil {
+		// A signal that arrived as the lock was granted would otherwise be
+		// swallowed by stop(). Honour it before any cleanup starts.
+		_ = held.Close()
+		return nil, report, fmt.Errorf("%w: %v", lock.ErrLockWaitInterrupted, ctx.Err())
+	}
+	return held, report, err
 }
 
 func autoLockWaitEvidence(wait lock.WaitReport) maintenance.LockWait {
