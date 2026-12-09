@@ -35,14 +35,17 @@ FAKE_GH = textwrap.dedent(
     if argv[:2] == ["pr", "view"]:
         pr = scenario["pr"]
         fields = argv[argv.index("--json") + 1]
-        if fields == "title":
+        if fields == "state,isDraft,headRefOid":
+            now = dict(pr, **scenario.get("recheck", {{}}))
+            print("\\t".join([now["state"], "true" if now["isDraft"] else "false", now["headRefOid"]]))
+        elif fields == "title":
             print(pr["title"])
         elif fields == "state":
             # GitHub marks a PR merged once main contains its head commit.
             contained = subprocess.run(
                 ["git", "--git-dir", scenario["origin"], "merge-base", "--is-ancestor",
                  pr["headRefOid"], "refs/heads/main"]).returncode == 0
-            print("MERGED" if contained else pr["state"])
+            print("MERGED" if contained and not scenario.get("never_merged") else pr["state"])
         else:
             print("\\t".join([str(pr["number"]), pr["state"], "true" if pr["isDraft"] else "false",
                              pr["baseRefName"], pr["headRefOid"], pr["headRefName"],
@@ -98,7 +101,8 @@ class MergePRTests(unittest.TestCase):
         self.root = Path(self._tmp.name).resolve()
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name, body in (("gh", FAKE_GH), ("make", FAKE_MAKE)):
+        # A no-op sleep keeps the bounded "wait for GitHub" loop instant.
+        for name, body in (("gh", FAKE_GH), ("make", FAKE_MAKE), ("sleep", "#!/bin/sh\nexit 0\n")):
             path = self.bin / name
             path.write_text(body.format(python=sys.executable))
             path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -343,6 +347,40 @@ class MergePRTests(unittest.TestCase):
         self.assertEqual(self.main_sha(), self.git("rev-parse", "HEAD", cwd=mover))
         self.assertFalse(self.landed(self.head))
         self.assertEqual([p["state"] for p in self.status_posts()], ["success"], "only the head is recorded")
+        self.assert_no_worktree_left()
+
+    def test_head_moving_during_ci_blocks_the_push(self) -> None:
+        base = self.main_sha()
+        head = self.open_pr()
+        newer = "2" * 40
+        self.write_scenario(recheck={"headRefOid": newer})
+        result = self.run_script(str(PR))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(f"PR #{PR} head moved from {head[:7]} to {newer[:7]} during the run; rerun", result.stderr)
+        self.assertEqual(self.main_sha(), base)
+        self.assert_no_worktree_left()
+
+    def test_pr_closed_or_drafted_during_ci_blocks_the_push(self) -> None:
+        base = self.main_sha()
+        self.open_pr()
+        for recheck, needle in (({"state": "CLOSED"}, "became CLOSED"), ({"isDraft": True}, "became a draft")):
+            with self.subTest(recheck=recheck):
+                self.write_scenario(recheck=recheck)
+                result = self.run_script(str(PR))
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(needle, result.stderr)
+                self.assertEqual(self.main_sha(), base)
+
+    def test_pr_not_shown_merged_after_landing_exits_3(self) -> None:
+        self.open_pr()
+        self.write_scenario(never_merged=True)
+        result = self.run_script(str(PR))
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("DID land on main", result.stderr)
+        self.assertIn("the PR needs a look", result.stderr)
+        self.assertTrue(self.landed(self.head))
+        state_reads = [c for c in self.gh_calls() if c[:2] == ["pr", "view"] and c[c.index("--json") + 1] == "state"]
+        self.assertEqual(len(state_reads), 6, "the wait for GitHub is bounded")
         self.assert_no_worktree_left()
 
     def test_landing_push_is_never_forced_or_unhooked(self) -> None:

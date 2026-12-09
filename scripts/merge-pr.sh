@@ -30,8 +30,9 @@
 #      landing push failed; nothing was merged. --main-status: no passing record.
 #   2  refused before merging (usage, PR state, conflict, red main, main moved,
 #      unreadable state, worktree setup). Nothing was merged.
-#   3  the push succeeded, but origin/main is not the pushed commit, or its
-#      status could not be recorded; run `make main-check` next.
+#   3  the push succeeded, but origin/main is not the pushed commit, its
+#      status could not be recorded (run `make main-check` next), or GitHub
+#      still does not show the PR as merged after a bounded wait.
 #
 # Settings: HOSTCTL_MERGE_WORKTREE_DIR is where the throwaway worktree and its
 # log go (default $TMPDIR, else /tmp); set it on hosts whose git only allows
@@ -263,6 +264,16 @@ now_main="$(fetch_main)" || die 2 "could not re-fetch origin/main; not merging"
 [ "$now_main" = "$base_sha" ] \
   || die 2 "main moved from ${base_sha:0:7} to ${now_main:0:7}; rerun"
 
+# The PR itself must still be the one that was tested: an open, non-draft PR
+# whose head is the tested head. A head pushed during the run is untested.
+recheck="$(gh pr view "$pr" --json state,isDraft,headRefOid \
+  --jq '[.state, .isDraft, .headRefOid] | @tsv')" || die 2 "could not re-read PR #$pr before landing; nothing merged"
+IFS=$'\t' read -r now_state now_draft now_head <<<"$recheck" || die 2 "could not parse PR #$pr before landing; nothing merged"
+[ "$now_head" = "$head_sha" ] \
+  || die 2 "PR #$pr head moved from ${head_sha:0:7} to ${now_head:0:7} during the run; rerun"
+[ "$now_state" = OPEN ] || die 2 "PR #$pr became $now_state during the run; nothing merged"
+[ "$now_draft" = false ] || die 2 "PR #$pr became a draft during the run; nothing merged"
+
 if [ "$dry_run" -eq 1 ]; then
   say "dry-run: would push the tested merge ${tested_sha:0:7} to main (fast-forward of ${base_sha:0:7})"
   exit 0
@@ -290,11 +301,11 @@ post_status "$tested_sha" success \
 say "merged PR #$pr as ${tested_sha:0:7}; recorded $status_context success on it"
 
 merged_state=""
-for _ in 1 2 3 4 5; do
+for attempt in 1 2 3 4 5 6; do
   merged_state="$(gh pr view "$pr" --json state --jq '.state' 2>/dev/null || true)"
-  [ "$merged_state" = MERGED ] && break
-  sleep 2
+  if [ "$merged_state" = MERGED ]; then break; fi
+  if [ "$attempt" -lt 6 ]; then sleep 2; fi
 done
 if [ "$merged_state" != MERGED ]; then
-  say "note: GitHub does not show PR #$pr as MERGED yet (state: ${merged_state:-unknown}); the merge did land on main as ${tested_sha:0:7}"
+  die 3 "the tested merge DID land on main as ${tested_sha:0:7}, but GitHub still shows PR #$pr as ${merged_state:-unknown} after ~10s; the PR needs a look"
 fi
