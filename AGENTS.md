@@ -36,8 +36,9 @@ When changing code or design:
   `PLAN.md`, `README.md`, and this file name roles — "the incumbent authority",
   "a headless Linux host" — never real hostnames, absolute home paths, or
   private tool names. Real identifiers belong in recorded evidence, and
-  real-host comparison evidence lives in the host owner's private config
-  repository, not in this one (SPEC §14.1).
+  real-host comparison evidence is recorded in the host owner's private config
+  repository, not in this one. Recordings made before that rule exist only in
+  this repository's private history until they are copied there (SPEC §14.1).
 - Never claim a capability an adapter can only infer. If the adapter cannot
   verify it on this host, its status is `degraded` or `unavailable`, with a
   constraint saying why.
