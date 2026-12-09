@@ -584,8 +584,18 @@ func (r *SubmoduleRelease) advertisement(ctx context.Context, module string) ([]
 			return nil, fmt.Errorf("URL of remote %s could not be resolved: %w", name, err)
 		}
 		resolved := strings.TrimSuffix(string(url), "\n")
-		counted := r.remoteOutlivesRemoval(resolved)
-		fingerprint += fmt.Sprintf("\x00%s\x00%s\x00%t", name, resolved, counted)
+		// remote.<name>.vcs routes the remote through a git-remote-<vcs>
+		// helper whatever its URL says, so where it reads from is unknown.
+		vcs, err := releaseGit(ctx, "--git-dir", module, "config", "--get", "remote."+name+".vcs")
+		if err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				return nil, fmt.Errorf("helper configuration of remote %s could not be read: %w", name, err)
+			}
+			vcs = nil
+		}
+		counted := len(vcs) == 0 && r.remoteOutlivesRemoval(resolved)
+		fingerprint += fmt.Sprintf("\x00%s\x00%s\x00%q\x00%t", name, resolved, vcs, counted)
 		if counted {
 			surviving = append(surviving, name)
 		}
@@ -617,19 +627,31 @@ func (r *SubmoduleRelease) advertisement(ctx context.Context, module string) ([]
 	return tips, nil
 }
 
+// networkTransports are the URL schemes Git serves itself or through the
+// curl helper it ships, each reaching a server outside this host's removal.
+// Matched case-sensitively, as Git's own get_protocol does. Any other
+// <scheme>:// makes Git run a git-remote-<scheme> helper that may read a
+// mirror anywhere, including inside what removal deletes, so it never counts.
+// ftp and ftps are left out: Git's support for them is deprecated and
+// nothing here needs them.
+var networkTransports = map[string]bool{
+	"https": true, "http": true, "ssh": true, "git": true, "git+ssh": true, "ssh+git": true,
+}
+
 // remoteOutlivesRemoval classifies a resolved remote URL the way Git chooses
 // a transport: scheme://, then scp-like host:path when no slash precedes the
-// first colon, otherwise a local path. Network and ssh remotes outlive the
-// removal; a remote helper (name::address) or an unresolvable or relative
-// local path is not trusted; a local repository survives only outside the
-// worktree root and its administrative directory, which removal deletes.
+// first colon, otherwise a local path. Only an allowlisted network transport,
+// an scp-like ssh address, or a local repository outside the worktree root and
+// its administrative directory (which removal deletes) counts. A remote helper
+// (name::address), an unknown scheme, or a relative or unresolvable local path
+// is not trusted.
 func (r *SubmoduleRelease) remoteOutlivesRemoval(url string) bool {
 	if url == "" || strings.Contains(url, "::") || strings.ContainsAny(url, "\n\x00") {
 		return false
 	}
 	if scheme, rest, ok := strings.Cut(url, "://"); ok && scheme != "" && !strings.Contains(scheme, "/") {
-		if !strings.EqualFold(scheme, "file") {
-			return true
+		if scheme != "file" {
+			return networkTransports[scheme]
 		}
 		parsed, err := neturl.Parse(url)
 		if err != nil || (parsed.Host != "" && parsed.Host != "localhost") || rest == "" {

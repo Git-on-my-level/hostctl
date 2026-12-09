@@ -273,6 +273,17 @@ func TestDeliveredRemovalReleasesOnlyRegenerableSubmodules(t *testing.T) {
 			fx.run(fx.root, "clone", "-q", "--bare", filepath.Join(fx.modules(), "sub"), mirror)
 			fx.run(fx.sub(), "remote", "set-url", "origin", "../../relative-mirror.git")
 		}},
+		{name: "remote uses an unknown transport helper", reason: "reachable locally but from no advertised branch or tag", setup: func(t *testing.T, fx submoduleFixture) {
+			unpushedSubmoduleCommit(t, fx)
+			fx.run(fx.sub(), "remote", "set-url", "origin", "snapshot://x/y")
+		}},
+		{name: "remote routed through a vcs helper", reason: "reachable locally but from no advertised branch or tag", setup: func(t *testing.T, fx submoduleFixture) {
+			unpushedSubmoduleCommit(t, fx)
+			mirror := filepath.Join(fx.root, "helper-mirror.git")
+			fx.run(fx.root, "clone", "-q", "--bare", filepath.Join(fx.modules(), "sub"), mirror)
+			fx.run(fx.sub(), "remote", "set-url", "origin", "file://"+mirror)
+			fx.run(fx.sub(), "config", "remote.origin.vcs", "snapshot")
+		}},
 		{name: "external local file remote holding the commit", removed: true, setup: func(t *testing.T, fx submoduleFixture) {
 			unpushedSubmoduleCommit(t, fx)
 			mirror := filepath.Join(fx.root, "external-mirror.git")
@@ -587,5 +598,47 @@ func TestHostGatesFollowTheSubmoduleProof(t *testing.T) {
 	}
 	if after := snapshotPaths(t, fx.tree, fx.admin); !slices.Equal(before, after) {
 		t.Fatal("refused removal changed the tree or its administrative state")
+	}
+}
+
+func TestRemoteOutlivesRemovalClassifiesTransports(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, admin, outside := filepath.Join(root, "tree"), filepath.Join(root, "repo", ".git", "worktrees", "tree"), filepath.Join(root, "mirror.git")
+	for _, dir := range []string{filepath.Join(tree, "vendor.git"), filepath.Join(admin, "modules", "sub"), outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &SubmoduleRelease{root: tree, admin: admin}
+	for url, want := range map[string]bool{
+		"https://example.invalid/org/lib.git":              true,
+		"http://example.invalid/lib.git":                   true,
+		"ssh://git@example.invalid/org/lib.git":            true,
+		"git://example.invalid/lib.git":                    true,
+		"git+ssh://example.invalid/lib.git":                true,
+		"ssh+git://example.invalid/lib.git":                true,
+		"git@example.invalid:org/lib.git":                  true,
+		outside:                                            true,
+		"file://" + outside:                                true,
+		"snapshot://x/y":                                   false,
+		"HTTPS://example.invalid/lib.git":                  false,
+		"ftp://example.invalid/lib.git":                    false,
+		"ftps://example.invalid/lib.git":                   false,
+		"ext::ssh -o x example.invalid %S lib":             false,
+		"fd::0":                                            false,
+		"https::https://example.invalid/lib.git":           false,
+		"../lib.git":                                       false,
+		filepath.Join(tree, "vendor.git"):                  false,
+		"file://" + filepath.Join(admin, "modules", "sub"): false,
+		filepath.Join(root, "missing.git"):                 false,
+		"file://elsewhere.invalid" + outside:               false,
+		"":                                                 false,
+	} {
+		if got := r.remoteOutlivesRemoval(url); got != want {
+			t.Errorf("remoteOutlivesRemoval(%q) = %v, want %v", url, got, want)
+		}
 	}
 }
