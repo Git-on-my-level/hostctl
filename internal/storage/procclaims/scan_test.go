@@ -176,6 +176,41 @@ func TestScanReportsAVerifiedClaimOverAnotherProcessFailure(t *testing.T) {
 	}
 }
 
+func TestScanReportsAHolderWithoutWaitingOnUnreadableProcesses(t *testing.T) {
+	// The holder is listed after two processes that stay unreadable. It must be
+	// reported from the first pass, before any retry sleep.
+	table := newScripted(
+		proctest.Entry{Process: own(70, "bash"), CwdErr: syscall.EINVAL},
+		proctest.Entry{Process: own(71, "bash"), CwdErr: syscall.EIO},
+		proctest.Entry{Process: own(80, "bash"), Cwd: target + "/src", Argv: []string{"bash"}},
+	)
+	clock := &fakeClock{now: time.Unix(0, 0)}
+	if claimed, err := scanner(table, clock).Scan(context.Background(), target); !claimed || err != nil {
+		t.Fatalf("claimed=%t err=%v, want the holder reported", claimed, err)
+	}
+	if clock.sleeps != 0 {
+		t.Fatalf("slept %d times (%s) before reporting a holder that was readable at once", clock.sleeps, clock.slept)
+	}
+}
+
+func TestScanSharesOneRetryWindowAcrossUnreadableProcesses(t *testing.T) {
+	// Many processes in transition must not each get their own window: the
+	// whole scan waits one RetryWindow, then refuses.
+	var entries []proctest.Entry
+	for pid := 70; pid < 90; pid++ {
+		entries = append(entries, proctest.Entry{Process: own(pid, "bash"), CwdErr: syscall.EIO})
+	}
+	table := newScripted(entries...)
+	clock := &fakeClock{now: time.Unix(0, 0)}
+	claimed, err := scanner(table, clock).Scan(context.Background(), target)
+	if claimed || err == nil || !strings.Contains(err.Error(), "metadata could not be verified") {
+		t.Fatalf("claimed=%t err=%v, want a refusal", claimed, err)
+	}
+	if clock.slept < time.Second || clock.slept > time.Second+100*time.Millisecond {
+		t.Fatalf("scan waited %s for 20 unreadable processes, want one 1s window", clock.slept)
+	}
+}
+
 func TestScanHonoursTheCallerDeadlineWhileRetrying(t *testing.T) {
 	table := newScripted(proctest.Entry{Process: own(77, "bash"), CwdErr: syscall.EIO})
 	ctx, cancel := context.WithCancel(context.Background())

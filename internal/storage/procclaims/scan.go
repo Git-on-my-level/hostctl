@@ -45,8 +45,8 @@ type Table interface {
 	Self() int
 }
 
-// DefaultRetryWindow bounds how long one live process whose metadata is in
-// transition is re-read. Across exec the kernel briefly answers EIO or EINVAL
+// DefaultRetryWindow bounds how long one scan re-reads live processes whose
+// metadata is in transition; all of them share the window. Across exec the kernel briefly answers EIO or EINVAL
 // for the argument block of a process that exists and keeps its start time;
 // on a loaded host that window has been measured at several hundred
 // milliseconds.
@@ -112,6 +112,11 @@ func (s Scanner) Scan(ctx context.Context, target string) (bool, error) {
 	}
 	uid := s.Table.EffectiveUID()
 	var failure error
+	// First pass: read every listed process once. A verified claim returns at
+	// once, so a real holder is never hidden behind another process's retry.
+	// A process whose metadata could not be read and that the fresh lookup
+	// does not clear is kept for the retry pass.
+	var pending []pendingProcess
 	for _, proc := range procs {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -125,21 +130,83 @@ func (s Scanner) Scan(ctx context.Context, target string) (bool, error) {
 			}
 			continue
 		}
-		claimed, err := s.claim(ctx, proc, uid, target)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return false, ctxErr
-		}
+		claimed, settled, err := s.inspect(proc, uid, target)
 		if claimed {
 			return true, nil
+		}
+		if !settled {
+			pending = append(pending, pendingProcess{proc: proc, err: err})
+			continue
 		}
 		if err != nil && failure == nil {
 			failure = metadataError(proc.PID, err)
 		}
 	}
+	// Retry pass: the processes still in transition share one RetryWindow, so
+	// the whole scan waits at most that long however many there are.
+	now := s.Now
+	if now == nil {
+		now = time.Now
+	}
+	sleep := s.Sleep
+	if sleep == nil {
+		sleep = sleepContext
+	}
+	window := s.RetryWindow
+	if window <= 0 {
+		window = DefaultRetryWindow
+	}
+	deadline := now().Add(window)
+	backoff := 5 * time.Millisecond
+	for len(pending) > 0 {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		remaining := deadline.Sub(now())
+		if remaining <= 0 {
+			// Still alive as the same lifetime and user, still unreadable.
+			if failure == nil {
+				failure = metadataError(pending[0].proc.PID, pending[0].err)
+			}
+			break
+		}
+		if backoff > remaining {
+			backoff = remaining
+		}
+		if err := sleep(ctx, backoff); err != nil {
+			return false, err
+		}
+		if backoff < 100*time.Millisecond {
+			backoff *= 2
+		}
+		still := pending[:0]
+		for _, item := range pending {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			claimed, settled, err := s.inspect(item.proc, uid, target)
+			if claimed {
+				return true, nil
+			}
+			if !settled {
+				still = append(still, pendingProcess{proc: item.proc, err: err})
+				continue
+			}
+			if err != nil && failure == nil {
+				failure = metadataError(item.proc.PID, err)
+			}
+		}
+		pending = still
+	}
 	if failure != nil {
 		return false, failure
 	}
 	return false, ctx.Err()
+}
+
+type pendingProcess struct {
+	proc Process
+	err  error
 }
 
 // otherUserProcess applies the listing rule to a process of another effective
@@ -188,72 +255,43 @@ func (s Scanner) verifyMechanism(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// claim inspects one listed own-user process. Skipping requires positive
-// proof from a fresh lookup taken after the failed read, so a process that
-// still exists as the same lifetime and the same user is never skipped.
-func (s Scanner) claim(ctx context.Context, proc Process, uid uint32, target string) (bool, error) {
-	now := s.Now
-	if now == nil {
-		now = time.Now
-	}
-	sleep := s.Sleep
-	if sleep == nil {
-		sleep = sleepContext
-	}
-	window := s.RetryWindow
-	if window <= 0 {
-		window = DefaultRetryWindow
-	}
-	deadline := now().Add(window)
-	backoff := 5 * time.Millisecond
-	for {
-		if err := ctx.Err(); err != nil {
-			return false, err
+// inspect reads one listed own-user process once. settled is false only when
+// the read failed and the process is still alive as the same lifetime and the
+// same user, so the caller may read it again. Skipping requires positive proof
+// from a fresh lookup taken after the failed read; a lookup error never
+// permits a skip.
+func (s Scanner) inspect(proc Process, uid uint32, target string) (claimed, settled bool, err error) {
+	// A judgement over metadata that was read is final; only a failed read is
+	// retried. A working directory at or below the target claims it before the
+	// argument block is needed.
+	cwd, err := s.Table.Cwd(proc.PID)
+	if err == nil {
+		if contains(target, cwd) {
+			return true, true, nil
 		}
-		// A judgement over metadata that was read is final; only a failed
-		// read is retried. A working directory at or below the target claims
-		// it before the argument block is needed.
-		cwd, err := s.Table.Cwd(proc.PID)
-		if err == nil {
-			if contains(target, cwd) {
-				return true, nil
-			}
-			var p process
-			if p, err = s.args(proc.PID); err == nil {
-				p.cwd = cwd
-				return p.claims(target)
-			}
-		}
-		// The fresh lookup is taken after the failed read. Anything it proves
-		// held at that instant: a process that is gone, exiting or a zombie has
-		// released its working directory and descriptors; a new start time
-		// means the listed process is gone and an unrelated one reused the PID,
-		// which a snapshot taken now would have listed as a new process; and
-		// a process that now runs as another user falls under the listing rule
-		// for other users.
-		live, found, lookupErr := s.Table.Lookup(proc.PID)
-		if lookupErr == nil {
-			if !found || live.Exiting || live.Zombie || live.Start != proc.Start {
-				return false, nil
-			}
-			if uid != 0 && live.UID != uid {
-				return false, otherUserProcess(live)
-			}
-		}
-		remaining := deadline.Sub(now())
-		if remaining <= 0 {
-			return false, err
-		}
-		if backoff > remaining {
-			backoff = remaining
-		}
-		if sleepErr := sleep(ctx, backoff); sleepErr != nil {
-			return false, sleepErr
-		}
-		if backoff < 100*time.Millisecond {
-			backoff *= 2
+		var p process
+		if p, err = s.args(proc.PID); err == nil {
+			p.cwd = cwd
+			claimed, err = p.claims(target)
+			return claimed, true, err
 		}
 	}
+	// The fresh lookup is taken after the failed read. Anything it proves held
+	// at that instant: a process that is gone, exiting or a zombie has released
+	// its working directory and descriptors; a new start time means the listed
+	// process is gone and an unrelated one reused the PID, which a snapshot
+	// taken now would have listed as a new process; and a process that now
+	// runs as another user falls under the listing rule for other users.
+	live, found, lookupErr := s.Table.Lookup(proc.PID)
+	if lookupErr == nil {
+		if !found || live.Exiting || live.Zombie || live.Start != proc.Start {
+			return false, true, nil
+		}
+		if uid != 0 && live.UID != uid {
+			return false, true, otherUserProcess(live)
+		}
+	}
+	return false, false, err
 }
 
 func (s Scanner) args(pid int) (process, error) {
