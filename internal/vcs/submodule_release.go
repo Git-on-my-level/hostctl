@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -664,6 +666,14 @@ func proveModuleCommits(ctx context.Context, module string, advertised []string)
 	}
 	for _, name := range logged {
 		if unborn && name == "HEAD" {
+			// git reflog cannot resolve an unborn symbolic HEAD, but
+			// checkout --orphan leaves the previous commits in logs/HEAD
+			// and creates no branch ref that names them.
+			recorded, err := unbornHeadReflog(module)
+			if err != nil {
+				return err
+			}
+			tips = append(tips, recorded...)
 			continue
 		}
 		out, err := releaseGit(ctx, "--git-dir", module, "reflog", "show", "--format=%H", name, "--")
@@ -702,6 +712,60 @@ func proveModuleCommits(ctx context.Context, module string, advertised []string)
 		return fmt.Errorf("commit %s is reachable locally but from no advertised branch or tag", shortHead(text))
 	}
 	return nil
+}
+
+// unbornHeadReflog reads the commits recorded in an unborn HEAD's reflog.
+// A missing reflog means the branch has never pointed at a commit. Any other
+// failure refuses: a reflog that cannot be read may be the only name those
+// commits have, and release would delete them.
+func unbornHeadReflog(module string) ([]string, error) {
+	path := filepath.Join(module, "logs", "HEAD")
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reflog of HEAD could not be read: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("reflog of HEAD could not be read: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("reflog of HEAD could not be read")
+	}
+	if info.Size() > maxSalvageGitOutput {
+		return nil, fmt.Errorf("reflog of HEAD exceeds %d bytes", maxSalvageGitOutput)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSalvageGitOutput+1))
+	if err != nil {
+		return nil, fmt.Errorf("reflog of HEAD could not be read: %w", err)
+	}
+	if int64(len(data)) > maxSalvageGitOutput {
+		return nil, fmt.Errorf("reflog of HEAD exceeds %d bytes", maxSalvageGitOutput)
+	}
+	if len(data) == 0 {
+		return nil, nil
+	}
+	if data[len(data)-1] != '\n' {
+		return nil, errors.New("reflog of HEAD could not be parsed")
+	}
+	var oids []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		// "<old> <new> <ident> [<tz>]\t<message>", the same record git writes.
+		// The new value is what `git reflog show --format=%H` would emit.
+		head, _, _ := strings.Cut(line, "\t")
+		fields := strings.Fields(head)
+		if len(fields) < 2 || len(fields[0]) != len(fields[1]) || !objectID(fields[0]) || !objectID(fields[1]) {
+			return nil, errors.New("reflog of HEAD could not be parsed")
+		}
+		if strings.Trim(fields[1], "0") == "" {
+			continue
+		}
+		oids = append(oids, fields[1])
+	}
+	return oids, nil
 }
 
 func objectID(value string) bool {

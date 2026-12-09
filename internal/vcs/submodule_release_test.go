@@ -198,6 +198,26 @@ func TestDeliveredRemovalReleasesOnlyRegenerableSubmodules(t *testing.T) {
 			fx.run(fx.sub(), "commit", "-qam", "abandoned")
 			fx.run(fx.sub(), "checkout", "-q", "--detach", head)
 		}},
+		{name: "commit only in an unborn HEAD reflog", reason: "reachable locally but from no advertised branch or tag", setup: func(t *testing.T, fx submoduleFixture) {
+			writeFile(t, filepath.Join(fx.sub(), "file.txt"), "orphan only\n")
+			fx.run(fx.sub(), "commit", "-qam", "orphan only")
+			fx.run(fx.sub(), "checkout", "-q", "--orphan", "fresh")
+			// No branch names that commit. Dropping the index leaves an
+			// unpopulated module that only logs/HEAD still records.
+			module := filepath.Join(fx.modules(), "sub")
+			if err := os.Remove(filepath.Join(module, "index")); err != nil {
+				t.Fatal(err)
+			}
+			fx.run(fx.tree, "submodule", "deinit", "-q", "-f", "sub")
+		}},
+		{name: "unborn HEAD whose reflog is advertised", removed: true, setup: func(t *testing.T, fx submoduleFixture) {
+			fx.run(fx.sub(), "checkout", "-q", "--orphan", "fresh")
+			module := filepath.Join(fx.modules(), "sub")
+			if err := os.Remove(filepath.Join(module, "index")); err != nil {
+				t.Fatal(err)
+			}
+			fx.run(fx.tree, "submodule", "deinit", "-q", "-f", "sub")
+		}},
 		{name: "stale remote-tracking ref is not trusted", reason: "reachable locally but from no advertised branch or tag", setup: func(t *testing.T, fx submoduleFixture) {
 			head := fx.run(fx.sub(), "rev-parse", "HEAD")
 			fx.run(fx.sub(), "checkout", "-q", "-b", "feature")
