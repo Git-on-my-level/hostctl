@@ -1743,6 +1743,11 @@
       "meaning": "Unscoped storage auto has recorded consecutive storage-lock contention skips at or above the threshold since its last admitted run, so unattended cleanup is not running even though each skip exited 0.",
       "remediation": "Lock contention is starving storage auto: inspect `hostctl storage activity` for the admission receipt's lock_wait and last_admitted_at, then reschedule or shorten whatever holds the storage lock at the auto cadence (per-class storage apply runs, storage judge, or long readers). The streak resets on the next admitted run."
     },
+    "storage_auto_admission_unreadable": {
+      "kind": "finding",
+      "meaning": "The unscoped storage-auto admission receipt could not be resolved or read, so consecutive lock-contention skips cannot be distinguished from a healthy streak. A missing receipt is not this finding.",
+      "remediation": "Inspect `hostctl storage activity` for the unscoped admission_error. Repair or remove the unreadable receipt so the next storage auto can record a new attempt; a fresh execution receipt does not show whether the storage lock has been starving cleanup."
+    },
     "storage_lock_wait_interrupted": {
       "kind": "error",
       "meaning": "A signal or cancellation ended storage auto while it was waiting for the storage lock. Nothing was held and no cleanup was attempted.",

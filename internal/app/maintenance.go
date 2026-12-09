@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"time"
 
 	"hostctl/internal/claims"
@@ -41,17 +42,31 @@ func addMaintenanceHealth(result map[string]any, now time.Time, scheduled bool, 
 		}
 	}
 	// Contention skips live only in the admission receipt; they never refresh
-	// the execution receipt above, so "no admitted run within the window" is
-	// already the freshness finding below. This adds the cause: sustained
-	// lock contention, which a stale receipt alone does not name.
-	if admissionStore, err := maintenance.DefaultAdmissionStore(); err == nil {
-		if admission, readErr := admissionStore.ReadForScope(""); readErr == nil && admission.ConsecutiveLockSkips >= maintenance.LockStarvedAfter {
-			fs := result["findings"].([]finding)
-			result["findings"] = append(fs, finding{Code: "storage_auto_lock_starved", Severity: "critical", Message: "unscoped storage auto has skipped consecutive runs because the storage lock stayed held past its bounded wait", Evidence: map[string]any{
-				"consecutive_lock_skips": admission.ConsecutiveLockSkips, "threshold": maintenance.LockStarvedAfter,
-				"last_admitted_at": admission.LastAdmittedAt, "last_attempt": admission.ID, "last_outcome": admission.Outcome, "lock_wait": admission.LockWait,
-			}})
+	// the execution receipt above, so a fresh execution receipt cannot prove
+	// the lock is free. No receipt at all is a zero streak. A store that
+	// cannot be resolved, a scope mismatch, or any other unreadable receipt
+	// is not a zero streak: doctor must not report that unknown evidence as
+	// "not starved".
+	var admission maintenance.Admission
+	var admissionReadErr error
+	if admissionStore, storeErr := maintenance.DefaultAdmissionStore(); storeErr != nil {
+		admissionReadErr = storeErr
+	} else if observed, readErr := admissionStore.ReadForScope(""); readErr != nil {
+		if !os.IsNotExist(readErr) {
+			admissionReadErr = readErr
 		}
+	} else {
+		admission = observed
+	}
+	if admissionReadErr != nil {
+		fs := result["findings"].([]finding)
+		result["findings"] = append(fs, finding{Code: "storage_auto_admission_unreadable", Severity: "critical", Message: "unscoped storage auto admission receipt could not be read, so sustained lock contention cannot be ruled out", Evidence: map[string]any{"error": admissionReadErr.Error()}})
+	} else if admission.ConsecutiveLockSkips >= maintenance.LockStarvedAfter {
+		fs := result["findings"].([]finding)
+		result["findings"] = append(fs, finding{Code: "storage_auto_lock_starved", Severity: "critical", Message: "unscoped storage auto has skipped consecutive runs because the storage lock stayed held past its bounded wait", Evidence: map[string]any{
+			"consecutive_lock_skips": admission.ConsecutiveLockSkips, "threshold": maintenance.LockStarvedAfter,
+			"last_admitted_at": admission.LastAdmittedAt, "last_attempt": admission.ID, "last_outcome": admission.Outcome, "lock_wait": admission.LockWait,
+		}})
 	}
 	if scheduled && !health.Healthy {
 		fs := result["findings"].([]finding)

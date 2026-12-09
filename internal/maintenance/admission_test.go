@@ -136,6 +136,102 @@ func TestAdmissionLockSkipStreakCountsAndAdmissionResetsIt(t *testing.T) {
 	}
 }
 
+func TestAdmittedCompletionResetsStreakCopiedOntoNewerAttempt(t *testing.T) {
+	now := admissionFixture(t)
+	store, err := ScopedAdmissionStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= LockStarvedAfter; i++ {
+		contendedSkip(t, store, fmt.Sprintf("skip-%d", i), now.Add(time.Duration(i)*time.Hour))
+	}
+	holder, err := store.Begin("holder", "", "digest", now.Add(4*time.Hour))
+	if err != nil || holder.ConsecutiveLockSkips != LockStarvedAfter {
+		t.Fatalf("holder=%+v err=%v", holder, err)
+	}
+	// The holder already owns the storage lock. A later invocation publishes
+	// its attempt and copies the streak before the holder can record admission.
+	newer, err := store.Begin("newer", "", "digest", now.Add(5*time.Hour))
+	if err != nil || newer.ID == holder.ID || newer.ConsecutiveLockSkips != LockStarvedAfter || newer.Outcome != "attempted" {
+		t.Fatalf("newer begin=%+v err=%v", newer, err)
+	}
+	refused, superseded, err := store.CompleteWith(holder, AdmissionCompletion{Outcome: "refused", ExitCode: 5, Code: "storage_lock_wait_interrupted", At: now.Add(5*time.Hour + time.Minute)})
+	if err != nil || !superseded || refused.ID != newer.ID || refused.Outcome != "attempted" || refused.ConsecutiveLockSkips != LockStarvedAfter {
+		t.Fatalf("refusal cleared or overwrote the newer attempt: superseded=%v stored=%+v err=%v", superseded, refused, err)
+	}
+	at := now.Add(5*time.Hour + 2*time.Minute)
+	admitted, superseded, err := store.CompleteWith(holder, AdmissionCompletion{Outcome: "admitted", ExitCode: 0, At: at})
+	if err != nil || !superseded {
+		t.Fatalf("admitted completion was not applied as a superseded streak reset: superseded=%v err=%v stored=%+v", superseded, err, admitted)
+	}
+	if admitted.ID != newer.ID || admitted.Outcome != "attempted" || admitted.ConsecutiveLockSkips != 0 || admitted.LastAdmittedAt != at.Format(time.RFC3339Nano) {
+		t.Fatalf("admitted run left the copied streak in place: %+v", admitted)
+	}
+	got := contendedSkip(t, store, "after", now.Add(6*time.Hour))
+	if got.ConsecutiveLockSkips != 1 || got.LastAdmittedAt != at.Format(time.RFC3339Nano) {
+		t.Fatalf("next skip counted from the stale streak: %+v", got)
+	}
+}
+
+func TestAdmittedCompletionClearsStreakLeftBySupersedingSkip(t *testing.T) {
+	now := admissionFixture(t)
+	store, err := ScopedAdmissionStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= LockStarvedAfter; i++ {
+		contendedSkip(t, store, fmt.Sprintf("skip-%d", i), now.Add(time.Duration(i)*time.Hour))
+	}
+	holder, err := store.Begin("holder", "", "digest", now.Add(4*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := store.Begin("newer", "", "digest", now.Add(5*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := &LockWait{WaitedMS: 180000, DeadlineMS: 180000, Attempts: 93, HolderMode: "exclusive", HolderIdentity: "unknown"}
+	skipped, superseded, err := store.CompleteWith(newer, AdmissionCompletion{Outcome: "skipped", ExitCode: 0, Code: AdmissionLockContendedCode, LockWait: wait, At: now.Add(5*time.Hour + 3*time.Minute)})
+	if err != nil || superseded || skipped.ConsecutiveLockSkips != LockStarvedAfter+1 || skipped.ID != newer.ID {
+		t.Fatalf("superseding skip=%+v superseded=%v err=%v", skipped, superseded, err)
+	}
+	at := now.Add(6 * time.Hour)
+	stored, superseded, err := store.CompleteWith(holder, AdmissionCompletion{Outcome: "admitted", ExitCode: 0, At: at})
+	if err != nil || !superseded || stored.ID != newer.ID || stored.Outcome != "skipped" || stored.ConsecutiveLockSkips != 0 || stored.LastAdmittedAt != at.Format(time.RFC3339Nano) {
+		t.Fatalf("admission did not clear the skip that replaced it: superseded=%v stored=%+v err=%v", superseded, stored, err)
+	}
+	current, err := store.Read()
+	if err != nil || current.ConsecutiveLockSkips != 0 || current.ID != newer.ID {
+		t.Fatalf("disk receipt=%+v err=%v", current, err)
+	}
+}
+
+func TestOlderAdmissionDoesNotMoveLastAdmittedAtBackwards(t *testing.T) {
+	now := admissionFixture(t)
+	store, err := ScopedAdmissionStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := store.Begin("older", "", "digest", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := store.Begin("newer", "", "digest", now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(2 * time.Hour)
+	stored, superseded, err := store.CompleteWith(newer, AdmissionCompletion{Outcome: "admitted", ExitCode: 0, At: later})
+	if err != nil || superseded || stored.ConsecutiveLockSkips != 0 || stored.LastAdmittedAt != later.Format(time.RFC3339Nano) {
+		t.Fatalf("newer admission=%+v superseded=%v err=%v", stored, superseded, err)
+	}
+	earlier := now.Add(90 * time.Minute)
+	stored, superseded, err = store.CompleteWith(older, AdmissionCompletion{Outcome: "admitted", ExitCode: 0, At: earlier})
+	if err != nil || !superseded || stored.ID != newer.ID || stored.Outcome != "admitted" || stored.LastAdmittedAt != later.Format(time.RFC3339Nano) || stored.ConsecutiveLockSkips != 0 {
+		t.Fatalf("older admission rewrote the newer one: superseded=%v stored=%+v err=%v", superseded, stored, err)
+	}
+}
+
 func TestAdmissionLockWaitEvidenceOnlyOnContentionSkip(t *testing.T) {
 	now := admissionFixture(t)
 	store, err := ScopedAdmissionStore("")

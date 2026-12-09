@@ -3853,13 +3853,20 @@ Its admission receipt completes as `skipped` with code
 `storage_auto_lock_contended`, the same `lock_wait`, and
 `consecutive_lock_skips`, which Begin carries forward, each contention skip
 increments, only an admitted completion resets, and other refusals or
-interruptions leave unchanged. The receipt is written under the short
+interruptions leave unchanged. A newer attempt may replace the receipt
+identity, but that admitted completion still resets the streak on the newer
+receipt and does not move `last_admitted_at` earlier than an admission already
+recorded there. The receipt is written under the short
 admission lock, never the storage lock. A skip cannot refresh the maintenance
 execution receipt, so it never refreshes freshness or clears begun-but-unfinished
 evidence. Storage doctor reports the critical `storage_auto_lock_starved`
-finding once the unscoped streak reaches three; a missing admitted run within the
-freshness window remains `storage_maintenance_unhealthy`. A signal during the
-wait exits 5 with `storage_lock_wait_interrupted` and a `refused` admission.
+finding once the unscoped streak reaches three. A missing admission receipt is
+not that finding. An unresolvable store, a scope mismatch, or any other
+unreadable unscoped receipt is the critical `storage_auto_admission_unreadable`
+finding, because an unreadable streak cannot be reported as zero. A missing
+admitted run within the freshness window remains `storage_maintenance_unhealthy`.
+A signal during the wait exits 5 with `storage_lock_wait_interrupted` and a
+`refused` admission.
 
 Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records

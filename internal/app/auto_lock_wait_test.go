@@ -269,6 +269,82 @@ func TestStorageDoctorFlagsSustainedLockContentionWithoutRefreshingFreshness(t *
 	}
 }
 
+func TestStorageDoctorUnreadableAdmissionFailsClosed(t *testing.T) {
+	fixture, _ := newMixedEligibilityFixture(t)
+	provisionApplyLock(t)
+	a, _ := lockWaitApp(t, fixture, 0)
+	if envelope, exit := a.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir}); exit != contract.ExitOK {
+		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	store, err := maintenance.DefaultAdmissionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
+	if doctorHasFinding(t, before, "storage_auto_admission_unreadable") || doctorHasFinding(t, before, "storage_auto_lock_starved") {
+		t.Fatal("a readable zero streak looked starved or unreadable")
+	}
+	health, ok := before.Result.(map[string]any)["maintenance"].(maintenance.Health)
+	if !ok || !health.Healthy {
+		t.Fatalf("execution receipt was not fresh, so this does not show freshness hiding an unreadable admission: %+v", before.Result.(map[string]any)["maintenance"])
+	}
+
+	if err := os.WriteFile(store.Path, []byte("{\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corrupt, corruptExit := a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
+	if corruptExit != contract.ExitRefusal || corrupt.OK || !doctorHasFinding(t, corrupt, "storage_auto_admission_unreadable") || doctorHasFinding(t, corrupt, "storage_auto_lock_starved") {
+		t.Fatalf("corrupt admission stayed healthy or was counted as a streak: exit=%d ok=%v", corruptExit, corrupt.OK)
+	}
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(corrupt.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if violations := validator.ValidateJSON("hostctl/storage-doctor-result/2.0", data); len(violations) > 0 {
+		t.Fatalf("doctor result violates schema: %+v", violations)
+	}
+	if got, ok := corrupt.Result.(map[string]any)["maintenance"].(maintenance.Health); !ok || !got.Healthy {
+		t.Fatalf("corrupt admission changed execution health: %+v", corrupt.Result.(map[string]any)["maintenance"])
+	}
+
+	if err := os.Remove(store.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Begin("wrong-scope", "targets", "digest", fixture.now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	mismatch, mismatchExit := a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
+	if mismatchExit != contract.ExitRefusal || mismatch.OK || !doctorHasFinding(t, mismatch, "storage_auto_admission_unreadable") {
+		t.Fatalf("scope mismatch looked like a zero streak: exit=%d ok=%v", mismatchExit, mismatch.OK)
+	}
+
+	if err := os.Remove(store.Path); err != nil {
+		t.Fatal(err)
+	}
+	absent, _ := a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
+	if doctorHasFinding(t, absent, "storage_auto_admission_unreadable") || doctorHasFinding(t, absent, "storage_auto_lock_starved") {
+		t.Fatal("an absent admission receipt was treated as unreadable or starved")
+	}
+}
+
+func TestUnresolvedAdmissionStoreIsCritical(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_STATE_HOME", "relative")
+	result := map[string]any{"findings": []finding{}}
+	addMaintenanceHealth(result, time.Now().UTC(), false, maintenance.FreshFor)
+	findings := result["findings"].([]finding)
+	if len(findings) != 1 || findings[0].Code != "storage_auto_admission_unreadable" || findings[0].Severity != "critical" {
+		t.Fatalf("findings=%+v", findings)
+	}
+	if text, ok := findings[0].Evidence["error"].(string); !ok || text == "" {
+		t.Fatalf("unreadable finding named no error: %+v", findings[0])
+	}
+}
+
 func TestStorageAutoCancelledDuringLockWaitExitsCleanly(t *testing.T) {
 	fixture, _ := newMixedEligibilityFixture(t)
 	provisionApplyLock(t)

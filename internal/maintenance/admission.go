@@ -54,7 +54,8 @@ type Admission struct {
 	StorageLockPath string `json:"storage_lock_path"`
 	// ConsecutiveLockSkips counts completed contention skips since the last
 	// admitted run for this scope. Begin carries it forward; only an admitted
-	// completion resets it. Other refusals and interruptions leave it as is.
+	// completion resets it, including when a newer attempt already replaced
+	// the receipt. Other refusals and interruptions leave it as is.
 	ConsecutiveLockSkips int `json:"consecutive_lock_skips"`
 	// LastAdmittedAt is the completion time of the last admitted run, carried
 	// forward. Absent means none has been recorded by this receipt.
@@ -168,8 +169,10 @@ type AdmissionCompletion struct {
 }
 
 // CompleteWith records the verdict and returns the receipt as stored. When a
-// newer attempt has superseded this one, it returns that newer receipt with
-// superseded=true and writes nothing. The write holds only the short
+// newer attempt has superseded this one, the newer attempt keeps the receipt
+// identity and this method returns that receipt with superseded=true. An
+// admitted completion still resets the carried streak on that receipt; every
+// other superseded verdict writes nothing. The write holds only the short
 // admission lock, never the storage lock, so it is safe while another
 // process holds the storage lock and never touches the execution receipt.
 func (s AdmissionStore) CompleteWith(attempt Admission, c AdmissionCompletion) (stored Admission, superseded bool, err error) {
@@ -197,9 +200,18 @@ func (s AdmissionStore) CompleteWith(attempt Admission, c AdmissionCompletion) (
 		_ = held.Close()
 		return Admission{}, false, readErr
 	}
-	// A later Begin has replaced this receipt. It owns the latest evidence and
-	// this older invocation must not overwrite it.
+	// A later Begin has replaced this receipt. It owns the latest attempt
+	// identity and this older invocation must not overwrite that identity.
+	// An admitted run still has to clear the streak Begin copied forward:
+	// otherwise the cleanup that already held the storage lock never resets
+	// storage_auto_lock_starved, and the next skip counts from that stale total.
 	if current.ID != attempt.ID || current.StartedAt != attempt.StartedAt || current.Outcome != "attempted" {
+		if c.Outcome == "admitted" {
+			if err := s.recordSupersededAdmission(&current, c.At); err != nil {
+				_ = held.Close()
+				return Admission{}, false, err
+			}
+		}
 		return current, true, held.Close()
 	}
 	stamp := c.At.UTC().Format(time.RFC3339Nano)
@@ -225,6 +237,23 @@ func (s AdmissionStore) CompleteWith(attempt Admission, c AdmissionCompletion) (
 		return Admission{}, false, err
 	}
 	return current, false, held.Close()
+}
+
+// recordSupersededAdmission applies an admitted completion's streak reset to a
+// newer receipt without replacing that receipt's attempt. A later admission
+// already recorded there is left untouched, so an older completion cannot
+// move last_admitted_at backwards.
+func (s AdmissionStore) recordSupersededAdmission(current *Admission, at time.Time) error {
+	stamp := at.UTC()
+	if current.LastAdmittedAt != "" && !parseAdmissionTime(current.LastAdmittedAt).Before(stamp) {
+		return nil
+	}
+	current.ConsecutiveLockSkips = 0
+	current.LastAdmittedAt = stamp.Format(time.RFC3339Nano)
+	if err := validateAdmission(*current); err != nil {
+		return err
+	}
+	return localstate.Write(s.Path, *current)
 }
 
 func (s AdmissionStore) writeLatest(attempt *Admission) error {

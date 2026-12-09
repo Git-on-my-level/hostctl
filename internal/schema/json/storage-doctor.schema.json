@@ -56,7 +56,8 @@
               "supervisor_unavailable",
               "supervisor_unit_drift",
               "storage_maintenance_unhealthy",
-              "storage_auto_lock_starved"
+              "storage_auto_lock_starved",
+              "storage_auto_admission_unreadable"
             ]
           },
           "severity": {
