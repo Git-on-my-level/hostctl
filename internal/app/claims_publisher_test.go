@@ -224,8 +224,10 @@ func TestClaimsPublisherDoctorHealth(t *testing.T) {
 func TestSupervisorInputsComposeThePublisherOnlyWhenPrescribed(t *testing.T) {
 	for _, goos := range []string{"darwin", "linux"} {
 		a := &App{
-			Supervisor:      supervisor.New(goos, nil),
-			SupervisorPaths: func(config.Source) (supervisor.Paths, error) { return supervisor.Paths{Home: "/home/op", Binary: "/opt/hostctl", Config: "/etc/cfg"}, nil },
+			Supervisor: supervisor.New(goos, nil),
+			SupervisorPaths: func(config.Source) (supervisor.Paths, error) {
+				return supervisor.Paths{Home: "/home/op", Binary: "/opt/hostctl", Config: "/etc/cfg"}, nil
+			},
 		}
 		names := func(storage *config.Storage) []string {
 			_, _, _, artifacts, err := a.supervisorInputs(config.Source{Storage: storage})
