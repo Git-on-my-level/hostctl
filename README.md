@@ -256,6 +256,12 @@ safety, and non-force Git removal may still refuse dirty trees. Use
 [the judgment-v1 operator guide](docs/judgment-v1.md) for enrollment, publisher
 environment, failure semantics, and the exact assurance limits.
 
+Judgment and retained-recovery review need no particular tool. A judged class
+can run with no model (`judgment.publisher.adapter: host`) or reach one through
+`agentctl`; retained recoveries can be reviewed through a plain file exchange
+any person, script or model can answer
+([the review exchange contract](docs/review-exchange-contract.md)).
+
 For cleanup that may outlive the caller's tool timeout, use a reviewed
 `supervisor plan --operation run` followed by `supervisor apply --plan PATH`
 when the derived user storage unit is already installed and scheduled. The

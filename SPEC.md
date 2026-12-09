@@ -2379,8 +2379,26 @@ resolution of the request, not a provider attestation; a prescription that
 needs a specific model pins it. The supervisor's own timeout is kept inside the
 publish deadline, which is the rest of the judge run's deadline and never less
 than two minutes. Omitting `publisher`, or `adapter: omp`, is the legacy
-adapter with its fixed provider and model and no selector. A document attested
-by one adapter never answers for a class prescribing another.
+adapter with its fixed provider and model and no selector. `adapter: host`
+runs no model and takes no selector: a candidate host evidence decides is
+published as usual, and every other candidate is published as a host `retain`
+that names the missing publisher as its reason, so it is visibly looked at
+and kept rather than missing from the document. A host contract accepts no
+model attestation, touches no shared publisher quota, and is never reported
+as an unavailable publisher; it is strictly narrower than any model adapter.
+A document attested by one adapter never answers for a class prescribing
+another.
+
+Every named adapter is optional. hostctl looks for `omp` on `PATH`,
+`~/.bun/bin` and `~/.local/bin`, and for `agentctl` on `PATH` and
+`~/.local/bin`; that lookup is a readiness hint, never proof. A class whose
+adapter is absent still validates: the host verdicts keep flowing, the model
+candidates wait with `judgment_publisher_unavailable`, and `doctor` reports
+that finding with the adapter named and the shipped alternatives (`agentctl`
+for a model, `host` for none). A present adapter without a fresh verified run
+is reported as exactly that. hostctl never accepts a prescription that names a
+command (§10): a model the binary does not ship reaches judgment through the
+agent supervisor's selector.
 
 Local binding is bounded to 30 seconds, 4 MiB per Git metadata read or raw
 index, 64 MiB aggregate index/file bytes and 20000 Git-reported dirty paths.
@@ -2737,12 +2755,16 @@ recoveries are whole checkouts plus their build output.
 A judged whole-worktree class with patch salvage MAY declare
 `destroy.recovery_review`:
 
-- `authority_id` — the shipped reader that carries questions and answers. The
-  only value is `anx`.
-- `workspace`, `subject_ref` — where the authority files the question
-  (`card:<slug>`).
+- `authority_id` — the shipped reader that carries questions and answers:
+  `exchange` (the file contract below, needing no tool) or `anx` (an optional
+  integration with that decision service).
+- `exchange_dir` — `exchange` only, required: a canonical absolute directory,
+  outside the salvage root, where questions and answers are exchanged.
+- `workspace`, `subject_ref` — `anx` only, required: where it files the
+  question (`card:<slug>`).
 - `document` — where `storage judge` records requests and answers. It is
-  evidence, not desired state, and MUST lie outside the salvage root.
+  evidence, not desired state, and MUST lie outside the salvage root and
+  outside any `exchange_dir`.
 - `regenerable_names` — 1 to 32 basenames of regenerable artifact directories.
 - `max_items` (1–20, default 10) — new questions per judge run.
 - `decision_max_age_hours` (1–168, default 24) — how long an answer authorises
@@ -2772,6 +2794,50 @@ requests stand until the tree changes. The pass is reported under
 `recovery_reviews` with its counts. A document judge cannot read is never
 overwritten, so recorded answers survive. Any incomplete pass emits
 `recovery_review_incomplete` and marks the run limited. Judge removes nothing.
+
+**The review exchange (`hostctl-review-exchange/1`).** With
+`authority_id: exchange` the authority is a directory, not a tool, in the
+shape of the claims protocol (§11.3): hostctl publishes a schema and a reader,
+and any decider — a person with an editor, a script, a model behind the
+host's own tooling — opts in by writing a document. hostctl names, discovers
+and invokes nothing.
+
+- **Asks.** `storage judge` writes `<exchange_dir>/asks.json`
+  (`hostctl-review-asks/1`, bundled as `review-exchange-asks`) atomically,
+  owner-only. It holds one open ask per recovery: `ask_id`
+  (`exchange:` and 32 hex digits, unique to the recovery, its state digest and
+  the time asked), the recovery path, state digest, HEAD and branch, and the
+  same title, body, recommendation and two offered answers any authority
+  receives. Filing replaces an earlier ask about the same recovery and drops
+  asks whose recovery no longer exists. An asks file judge cannot read back is
+  never overwritten; the ask fails and the pass is incomplete. `asker` is
+  always `hostctl`.
+- **Answers.** A decider writes `<exchange_dir>/answers.json`
+  (`hostctl-review-answers/1`, bundled as `review-exchange-answers`):
+  `{"schema", "answers": [{"ask_id", "outcome", "answer", "responder",
+  "answered_at"}]}`. `outcome` is `answered` (with a non-blank `answer`) or
+  `closed` (with none); `responder` is non-blank; `answered_at` is UTC
+  RFC 3339. The list is required even when empty, at most 5000 entries, with
+  no repeated `ask_id`. An answer whose text is not exactly an offered option
+  is `unclear`, as for any authority.
+- **Reading.** The answers file MUST be a regular file, not a symlink, owned
+  by the user hostctl runs as, with no group or other permission bits, and at
+  most 1 MiB; it is decoded strictly (unknown or duplicate fields refuse).
+  No file, or no entry for an ask, is pending: the decider has not answered.
+  Any other failure is a read error that makes the pass incomplete and decides
+  nothing; it is never read as an empty answer.
+- **Assurance.** anx records who answered; an exchange responder is
+  self-declared by whoever can write the answers file as the hostctl user.
+  The judge result names each review's `authority_id` and
+  `authority_assurance` (`authority_recorded_responder` or
+  `self_declared_responder_file_owner`), so the two are distinguishable
+  without reading source. Every answer, from either authority, still passes
+  the same rule before anything acts: attributable to a responder other than
+  the asker, bound to the unchanged device, inode and state digest, and fresh
+  within `decision_max_age_hours`.
+
+`docs/review-exchange-contract.md` is the decider-facing guide, with a worked
+example in `docs/examples/review-exchange/`.
 
 **Keep markers.** A recovery, or a regenerable artifact inside one, is pinned
 when it or any directory between it and the salvage root carries one of the
@@ -3561,6 +3627,15 @@ existing item's ACL claim.
    prescribable freshness bound for review acknowledgements (§11). Each is an
    additive mechanism under §11.6 and a change to a named code gate, never a
    relaxation of a gate in place.
+
+7. **A file exchange for judgment's model step.** Retained-recovery review has
+   a tool-neutral file authority (§11.6); judgment's model step does not. It
+   reaches any model through the agent supervisor's selector, or runs none
+   (`adapter: host`). An asynchronous request/response exchange for judgment
+   would need a second publication path through per-batch cursors,
+   output-limit splitting, the one-shot retry of omitted or stale rows and
+   batch-failing reconcile rules (§11.5). Whether that is worth it, and how a
+   partial response is published, is undecided.
 
 Resolved, recorded here so a reversal or a decision is visible rather than
 silent:
