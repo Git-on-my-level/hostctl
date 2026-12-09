@@ -2789,10 +2789,13 @@ loses: commits stay reachable and untracked files stay in the bundle. An answer 
 exactly one offered option is `unclear` and authorises nothing.
 
 **Judge.** For each such class, `storage judge` binds every recovery to its
-live state, carries forward a request only while that state is unchanged,
-reads answers to open requests, and files new requests up to `max_items`. A
-removal answer that expired unused is asked again; Keep, unclear, and closed
-requests stand until the tree changes. The pass is reported under
+live state, carries forward a request only while the document's `authority_id`
+is the one prescribed and that state is unchanged, reads answers to open
+requests, and files new requests up to `max_items`. A document recorded by a
+different authority is not carried: those answers were not given through the
+prescribed authority, so the recoveries are asked again. A removal answer
+that expired unused is asked again; Keep, unclear, and closed requests stand
+until the tree changes. The pass is reported under
 `recovery_reviews` with its counts. A document judge cannot read is never
 overwritten, so recorded answers survive. Any incomplete pass emits
 `recovery_review_incomplete` and marks the run limited. Judge removes nothing.
@@ -2839,7 +2842,10 @@ and invokes nothing.
   without reading source. Every answer, from either authority, still passes
   the same rule before anything acts: attributable to a responder other than
   the asker, bound to the unchanged device, inode and state digest, and fresh
-  within `decision_max_age_hours`.
+  within `decision_max_age_hours`. Plan and apply also require the document's
+  `authority_id` to be the one prescribed, so an answer cannot authorise
+  removal under a different authority's assurance, including before the next
+  judge run.
 
 `docs/review-exchange-contract.md` is the decider-facing guide, with a worked
 example in `docs/examples/review-exchange/`.
@@ -2849,8 +2855,9 @@ when it or any directory between it and the salvage root carries one of the
 class's protect markers (judged classes always include `DISK_SPACE_KEEP`).
 Planning skips a pinned recovery or artifact and reports the complete counts
 and the marker names in a `recovery_protected` warning. Judge files no
-question for a pinned recovery, keeps any recorded answer unchanged, and
-counts it as `protected`.
+question for a pinned recovery, keeps a recorded answer from the prescribed
+authority unchanged, and counts it as `protected`. An answer recorded by a
+different authority is not kept.
 
 Compaction deletes a recovery's regenerable artifacts with its tree, so a pin
 on the recovery, on any ancestor within the salvage root, or on any of its
@@ -2964,8 +2971,9 @@ apply requires all of the following, or skips the candidate:
 - the class still prescribes `recovery_review` or `recovery_compaction`, and a
   reclaim additionally still prescribes a review;
 - the target is a recovery directly under its salvage root;
-- for a reclaim, the recorded answer is the one the plan was built from and is
-  still attributable, bound and fresh;
+- for a reclaim, the review document's `authority_id` is the one prescribed,
+  and the recorded answer is the one the plan was built from and is still
+  attributable, bound and fresh;
 - for an artifact, it is still an ignored, untracked, prescribed name, reached
   through real directories with no `.git` or prescribed name above it; this is
   re-proved for that one target, not by re-listing the recovery;

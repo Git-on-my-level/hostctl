@@ -55,8 +55,9 @@ func (s ReviewStats) Limited() bool {
 }
 
 // Review reconciles previous with the recoveries on disk: it carries requests
-// whose recovery is unchanged, reads answers for open requests, and files new
-// requests for recoveries nobody has been asked about at their current state.
+// whose recovery is unchanged and that were recorded by the prescribed
+// authority, reads answers for open requests, and files new requests for
+// recoveries nobody has been asked about at their current state.
 // It never decides anything itself.
 func Review(ctx context.Context, previous Document, recoveries []Recovery, malformed int, opts ReviewOptions) (Document, ReviewStats) {
 	bind := opts.Bind
@@ -68,9 +69,14 @@ func Review(ctx context.Context, previous Document, recoveries []Recovery, malfo
 		measure = MeasureItem
 	}
 	stats := ReviewStats{Recoveries: len(recoveries), Malformed: malformed}
+	// An answer recorded by another authority is not this prescription's
+	// answer. Carrying it would keep a decision across assurance models
+	// after the document is rewritten under the new authority.
 	prior := map[string]Item{}
-	for _, item := range previous.Items {
-		prior[item.Recovery] = item
+	if previous.RecordedBy(opts.AuthorityID) {
+		for _, item := range previous.Items {
+			prior[item.Recovery] = item
+		}
 	}
 	next := Document{Schema: DocumentSchema, GeneratedAt: opts.Now.UTC().Format(time.RFC3339Nano), AuthorityID: opts.AuthorityID, Workspace: opts.Workspace, Items: []Item{}}
 	asked := 0
