@@ -34,6 +34,7 @@ import (
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/storage/procclaims"
 	"hostctl/internal/storage/review"
 	"hostctl/internal/supervisor"
 )
@@ -149,6 +150,9 @@ type App struct {
 	// document that is stale at the moment a candidate is checked. Zero never
 	// waits (tests); production waits a few publish intervals.
 	ClaimFreshWait time.Duration
+	// ObserveProcesses is a test seam for the built-in claims publisher's
+	// process observation; production uses procclaims.Observe.
+	ObserveProcesses func(context.Context) (procclaims.Observation, error)
 	// AutoLockWait bounds how long storage auto waits for the exclusive
 	// storage lock before recording a contention skip. Zero never waits
 	// (tests); production uses defaultAutoLockWait.
@@ -226,7 +230,7 @@ type Request struct {
 // the rule that produced the empty next_actions array it exists to prevent.
 func (a *App) Run(request Request) (contract.Envelope, int) {
 	switch request.Command {
-	case "storage.auto", "storage.judge", "config.source.update":
+	case "storage.auto", "storage.judge", "storage.publish-claims", "config.source.update":
 		// The commands derived supervisor units run keep those units' logs
 		// bounded; rotation touches only the inode this process writes to.
 		if home, err := os.UserHomeDir(); err == nil {
@@ -348,6 +352,8 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 		return a.runStorageApply(request, source, envelope)
 	case "storage.judge":
 		return a.runStorageJudge(request, source, envelope)
+	case "storage.publish-claims":
+		return a.runStoragePublishClaims(request, source, envelope)
 	case "storage.preview":
 		return a.runStoragePreview(request, source, envelope)
 	case "storage.auto":
@@ -719,6 +725,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 	result["observation"].(map[string]any)["growth_history"] = history
 	result["findings"] = append(result["findings"].([]finding), growthFindings...)
 	a.addJudgmentHealth(result, source, planning.Reports, &envelope)
+	a.addClaimsPublisherHealth(result, source, &envelope)
 	addMaintenanceHealth(result, a.Now(), source.Storage.Supervisor != nil, maintenanceFreshness(source.Storage.Supervisor))
 	if source.Storage.Supervisor != nil {
 		state, observeErr := a.observeSupervisor(source)
@@ -1823,7 +1830,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "services." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
 		request.Command = "supervisor." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "census" || positionals[1] == "activity" || positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "judge" || positionals[1] == "review" || positionals[1] == "preview"):
+	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "census" || positionals[1] == "activity" || positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "judge" || positionals[1] == "publish-claims" || positionals[1] == "review" || positionals[1] == "preview"):
 		request.Command = "storage." + positionals[1]
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
 		request.Command = "config.source." + positionals[2]
@@ -1872,7 +1879,7 @@ func (a *App) Parse(args []string) (Request, error) {
 			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
 			"  install:       install check\n"+
 			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n"+
-			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | review | activity | census | preview}\n"+
+			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n"+
 			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n"+
 			"  packages:      packages {status | inventory | doctor}\n"+
 			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n"+

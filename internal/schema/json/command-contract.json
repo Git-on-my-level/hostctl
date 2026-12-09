@@ -518,6 +518,14 @@
           "argv": [
             "help",
             "storage",
+            "publish-claims"
+          ],
+          "topic": "storage.publish-claims"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
             "plan"
           ],
           "topic": "storage.plan"
@@ -1270,6 +1278,25 @@
         "--class"
       ],
       "result_schema": "storage-judge.schema.json"
+    },
+    "storage.publish-claims": {
+      "argv": [
+        "storage",
+        "publish-claims"
+      ],
+      "description": "Built-in claims publisher: observe every visible process's working directory, chroot root and explicit build paths, and atomically publish one claims-v1 document under the fixed authority hostctl-processes for the prescribed storage.claims_publisher coverage roots, keeping recently observed paths claimed for linger_seconds. Idempotent: each run replaces the whole document with a fresh observation. An incomplete observation or any write failure leaves the previous document untouched so its TTL expires and the claim gate fails closed. Never takes the storage lock and never attests coordination. Run by the derived storage-claims supervisor unit.",
+      "side_effect_class": "local_operational_write",
+      "requires_ready_config": true,
+      "allowed_exits": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "flags": [
+        "--config"
+      ],
+      "result_schema": "storage-publish-claims.schema.json"
     },
     "storage.auto": {
       "argv": [
