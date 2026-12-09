@@ -104,6 +104,8 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-judgment-publisher-agentctl", accept: true},
 	{fixture: "valid-judgment-publisher-agentctl-model", accept: true},
 	{fixture: "valid-judgment-publisher-omp", accept: true},
+	{fixture: "valid-judgment-publisher-host", accept: true},
+	{fixture: "invalid-judgment-publisher-host-selector", code: "config_value_invalid"},
 	{fixture: "invalid-judgment-publisher-adapter", code: "config_value_invalid"},
 	{fixture: "invalid-judgment-publisher-no-selector", code: "config_value_required"},
 	{fixture: "invalid-judgment-publisher-empty-selector", code: "config_value_required"},

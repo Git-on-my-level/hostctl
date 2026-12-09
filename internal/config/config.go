@@ -152,7 +152,8 @@ var publisherSelectorToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{
 
 // JudgmentPublisher selects a shipped publisher adapter. With agentctl the
 // selector is passed through and agentctl resolves harness, model and
-// provider; hostctl names no model.
+// provider; hostctl names no model. host runs no model: candidates host
+// evidence cannot decide are retained.
 type JudgmentPublisher struct {
 	Adapter  string             `json:"adapter"`
 	Selector *PublisherSelector `json:"selector,omitempty"`
@@ -1539,9 +1540,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(j.MaxItems < 0 || j.MaxItems > 200 || j.MaxAgeSeconds < 0 || j.MaxAgeSeconds > 21600 || (j.RunTimeoutSeconds != 0 && (j.RunTimeoutSeconds < 60 || j.RunTimeoutSeconds > 3600)), "config_value_out_of_range", "judgment limits exceed protocol bounds", classPath+"/judgment", nil)
 			if p := j.Publisher; p != nil {
 				pubPath := classPath + "/judgment/publisher"
-				check(p.Adapter != "agentctl" && p.Adapter != "omp", "config_value_invalid", fmt.Sprintf("class %s judgment publisher adapter must be agentctl or omp", name), pubPath+"/adapter", p.Adapter)
+				check(p.Adapter != "agentctl" && p.Adapter != "omp" && p.Adapter != "host", "config_value_invalid", fmt.Sprintf("class %s judgment publisher adapter must be agentctl, omp or host", name), pubPath+"/adapter", p.Adapter)
 				check(p.Adapter == "agentctl" && (p.Selector == nil || (p.Selector.Family == "" && p.Selector.Model == "")), "config_value_required", fmt.Sprintf("class %s agentctl publisher needs a selector naming a family or model", name), pubPath+"/selector", nil)
 				check(p.Adapter == "omp" && p.Selector != nil, "config_value_invalid", fmt.Sprintf("class %s legacy omp publisher takes no selector", name), pubPath+"/selector", nil)
+				check(p.Adapter == "host" && p.Selector != nil, "config_value_invalid", fmt.Sprintf("class %s host publisher runs no model and takes no selector", name), pubPath+"/selector", nil)
 				if sel := p.Selector; sel != nil {
 					for field, value := range map[string]string{"family": sel.Family, "model": sel.Model, "harness": sel.Harness, "version": sel.Version} {
 						check(value != "" && !publisherSelectorToken.MatchString(value), "config_value_invalid", fmt.Sprintf("class %s publisher selector %s must be a plain identifier", name, field), pubPath+"/selector/"+field, value)

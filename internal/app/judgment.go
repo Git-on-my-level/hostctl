@@ -288,6 +288,12 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		// and carried rows, even when the candidate changed during discovery.
 		refusals := storageeval.JudgmentProbe(cl, a.Now())
 		host, evidence := withoutRemovalRefusals(refusals, window.Host, window.Model)
+		publisherContract := storageeval.PublisherContract(j)
+		if publisherContract.HostOnly() {
+			// No model is prescribed: what the host cannot decide is kept by
+			// an explicit host verdict, and no publisher quota is touched.
+			host, evidence = append(host, judgment.UndecidedByHost(evidence)...), nil
+		}
 		modelDeferred, firstDeferred, visited := window.ModelDeferred, window.FirstDeferred, window.Visited
 		transientRetries := 0
 		unchanged := 0
@@ -351,7 +357,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 		if recovered && backoffErr == nil {
 			envelope.Warnings = append(envelope.Warnings, contract.Warn("judgment_publisher_state_recovered", "invalid or excessive publisher backoff was bounded and atomically rewritten", map[string]any{"class": name, "reset_at": backoff.ResetAt}))
 		}
-		options := judgment.PublishOptions{Contract: storageeval.PublisherContract(j), OnRateLimit: func(provider *judgment.ProviderError) error {
+		options := judgment.PublishOptions{Contract: publisherContract, OnRateLimit: func(provider *judgment.ProviderError) error {
 			backoff, backoffErr = judgment.PublisherBackoff(a.Now(), provider)
 			provider.ResetAt = backoff.ResetAt
 			return backoffErr
@@ -584,9 +590,20 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 		}
 		// PATH and environment are necessary but insufficient proof of usable model
 		// access: require a fresh successful publisher document as runtime evidence.
-		if publisher := storageeval.PublisherContract(cl.Judgment); !publisher.Available() || !p.Answering {
-			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", publisher.MissingReason(), details})
-		} else if p.Document.ModelFailure != "" {
+		publisher := storageeval.PublisherContract(cl.Judgment)
+		switch {
+		case publisher.HostOnly():
+			// No publisher is prescribed, so none can be unavailable; a stale
+			// or missing document is already its own finding above.
+		case !publisher.Available():
+			missing := map[string]any{"adapter": publisher.Name()}
+			for k, v := range details {
+				missing[k] = v
+			}
+			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", publisher.MissingReason(), missing})
+		case !p.Answering:
+			findings = append(findings, finding{"judgment_publisher_unavailable", "critical", "publisher readiness needs a fresh verified judge run", details})
+		case p.Document.ModelFailure != "":
 			// Host verdicts kept flowing, so the document is fresh; candidates
 			// that need the model are waiting on a failed publisher.
 			failed := map[string]any{"model_failure": p.Document.ModelFailure}

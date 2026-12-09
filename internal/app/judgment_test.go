@@ -773,3 +773,107 @@ func TestJudgeSuppressesLiveRemovalRefusals(t *testing.T) {
 		})
 	}
 }
+
+// prescribeHostPublisher rewrites the fixture's class to prescribe no model.
+func prescribeHostPublisher(t *testing.T, f *applyFixture, cl config.Class) config.Class {
+	t.Helper()
+	cl.Judgment.Publisher = &config.JudgmentPublisher{Adapter: judgment.AdapterHost}
+	file := filepath.Join(f.configDir, "storage", "ephemeral.yaml")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["classes"] = map[string]config.Class{"targets": cl}
+	raw, _ = json.Marshal(cfg)
+	if err := os.WriteFile(file, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	appInitGit(t, f.configDir)
+	return cl
+}
+
+// With publisher.adapter host and no publisher tool installed, a judge run
+// succeeds: host-decidable candidates are decided, and the one candidate that
+// would have needed a model is published as an explicit host retain rather
+// than left missing or reported as a publisher outage.
+func TestJudgeWithHostAdapterNeedsNoPublisher(t *testing.T) {
+	f, a, path, cl, _ := appJudgmentFixture(t)
+	judgeFixtureOrigin(t, f.root)
+	cl = prescribeHostPublisher(t, f, cl)
+	clean := filepath.Join(filepath.Dir(path), "clean")
+	if b, e := exec.Command(gittool.Path, "-C", path, "worktree", "add", "-qb", "clean", clean).CombinedOutput(); e != nil {
+		t.Fatalf("%v %s", e, b)
+	}
+	os.Chtimes(clean, f.now.Add(-48*time.Hour), f.now.Add(-48*time.Hour))
+	if err := os.Remove(cl.Judgment.Document); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	env, exit := a.Run(Request{Command: "storage.judge", ConfigPath: f.configDir})
+	if exit != contract.ExitOK || len(env.Errors) != 0 {
+		t.Fatalf("host-only judge must not need a publisher: exit=%d errors=%+v", exit, env.Errors)
+	}
+	p := storageeval.JudgmentProbe(cl, f.now)
+	if !p.Answering || p.Document.Publisher != judgment.HostPublisher || p.Document.ModelFailure != "" {
+		t.Fatalf("host-only document = %+v", p)
+	}
+	if got := p.Evaluate(clean); got.Decision != "reclaim" {
+		t.Fatalf("clean tree contained in origin = %+v", got)
+	}
+	got := p.Evaluate(path)
+	if got.Decision != "retain" || !strings.Contains(got.Reason, "adapter host") {
+		t.Fatalf("undecided tree must be an explicit host retain: %+v", got)
+	}
+
+	result := map[string]any{"findings": []finding{}}
+	doctor := contract.Envelope{}
+	source := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{"targets": cl}}}
+	a.addJudgmentHealth(result, source, map[string]storageeval.Report{"targets": {}}, &doctor)
+	for _, item := range result["findings"].([]finding) {
+		if item.Code == "judgment_publisher_unavailable" {
+			t.Fatalf("host adapter reported a publisher outage: %+v", item)
+		}
+	}
+}
+
+// A missing named adapter is reported as unavailable with the adapter named
+// and a reason that offers the shipped alternatives, not as a config error.
+func TestJudgmentDoctorNamesMissingAdapter(t *testing.T) {
+	for _, adapter := range []string{"", judgment.AdapterOMP, judgment.AdapterAgentctl} {
+		t.Run("adapter_"+adapter, func(t *testing.T) {
+			_, a, _, cl, _ := appJudgmentFixture(t)
+			t.Setenv("PATH", t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			if adapter != "" {
+				cl.Judgment.Publisher = &config.JudgmentPublisher{Adapter: adapter}
+				if adapter == judgment.AdapterAgentctl {
+					cl.Judgment.Publisher.Selector = &config.PublisherSelector{Family: "any"}
+				}
+			}
+			result := map[string]any{"findings": []finding{}}
+			env := contract.Envelope{}
+			source := config.Source{Storage: &config.Storage{Classes: map[string]config.Class{"targets": cl}}}
+			a.addJudgmentHealth(result, source, map[string]storageeval.Report{"targets": {}}, &env)
+			want := adapter
+			if want == "" {
+				want = judgment.AdapterOMP
+			}
+			for _, item := range result["findings"].([]finding) {
+				if item.Code != "judgment_publisher_unavailable" {
+					continue
+				}
+				details := item.Evidence
+				if details["adapter"] != want || !strings.Contains(item.Message, "adapter host") {
+					t.Fatalf("finding does not name the adapter and the host alternative: %+v", item)
+				}
+				return
+			}
+			t.Fatalf("missing %s adapter was not reported: %+v", want, result["findings"])
+		})
+	}
+}
