@@ -397,3 +397,76 @@ func xcodeProductClass(root string) config.Class {
 	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
 	return class
 }
+
+// An unreadable parent is "did not look", never "looked and found nothing":
+// both the planning evaluation and the apply recheck must report it as an
+// indeterminate gate, not a failed sentinel and never a pass.
+func TestParentHasDirUnreadableParentIsIndeterminate(t *testing.T) {
+	if !canChmodUnreadable() {
+		t.Skip("root bypasses directory read permissions")
+	}
+	root, build := xcodeProductTree(t)
+	class := xcodeProductClass(root)
+	// The project sentinel first, so the recheck reason is its own error.
+	class.RequireSentinels = []string{"project", "ignored", "untracked"}
+	now := time.Now().Add(time.Second)
+	parent := filepath.Dir(build)
+	// Search but not read: lstat of the candidate still works, listing the
+	// parent does not.
+	if err := os.Chmod(parent, 0o311); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+
+	ok, detail, err := evaluateParentHasDir(context.Background(), build, class, class.Sentinels["project"])
+	if ok || err == nil || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("unreadable parent was not a probe error: ok=%v detail=%q err=%v", ok, detail, err)
+	}
+	recheck := RecheckCandidate(build, class, now)
+	if recheck.Passed || recheck.Err == nil || !strings.HasPrefix(recheck.Reason, "candidate_gate_indeterminate:sentinel project:") {
+		t.Fatalf("unreadable parent was not an indeterminate gate at apply: %+v", recheck)
+	}
+}
+
+// Two named sentinels compose by require_sentinels conjunction (SPEC §10.2).
+// A parent_has_dir proof never substitutes for a missing parent_has_file
+// proof, nor the other way round.
+func TestParentHasDirAndParentHasFileAreConjunctive(t *testing.T) {
+	withManifest := func(t *testing.T, write bool) (config.Class, string) {
+		t.Helper()
+		root, build := xcodeProductTree(t)
+		if write {
+			worktree := filepath.Dir(filepath.Dir(filepath.Dir(build)))
+			if err := os.WriteFile(filepath.Join(filepath.Dir(build), "Makefile"), []byte("all:\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, worktree, "add", "desktop/macos/Makefile")
+			runGit(t, worktree, "commit", "-qm", "add manifest")
+		}
+		class := xcodeProductClass(root)
+		class.Sentinels["manifest"] = config.Sentinel{Type: "parent_has_file", ParentFilesByCandidate: map[string]config.ParentFiles{"build": {AllOf: []string{"Makefile"}}}}
+		class.RequireSentinels = []string{"ignored", "untracked", "project", "manifest"}
+		return class, build
+	}
+	t.Run("both hold", func(t *testing.T) {
+		class, build := withManifest(t, true)
+		now := time.Now().Add(time.Second)
+		if report := Evaluate("xcode-products", class, now); report.EligibleCandidates != 1 {
+			t.Fatalf("both proofs present but not eligible: withheld=%+v", report.Withheld)
+		}
+		if recheck := RecheckCandidate(build, class, now); !recheck.Passed {
+			t.Fatalf("apply refused a doubly proved build: %+v", recheck)
+		}
+	})
+	t.Run("project dir alone", func(t *testing.T) {
+		class, build := withManifest(t, false)
+		refuseClass(t, class, build, time.Now().Add(time.Second), "sentinel_failed:manifest:missing Makefile")
+	})
+	t.Run("manifest alone", func(t *testing.T) {
+		class, build := withManifest(t, true)
+		if err := os.RemoveAll(filepath.Join(filepath.Dir(build), "App.xcodeproj")); err != nil {
+			t.Fatal(err)
+		}
+		refuseClass(t, class, build, time.Now().Add(time.Second), "sentinel_failed:project:no project dir")
+	})
+}

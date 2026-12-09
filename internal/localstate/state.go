@@ -16,6 +16,12 @@ import (
 
 const MaxBytes = 4 << 20
 
+// ErrUndecodable marks a state file that was read securely and completely but
+// whose bytes do not decode into the caller's shape. It is distinct from every
+// I/O, ownership, permission, and size failure, so a caller that owns only
+// latest-wins evidence can choose to replace it while the rest stay fatal.
+var ErrUndecodable = errors.New("operational state does not decode")
+
 func secureDirectory(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -56,7 +62,10 @@ func Read(path string, into any) error {
 	if len(data) > MaxBytes {
 		return errors.New("operational state exceeds size limit")
 	}
-	return strictjson.Decode(data, into)
+	if err := strictjson.Decode(data, into); err != nil {
+		return fmt.Errorf("%w: %w", ErrUndecodable, err)
+	}
+	return nil
 }
 
 func Write(path string, value any) error {

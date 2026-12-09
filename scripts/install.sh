@@ -228,7 +228,8 @@ def reload_agents(home, binary, run=subprocess.run):
 if __name__ == "__main__":
     try:
         # The installer uses the very same existing lock inode as cleanup.
-        # Never stop an apply, and let the verification auto tick skip safely.
+        # Never stop an apply. The verification auto tick waits, bounded, on
+        # this lock and runs after release (or records a contention skip).
         fd = os.open(sys.argv[2], os.O_RDWR | os.O_NOFOLLOW)
         try:
             info = os.fstat(fd)

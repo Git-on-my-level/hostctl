@@ -53,6 +53,13 @@ func deliveryContextWith(ctx context.Context, path, remote string, readGit func(
 		return deliveryEvidence{SyncVerdict: verdict}
 	}
 	proofs, err := githubproof.PullRequests(ctx, repo, head)
+	if githubproof.UnknownCommit(err) {
+		// A definitive "no such commit" answer proves non-delivery; it never
+		// proves delivery. It only moves the verdict from indeterminate to
+		// not delivered, which keeps the tree out of delivered removal and
+		// leaves it to the salvage path that preserves the work first.
+		return deliveryEvidence{SyncVerdict: SyncVerdict{SyncFailed, "prescribed repository answered that HEAD is an unknown commit; no merged GitHub PR preserves it"}}
+	}
 	if err != nil {
 		return deliveryEvidence{SyncVerdict: SyncVerdict{SyncIndeterminate, "merged GitHub proof unavailable: " + err.Error()}}
 	}
