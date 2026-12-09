@@ -64,6 +64,14 @@ func New() *Adapter {
 	return a
 }
 
+// UseProcessTable makes the process-claim gate read table instead of the live
+// kernel process table. The gate's logic, retries and refusals are unchanged;
+// only the source is. Tests whose subject is not the live process table use
+// it; production adapters come from New and read the kernel.
+func (a *Adapter) UseProcessTable(table procclaims.Table) {
+	a.processClaims = procclaims.Scanner{Table: table}.Scan
+}
+
 func (*Adapter) AdapterID() string { return AdapterID }
 
 func statfsAllocationUnit(path string) (int64, error) {

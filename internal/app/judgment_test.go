@@ -7,7 +7,6 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/judgment"
 	"hostctl/internal/lock"
-	"hostctl/internal/storage/darwinapfs"
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
@@ -166,7 +165,7 @@ func TestJudgmentDirtyApplyPreservesGitAdministration(t *testing.T) {
 type judgmentTestStorage struct{ autoReclaimStorage }
 
 func (s *judgmentTestStorage) ProbeJudgedWorktreeApplySafety(path string) model.ApplySafety {
-	a := darwinapfs.New()
+	a := quietDarwinAdapter()
 	a.ApplyRunner = autoReclaimRunner{}
 	return a.ProbeJudgedWorktreeApplySafety(path)
 }

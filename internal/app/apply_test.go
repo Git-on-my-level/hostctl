@@ -315,7 +315,7 @@ func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
 	storage := app.Storage.(*supportedApplyStorage)
 	switch runtime.GOOS {
 	case "darwin":
-		probe := darwinapfs.New()
+		probe := quietDarwinAdapter()
 		// This integration test proves apply-time tracked-content recheck. Real lsof
 		// is covered without flake in darwinapfs apply_safety_test.go; a hermetic
 		// closed-world open-handle answer keeps transient fixture handles from racing

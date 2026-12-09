@@ -45,7 +45,7 @@ func TestGeneratedFixtureProofWaivesOnlyExactPublicBytes(t *testing.T) {
 				case "no_proof":
 					proofs = nil
 				}
-				v := New().ProbeGeneratedFixtureCredentials(context.Background(), root, proofs)
+				v := newQuiet().ProbeGeneratedFixtureCredentials(context.Background(), root, proofs)
 				if v.Safe != (kind == "exact") {
 					t.Fatalf("verdict=%+v", v)
 				}
@@ -62,7 +62,7 @@ func TestGeneratedFixtureProofNativeFinalRecheckRetainsChangedFile(t *testing.T)
 	repo := newGitProbeFixture(t, "node_modules/pkg/.local.env", public, "node_modules/\n")
 	root := filepath.Join(repo, "node_modules")
 	proofs := []config.GeneratedFixtureProof{{Path: "pkg/.local.env", SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(public)))}}
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, tool string, args ...string) (ApplyProbeOutput, error) {
 		if tool == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("test fixture has no handles")
@@ -98,7 +98,7 @@ func TestGeneratedFixtureProofFinalGateRemainsMandatoryOutsideRepository(t *test
 		t.Fatal(err)
 	}
 	proofs := []config.GeneratedFixtureProof{{Path: "pkg/.local.env", SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(public))}}
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, tool string, args ...string) (ApplyProbeOutput, error) {
 		if tool == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("test fixture has no handles")
@@ -143,7 +143,7 @@ func TestGeneratedFixtureProbePreservesSwiftDependencyContextAndFinalScope(t *te
 			t.Fatal(err)
 		}
 	}
-	a := New()
+	a := newQuiet()
 	a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, tool string, args ...string) (ApplyProbeOutput, error) {
 		if tool == lsofPath {
 			return ApplyProbeOutput{ExitCode: 1}, errors.New("test fixture has no handles")

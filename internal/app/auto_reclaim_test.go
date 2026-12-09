@@ -223,7 +223,7 @@ func autoReclaimGates() autoReclaimGateSet {
 	if runtime.GOOS == "linux" {
 		return linuxfs.New()
 	}
-	a := darwinapfs.New()
+	a := quietDarwinAdapter()
 	a.ApplyRunner = autoReclaimRunner{}
 	return a
 }

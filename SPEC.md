@@ -1421,6 +1421,27 @@ tool under a different effective user or a Cargo tool with a redacted launch
 environment makes the verdict indeterminate.
 The probe never scans the candidate tree for build targets.
 
+A process table changes while it is read. A process whose metadata could not
+be read is skipped only when a fresh lookup taken after the failed read proves
+it can no longer hold the target: no process has that PID, the process is
+exiting or a zombie, the PID now belongs to a process with a different start
+time, or the process now runs as a different effective user (which the rule for
+other users above then governs). A process that still exists as the same
+lifetime and user is re-read for a bounded window, because the kernel briefly
+refuses argument reads across `exec`; a failure that persists refuses the
+target. Processes started after the snapshot are outside it, as they are for
+`lsof`. A verified claim is reported in preference to another process's
+unreadable metadata; both refuse.
+
+The adapter's apply capability verifies the mechanism, not the host's current
+processes: the process table must list the calling process and its own
+metadata must be readable. Another process's state at that instant is not a
+capability; the per-target gate refuses for it. When a required capability's
+live probe timed out or was partial, apply refuses with
+`plan_capability_unsatisfactory` naming the incomplete probe, and does not
+report `plan_capability_mismatch`: a probe that did not finish observed nothing
+to compare.
+
 Storage history records pre-cleanup capacity and any class sizes already
 measured during a locked automatic evaluation. A frozen-plan apply records
 capacity because it does not evaluate whole classes. State is atomically
