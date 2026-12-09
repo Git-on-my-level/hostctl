@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -634,6 +635,74 @@ func TestLinuxScanWaitsBrieflyForExitingProcess(t *testing.T) {
 	}
 	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); !v.Safe || reads < 3 {
 		t.Fatalf("a process that finished exiting within the settle bound blocked reclaim: %+v reads=%d", v, reads)
+	}
+}
+
+func TestLinuxScanRechecksESRCHOnProcessDescriptor(t *testing.T) {
+	target := t.TempDir()
+	fdESRCH := func(a *Adapter) {
+		t.Helper()
+		readDir := a.ReadDir
+		a.ReadDir = func(path string) ([]os.DirEntry, error) {
+			if path == "/proc/42/fd" {
+				return []os.DirEntry{fakeFile("3")}, nil
+			}
+			return readDir(path)
+		}
+		a.ReadLink = func(path string) (string, error) {
+			if path == "/proc/42/fd/3" {
+				return "", syscall.ESRCH
+			}
+			return "/", nil
+		}
+	}
+	live := zombieProc(t, "S", []os.DirEntry{fakeDir("42")}, nil)
+	fdESRCH(live)
+	if v := live.ProbeOpenHandles(context.Background(), target, true); v.Safe || v.Code != "open_handle_probe_failed" || !strings.Contains(v.Detail, "/proc/42/fd/3") {
+		t.Fatalf("ESRCH on a live process descriptor was skipped: %+v", v)
+	}
+	exited := zombieProc(t, "Z", []os.DirEntry{fakeDir("42")}, nil)
+	fdESRCH(exited)
+	if v := exited.ProbeOpenHandles(context.Background(), target, true); !v.Safe {
+		t.Fatalf("ESRCH on an exited single-task process descriptor blocked reclaim: %+v", v)
+	}
+	settling := zombieProc(t, "R", []os.DirEntry{fakeDir("42")}, nil)
+	fdESRCH(settling)
+	reads := 0
+	settling.ReadProcFile = func(path string) ([]byte, error) {
+		if path != "/proc/42/stat" {
+			return nil, nil
+		}
+		reads++
+		if reads < 3 {
+			return []byte("42 (git) R 1 42 42\n"), nil
+		}
+		return []byte("42 (git) Z 1 42 42\n"), nil
+	}
+	if v := settling.ProbeOpenHandles(context.Background(), target, true); !v.Safe || reads < 3 {
+		t.Fatalf("ESRCH on a descriptor of a process that finished exiting blocked reclaim: %+v reads=%d", v, reads)
+	}
+	closed := zombieProc(t, "S", []os.DirEntry{fakeDir("42")}, nil)
+	readDir := closed.ReadDir
+	closed.ReadDir = func(path string) ([]os.DirEntry, error) {
+		if path == "/proc/42/fd" {
+			return []os.DirEntry{fakeFile("3"), fakeFile("4")}, nil
+		}
+		return readDir(path)
+	}
+	closed.ReadLink = func(path string) (string, error) {
+		switch path {
+		case "/proc/42/fd/3":
+			return "", os.ErrNotExist
+		case "/proc/42/fd/4":
+			return filepath.Join(target, "held"), nil
+		default:
+			return "/", nil
+		}
+	}
+	closed.processClaims = func(string, string, string) (bool, error) { return false, nil }
+	if v := closed.ProbeOpenHandles(context.Background(), target, true); v.Safe || v.Code != "open_handle_present" {
+		t.Fatalf("a closed descriptor hid one that still covers the target: %+v", v)
 	}
 }
 

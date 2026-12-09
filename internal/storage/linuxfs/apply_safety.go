@@ -219,16 +219,33 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 				return "", err
 			}
 			if linkErr != nil {
-				// The descriptor may close between directory enumeration and
-				// readlink. That exact descriptor then no longer holds anything.
-				if procEntryAbsent(linkErr) {
+				// ENOENT is this descriptor closing between enumeration and
+				// readlink; it no longer holds anything. ESRCH is the task
+				// being torn down. The kernel drops the memory map before it
+				// closes files, so an empty maps read cannot stand in for a
+				// descriptor the scan did not see. Skip that hold only once
+				// the process is a single-task zombie, as cwd, root, and maps do.
+				if os.IsNotExist(linkErr) {
 					continue
+				}
+				if errors.Is(linkErr, syscall.ESRCH) {
+					vanished, verifyErr := a.processGone(pidDir)
+					if verifyErr != nil {
+						return "", verifyErr
+					}
+					if vanished {
+						processVanished = true
+						break
+					}
 				}
 				return "", newProcProbeError(fmt.Sprintf("could not inspect process fd %s: %v", link, linkErr), linkErr)
 			}
 			if target != "" && pathCoversTarget(resolved, target) {
 				return "a process has an open file descriptor at or below the exact target", nil
 			}
+		}
+		if processVanished {
+			continue
 		}
 		mapsPath := filepath.Join(pidDir, "maps")
 		if err := checkDeadline(mapsPath); err != nil {
