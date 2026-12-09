@@ -308,3 +308,18 @@ func TestSupervisorInputsComposeThePublisherOnlyWhenPrescribed(t *testing.T) {
 		}
 	}
 }
+
+// The publisher is given the roots of every class reading its document, and
+// only those, so a symlinked class root's spelling can be mapped.
+func TestPublisherClassRootsAreTheReadingClassesRoots(t *testing.T) {
+	doc := "/state/claims.json"
+	storage := &config.Storage{Classes: map[string]config.Class{
+		"b":     {ActiveClaim: &config.ActiveClaim{AuthorityID: "hostctl-processes", Document: doc}, Roots: []config.Root{{Path: "/w/alias"}, {Path: "/w/b"}}},
+		"a":     {ActiveClaim: &config.ActiveClaim{AuthorityID: "hostctl-processes", Document: doc}, Roots: []config.Root{{Path: "/w/b"}}},
+		"other": {ActiveClaim: &config.ActiveClaim{AuthorityID: "orchestrator", Document: "/elsewhere.json"}, Roots: []config.Root{{Path: "/x"}}},
+		"none":  {Roots: []config.Root{{Path: "/y"}}},
+	}}
+	if got := strings.Join(publisherClassRoots(storage, doc), ","); got != "/w/alias,/w/b" {
+		t.Fatalf("roots=%s", got)
+	}
+}

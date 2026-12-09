@@ -2331,8 +2331,14 @@ would leave a class permanently indeterminate:
    resolved.
 
 It publishes one claim for each observed path at or below a coverage root, with
-holder `pid-<pid>` and state `running`. A path observed through a symlinked
-root is published in both spellings, because the gate compares paths lexically.
+holder `pid-<pid>` and state `running`. The kernel reports resolved paths,
+but the gate compares paths lexically, in the spelling candidates are discovered
+under. So every coverage root, and every root of a class that reads this
+document, is resolved, and a path observed through any of them is published in
+both spellings. Discovery never follows a symlink below a root, so these
+spellings are the only ones a candidate can be asked in. If one of them cannot
+be resolved, publication fails rather than leaving that location covered and
+unclaimed.
 A path stays claimed with state `recently_observed` for `linger_seconds` after
 its last process was seen; the memory for this lives in an owner-only `.observed`
 sidecar file. The document and the sidecar are written atomically as owner-only

@@ -33,8 +33,11 @@ const ObservedStateSchema = "hostctl-claims-observed-v1"
 type ProcessPublication struct {
 	Document      string
 	CoverageRoots []string
-	TTL           time.Duration
-	Linger        time.Duration
+	// AliasRoots are further configured spellings below the coverage roots
+	// (the roots of classes reading this document). They widen nothing.
+	AliasRoots []string
+	TTL        time.Duration
+	Linger     time.Duration
 }
 
 // ObservedState is the sidecar the publisher keeps beside its document so a
@@ -119,6 +122,15 @@ func BuildProcessDocument(p ProcessPublication, observation procclaims.Observati
 	if err != nil {
 		return Document{}, ObservedState{}, PublishResult{}, err
 	}
+	// Mapping uses every configured spelling a candidate can be asked in: the
+	// coverage roots and the class roots below them, any of which may be a
+	// symlink. A class root that cannot be resolved fails publication, so an
+	// unmappable covered path never reads as covered and unclaimed.
+	classRoots, err := resolveCoverage(p.AliasRoots)
+	if err != nil {
+		return Document{}, ObservedState{}, PublishResult{}, err
+	}
+	spellings := append(append([]coverage{}, roots...), classRoots...)
 	ttl := int64(p.TTL / time.Second)
 	if ttl < 1 || ttl > MaxTTLSeconds {
 		return Document{}, ObservedState{}, PublishResult{}, fmt.Errorf("ttl %d is outside [1, %d]", ttl, MaxTTLSeconds)
@@ -143,7 +155,7 @@ func BuildProcessDocument(p ProcessPublication, observation procclaims.Observati
 	for _, process := range observation.Processes {
 		holder := "pid-" + strconv.Itoa(process.PID)
 		for _, path := range process.Paths {
-			for _, alias := range aliases(path, roots) {
+			for _, alias := range aliases(path, spellings) {
 				current[key{alias, holder}] = true
 				claimedPaths[alias] = true
 			}
@@ -188,7 +200,7 @@ func BuildProcessDocument(p ProcessPublication, observation procclaims.Observati
 		}
 		// A path that left every coverage root's spelling is no longer ours
 		// to speak for; the reader would ignore it anyway.
-		if len(aliases(entry.Path, roots)) == 0 {
+		if len(aliases(entry.Path, spellings)) == 0 {
 			continue
 		}
 		lingered[entry.Path] = true

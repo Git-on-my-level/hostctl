@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	"hostctl/internal/claims"
@@ -63,6 +64,7 @@ func (a *App) runStoragePublishClaims(request Request, source config.Source, env
 	publication := claims.ProcessPublication{
 		Document:      prescribed.Document,
 		CoverageRoots: prescribed.CoverageRoots,
+		AliasRoots:    publisherClassRoots(source.Storage, prescribed.Document),
 		TTL:           time.Duration(prescribed.TTL()) * time.Second,
 		Linger:        time.Duration(prescribed.Linger()) * time.Second,
 	}
@@ -166,4 +168,25 @@ func (a *App) addClaimsPublisherHealth(result map[string]any, source config.Sour
 			contract.Message{Code: "next_storage_publish_claims", Message: "Run hostctl storage publish-claims to publish a fresh process-observation claims document", Details: map[string]any{"argv": []string{"hostctl", "storage", "publish-claims"}}},
 			contract.Message{Code: "next_claims_publisher_supervisor", Message: "Use hostctl supervisor plan --operation install, then hostctl supervisor apply --plan PATH; repeat with enable", Details: map[string]any{"argv": []string{"hostctl", "supervisor", "plan", "--operation", "install"}}})
 	}
+}
+
+// publisherClassRoots lists the roots of every class that reads the
+// publisher's document, in sorted order. Candidates are asked in these
+// spellings, so the publisher maps observed paths onto them.
+func publisherClassRoots(storage *config.Storage, document string) []string {
+	seen := map[string]bool{}
+	roots := []string{}
+	for _, class := range storage.Classes {
+		if class.ActiveClaim == nil || class.ActiveClaim.Document != document {
+			continue
+		}
+		for _, root := range class.Roots {
+			if !seen[root.Path] {
+				seen[root.Path] = true
+				roots = append(roots, root.Path)
+			}
+		}
+	}
+	sort.Strings(roots)
+	return roots
 }

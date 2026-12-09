@@ -212,3 +212,37 @@ func TestProcessPublicationRefusals(t *testing.T) {
 		t.Fatalf("document written despite refusal: %v", err)
 	}
 }
+
+// A class root may be a symlink below a plain coverage root. The kernel
+// reports the resolved cwd, while candidates are asked in the class root's
+// spelling; the claim must be published in that spelling too.
+func TestProcessPublicationMapsSymlinkedClassRootBelowCoverage(t *testing.T) {
+	roots, _, pub := publisherFixture(t)
+	target := filepath.Join(filepath.Dir(roots), "srv-worktrees")
+	if err := os.MkdirAll(filepath.Join(target, "project"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(roots, "alias")
+	if err := os.Symlink(target, alias); err != nil {
+		t.Fatal(err)
+	}
+	pub.AliasRoots = []string{alias}
+	observation := procclaims.Observation{Processes: []procclaims.Observed{{PID: 5, Paths: []string{filepath.Join(target, "project")}}}}
+	doc, _, _, err := BuildProcessDocument(pub, observation, ObservedState{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := Probe{Answering: true, Document: doc, ExpectedAuthority: ProcessAuthorityID}
+	if v := probe.Evaluate(filepath.Join(alias, "project")); v.Verdict != Claimed {
+		t.Fatalf("live worktree under a symlinked class root read as %s: %+v", v.Verdict, doc)
+	}
+	if v := probe.Evaluate(filepath.Join(alias, "other")).Verdict; v != Passed {
+		t.Fatalf("unclaimed sibling: %s", v)
+	}
+	// An alias root that cannot be resolved fails publication rather than
+	// silently dropping the mapping.
+	pub.AliasRoots = []string{"relative/alias"}
+	if _, _, _, err := BuildProcessDocument(pub, observation, ObservedState{}, time.Now()); err == nil {
+		t.Fatal("unusable alias root accepted")
+	}
+}
