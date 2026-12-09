@@ -2395,6 +2395,16 @@ coverage, never evidence that a request head is absent. Other exact ref reads
 may also be cached within the run; later invocations always refresh them.
 The metadata reader uses the installed authenticated `gh` with bounded output
 and timeout, and a full result page is incomplete coverage, never no requests.
+One refusal is an answer rather than a failed read: the code-hosting service's
+definitive statement that the prescribed repository holds no commit with the
+candidate HEAD's exact object ID (for GitHub, HTTP 422 with its fixed "no
+commit found" message naming that object ID). No request of that repository,
+open or merged, can then preserve or contain HEAD, so completion is
+`unresolved` — never concluded — and its reason records that the repository
+answered, keeping the negative proof distinguishable from missing evidence in
+the verdict and in the apply-time delivery check. Every other refusal,
+including any other 422, a different object ID, rate limiting, authentication,
+server and transport failures, remains incomplete evidence.
 Other remote hosts have no pull-request adapter; topic-only preservation is
 visibly unresolved. Missing readers, failed reads, unavailable ancestry and
 ambiguous identities cannot produce reclaim. Neither policy prose nor a model
