@@ -350,7 +350,11 @@ func (s AdmissionStore) RecordAdmitted(attempt Admission, at time.Time) (LockSki
 	stamp := at.UTC().Format(time.RFC3339Nano)
 	return s.updateStreak(attempt.Scope, stamp, func(st *LockSkipStreak) {
 		st.ConsecutiveLockSkips = 0
-		st.LastAdmittedAt, st.LastAdmittedID = stamp, attempt.ID
+		// Admissions are serialized by the storage lock, but a wall clock can
+		// step back: never move last_admitted_at earlier than one recorded.
+		if st.LastAdmittedAt == "" || parseAdmissionTime(st.LastAdmittedAt).Before(at.UTC()) {
+			st.LastAdmittedAt, st.LastAdmittedID = stamp, attempt.ID
+		}
 	})
 }
 

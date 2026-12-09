@@ -406,3 +406,25 @@ func TestAdmissionUndecodableStreakIsReplacedAndMarked(t *testing.T) {
 		t.Fatalf("replacement not marked: %+v", s)
 	}
 }
+
+// Ported from the review autofix (bed4cf9): an admission recorded with an
+// earlier clock reading must not move last_admitted_at backwards, though it
+// still resets the count.
+func TestOlderAdmissionDoesNotMoveLastAdmittedAtBackwards(t *testing.T) {
+	now := admissionFixture(t)
+	store, err := ScopedAdmissionStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(2 * time.Hour)
+	admit(t, store, "newer", later)
+	contendedSkip(t, store, "skip", later.Add(time.Hour))
+	older, err := store.Begin("older", "", "digest", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streak, err := store.RecordAdmitted(older, now.Add(90*time.Minute))
+	if err != nil || streak.ConsecutiveLockSkips != 0 || streak.LastAdmittedAt != later.Format(time.RFC3339Nano) || streak.LastAdmittedID != "newer" {
+		t.Fatalf("streak=%+v err=%v", streak, err)
+	}
+}

@@ -422,3 +422,48 @@ func TestLockStarvationUnreadableStreakIsAWarning(t *testing.T) {
 		})
 	}
 }
+
+// Ported from the review autofix (bed4cf9), adapted to the streak file: a
+// fresh execution receipt cannot hide an unreadable streak, an absent one is
+// not a finding, and neither changes execution health.
+func TestStorageDoctorUnreadableStreakIsNotSilent(t *testing.T) {
+	fixture, _ := newMixedEligibilityFixture(t)
+	provisionApplyLock(t)
+	a, _ := lockWaitApp(t, fixture, 0)
+	if envelope, exit := a.Run(Request{Command: "storage.auto", ConfigPath: fixture.configDir}); exit != contract.ExitOK {
+		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	store, err := maintenance.DefaultAdmissionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
+	if doctorHasFinding(t, before, "storage_auto_lock_streak_unreadable") || doctorHasFinding(t, before, "storage_auto_lock_starved") {
+		t.Fatal("a readable zero streak looked starved or unreadable")
+	}
+	if err := os.WriteFile(store.StreakPath, []byte("{\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corrupt, _ := a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
+	if doctorFindingSeverity(t, corrupt, "storage_auto_lock_streak_unreadable") != "warning" || doctorHasFinding(t, corrupt, "storage_auto_lock_starved") {
+		t.Fatalf("corrupt streak was silent or counted: findings=%+v", corrupt.Result.(map[string]any)["findings"])
+	}
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(corrupt.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if violations := validator.ValidateJSON("hostctl/storage-doctor-result/2.0", data); len(violations) > 0 {
+		t.Fatalf("doctor result violates schema: %+v", violations)
+	}
+	if err := os.Remove(store.StreakPath); err != nil {
+		t.Fatal(err)
+	}
+	absent, _ := a.Run(Request{Command: "storage.doctor", ConfigPath: fixture.configDir})
+	if doctorHasFinding(t, absent, "storage_auto_lock_streak_unreadable") || doctorHasFinding(t, absent, "storage_auto_lock_starved") {
+		t.Fatal("an absent streak was treated as unreadable or starved")
+	}
+}
