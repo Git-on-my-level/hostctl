@@ -510,6 +510,10 @@ func (r *SubmoduleRelease) proveModule(ctx context.Context, module, checkout str
 		if _, err := releaseGit(ctx, "--git-dir", module, "diff-index", "--cached", "--quiet", "HEAD", "--"); err != nil {
 			return errors.New("its index differs from its HEAD")
 		}
+	} else if _, err := os.Lstat(filepath.Join(module, "index")); !errors.Is(err, fs.ErrNotExist) {
+		// proveModuleCommits already refused an unresolvable HEAD; an unborn
+		// one with an index may hold staged blobs nothing references.
+		return errors.New("unborn HEAD with an index")
 	}
 	worktree, err := releaseGit(ctx, "--git-dir", module, "config", "--file", filepath.Join(module, "config"), "--get", "core.worktree")
 	if err != nil {
