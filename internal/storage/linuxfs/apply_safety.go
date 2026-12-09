@@ -165,7 +165,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 			}
 			if linkErr != nil {
 				if os.IsNotExist(linkErr) {
-					vanished, verifyErr := a.processVanished(pidDir)
+					vanished, verifyErr := a.processGone(pidDir)
 					if verifyErr != nil {
 						return "", verifyErr
 					}
@@ -195,7 +195,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 		}
 		if fdErr != nil {
 			if os.IsNotExist(fdErr) {
-				vanished, verifyErr := a.processVanished(pidDir)
+				vanished, verifyErr := a.processGone(pidDir)
 				if verifyErr != nil {
 					return "", verifyErr
 				}
@@ -236,7 +236,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 		}
 		if mapsErr != nil {
 			if os.IsNotExist(mapsErr) {
-				vanished, verifyErr := a.processVanished(pidDir)
+				vanished, verifyErr := a.processGone(pidDir)
 				if verifyErr != nil {
 					return "", verifyErr
 				}
@@ -255,7 +255,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 				return "", deadlineErr
 			}
 			if err != nil {
-				vanished, verifyErr := a.processVanished(pidDir)
+				vanished, verifyErr := a.processGone(pidDir)
 				if verifyErr != nil {
 					return "", verifyErr
 				}
@@ -282,15 +282,59 @@ func (a *Adapter) probeNow() time.Time {
 	return time.Now()
 }
 
-func (a *Adapter) processVanished(pidDir string) (bool, error) {
+// processGone reports whether a process whose state could not be read holds
+// nothing: it has vanished from /proc, or it is an exited process awaiting
+// its parent's wait (state Z or X) whose only task is its leader. Such a
+// zombie has released its descriptors, working directory, root and memory
+// map, which is why those reads fail or come back empty. A zombie leader with
+// live threads is not gone: those threads still share its descriptor table,
+// so that case stays indeterminate. Any read error is indeterminate.
+func (a *Adapter) processGone(pidDir string) (bool, error) {
 	_, err := a.readDir(pidDir)
-	if err == nil {
-		return false, nil
-	}
 	if os.IsNotExist(err) {
 		return true, nil
 	}
-	return false, newProcProbeError(fmt.Sprintf("could not verify whether process %s still exists: %v", pidDir, err), err)
+	if err != nil {
+		return false, newProcProbeError(fmt.Sprintf("could not verify whether process %s still exists: %v", pidDir, err), err)
+	}
+	stat, err := a.readProcFile(filepath.Join(pidDir, "stat"))
+	if os.IsNotExist(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, newProcProbeError(fmt.Sprintf("could not read process state at %s: %v", pidDir, err), err)
+	}
+	state, ok := processState(stat)
+	if !ok {
+		return false, &procProbeError{detail: fmt.Sprintf("process state at %s is malformed", pidDir)}
+	}
+	if state != "Z" && state != "X" {
+		return false, nil
+	}
+	tasks, err := a.readDir(filepath.Join(pidDir, "task"))
+	if os.IsNotExist(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, newProcProbeError(fmt.Sprintf("could not list tasks of exited process %s: %v", pidDir, err), err)
+	}
+	return len(tasks) == 1 && tasks[0].Name() == filepath.Base(pidDir), nil
+}
+
+// processState returns the state field of a /proc/<pid>/stat record. The
+// command name in parentheses may itself contain spaces and parentheses, so
+// the state is the first field after the last ')'.
+func processState(stat []byte) (string, bool) {
+	text := string(stat)
+	end := strings.LastIndexByte(text, ')')
+	if end < 0 {
+		return "", false
+	}
+	fields := strings.Fields(text[end+1:])
+	if len(fields) == 0 || len(fields[0]) != 1 {
+		return "", false
+	}
+	return fields[0], true
 }
 
 func newProcProbeError(detail string, err error) error {
@@ -355,7 +399,7 @@ func linuxOpenHandleConstraint() contract.Constraint {
 		"mechanism":       "proc_cwd_root_fd_maps_argv_build_env_plus_systemd_private_name",
 		"file_scope":      "exact_path_or_ancestor",
 		"directory_scope": "whole_subtree",
-		"process_scope":   "every_pid_in_proc_one_snapshot_vanished_pids_skipped_unreadable_pids_refuse",
+		"process_scope":   "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_unreadable_pids_refuse",
 		"path_namespace":  "paths_as_resolved_in_hostctl_mount_namespace",
 		"failure_mode":    "closed",
 	}, "implementation", "linux-proc-open-handle@5", "guarantee")

@@ -203,6 +203,12 @@ func TestProbeApplySafetyDoesNotTreatMissingCwdOnLiveProcessAsVanished(t *testin
 		}
 		return "/unrelated", nil
 	}
+	a.ReadProcFile = func(path string) ([]byte, error) {
+		if path == "/proc/7/stat" {
+			return []byte("7 (worker) S 1 7 7 0 -1 0 0 0\n"), nil
+		}
+		return nil, nil
+	}
 	verdict := a.ProbeApplySafety(target)
 	if verdict.Safe || verdict.Code != "open_handle_probe_failed" {
 		t.Fatalf("missing cwd on a still-visible process is indeterminate: %+v", verdict)

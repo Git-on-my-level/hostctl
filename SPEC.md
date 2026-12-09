@@ -1406,7 +1406,9 @@ above a candidate does not claim the candidate. Linux reads procfs and retains
 its root and file-descriptor checks, and also refuses a target any process has
 mapped into memory (`/proc/<pid>/maps`, including unlinked mappings), which is
 how a running binary or a loaded native module stays in use after its
-descriptor closes. Linux compares paths as resolved in hostctl's own mount
+descriptor closes. An exited process awaiting its parent's wait whose only
+task is its leader holds nothing and is skipped; a zombie leader with live
+threads, or a process whose state cannot be read, refuses. Linux compares paths as resolved in hostctl's own mount
 namespace; a process in another mount namespace that reaches the target only
 through a bind mount is not translated, and the capability constraint says so. Darwin checks processes with the caller's
 effective user (all users for a privileged caller) alongside the existing

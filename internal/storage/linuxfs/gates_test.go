@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -319,9 +320,100 @@ func TestLinuxScanFailsClosedOnUnreadableMappings(t *testing.T) {
 	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe || v.Code != "open_handle_probe_permission_denied" {
 		t.Fatalf("unreadable mappings were read as no mappings: %+v", v)
 	}
-	a.ReadProcFile = func(string) ([]byte, error) { return nil, os.ErrNotExist }
+	a.ReadProcFile = func(path string) ([]byte, error) {
+		if path == "/proc/42/stat" {
+			return []byte("42 (sh) S 1 42 42 0 -1\n"), nil
+		}
+		return nil, os.ErrNotExist
+	}
 	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe || v.Code != "open_handle_probe_failed" {
 		t.Fatalf("missing mappings on a live process were read as no mappings: %+v", v)
+	}
+}
+
+// zombieProc reports one process (pid 42) whose cwd, mappings and argv have
+// been released, as an exited child awaiting its parent's wait looks.
+func zombieProc(t *testing.T, state string, tasks []os.DirEntry, statErr error) *Adapter {
+	t.Helper()
+	a := closedWorldAdapter(t)
+	a.ReadDir = func(path string) ([]os.DirEntry, error) {
+		switch path {
+		case procPath:
+			return []os.DirEntry{fakeDir("42")}, nil
+		case "/proc/42":
+			return []os.DirEntry{}, nil
+		case "/proc/42/task":
+			return tasks, nil
+		default:
+			return nil, nil
+		}
+	}
+	a.ReadLink = func(path string) (string, error) {
+		if path == "/proc/42/cwd" {
+			return "", os.ErrNotExist
+		}
+		return "/", nil
+	}
+	a.ReadProcFile = func(path string) ([]byte, error) {
+		if path == "/proc/42/stat" {
+			if statErr != nil {
+				return nil, statErr
+			}
+			return []byte("42 (git) worker) " + state + " 1 42 42 0 -1\n"), nil
+		}
+		return nil, nil
+	}
+	return a
+}
+
+func TestLinuxScanSkipsReapableZombie(t *testing.T) {
+	for _, state := range []string{"Z", "X"} {
+		a := zombieProc(t, state, []os.DirEntry{fakeDir("42")}, nil)
+		if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); !v.Safe {
+			t.Fatalf("state %s: an exited single-task process blocked reclaim: %+v", state, v)
+		}
+	}
+}
+
+func TestLinuxScanRefusesZombieLeaderWithLiveThreads(t *testing.T) {
+	a := zombieProc(t, "Z", []os.DirEntry{fakeDir("42"), fakeDir("43")}, nil)
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe || v.Code != "open_handle_probe_failed" {
+		t.Fatalf("a zombie leader whose threads still share its descriptors was skipped: %+v", v)
+	}
+}
+
+func TestLinuxScanRefusesLiveProcessWithMissingCwd(t *testing.T) {
+	a := zombieProc(t, "S", []os.DirEntry{fakeDir("42")}, nil)
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe || v.Code != "open_handle_probe_failed" {
+		t.Fatalf("a sleeping process with an unreadable cwd was skipped: %+v", v)
+	}
+}
+
+func TestLinuxScanRefusesUnreadableProcessState(t *testing.T) {
+	a := zombieProc(t, "Z", []os.DirEntry{fakeDir("42")}, os.ErrPermission)
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe || v.Code != "open_handle_probe_permission_denied" {
+		t.Fatalf("an unreadable process state was read as exited: %+v", v)
+	}
+	a = zombieProc(t, "", []os.DirEntry{fakeDir("42")}, nil)
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe || v.Code != "open_handle_probe_failed" {
+		t.Fatalf("a malformed process state was read as exited: %+v", v)
+	}
+}
+
+func TestProcessState(t *testing.T) {
+	for raw, want := range map[string]string{
+		"1 (init) S 0 1 1":         "S",
+		"9 (a) b) Z 1 9":           "Z",
+		"9 (spaces in name) R 1 9": "R",
+	} {
+		if got, ok := processState([]byte(raw)); !ok || got != want {
+			t.Fatalf("%q: got %q %v", raw, got, ok)
+		}
+	}
+	for _, raw := range []string{"", "9 (unterminated S", "9 (x) ", "9 (x) ZZ 1"} {
+		if _, ok := processState([]byte(raw)); ok {
+			t.Fatalf("%q parsed", raw)
+		}
 	}
 }
 
@@ -493,5 +585,32 @@ func TestRealProcSeesOwnExecutableMapping(t *testing.T) {
 	}
 	if !mappingsCoverTarget(maps, self) {
 		t.Fatalf("own executable %s not found in /proc/self/maps", self)
+	}
+}
+
+func TestRealProcSkipsUnreapedChild(t *testing.T) {
+	a := requireRealProc(t)
+	cmd := exec.Command("/bin/true")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot start a child: %v", err)
+	}
+	defer func() { _ = cmd.Wait() }()
+	stat := filepath.Join(procPath, strconv.Itoa(cmd.Process.Pid), "stat")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		data, err := os.ReadFile(stat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, ok := processState(data); ok && state == "Z" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("child never became a zombie: %s", data)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); !v.Safe {
+		t.Fatalf("an unreaped child blocked reclaim: %+v", v)
 	}
 }
