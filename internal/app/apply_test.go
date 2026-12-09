@@ -315,7 +315,7 @@ func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
 	fixture := newApplyFixture(t)
 	app := fixture.mutatingApp()
 	storage := app.Storage.(*supportedApplyStorage)
-	probe := darwinapfs.New()
+	probe := quietDarwinAdapter()
 	// This integration test proves apply-time tracked-content recheck. Real lsof
 	// is covered without flake in darwinapfs apply_safety_test.go; a hermetic
 	// closed-world open-handle answer keeps transient fixture handles from racing

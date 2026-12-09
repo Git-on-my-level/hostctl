@@ -130,7 +130,7 @@ func TestIgnoredScratchSalvage(t *testing.T) {
 				writeFixtureFile(t, filepath.Join(tree, "agent-brief.md"), "untracked artifact")
 			}
 			requireDarwinProbeTools(t)
-			adapter := New()
+			adapter := newQuiet()
 			adapter.ApplyRunner = ignoredSalvageDiagnosticRunner{t}
 			options := model.WorktreeSafetyOptions{Judged: true, IgnoredCopiesOfPrimary: true, SalvageIgnored: true, SalvageIgnoredMaxBytes: cap}
 			opts := vcs.SalvageOptions{Remote: "origin", AllowDeliveredRemoval: true, IgnorableUntracked: []string{"agent-brief.md"}, CaptureIgnored: func(ctx context.Context, path string) (map[string][]byte, error) {
