@@ -1476,8 +1476,8 @@
   },
   "recovery_protected": {
       "kind": "warning",
-      "meaning": "Planning intentionally retained recoveries or their regenerable artifacts because they, or a directory enclosing them below the salvage root, carry a keep marker. The marker was looked for and found; a recovery whose marker probe failed is reported under recovery_review_incomplete or recovery_compaction_incomplete instead.",
-      "remediation": "Read details.class, details.recoveries and details.artifacts for the complete counts and details.markers for the marker names found. Remove the marker to let the recovery be planned again."
+      "meaning": "Planning intentionally retained recoveries or their regenerable artifacts because they, or a directory enclosing them below the salvage root, carry a keep marker. A pin on any regenerable artifact also withholds compaction of its whole recovery, whose unpinned artifacts are still stripped. The marker was looked for and found; a recovery whose marker probe failed is reported under recovery_review_incomplete or recovery_compaction_incomplete instead.",
+      "remediation": "Read details.class, details.recoveries and details.artifacts for the complete counts, details.compaction_withheld for recoveries kept from compaction by a pinned artifact, and details.markers for the marker names found. Remove the marker to let the recovery be planned again."
     },
   "recovery_review_incomplete": {
       "kind": "warning",

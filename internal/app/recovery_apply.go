@@ -55,7 +55,7 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 	switch action.Scope {
 	case storageplan.ScopeRecovery:
 		if action.Path == root && planned.Decision == recovery.DecisionCompact {
-			return a.recoveryCompactVerdict(ctx, policy, root, planned)
+			return a.recoveryCompactVerdict(ctx, class, policy, root, planned)
 		}
 		if action.Path != root || planned.Decision != recovery.DecisionReclaim {
 			return unsafe("a whole-recovery removal needs a reclaim decision for that recovery")
@@ -124,7 +124,7 @@ func (a *App) recoveryApplyVerdict(ctx context.Context, current config.Source, a
 // prescribed, unchanged since the plan bound it, provably lossless now, and
 // with no open handle on the tree or its registration. recovery.Compact proves
 // losslessness once more immediately before removing.
-func (a *App) recoveryCompactVerdict(ctx context.Context, policy config.RecoveryPolicy, root string, planned *storageplan.RecoveryAuthorization) applySafetyVerdict {
+func (a *App) recoveryCompactVerdict(ctx context.Context, class config.Class, policy config.RecoveryPolicy, root string, planned *storageplan.RecoveryAuthorization) applySafetyVerdict {
 	unsafe := func(reason string) applySafetyVerdict {
 		return applySafetyVerdict{reason: "recovery_recheck: " + reason}
 	}
@@ -147,6 +147,9 @@ func (a *App) recoveryCompactVerdict(ctx context.Context, policy config.Recovery
 	}
 	if err := recovery.ProveCompaction(ctx, rec, policy.RegenerableNames, a.Now(), time.Duration(policy.CompactAfterHours)*time.Hour, policy.DisposableIgnored); err != nil {
 		return unsafe("compaction is not provably lossless: " + err.Error())
+	}
+	if err := checkRegenerableProtection(ctx, root, class, policy.RegenerableNames); err != nil {
+		return unsafe(err.Error())
 	}
 	admin, err := vcs.AdminDirContext(ctx, root)
 	if err != nil {
@@ -171,9 +174,26 @@ func checkRecoveryProtection(ctx context.Context, path string, class config.Clas
 	return nil
 }
 
+// checkRegenerableProtection refuses a compaction of tree when any regenerable
+// artifact it would delete carries a keep marker, probed exactly as a strip of
+// that artifact is. Artifacts that cannot be listed or probed refuse too.
+func checkRegenerableProtection(ctx context.Context, tree string, class config.Class, names []string) error {
+	paths, err := recovery.Regenerable(ctx, tree, names)
+	if err != nil {
+		return fmt.Errorf("recovery artifact protection could not be checked: %w", err)
+	}
+	for _, path := range paths {
+		if err := checkRecoveryProtection(ctx, path, class); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // compactionQuiescent rechecks handles and protection on the quarantined tree
-// immediately before removal. The bundle still encloses the tree after its move.
-func (a *App) compactionQuiescent(ctx context.Context, class config.Class) func(string) error {
+// immediately before removal. The bundle still encloses the tree after its
+// move, and its regenerable artifacts are probed at their quarantined paths.
+func (a *App) compactionQuiescent(ctx context.Context, class config.Class, regenerableNames []string) func(string) error {
 	return func(path string) error {
 		admin, err := vcs.AdminDirContext(ctx, path)
 		if err != nil {
@@ -184,7 +204,10 @@ func (a *App) compactionQuiescent(ctx context.Context, class config.Class) func(
 				return errors.New(verdict.reason)
 			}
 		}
-		return checkRecoveryProtection(ctx, path, class)
+		if err := checkRecoveryProtection(ctx, path, class); err != nil {
+			return err
+		}
+		return checkRegenerableProtection(ctx, path, class, regenerableNames)
 	}
 }
 
