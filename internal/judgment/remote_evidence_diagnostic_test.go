@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hostctl/internal/boundedexec"
+	"hostctl/internal/vcs/githubproof"
 )
 
 func TestGitHubMetadataReadDiagnosticsRemainFailedAndSanitized(t *testing.T) {
@@ -25,7 +26,11 @@ func TestGitHubMetadataReadDiagnosticsRemainFailedAndSanitized(t *testing.T) {
 		{"502", "gh: bad gateway (HTTP 502)\r\n", "GitHub metadata read failed: HTTP 502"},
 		{"503", "gh: unavailable (HTTP 503)\n", "GitHub metadata read failed: HTTP 503"},
 		{"malicious_message", "gh: " + secret + " arbitrary payload (HTTP 403)\n", "GitHub metadata read failed: HTTP 403"},
-		{"malicious_unknown_commit", "gh: No commit found for SHA: " + secret + " (HTTP 422)\n", "GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository"},
+		// The unknown-commit answer must name the exact requested object ID;
+		// anything else after the prefix is an ordinary 422 failed read.
+		{"malicious_unknown_commit", "gh: No commit found for SHA: " + secret + " (HTTP 422)\n", "GitHub metadata read failed: HTTP 422"},
+		{"unknown_commit_other_sha", "gh: No commit found for SHA: " + strings.Repeat("b", 40) + " (HTTP 422)\n", "GitHub metadata read failed: HTTP 422"},
+		{"unknown_commit_mixed_422", "gh: No commit found for SHA: " + strings.Repeat("a", 40) + " (HTTP 422)\ngh: Validation Failed (HTTP 422)\n", "GitHub metadata read failed: HTTP 422"},
 		{"body_and_header", "Authorization: Bearer " + secret + "\nHTTP/2.0 401\n{\"message\":\"" + secret + "\"}\n", "GitHub metadata read failed"},
 		{"embedded_cli_text", "{\"message\":\"gh: " + secret + " (HTTP 403)\"}\n", "GitHub metadata read failed"},
 		{"conflicting_statuses", "gh: denied (HTTP 401)\ngh: denied (HTTP 403)\n", "GitHub metadata read failed"},
@@ -54,6 +59,9 @@ func TestGitHubMetadataReadDiagnosticsRemainFailedAndSanitized(t *testing.T) {
 			if err.Error() != tc.want {
 				t.Fatalf("diagnostic mismatch: %q", err.Error())
 			}
+			if githubproof.UnknownCommit(err) != (tc.name == "unknown_commit") {
+				t.Fatalf("unknown-commit classification = %v", githubproof.UnknownCommit(err))
+			}
 		})
 	}
 }
@@ -61,7 +69,7 @@ func TestGitHubMetadataReadDiagnosticsRemainFailedAndSanitized(t *testing.T) {
 func TestGitHubMetadataReadDiagnosticsDoNotClassifyNonExitFailures(t *testing.T) {
 	stderr := []byte("gh: No commit found for SHA: private (HTTP 422)\n")
 	for _, err := range []error{nil, context.DeadlineExceeded, context.Canceled, boundedexec.ErrOutputLimit, errors.New("reader failed")} {
-		if got := githubMetadataReadError(stderr, err).Error(); got != "GitHub metadata read failed" {
+		if got := githubproof.MetadataReadError(stderr, err, strings.Repeat("a", 40)).Error(); got != "GitHub metadata read failed" {
 			t.Fatalf("non-exit failure received HTTP classification: %q", got)
 		}
 	}

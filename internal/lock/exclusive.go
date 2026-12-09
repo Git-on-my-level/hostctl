@@ -33,10 +33,11 @@ import (
 // -- one means "fix this host", the other means "wait and retry".
 var ErrLockInodeAbsent = errors.New("class lock inode is absent; hostctl is not fully installed")
 
-// ErrLockHeld reports that another process holds the exclusive lock. There is no
-// waiting: SPEC section 6 makes contention a reported refusal, because a mutator
-// silently blocking behind an unbounded operation is indistinguishable from a
-// hang.
+// ErrLockHeld reports that another process holds the exclusive lock. By default
+// there is no waiting: SPEC section 6 makes contention a reported refusal,
+// because a mutator silently blocking behind an unbounded operation is
+// indistinguishable from a hang. The one exception, storage auto, waits a
+// bounded, reported time through AcquireExclusiveWait on this same inode.
 var ErrLockHeld = errors.New("class lock is held by another process")
 
 // ErrLockInodeInsecure reports a lock inode that is not an owner-only regular

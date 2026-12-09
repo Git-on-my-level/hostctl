@@ -337,7 +337,7 @@ func HostVerdictForPolicy(e Evidence, p HostPolicy) (Verdict, bool) {
 		return v, true
 	case salvageReclaimApplicable(e, p):
 		v.Decision = "reclaim"
-		v.Reason = fmt.Sprintf("host-verified: tree is clean and its unique undelivered work is older than the prescribed salvage age (%s); removal preserves it in a verified salvage bundle", p.SalvageUniqueAfter)
+		v.Reason = fmt.Sprintf("host-verified: tree is clean and its unique undelivered work is older than the prescribed salvage age (%s); removal preserves it in a verified salvage bundle; completion unresolved: %s", p.SalvageUniqueAfter, e.CompletionReason)
 		v.RemoteEvidence = []string{"salvage: unique commits and local content are bundled to the prescribed salvage root before removal"}
 		return v, true
 	case e.Completion == "unresolved":

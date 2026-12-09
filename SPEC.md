@@ -584,7 +584,9 @@ are released by the kernel on process death. A read-only command never creates
 the inode; if it is absent, consistency-sensitive commands fail and context
 reports the installation defect. The default is no waiting. Lock contention or
 a lock timeout is a reported refusal, including holder metadata when safely
-available. This lock only coordinates hostctl. It is not the safety argument
+available. Unattended `storage auto` is the one bounded exception: it polls the
+same inode with capped backoff for at most three minutes, below the shortest
+admissible supervisor interval, and cancels that wait on SIGINT or SIGTERM. This lock only coordinates hostctl. It is not the safety argument
 against other writers — those are excluded by nothing hostctl controls, which is
 why every action re-derives its gates immediately before acting (§6). What the
 lock cannot provide is a single decider: hostctl MUST NOT apply a class while
@@ -1251,17 +1253,22 @@ The walk uses `lstat`, refuses a symlink, path-escape, or out-of-root parent,
 checks the evaluation deadline on each hop, treats a permission or walk-budget
 failure as indeterminate, and treats a missing, unknown, or ambiguous enclosing
 ancestor — or a walk that never reaches the worktree marker — as a failed
-sentinel, not a pass.
+sentinel, not a pass. Its pass evidence names the candidate, the enclosing
+container, and the owner package directory that holds the sibling manifest.
+The deletion target remains the inspected inner directory: `Path` equals
+`CandidateRoot`.
+
 `parent_has_dir` is the immediate-parent project-bundle predicate, added in
 schema 2.5. A git-ignored build directory whose parent contains a project
 bundle cannot be stated with `parent_has_file`, because those bundles are
 directories and their basenames are not one literal. Rules are keyed by the
 candidate's exact basename. Each pattern is a single leading `*` plus a
 literal dot-suffix, such as `*.xcodeproj` or `*.xcworkspace`. A path separator,
-a bare wildcard, or a wildcard after the suffix is malformed. Evaluation reads only the candidate's immediate parent through a directory
-descriptor and stops once a fixed entry budget is exceeded, without reading
-the rest. A pattern list is at most eight names, each at most 64 bytes, and
-a sentinel maps at most 32 candidate basenames. A match passes only when
+a bare wildcard, a `..` segment, an absolute or empty pattern, or a wildcard
+after the suffix is malformed. Evaluation reads only the candidate's immediate
+parent through a directory descriptor and stops once a fixed entry budget is
+exceeded, without reading the rest. A pattern list is at most eight names,
+each at most 64 bytes, and a sentinel maps at most 32 candidate basenames. A match passes only when
 `lstat` shows a directory that is not a symlink and is not the candidate or
 another candidate named by the same sentinel: a pattern that matches one of
 those basenames is malformed, because deleting the candidate would destroy
@@ -1272,13 +1279,34 @@ is a failed sentinel. A permission error, a listing or walk over budget, or a
 deadline is indeterminate. The predicate is valid only on `staged_worktrees`
 discovery. It does not replace `git_ignored`, `git_tracked_empty`, age,
 active-claim, credential-marker, or open-handle gates. Apply rechecks it on
-the frozen candidate path before deletion.
-Pass evidence names the candidate, the enclosing container, and the owner
-package directory that holds the sibling manifest. The deletion target remains
-the inspected inner directory: `Path` equals `CandidateRoot`. Exact pins are
-equality-only identifiers. Retention ranks by the configured age source. Staged
-worktree walking remains a typed handler parameter because it defines an
-algorithm rather than deletion safety. `eligibility` is `auto` or `review`.
+the frozen candidate path before deletion. Pass evidence names the candidate,
+its parent, and the project directories that proved it; the deletion
+target is the candidate itself. One sentinel carries either
+`parent_files_by_candidate` or `parent_dirs_by_candidate`, never both: a
+prescription that needs a manifest file and a project bundle in the same parent
+names two sentinels and requires both, under the same conjunction as every
+other gate. A prescription that does not name `parent_has_dir` encodes, digests,
+and evaluates exactly as before the member existed.
+
+*Admission record (§10.2).* The prescription it exists for: git-ignored,
+untracked IDE build output (for example a `build/` directory beside a
+`*.xcodeproj` bundle) inside staged worktrees, whose parent holds no
+regular-file manifest, so no `parent_has_file` rule can name it. Candidate
+kind: a staged-worktree artifact directory. Indeterminate: a permission or read error on
+the candidate or its parent, a listing over the entry budget, a worktree walk
+over budget, or a deadline. It is a narrowing gate only: it can make nothing
+eligible that its class's Selection does not already name. The predicate is
+platform-neutral — it reads directory entries and `lstat` kinds only, and on a
+headless Linux host the same prescription evaluates identically, typically
+matching nothing. *Audit placement (§10.3).* The patterns live in the
+sentinel, under Gates; nothing in handler parameters decides what it admits.
+A required `parent_has_dir` does not make its class a provable subtree
+partition partner for another staged artifact class on the same root; that
+pair is still a cross-class root overlap.
+
+Exact pins are equality-only identifiers. Retention ranks by the configured
+age source. Staged worktree walking remains a typed handler parameter because
+it defines an algorithm rather than deletion safety. `eligibility` is `auto` or `review`.
 
 One recorded violation of §10.3's audit rule survives in v2:
 `sub_actions.relative_globs` names destroyable descendants of retained items
@@ -2369,6 +2397,16 @@ coverage, never evidence that a request head is absent. Other exact ref reads
 may also be cached within the run; later invocations always refresh them.
 The metadata reader uses the installed authenticated `gh` with bounded output
 and timeout, and a full result page is incomplete coverage, never no requests.
+One refusal is an answer rather than a failed read: the code-hosting service's
+definitive statement that the prescribed repository holds no commit with the
+candidate HEAD's exact object ID (for GitHub, HTTP 422 with its fixed "no
+commit found" message naming that object ID). No request of that repository,
+open or merged, can then preserve or contain HEAD, so completion is
+`unresolved` — never concluded — and its reason records that the repository
+answered, keeping the negative proof distinguishable from missing evidence in
+the verdict and in the apply-time delivery check. Every other refusal,
+including any other 422, a different object ID, rate limiting, authentication,
+server and transport failures, remains incomplete evidence.
 Other remote hosts have no pull-request adapter; topic-only preservation is
 visibly unresolved. Missing readers, failed reads, unavailable ancestry and
 ambiguous identities cannot produce reclaim. Neither policy prose nor a model
@@ -3896,9 +3934,34 @@ the next acquires it and recomputes all gates. No progress or refusal stops the
 cleanup loop. At or above goal the next action is `hourly`; the prescribed
 supervisor cadence remains unchanged.
 An expired-only, unmutated automatic plan may trigger one fresh invocation; its
-artifact is never renewed. Every other refusal stops. A held storage lock yields
-exit 0, `outcome: skipped`, `reason: already running`, and a completed `skipped`
-admission receipt; it cannot refresh the maintenance execution receipt.
+artifact is never renewed. Every other refusal stops. A storage lock still held
+when that bounded wait ends yields exit 0, `outcome: skipped`, `reason: already
+running`, `limits.limited` with reason `storage_lock_wait_deadline`, a
+`storage_auto_lock_contended` warning, and `lock_wait` evidence (time waited,
+deadline, attempts, holder mode from one non-blocking shared probe, and holder
+identity always `unknown`: flock exposes none and hostctl never guesses one).
+Its admission receipt completes as `skipped` with code
+`storage_auto_lock_contended`. The receipt's on-disk shape is unchanged, so a
+rolled-back release still decodes it; a present receipt this build cannot decode
+is replaced as no readable latest evidence, while I/O, ownership and permission
+faults stay fatal. Contention is aggregated per scope in a sibling lock-skip
+streak file, written only under the short admission lock and independent of
+which attempt owns the latest receipt: an attempt that acquires the storage lock
+resets `consecutive_lock_skips` and sets `last_admitted_at` at that moment, before
+any cleanup (failure to record it refuses with exit 5); a contention skip
+increments it, records its `lock_wait`, and is not counted when an admission was
+recorded at or after that skip's own attempt began. Interruptions and other
+refusals leave it unchanged; an undecodable streak is replaced and marked
+`replaced_unreadable_at`. Observers (`storage activity`) see the streak overlaid
+on the admission row. A skip cannot refresh the maintenance execution receipt,
+so it never refreshes freshness or clears begun-but-unfinished evidence. Storage
+doctor reports `storage_auto_lock_starved` once the unscoped streak reaches
+three: critical while an unattended unit is prescribed and the newest skip is
+inside the freshness window, information otherwise; a present but unreadable
+streak is the warning `storage_auto_lock_streak_unreadable`. A missing admitted
+run within the freshness window remains `storage_maintenance_unhealthy`. A
+signal during the wait exits 5 with `storage_lock_wait_interrupted` and a
+`refused` admission.
 
 Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records
@@ -3941,7 +4004,8 @@ enrollment record when launchd has no loaded unit, including after interrupted
 bootout. Installation bootstraps that unit directly and retries a transient
 bootstrap failure once, so an idempotent retry can recover it. It takes the existing storage lock
 before reload and refuses active jobs. A verification kickstart of storage-auto
-therefore skips while the installer holds that lock. `launchctl print` must show
+therefore waits, bounded, while the installer holds that lock; it runs once the
+installer releases it, or records a contention skip at its deadline. `launchctl print` must show
 a running process or a completed successful spawn, with no spawn/LWCR failure,
 before installation reports success. Failure is loud; an idempotent retry also
 performs this verification. System-owned units still require their incumbent

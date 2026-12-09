@@ -505,8 +505,6 @@ class AlertNoisePolicy(unittest.TestCase):
         self.assertIn("ROLLUP fleet=GREEN", monitor.maybe_rollup([green, green], state, 1800003700))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 class StorageSLOTests(unittest.TestCase):
     def test_capacity_success_and_failure_slos_are_independent(self):
@@ -550,3 +548,187 @@ class AdmissionSkipTests(unittest.TestCase):
         faults, evidence = monitor._admission_observation("whole_host", row, datetime.fromtimestamp(now-100, timezone.utc).isoformat(), now, True)
         self.assertEqual(faults, [])
         self.assertEqual(evidence["outcome"], "skipped")
+
+    def test_sustained_lock_contention_skips_fault(self):
+        now = 1800000000
+        at = datetime.fromtimestamp(now-1, timezone.utc).isoformat()
+        receipt = datetime.fromtimestamp(now-100, timezone.utc).isoformat()
+        for skips, want in ((2, []), (3, ["whole_host:admission_lock_starved"])):
+            row = dict(admission_verified=True, admission=dict(
+                outcome="skipped", code="storage_auto_lock_contended", started_at=at, completed_at=at,
+                consecutive_lock_skips=skips))
+            faults, evidence = monitor._admission_observation("whole_host", row, receipt, now, True)
+            self.assertEqual(faults, want)
+            self.assertEqual(evidence["consecutive_lock_skips"], skips)
+
+class DeliveryTextTests(unittest.TestCase):
+    def test_faults_read_as_english_without_cutting_a_word(self):
+        self.assertEqual(monitor.explain_fault("whole_host:admission_lock_starved"),
+                         "cleanup keeps skipping, storage lock busy")
+        self.assertEqual(monitor.explain_fault("whole_host:admission_invalid_outcome"),
+                         "admission result unrecognized")
+        self.assertEqual(monitor.explain_fault("whole_host:stale_or_invalid_time"),
+                         "receipt stale or time invalid")
+        self.assertEqual(monitor.explain_fault("worktree-artifacts-swift:failed:wrapper_outcome"),
+                         "worktree-artifacts-swift: cleanup failed")
+        self.assertEqual(monitor.explain_fault("whole_host:admission_refused:open_handle"),
+                         "admission refused (open handle)")
+        long = "scope:" + ("x" * 100)
+        self.assertNotIn("[truncated]", monitor.explain_fault(long))
+        self.assertIn("x" * 20, monitor.explain_fault(long))
+
+    def test_emitted_probe_faults_are_sentences(self):
+        # These are the strings observe_supervisor and run_bounded store.
+        # A scheduler: prefix on an already scheduler-named code must not
+        # double the word, and a local timeout must not stay snake_case.
+        cases = {
+            "scheduler:scheduler_command_failed": "scheduler check failed",
+            "scheduler:scheduler_ssh_or_command_failed": "scheduler check failed",
+            "scheduler:hostctl_timeout": "scheduler check timed out",
+            "scheduler:hostctl_unavailable": "scheduler check unavailable",
+            "scheduler:activity_output_limit": "scheduler report too large",
+            "hostctl_timeout": "activity check timed out",
+            "hostctl_unavailable": "activity check unavailable",
+            "activity_output_limit": "activity report too large",
+        }
+        for fault, text in cases.items():
+            with self.subTest(fault=fault):
+                self.assertEqual(monitor.explain_fault(fault), text)
+
+    def test_alert_plus_rollup_is_one_message_and_does_not_repeat(self):
+        records = [
+            dict(host="m4-air", state="GREEN", faults=[], maintenance_state="GREEN"),
+            dict(host="m4-mac-mini", state="GREEN", faults=[], maintenance_state="GREEN"),
+            dict(host="omi-mac-mini", state="GREEN", faults=[], maintenance_state="GREEN"),
+            dict(host="m5-mbp", state="FAILING", maintenance_state="FAILING", faults=[
+                "scheduler:unavailable", "whole_host:prescription_not_current",
+                "whole_host:stale_or_invalid_time"]),
+            dict(host="m1-mac-studio", state="FAILING", maintenance_state="FAILING", faults=[
+                "whole_host:admission_invalid_outcome", "whole_host:partial:failed"]),
+        ]
+        lines = [
+            "[hostctl] ALERT m1-mac-studio FAILING:whole_host:admission_invalid_outcome,whole_host:partial:failed",
+            monitor.rollup(records, "DEGRADED"),
+        ]
+        text = monitor.render_delivery(records, lines)
+        self.assertNotIn("[truncated]", text)
+        self.assertNotIn("FAILING:", text)
+        self.assertNotIn("whole_host:", text)
+        self.assertNotIn("[hostctl]", text)
+        self.assertIn("Storage · 3/5 green", text)
+        self.assertIn("m1-mac-studio · just started", text)
+        self.assertIn("• admission result unrecognized", text)
+        self.assertIn("• cleanup run failed", text)
+        self.assertIn("• scheduler down", text)
+        self.assertIn("• prescription out of date", text)
+        self.assertEqual(text.count("m1-mac-studio"), 1)
+        self.assertLess(text.index("just started"), text.index("m5-mbp"))
+
+    def test_alert_without_rollup_still_names_the_host(self):
+        rec = dict(host="m1-mac-studio", state="FAILING", faults=["whole_host:partial:failed"])
+        text = monitor.render_delivery([rec], ["[hostctl] ALERT m1-mac-studio FAILING:whole_host:partial:failed"])
+        self.assertTrue(text.startswith("Storage alert · m1-mac-studio"))
+        self.assertIn("• cleanup run failed", text)
+
+    def test_green_rollup_is_one_line(self):
+        rec = dict(host="a", state="GREEN", faults=[], maintenance_state="GREEN")
+        text = monitor.render_delivery([rec, rec], [monitor.rollup([rec, rec], "GREEN")])
+        self.assertEqual(text, "Storage · all 2 hosts green")
+
+    def test_retention_is_appended_to_the_execution_diagnosis_not_substituted(self):
+        # Execution and retention are assessed independently; a retained item
+        # must never hide that the run failed, blocked or made no progress.
+        cases = {
+            "whole_host:partial:failed:retention:safety_retained":
+                "cleanup run failed; kept for safety",
+            "whole_host:blocked:blocked:retention:budget_deferred":
+                "cleanup blocked by an error; deferred, budget full",
+            "whole_host:partial:blocked:retention:budget_deferred":
+                "cleanup blocked; deferred, budget full",
+            "whole_host:no_progress:clear:retention:safety_retained":
+                "no bytes reclaimed; kept for safety",
+            "whole_host:failed:uncertain:retention:safety_and_budget":
+                "cleanup failed, result uncertain; kept for safety and budget",
+            "docker-cache:no_progress:blocked:retention:safety_retained":
+                "docker-cache: no progress, blocked; kept for safety",
+        }
+        for fault, text in cases.items():
+            with self.subTest(fault=fault):
+                self.assertEqual(monitor.explain_fault(fault), text)
+        # Clear execution with proven retention stays the one benign phrase.
+        self.assertEqual(monitor.explain_fault("whole_host:partial:clear:retention:safety_retained"),
+                         "kept for safety")
+        self.assertEqual(monitor.explain_fault("whole_host:partial:clear:retention:budget_deferred"),
+                         "deferred, budget full")
+
+    def test_every_activity_status_and_execution_is_phrased(self):
+        # Store.Health() status x Run.Assess() execution, as classify() joins them.
+        for status in ("partial", "blocked", "failed", "no_progress", "stale",
+                       "indeterminate", "unavailable", "unfinished"):
+            for execution in ("clear", "failed", "uncertain", "blocked", "unknown"):
+                fault = "whole_host:%s:%s" % (status, execution)
+                with self.subTest(fault=fault):
+                    text = monitor.explain_fault(fault)
+                    self.assertNotIn(":", text)
+                    self.assertNotIn("kept for safety", text)
+
+    def test_unknown_fault_shapes_show_the_raw_code(self):
+        for fault in ("whole_host:mystery:clear", "whole_host:partial:clear:retention:unclassified",
+                      "whole_host:partial:new_execution", "storage_slo:new_target",
+                      "whole_host:partial:failed:retention:new_reason"):
+            with self.subTest(fault=fault):
+                self.assertEqual(monitor.explain_fault(fault), fault)
+
+    def test_wrapper_faults_never_read_as_success(self):
+        self.assertEqual(monitor.explain_fault("docker:succeeded:wrapper_outcome"),
+                         "docker: cleanup reported succeeded but was not clean")
+        self.assertEqual(monitor.explain_fault("docker:no_work:wrapper_outcome"),
+                         "docker: cleanup reported no work but was not clean")
+        self.assertEqual(monitor.explain_fault("docker:native_spawn_failed"),
+                         "docker: native job failed to spawn")
+        self.assertEqual(monitor.explain_fault("docker:schedule_unloaded:unknown"),
+                         "docker: native job unloaded, schedule unknown")
+
+    def test_capped_faults_say_how_many_more(self):
+        faults = ["scope-%d:receipt_unavailable" % i for i in range(9)]
+        rec = dict(host="h", state="FAILING", faults=faults)
+        text = monitor.render_delivery([rec], ["[hostctl] ALERT h FAILING:" + ",".join(faults)])
+        self.assertEqual(text.count("• scope-"), monitor._MAX_SHOWN_FAULTS)
+        self.assertIn("• +3 more", text)
+
+    def test_rollup_keeps_digest_hosts_and_recoveries(self):
+        failing = dict(host="b", state="FAILING", maintenance_state="FAILING",
+                       faults=["whole_host:partial:failed"])
+        green = dict(host="a", state="GREEN", maintenance_state="GREEN", faults=[])
+        lines = ["[hostctl] RECOVERY c -> GREEN",
+                 "[hostctl] DIGEST b FAILING:whole_host:partial:failed",
+                 monitor.rollup([green, failing], "DEGRADED")]
+        text = monitor.render_delivery([green, failing], lines)
+        self.assertIn("Storage · c recovered", text)
+        self.assertIn("Storage · 1/2 green", text)
+        self.assertIn("• cleanup run failed", text)
+        self.assertEqual(text.count("\nb"), 1)
+
+    def test_delivery_falls_back_to_raw_lines_instead_of_losing_the_page(self):
+        lines = ["[hostctl] ALERT h FAILING:whole_host:partial:failed"]
+        rec = dict(host="h", state="FAILING", faults=["whole_host:partial:failed"])
+        original = monitor.render_delivery
+        try:
+            monitor.render_delivery = lambda records, lines: 1/0
+            self.assertEqual(monitor._delivery_text([rec], lines), lines[0])
+        finally:
+            monitor.render_delivery = original
+
+        class AsciiOut:
+            encoding = "ascii"
+        stdout = monitor.sys.stdout
+        try:
+            monitor.sys.stdout = AsciiOut()
+            self.assertEqual(monitor._delivery_text([rec], lines), lines[0])
+        finally:
+            monitor.sys.stdout = stdout
+        self.assertIn("Storage alert · h", monitor._delivery_text([rec], lines))
+
+
+if __name__ == "__main__":
+    unittest.main()
