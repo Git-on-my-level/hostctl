@@ -58,6 +58,10 @@ var knownDivergences = map[string]string{
 	"divergent-cross-class-identical-roots":         "go-stricter: equality and bounded path ancestry compare roots across two class object members, which JSON Schema cannot express",
 	"divergent-cross-class-reachable-root":          "go-stricter: bounded path ancestry compares roots and depth windows across two class object members, which JSON Schema cannot express",
 	"divergent-cross-class-parent-dir-root":         "go-stricter: a parent_has_dir class and another staged artifact class on one root are not a provable subtree partition even with mutual literal exclude_names; only a required enclosing_container_has_file class is, and JSON Schema cannot compare roots across class object members",
+	"divergent-claims-publisher-authority-mismatch": "go-stricter: a class active_claim naming the claims_publisher document must name hostctl-processes; JSON Schema cannot compare a class member with a top-level member",
+	"divergent-claims-publisher-foreign-document":   "go-stricter: a class naming hostctl-processes must read the claims_publisher document; JSON Schema cannot compare a class member with a top-level member",
+	"divergent-claims-publisher-coverage-gap":       "go-stricter: class roots reading the publisher's document must lie under claims_publisher.coverage_roots, a cross-member path ancestry rule",
+	"divergent-claims-publisher-ttl-below-refresh":  "go-stricter: ttl_seconds >= 2 x refresh_seconds compares two instance values",
 	"divergent-cross-class-staged-artifact-overlap": "go-stricter: staged worktree artifact subtree partition compares required enclosing container_names and discovery.artifact_names against the other class root exclude_names, which JSON Schema cannot express across class object members",
 }
 
@@ -68,6 +72,14 @@ type agreementCase struct {
 }
 
 var agreementCorpus = []agreementCase{
+	{fixture: "valid-claims-publisher", accept: true},
+	{fixture: "invalid-claims-publisher-refresh-low", code: "config_value_out_of_range"},
+	{fixture: "invalid-claims-publisher-roots-empty", code: "config_value_required"},
+	{fixture: "invalid-claims-publisher-refresh-null", code: "config_type_invalid"},
+	{fixture: "divergent-claims-publisher-authority-mismatch", code: "config_claims_publisher_mismatch"},
+	{fixture: "divergent-claims-publisher-foreign-document", code: "config_claims_publisher_mismatch"},
+	{fixture: "divergent-claims-publisher-coverage-gap", code: "config_claims_publisher_coverage_gap"},
+	{fixture: "divergent-claims-publisher-ttl-below-refresh", code: "config_value_out_of_range"},
 	{fixture: "valid-shared-discovery-readers", accept: true},
 	{fixture: "invalid-shared-discovery-readers-zero", code: "config_value_out_of_range"},
 	{fixture: "invalid-shared-discovery-readers-overflow", code: "config_value_out_of_range"},

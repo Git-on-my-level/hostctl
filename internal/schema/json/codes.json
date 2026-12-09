@@ -868,6 +868,16 @@
       "meaning": "A worktree_reclaim class is eligibility:auto but does not declare active_claim, so unattended reclaim would have no liveness gate.",
       "remediation": "Add classes.<name>.active_claim with an absolute claims-v1 document path, or set eligibility to review."
     },
+    "config_claims_publisher_mismatch": {
+      "kind": "config_diagnostic",
+      "meaning": "A class reads the built-in claims publisher's document under an authority other than hostctl-processes, or names hostctl-processes at a document the built-in publisher does not write, so its active-claim gate could never pass.",
+      "remediation": "Point the class's active_claim at storage.claims_publisher.document with authority_id hostctl-processes, or at another authority's own document and id."
+    },
+    "config_claims_publisher_coverage_gap": {
+      "kind": "config_diagnostic",
+      "meaning": "A class reads the built-in claims publisher's document but one of its roots lies outside every claims_publisher.coverage_roots entry, so its candidates there would always be indeterminate.",
+      "remediation": "Add a coverage root at or above the class root, or move the class to an authority that covers it."
+    },
     "config_coverage_choice_invalid": {
       "kind": "config_diagnostic",
       "meaning": "A class coverage block sets both min_matched_items and allow_no_matches, or neither; exactly one is required.",

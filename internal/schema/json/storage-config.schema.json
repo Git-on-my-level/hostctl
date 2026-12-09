@@ -41,6 +41,18 @@
         {"if": {"required": ["owner"], "properties": {"owner": {"pattern": "^[0-9]+$"}}}, "then": false}
       ]
     },
+    "claims_publisher": {
+      "type": "object", "additionalProperties": false,
+      "required": ["document", "coverage_roots"],
+      "description": "hostctl's built-in process-observation claims publisher (authority id hostctl-processes) and its derived scheduled unit. Go lint additionally enforces canonical paths, ttl_seconds >= 2 x refresh_seconds, and that classes reading this document name hostctl-processes and lie under coverage_roots.",
+      "properties": {
+        "document": {"type": "string", "pattern": "^/"},
+        "coverage_roots": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^/."}},
+        "refresh_seconds": {"type": "integer", "minimum": 60, "maximum": 900},
+        "ttl_seconds": {"type": "integer", "minimum": 120, "maximum": 3600},
+        "linger_seconds": {"type": "integer", "minimum": 0, "maximum": 86400}
+      }
+    },
     "classes": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/class"}}
   },
   "allOf": [
