@@ -218,15 +218,13 @@ func (e *Exchange) resolvedDir() (string, error) {
 }
 
 // outsideSalvageRoot refuses a symlink-resolved directory that is the salvage
-// root or lies below it. A salvage root that does not exist yet holds nothing.
+// root or lies below it. A salvage root that does not exist yet is judged
+// where it would be created, so nothing is written there ahead of it.
 func (e *Exchange) outsideSalvageRoot(dir string) error {
 	if e.SalvageRoot == "" {
 		return nil
 	}
-	root, err := filepath.EvalSymlinks(e.SalvageRoot)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	root, err := resolveProspective(e.SalvageRoot)
 	if err != nil {
 		return fmt.Errorf("review exchange cannot verify it lies outside the salvage root: %w", err)
 	}

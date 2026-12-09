@@ -3,6 +3,7 @@ package recovery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -320,5 +321,31 @@ func TestExchangeCreatesNothingInsideSalvageRoot(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("refused exchange created %q inside the salvage root", entries[0].Name())
+	}
+}
+
+// A salvage root that does not exist yet is still the place recoveries will
+// land, so nothing may be created where it would be.
+func TestExchangeCreatesNothingInsideAbsentSalvageRoot(t *testing.T) {
+	base := t.TempDir()
+	parent := filepath.Join(base, "parent")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(parent, link); err != nil {
+		t.Fatal(err)
+	}
+	salvage := filepath.Join(parent, "salvage")
+	e := &Exchange{Dir: filepath.Join(link, "salvage", "exchange"), SalvageRoot: salvage}
+	if _, _, err := e.File(context.Background(), Ask{Recovery: "/x/worktree", StateDigest: "d"}); err == nil {
+		t.Fatal("ask filed below a salvage root that does not exist yet")
+	}
+	if _, err := os.Lstat(salvage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused exchange created the salvage root: %v", err)
+	}
+	outside := &Exchange{Dir: filepath.Join(base, "exchange"), SalvageRoot: salvage}
+	if _, _, err := outside.File(context.Background(), Ask{Recovery: "/x/worktree", StateDigest: "d"}); err != nil {
+		t.Fatalf("exchange beside an absent salvage root refused: %v", err)
 	}
 }
