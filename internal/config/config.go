@@ -438,7 +438,7 @@ type Storage struct {
 		// opt into a pressure-time largest-candidate order explicitly.
 		SelectionOrder string `json:"selection_order,omitempty"`
 	} `json:"automatic"`
-	Supervisor *Supervisor      `json:"supervisor,omitempty"`
+	Supervisor *Supervisor `json:"supervisor,omitempty"`
 	// ClaimsPublisher enables hostctl's built-in process-observation claims
 	// publisher and its derived scheduled unit. See claims_publisher.go.
 	ClaimsPublisher *ClaimsPublisher `json:"claims_publisher,omitempty"`
