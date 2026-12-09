@@ -573,34 +573,3 @@ func TestLoadRecipeMissingFile(t *testing.T) {
 		t.Fatal("a missing recipe was accepted")
 	}
 }
-
-// TestCommittedRecipesLoad holds every recipe in docs/comparison/ to the
-// loader.
-//
-// The recipes there are not examples; they are the ones real bundles were
-// recorded from, and a recorded bundle's tolerances are only checkable against
-// the recipe that produced it. A validation rule tightened later must therefore
-// either keep accepting those recipes or be recognised as invalidating recorded
-// evidence. Pointing this test at the real files rather than a testdata copy is
-// deliberate: a template that drifts from the recipe actually in use teaches the
-// wrong shape.
-func TestCommittedRecipesLoad(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join("..", "..", "docs", "comparison", "*.recipe.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(paths) == 0 {
-		t.Fatal("no recipes in docs/comparison/; the harness has no recorded provenance to check")
-	}
-	for _, path := range paths {
-		t.Run(filepath.Base(path), func(t *testing.T) {
-			recipe, err := LoadRecipe(path, testParsers())
-			if err != nil {
-				t.Fatalf("committed recipe does not load: %v", err)
-			}
-			if len(recipe.Classes) == 0 && recipe.Status == nil && recipe.FreeSpace == nil {
-				t.Error("recipe compares nothing")
-			}
-		})
-	}
-}

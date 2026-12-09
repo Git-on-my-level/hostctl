@@ -37,10 +37,6 @@ const (
 	IDTier2Worktrees         = "tier2_worktrees"
 	IDTier3ScratchTmp        = "tier3_scratch_tmp"
 	IDTier4DevBundles        = "tier4_dev_bundles"
-	// IDMacctlCleanupPlan is Host B's config-driven reclaim tool. One stdout
-	// capture covers every class named on its argv; Parse selects the class
-	// under comparison rather than returning the whole document.
-	IDMacctlCleanupPlan = "macctl_cleanup_plan"
 )
 
 // pathForm says how a tier prints the identity of an eligible entry, which
@@ -150,7 +146,6 @@ func Parsers() []string {
 	for id := range tiers {
 		ids = append(ids, id)
 	}
-	ids = append(ids, IDMacctlCleanupPlan)
 	ids = append(ids, IDTier2Worktrees)
 	ids = append(ids, IDGitCountObjectsGarbage)
 	sort.Strings(ids)
@@ -191,9 +186,6 @@ const statsFieldCount = 7
 // contradicts the enumerated list is an error. The returned CandidateSet is
 // only ever meaningful when err is nil.
 func Parse(id, class string, stdout []byte) (comparison.CandidateSet, error) {
-	if id == IDMacctlCleanupPlan {
-		return parseMacctlCleanupPlan(class, stdout)
-	}
 	if id == IDTier2Worktrees {
 		return parseTier2Worktrees(class, stdout)
 	}
@@ -738,9 +730,6 @@ func ParseFreeBytes(stdout []byte) (int64, error) {
 	text := strings.TrimSpace(string(stdout))
 	if text == "" {
 		return 0, errors.New("incumbent: cleanup_run_log.py free printed nothing, which is its way of saying the volume could not be measured")
-	}
-	if strings.HasPrefix(text, "{") {
-		return parseMacctlStatusFreeBytes([]byte(text))
 	}
 	if strings.ContainsAny(text, "\n\r") {
 		return 0, fmt.Errorf("incumbent: cleanup_run_log.py free printed %d lines, want one", len(strings.Fields(text)))

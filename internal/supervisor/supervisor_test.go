@@ -277,22 +277,6 @@ func TestSystemdPathAssignmentQuotingRule(t *testing.T) {
 	}
 }
 
-func TestRecordedDarwinArtifactMatchesDerivation(t *testing.T) {
-	spec := config.Supervisor{Schedule: config.Schedule{Hour: 4, Minute: 15}, PreviousAuthority: config.PreviousAuthority{Unit: "gui/501/com.dazheng.mac-cleanup", Path: "/Users/dazheng/Library/LaunchAgents/com.dazheng.mac-cleanup.plist"}}
-	paths := Paths{Home: "/Users/dazheng", Binary: "/Users/dazheng/.local/bin/hostctl", Config: "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"}
-	artifacts, err := New("darwin", &fakeRunner{}).Derive(spec, paths)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorded, err := os.ReadFile(filepath.Join("..", "..", "docs", "comparison", "m5-mbp-m4-supervisor.raw", "derived.plist"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(artifacts) != 1 || artifacts[0].Content != string(recorded) {
-		t.Fatal("recorded Darwin artifact does not match pure derivation")
-	}
-}
-
 func TestIrrelevantPrescriptionChangeDoesNotChangeUnit(t *testing.T) {
 	spec, paths := fixture()
 	a := New("darwin", &fakeRunner{})

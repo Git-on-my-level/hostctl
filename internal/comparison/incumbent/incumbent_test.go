@@ -14,7 +14,7 @@ import (
 // comparison bundles, so adding or renaming one is a schema change and has to
 // be a deliberate edit here rather than a side effect elsewhere.
 func TestParsersAreRegistered(t *testing.T) {
-	want := []string{"git_count_objects_garbage", "macctl_cleanup_plan", "tier1_worktree_artifacts", "tier2_worktrees", "tier3_scratch_tmp", "tier4_dev_bundles"}
+	want := []string{"git_count_objects_garbage", "tier1_worktree_artifacts", "tier2_worktrees", "tier3_scratch_tmp", "tier4_dev_bundles"}
 	if got := Parsers(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Parsers() = %v, want %v", got, want)
 	}
@@ -501,21 +501,6 @@ func TestParseFreeBytes(t *testing.T) {
 			name:    "more than one line",
 			stdout:  "1\n2\n",
 			wantErr: "want one",
-		},
-		{
-			name:   "macctl cleanup status --json",
-			stdout: "{\n  \"free_bytes\": 1007103328256,\n  \"capacity_bytes\": 1995165736960\n}\n",
-			want:   1007103328256,
-		},
-		{
-			name:    "macctl status JSON without free_bytes",
-			stdout:  `{"capacity_bytes": 1}`,
-			wantErr: "no free_bytes member",
-		},
-		{
-			name:    "macctl status JSON with a negative free_bytes",
-			stdout:  `{"free_bytes": -1}`,
-			wantErr: "negative",
 		},
 	}
 
