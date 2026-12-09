@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
@@ -135,9 +138,13 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	}
 	admissionOutcome := "attempted"
 	admissionCode := ""
+	admissionRecorded := false
 	// Registered before the storage-lock defers, so it runs after the lock is
 	// released and never takes the admission lock while storage is held.
 	defer func() {
+		if admissionRecorded {
+			return
+		}
 		if err := admissionStore.Complete(admissionAttempt, admissionOutcome, returnExit, admissionCode, a.Now()); err != nil {
 			details := map[string]any{"error": err.Error()}
 			if result, ok := returned.Result.(autoResult); ok && (result.Mutated || result.MutationUncertain || result.Summary.Applied > 0 || returnExit == contract.ExitPartial) {
@@ -153,17 +160,21 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		}
 	}()
 
-	held, err := lock.AcquireExclusive("storage")
+	held, wait, err := a.acquireAutoStorageLock()
 	if err != nil {
 		admissionOutcome = "refused"
 		admissionCode = "apply_lock_unavailable"
 		lockMessage := "the exclusive storage class lock could not be acquired"
-		if errors.Is(err, lock.ErrLockHeld) {
-			admissionOutcome, admissionCode = "skipped", ""
-			envelope.Result = map[string]any{"outcome": "skipped", "reason": "already running", "next_action": "wait_for_running_apply"}
-			return envelope, contract.ExitOK
-		}
 		path, _ := lock.LockPath("storage")
+		if errors.Is(err, lock.ErrLockWaitInterrupted) {
+			// Nothing was held or changed. The streak is carried, not reset:
+			// an interrupted wait is neither an admission nor contention.
+			admissionCode = "storage_lock_wait_interrupted"
+			return envelope, envelope.Fail(contract.ExitOperational, "storage_lock_wait_interrupted", "storage auto was interrupted while waiting for the storage lock; no cleanup was attempted", map[string]any{"error": err.Error(), "path": path, "lock_wait": autoLockWaitEvidence(wait)})
+		}
+		if errors.Is(err, lock.ErrLockHeld) {
+			return a.recordAutoLockSkip(envelope, admissionStore, admissionAttempt, wait, &admissionRecorded)
+		}
 		return envelope, envelope.Fail(contract.ExitRefusal, "apply_lock_unavailable", lockMessage, map[string]any{"error": err.Error(), "path": path})
 	}
 	admissionOutcome = "admitted"
@@ -518,4 +529,61 @@ func worktreeAutoMissingClaim(storage *config.Storage) (string, config.Class) {
 		}
 	}
 	return "", config.Class{}
+}
+
+// acquireAutoStorageLock waits, bounded and cancellably, for the exclusive
+// lock on the one pre-provisioned storage inode workspace admission and
+// destructive cleanup share. It never creates or replaces that inode. Signals
+// end the wait cleanly instead of killing the process mid-wait.
+func (a *App) acquireAutoStorageLock() (*lock.Exclusive, lock.WaitReport, error) {
+	path, err := lock.LockPath("storage")
+	if err != nil {
+		return nil, lock.WaitReport{}, err
+	}
+	parent := a.Context
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return lock.AcquireExclusiveWait(ctx, path, lock.WaitOptions{Timeout: a.AutoLockWait, Now: a.Now, Sleep: a.LockWaitSleep})
+}
+
+func autoLockWaitEvidence(wait lock.WaitReport) maintenance.LockWait {
+	mode := wait.HolderMode
+	if mode == "" {
+		mode = lock.HolderUnknown
+	}
+	attempts := wait.Attempts
+	if attempts < 1 {
+		attempts = 1
+	}
+	return maintenance.LockWait{
+		WaitedMS: wait.Waited.Milliseconds(), DeadlineMS: wait.Timeout.Milliseconds(), Attempts: attempts,
+		HolderMode: mode, HolderIdentity: "unknown",
+	}
+}
+
+// recordAutoLockSkip turns a lock still held at the wait deadline into an
+// honest skip: exit 0 because a single contended hour is a normal race and
+// nothing destructive ran, but limited, warned, and durably counted in the
+// admission receipt (never in the execution receipt, so it cannot refresh
+// maintenance freshness). Failure to record it is never green.
+func (a *App) recordAutoLockSkip(envelope contract.Envelope, store maintenance.AdmissionStore, attempt maintenance.Admission, wait lock.WaitReport, recorded *bool) (contract.Envelope, int) {
+	evidence := autoLockWaitEvidence(wait)
+	*recorded = true
+	stored, superseded, err := store.CompleteWith(attempt, maintenance.AdmissionCompletion{Outcome: "skipped", ExitCode: contract.ExitOK, Code: maintenance.AdmissionLockContendedCode, LockWait: &evidence, At: a.Now()})
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "storage-auto lock-contention skip could not be recorded; no cleanup was attempted", map[string]any{"error": err.Error(), "lock_wait": evidence})
+	}
+	result := map[string]any{
+		"outcome": "skipped", "reason": "already running", "next_action": "wait_for_running_apply",
+		"lock_wait": evidence, "consecutive_lock_skips": stored.ConsecutiveLockSkips,
+		"lock_starved_after": maintenance.LockStarvedAfter, "admission_superseded": superseded,
+	}
+	envelope.Result = result
+	reason := "storage_lock_wait_deadline"
+	envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
+	envelope.Warnings = append(envelope.Warnings, contract.Warn("storage_auto_lock_contended", "the storage lock stayed held past storage auto's bounded wait; this run skipped and was recorded as a contention skip", map[string]any{"lock_wait": evidence, "consecutive_lock_skips": stored.ConsecutiveLockSkips, "lock_starved_after": maintenance.LockStarvedAfter}))
+	return envelope, contract.ExitOK
 }

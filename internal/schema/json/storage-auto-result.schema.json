@@ -641,8 +641,40 @@
         },
         "next_action": {
           "const": "wait_for_running_apply"
+        },
+        "lock_wait": {
+          "$ref": "#/$defs/lock_wait"
+        },
+        "consecutive_lock_skips": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Contention skips recorded since the last admitted run for this scope, including this one."
+        },
+        "lock_starved_after": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Consecutive contention skips at which storage doctor reports storage_auto_lock_starved."
+        },
+        "admission_superseded": {
+          "type": "boolean",
+          "description": "True when a newer attempt replaced the admission receipt before this skip was recorded; consecutive_lock_skips then describes that newer receipt."
         }
       }
     }
-  ]
+  ],
+  "$defs": {
+    "lock_wait": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Bounded wait for the exclusive storage lock that ended with the lock still held. The holder's identity is never guessed: flock exposes none.",
+      "required": ["waited_ms", "deadline_ms", "attempts", "holder_mode", "holder_identity"],
+      "properties": {
+        "waited_ms": {"type": "integer", "minimum": 0},
+        "deadline_ms": {"type": "integer", "minimum": 0},
+        "attempts": {"type": "integer", "minimum": 1},
+        "holder_mode": {"enum": ["exclusive", "shared_or_released", "unknown"]},
+        "holder_identity": {"const": "unknown"}
+      }
+    }
+  }
 }

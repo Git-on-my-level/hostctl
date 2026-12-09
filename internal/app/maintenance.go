@@ -40,6 +40,19 @@ func addMaintenanceHealth(result map[string]any, now time.Time, scheduled bool, 
 			result["findings"] = append(fs, finding{Code: "claims_authority_lagging", Severity: "warning", Message: "the last maintenance run refused candidates because the active-claim document stayed stale past apply's bounded wait", Evidence: map[string]any{"refused_candidates": n, "run": health.State.Last.ID}})
 		}
 	}
+	// Contention skips live only in the admission receipt; they never refresh
+	// the execution receipt above, so "no admitted run within the window" is
+	// already the freshness finding below. This adds the cause: sustained
+	// lock contention, which a stale receipt alone does not name.
+	if admissionStore, err := maintenance.DefaultAdmissionStore(); err == nil {
+		if admission, readErr := admissionStore.ReadForScope(""); readErr == nil && admission.ConsecutiveLockSkips >= maintenance.LockStarvedAfter {
+			fs := result["findings"].([]finding)
+			result["findings"] = append(fs, finding{Code: "storage_auto_lock_starved", Severity: "critical", Message: "unscoped storage auto has skipped consecutive runs because the storage lock stayed held past its bounded wait", Evidence: map[string]any{
+				"consecutive_lock_skips": admission.ConsecutiveLockSkips, "threshold": maintenance.LockStarvedAfter,
+				"last_admitted_at": admission.LastAdmittedAt, "last_attempt": admission.ID, "last_outcome": admission.Outcome, "lock_wait": admission.LockWait,
+			}})
+		}
+	}
 	if scheduled && !health.Healthy {
 		fs := result["findings"].([]finding)
 		result["findings"] = append(fs, finding{Code: "storage_maintenance_unhealthy", Severity: "critical", Message: "scheduled maintenance has no fresh successful completion or is not making progress", Evidence: map[string]any{"maintenance": health}})

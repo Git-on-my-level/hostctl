@@ -16,12 +16,30 @@
     "outcome": {"enum": ["attempted", "admitted", "refused", "skipped"]},
     "exit_code": {"type": "integer"},
     "code": {"type": "string", "minLength": 1},
-    "storage_lock_path": {"type": "string", "pattern": "^/"}
+    "storage_lock_path": {"type": "string", "pattern": "^/"},
+    "consecutive_lock_skips": {"type": "integer", "minimum": 0, "description": "Completed storage-lock contention skips since the last admitted run, carried across attempts; reset only by an admitted completion. Absent in receipts written before this field existed."},
+    "last_admitted_at": {"type": "string", "format": "date-time"},
+    "lock_wait": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["waited_ms", "deadline_ms", "attempts", "holder_mode", "holder_identity"],
+      "properties": {
+        "waited_ms": {"type": "integer", "minimum": 0},
+        "deadline_ms": {"type": "integer", "minimum": 0},
+        "attempts": {"type": "integer", "minimum": 1},
+        "holder_mode": {"enum": ["exclusive", "shared_or_released", "unknown"]},
+        "holder_identity": {"const": "unknown"}
+      }
+    }
   },
   "allOf": [
     {
       "if": {"properties": {"outcome": {"enum": ["admitted", "refused", "skipped"]}}},
       "then": {"required": ["completed_at", "exit_code"]}
+    },
+    {
+      "if": {"required": ["lock_wait"]},
+      "then": {"properties": {"outcome": {"const": "skipped"}, "code": {"const": "storage_auto_lock_contended"}}, "required": ["code"]}
     }
   ]
 }

@@ -14,6 +14,27 @@ import (
 
 const AdmissionSchemaVersion = "1.0"
 
+// LockStarvedAfter is how many consecutive storage-lock contention skips make
+// a scope's unattended maintenance unhealthy. It matches the existing
+// three-run no-progress streak: one or two contended hours are a normal race;
+// a third means nothing has been admitted for three cadences.
+const LockStarvedAfter = 3
+
+// AdmissionLockContendedCode is the admission code of a skip caused by the
+// storage lock remaining held past storage auto's bounded wait.
+const AdmissionLockContendedCode = "storage_auto_lock_contended"
+
+// LockWait is the recorded evidence of a bounded storage-lock wait that ended
+// with the lock still held. HolderIdentity is always "unknown": flock exposes
+// no holder identity, and hostctl does not guess one.
+type LockWait struct {
+	WaitedMS       int64  `json:"waited_ms"`
+	DeadlineMS     int64  `json:"deadline_ms"`
+	Attempts       int    `json:"attempts"`
+	HolderMode     string `json:"holder_mode"`
+	HolderIdentity string `json:"holder_identity"`
+}
+
 // Admission is the bounded latest-attempt receipt for one storage-auto scope.
 // It records whether an eligible invocation reached the storage lock. It is
 // deliberately separate from State: an invocation refused by the storage lock
@@ -31,6 +52,15 @@ type Admission struct {
 	ExitCode        *int   `json:"exit_code,omitempty"`
 	Code            string `json:"code,omitempty"`
 	StorageLockPath string `json:"storage_lock_path"`
+	// ConsecutiveLockSkips counts completed contention skips since the last
+	// admitted run for this scope. Begin carries it forward; only an admitted
+	// completion resets it. Other refusals and interruptions leave it as is.
+	ConsecutiveLockSkips int `json:"consecutive_lock_skips"`
+	// LastAdmittedAt is the completion time of the last admitted run, carried
+	// forward. Absent means none has been recorded by this receipt.
+	LastAdmittedAt string `json:"last_admitted_at,omitempty"`
+	// LockWait is present only on a contention skip.
+	LockWait *LockWait `json:"lock_wait,omitempty"`
 }
 
 // AdmissionStore owns one latest-attempt receipt. The receipt lock is shared
@@ -112,7 +142,7 @@ func (s AdmissionStore) Begin(id, scope, digest string, started time.Time) (Admi
 	if err := validateAdmission(attempt); err != nil {
 		return Admission{}, err
 	}
-	if err := s.writeLatest(attempt); err != nil {
+	if err := s.writeLatest(&attempt); err != nil {
 		return Admission{}, err
 	}
 	return attempt, nil
@@ -123,48 +153,81 @@ func (s AdmissionStore) Begin(id, scope, digest string, started time.Time) (Admi
 // The caller must invoke this after releasing the storage lock, so no path can
 // acquire the short admission lock while holding the storage lock.
 func (s AdmissionStore) Complete(attempt Admission, outcome string, exitCode int, code string, completed time.Time) error {
+	_, _, err := s.CompleteWith(attempt, AdmissionCompletion{Outcome: outcome, ExitCode: exitCode, Code: code, At: completed})
+	return err
+}
+
+// AdmissionCompletion is the terminal verdict of one attempt. LockWait is
+// required for, and only allowed on, a contention skip.
+type AdmissionCompletion struct {
+	Outcome  string
+	ExitCode int
+	Code     string
+	LockWait *LockWait
+	At       time.Time
+}
+
+// CompleteWith records the verdict and returns the receipt as stored. When a
+// newer attempt has superseded this one, it returns that newer receipt with
+// superseded=true and writes nothing. The write holds only the short
+// admission lock, never the storage lock, so it is safe while another
+// process holds the storage lock and never touches the execution receipt.
+func (s AdmissionStore) CompleteWith(attempt Admission, c AdmissionCompletion) (stored Admission, superseded bool, err error) {
 	if attempt.ID == "" || attempt.StartedAt == "" {
-		return errors.New("admission completion requires its original identity")
+		return Admission{}, false, errors.New("admission completion requires its original identity")
 	}
 	if err := validateAdmission(attempt); err != nil {
-		return err
+		return Admission{}, false, err
 	}
-	if outcome != "admitted" && outcome != "refused" && outcome != "skipped" {
-		return fmt.Errorf("unknown admission outcome %q", outcome)
+	if c.Outcome != "admitted" && c.Outcome != "refused" && c.Outcome != "skipped" {
+		return Admission{}, false, fmt.Errorf("unknown admission outcome %q", c.Outcome)
 	}
-	if completed.Before(parseAdmissionTime(attempt.StartedAt)) {
-		return errors.New("admission clock moved backwards")
+	if (c.LockWait != nil) != (c.Outcome == "skipped" && c.Code == AdmissionLockContendedCode) {
+		return Admission{}, false, errors.New("lock-wait evidence belongs only to a contention skip")
+	}
+	if c.At.Before(parseAdmissionTime(attempt.StartedAt)) {
+		return Admission{}, false, errors.New("admission clock moved backwards")
 	}
 	held, err := lock.AcquireAdmission()
 	if err != nil {
-		return err
+		return Admission{}, false, err
 	}
 	current, readErr := s.Read()
 	if readErr != nil {
 		_ = held.Close()
-		return readErr
+		return Admission{}, false, readErr
 	}
 	// A later Begin has replaced this receipt. It owns the latest evidence and
 	// this older invocation must not overwrite it.
 	if current.ID != attempt.ID || current.StartedAt != attempt.StartedAt || current.Outcome != "attempted" {
-		return held.Close()
+		return current, true, held.Close()
 	}
-	current.Outcome = outcome
-	current.CompletedAt = completed.UTC().Format(time.RFC3339Nano)
+	stamp := c.At.UTC().Format(time.RFC3339Nano)
+	exitCode := c.ExitCode
+	current.Outcome = c.Outcome
+	current.CompletedAt = stamp
 	current.ExitCode = &exitCode
-	current.Code = code
+	current.Code = c.Code
+	current.LockWait = c.LockWait
+	switch {
+	case c.Outcome == "admitted":
+		current.ConsecutiveLockSkips = 0
+		current.LastAdmittedAt = stamp
+	case c.LockWait != nil:
+		current.ConsecutiveLockSkips++
+	}
 	if err := validateAdmission(current); err != nil {
 		_ = held.Close()
-		return err
+		return Admission{}, false, err
 	}
 	if err := localstate.Write(s.Path, current); err != nil {
 		_ = held.Close()
-		return err
+		return Admission{}, false, err
 	}
-	return held.Close()
+	return current, false, held.Close()
 }
 
-func (s AdmissionStore) writeLatest(attempt Admission) error {
+func (s AdmissionStore) writeLatest(attempt *Admission) error {
 	held, err := lock.AcquireAdmission()
 	if err != nil {
 		return err
@@ -174,10 +237,16 @@ func (s AdmissionStore) writeLatest(attempt Admission) error {
 		_ = held.Close()
 		return readErr
 	}
-	if readErr == nil && admissionAfter(current, attempt) {
+	if readErr == nil && admissionAfter(current, *attempt) {
 		return held.Close()
 	}
-	if err := localstate.Write(s.Path, attempt); err != nil {
+	if readErr == nil {
+		// The streak and the last admission outlive any single attempt,
+		// including one that was interrupted before it completed.
+		attempt.ConsecutiveLockSkips = current.ConsecutiveLockSkips
+		attempt.LastAdmittedAt = current.LastAdmittedAt
+	}
+	if err := localstate.Write(s.Path, *attempt); err != nil {
 		_ = held.Close()
 		return err
 	}
@@ -202,8 +271,23 @@ func parseAdmissionTime(value string) time.Time {
 }
 
 func validateAdmission(attempt Admission) error {
-	if attempt.SchemaVersion != AdmissionSchemaVersion || attempt.ID == "" || attempt.StorageLockPath == "" {
+	if attempt.SchemaVersion != AdmissionSchemaVersion || attempt.ID == "" || attempt.StorageLockPath == "" || attempt.ConsecutiveLockSkips < 0 {
 		return errors.New("invalid admission receipt")
+	}
+	if attempt.LastAdmittedAt != "" {
+		if _, err := time.Parse(time.RFC3339Nano, attempt.LastAdmittedAt); err != nil {
+			return errors.New("invalid last admission time")
+		}
+	}
+	if w := attempt.LockWait; w != nil {
+		if attempt.Outcome != "skipped" || attempt.Code != AdmissionLockContendedCode || w.WaitedMS < 0 || w.DeadlineMS < 0 || w.Attempts < 1 || w.HolderIdentity != "unknown" {
+			return errors.New("invalid lock-wait evidence")
+		}
+		switch w.HolderMode {
+		case lock.HolderExclusive, lock.HolderSharedOrReleased, lock.HolderUnknown:
+		default:
+			return errors.New("invalid lock holder mode")
+		}
 	}
 	started, err := time.Parse(time.RFC3339Nano, attempt.StartedAt)
 	if err != nil {
