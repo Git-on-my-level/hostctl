@@ -132,6 +132,15 @@ func (e *Exchange) File(_ context.Context, ask Ask) (string, string, error) {
 	at := now.Format(time.RFC3339Nano)
 	sum := sha256.Sum256([]byte(ask.Recovery + "\x00" + ask.StateDigest + "\x00" + at))
 	id := exchangeAskPrefix + hex.EncodeToString(sum[:16])
+	// Judge where the directory would land before making it: creating it and
+	// refusing afterwards would already have written into the salvage root.
+	prospective, err := resolveProspective(e.Dir)
+	if err != nil {
+		return "", "", err
+	}
+	if err := e.outsideSalvageRoot(prospective); err != nil {
+		return "", "", err
+	}
 	if err := os.MkdirAll(e.Dir, 0o700); err != nil {
 		return "", "", err
 	}
@@ -202,18 +211,57 @@ func (e *Exchange) resolvedDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if e.SalvageRoot != "" {
-		root, err := filepath.EvalSymlinks(e.SalvageRoot)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("review exchange cannot verify it lies outside the salvage root: %w", err)
-		}
-		if err == nil {
-			if rel, relErr := filepath.Rel(root, dir); relErr != nil || rel == "." || filepath.IsLocal(rel) {
-				return "", errors.New("review exchange directory resolves inside the salvage root it reviews")
-			}
-		}
+	if err := e.outsideSalvageRoot(dir); err != nil {
+		return "", err
 	}
 	return dir, nil
+}
+
+// outsideSalvageRoot refuses a symlink-resolved directory that is the salvage
+// root or lies below it. A salvage root that does not exist yet holds nothing.
+func (e *Exchange) outsideSalvageRoot(dir string) error {
+	if e.SalvageRoot == "" {
+		return nil
+	}
+	root, err := filepath.EvalSymlinks(e.SalvageRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("review exchange cannot verify it lies outside the salvage root: %w", err)
+	}
+	if rel, relErr := filepath.Rel(root, dir); relErr != nil || rel == "." || filepath.IsLocal(rel) {
+		return errors.New("review exchange directory resolves inside the salvage root it reviews")
+	}
+	return nil
+}
+
+// resolveProspective reports where path would be once created: its deepest
+// existing ancestor resolved through symlinks, plus the components still
+// missing. A dangling symlink on the way is refused, since where it would land
+// cannot be read from the filesystem.
+func resolveProspective(path string) (string, error) {
+	missing := ""
+	for current := path; ; {
+		resolved, err := filepath.EvalSymlinks(current)
+		if err == nil {
+			return filepath.Join(resolved, missing), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if _, statErr := os.Lstat(current); statErr == nil {
+			return "", fmt.Errorf("review exchange directory passes through a dangling symlink at %s", current)
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", statErr
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", err
+		}
+		missing = filepath.Join(filepath.Base(current), missing)
+		current = parent
+	}
 }
 
 func loadExchangeAnswers(path string) (map[string]ExchangeAnswer, error) {

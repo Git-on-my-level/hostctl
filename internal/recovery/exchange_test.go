@@ -284,3 +284,41 @@ func TestExchangeRefusesDirectoryResolvingIntoSalvageRoot(t *testing.T) {
 		t.Fatalf("exchange outside the salvage root refused: %v", err)
 	}
 }
+
+// TestExchangeCreatesNothingInsideSalvageRoot covers the refusal happening
+// before any directory is made: a configured path whose missing tail lies in
+// the salvage root, directly or through a symlinked ancestor, is refused
+// without creating that tail among salvaged content.
+func TestExchangeCreatesNothingInsideSalvageRoot(t *testing.T) {
+	base := t.TempDir()
+	salvage := filepath.Join(base, "salvage")
+	if err := os.MkdirAll(salvage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(salvage, link); err != nil {
+		t.Fatal(err)
+	}
+	dangling := filepath.Join(base, "dangling")
+	if err := os.Symlink(filepath.Join(salvage, "absent"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range map[string]string{
+		"missing directory below the root":       filepath.Join(salvage, "direct", "deeper"),
+		"missing directory below a symlink":      filepath.Join(link, "through", "deeper"),
+		"dangling symlink into the root":         dangling,
+		"missing directory below a dangling one": filepath.Join(dangling, "deeper"),
+	} {
+		e := &Exchange{Dir: dir, SalvageRoot: salvage}
+		if _, _, err := e.File(context.Background(), Ask{Recovery: "/x/worktree", StateDigest: "d"}); err == nil {
+			t.Fatalf("%s: ask filed", name)
+		}
+	}
+	entries, err := os.ReadDir(salvage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("refused exchange created %q inside the salvage root", entries[0].Name())
+	}
+}
