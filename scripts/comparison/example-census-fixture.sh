@@ -46,6 +46,6 @@ cat > "$root/config/storage/ephemeral.yaml" <<EOF
   "coverage":{"min_discovered_items":0,"allow_no_matches":{"reason":"worked example: census only, nothing is reclaimed","expires_at":"$valid_until"}},
   "description":"worked comparison example"}}}
 EOF
-git -C "$root/config" init -q
+git -C "$root/config" -c init.defaultBranch=main init -q
 git -C "$root/config" add .
 git -C "$root/config" -c user.name=example -c user.email=example@example.invalid commit -qm "example prescription"

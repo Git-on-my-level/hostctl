@@ -77,7 +77,7 @@ example-bundle:
 	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	git bundle create "$$tmp/src.bundle" HEAD; \
 	$(CONTAINER) run --rm -i -e GOCACHE=/tmp/gocache -e HOME=/tmp $(LINUX_IMAGE) sh -c '\
-		set -e; cat > /tmp/src.bundle; git clone -q /tmp/src.bundle /src/hostctl >&2; cd /src/hostctl; \
+		set -e; cat > /tmp/src.bundle; git -c advice.detachedHead=false clone -q /tmp/src.bundle /src/hostctl >&2; cd /src/hostctl; \
 		go build -o /opt/hostctl/bin/hostctl ./cmd/hostctl >&2; \
 		sh scripts/comparison/example-census-fixture.sh >&2; \
 		out=docs/comparison/example-census-$$(date -u +%Y%m%dT%H%M%SZ).bundle.json; \
