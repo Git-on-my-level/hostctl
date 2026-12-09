@@ -2755,6 +2755,31 @@ requests stand until the tree changes. The pass is reported under
 overwritten, so recorded answers survive. Any incomplete pass emits
 `recovery_review_incomplete` and marks the run limited. Judge removes nothing.
 
+**Keep markers.** A recovery, or a regenerable artifact inside one, is pinned
+when it or any directory between it and the salvage root carries one of the
+class's protect markers (judged classes always include `DISK_SPACE_KEEP`).
+Planning skips a pinned recovery or artifact and reports the complete counts
+and the marker names in a `recovery_protected` warning. Judge files no
+question for a pinned recovery, keeps any recorded answer unchanged, and
+counts it as `protected`.
+
+Compaction deletes a recovery's regenerable artifacts with its tree, so a pin
+on the recovery, on any ancestor within the salvage root, or on any of its
+regenerable artifacts keeps the whole recovery from compaction. Its unpinned
+artifacts are still stripped, and the withheld compaction is counted as
+`compaction_withheld`. The probe covers exactly those paths. A marker
+elsewhere inside the tree, below a directory that is not a regenerable
+artifact, is content the bundle holds, so it does not veto compaction.
+
+Apply re-checks the marker on the exact path before acting. For a compaction
+it also re-probes every regenerable artifact, and the final pre-removal check
+probes them again at their quarantined paths; a pin found there refuses and
+moves the tree back. A marker probe that fails is neither a pin nor an
+absence. Planning reports it as a planning gap and plans nothing for that
+recovery when compaction is prescribed; judge counts it as
+`protection_errors` and marks the pass incomplete. The salvage root may be a
+symlink; a symlinked or unreadable directory below it fails closed.
+
 A class with no decider MAY instead declare `destroy.recovery_compaction`,
 for hosts whose owner has ruled salvage disposable. It excludes
 `recovery_review` and has the same class requirement (judged whole-worktree

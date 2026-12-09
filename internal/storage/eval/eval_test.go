@@ -1044,6 +1044,46 @@ func TestGeneratedArtifactSurvivesParentTrackedModification(t *testing.T) {
 	if report.State != "healthy" || report.EligibleCandidates != 1 {
 		t.Fatalf("tracked parent edit blocked a proven generated candidate: state=%s eligible=%d withheld=%+v evidence=%+v", report.State, report.EligibleCandidates, report.Withheld, report.EvidenceSample)
 	}
+	class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	if err := os.WriteFile(filepath.Join(worktree, "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report = Evaluate("artifacts", class, time.Now().Add(time.Second))
+	if report.EligibleCandidates != 0 || len(report.Withheld) != 1 || report.Withheld[0].Reason != "protect_marker:DISK_SPACE_KEEP" {
+		t.Fatalf("protected checkout's artifact was not retained: %+v", report)
+	}
+	gate := RecheckCandidate(filepath.Join(worktree, "build"), class, time.Now().Add(time.Second))
+	if gate.Passed || gate.Reason != "protect_marker:DISK_SPACE_KEEP" {
+		t.Fatalf("protected checkout's artifact passed apply recheck: %+v", gate)
+	}
+
+	// A declared root that is itself a symlink is an alias, not an unreadable
+	// component: the class keeps working and the inherited pin still holds.
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	aliased := class
+	aliased.Roots = []config.Root{{Path: alias, MaxDepth: 1}}
+	aliasedBuild := filepath.Join(alias, "wt", "build")
+	if marker, err := CandidateProtectionMarker(context.Background(), aliasedBuild, aliased); marker != "DISK_SPACE_KEEP" || err != nil {
+		t.Fatalf("symlinked root: marker=%q err=%v", marker, err)
+	}
+	if gate := RecheckCandidate(aliasedBuild, aliased, time.Now().Add(time.Second)); gate.Passed || gate.Reason != "protect_marker:DISK_SPACE_KEEP" {
+		t.Fatalf("symlinked root lost the inherited pin: %+v", gate)
+	}
+	// An unclean declared root names the same boundary.
+	slashed := aliased
+	slashed.Roots = []config.Root{{Path: alias + "/", MaxDepth: 1}}
+	if marker, err := CandidateProtectionMarker(context.Background(), aliasedBuild, slashed); marker != "DISK_SPACE_KEEP" || err != nil {
+		t.Fatalf("trailing-slash root: marker=%q err=%v", marker, err)
+	}
+	if err := os.Remove(filepath.Join(worktree, "DISK_SPACE_KEEP")); err != nil {
+		t.Fatal(err)
+	}
+	if marker, err := CandidateProtectionMarker(context.Background(), aliasedBuild, aliased); marker != "" || err != nil {
+		t.Fatalf("symlinked root turned an unpinned candidate into a refusal: marker=%q err=%v", marker, err)
+	}
 }
 
 func TestGeneratedArtifactExceptionRequiresSentinelsToPass(t *testing.T) {
@@ -1821,4 +1861,90 @@ func TestDiscoveryDepthLimitStillIndeterminate(t *testing.T) {
 	if rr.Budget == nil || rr.Budget.Kind != "depth" {
 		t.Fatalf("budget = %+v, want a depth LimitError", rr.Budget)
 	}
+}
+
+func TestProtectionMarkerFollowsOnlyDeclaredBoundaryAlias(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	target := filepath.Join(root, "checkout", "build")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "checkout", "KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	class := config.Class{ProtectMarkers: []string{"KEEP"}}
+	ctx := context.Background()
+	if marker, err := ProtectionMarkerWithin(ctx, filepath.Join(alias, "checkout", "build"), alias, class); marker != "KEEP" || err != nil {
+		t.Fatalf("boundary alias: marker=%q err=%v", marker, err)
+	}
+	if marker, err := ProtectionMarkerWithin(ctx, filepath.Join(alias, "checkout", "build"), parent, class); marker != "" || err == nil {
+		t.Fatalf("symlink below boundary: marker=%q err=%v", marker, err)
+	}
+}
+
+func TestProtectionMarkerWithinEdgeCases(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "root")
+	target := filepath.Join(root, "checkout", "build")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	class := config.Class{ProtectMarkers: []string{"KEEP"}}
+	ctx := context.Background()
+	check := func(name, path, boundary, want string, wantErr bool) {
+		t.Helper()
+		marker, err := ProtectionMarkerWithin(ctx, path, boundary, class)
+		if marker != want || (err != nil) != wantErr {
+			t.Fatalf("%s: marker=%q err=%v, want marker=%q err=%v", name, marker, err, want, wantErr)
+		}
+	}
+	check("unmarked", target, root, "", false)
+	check("boundary is the candidate", target, target, "", false)
+	check("candidate outside boundary", base, root, "", true)
+	check("sibling sharing a name prefix", filepath.Join(base, "root-other"), root, "", true)
+	check("unclean candidate", target+"/", root, "", true)
+	check("unclean boundary", target, root+"/", "", true)
+	check("relative boundary", target, "root", "", true)
+
+	// A marker counts whatever its type: file, directory, or dangling symlink.
+	for _, place := range []func(string) error{
+		func(p string) error { return os.WriteFile(p, nil, 0o600) },
+		func(p string) error { return os.Mkdir(p, 0o700) },
+		func(p string) error { return os.Symlink(filepath.Join(base, "missing"), p) },
+	} {
+		marker := filepath.Join(root, "KEEP")
+		if err := place(marker); err != nil {
+			t.Fatal(err)
+		}
+		check("marker at the boundary", target, root, "KEEP", false)
+		if err := os.RemoveAll(marker); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A symlink below the boundary cannot route the walk around a pin: it
+	// is refused even when the directory it names carries no marker.
+	elsewhere := filepath.Join(base, "elsewhere")
+	if err := os.MkdirAll(filepath.Join(elsewhere, "build"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("pinned boundary reached through a lower symlink", filepath.Join(root, "link", "build"), root, "KEEP", false)
+	if err := os.Remove(filepath.Join(root, "KEEP")); err != nil {
+		t.Fatal(err)
+	}
+	check("unpinned walk through a lower symlink", filepath.Join(root, "link", "build"), root, "", true)
 }
