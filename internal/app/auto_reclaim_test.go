@@ -7,11 +7,13 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/darwinapfs"
 	storageeval "hostctl/internal/storage/eval"
+	"hostctl/internal/storage/linuxfs"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -206,20 +208,36 @@ func TestStorageAutoDeletesDeliveredButRetainsUnregisteredAndClaimedUnits(t *tes
 
 type autoReclaimStorage struct{ supportedApplyStorage }
 
+// autoReclaimGates is the production gate set for this platform. On Linux it is
+// the real Linux adapter over the live /proc, so this end-to-end test exercises
+// the Linux open-handle probe; elsewhere lsof is answered closed-world.
+type autoReclaimGateSet interface {
+	ProbeWorktreeIgnoredContent(context.Context, string, bool) model.ApplySafety
+	ProbeWorktreeApplySafetyOptions(context.Context, string, model.WorktreeSafetyOptions) model.ApplySafety
+	ProbeWorktreeContentActivity(context.Context, string, model.WorktreeSafetyOptions) model.ApplySafety
+	ProbeWorktreeApplySafety(string, string) model.ApplySafety
+	ProbeLeftoverWorktreeApplySafety(string) model.ApplySafety
+}
+
+func autoReclaimGates() autoReclaimGateSet {
+	if runtime.GOOS == "linux" {
+		return linuxfs.New()
+	}
+	a := darwinapfs.New()
+	a.ApplyRunner = autoReclaimRunner{}
+	return a
+}
+
 func (s *autoReclaimStorage) ProbeWorktreeIgnoredContent(ctx context.Context, path string, copies bool) model.ApplySafety {
-	return darwinapfs.New().ProbeWorktreeIgnoredContent(ctx, path, copies)
+	return autoReclaimGates().ProbeWorktreeIgnoredContent(ctx, path, copies)
 }
 
 func (s *autoReclaimStorage) ProbeWorktreeApplySafetyOptions(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
-	a := darwinapfs.New()
-	a.ApplyRunner = autoReclaimRunner{}
-	return a.ProbeWorktreeApplySafetyOptions(ctx, path, options)
+	return autoReclaimGates().ProbeWorktreeApplySafetyOptions(ctx, path, options)
 }
 
 func (s *autoReclaimStorage) ProbeWorktreeContentActivity(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
-	a := darwinapfs.New()
-	a.ApplyRunner = autoReclaimRunner{}
-	return a.ProbeWorktreeContentActivity(ctx, path, options)
+	return autoReclaimGates().ProbeWorktreeContentActivity(ctx, path, options)
 }
 
 func (s *autoReclaimStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
@@ -236,14 +254,10 @@ func (s *autoReclaimStorage) Capabilities(o *model.Observation, err error, now t
 	return set
 }
 func (s *autoReclaimStorage) ProbeWorktreeApplySafety(path, remote string) model.ApplySafety {
-	a := darwinapfs.New()
-	a.ApplyRunner = autoReclaimRunner{}
-	return a.ProbeWorktreeApplySafety(path, remote)
+	return autoReclaimGates().ProbeWorktreeApplySafety(path, remote)
 }
 func (s *autoReclaimStorage) ProbeLeftoverWorktreeApplySafety(path string) model.ApplySafety {
-	a := darwinapfs.New()
-	a.ApplyRunner = autoReclaimRunner{}
-	return a.ProbeLeftoverWorktreeApplySafety(path)
+	return autoReclaimGates().ProbeLeftoverWorktreeApplySafety(path)
 }
 
 type autoReclaimRunner struct{}

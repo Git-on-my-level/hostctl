@@ -54,6 +54,9 @@ func TestProbeApplySafetyClearWhenProcShowsNoHandles(t *testing.T) {
 	}
 	a := New()
 	a.processClaims = func(string, string, string) (bool, error) { return false, nil }
+	a.ReadProcFile = func(string) ([]byte, error) {
+		return []byte("00400000-00452000 r-xp 00000000 08:02 173521 /usr/bin/unrelated\n"), nil
+	}
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == "/proc" {
 			return []os.DirEntry{fakeDir("1")}, nil
@@ -160,6 +163,7 @@ func TestProbeApplySafetySkipsGenuinelyVanishedProcess(t *testing.T) {
 	target := t.TempDir()
 	a := New()
 	a.processClaims = func(string, string, string) (bool, error) { return false, nil }
+	a.ReadProcFile = func(string) ([]byte, error) { return nil, nil }
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		switch path {
 		case "/proc":

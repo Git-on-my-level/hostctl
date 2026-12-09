@@ -14,6 +14,7 @@ import (
 
 	"hostctl/internal/boundedexec"
 	"hostctl/internal/contract"
+	"hostctl/internal/storage/darwinapfs"
 	"hostctl/internal/storage/model"
 	"hostctl/internal/storage/procclaims"
 )
@@ -52,18 +53,24 @@ type FSStat struct {
 }
 
 type Adapter struct {
-	Runner        Runner
-	Now           func() time.Time
-	Timeout       time.Duration
-	ReadFile      func(string) ([]byte, error)
-	StatFS        func(string) (FSStat, error)
-	ReadDir       func(string) ([]os.DirEntry, error)
-	ReadLink      func(string) (string, error)
+	Runner   Runner
+	Now      func() time.Time
+	Timeout  time.Duration
+	ReadFile func(string) ([]byte, error)
+	StatFS   func(string) (FSStat, error)
+	ReadDir  func(string) ([]os.DirEntry, error)
+	ReadLink func(string) (string, error)
+	// ReadProcFile reads one bounded /proc text file (a process's maps).
+	ReadProcFile  func(string) ([]byte, error)
 	processClaims func(string, string, string) (bool, error)
+	// ApplyRunner runs Git for the shared apply gates; nil means the native
+	// bounded runner. ApplyToolProbe proves the Git executable is usable.
+	ApplyRunner    darwinapfs.ApplyProbeRunner
+	ApplyToolProbe func(context.Context, string) error
 }
 
 func New() *Adapter {
-	return &Adapter{Runner: ExecRunner{}, Now: time.Now, Timeout: 5 * time.Second, ReadFile: os.ReadFile, StatFS: statFilesystem, processClaims: procclaims.ProcFSClaims}
+	return &Adapter{Runner: ExecRunner{}, Now: time.Now, Timeout: 5 * time.Second, ReadFile: os.ReadFile, StatFS: statFilesystem, processClaims: procclaims.ProcFSClaims, ApplyRunner: darwinapfs.ExecApplyProbeRunner{}, ApplyToolProbe: darwinapfs.ExecutableToolProbe}
 }
 
 func (*Adapter) AdapterID() string { return AdapterID }
@@ -161,11 +168,7 @@ func (a *Adapter) Capabilities(observation *model.Observation, probeErr error, n
 	set["class_plan"] = contract.Capability{Status: "degraded", Executable: true, ProbedAt: probed, ValidUntil: valid, ProbeState: state, Constraints: map[string]contract.Constraint{
 		"target_identity": impl("lstat_device_inode", "linux-fs-target-identity@1"), "filesystem_boundary": impl("lstat_device", "linux-fs-filesystem-boundary@1"), "open_handle_probe": unknown(), "tracked_content_probe": impl("config_named_git_sentinel", "storage-evaluator@2"), "ignored_content_probe": impl("config_named_git_sentinel", "storage-evaluator@2"), "reclaim_recoverability": impl("plan_only_no_reclaim", "storage-plan-read-only@2"), "lock_coverage": impl("readers_only", "hostctl-executable-shared-flock@1"), "degradation_reason": impl("open_handles_are_apply_time_only", "storage-plan-read-only@2"),
 	}}
-	set["class_apply"] = a.classApplyCapability(probed, valid, state)
-	set["worktree_reclaim"] = contract.Capability{Status: "unavailable", Executable: false, ProbedAt: probed, ValidUntil: valid, ProbeState: state, Constraints: map[string]contract.Constraint{
-		"ignored_content_admission": impl("native_git_allowlist_credentials_fresh_primary_copy_max_256_MiB_explicit_ephemeral_ignored_disposal_two_minute_deadline_read_only", "native-git-ignored-admission@2"),
-		"registered_worktree_probe": unknown(), "tracked_content_probe": unknown(), "ignored_content_probe": unknown(), "open_handle_probe": unknown(), "lock_coverage": impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"), "availability_reason": impl("worktree_apply_gates_not_implemented", "linux-worktree-apply-safety@1"),
-	}}
+	set["class_apply"], set["worktree_reclaim"] = a.applyCapabilities(probed, valid)
 	if probeErr != nil || observation == nil {
 		return a.withBoundedness(set)
 	}
