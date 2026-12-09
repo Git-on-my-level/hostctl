@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"hostctl/internal/boundedexec"
+	"hostctl/internal/changestamp"
 	"hostctl/internal/storage/model"
 	"hostctl/internal/vcs/gittool"
 )
@@ -369,7 +370,13 @@ func readSalvageFile(ctx context.Context, candidate, rel string, remaining int64
 		parent = next
 	}
 	name := parts[len(parts)-1]
-	before, err := parent.Lstat(name)
+	// Bind the leaf only once its ctime is a full timestamp granule old
+	// (changestamp): otherwise a same-size rewrite with a restored mtime inside
+	// that granule would pass every later state comparison.
+	before, err := changestamp.Settle(ctx, func() (fs.FileInfo, error) { return parent.Lstat(name) })
+	if errors.Is(err, changestamp.ErrUnsettled) {
+		return nil, errors.New("salvage file changed before read")
+	}
 	if err != nil {
 		return nil, err
 	}
