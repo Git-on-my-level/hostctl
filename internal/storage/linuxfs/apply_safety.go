@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"hostctl/internal/boundedfs"
@@ -164,7 +165,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 				return "", err
 			}
 			if linkErr != nil {
-				if os.IsNotExist(linkErr) {
+				if procEntryAbsent(linkErr) {
 					vanished, verifyErr := a.processGone(pidDir)
 					if verifyErr != nil {
 						return "", verifyErr
@@ -194,7 +195,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 			return "", err
 		}
 		if fdErr != nil {
-			if os.IsNotExist(fdErr) {
+			if procEntryAbsent(fdErr) {
 				vanished, verifyErr := a.processGone(pidDir)
 				if verifyErr != nil {
 					return "", verifyErr
@@ -217,7 +218,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 			if linkErr != nil {
 				// The descriptor may close between directory enumeration and
 				// readlink. That exact descriptor then no longer holds anything.
-				if os.IsNotExist(linkErr) {
+				if procEntryAbsent(linkErr) {
 					continue
 				}
 				return "", newProcProbeError(fmt.Sprintf("could not inspect process fd %s: %v", link, linkErr), linkErr)
@@ -235,7 +236,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 			return "", err
 		}
 		if mapsErr != nil {
-			if os.IsNotExist(mapsErr) {
+			if procEntryAbsent(mapsErr) {
 				vanished, verifyErr := a.processGone(pidDir)
 				if verifyErr != nil {
 					return "", verifyErr
@@ -282,43 +283,76 @@ func (a *Adapter) probeNow() time.Time {
 	return time.Now()
 }
 
+// exitSettle bounds how long the scan waits for a process that looks like it
+// is exiting to reach a verifiable state. A process in exit releases its
+// memory (empty argv, unreadable environ) before it becomes a zombie; the
+// gap is normally microseconds. After this bound the process refuses.
+const (
+	exitSettle     = 100 * time.Millisecond
+	exitSettlePoll = 5 * time.Millisecond
+)
+
 // processGone reports whether a process whose state could not be read holds
 // nothing: it has vanished from /proc, or it is an exited process awaiting
 // its parent's wait (state Z or X) whose only task is its leader. Such a
 // zombie has released its descriptors, working directory, root and memory
 // map, which is why those reads fail or come back empty. A zombie leader with
 // live threads is not gone: those threads still share its descriptor table,
-// so that case stays indeterminate. Any read error is indeterminate.
+// so that case stays indeterminate. A process still running is re-checked
+// for at most exitSettle in case it is mid-exit; any read error is
+// indeterminate.
 func (a *Adapter) processGone(pidDir string) (bool, error) {
-	_, err := a.readDir(pidDir)
-	if os.IsNotExist(err) {
-		return true, nil
+	started := a.probeNow()
+	for {
+		gone, live, err := a.processGoneOnce(pidDir)
+		if gone || err != nil || !live {
+			return gone, err
+		}
+		if a.probeNow().Sub(started) >= exitSettle {
+			return false, nil
+		}
+		time.Sleep(exitSettlePoll)
+	}
+}
+
+// processGoneOnce returns live=true only when the process is in a running
+// state and could still be on its way to exit.
+func (a *Adapter) processGoneOnce(pidDir string) (gone, live bool, err error) {
+	_, err = a.readDir(pidDir)
+	if procEntryAbsent(err) {
+		return true, false, nil
 	}
 	if err != nil {
-		return false, newProcProbeError(fmt.Sprintf("could not verify whether process %s still exists: %v", pidDir, err), err)
+		return false, false, newProcProbeError(fmt.Sprintf("could not verify whether process %s still exists: %v", pidDir, err), err)
 	}
 	stat, err := a.readProcFile(filepath.Join(pidDir, "stat"))
-	if os.IsNotExist(err) {
-		return true, nil
+	if procEntryAbsent(err) {
+		return true, false, nil
 	}
 	if err != nil {
-		return false, newProcProbeError(fmt.Sprintf("could not read process state at %s: %v", pidDir, err), err)
+		return false, false, newProcProbeError(fmt.Sprintf("could not read process state at %s: %v", pidDir, err), err)
 	}
 	state, ok := processState(stat)
 	if !ok {
-		return false, &procProbeError{detail: fmt.Sprintf("process state at %s is malformed", pidDir)}
+		return false, false, &procProbeError{detail: fmt.Sprintf("process state at %s is malformed", pidDir)}
 	}
 	if state != "Z" && state != "X" {
-		return false, nil
+		return false, true, nil
 	}
 	tasks, err := a.readDir(filepath.Join(pidDir, "task"))
-	if os.IsNotExist(err) {
-		return true, nil
+	if procEntryAbsent(err) {
+		return true, false, nil
 	}
 	if err != nil {
-		return false, newProcProbeError(fmt.Sprintf("could not list tasks of exited process %s: %v", pidDir, err), err)
+		return false, false, newProcProbeError(fmt.Sprintf("could not list tasks of exited process %s: %v", pidDir, err), err)
 	}
-	return len(tasks) == 1 && tasks[0].Name() == filepath.Base(pidDir), nil
+	return len(tasks) == 1 && tasks[0].Name() == filepath.Base(pidDir), false, nil
+}
+
+// procEntryAbsent is true when a /proc read failed because the process has
+// gone: ENOENT once its entry is removed, ESRCH while it is being torn down.
+func procEntryAbsent(err error) bool {
+	return err != nil && (os.IsNotExist(err) || errors.Is(err, syscall.ESRCH))
 }
 
 // processState returns the state field of a /proc/<pid>/stat record. The

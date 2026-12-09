@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -612,5 +613,46 @@ func TestRealProcSkipsUnreapedChild(t *testing.T) {
 	}
 	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); !v.Safe {
 		t.Fatalf("an unreaped child blocked reclaim: %+v", v)
+	}
+}
+
+func TestLinuxScanWaitsBrieflyForExitingProcess(t *testing.T) {
+	a := zombieProc(t, "R", []os.DirEntry{fakeDir("42")}, nil)
+	reads := 0
+	a.ReadProcFile = func(path string) ([]byte, error) {
+		if path != "/proc/42/stat" {
+			return nil, nil
+		}
+		reads++
+		if reads < 3 {
+			return []byte("42 (git) R 1 42 42\n"), nil
+		}
+		return []byte("42 (git) Z 1 42 42\n"), nil
+	}
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); !v.Safe || reads < 3 {
+		t.Fatalf("a process that finished exiting within the settle bound blocked reclaim: %+v reads=%d", v, reads)
+	}
+}
+
+func TestLinuxScanTreatsESRCHAsExitInProgress(t *testing.T) {
+	a := zombieProc(t, "Z", []os.DirEntry{fakeDir("42")}, nil)
+	a.ReadLink = func(path string) (string, error) {
+		if path == "/proc/42/cwd" {
+			return "", syscall.ESRCH
+		}
+		return "/", nil
+	}
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); !v.Safe {
+		t.Fatalf("ESRCH on an exited single-task process blocked reclaim: %+v", v)
+	}
+	a = zombieProc(t, "S", []os.DirEntry{fakeDir("42")}, nil)
+	a.ReadLink = func(path string) (string, error) {
+		if path == "/proc/42/cwd" {
+			return "", syscall.ESRCH
+		}
+		return "/", nil
+	}
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe {
+		t.Fatalf("ESRCH on a process that never exited was skipped: %+v", v)
 	}
 }
