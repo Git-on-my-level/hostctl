@@ -1,0 +1,174 @@
+package claims
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"hostctl/internal/storage/procclaims"
+)
+
+func publisherFixture(t *testing.T) (string, string, ProcessPublication) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := filepath.Join(base, "worktrees")
+	state := filepath.Join(base, "state")
+	for _, dir := range []string{filepath.Join(roots, "busy"), filepath.Join(roots, "idle")} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return roots, filepath.Join(state, "claims.json"), ProcessPublication{
+		Document: filepath.Join(state, "claims.json"), CoverageRoots: []string{roots}, TTL: 180 * time.Second, Linger: 10 * time.Minute,
+	}
+}
+
+func TestProcessPublicationIsReadByTheGate(t *testing.T) {
+	roots, document, pub := publisherFixture(t)
+	now := time.Now()
+	observation := procclaims.Observation{Processes: []procclaims.Observed{
+		{PID: 7, Paths: []string{filepath.Join(roots, "busy", "src")}},
+		{PID: 8, Paths: []string{"/", "/usr/bin"}},
+	}}
+	doc, state, result, err := BuildProcessDocument(pub, observation, ObservedState{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Running != 1 || result.Lingering != 0 || len(doc.Claims) != 1 || doc.Claims[0].Holder != "pid-7" || doc.AuthorityID != ProcessAuthorityID {
+		t.Fatalf("document: %+v result %+v", doc, result)
+	}
+	if doc.Coordination != nil {
+		t.Fatal("a process observer must never attest coordination")
+	}
+	if err := WriteProcessPublication(document, doc, state); err != nil {
+		t.Fatal(err)
+	}
+	probe := Ask(document, ProcessAuthorityID, now)
+	if !probe.Answering {
+		t.Fatalf("reader refused publisher output: %s %v", probe.Code, probe.Details)
+	}
+	if v := probe.Evaluate(filepath.Join(roots, "busy")).Verdict; v != Claimed {
+		t.Fatalf("busy worktree: %s", v)
+	}
+	if v := probe.Evaluate(filepath.Join(roots, "idle")).Verdict; v != Passed {
+		t.Fatalf("idle worktree: %s", v)
+	}
+	if v := probe.Evaluate("/elsewhere/tree").Verdict; v != Indeterminate {
+		t.Fatalf("uncovered: %s", v)
+	}
+	if probe := Ask(document, "process-cwd", now); probe.Code != CodeAuthorityMismatch {
+		t.Fatalf("other authority name accepted: %s", probe.Code)
+	}
+}
+
+func TestProcessPublicationPublishesConfiguredSpellingOfSymlinkedRoot(t *testing.T) {
+	roots, _, pub := publisherFixture(t)
+	link := filepath.Join(filepath.Dir(roots), "alias")
+	if err := os.Symlink(roots, link); err != nil {
+		t.Fatal(err)
+	}
+	pub.CoverageRoots = []string{link}
+	doc, _, _, err := BuildProcessDocument(pub, procclaims.Observation{Processes: []procclaims.Observed{{PID: 9, Paths: []string{filepath.Join(roots, "busy")}}}}, ObservedState{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := Probe{Answering: true, Document: doc, ExpectedAuthority: ProcessAuthorityID}
+	for _, candidate := range []string{filepath.Join(link, "busy"), filepath.Join(roots, "busy")} {
+		if v := probe.Evaluate(candidate).Verdict; v != Claimed {
+			t.Fatalf("%s: %s (%+v)", candidate, v, doc)
+		}
+	}
+	if v := probe.Evaluate(filepath.Join(link, "idle")).Verdict; v != Passed {
+		t.Fatalf("idle via alias: %s", v)
+	}
+}
+
+func TestProcessPublicationLingersAfterTheProcessLeaves(t *testing.T) {
+	roots, _, pub := publisherFixture(t)
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	busy := filepath.Join(roots, "busy")
+	_, state, _, err := BuildProcessDocument(pub, procclaims.Observation{Processes: []procclaims.Observed{{PID: 1, Paths: []string{busy}}}}, ObservedState{}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, state2, result, err := BuildProcessDocument(pub, procclaims.Observation{}, state, t0.Add(9*time.Minute))
+	if err != nil || result.Lingering != 1 || len(doc.Claims) != 1 || doc.Claims[0].State != StateRecentlyObserved {
+		t.Fatalf("within linger: %+v %+v %v", doc, result, err)
+	}
+	// The linger clock is the last time the process was seen, not refreshed by lingering.
+	doc, _, _, err = BuildProcessDocument(pub, procclaims.Observation{}, state2, t0.Add(10*time.Minute))
+	if err != nil || len(doc.Claims) != 0 {
+		t.Fatalf("after linger: %+v %v", doc, err)
+	}
+	// A clock that stepped back keeps the claim.
+	doc, _, _, err = BuildProcessDocument(pub, procclaims.Observation{}, state, t0.Add(-time.Hour))
+	if err != nil || len(doc.Claims) != 1 {
+		t.Fatalf("clock stepped back: %+v %v", doc, err)
+	}
+	pub.Linger = 0
+	doc, _, _, err = BuildProcessDocument(pub, procclaims.Observation{}, state, t0.Add(time.Second))
+	if err != nil || len(doc.Claims) != 0 {
+		t.Fatalf("linger disabled: %+v %v", doc, err)
+	}
+}
+
+func TestProcessPublicationRefusals(t *testing.T) {
+	roots, document, pub := publisherFixture(t)
+	now := time.Now()
+	for name, mutate := range map[string]func(*ProcessPublication){
+		"relative root":     func(p *ProcessPublication) { p.CoverageRoots = []string{"worktrees"} },
+		"non-canonical":     func(p *ProcessPublication) { p.CoverageRoots = []string{roots + "/"} },
+		"ttl zero":          func(p *ProcessPublication) { p.TTL = 0 },
+		"ttl over protocol": func(p *ProcessPublication) { p.TTL = 3601 * time.Second },
+	} {
+		p := pub
+		mutate(&p)
+		if _, _, _, err := BuildProcessDocument(p, procclaims.Observation{}, ObservedState{}, now); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	for name, prior := range map[string]ObservedState{
+		"schema":    {Schema: "other", Entries: []ObservedEntry{}},
+		"timestamp": {Schema: ObservedStateSchema, Entries: []ObservedEntry{{Path: roots, Holder: "pid-1", LastSeen: "yesterday"}}},
+		"holder":    {Schema: ObservedStateSchema, Entries: []ObservedEntry{{Path: roots, LastSeen: now.Format(time.RFC3339)}}},
+	} {
+		if _, _, _, err := BuildProcessDocument(pub, procclaims.Observation{}, prior, now); err == nil {
+			t.Fatalf("malformed linger state (%s) accepted", name)
+		}
+	}
+	// Absent linger memory is empty; a corrupt or insecure one is an error.
+	if state, err := ReadObservedState(document); err != nil || len(state.Entries) != 0 {
+		t.Fatalf("absent: %+v %v", state, err)
+	}
+	if err := os.WriteFile(ObservedStatePath(document), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadObservedState(document); err == nil {
+		t.Fatal("linger state without schema accepted")
+	}
+	if err := os.Chmod(ObservedStatePath(document), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadObservedState(document); err == nil {
+		t.Fatal("insecure linger state accepted")
+	}
+	// An insecure parent directory refuses publication and leaves nothing behind.
+	open := filepath.Join(filepath.Dir(roots), "open")
+	if err := os.Mkdir(open, 0755); err != nil {
+		t.Fatal(err)
+	}
+	doc, state, _, _ := BuildProcessDocument(pub, procclaims.Observation{}, ObservedState{}, now)
+	if err := WriteProcessPublication(filepath.Join(open, "claims.json"), doc, state); err == nil {
+		t.Fatal("published into a group-readable directory")
+	}
+	if _, err := os.Stat(filepath.Join(open, "claims.json")); !os.IsNotExist(err) {
+		t.Fatalf("document written despite refusal: %v", err)
+	}
+}
