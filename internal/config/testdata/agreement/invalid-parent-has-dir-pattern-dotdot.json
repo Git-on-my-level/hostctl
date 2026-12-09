@@ -1,0 +1,36 @@
+{
+  "schema_version": "2.5",
+  "host_id": "darwin:AGREEMENT",
+  "reviewed_at": "2026-08-01T00:00:00Z",
+  "valid_until": "2027-08-01T00:00:00Z",
+  "headroom": {"warn_free_gib": 120, "critical_free_gib": 60, "protected_reserve_gib": 60, "growth_warn_gib_per_hour": 8},
+  "plans": {"max_age_minutes": 30},
+  "automatic": {"max_items": 500, "max_bytes_gib": 200},
+  "classes": {
+    "xcode-products": {
+      "eligibility": "review",
+      "handler": "worktree_artifacts",
+      "handler_parameters": {
+        "discovery": {"mode": "staged_worktrees", "worktree_marker": ".git", "worktree_max_depth": 2, "artifact_names": ["build"], "artifact_max_depth": 8, "prune_at_artifact_match": true},
+        "sub_actions": []
+      },
+      "roots": [{"path": "/var/tmp/worktrees", "max_depth": 2, "all_children": false, "exclude_names": []}],
+      "name_globs": [],
+      "protect_markers": [],
+      "disposable_markers": [],
+      "sentinels": {
+        "project": {
+          "type": "parent_has_dir",
+          "parent_dirs_by_candidate": {
+            "build": {"all_of": [], "any_of": ["*.."]}
+          }
+        }
+      },
+      "require_sentinels": ["project"],
+      "age": {"source": "self", "min_age_hours": 24, "exclude_globs": []},
+      "exact_pins": [],
+      "coverage": {"min_discovered_items": 1, "min_matched_items": 1},
+      "description": "project-directory pattern that names a parent-directory segment"
+    }
+  }
+}

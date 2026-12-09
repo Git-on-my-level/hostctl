@@ -505,8 +505,6 @@ class AlertNoisePolicy(unittest.TestCase):
         self.assertIn("ROLLUP fleet=GREEN", monitor.maybe_rollup([green, green], state, 1800003700))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 class StorageSLOTests(unittest.TestCase):
     def test_capacity_success_and_failure_slos_are_independent(self):
@@ -551,9 +549,22 @@ class AdmissionSkipTests(unittest.TestCase):
         self.assertEqual(faults, [])
         self.assertEqual(evidence["outcome"], "skipped")
 
+    def test_sustained_lock_contention_skips_fault(self):
+        now = 1800000000
+        at = datetime.fromtimestamp(now-1, timezone.utc).isoformat()
+        receipt = datetime.fromtimestamp(now-100, timezone.utc).isoformat()
+        for skips, want in ((2, []), (3, ["whole_host:admission_lock_starved"])):
+            row = dict(admission_verified=True, admission=dict(
+                outcome="skipped", code="storage_auto_lock_contended", started_at=at, completed_at=at,
+                consecutive_lock_skips=skips))
+            faults, evidence = monitor._admission_observation("whole_host", row, receipt, now, True)
+            self.assertEqual(faults, want)
+            self.assertEqual(evidence["consecutive_lock_skips"], skips)
 
 class DeliveryTextTests(unittest.TestCase):
     def test_faults_read_as_english_without_cutting_a_word(self):
+        self.assertEqual(monitor.explain_fault("whole_host:admission_lock_starved"),
+                         "cleanup keeps skipping, storage lock busy")
         self.assertEqual(monitor.explain_fault("whole_host:admission_invalid_outcome"),
                          "admission result unrecognized")
         self.assertEqual(monitor.explain_fault("whole_host:stale_or_invalid_time"),
@@ -717,3 +728,7 @@ class DeliveryTextTests(unittest.TestCase):
         finally:
             monitor.sys.stdout = stdout
         self.assertIn("Storage alert · h", monitor._delivery_text([rec], lines))
+
+
+if __name__ == "__main__":
+    unittest.main()

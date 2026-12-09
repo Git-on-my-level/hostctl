@@ -57,6 +57,7 @@ var knownDivergences = map[string]string{
 	"divergent-parent-has-dir-self-match":           "go-stricter: a parent_has_dir pattern must not match any candidate basename in the same mapping; JSON Schema cannot compare a pattern to its object key",
 	"divergent-cross-class-identical-roots":         "go-stricter: equality and bounded path ancestry compare roots across two class object members, which JSON Schema cannot express",
 	"divergent-cross-class-reachable-root":          "go-stricter: bounded path ancestry compares roots and depth windows across two class object members, which JSON Schema cannot express",
+	"divergent-cross-class-parent-dir-root":         "go-stricter: a parent_has_dir class and another staged artifact class on one root are not a provable subtree partition even with mutual literal exclude_names; only a required enclosing_container_has_file class is, and JSON Schema cannot compare roots across class object members",
 	"divergent-cross-class-staged-artifact-overlap": "go-stricter: staged worktree artifact subtree partition compares required enclosing container_names and discovery.artifact_names against the other class root exclude_names, which JSON Schema cannot express across class object members",
 }
 
@@ -185,6 +186,13 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-parent-has-dir-pattern-count", code: "config_value_out_of_range"},
 	{fixture: "invalid-parent-has-dir-pattern-length", code: "config_project_dir_pattern_invalid"},
 	{fixture: "invalid-parent-has-dir-old-schema", code: "config_sentinel_type_invalid"},
+	{fixture: "invalid-parent-has-dir-pattern-separator", code: "config_project_dir_pattern_invalid"},
+	{fixture: "invalid-parent-has-dir-pattern-dotdot", code: "config_project_dir_pattern_invalid"},
+	{fixture: "invalid-parent-has-dir-pattern-absolute", code: "config_project_dir_pattern_invalid"},
+	{fixture: "invalid-parent-has-dir-pattern-empty", code: "config_project_dir_pattern_invalid"},
+	{fixture: "invalid-parent-has-dir-with-parent-files", code: "config_value_invalid"},
+	{fixture: "valid-parent-has-dir-and-file", accept: true},
+	{fixture: "divergent-cross-class-parent-dir-root", code: "config_cross_class_root_overlap"},
 	{fixture: "invalid-git-object-garbage-old-schema", code: "config_sentinel_type_invalid"},
 	{fixture: "invalid-git-object-garbage-parameters", code: "config_value_invalid"},
 	{fixture: "invalid-supervisor-scope-unknown", code: "config_value_out_of_range"},
@@ -1096,5 +1104,34 @@ func TestRecoveryReviewDocumentOutsideSalvageRoot(t *testing.T) {
 	}
 	if !hasDiagnosticCode(goVerdict(data), "config_value_invalid") {
 		t.Fatal("review document inside the salvage root was accepted")
+	}
+}
+
+// A prescription that does not name parent_has_dir must encode exactly as it
+// did before the member existed: its sentinels feed the class selector digest
+// and plan bindings, so an empty parent_dirs_by_candidate key appearing here
+// would move every recorded digest.
+func TestSentinelsWithoutParentHasDirEncodeUnchanged(t *testing.T) {
+	var storage Storage
+	if err := json.Unmarshal(readAgreementFixture(t, "valid-worktree-artifacts"), &storage); err != nil {
+		t.Fatal(err)
+	}
+	var classNames []string
+	for name := range storage.Classes {
+		classNames = append(classNames, name)
+	}
+	sort.Strings(classNames)
+	var encoded []string
+	for _, name := range classNames {
+		data, err := json.Marshal(storage.Classes[name].Sentinels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded = append(encoded, name+"="+string(data))
+	}
+	got := strings.Join(encoded, "\n")
+	const want = `worktree-artifacts={"ignored":{"type":"git_ignored"},"parents":{"type":"parent_has_file","parent_files_by_candidate":{".build":{"all_of":[],"any_of":["Package.swift"]},"node_modules":{"all_of":[],"any_of":["package.json"]}}}}`
+	if got != want {
+		t.Fatalf("sentinel encoding without parent_has_dir moved:\n got %s\nwant %s", got, want)
 	}
 }
