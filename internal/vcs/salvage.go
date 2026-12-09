@@ -1027,6 +1027,12 @@ func removeLinkedJudgedSalvagingWithSync(ctx context.Context, path, root string,
 	if err := ctx.Err(); err != nil {
 		return SalvageResult{Bundle: bundle, Discarded: discarded}, err
 	}
+	// Git refuses to move a tree with submodules. That refusal deliberately
+	// stands: unlike removal, no submodule release precedes the move. The move
+	// reclaims nothing and exists to keep the tree whole, including writes
+	// after the final recapture; release would leave a recovery whose
+	// submodules can only be refetched from remotes that may since have
+	// changed. Such a tree stays where it is.
 	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path,
 		gittool.ReadArgs("--git-dir", common, "worktree", "move", "--", path, recovery)...)
 	if err != nil {

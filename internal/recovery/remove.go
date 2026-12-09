@@ -107,9 +107,30 @@ func Remove(ctx context.Context, recovery string) error {
 	if err != nil {
 		return err
 	}
-	if out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 5*time.Minute, gittool.Path,
-		gittool.ReadArgs("--git-dir", common, "worktree", "remove", "--", recovery)...); err != nil {
-		return fmt.Errorf("git worktree remove refused; recovery kept: %w\n%s", err, strings.TrimSpace(string(out)))
+	removeArgs := gittool.ReadArgs("--git-dir", common, "worktree", "remove", "--", recovery)
+	env := append(gittool.ReadEnv(), "LC_ALL=C")
+	out, err := boundedexec.Run(ctx, "", env, 5*time.Minute, gittool.Path, removeArgs...)
+	if err == nil {
+		return nil
+	}
+	refused := fmt.Errorf("git worktree remove refused; recovery kept: %w\n%s", err, strings.TrimSpace(string(out)))
+	if !vcs.IsSubmoduleRefusal(out, err) {
+		return refused
+	}
+	// Git refused only for submodules, before touching anything. Release them
+	// only when proven regenerable, then retry once without force.
+	release, err := vcs.PrepareSubmoduleReleaseContext(ctx, recovery)
+	if err == nil {
+		var mutated bool
+		if mutated, err = release.Release(ctx); err != nil && mutated {
+			return fmt.Errorf("submodule release did not complete; recovery kept with its proven-regenerable submodule state partly removed: %w", err)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%w\nsubmodule release withheld, nothing changed: %v", refused, err)
+	}
+	if out, err := boundedexec.Run(ctx, "", env, 5*time.Minute, gittool.Path, removeArgs...); err != nil {
+		return fmt.Errorf("git worktree remove refused after submodule release; recovery kept, its submodule checkouts unpopulated and per-worktree submodule repositories removed (proven to hold nothing their remotes lack): %w\n%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

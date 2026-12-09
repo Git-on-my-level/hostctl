@@ -168,9 +168,46 @@ func removeDelivered(ctx context.Context, path string, opts SalvageOptions, capt
 	if err := ctx.Err(); err != nil {
 		return pin, err
 	}
-	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path, gittool.ReadArgs("--git-dir", reg.RepositoryDir, "worktree", "remove", "--", path)...)
+	removeArgs := gittool.ReadArgs("--git-dir", reg.RepositoryDir, "worktree", "remove", "--", path)
+	out, err := boundedexec.Run(ctx, "", nativeWorktreeEnv(), nativeRemovalTimeout(ctx), gittool.Path, removeArgs...)
+	if err == nil {
+		return pin, nil
+	}
+	refused := fmt.Errorf("non-force worktree removal refused: %w\n%s", err, strings.TrimSpace(string(out)))
+	if !IsSubmoduleRefusal(out, err) {
+		return pin, nativeRemovalFailure(refused)
+	}
+	// Git refused only because the tree carries submodules, before touching
+	// anything. Release proven-regenerable submodule state, then ask Git once
+	// more without force. A failed proof leaves the original refusal standing.
+	release, proofErr := PrepareSubmoduleReleaseContext(ctx, path)
+	if proofErr != nil {
+		return pin, nativeRemovalFailure(fmt.Errorf("%w\nsubmodule release withheld, nothing changed: %v", refused, proofErr))
+	}
+	// The proof read each module's remotes live. Repeat the final local gates
+	// so no remote IO separates them from deletion.
+	if opts.FinalContentActivity != nil {
+		if err := opts.FinalContentActivity(ctx, path); err != nil {
+			return pin, err
+		}
+	}
+	if captured != nil {
+		if err := verifyPublishedIgnoredCapture(ctx, path, bundle, *captured); err != nil {
+			return pin, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return pin, err
+	}
+	if mutated, err := release.Release(ctx); err != nil {
+		if !mutated {
+			return pin, nativeRemovalFailure(fmt.Errorf("%w\nsubmodule release withheld, nothing changed: %v", refused, err))
+		}
+		return pin, submoduleReleaseIncomplete(err)
+	}
+	out, err = boundedexec.Run(ctx, "", nativeWorktreeEnv(), nativeRemovalTimeout(ctx), gittool.Path, removeArgs...)
 	if err != nil {
-		return pin, nativeRemovalFailure(fmt.Errorf("non-force worktree removal refused: %w\n%s", err, strings.TrimSpace(string(out))))
+		return pin, nativeRemovalFailureCode("git_worktree_remove_refused_after_submodule_release", fmt.Errorf("non-force worktree removal refused after submodule release; %s: %w\n%s", submoduleReleasedState, err, strings.TrimSpace(string(out))))
 	}
 	return pin, nil
 }
