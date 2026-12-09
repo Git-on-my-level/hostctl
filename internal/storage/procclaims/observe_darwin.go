@@ -3,9 +3,11 @@
 package procclaims
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -77,13 +79,16 @@ func darwinInspect(ctx context.Context, proc unix.KinfoProc) (process, bool, err
 			return process{}, false, err
 		}
 		var cwd string
-		cwd, err = darwinCwd(pid)
+		cwd, err = observeDarwinCwd(pid)
 		if errors.Is(err, unix.ESRCH) {
 			return process{}, false, nil
 		}
 		if err == nil {
 			var p process
-			p, err = darwinArgs(pid)
+			var raw []byte
+			if raw, err = unix.SysctlRaw("kern.procargs2", pid); err == nil {
+				p, err = parseDarwinArgs(raw)
+			}
 			if err == nil {
 				p.cwd = cwd
 				return p, true, nil
@@ -96,4 +101,30 @@ func darwinInspect(ctx context.Context, proc unix.KinfoProc) (process, bool, err
 		}
 	}
 	return process{}, false, err
+}
+
+// observeDarwinCwd reads proc_pidinfo(PROC_PIDVNODEPATHINFO), the LP64
+// proc_vnodepathinfo ABI in <sys/proc_info.h>. It is kept local to the
+// observer so the apply-time scan's own reader can change independently.
+func observeDarwinCwd(pid int) (string, error) {
+	const (
+		callPIDInfo       = 2
+		pidVnodePathInfo  = 9
+		vnodePathInfoSize = 2352
+		cwdPathOffset     = 152
+		maxPathLen        = 1024
+	)
+	var info [vnodePathInfoSize]byte
+	n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callPIDInfo, uintptr(pid), pidVnodePathInfo, 0, uintptr(unsafe.Pointer(&info[0])), uintptr(len(info)))
+	if errno != 0 {
+		return "", errno
+	}
+	if n != uintptr(len(info)) {
+		return "", errors.New("process vnode record has an unexpected size")
+	}
+	cwd, _, ok := bytes.Cut(info[cwdPathOffset:cwdPathOffset+maxPathLen], []byte{0})
+	if !ok || len(cwd) == 0 || cwd[0] != '/' {
+		return "", errors.New("process working directory is incomplete")
+	}
+	return string(cwd), nil
 }
