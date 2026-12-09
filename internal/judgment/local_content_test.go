@@ -2,6 +2,7 @@ package judgment
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"hostctl/internal/changestamp"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -33,6 +35,23 @@ func contentFixture(t *testing.T) (string, func(...string) string) {
 	runAt(main, "commit", "-qm", "base")
 	runAt(main, "worktree", "add", "-qb", "task", tree)
 	return tree, func(args ...string) string { return runAt(tree, args...) }
+}
+
+func TestSnapshotSettleErrorsKeepTheirMeaning(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{context.Canceled, "local content probe was cancelled"},
+		{context.DeadlineExceeded, "local content probe was cancelled"},
+		{changestamp.ErrUnsettled, "local content changed during capture"},
+		{changestamp.ErrNoChangeTime, "local content changed during capture"},
+		{fs.ErrPermission, "local content is unreadable"},
+	} {
+		if got := snapshotObservationError(tc.err); got == nil || got.Error() != tc.want {
+			t.Fatalf("%v: %v", tc.err, got)
+		}
+	}
 }
 
 func TestSnapshotBindsSameStatusSameLengthDirtyContent(t *testing.T) {

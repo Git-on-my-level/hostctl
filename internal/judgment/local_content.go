@@ -33,6 +33,19 @@ type snapshotFailure struct{ reason string }
 func (f *snapshotFailure) Error() string { return f.reason }
 func snapshotFail(reason string) error   { return &snapshotFailure{reason} }
 
+// snapshotObservationError keeps a cancelled settle and a missing change time
+// distinct from a file that could not be read. Settle returns the context
+// error unwrapped, and a missing change time is a changed read.
+func snapshotObservationError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return snapshotFail("local content probe was cancelled")
+	}
+	if errors.Is(err, changestamp.ErrUnsettled) || errors.Is(err, changestamp.ErrNoChangeTime) {
+		return snapshotFail("local content changed during capture")
+	}
+	return snapshotFail("local content is unreadable")
+}
+
 func snapshotGit(ctx context.Context, path string, args ...string) ([]byte, error) {
 	base := gittool.ReadArgs("-c", "core.trustctime=true", "-c", "core.checkStat=default", "-c", "core.ignorestat=false", "-C", path)
 	env := gittool.ReadEnv()
@@ -195,11 +208,8 @@ func snapshotFile(ctx context.Context, base, rel string, limit int64, allowMissi
 	if errors.Is(err, fs.ErrNotExist) && allowMissing {
 		return "", 0, 0, true, nil
 	}
-	if errors.Is(err, changestamp.ErrUnsettled) {
-		return "", 0, 0, false, snapshotFail("local content changed during capture")
-	}
 	if err != nil {
-		return "", 0, 0, false, snapshotFail("local content is unreadable")
+		return "", 0, 0, false, snapshotObservationError(err)
 	}
 	if before.Mode()&fs.ModeSymlink != 0 {
 		return "", 0, 0, false, snapshotFail("local content contains a symlink")

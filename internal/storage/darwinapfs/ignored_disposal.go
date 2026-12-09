@@ -19,7 +19,11 @@ func disposalAllowance(ctx context.Context, path string, next ignoredCopyAllowan
 	}
 	seen := map[string]bool{}
 	return func(rel string) bool {
-		f, ok := openIgnoredDisposalMetadata(path, rel)
+		f, ok, err := openIgnoredDisposalMetadata(ctx, path, rel)
+		if err != nil {
+			*failure = unsafeApply("credential_probe_partial", "ignored disposal entry could not be bound to a stable change time")
+			return false
+		}
 		if !ok {
 			if ignoredCredentialMarker(rel) != "" {
 				*failure = unsafeApply("credential_probe_partial", "ignored disposable credential metadata could not be inspected")
@@ -83,8 +87,8 @@ func DiscardNativeIgnoredDisposable(ctx context.Context, path string, copies boo
 		if err := ctx.Err(); err != nil {
 			return counts, err
 		}
-		f, ok := openIgnoredDisposalMetadata(path, rel)
-		if !ok {
+		f, ok, err := openIgnoredDisposalMetadata(ctx, path, rel)
+		if err != nil || !ok {
 			return counts, removalrefusal.New("credential_probe_partial", "an admitted disposable ignored entry could not be re-opened before discard")
 		}
 		link := f.before.Mode()&fs.ModeSymlink != 0
@@ -92,7 +96,7 @@ func DiscardNativeIgnoredDisposable(ctx context.Context, path string, copies boo
 			f.close()
 			return counts, removalrefusal.New("credential_probe_partial", "an admitted disposable ignored entry changed before discard")
 		}
-		err := f.parent.Remove(f.name)
+		err = f.parent.Remove(f.name)
 		f.close()
 		if err != nil {
 			return counts, removalrefusal.New("credential_probe_partial", "an admitted disposable ignored entry could not be discarded: "+err.Error())

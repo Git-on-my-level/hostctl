@@ -204,6 +204,28 @@ func TestIgnoredScratchSalvage(t *testing.T) {
 		})
 	}
 }
+func TestIgnoredSalvageUnboundOpenIsPartialAndAbsenceStaysAllowlist(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureFile(t, filepath.Join(root, "note.txt"), "draft")
+	policy := model.IgnoredSalvagePolicy{Enabled: true, MaxBytes: 1 << 20}
+	parent, cancel := context.WithCancel(context.Background())
+	cancel()
+	failure := safeApply()
+	cancelled := model.WithIgnoredSalvage(parent, policy)
+	if salvageAllowance(cancelled, root, nil, nil, &failure)("note.txt") || failure.Safe || failure.Code != "credential_probe_partial" {
+		t.Fatalf("cancelled settle admitted or looked like an allowlist miss: %+v", failure)
+	}
+	liveFailure := safeApply()
+	live := model.WithIgnoredSalvage(context.Background(), policy)
+	if !salvageAllowance(live, root, nil, nil, &liveFailure)("note.txt") || !liveFailure.Safe {
+		t.Fatalf("quiescent file refused: %+v", liveFailure)
+	}
+	absent := safeApply()
+	if salvageAllowance(live, root, nil, nil, &absent)("missing.txt") || absent.Safe || absent.Code != "ignored_content_not_allowlisted" {
+		t.Fatalf("absent file: %+v", absent)
+	}
+}
+
 func sortedKeys(files map[string][]byte) []string {
 	var keys []string
 	for key := range files {

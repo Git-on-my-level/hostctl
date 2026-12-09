@@ -139,8 +139,8 @@ func TestIgnoredDisposalMetadataNeverOpensPayloadAndDetectsReplacement(t *testin
 	root := t.TempDir()
 	name := filepath.Join(root, ".env")
 	writeFixtureFile(t, name, "credential fixture")
-	handle, ok := openIgnoredDisposalMetadata(root, ".env")
-	if !ok {
+	handle, ok, err := openIgnoredDisposalMetadata(context.Background(), root, ".env")
+	if err != nil || !ok {
 		t.Fatal("metadata handle unavailable")
 	}
 	defer handle.close()
@@ -160,7 +160,7 @@ func TestIgnoredDisposalMetadataNeverOpensPayloadAndDetectsReplacement(t *testin
 	if err := os.Symlink(root, filepath.Join(root, "parent-link")); err != nil {
 		t.Fatal(err)
 	}
-	if handle, ok := openIgnoredDisposalMetadata(root, "parent-link/.env"); ok {
+	if handle, ok, err := openIgnoredDisposalMetadata(context.Background(), root, "parent-link/.env"); err == nil && ok {
 		handle.close()
 		t.Fatal("followed symlink parent")
 	}

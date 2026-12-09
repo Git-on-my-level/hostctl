@@ -288,8 +288,8 @@ func TestIgnoredCopyContextReaderStopsBetweenChunks(t *testing.T) {
 func TestIgnoredCopyGrowingFileDoesNotExpandReadBudget(t *testing.T) {
 	root := t.TempDir()
 	writeFixtureFile(t, filepath.Join(root, "entry"), "x")
-	opened, ok := openIgnoredCopy(root, "entry")
-	if !ok {
+	opened, ok, err := openIgnoredCopy(context.Background(), root, "entry")
+	if err != nil || !ok {
 		t.Fatal("open failed")
 	}
 	defer opened.close()
