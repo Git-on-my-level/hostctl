@@ -18,8 +18,8 @@ import (
 // ssh fixture first on PATH serves a local bare repository: every live read
 // in liveJudgedCompletion runs unmodified and nothing reaches the network,
 // which the fixture also asserts. gh is a fixture
-// answering the commits-to-pulls lookup with commitStderr and listing no
-// open pull requests.
+// answering the commits-to-pulls lookup with commitStderr; any other gh read
+// fails, so the unknown-commit answer must decide without one.
 func unknownCommitApplyFixture(t *testing.T, commitStderr func(head string) string) (tree string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -77,7 +77,6 @@ func unknownCommitApplyFixture(t *testing.T, commitStderr func(head string) stri
 	}
 	gh := "#!/bin/sh\ncase \"$4\" in\n" +
 		"  */commits/*/pulls*) /bin/cat '" + stderr + "' >&2; exit 1 ;;\n" +
-		"  */pulls?state=open*) printf '[]'; exit 0 ;;\n" +
 		"esac\necho \"unexpected gh $*\" >&2\nexit 2\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o700); err != nil {
 		t.Fatal(err)

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"hostctl/internal/boundedexec"
-	"hostctl/internal/vcs/githubproof"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -29,7 +28,6 @@ type Collector struct {
 	observations      map[string]remoteObservation
 	refAdvertisements map[string]gitObservation
 	pullRefs          map[string]referenceObservation
-	requests          *githubproof.RequestCache
 	// fetchContext, when set, is the whole pass's context. A fetch is shared
 	// by every candidate of one repository, so it must not inherit the first
 	// candidate's short budget: killed mid-transfer, it leaves its pack behind
@@ -62,16 +60,7 @@ type remoteObservation struct {
 }
 
 func NewCollector() *Collector {
-	return &Collector{fetched: map[string]error{}, fetching: map[string]*fetchCall{}, defaults: map[string]gitObservation{}, pulls: map[string]pullObservation{}, observations: map[string]remoteObservation{}, refAdvertisements: map[string]gitObservation{}, pullRefs: map[string]referenceObservation{}, requests: githubproof.NewRequestCache()}
-}
-
-// bind shares this pass's open-request metadata cache. Child candidate
-// contexts do not; attaching it here keeps one read per repository.
-func (c *Collector) bind(ctx context.Context) context.Context {
-	if c == nil {
-		return ctx
-	}
-	return githubproof.WithRequestCache(ctx, c.requests)
+	return &Collector{fetched: map[string]error{}, fetching: map[string]*fetchCall{}, defaults: map[string]gitObservation{}, pulls: map[string]pullObservation{}, observations: map[string]remoteObservation{}, refAdvertisements: map[string]gitObservation{}, pullRefs: map[string]referenceObservation{}}
 }
 
 // WithFetchContext runs this collector's shared fetches under ctx, the pass's
@@ -89,7 +78,7 @@ func (c *Collector) Collect(ctx context.Context, path string) Evidence {
 }
 
 func (c *Collector) CollectRemote(ctx context.Context, path, remote string) Evidence {
-	return collect(c.bind(ctx), path, remote, nil, c)
+	return collect(ctx, path, remote, nil, c)
 }
 
 func (c *Collector) fetchOnce(ctx context.Context, path, remote, repositoryKey string) error {
@@ -154,7 +143,6 @@ func (c *Collector) rememberObservation(key string, observed remoteObservation) 
 // collector's in-run dedup of remote reads. opts selects which proofs may
 // run; the zero value runs containment only.
 func (c *Collector) Completion(ctx context.Context, path, remote, head string, opts CompletionOptions) Completion {
-	ctx = c.bind(ctx)
 	e := Evidence{Path: path, Head: head, RemoteEvidence: []string{}}
 	if !remoteName.MatchString(remote) {
 		return Completion{State: "unresolved", Reason: "prescribed remote name is unsupported", Problem: "prescribed remote name is unsupported"}
