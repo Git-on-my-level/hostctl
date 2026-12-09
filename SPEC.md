@@ -1251,17 +1251,22 @@ The walk uses `lstat`, refuses a symlink, path-escape, or out-of-root parent,
 checks the evaluation deadline on each hop, treats a permission or walk-budget
 failure as indeterminate, and treats a missing, unknown, or ambiguous enclosing
 ancestor — or a walk that never reaches the worktree marker — as a failed
-sentinel, not a pass.
+sentinel, not a pass. Its pass evidence names the candidate, the enclosing
+container, and the owner package directory that holds the sibling manifest.
+The deletion target remains the inspected inner directory: `Path` equals
+`CandidateRoot`.
+
 `parent_has_dir` is the immediate-parent project-bundle predicate, added in
 schema 2.5. A git-ignored build directory whose parent contains a project
 bundle cannot be stated with `parent_has_file`, because those bundles are
 directories and their basenames are not one literal. Rules are keyed by the
 candidate's exact basename. Each pattern is a single leading `*` plus a
 literal dot-suffix, such as `*.xcodeproj` or `*.xcworkspace`. A path separator,
-a bare wildcard, or a wildcard after the suffix is malformed. Evaluation reads only the candidate's immediate parent through a directory
-descriptor and stops once a fixed entry budget is exceeded, without reading
-the rest. A pattern list is at most eight names, each at most 64 bytes, and
-a sentinel maps at most 32 candidate basenames. A match passes only when
+a bare wildcard, a `..` segment, an absolute or empty pattern, or a wildcard
+after the suffix is malformed. Evaluation reads only the candidate's immediate
+parent through a directory descriptor and stops once a fixed entry budget is
+exceeded, without reading the rest. A pattern list is at most eight names,
+each at most 64 bytes, and a sentinel maps at most 32 candidate basenames. A match passes only when
 `lstat` shows a directory that is not a symlink and is not the candidate or
 another candidate named by the same sentinel: a pattern that matches one of
 those basenames is malformed, because deleting the candidate would destroy
@@ -1272,13 +1277,34 @@ is a failed sentinel. A permission error, a listing or walk over budget, or a
 deadline is indeterminate. The predicate is valid only on `staged_worktrees`
 discovery. It does not replace `git_ignored`, `git_tracked_empty`, age,
 active-claim, credential-marker, or open-handle gates. Apply rechecks it on
-the frozen candidate path before deletion.
-Pass evidence names the candidate, the enclosing container, and the owner
-package directory that holds the sibling manifest. The deletion target remains
-the inspected inner directory: `Path` equals `CandidateRoot`. Exact pins are
-equality-only identifiers. Retention ranks by the configured age source. Staged
-worktree walking remains a typed handler parameter because it defines an
-algorithm rather than deletion safety. `eligibility` is `auto` or `review`.
+the frozen candidate path before deletion. Pass evidence names the candidate,
+its parent, and the project directories that proved it; the deletion
+target is the candidate itself. One sentinel carries either
+`parent_files_by_candidate` or `parent_dirs_by_candidate`, never both: a
+prescription that needs a manifest file and a project bundle in the same parent
+names two sentinels and requires both, under the same conjunction as every
+other gate. A prescription that does not name `parent_has_dir` encodes, digests,
+and evaluates exactly as before the member existed.
+
+*Admission record (§10.2).* The prescription it exists for: git-ignored,
+untracked IDE build output (for example a `build/` directory beside a
+`*.xcodeproj` bundle) inside staged worktrees, whose parent holds no
+regular-file manifest, so no `parent_has_file` rule can name it. Candidate
+kind: a staged-worktree artifact directory. Indeterminate: a permission or read error on
+the candidate or its parent, a listing over the entry budget, a worktree walk
+over budget, or a deadline. It is a narrowing gate only: it can make nothing
+eligible that its class's Selection does not already name. The predicate is
+platform-neutral — it reads directory entries and `lstat` kinds only, and on a
+headless Linux host the same prescription evaluates identically, typically
+matching nothing. *Audit placement (§10.3).* The patterns live in the
+sentinel, under Gates; nothing in handler parameters decides what it admits.
+A required `parent_has_dir` does not make its class a provable subtree
+partition partner for another staged artifact class on the same root; that
+pair is still a cross-class root overlap.
+
+Exact pins are equality-only identifiers. Retention ranks by the configured
+age source. Staged worktree walking remains a typed handler parameter because
+it defines an algorithm rather than deletion safety. `eligibility` is `auto` or `review`.
 
 One recorded violation of §10.3's audit rule survives in v2:
 `sub_actions.relative_globs` names destroyable descendants of retained items
