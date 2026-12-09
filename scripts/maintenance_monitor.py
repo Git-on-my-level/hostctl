@@ -745,10 +745,13 @@ _FAULT_PHRASES = {
     "failed:wrapper_outcome": "cleanup failed",
     "no_progress:clear": "no bytes reclaimed",
     "no_progress:blocked": "no progress, blocked",
+    "blocked:blocked": "cleanup blocked by an error",
+    # Clear execution with proven retention is the one benign retention shape
+    # (the digest-only one). Every other retention is appended to its
+    # execution diagnosis by _run_phrase, never substituted for it.
     "partial:clear:retention:safety_retained": "kept for safety",
     "partial:clear:retention:budget_deferred": "deferred, budget full",
     "partial:clear:retention:safety_and_budget": "kept for safety and budget",
-    "no_progress:clear:retention:safety_retained": "kept for safety",
     "scheduler:unavailable": "scheduler down",
     "scheduler:not_installed": "scheduler not installed",
     "scheduler:not_loaded": "scheduler not loaded",
@@ -772,9 +775,53 @@ _FAULT_PHRASES = {
 _SCOPE_BODY_PREFIXES = (
     "admission_", "partial:", "failed:", "no_progress:", "no_work:", "succeeded:",
     "stale_", "receipt_", "prescription_", "native_last_exit:", "unfinished_",
-    "coverage_",
+    "coverage_", "schedule_", "native_",
 )
 _MAX_SHOWN_FAULTS = 6
+
+
+# Store.Health() status and Run.Assess() execution / retention, as the
+# activity path joins them: <status>:<execution>[:retention:<retention>].
+_RUN_STATUS = {
+    "partial": "cleanup partial",
+    "blocked": "cleanup blocked",
+    "failed": "cleanup failed",
+    "no_progress": "no progress",
+    "stale": "receipt stale",
+    "indeterminate": "receipt unreadable",
+    "unavailable": "no run recorded",
+    "unfinished": "cleanup unfinished",
+}
+_RUN_EXECUTION = {
+    "clear": None,
+    "failed": "items failed",
+    "uncertain": "result uncertain",
+    "blocked": "blocked by an error",
+    "unknown": "details unknown",
+}
+_RETENTION = {
+    "safety_retained": "kept for safety",
+    "budget_deferred": "deferred, budget full",
+    "safety_and_budget": "kept for safety and budget",
+}
+
+
+def _run_phrase(text):
+    """Execution diagnosis first, retention appended. None if any part is unknown."""
+    parts = text.split(":")
+    if len(parts) not in (2, 4) or len(parts) == 4 and parts[2] != "retention":
+        return None
+    status, execution = parts[0], parts[1]
+    if status not in _RUN_STATUS or execution not in _RUN_EXECUTION:
+        return None
+    base = _FAULT_PHRASES.get(status + ":" + execution)
+    if base is None:
+        detail = _RUN_EXECUTION[execution]
+        base = _RUN_STATUS[status] + (", " + detail if detail else "")
+    if len(parts) == 2:
+        return base
+    kept = _RETENTION.get(parts[3])
+    return base + "; " + kept if kept else None
 
 
 def _pattern_phrase(text):
@@ -782,21 +829,23 @@ def _pattern_phrase(text):
         return "admission refused (" + text.split(":", 1)[1].replace("_", " ") + ")"
     if text.startswith("native_last_exit:"):
         return "last native exit " + text.split(":", 1)[1]
-    if text.endswith(":wrapper_outcome"):
-        return "cleanup " + text.split(":", 1)[0].replace("_", " ")
-    if text.startswith("partial:") or text.startswith("no_progress:"):
-        parts = text.split(":")
-        kind = "cleanup" if parts[0] == "partial" else "no progress"
-        execution = parts[1].replace("_", " ") if len(parts) > 1 else "unknown"
-        if len(parts) >= 4 and parts[2] == "retention":
-            kept = _FAULT_PHRASES.get("partial:clear:retention:" + parts[3])
-            return kept or (kind + " " + execution + ", " + parts[3].replace("_", " "))
-        return kind + " " + execution
+    if text.startswith("native_reason:"):
+        return "native job refused (" + text.split(":", 1)[1] + ")"
+    if text == "native_spawn_failed":
+        return "native job failed to spawn"
+    if text.startswith("schedule_") and text.count(":") == 1:
+        state, schedule = text[len("schedule_"):].split(":")
+        return "native job " + state.replace("_", " ") + ", schedule " + schedule.replace("_", " ")
+    if text.endswith(":wrapper_outcome") and text.count(":") == 1:
+        outcome = text.split(":", 1)[0]
+        if outcome in ("failed", "partial"):
+            return "cleanup " + outcome
+        # A wrapper fault on succeeded/no_work means the receipt was not
+        # clean (exit code, ok flag or counts); never phrase it as success.
+        return "cleanup reported " + outcome.replace("_", " ") + " but was not clean"
     if text.startswith("scheduler:"):
         return "scheduler " + text.split(":", 1)[1].replace("_", " ")
-    if text.startswith("storage_slo:"):
-        return text.split(":", 1)[1].replace("_", " ")
-    return None
+    return _run_phrase(text)
 
 
 def _split_scope(fault):
@@ -822,7 +871,9 @@ def explain_fault(fault):
         phrase = _FAULT_PHRASES.get(text) or _pattern_phrase(text)
         if phrase:
             return phrase if scope is None else scope + ": " + phrase
-    return _pattern_phrase(fault) or fault.replace("_", " ").replace(":", ", ")
+    # An unrecognized shape is shown verbatim: a phrase guessed from part of
+    # a code could read as benign while the code itself is not.
+    return _pattern_phrase(fault) or fault
 
 
 def _render_host(record, name, tag=None):
@@ -906,6 +957,22 @@ def render_delivery(records, lines):
     return "\n\n".join(part for part in parts if part)
 
 
+def _delivery_text(records, lines):
+    """Readable text, or the raw lines if rendering fails.
+
+    State is already saved as alerting by now, so a renderer bug or an
+    unencodable character must not swallow the page.
+    """
+    raw = "\n".join(lines)
+    try:
+        text = render_delivery(records, lines) or raw
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+        text.encode(encoding)
+        return text
+    except Exception:  # noqa: BLE001 -- the raw lines are always deliverable
+        return raw
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
@@ -941,7 +1008,7 @@ def main():
     if args.json:
         print(json.dumps({"records": records, "alerts": lines}, indent=2))
     elif lines:
-        print(render_delivery(records, lines) or "\n".join(lines))
+        print(_delivery_text(records, lines))
 
 
 if __name__ == "__main__":

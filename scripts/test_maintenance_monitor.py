@@ -605,3 +605,97 @@ class DeliveryTextTests(unittest.TestCase):
         rec = dict(host="a", state="GREEN", faults=[], maintenance_state="GREEN")
         text = monitor.render_delivery([rec, rec], [monitor.rollup([rec, rec], "GREEN")])
         self.assertEqual(text, "Storage · all 2 hosts green")
+
+    def test_retention_is_appended_to_the_execution_diagnosis_not_substituted(self):
+        # Execution and retention are assessed independently; a retained item
+        # must never hide that the run failed, blocked or made no progress.
+        cases = {
+            "whole_host:partial:failed:retention:safety_retained":
+                "cleanup run failed; kept for safety",
+            "whole_host:blocked:blocked:retention:budget_deferred":
+                "cleanup blocked by an error; deferred, budget full",
+            "whole_host:partial:blocked:retention:budget_deferred":
+                "cleanup blocked; deferred, budget full",
+            "whole_host:no_progress:clear:retention:safety_retained":
+                "no bytes reclaimed; kept for safety",
+            "whole_host:failed:uncertain:retention:safety_and_budget":
+                "cleanup failed, result uncertain; kept for safety and budget",
+            "docker-cache:no_progress:blocked:retention:safety_retained":
+                "docker-cache: no progress, blocked; kept for safety",
+        }
+        for fault, text in cases.items():
+            with self.subTest(fault=fault):
+                self.assertEqual(monitor.explain_fault(fault), text)
+        # Clear execution with proven retention stays the one benign phrase.
+        self.assertEqual(monitor.explain_fault("whole_host:partial:clear:retention:safety_retained"),
+                         "kept for safety")
+        self.assertEqual(monitor.explain_fault("whole_host:partial:clear:retention:budget_deferred"),
+                         "deferred, budget full")
+
+    def test_every_activity_status_and_execution_is_phrased(self):
+        # Store.Health() status x Run.Assess() execution, as classify() joins them.
+        for status in ("partial", "blocked", "failed", "no_progress", "stale",
+                       "indeterminate", "unavailable", "unfinished"):
+            for execution in ("clear", "failed", "uncertain", "blocked", "unknown"):
+                fault = "whole_host:%s:%s" % (status, execution)
+                with self.subTest(fault=fault):
+                    text = monitor.explain_fault(fault)
+                    self.assertNotIn(":", text)
+                    self.assertNotIn("kept for safety", text)
+
+    def test_unknown_fault_shapes_show_the_raw_code(self):
+        for fault in ("whole_host:mystery:clear", "whole_host:partial:clear:retention:unclassified",
+                      "whole_host:partial:new_execution", "storage_slo:new_target",
+                      "whole_host:partial:failed:retention:new_reason"):
+            with self.subTest(fault=fault):
+                self.assertEqual(monitor.explain_fault(fault), fault)
+
+    def test_wrapper_faults_never_read_as_success(self):
+        self.assertEqual(monitor.explain_fault("docker:succeeded:wrapper_outcome"),
+                         "docker: cleanup reported succeeded but was not clean")
+        self.assertEqual(monitor.explain_fault("docker:no_work:wrapper_outcome"),
+                         "docker: cleanup reported no work but was not clean")
+        self.assertEqual(monitor.explain_fault("docker:native_spawn_failed"),
+                         "docker: native job failed to spawn")
+        self.assertEqual(monitor.explain_fault("docker:schedule_unloaded:unknown"),
+                         "docker: native job unloaded, schedule unknown")
+
+    def test_capped_faults_say_how_many_more(self):
+        faults = ["scope-%d:receipt_unavailable" % i for i in range(9)]
+        rec = dict(host="h", state="FAILING", faults=faults)
+        text = monitor.render_delivery([rec], ["[hostctl] ALERT h FAILING:" + ",".join(faults)])
+        self.assertEqual(text.count("• scope-"), monitor._MAX_SHOWN_FAULTS)
+        self.assertIn("• +3 more", text)
+
+    def test_rollup_keeps_digest_hosts_and_recoveries(self):
+        failing = dict(host="b", state="FAILING", maintenance_state="FAILING",
+                       faults=["whole_host:partial:failed"])
+        green = dict(host="a", state="GREEN", maintenance_state="GREEN", faults=[])
+        lines = ["[hostctl] RECOVERY c -> GREEN",
+                 "[hostctl] DIGEST b FAILING:whole_host:partial:failed",
+                 monitor.rollup([green, failing], "DEGRADED")]
+        text = monitor.render_delivery([green, failing], lines)
+        self.assertIn("Storage · c recovered", text)
+        self.assertIn("Storage · 1/2 green", text)
+        self.assertIn("• cleanup run failed", text)
+        self.assertEqual(text.count("\nb"), 1)
+
+    def test_delivery_falls_back_to_raw_lines_instead_of_losing_the_page(self):
+        lines = ["[hostctl] ALERT h FAILING:whole_host:partial:failed"]
+        rec = dict(host="h", state="FAILING", faults=["whole_host:partial:failed"])
+        original = monitor.render_delivery
+        try:
+            monitor.render_delivery = lambda records, lines: 1/0
+            self.assertEqual(monitor._delivery_text([rec], lines), lines[0])
+        finally:
+            monitor.render_delivery = original
+
+        class AsciiOut:
+            encoding = "ascii"
+        stdout = monitor.sys.stdout
+        try:
+            monitor.sys.stdout = AsciiOut()
+            self.assertEqual(monitor._delivery_text([rec], lines), lines[0])
+        finally:
+            monitor.sys.stdout = stdout
+        self.assertIn("Storage alert · h", monitor._delivery_text([rec], lines))
