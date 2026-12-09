@@ -50,6 +50,13 @@ func TestMetadataReadErrorUnknownCommitIsNarrow(t *testing.T) {
 		{name: "500", stderr: "gh: server error (HTTP 500)\n", runErr: exit, head: head, want: "GitHub metadata read failed: HTTP 500"},
 		{name: "502", stderr: "gh: bad gateway (HTTP 502)\n", runErr: exit, head: head, want: "GitHub metadata read failed: HTTP 502"},
 		{name: "conflicting statuses", stderr: "gh: No commit found for SHA: " + head + " (HTTP 422)\ngh: server error (HTTP 500)\n", runErr: exit, head: head, want: "GitHub metadata read failed"},
+		// Only blank lines may accompany the status line; any other stderr
+		// text disqualifies the negative proof but keeps the ordinary status.
+		{name: "422 no commit with leading blank lines", stderr: "\n \r\n\t\ngh: No commit found for SHA: " + head + " (HTTP 422)\n\n", runErr: exit, head: head, unknown: true, want: ErrUnknownCommit.Error()},
+		{name: "422 no commit plus header dump", stderr: "gh: No commit found for SHA: " + head + " (HTTP 422)\nHTTP/2.0 401 Unauthorized\nAuthorization: Bearer secret\n", runErr: exit, head: head, want: "GitHub metadata read failed: HTTP 422"},
+		{name: "422 no commit plus embedded CLI text", stderr: "{\"message\":\"gh: denied (HTTP 403)\"}\ngh: No commit found for SHA: " + head + " (HTTP 422)\n", runErr: exit, head: head, want: "GitHub metadata read failed: HTTP 422"},
+		{name: "422 no commit plus trailing arbitrary line", stderr: "gh: No commit found for SHA: " + head + " (HTTP 422)\nsomething else happened\n", runErr: exit, head: head, want: "GitHub metadata read failed: HTTP 422"},
+		{name: "422 no commit plus overlong line", stderr: "gh: No commit found for SHA: " + head + " (HTTP 422)\n" + strings.Repeat("x", 1025) + "\n", runErr: exit, head: head, want: "GitHub metadata read failed: HTTP 422"},
 		{name: "empty stderr", stderr: "", runErr: exit, head: head, want: "GitHub metadata read failed"},
 		{name: "transport failure", stderr: "error connecting to api.github.com\n", runErr: exit, head: head, want: "GitHub metadata read failed"},
 		{name: "non-gh failure with no-commit text", stderr: "gh: No commit found for SHA: " + head + " (HTTP 422)\n", runErr: errors.New("reader failed"), head: head, want: "GitHub metadata read failed"},
@@ -197,11 +204,14 @@ for arg in "$@"; do
     repos/*) endpoint="$arg" ;;
   esac
 done
-if printf '%s\n' "$endpoint" | /bin/grep -q '/pulls/.*/commits'; then
+# Shell-builtin matching: the fixture PATH holds only gh, and grep's
+# location differs between hosts.
+match() { case "$endpoint" in $1) return 0 ;; esac; return 1; }
+if match '*/pulls/*/commits*'; then
   /bin/cat "$GH_COMMITS_BODY"
   exit 0
 fi
-	if printf '%s\n' "$endpoint" | /bin/grep -q 'state=open'; then
+	if match '*state=open*'; then
   if [ "$GH_OPEN_FAIL_EXAM" = 1 ]; then
     /bin/echo 'gh: unavailable (HTTP 503)' >&2
     exit 1

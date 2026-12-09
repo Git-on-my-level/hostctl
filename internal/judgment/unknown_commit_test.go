@@ -79,15 +79,18 @@ for arg in "$@"; do
     repos/*) endpoint="$arg" ;;
   esac
 done
-if printf '%s\n' "$endpoint" | /bin/grep -q '/pulls/.*/commits'; then
+# Shell-builtin matching: the fixture PATH holds only gh, and grep's
+# location differs between hosts.
+match() { case "$endpoint" in $1) return 0 ;; esac; return 1; }
+if match '*/pulls/*/commits*'; then
   /bin/cat "$GH_COMMITS_FIXTURE"
   exit 0
 fi
-if printf '%s\n' "$endpoint" | /bin/grep -q '/commits/'; then
+if match '*/commits/*'; then
   /bin/cat "$GH_STDERR_FIXTURE" >&2
   exit 1
 fi
-if printf '%s\n' "$endpoint" | /bin/grep -q 'state=open'; then
+if match '*state=open*'; then
   if [ "$GH_OPEN_FAIL" = 1 ]; then
     /bin/echo 'gh: unavailable (HTTP 503)' >&2
     exit 1

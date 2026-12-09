@@ -360,10 +360,11 @@ func UnknownCommit(err error) bool { return errors.Is(err, ErrUnknownCommit) }
 // failed read. CLI text, response bodies, headers and credentials remain private.
 //
 // The unknown-commit classification is deliberately narrow: the reader must
-// have exited non-zero, every status line gh printed must be HTTP 422, and
-// every one must be GitHub's exact "No commit found for SHA: <head>" message
-// naming the very object ID that was requested. Any other 422, a mixed or
-// conflicting status, another SHA, or a non-exit failure is a failed read.
+// have exited non-zero, every non-blank stderr line must be a status line,
+// and every one must be HTTP 422 with GitHub's exact "No commit found for SHA:
+// <head>" message naming the very object ID that was requested. Any other
+// 422, any other stderr text, a mixed or conflicting status, another SHA, or a
+// non-exit failure is a failed read.
 func MetadataReadError(stderr []byte, runErr error, head string) error {
 	generic := errors.New("GitHub metadata read failed")
 	var exit *exec.ExitError
@@ -374,11 +375,19 @@ func MetadataReadError(stderr []byte, runErr error, head string) error {
 	unknownCommit := objectID(head)
 	for _, line := range strings.Split(string(stderr), "\n") {
 		line = strings.TrimRight(line, "\r\t ")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
 		if len(line) > 1024 {
+			// Unclassifiable output can never back the negative proof.
+			unknownCommit = false
 			continue
 		}
 		fields := githubCLIHTTPError.FindStringSubmatch(line)
 		if len(fields) != 3 {
+			// Headers, bodies or any other text beside the status line make
+			// the answer ambiguous: it stays an ordinary failed read.
+			unknownCommit = false
 			continue
 		}
 		if status != "" && status != fields[2] {

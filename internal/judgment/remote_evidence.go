@@ -234,6 +234,3 @@ func githubRepository(remote string) (string, bool) { return githubproof.Reposit
 func githubPullRequests(ctx context.Context, repo, head string) ([]pullRequestProof, error) {
 	return githubproof.PullRequests(ctx, repo, head)
 }
-func githubMetadataReadError(stderr []byte, err error, head string) error {
-	return githubproof.MetadataReadError(stderr, err, head)
-}

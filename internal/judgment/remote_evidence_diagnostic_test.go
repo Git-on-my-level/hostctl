@@ -69,7 +69,7 @@ func TestGitHubMetadataReadDiagnosticsRemainFailedAndSanitized(t *testing.T) {
 func TestGitHubMetadataReadDiagnosticsDoNotClassifyNonExitFailures(t *testing.T) {
 	stderr := []byte("gh: No commit found for SHA: private (HTTP 422)\n")
 	for _, err := range []error{nil, context.DeadlineExceeded, context.Canceled, boundedexec.ErrOutputLimit, errors.New("reader failed")} {
-		if got := githubMetadataReadError(stderr, err, strings.Repeat("a", 40)).Error(); got != "GitHub metadata read failed" {
+		if got := githubproof.MetadataReadError(stderr, err, strings.Repeat("a", 40)).Error(); got != "GitHub metadata read failed" {
 			t.Fatalf("non-exit failure received HTTP classification: %q", got)
 		}
 	}
