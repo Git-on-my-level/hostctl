@@ -21,7 +21,7 @@ func TestCompactIgnoredListingRetainsCredentialChecksAcrossPatterns(t *testing.T
 				t.Fatal(err)
 			}
 			runner := ExecApplyProbeRunner{}
-			a := New()
+			a := newQuiet()
 			a.ApplyRunner = applyRunnerFunc(func(ctx context.Context, name string, args ...string) (ApplyProbeOutput, error) {
 				if name == lsofPath {
 					return ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")

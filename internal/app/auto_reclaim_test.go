@@ -207,17 +207,17 @@ func TestStorageAutoDeletesDeliveredButRetainsUnregisteredAndClaimedUnits(t *tes
 type autoReclaimStorage struct{ supportedApplyStorage }
 
 func (s *autoReclaimStorage) ProbeWorktreeIgnoredContent(ctx context.Context, path string, copies bool) model.ApplySafety {
-	return darwinapfs.New().ProbeWorktreeIgnoredContent(ctx, path, copies)
+	return quietDarwinAdapter().ProbeWorktreeIgnoredContent(ctx, path, copies)
 }
 
 func (s *autoReclaimStorage) ProbeWorktreeApplySafetyOptions(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
-	a := darwinapfs.New()
+	a := quietDarwinAdapter()
 	a.ApplyRunner = autoReclaimRunner{}
 	return a.ProbeWorktreeApplySafetyOptions(ctx, path, options)
 }
 
 func (s *autoReclaimStorage) ProbeWorktreeContentActivity(ctx context.Context, path string, options model.WorktreeSafetyOptions) model.ApplySafety {
-	a := darwinapfs.New()
+	a := quietDarwinAdapter()
 	a.ApplyRunner = autoReclaimRunner{}
 	return a.ProbeWorktreeContentActivity(ctx, path, options)
 }
@@ -236,12 +236,12 @@ func (s *autoReclaimStorage) Capabilities(o *model.Observation, err error, now t
 	return set
 }
 func (s *autoReclaimStorage) ProbeWorktreeApplySafety(path, remote string) model.ApplySafety {
-	a := darwinapfs.New()
+	a := quietDarwinAdapter()
 	a.ApplyRunner = autoReclaimRunner{}
 	return a.ProbeWorktreeApplySafety(path, remote)
 }
 func (s *autoReclaimStorage) ProbeLeftoverWorktreeApplySafety(path string) model.ApplySafety {
-	a := darwinapfs.New()
+	a := quietDarwinAdapter()
 	a.ApplyRunner = autoReclaimRunner{}
 	return a.ProbeLeftoverWorktreeApplySafety(path)
 }

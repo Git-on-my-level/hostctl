@@ -22,6 +22,7 @@ import (
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/storage/procclaims/proctest"
 	"hostctl/internal/storage/review"
 )
 
@@ -266,11 +267,23 @@ func prepareHostFixture(t *testing.T, root, fixture string) {
 		}
 	}
 }
+
+// quietDarwinAdapter is the production Darwin adapter reading a closed-world
+// process table. App tests fake lsof where they mean a closed world; the
+// process-claim gate and the capability's mechanism probe read the same closed
+// world, so neither the live process table nor its churn on a busy host
+// decides a test whose subject is something else.
+func quietDarwinAdapter() *darwinapfs.Adapter {
+	adapter := darwinapfs.New()
+	adapter.UseProcessTable(proctest.Quiet())
+	return adapter
+}
+
 func (f *fakeStorage) Growth(start, end model.Observation) (model.Growth, error) {
-	return darwinapfs.New().Growth(start, end)
+	return quietDarwinAdapter().Growth(start, end)
 }
 func (f *fakeStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
-	adapter := darwinapfs.New()
+	adapter := quietDarwinAdapter()
 	adapter.ApplyToolProbe = func(context.Context, string) error { return nil }
 	return adapter.Capabilities(o, err, now)
 }

@@ -30,7 +30,7 @@ func TestDarwinProcessBuildEnvironment(t *testing.T) {
 	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 	pid := cmd.Process.Pid
-	cwd, err := darwinCwd(pid)
+	cwd, err := (LiveDarwinTable{}).Cwd(pid)
 	if err != nil || cwd != parent {
 		t.Fatalf("cwd=%q err=%v", cwd, err)
 	}
@@ -69,5 +69,54 @@ func TestDarwinRedactedCargoEnvironmentFailsClosed(t *testing.T) {
 	p.cwd = "/parent"
 	if claim, err := p.claims("/parent/checkout"); claim || err == nil {
 		t.Fatalf("redacted Cargo environment: claim=%t err=%v", claim, err)
+	}
+}
+
+// TestLiveDarwinMechanismAndVanishedProcessAnswers runs against the live
+// kernel and asserts only what holds on any host, however busy: the mechanism
+// probe inspects this process alone, and the kernel's answers that the scan
+// relies on to skip a vanished process are the ones it expects.
+func TestLiveDarwinMechanismAndVanishedProcessAnswers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := ScanDarwin(ctx, ""); err != nil {
+		t.Fatalf("mechanism probe: %v", err)
+	}
+	table := LiveDarwinTable{}
+	cmd := exec.Command("/bin/sh", "-c", "exit 0")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	listed, found, err := table.Lookup(pid)
+	if err != nil || !found || listed.PID != pid {
+		_ = cmd.Wait()
+		t.Fatalf("live child lookup found=%t err=%v", found, err)
+	}
+	// Exited but not reaped: the kernel keeps a zombie or exiting record.
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		proc, found, err := table.Lookup(pid)
+		if err != nil {
+			_ = cmd.Wait()
+			t.Fatal(err)
+		}
+		if !found || proc.Zombie || proc.Exiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Wait()
+			t.Fatalf("child never exited: %+v", proc)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = cmd.Wait()
+	if proc, found, err := table.Lookup(pid); err != nil || (found && proc.Start == listed.Start) {
+		t.Fatalf("reaped child still resolves as the same process: found=%t err=%v proc=%+v", found, err, proc)
+	}
+	if _, err := table.Cwd(pid); err == nil {
+		if proc, found, _ := table.Lookup(pid); !found || proc.Start == listed.Start {
+			t.Fatal("a reaped child's working directory was readable")
+		}
 	}
 }

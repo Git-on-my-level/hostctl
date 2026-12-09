@@ -688,15 +688,30 @@ func validateCapabilities(artifact storageplan.Artifact, input ValidateInput) []
 	if err != nil {
 		return []Refusal{{Code: ReasonCapabilityMismatch, Message: fmt.Sprintf("live capability digest could not be computed: %v", err)}}
 	}
-	if live != artifact.CapabilityDigest {
-		refusals = append(refusals, Refusal{Code: ReasonCapabilityMismatch, Message: fmt.Sprintf("capability digest %s is not the live %s", artifact.CapabilityDigest, live)})
-	}
 	names := append([]string(nil), input.RequiredCapabilities...)
 	sort.Strings(names)
+	// A required capability whose live probe timed out or was partial was not
+	// observed: its live projection records that the probe did not finish, not
+	// that the capability changed. Comparing digests would report "did not
+	// look" as a capability change, so the refusal names the incomplete probe
+	// instead. It still refuses.
+	incomplete := false
+	for _, name := range names {
+		if capability, present := input.Capabilities[name]; present && incompleteProbe(capability.ProbeState) {
+			incomplete = true
+		}
+	}
+	if live != artifact.CapabilityDigest && !incomplete {
+		refusals = append(refusals, Refusal{Code: ReasonCapabilityMismatch, Message: fmt.Sprintf("capability digest %s is not the live %s", artifact.CapabilityDigest, live)})
+	}
 	for _, name := range names {
 		capability, present := input.Capabilities[name]
 		if !present {
 			refusals = append(refusals, Refusal{Code: ReasonCapabilityUnsatisfactory, Message: fmt.Sprintf("required capability %q is absent from the live projection", name)})
+			continue
+		}
+		if incompleteProbe(capability.ProbeState) {
+			refusals = append(refusals, Refusal{Code: ReasonCapabilityUnsatisfactory, Message: fmt.Sprintf("required capability %q could not be probed completely (probe_state %s); its live projection is not comparable with the plan", name, capability.ProbeState)})
 			continue
 		}
 		if capability.Status != "supported" {
@@ -722,6 +737,12 @@ func validateCapabilities(artifact storageplan.Artifact, input ValidateInput) []
 		}
 	}
 	return refusals
+}
+
+// incompleteProbe is true for a probe that did not finish observing: it timed
+// out or saw only part of what it inspects.
+func incompleteProbe(state string) bool {
+	return state == "timeout" || state == "partial"
 }
 
 // malformedAction reports every way an action fails to be a literal, resolvable,
