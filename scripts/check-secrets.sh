@@ -7,7 +7,11 @@
 # The default and --staged modes read the current tree. --history reads every
 # commit reachable from a revision (HEAD by default, or --all for every ref),
 # which is what a push publishes: a credential removed from the tree is still
-# in the commits before the removal.
+# in the commits before the removal. It reads each commit's tracked text and
+# its message, and with --all the message of every annotated tag.
+#
+# No file is exempt, this one included, so every sample below is assembled
+# from pieces that do not match a rule as written.
 set -eu
 
 usage() {
@@ -33,6 +37,7 @@ if [ "$mode" != history ] && [ "$#" -gt 1 ]; then
 fi
 
 # Keep the signatures assembled so this scanner does not flag its own source.
+# It scans itself like any other file.
 bearer_prefix='Bear''er'
 private_key_pattern='-----BEGIN[[:space:]][A-Z0-9 -]*PRIVATE KEY-----'
 github_token_pattern='gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}'
@@ -47,12 +52,12 @@ self_test() {
   sample_bearer="${bearer_prefix} ABCDEFGHIJKLMNOPQRSTUVWX123456"
   # Vendor keys are often prefixed with underscores, such as vendor_kind_VALUE.
   sample_prefixed_bearer="${bearer_prefix} abc_def_ABCDEFGHIJKLMNOPQRSTUVWX"
-  sample_github="ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"
-  sample_cloud="AKIA1234567890ABCDEF"
-  sample_slack="xoxb-1234567890-1234567890-abcdefghijklmnop"
-  sample_jwt="eyJabcdefghijklmnop.eyJabcdefghijklmnop.eyJabcdefghijklmnop"
-  sample_url="https://user:password12345678901234567890@example.invalid"
-  sample_assignment="api_key: ABCDEFGHIJKLMNOPQRSTUVWX123456"
+  sample_github="gh""p_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"
+  sample_cloud="AK""IA1234567890ABCDEF"
+  sample_slack="xo""xb-1234567890-1234567890-abcdefghijklmnop"
+  sample_jwt="ey""Jabcdefghijklmnop.ey""Jabcdefghijklmnop.ey""Jabcdefghijklmnop"
+  sample_url="https:""//user:password12345678901234567890@example.invalid"
+  sample_assignment="api_""key: ABCDEFGHIJKLMNOPQRSTUVWX123456"
 
   printf '%s\n' "$sample_bearer" | grep -Eq "$bearer_pattern"
   printf '%s\n' "$sample_prefixed_bearer" | grep -Eq "$bearer_pattern"
@@ -104,22 +109,44 @@ fi
 # history_grep prints commit:path:line:text for one pattern over every listed
 # commit.
 history_grep() {
-  xargs sh -c 'git grep --no-color -I -n -E -e "$0" "$@" -- . ":(exclude)scripts/check-secrets.sh"' "$1" \
+  xargs sh -c 'git grep --no-color -I -n -E -e "$0" "$@" -- .' "$1" \
     < "$history_commits" 2> "$scan_errors" || true
+}
+
+# message_grep prints the id of every listed commit whose message matches.
+message_grep() {
+  git log --format=%H -E --grep="$1" "$history_rev" 2>> "$scan_errors" || true
+}
+
+# tag_grep prints every annotated tag whose tag object matches. Tags are only
+# part of what is published when every ref is.
+tag_grep() {
+  [ "$history_rev" = --all ] || return 0
+  git for-each-ref --format='%(objecttype) %(refname)' refs/tags 2>> "$scan_errors" |
+    while read -r type ref; do
+      [ "$type" = tag ] || continue
+      if git cat-file -p "$ref" 2>> "$scan_errors" | grep -Eq -e "$1"; then
+        printf '%s\n' "$ref"
+      fi
+    done
 }
 
 # tree_grep prints path:line:text for one pattern over the index or the tree.
 tree_grep() {
-  git grep "$@" --no-color -I -n -E -e "$pattern" -- . ':(exclude)scripts/check-secrets.sh' 2> "$scan_errors" || true
+  git grep "$@" --no-color -I -n -E -e "$pattern" -- . 2> "$scan_errors" || true
 }
 
 scan() {
   rule=$1
   pattern=$2
+  messages=
+  tags=
   if [ "$mode" = staged ]; then
     raw=$(tree_grep --cached)
   elif [ "$mode" = history ]; then
     raw=$(history_grep "$pattern")
+    messages=$(message_grep "$pattern")
+    tags=$(tag_grep "$pattern")
   else
     raw=$(tree_grep)
   fi
@@ -145,6 +172,20 @@ scan() {
       found=1
       printf '%s\n' "$matches"
     fi
+  fi
+  if [ -n "$messages" ]; then
+    found=1
+    printf '%s\n' "$messages" | while read -r commit; do
+      printf 'commit message %s [%s]\n' "$(printf '%s' "$commit" | cut -c1-12)" "$rule"
+    done
+  fi
+  if [ -n "$tags" ]; then
+    found=1
+    printf '%s\n' "$tags" | while read -r ref; do
+      printf 'tag message %s [%s]\n' "$ref" "$rule"
+    done
+  fi
+  if [ "$mode" = history ]; then
     return 0
   fi
   if [ -n "$raw" ]; then

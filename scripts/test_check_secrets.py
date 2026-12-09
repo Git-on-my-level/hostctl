@@ -78,6 +78,40 @@ class CheckSecrets(unittest.TestCase):
         self.assertIn("must not be published", done.stderr)
         self.assertNotIn(PREFIXED_KEY, done.stdout + done.stderr)
 
+    def test_history_scan_finds_a_value_in_a_commit_message(self) -> None:
+        self.commit("README.md", "hello\n", "start")
+        self.commit("README.md", "hello again\n", f"fix the call\n\nit sent {BEARER} {PREFIXED_KEY}")
+        marked = self.git("rev-parse", "HEAD")
+        self.commit("README.md", "bye\n", "later")
+        self.assertEqual(self.scan().returncode, 0)
+        done = self.scan("--history")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"commit message {marked[:12]} [bearer-token]", done.stdout)
+        self.assertNotIn(PREFIXED_KEY, done.stdout + done.stderr)
+
+    def test_history_scan_finds_a_value_in_an_annotated_tag_with_all(self) -> None:
+        self.commit("README.md", "hello\n", "start")
+        self.git("tag", "-a", "v1", "-m", f"release\n\n{KEY_HEADER}")
+        self.git("tag", "light")
+        self.assertEqual(self.scan("--history").returncode, 0)
+        done = self.scan("--history", "--all")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("tag message refs/tags/v1 [private-key]", done.stdout)
+        self.assertNotIn("refs/tags/light", done.stdout)
+
+    def test_no_file_is_exempt_not_even_the_scanner(self) -> None:
+        # The scanner once skipped its own path in every commit.
+        (self.repo / "scripts").mkdir()
+        self.commit("scripts/check-secrets.sh", f"token='{BEARER} {PREFIXED_KEY}'\n", "scanner with a value")
+        tree = self.scan()
+        self.assertEqual(tree.returncode, 1, tree.stdout + tree.stderr)
+        self.assertIn("scripts/check-secrets.sh:1 [bearer-token]", tree.stdout)
+        self.commit("scripts/check-secrets.sh", "token=\n", "remove it")
+        self.assertEqual(self.scan().returncode, 0)
+        done = self.scan("--history")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("scripts/check-secrets.sh [bearer-token] in 1 commit(s)", done.stdout)
+
     def test_history_scan_passes_from_a_commit_without_the_value(self) -> None:
         self.commit("listing.txt", f"{BEARER} {PREFIXED_KEY}\n", "record a listing")
         self.commit("listing.txt", None, "remove the listing")
