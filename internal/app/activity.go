@@ -72,8 +72,21 @@ func (a *App) runStorageActivity(request Request, source config.Source, envelope
 			observed, readErr := admissionStore.ReadForScope(scope)
 			switch {
 			case readErr == nil:
+				// The streak lives beside the receipt; overlay it so one row
+				// carries both. An absent streak is a zero count; an unreadable
+				// one is reported, never shown as zero.
+				streak, streakErr := admissionStore.ReadStreak(scope)
+				switch {
+				case streakErr == nil:
+					observed = observed.WithStreak(streak)
+					admissionVerified = true
+				case os.IsNotExist(streakErr):
+					observed = observed.WithStreak(maintenance.LockSkipStreak{})
+					admissionVerified = true
+				default:
+					admissionError = "lock-skip streak: " + streakErr.Error()
+				}
 				admission = &observed
-				admissionVerified = true
 			case !os.IsNotExist(readErr):
 				admissionError = readErr.Error()
 			}

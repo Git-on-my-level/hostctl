@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"hostctl/internal/changestamp"
 	"hostctl/internal/storage/model"
 	vcsgit "hostctl/internal/vcs/git"
 )
@@ -79,7 +80,7 @@ func ignoredCopyOfPrimaryWith(ctx context.Context, candidate, primary, rel, admi
 		if rootErr != nil || err != nil || withinLiteralPath(candidateReal, target) || (administrativeReal != "" && withinLiteralPath(administrativeReal, target)) {
 			return false
 		}
-		targetInfo, err := os.Lstat(target)
+		targetInfo, err := changestamp.Settle(ctx, func() (fs.FileInfo, error) { return os.Lstat(target) })
 		if err != nil {
 			return false
 		}
@@ -195,7 +196,11 @@ func openIgnoredCopyHandle(rootPath, rel string, maxBytes int64, metadataOnly bo
 		result.parent = next
 	}
 	result.name = parts[len(parts)-1]
-	result.before, err = result.parent.Lstat(result.name)
+	// Every later stable() recheck trusts ctime to expose a same-size rewrite
+	// with a restored mtime. That holds only once the bound ctime is a full
+	// timestamp granule old, so a just-changed leaf is waited out (at most one
+	// granule) or refused.
+	result.before, err = changestamp.Settle(context.Background(), func() (fs.FileInfo, error) { return result.parent.Lstat(result.name) })
 	if err != nil {
 		return nil, false
 	}

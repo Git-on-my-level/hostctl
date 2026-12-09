@@ -204,6 +204,38 @@ func TestRecoveryCompactionWithoutReview(t *testing.T) {
 	}
 }
 
+func TestRecoveryBundleMarkerBlocksCompactionAfterPlanning(t *testing.T) {
+	f, storage := compactionOnly(t)
+	class := storage.Classes["trees"]
+	class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	storage.Classes["trees"] = class
+	now := time.Now()
+	targets, _ := recoveryTargets(storage, now)
+	if len(targets["trees"]) != 1 || targets["trees"][0].Authorization.Decision != recovery.DecisionCompact {
+		t.Fatalf("unmarked recovery did not plan compaction: %+v", targets)
+	}
+	target := targets["trees"][0]
+	artifact := storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{target.Authorization}}
+	action := storageplan.Action{Class: "trees", Path: target.Path, CandidateRoot: target.Path, Scope: target.Scope}
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.recovery), "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	targets, warnings := recoveryTargets(storage, now)
+	if len(targets["trees"]) != 0 || len(warnings) != 1 || warnings[0].Code != "recovery_protected" || warnings[0].Details["recoveries"] != 1 {
+		t.Fatalf("protected recovery: targets=%+v warnings=%+v", targets, warnings)
+	}
+	if markers, _ := warnings[0].Details["markers"].([]string); len(markers) != 1 || markers[0] != "DISK_SPACE_KEEP" {
+		t.Fatalf("protected recovery warning does not name its marker: %+v", warnings[0].Details)
+	}
+	if verdict := a.recoveryApplyVerdict(context.Background(), config.Source{Storage: storage}, artifact, action); verdict.safe || !strings.Contains(verdict.reason, "protect_marker:DISK_SPACE_KEEP") {
+		t.Fatalf("protected recovery passed apply recheck: %+v", verdict)
+	}
+	if err := a.compactionQuiescent(context.Background(), class, nil)(f.recovery); err == nil || !strings.Contains(err.Error(), "protect_marker:DISK_SPACE_KEEP") {
+		t.Fatalf("protected recovery passed the final compaction callback: %v", err)
+	}
+}
+
 // A compaction-only class surfaces every recovery its proof refuses, ignores
 // any review document left over from an earlier recovery_review, and is never
 // judged.
@@ -430,5 +462,169 @@ func TestRecoveryCompactionDisposableIgnoredPlansAndRemovesTree(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(f.recovery), "tracked.patch")); err != nil {
 		t.Fatalf("compaction lost tracked.patch: %v", err)
+	}
+}
+
+// pinnedCompactable is a compactable recovery whose class names a keep marker.
+func pinnedCompactable(t *testing.T) (recoveryFixture, *config.Storage, config.Class) {
+	t.Helper()
+	f, storage := compactionOnly(t)
+	class := storage.Classes["trees"]
+	class.ProtectMarkers = []string{"DISK_SPACE_KEEP"}
+	storage.Classes["trees"] = class
+	return f, storage, class
+}
+
+// Compaction deletes every regenerable artifact with the tree, so a pin on any
+// one of them withholds compaction exactly as it withholds that artifact's
+// strip; unpinned siblings are still stripped and the keep is reported.
+func TestRecoveryArtifactMarkerWithholdsCompactionAtPlanning(t *testing.T) {
+	f, storage, _ := pinnedCompactable(t)
+	sibling := filepath.Join(f.recovery, "pkg", "node_modules")
+	if err := os.MkdirAll(sibling, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sibling, "y.js"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if targets, _ := recoveryTargets(storage, now); len(targets["trees"]) != 1 || targets["trees"][0].Authorization.Decision != recovery.DecisionCompact {
+		t.Fatalf("unpinned recovery did not plan compaction: %+v", targets)
+	}
+	if err := os.WriteFile(filepath.Join(f.recovery, "node_modules", "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	targets, warnings := recoveryTargets(storage, now)
+	if len(targets["trees"]) != 1 || targets["trees"][0].Scope != storageplan.ScopeRecoveryArtifact || targets["trees"][0].Path != sibling || targets["trees"][0].Authorization.Decision != recovery.DecisionStrip {
+		t.Fatalf("pinned artifact did not withhold compaction or the sibling strip was lost: %+v", targets)
+	}
+	if len(warnings) != 1 || warnings[0].Code != "recovery_protected" || warnings[0].Details["artifacts"] != 1 || warnings[0].Details["compaction_withheld"] != 1 || warnings[0].Details["recoveries"] != 0 {
+		t.Fatalf("withheld compaction was not reported: %+v", warnings)
+	}
+	if markers, _ := warnings[0].Details["markers"].([]string); len(markers) != 1 || markers[0] != "DISK_SPACE_KEEP" {
+		t.Fatalf("marker names = %#v", warnings[0].Details["markers"])
+	}
+}
+
+// An artifact probe that fails is neither a pin nor a clearance: the
+// recovery is left wholly unplanned and the gap is reported.
+func TestRecoveryArtifactProbeFailureLeavesCompactableRecoveryUnplanned(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission bits do not deny root")
+	}
+	f, storage, _ := pinnedCompactable(t)
+	artifact := filepath.Join(f.recovery, "node_modules")
+	// Without search permission the marker inside cannot be looked up.
+	if err := os.Chmod(artifact, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(artifact, 0o755) })
+	targets, warnings := recoveryTargets(storage, time.Now())
+	if len(targets["trees"]) != 0 {
+		t.Fatalf("recovery with an unprobed artifact was planned: %+v", targets)
+	}
+	if len(warnings) != 1 || warnings[0].Code != "recovery_compaction_incomplete" || !strings.Contains(warnings[0].Details["reason"].(string), "recovery artifact protection could not be checked for "+artifact) {
+		t.Fatalf("probe failure was not reported as incomplete planning: %+v", warnings)
+	}
+}
+
+// A marker written on an artifact after planning refuses the compaction at
+// apply and leaves the recovery in place.
+func TestRecoveryArtifactMarkerRefusesPlannedCompaction(t *testing.T) {
+	f, storage, _ := pinnedCompactable(t)
+	now := time.Now()
+	targets, _ := recoveryTargets(storage, now)
+	if len(targets["trees"]) != 1 || targets["trees"][0].Authorization.Decision != recovery.DecisionCompact {
+		t.Fatalf("unpinned recovery did not plan compaction: %+v", targets)
+	}
+	target := targets["trees"][0]
+	artifact := storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{target.Authorization}}
+	action := storageplan.Action{Class: "trees", Path: target.Path, CandidateRoot: target.Path, Scope: target.Scope}
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	current := config.Source{Storage: storage}
+	if v := a.recoveryApplyVerdict(context.Background(), current, artifact, action); !v.safe {
+		t.Fatalf("unpinned compaction refused: %+v", v)
+	}
+	if err := os.WriteFile(filepath.Join(f.recovery, "node_modules", "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := a.recoveryApplyVerdict(context.Background(), current, artifact, action); v.safe || !strings.Contains(v.reason, "protect_marker:DISK_SPACE_KEEP") {
+		t.Fatalf("pinned artifact passed the compaction recheck: %+v", v)
+	}
+	if _, err := os.Stat(filepath.Join(f.recovery, "node_modules", "d", "i.js")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The final pre-removal check probes the artifacts at their quarantined
+// paths; a pin there refuses and the tree is moved back intact.
+func TestRecoveryArtifactMarkerRefusesQuarantinedCompaction(t *testing.T) {
+	f, _, class := pinnedCompactable(t)
+	names := class.Destroy.RecoveryCompaction.RegenerableNames
+	now := time.Now()
+	if err := os.WriteFile(filepath.Join(f.recovery, "node_modules", "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	var probed []string
+	check := a.compactionQuiescent(context.Background(), class, names)
+	err := recovery.Compact(context.Background(), f.recovery, names, now, 24*time.Hour, false, func(path string) error {
+		probed = append(probed, path)
+		return check(path)
+	})
+	if err == nil || !strings.Contains(err.Error(), "protect_marker:DISK_SPACE_KEEP") {
+		t.Fatalf("pinned quarantined artifact did not refuse compaction: %v", err)
+	}
+	if len(probed) != 1 || filepath.Base(probed[0]) != recovery.CompactingName {
+		t.Fatalf("final check did not run on the quarantined tree: %v", probed)
+	}
+	if _, err := os.Stat(filepath.Join(f.recovery, "node_modules", "d", "i.js")); err != nil {
+		t.Fatalf("refused compaction did not move the tree back: %v", err)
+	}
+	if _, err := os.Lstat(probed[0]); !os.IsNotExist(err) {
+		t.Fatalf("quarantine left behind: %v", err)
+	}
+}
+
+// A pin found on one artifact is reported even when a sibling's probe fails:
+// the recovery stays unplanned, the failure is a planning gap, and the known
+// keep still names its marker.
+func TestRecoveryArtifactPinSurvivesSiblingProbeFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission bits do not deny root")
+	}
+	f, storage, _ := pinnedCompactable(t)
+	if err := os.WriteFile(filepath.Join(f.recovery, "node_modules", "DISK_SPACE_KEEP"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sibling := filepath.Join(f.recovery, "pkg", "node_modules")
+	if err := os.MkdirAll(sibling, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sibling, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sibling, 0o755) })
+	targets, warnings := recoveryTargets(storage, time.Now())
+	if len(targets["trees"]) != 0 {
+		t.Fatalf("recovery with an unprobed artifact was planned: %+v", targets)
+	}
+	var incomplete, protected *contract.Message
+	for i := range warnings {
+		switch warnings[i].Code {
+		case "recovery_compaction_incomplete":
+			incomplete = &warnings[i]
+		case "recovery_protected":
+			protected = &warnings[i]
+		}
+	}
+	if incomplete == nil || !strings.Contains(incomplete.Details["reason"].(string), "recovery artifact protection could not be checked for "+sibling) {
+		t.Fatalf("sibling probe failure was not reported: %+v", warnings)
+	}
+	if protected == nil || protected.Details["artifacts"] != 1 || protected.Details["compaction_withheld"] != 1 {
+		t.Fatalf("found pin was not reported: %+v", warnings)
+	}
+	if markers, _ := protected.Details["markers"].([]string); len(markers) != 1 || markers[0] != "DISK_SPACE_KEEP" {
+		t.Fatalf("marker names = %#v", protected.Details["markers"])
 	}
 }

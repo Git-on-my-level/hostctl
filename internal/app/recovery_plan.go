@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
 	"hostctl/internal/recovery"
+	storageeval "hostctl/internal/storage/eval"
 	storageplan "hostctl/internal/storage/plan"
 )
 
@@ -71,6 +74,8 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 		}
 		var unproven []map[string]string
 		unprovenCount, tooNew := 0, 0
+		protectedRecoveries, protectedArtifacts, compactionWithheld := 0, 0, 0
+		protectedMarkers := map[string]bool{}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		recoveries, malformed, err := recovery.Enumerate(ctx, class.Destroy.SalvageRoot)
 		if err != nil {
@@ -95,6 +100,18 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 			maxAge = time.Duration(review.EffectiveDecisionMaxAgeHours()) * time.Hour
 		}
 		for _, rec := range recoveries {
+			// A failed probe did not look, so it is reported as incomplete
+			// planning; a marker it found is an intentional keep.
+			marker, err := storageeval.ProtectionMarkerWithin(ctx, rec.Path, class.Destroy.SalvageRoot, class)
+			if err != nil {
+				warn("recovery protection could not be checked for " + rec.Path + ": " + err.Error())
+				continue
+			}
+			if marker != "" {
+				protectedRecoveries++
+				protectedMarkers[marker] = true
+				continue
+			}
 			live, err := recovery.Bind(ctx, rec.Path)
 			if err != nil {
 				if policy.Review == nil {
@@ -113,7 +130,41 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 					continue
 				}
 			}
-			if policy.CompactAfterHours > 0 {
+			// Every regenerable artifact is probed before compaction is
+			// considered: compaction deletes them with the tree, so a pin on
+			// any one withholds it, exactly as the pin withholds that strip.
+			regenerable, err := recovery.Regenerable(ctx, rec.Path, policy.RegenerableNames)
+			if err != nil {
+				warn("regenerable artifacts could not be listed for " + rec.Path + ": " + err.Error())
+				continue
+			}
+			pins := make([]string, len(regenerable))
+			probeFailed, pinned := false, false
+			for i, path := range regenerable {
+				marker, err := storageeval.ProtectionMarkerWithin(ctx, path, class.Destroy.SalvageRoot, class)
+				if err != nil {
+					warn("recovery artifact protection could not be checked for " + path + ": " + err.Error())
+					probeFailed = true
+					pins[i] = probeFailedPin
+					continue
+				}
+				pins[i] = marker
+				if marker != "" {
+					// Recorded now, so a sibling's failed probe below cannot
+					// hide a pin that was found.
+					pinned = true
+					protectedArtifacts++
+					protectedMarkers[marker] = true
+				}
+			}
+			if pinned && policy.CompactAfterHours > 0 {
+				compactionWithheld++
+			}
+			if probeFailed && policy.CompactAfterHours > 0 {
+				// Neither pinned nor clear: nothing is planned for it.
+				continue
+			}
+			if policy.CompactAfterHours > 0 && !pinned {
 				// The prescription releases a recovery its bundle provably
 				// covers; regenerable artifacts go with the tree, so no strip
 				// is planned beside it. A recovery the proof refuses falls
@@ -138,18 +189,19 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 					}
 				}
 			}
-			regenerable, err := recovery.Regenerable(ctx, rec.Path, policy.RegenerableNames)
-			if err != nil {
-				warn("regenerable artifacts could not be listed for " + rec.Path + ": " + err.Error())
-				continue
-			}
-			for _, path := range regenerable {
+			for i, path := range regenerable {
+				if pins[i] != "" { // pinned (counted above) or unprobed
+					continue
+				}
 				targets[name] = append(targets[name], storageplan.RecoveryTarget{Path: path, Scope: storageplan.ScopeRecoveryArtifact, Authorization: storageplan.RecoveryAuthorization{
 					Class: name, Recovery: rec.Path, Decision: recovery.DecisionStrip, DecidedBy: recovery.PrescriptionDecider, DecidedAt: now.UTC().Format(time.RFC3339), StateDigest: live.StateDigest,
 				}})
 			}
 		}
 		cancel()
+		if protectedRecoveries+protectedArtifacts > 0 {
+			warnings = append(warnings, contract.Warn("recovery_protected", "keep markers excluded retained recoveries or their artifacts from planning", map[string]any{"class": name, "recoveries": protectedRecoveries, "artifacts": protectedArtifacts, "compaction_withheld": compactionWithheld, "markers": slices.Sorted(maps.Keys(protectedMarkers))}))
+		}
 		if unprovenCount > 0 {
 			warnings = append(warnings, contract.Warn("recovery_compaction_incomplete", "retained recoveries were kept: the compaction proof refused them (their regenerable artifacts are still planned) or they could not be bound (nothing is planned for them)", map[string]any{"class": name, "unproven": unprovenCount, "too_new": tooNew, "samples": unproven}))
 		}
@@ -160,3 +212,7 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 // maxUnprovenSamples bounds the recoveries a recovery_compaction_incomplete
 // warning names; its count is always complete.
 const maxUnprovenSamples = 5
+
+// probeFailedPin stands for an artifact whose keep-marker probe failed; no
+// marker name can contain a NUL.
+const probeFailedPin = "\x00"

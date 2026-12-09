@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hostctl/internal/removalrefusal"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,6 +78,24 @@ func removeDelivered(ctx context.Context, path string, opts SalvageOptions, capt
 	}
 	if answer := vcsgit.JudgedPrivateStateContext(ctx, reg); answer.Verdict != vcsgit.Yes {
 		return "", errors.New(answer.Reason)
+	}
+	// Git refuses a worktree carrying per-worktree submodule state. Its
+	// release proof reads each module's remotes live, so it runs here, read
+	// only, before every later gate: host claims and completion
+	// (BeforeRemove), the HEAD pin and the final local content and activity
+	// checks all follow it, and no remote IO separates them from deletion.
+	// BeforeRemove cannot instead be repeated after the refusal: its private
+	// state probe rejects the HEAD.lock held from here on. Release itself
+	// still happens only after Git refuses for submodules alone.
+	var release *SubmoduleRelease
+	proofErr := errors.New("no per-worktree submodule state was present when the proof ran")
+	if hasSubmoduleState(reg.AdminDir, path) {
+		release, proofErr = PrepareSubmoduleReleaseContext(ctx, path)
+		if opts.afterSubmoduleProof != nil {
+			if err := opts.afterSubmoduleProof(path); err != nil {
+				return "", err
+			}
+		}
 	}
 	if opts.BeforeRemove != nil {
 		if err := opts.BeforeRemove(ctx, path); err != nil {
@@ -168,11 +187,44 @@ func removeDelivered(ctx context.Context, path string, opts SalvageOptions, capt
 	if err := ctx.Err(); err != nil {
 		return pin, err
 	}
-	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), nativeRemovalTimeout(ctx), gittool.Path, gittool.ReadArgs("--git-dir", reg.RepositoryDir, "worktree", "remove", "--", path)...)
+	removeArgs := gittool.ReadArgs("--git-dir", reg.RepositoryDir, "worktree", "remove", "--", path)
+	out, err := boundedexec.Run(ctx, "", nativeWorktreeEnv(), nativeRemovalTimeout(ctx), gittool.Path, removeArgs...)
+	if err == nil {
+		return pin, nil
+	}
+	refused := fmt.Errorf("non-force worktree removal refused: %w\n%s", err, strings.TrimSpace(string(out)))
+	if !IsSubmoduleRefusal(out, err) {
+		return pin, nativeRemovalFailure(refused)
+	}
+	// Git refused only because the tree carries submodules, before touching
+	// anything. Release the state proven regenerable above, then ask Git once
+	// more without force. A failed proof leaves the original refusal standing.
+	if release == nil {
+		return pin, nativeRemovalFailure(fmt.Errorf("%w\nsubmodule release withheld, nothing changed: %v", refused, proofErr))
+	}
+	if mutated, err := release.Release(ctx); err != nil {
+		if !mutated {
+			return pin, nativeRemovalFailure(fmt.Errorf("%w\nsubmodule release withheld, nothing changed: %v", refused, err))
+		}
+		return pin, submoduleReleaseIncomplete(err)
+	}
+	out, err = boundedexec.Run(ctx, "", nativeWorktreeEnv(), nativeRemovalTimeout(ctx), gittool.Path, removeArgs...)
 	if err != nil {
-		return pin, nativeRemovalFailure(fmt.Errorf("non-force worktree removal refused: %w\n%s", err, strings.TrimSpace(string(out))))
+		return pin, nativeRemovalFailureCode("git_worktree_remove_refused_after_submodule_release", fmt.Errorf("non-force worktree removal refused after submodule release; %s: %w\n%s", submoduleReleasedState, err, strings.TrimSpace(string(out))))
 	}
 	return pin, nil
+}
+
+// hasSubmoduleState reports whether Git may refuse removal for submodules:
+// a per-worktree module store or a submodule declaration exists. A probe
+// error counts as present, so the proof runs and decides.
+func hasSubmoduleState(admin, path string) bool {
+	for _, candidate := range []string{filepath.Join(admin, "modules"), filepath.Join(path, ".gitmodules")} {
+		if _, err := os.Lstat(candidate); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
 
 // RemoveLinkedDeliveredContext deletes only a delivered status-clean tree.
