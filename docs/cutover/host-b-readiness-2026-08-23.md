@@ -1,6 +1,7 @@
 # Host B storage-authority readiness — 2026-08-23
 
-Evidence: `docs/comparison/m5-mbp-m1-20260823T182755Z.bundle.json`, recorded
+Evidence: `m5-mbp-m1-20260823T182755Z.bundle.json`, kept with Host B's
+comparison evidence in its private config repository, recorded
 from committed recipe `c08cb9b` with behaviour binary `d3a4888` and clean
 prescription commit `bbecc1d`. The bundle is complete and its structural and
 per-class candidate windows held.

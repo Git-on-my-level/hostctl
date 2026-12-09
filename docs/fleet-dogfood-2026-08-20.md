@@ -90,4 +90,5 @@ of which would become one the moment apply exists:
 - **m4-air**: `artifact_names` declares three of the six names the incumbent
   tier-1 reaper matches, so hostctl is blind to `desktop/macos/build` — the exact
   path shape behind the original 2-of-76 incident, and invisible to a coverage
-  floor of 1. See `docs/comparison/m4-air-m1-findings.md`.
+  floor of 1. See `m4-air-m1-findings.md`, kept with this host's comparison
+  evidence in its private config repository.

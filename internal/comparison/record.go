@@ -104,9 +104,8 @@ type Recorder struct {
 	// base name, so the note stays meaningful next to a moved bundle.
 	RawDirName string
 	// ParseIncumbent turns an incumbent dry-run's stdout into a CandidateSet
-	// for class. The class argument is required for a document that covers
-	// several classes at once (macctl); a single-class reaper may ignore it
-	// when it is empty.
+	// for class. The class argument is required by a parser whose incumbent
+	// does not imply one; a single-class reaper may ignore it when it is empty.
 	ParseIncumbent func(parser, class string, stdout []byte) (CandidateSet, error)
 	// ParseFreeBytes turns the incumbent free-space reporter's stdout into a
 	// byte count.
@@ -798,9 +797,8 @@ func PlanCandidateSet(result json.RawMessage, class string) (CandidateSet, error
 	// itself and every descendant, while the incumbent parsers yield the
 	// candidate the incumbent named. Comparing the two populations produced
 	// unreadable hostctl-only and coverage figures for every class whose
-	// candidates are directories -- recorded in
-	// docs/comparison/m5-mbp-m1-findings.md as the finding that motivated
-	// carrying candidate_root in the plan at all.
+	// candidates are directories -- recorded in a real-host comparison finding
+	// as what motivated carrying candidate_root in the plan at all.
 	seen := map[string]bool{}
 	for _, action := range plan.Actions {
 		if action.Class != class {

@@ -2,14 +2,14 @@
 // the comparison.CandidateSet shape, so that the incumbent authority for disk
 // cleanup and hostctl can be held against the same yardstick.
 //
-// Two dialects are registered. The m4-air reaper scripts print one class per
-// invocation as text; macctl cleanup plan --json emits one document covering
-// every requested class. The incumbents are the authority, not this package:
+// The registered dialects are a family of single-class reaper scripts that
+// print text, and Git's own count-objects report. The incumbents are the
+// authority, not this package:
 // their print formats are the interface, and every field below is derived from
 // what they actually emit rather than from what hostctl wishes they emitted.
 // Where an incumbent simply does not say something -- tier3 stops naming
-// entries after 40, macctl's plan lists reclaim candidates rather than a
-// discovered-minus-eligible walk -- that gap is recorded as a note or a
+// entries after 40, tier2 omits the worktrees its gates withhold -- that gap
+// is recorded as a note or a
 // truncation reason, never smoothed over. Every parse failure returns an error
 // and a zero CandidateSet is never returned as if it were an observation,
 // because "0 eligible" quietly accepted from a tool that actually failed is the
@@ -175,14 +175,13 @@ const statsFieldCount = 7
 // Parse turns one incumbent dry-run's stdout into the normalized observation
 // for class.
 //
-// class is the storage class under comparison. The m4-air reapers already
-// belong to one class, so class may be empty and is then taken from the
-// parser; a non-empty value that disagrees with the reaper is an error, not a
-// silent override. macctl's document covers several classes at once, so class
-// is required there and selects the candidates that belong to it.
+// class is the storage class under comparison. The reapers already belong to
+// one class, so class may be empty and is then taken from the parser; a
+// non-empty value that disagrees with the reaper is an error, not a silent
+// override. Git's report belongs to no class, so class is required there.
 //
 // It fails closed: an unknown id, a missing or unreadable header, a STATS line
-// that does not parse, a macctl document that is not JSON, or any count that
+// that does not parse, or any count that
 // contradicts the enumerated list is an error. The returned CandidateSet is
 // only ever meaningful when err is nil.
 func Parse(id, class string, stdout []byte) (comparison.CandidateSet, error) {
