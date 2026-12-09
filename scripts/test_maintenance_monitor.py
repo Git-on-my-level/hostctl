@@ -550,3 +550,15 @@ class AdmissionSkipTests(unittest.TestCase):
         faults, evidence = monitor._admission_observation("whole_host", row, datetime.fromtimestamp(now-100, timezone.utc).isoformat(), now, True)
         self.assertEqual(faults, [])
         self.assertEqual(evidence["outcome"], "skipped")
+
+    def test_sustained_lock_contention_skips_fault(self):
+        now = 1800000000
+        at = datetime.fromtimestamp(now-1, timezone.utc).isoformat()
+        receipt = datetime.fromtimestamp(now-100, timezone.utc).isoformat()
+        for skips, want in ((2, []), (3, ["whole_host:admission_lock_starved"])):
+            row = dict(admission_verified=True, admission=dict(
+                outcome="skipped", code="storage_auto_lock_contended", started_at=at, completed_at=at,
+                consecutive_lock_skips=skips))
+            faults, evidence = monitor._admission_observation("whole_host", row, receipt, now, True)
+            self.assertEqual(faults, want)
+            self.assertEqual(evidence["consecutive_lock_skips"], skips)

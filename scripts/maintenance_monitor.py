@@ -103,6 +103,9 @@ def _scope_evidence(rows, now):
     return evidence
 
 
+LOCK_STARVED_AFTER = 3
+
+
 def _safe_admission_code(value):
     if isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,127}", value):
         return value
@@ -127,9 +130,17 @@ def _admission_observation(label, row, completed_at, now, enabled):
         "completed_at": admission.get("completed_at"),
     }
     faults = []
+    # Contention skips exit 0 but are counted by hostctl; a sustained streak
+    # (hostctl's LockStarvedAfter, also storage doctor's threshold) means no
+    # admitted run is happening. A single skip remains a normal race.
+    skips = admission.get("consecutive_lock_skips")
+    if isinstance(skips, int) and not isinstance(skips, bool):
+        evidence["consecutive_lock_skips"] = skips
+        if skips >= LOCK_STARVED_AFTER:
+            faults.append(label + ":admission_lock_starved")
     started = stamp(admission.get("started_at"))
     if started is None:
-        return [label + ":admission_invalid_time"], evidence
+        return faults + [label + ":admission_invalid_time"], evidence
     if outcome in ("admitted", "refused", "skipped"):
         completed = stamp(admission.get("completed_at"))
         if completed is None or completed < started or completed > now:

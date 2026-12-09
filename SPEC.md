@@ -584,7 +584,9 @@ are released by the kernel on process death. A read-only command never creates
 the inode; if it is absent, consistency-sensitive commands fail and context
 reports the installation defect. The default is no waiting. Lock contention or
 a lock timeout is a reported refusal, including holder metadata when safely
-available. This lock only coordinates hostctl. It is not the safety argument
+available. Unattended `storage auto` is the one bounded exception: it polls the
+same inode with capped backoff for at most three minutes, below the shortest
+admissible supervisor interval, and cancels that wait on SIGINT or SIGTERM. This lock only coordinates hostctl. It is not the safety argument
 against other writers — those are excluded by nothing hostctl controls, which is
 why every action re-derives its gates immediately before acting (§6). What the
 lock cannot provide is a single decider: hostctl MUST NOT apply a class while
@@ -3877,9 +3879,34 @@ the next acquires it and recomputes all gates. No progress or refusal stops the
 cleanup loop. At or above goal the next action is `hourly`; the prescribed
 supervisor cadence remains unchanged.
 An expired-only, unmutated automatic plan may trigger one fresh invocation; its
-artifact is never renewed. Every other refusal stops. A held storage lock yields
-exit 0, `outcome: skipped`, `reason: already running`, and a completed `skipped`
-admission receipt; it cannot refresh the maintenance execution receipt.
+artifact is never renewed. Every other refusal stops. A storage lock still held
+when that bounded wait ends yields exit 0, `outcome: skipped`, `reason: already
+running`, `limits.limited` with reason `storage_lock_wait_deadline`, a
+`storage_auto_lock_contended` warning, and `lock_wait` evidence (time waited,
+deadline, attempts, holder mode from one non-blocking shared probe, and holder
+identity always `unknown`: flock exposes none and hostctl never guesses one).
+Its admission receipt completes as `skipped` with code
+`storage_auto_lock_contended`. The receipt's on-disk shape is unchanged, so a
+rolled-back release still decodes it; a present receipt this build cannot decode
+is replaced as no readable latest evidence, while I/O, ownership and permission
+faults stay fatal. Contention is aggregated per scope in a sibling lock-skip
+streak file, written only under the short admission lock and independent of
+which attempt owns the latest receipt: an attempt that acquires the storage lock
+resets `consecutive_lock_skips` and sets `last_admitted_at` at that moment, before
+any cleanup (failure to record it refuses with exit 5); a contention skip
+increments it, records its `lock_wait`, and is not counted when an admission was
+recorded at or after that skip's own attempt began. Interruptions and other
+refusals leave it unchanged; an undecodable streak is replaced and marked
+`replaced_unreadable_at`. Observers (`storage activity`) see the streak overlaid
+on the admission row. A skip cannot refresh the maintenance execution receipt,
+so it never refreshes freshness or clears begun-but-unfinished evidence. Storage
+doctor reports `storage_auto_lock_starved` once the unscoped streak reaches
+three: critical while an unattended unit is prescribed and the newest skip is
+inside the freshness window, information otherwise; a present but unreadable
+streak is the warning `storage_auto_lock_streak_unreadable`. A missing admitted
+run within the freshness window remains `storage_maintenance_unhealthy`. A
+signal during the wait exits 5 with `storage_lock_wait_interrupted` and a
+`refused` admission.
 
 Each automatic invocation appends a durable loop-standard JSONL receipt
 alongside its scoped maintenance receipt (`<receipt>.receipts.jsonl`). It records
@@ -3922,7 +3949,8 @@ enrollment record when launchd has no loaded unit, including after interrupted
 bootout. Installation bootstraps that unit directly and retries a transient
 bootstrap failure once, so an idempotent retry can recover it. It takes the existing storage lock
 before reload and refuses active jobs. A verification kickstart of storage-auto
-therefore skips while the installer holds that lock. `launchctl print` must show
+therefore waits, bounded, while the installer holds that lock; it runs once the
+installer releases it, or records a contention skip at its deadline. `launchctl print` must show
 a running process or a completed successful spawn, with no spawn/LWCR failure,
 before installation reports success. Failure is loud; an idempotent retry also
 performs this verification. System-owned units still require their incumbent
