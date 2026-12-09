@@ -48,10 +48,16 @@ type Adapter struct {
 	DirectoryProbeTimeout time.Duration
 	AllocUnit             func(string) (int64, error)
 	RootDevice            func(string) (string, error)
+	// OpenHandleProbe replaces the lsof open-handle probe when non-nil. It is
+	// the one platform-specific gate in the apply safety conjunction: the git,
+	// tracked-content, ignored-content, credential and worktree gates below it
+	// are platform-neutral, so another adapter reuses them by supplying only
+	// this probe. It must fail closed exactly as the lsof probe does.
+	OpenHandleProbe func(ctx context.Context, path string, directory bool) model.ApplySafety
 }
 
 func New() *Adapter {
-	a := &Adapter{Runner: ExecRunner{}, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: executableToolProbe, Now: time.Now, Timeout: 30 * time.Second, DirectoryProbeTimeout: 60 * time.Second, AllocUnit: statfsAllocationUnit, RootDevice: statfsRootDevice}
+	a := &Adapter{Runner: ExecRunner{}, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: ExecutableToolProbe, Now: time.Now, Timeout: 30 * time.Second, DirectoryProbeTimeout: 60 * time.Second, AllocUnit: statfsAllocationUnit, RootDevice: statfsRootDevice}
 	if runtime.GOOS == "darwin" {
 		a.processClaims = procclaims.ScanDarwin
 	}
