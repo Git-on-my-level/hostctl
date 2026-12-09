@@ -18,7 +18,7 @@ import (
 func hasAutoJudgment(s *config.Storage) bool {
 	if s != nil {
 		for _, c := range s.Classes {
-			if c.Eligibility == "auto" && c.Judgment != nil {
+			if c.Eligibility == "auto" && c.Judgment != nil && !c.EphemeralReclaim() {
 				return true
 			}
 		}
@@ -153,7 +153,7 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	}
 	names := []string{}
 	for n, c := range storage.Classes {
-		if c.Judgment != nil {
+		if c.Judgment != nil && !c.EphemeralReclaim() {
 			names = append(names, n)
 		}
 	}
@@ -556,7 +556,7 @@ func (a *App) addJudgmentHealth(result map[string]any, source config.Source, rep
 	has := false
 	names := []string{}
 	for n, c := range source.Storage.Classes {
-		if c.Judgment != nil {
+		if c.Judgment != nil && !c.EphemeralReclaim() {
 			names = append(names, n)
 		}
 	}

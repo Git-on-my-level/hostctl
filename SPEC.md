@@ -393,6 +393,14 @@ any residual per-entry expansion (administrative gitdirs, and older plans). It
 is not the primary way directory candidates become units.
 
 Ordinary exact-target apply measurement uses a 30-second operation window.
+Generic directory-unit removal opens each directory relative to its parent
+descriptor without following symlinks. It unlinks symlink entries and refuses
+a device boundary or, on Linux, a changed or unverifiable mount ID. On a permission error it
+may grant the owner mode `0700` on a directory within the authorized tree and
+retry the failing operation once. It never changes ancestor permissions outside
+the tree. Native worktree removal and retained-recovery removal keep their
+own authorities and gates.
+
 A directory unit's recursive measurement and recursive removal receive
 distinct windows, each independently capped by the remaining frozen-plan apply
 deadline (`expires_at`) rather than sharing one 30-second context. Ordinary
@@ -1351,6 +1359,35 @@ Adapter constraints that MUST be reported rather than assumed:
   closed. `lsof +D` is directory-only and emits a usage error on a regular file;
   an adapter that reads that as "in use" will silently do nothing.
 
+The in-use gate includes process working directories and explicit build paths
+in supported argv options and Cargo target variables. A reference claims its
+exact path and the candidate trees enclosing that path. A working directory
+above a candidate does not claim the candidate. Linux reads procfs and retains
+its root and file-descriptor checks. Darwin checks processes with the caller's
+effective user (all users for a privileged caller) alongside the existing
+`lsof` gate. Unreadable in-scope metadata refuses the target. A known build
+tool under a different effective user or a Cargo tool with a redacted launch
+environment makes the verdict indeterminate.
+The probe never scans the candidate tree for build targets.
+
+Storage history records pre-cleanup capacity and any class sizes already
+measured during a locked automatic evaluation. A frozen-plan apply records
+capacity because it does not evaluate whole classes. State is atomically
+replaced in the owner-only runtime directory. It keeps one observation per UTC
+hour for the last 48 hours, then one per UTC day through 120 days. Where a
+bucket has multiple observations, broader class coverage takes precedence.
+
+`storage status` and `storage doctor` read this history without updating it.
+They report observed class bytes and compare complete observations with matching
+selectors over a 12–48 hour window nearest one day. Advisory anomalies flag at
+least 5 GiB/day of class growth, at least 2 GiB/day with a doubling from a
+positive baseline, or at least
+20 GiB/day of lost free space. A time-to-full estimate requires at least a day
+of comparable capacity and two declining intervals of at least six hours each.
+The estimate assumes the measured net burn continues. Missing or stale history,
+partial class observations and unreadable state remain distinguishable in the
+result and cannot authorise action.
+
 The storage instance of §1's first invariant: a handler removes only content
 that is shown to be non-unique — recoverable elsewhere, a verified copy, or
 generated — or that a reviewed prescription declares disposable because it is
@@ -1592,7 +1629,34 @@ derived from a single implementation, which is the costume failure §3 forbids.
 `destroy.artifact_names` is required when and only when scope is `artifacts`,
 and names the destroyable descendants of a retained candidate.
 
-**Discovery: roots scan, registry confirms.** Scope remains enumerable roots
+**Ephemeral TTL reclaim.** A whole-worktree class can explicitly set
+`destroy.ephemeral_ttl_reclaim: true` with self age, `salvage: patch`, and a
+salvage root outside the reclaim roots. This policy uses the selected normal or
+critical age floor and the current claims and process activity, with
+`DISK_SPACE_KEEP` protecting both the worktree and descendants of a marked
+ancestor. It does not consult judgment or remote completion. The plan
+contains one directory action per candidate. Apply rechecks those gates
+immediately before removing the exact tree. An unregistered directory can
+participate if it still carries a non-submodule Git file.
+
+A clean checkout whose HEAD is contained in a local remote-tracking ref needs
+no archive. Otherwise the remover publishes a manifest, a Git patch (bounded
+to 4 MiB), and up to 16 MiB and 1,024 files of regular non-generated untracked
+content. It pins HEAD in the local repository when possible, records capture
+omissions in the manifest, and removes the original directory without retaining
+a worktree copy. A patch-only archive depends on the shared repository for
+the base commit. The separate `recovery_compaction.disposable_ignored` option
+allows compaction of previously retained copies to discard ignored content
+while still verifying the tracked patch and untracked snapshot and preserving
+the necessary commit refs.
+
+A storage root with `optional: true`, or a root in a class with a
+`coverage.allow_no_matches` exception, reports `absent_allowed` on ENOENT.
+Other filesystem errors and coverage floors retain their existing effect.
+Linked and staged discovery exclude submodule Git files and stop looking for
+worktree roots once they have found a worktree.
+
+**Discovery: roots scan, registry confirms.** For standard reclaim, scope remains enumerable roots
 (§10.1). The version-control registry MUST NOT be the scope: a registry is
 computed, unbounded, and cannot be reviewed in advance. Discovery scans the
 configured roots; the registry then confirms each candidate. The two disagree in
@@ -3022,9 +3086,12 @@ non-group/world-writable parent identity. A collision with any non-symlink or
 an `indeterminate` observation refuses only that reference, subject to the
 parent safety check. If an absent symlink target's immediate parent returns
 `ENOENT` from `lstat`, planning defers that reference with state
-`parent_missing` and the immediate parent in the refusal's `parent_path`. The plan
-records each refusal by reference name, exact target path and state in the
-additive optional `refusals` member, counts it as deferred, emits
+`parent_missing` and copies the observation's first unresolvable ancestor to
+the refusal's `parent_path`. If planning detects the missing parent after an
+observation without that evidence, it records the immediate parent. Readers
+accept the immediate parent or any of its ancestors. The plan records each
+refusal by reference name, exact target path and state in the additive optional
+`refusals` member, counts it as deferred, emits
 `managed_file_reference_refused`, and exits partial (`3`) with `ok: false`. The
 member is omitted when empty, so plans without refusals retain their previous
 canonical bytes and digest. Refused targets have no actions and MUST NOT be
@@ -3241,11 +3308,14 @@ unenrolled host. A host with a managed source but no prescription of its own is
 compatible. Absent or locked credentials do not fail this check.
 
 The installer stages a candidate at an immutable path, runs that candidate's
-`install check`, and activates the symlink only after a proven compatible
-result. `--plan` runs the same check read-only and creates nothing. A candidate
-that lacks the command cannot prove compatibility and MUST NOT be activated.
-There is no latest-pull or bypass flag. A refused candidate leaves the current
-symlink, previous-binary evidence, and every lock inode unchanged.
+`install check`, and atomically activates the candidate only after a proven
+compatible result. Darwin installs a regular executable at the stable launcher
+path for path-based privacy permissions. Linux activates a symlink to the
+immutable candidate. `--plan` runs the same check read-only and creates nothing.
+A candidate that lacks the command cannot prove compatibility and MUST NOT be
+activated. There is no latest-pull or bypass flag. A refused candidate leaves
+the current executable, previous-binary evidence, and every lock inode
+unchanged.
 
 `status` and `inventory` are read-only and attributes-only. `doctor` is
 `local_operational_write` because references configured for non-interactive

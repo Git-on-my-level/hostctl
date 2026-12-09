@@ -293,6 +293,21 @@ func (a *Adapter) applyCapability(now time.Time) contract.Capability {
 	state := a.probeApplyTools()
 	constraints := applyBaselineConstraints()
 	constraints["apply_probe_tools"] = constraint([]string{"/usr/sbin/lsof", "/usr/bin/git"}, "probe", state.evidence, "direct")
+	if state.status == "supported" && a.processClaims != nil {
+		ctx, cancel := a.probeContext()
+		_, err := a.processClaims(ctx, "")
+		timedOut := ctx.Err() != nil
+		cancel()
+		if timedOut || err != nil {
+			state.status, state.executable = "unavailable", false
+			state.probeState, state.reason = "failed", "process_metadata_incomplete"
+			if timedOut {
+				state.probeState, state.reason = "timeout", "process_metadata_timeout"
+			}
+			state.evidence = "darwin-native-process-claims@1"
+			constraints["open_handle_probe"] = contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
+		}
+	}
 	if state.status != "supported" {
 		constraints["availability_reason"] = constraint(state.reason, "probe", state.evidence, "direct")
 	}
@@ -307,11 +322,11 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 		"target_identity":     impl("lstat_device_inode", "darwin-apfs-target-identity@2"),
 		"filesystem_boundary": impl("lstat_device", "darwin-apfs-filesystem-boundary@2"),
 		"open_handle_probe": impl(map[string]any{
-			"mechanism":       "lsof_exact_name_for_file_and_recursive_+D_for_directory",
+			"mechanism":       "lsof_exact_or_recursive_plus_own_user_native_cwd_argv_build_env",
 			"file_scope":      "exact_path",
 			"directory_scope": "whole_subtree",
 			"failure_mode":    "closed",
-		}, "darwin-lsof-open-handle@1"),
+		}, "darwin-lsof-open-handle@2"),
 		"tracked_content_probe": impl(map[string]any{
 			"mechanism":    "git_ls-files_literal_pathspec_nul",
 			"scope":        "exact_path_or_whole_subtree",
@@ -768,6 +783,18 @@ func (a *Adapter) probeOpenHandlesWithContext(ctx context.Context, path string, 
 		}
 		return unsafeApply("open_handle_present", "lsof reported an open handle at or below the exact target")
 	case out.ExitCode == 1 && len(out.Stdout) == 0:
+		if a.processClaims != nil {
+			claimed, err := a.processClaims(ctx, path)
+			if err != nil {
+				if ctx.Err() != nil {
+					return unsafeApply("open_handle_probe_timeout", "process metadata inspection exceeded the open-handle deadline")
+				}
+				return unsafeApply("open_handle_probe_failed", err.Error())
+			}
+			if claimed {
+				return unsafeApply("open_handle_present", "a process working directory or explicit build target is at or below the exact target")
+			}
+		}
 		return model.ApplySafety{Safe: true, Code: "open_handle_probe_clear", Detail: "lsof completed with no open handle"}
 	default:
 		return unsafeApply("open_handle_probe_ambiguous", fmt.Sprintf("lsof returned exit %d with an unexpected output shape", out.ExitCode))

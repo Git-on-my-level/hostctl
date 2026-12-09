@@ -30,35 +30,24 @@ const CompactDecider = "prescription:compact_after_hours"
 // patch cannot carry: a merge, rebase, cherry-pick, revert or bisect.
 var inProgressState = []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"}
 
-// ProveLossless proves that removing rec's worktree loses nothing its bundle
-// and a HEAD pin do not keep. It requires, from live reads:
-//   - the salvage is at least minAge old;
-//   - no merge, rebase, cherry-pick, revert or bisect is in progress, and
-//     the worktree has no per-worktree refs;
-//   - HEAD, the tracked patch, the deleted paths and every untracked file are
-//     exactly what the bundle holds, and the bundle's copies read back;
-//   - every ignored regular file outside a regenerable artifact directory is
-//     in the manifest with the live file's digest, and its bundle copy reads
-//     back. Any other ignored entry (a symlink, socket, nested repository
-//     file or file salvage chose not to copy) keeps the recovery.
-//
-// Any unreadable fact is an error. A nil error is the only proof.
-// ErrTooNew is the proof's only self-clearing refusal: the salvage has not yet
-// reached compact_after_hours.
+// ErrTooNew indicates the salvage has not yet reached compact_after_hours.
 var ErrTooNew = errors.New("salvage is younger than compact_after_hours")
 
-func ProveLossless(ctx context.Context, rec Recovery, regenerableNames []string, now time.Time, minAge time.Duration) error {
-	_, err := proveAt(ctx, rec, regenerableNames, now, minAge)
+// ProveCompaction verifies the retention age, worktree state, and bundle
+// coverage of the tracked patch and untracked files. Ignored files must also
+// be covered unless the prescription explicitly makes them disposable.
+func ProveCompaction(ctx context.Context, rec Recovery, regenerableNames []string, now time.Time, minAge time.Duration, disposableIgnored bool) error {
+	_, err := proveAt(ctx, rec, regenerableNames, now, minAge, disposableIgnored)
 	return err
 }
 
 // maxReflogPins bounds the reflog-only commits one compaction pins.
 const maxReflogPins = 256
 
-// proveAt is ProveLossless for the tree at rec.Path, returning the commits
+// proveAt is ProveCompaction for the tree at rec.Path, returning the commits
 // only the worktree's HEAD reflog reaches. Compaction pins them before the
 // reflog is discarded with the admin directory.
-func proveAt(ctx context.Context, rec Recovery, regenerableNames []string, now time.Time, minAge time.Duration) ([]string, error) {
+func proveAt(ctx context.Context, rec Recovery, regenerableNames []string, now time.Time, minAge time.Duration, disposableIgnored bool) ([]string, error) {
 	if minAge <= 0 {
 		return nil, errors.New("compaction is not prescribed")
 	}
@@ -101,8 +90,10 @@ func proveAt(ctx context.Context, rec Recovery, regenerableNames []string, now t
 	if err := vcs.VerifySalvageCoversContext(ctx, rec.Path, rec.Bundle, rec.Manifest); err != nil {
 		return nil, err
 	}
-	if err := proveIgnoredCovered(ctx, rec, regenerableNames); err != nil {
-		return nil, err
+	if !disposableIgnored {
+		if err := proveIgnoredCovered(ctx, rec, regenerableNames); err != nil {
+			return nil, err
+		}
 	}
 	tips, err := reflogOnlyCommits(ctx, rec.Path)
 	if err != nil {
@@ -293,7 +284,7 @@ func insideAny(path string, dirs map[string]bool) bool {
 // and immediately before removal; apply passes its open-handle probe so a
 // descriptor opened after its earlier check still refuses. What it cannot
 // see is a descriptor opened in the instant between that probe and removal.
-func Compact(ctx context.Context, recovery string, regenerableNames []string, now time.Time, minAge time.Duration, beforeRemove func(string) error) error {
+func Compact(ctx context.Context, recovery string, regenerableNames []string, now time.Time, minAge time.Duration, disposableIgnored bool, beforeRemove func(string) error) error {
 	bundle := filepath.Dir(recovery)
 	rec, ok, err := readBundle(bundle)
 	if err != nil {
@@ -302,8 +293,8 @@ func Compact(ctx context.Context, recovery string, regenerableNames []string, no
 	if !ok || rec.Path != recovery {
 		return errors.New("recovery bundle is not intact; recovery kept")
 	}
-	if _, err := proveAt(ctx, rec, regenerableNames, now, minAge); err != nil {
-		return fmt.Errorf("compaction is not provably lossless; recovery kept: %w", err)
+	if _, err := proveAt(ctx, rec, regenerableNames, now, minAge, disposableIgnored); err != nil {
+		return fmt.Errorf("compaction proof failed; recovery kept: %w", err)
 	}
 	// HEAD first, under its documented name; then whatever else only the
 	// reflog reaches, re-listed now that HEAD is pinned.
@@ -344,7 +335,7 @@ func Compact(ctx context.Context, recovery string, regenerableNames []string, no
 	}
 	moved := rec
 	moved.Path = quarantine
-	again, err := proveAt(ctx, moved, regenerableNames, now, minAge)
+	again, err := proveAt(ctx, moved, regenerableNames, now, minAge, disposableIgnored)
 	if err == nil && len(again) != 0 {
 		err = fmt.Errorf("%d reflog-only commits appeared after pinning", len(again))
 	}

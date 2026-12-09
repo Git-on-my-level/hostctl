@@ -18,6 +18,7 @@ import (
 	"hostctl/internal/recovery"
 	"hostctl/internal/storage/apply"
 	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/vcs/gittool"
 )
 
 // compactable turns the app fixture into a recovery salvage fully covers
@@ -121,7 +122,7 @@ func TestRecoveryCompactVerdictAndDispatch(t *testing.T) {
 		})
 	}
 
-	if err := recovery.Compact(context.Background(), f.recovery, f.class.Destroy.RecoveryReview.RegenerableNames, now, 24*time.Hour, nil); err != nil {
+	if err := recovery.Compact(context.Background(), f.recovery, f.class.Destroy.RecoveryReview.RegenerableNames, now, 24*time.Hour, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(f.recovery); !os.IsNotExist(err) {
@@ -195,7 +196,7 @@ func TestRecoveryCompactionWithoutReview(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := recovery.Compact(context.Background(), f.recovery, f.class.Destroy.RecoveryCompaction.RegenerableNames, now, 24*time.Hour, nil); err != nil {
+	if err := recovery.Compact(context.Background(), f.recovery, f.class.Destroy.RecoveryCompaction.RegenerableNames, now, 24*time.Hour, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(f.recovery); !os.IsNotExist(err) {
@@ -405,5 +406,58 @@ func TestRecoveryCompactionWarningBoundsAndTooNew(t *testing.T) {
 	samples, _ := warnings[0].Details["samples"].([]map[string]string)
 	if warnings[0].Details["unproven"] != 6 || len(samples) != maxUnprovenSamples || warnings[0].Details["too_new"] != 0 {
 		t.Fatalf("details = %+v", warnings[0].Details)
+	}
+}
+
+func TestRecoveryCompactionDisposableIgnoredPlansAndRemovesTree(t *testing.T) {
+	f, storage := compactionOnly(t)
+	now := time.Now().UTC()
+	admin, err := exec.Command(gittool.Path, "-C", f.recovery, "rev-parse", "--git-common-dir").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exclude := filepath.Join(strings.TrimSpace(string(admin)), "info", "exclude")
+	if err := os.WriteFile(exclude, []byte("*.tsbuildinfo\n*.log\n.agent-brief/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"tsconfig.tsbuildinfo", "firestore-debug.log", ".agent-brief/session/.gitignore"} {
+		path := filepath.Join(f.recovery, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("disposable"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	targets, _ := recoveryTargets(storage, now)
+	for _, target := range targets["trees"] {
+		if target.Scope == storageplan.ScopeRecovery {
+			t.Fatal("strict compaction planned a whole recovery with uncovered ignored content")
+		}
+	}
+	f.class.Destroy.RecoveryCompaction.DisposableIgnored = true
+	targets, warnings := recoveryTargets(storage, now)
+	if len(warnings) != 0 || len(targets["trees"]) != 1 || targets["trees"][0].Scope != storageplan.ScopeRecovery {
+		t.Fatalf("targets=%+v warnings=%+v", targets, warnings)
+	}
+	whole := storageplan.Action{Class: "trees", Path: f.recovery, CandidateRoot: f.recovery, Scope: storageplan.ScopeRecovery}
+	artifact := storageplan.Artifact{RecoveryAuthorizations: []storageplan.RecoveryAuthorization{targets["trees"][0].Authorization}}
+	source := config.Source{Storage: storage}
+	a := &App{Now: func() time.Time { return now }, Storage: &openHandleStorage{}}
+	if verdict := a.recoveryApplyVerdict(context.Background(), source, artifact, whole); !verdict.safe {
+		t.Fatalf("apply rejected disposable ignored data: %+v", verdict)
+	}
+	policy, ok := plannedCompaction(source, artifact, whole)
+	if !ok || !policy.DisposableIgnored {
+		t.Fatalf("apply lost the disposable ignored policy: %+v, %t", policy, ok)
+	}
+	if err := recovery.Compact(context.Background(), f.recovery, policy.RegenerableNames, now, 24*time.Hour, policy.DisposableIgnored, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(f.recovery); !os.IsNotExist(err) {
+		t.Fatalf("disposable ignored files kept the tree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(f.recovery), "tracked.patch")); err != nil {
+		t.Fatalf("compaction lost tracked.patch: %v", err)
 	}
 }

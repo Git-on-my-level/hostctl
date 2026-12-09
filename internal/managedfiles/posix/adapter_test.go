@@ -75,3 +75,40 @@ func TestInspectRefusesSourceSymlinkComponent(t *testing.T) {
 		t.Fatalf("observation=%+v", observed)
 	}
 }
+
+func TestInspectMissingParentThroughSymlink(t *testing.T) {
+	root := t.TempDir()
+	content := []byte("document")
+	if err := os.WriteFile(filepath.Join(root, "document"), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "directory"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := &managedconfig.Config{Authorities: map[string]managedconfig.Authority{"docs": {Kind: "directory", Root: root}}}
+	source := managedconfig.Source{Authority: "docs", Path: "document", Kind: "regular_file", SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(content)), MaxBytes: 1024}
+
+	for _, tc := range []struct {
+		name        string
+		destination string
+		want        string
+	}{
+		{"traversable", "directory", filepath.Join(root, "traversable", "nested")},
+		{"dangling", "missing", filepath.Join(root, "dangling")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ancestor := filepath.Join(root, tc.name)
+			if err := os.Symlink(tc.destination, ancestor); err != nil {
+				t.Fatal(err)
+			}
+			reference := managedconfig.Reference{
+				Source: source,
+				Target: managedconfig.Target{Path: filepath.Join(ancestor, "nested", "link"), Kind: "symlink", LinkStyle: "absolute"},
+			}
+			observed := New("test").Inspect(config, reference)
+			if observed.State != "absent" || observed.ParentPath != tc.want {
+				t.Fatalf("observation state=%q parent_path=%q, want absent with parent_path=%q", observed.State, observed.ParentPath, tc.want)
+			}
+		})
+	}
+}

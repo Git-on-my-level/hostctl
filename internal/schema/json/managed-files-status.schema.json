@@ -50,7 +50,7 @@
             "source_bytes": {"type": ["integer", "null"]},
             "observed_link": {"type": ["string", "null"]},
             "indeterminate_by": {"type": ["string", "null"]},
-            "parent_path": {"type": "string", "pattern": "^/", "description": "First unresolvable ancestor of an absent symlink target whose immediate parent returned ENOENT."},
+            "parent_path": {"type": "string", "pattern": "^/", "description": "First unresolvable ancestor of an absent symlink target whose immediate parent returned ENOENT. Planning uses this same path for a parent_missing refusal when the observation provides it."},
             "copy": {"$ref": "#/$defs/copy"}
           }
         }

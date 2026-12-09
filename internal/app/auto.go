@@ -242,6 +242,10 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	goalFreeBytes := gibBytes(storage.CleanupGoalFreeGiB())
 	goalReached := goalFreeBytes > 0 && observation.FreeBytes >= goalFreeBytes
 	reports := map[string]storageeval.Report{}
+	// Publish once, under the storage lock, even if evaluated coverage later
+	// refuses cleanup. The sample describes the pre-cleanup observation.
+	defer func() { recordGrowthHistory(&returned, observation, a.Now(), reports) }()
+
 	var skipped []string
 	if goalReached {
 		// No class was evaluated: freeze an empty plan, keep eligibility as

@@ -102,17 +102,20 @@ type SalvageFile struct {
 
 // SalvageManifest describes what a bundle preserves and where it came from.
 type SalvageManifest struct {
-	Schema      string        `json:"schema"`
-	Worktree    string        `json:"worktree"`
-	Branch      string        `json:"branch"`
-	Head        string        `json:"head"`
-	CreatedAt   string        `json:"created_at"`
-	PatchSHA256 string        `json:"patch_sha256"`
-	PatchSize   int64         `json:"patch_size"`
-	Untracked   []SalvageFile `json:"untracked"`
-	Deleted     []string      `json:"deleted,omitempty"`
-	Ignored     []SalvageFile `json:"ignored,omitempty"`
-	Restore     string        `json:"restore"`
+	Origin       string        `json:"origin,omitempty"`
+	HeadPin      string        `json:"head_pin,omitempty"`
+	CaptureNotes []string      `json:"capture_notes,omitempty"`
+	Schema       string        `json:"schema"`
+	Worktree     string        `json:"worktree"`
+	Branch       string        `json:"branch"`
+	Head         string        `json:"head"`
+	CreatedAt    string        `json:"created_at"`
+	PatchSHA256  string        `json:"patch_sha256"`
+	PatchSize    int64         `json:"patch_size"`
+	Untracked    []SalvageFile `json:"untracked"`
+	Deleted      []string      `json:"deleted,omitempty"`
+	Ignored      []SalvageFile `json:"ignored,omitempty"`
+	Restore      string        `json:"restore"`
 	// Remote names the prescribed remote whose live advertisement decided
 	// which committed work is unique. Empty when commit capture was disabled.
 	Remote string `json:"remote,omitempty"`

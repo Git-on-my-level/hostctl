@@ -1994,3 +1994,20 @@ func TestSwiftBuildCacheKeepsCredentialMarker(t *testing.T) {
 		t.Fatalf("credential cache = %+v, want retained", verdict)
 	}
 }
+
+func TestApplyCapabilityRefusesIncompleteProcessMetadata(t *testing.T) {
+	a := New()
+	a.ApplyToolProbe = func(context.Context, string) error { return nil }
+	a.processClaims = func(_ context.Context, target string) (bool, error) {
+		if target != "" {
+			t.Fatalf("capability probe should inspect metadata with no candidate: %q", target)
+		}
+		return false, os.ErrPermission
+	}
+	capability := a.applyCapability(time.Now())
+	if capability.Executable || capability.Status != "unavailable" || capability.ProbeState != "failed" ||
+		capability.Constraints["availability_reason"].Value != "process_metadata_incomplete" ||
+		capability.Constraints["open_handle_probe"].Value != nil {
+		t.Fatalf("incomplete process metadata was advertised as available: %+v", capability)
+	}
+}

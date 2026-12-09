@@ -133,7 +133,7 @@ func recoveryTargets(storage *config.Storage, now time.Time) (map[string][]stora
 				// through to the strip-then-ask path unchanged (strip only
 				// when no review is prescribed).
 				minAge := time.Duration(policy.CompactAfterHours) * time.Hour
-				proof := recovery.ProveLossless(ctx, rec, policy.RegenerableNames, now, minAge)
+				proof := recovery.ProveCompaction(ctx, rec, policy.RegenerableNames, now, minAge, policy.DisposableIgnored)
 				if proof == nil {
 					targets[name] = append(targets[name], storageplan.RecoveryTarget{Path: rec.Path, Scope: storageplan.ScopeRecovery, Authorization: storageplan.RecoveryAuthorization{
 						Class: name, Recovery: rec.Path, Decision: recovery.DecisionCompact, DecidedBy: recovery.CompactDecider, DecidedAt: now.UTC().Format(time.RFC3339), StateDigest: live.StateDigest,
