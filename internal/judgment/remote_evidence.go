@@ -13,6 +13,10 @@ import (
 	"hostctl/internal/vcs/githubproof"
 )
 
+// UnknownCommitCompletionReason records the prescribed repository's negative
+// answer for HEAD, as opposed to a pull-request read that failed.
+const UnknownCommitCompletionReason = "prescribed repository answered that HEAD is an unknown commit (HTTP 422 no commit found); no pull request, open or merged, preserves HEAD"
+
 // collectCompletion proves either default-branch delivery or exact live pushed
 // preservation. Both still require local-content, idle, and activity gates.
 // This metadata-only proof also runs in admission/apply; only the explicit
@@ -97,6 +101,15 @@ func collectCompletionOpts(ctx context.Context, path, remote string, e *Evidence
 		return
 	}
 	proofs, err := readPulls(ctx, repo, e.Head)
+	if githubproof.UnknownCommit(err) {
+		// The repository answered definitively that it holds no such commit,
+		// so no pull request of it, open or merged, can have a head that is or
+		// contains HEAD. That is a negative proof: completion is unresolved,
+		// never concluded, and it is not missing evidence. Recording it in the
+		// reason keeps it distinguishable from a failed read.
+		e.CompletionReason = UnknownCommitCompletionReason
+		return
+	}
 	if err != nil {
 		e.Problem = "prescribed remote pull request evidence unavailable: " + err.Error()
 		return
@@ -204,6 +217,6 @@ func githubRepository(remote string) (string, bool) { return githubproof.Reposit
 func githubPullRequests(ctx context.Context, repo, head string) ([]pullRequestProof, error) {
 	return githubproof.PullRequests(ctx, repo, head)
 }
-func githubMetadataReadError(stderr []byte, err error) error {
-	return githubproof.MetadataReadError(stderr, err)
+func githubMetadataReadError(stderr []byte, err error, head string) error {
+	return githubproof.MetadataReadError(stderr, err, head)
 }

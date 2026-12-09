@@ -66,7 +66,7 @@ func PullRequests(ctx context.Context, repo, head string) ([]PullRequest, error)
 	// 256 KiB budget.
 	stdout, stderr, err := boundedexec.RunSeparate(ctx, "", append(os.Environ(), "GH_PROMPT_DISABLED=1"), 30*time.Second, 256<<10, gh, "api", "--hostname", "github.com", endpoint, "--jq", "map({number,state,merged_at,merge_commit_sha,head_sha:.head.sha})")
 	if err != nil {
-		return nil, MetadataReadError(stderr, err)
+		return nil, MetadataReadError(stderr, err, head)
 	}
 	var proofs []PullRequest
 	if err := json.Unmarshal(stdout, &proofs); err != nil || proofs == nil {
@@ -85,17 +85,34 @@ func PullRequests(ctx context.Context, repo, head string) ([]PullRequest, error)
 
 var githubCLIHTTPError = regexp.MustCompile(`^gh: (.+) \(HTTP ([45][0-9]{2})\)$`)
 
+// ErrUnknownCommit is the repository's definitive answer that it holds no
+// commit with the requested object ID. It is a negative pull-request proof,
+// not a failed read: no pull request of that repository, open or merged, can
+// have a head that is or contains an object the repository does not have.
+// Callers may therefore resolve completion as unresolved (never concluded),
+// and must not freeze a verdict as uncertain solely because of it. Every
+// other failed read, including any other HTTP 422, stays missing evidence.
+var ErrUnknownCommit = errors.New("GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository")
+
+// UnknownCommit reports whether err carries ErrUnknownCommit.
+func UnknownCommit(err error) bool { return errors.Is(err, ErrUnknownCommit) }
+
 // Only a finite status and a fixed unknown-commit classification may escape a
 // failed read. CLI text, response bodies, headers and credentials remain private.
-// A repository-unknown commit is still missing evidence, never an empty PR list.
-func MetadataReadError(stderr []byte, runErr error) error {
+//
+// The unknown-commit classification is deliberately narrow: the reader must
+// have exited non-zero, every status line gh printed must be HTTP 422, and
+// every one must be GitHub's exact "No commit found for SHA: <head>" message
+// naming the very object ID that was requested. Any other 422, a mixed or
+// conflicting status, another SHA, or a non-exit failure is a failed read.
+func MetadataReadError(stderr []byte, runErr error, head string) error {
 	generic := errors.New("GitHub metadata read failed")
 	var exit *exec.ExitError
 	if !errors.As(runErr, &exit) || exit.ExitCode() == 0 {
 		return generic
 	}
 	var status string
-	unknownCommit := false
+	unknownCommit := objectID(head)
 	for _, line := range strings.Split(string(stderr), "\n") {
 		line = strings.TrimRight(line, "\r\t ")
 		if len(line) > 1024 {
@@ -109,13 +126,13 @@ func MetadataReadError(stderr []byte, runErr error) error {
 			return generic
 		}
 		status = fields[2]
-		unknownCommit = unknownCommit || (status == "422" && strings.HasPrefix(fields[1], "No commit found for SHA: "))
+		unknownCommit = unknownCommit && status == "422" && fields[1] == "No commit found for SHA: "+head
 	}
 	if status == "" {
 		return generic
 	}
 	if unknownCommit {
-		return errors.New("GitHub metadata read failed: HTTP 422; commit unknown to prescribed repository")
+		return ErrUnknownCommit
 	}
 	return fmt.Errorf("GitHub metadata read failed: HTTP %s", status)
 }

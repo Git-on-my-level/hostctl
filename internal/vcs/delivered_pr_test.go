@@ -135,3 +135,68 @@ func TestRetryPreservesPriorPinAndRecordsMergedPRIdentity(t *testing.T) {
 		t.Fatalf("retry pin has stale recovery metadata: %s %v", log, err)
 	}
 }
+
+// The apply-time delivery gate reads the same pull-request metadata. The
+// repository's "no such commit" answer must resolve to not delivered, so the
+// judged salvage path can run, and must never admit delivered removal. Every
+// other failed read stays indeterminate.
+func TestUnknownCommitIsNotDeliveredAndFailedReadsStayIndeterminate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stderr func(head string) string
+		want   SyncStatus
+	}{
+		{"unknown commit", func(head string) string { return "gh: No commit found for SHA: " + head + " (HTTP 422)\n" }, SyncFailed},
+		{"other 422", func(string) string { return "gh: Validation Failed (HTTP 422)\n" }, SyncIndeterminate},
+		{"rate limit", func(string) string { return "gh: API rate limit exceeded (HTTP 403)\n" }, SyncIndeterminate},
+		{"server error", func(string) string { return "gh: server error (HTTP 500)\n" }, SyncIndeterminate},
+		{"transport", func(string) string { return "error connecting to api.github.com\n" }, SyncIndeterminate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, _, main, run := salvageRemoteFixture(t)
+			tree := filepath.Join(root, "review")
+			run(main, "worktree", "add", "-q", "--detach", tree, "main")
+			if err := os.WriteFile(filepath.Join(tree, "unique.go"), []byte("unpushed work"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			run(tree, "add", "unique.go")
+			run(tree, "commit", "-qm", "never pushed")
+			head, err := HeadCommitContext(t.Context(), tree)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := filepath.Join(root, "bin")
+			if err := os.Mkdir(bin, 0700); err != nil {
+				t.Fatal(err)
+			}
+			stderr := filepath.Join(root, "stderr.txt")
+			if err := os.WriteFile(stderr, []byte(tc.stderr(head)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n/bin/cat \"$GH_STDERR_FIXTURE\" >&2\nexit 1\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+			t.Setenv("GH_STDERR_FIXTURE", stderr)
+			read := func(ctx context.Context, path string, args ...string) (string, error) {
+				if args[0] == "remote" {
+					return "git@github.com:owner/repo.git", nil
+				}
+				return gitOutContext(ctx, path, args...)
+			}
+			proof := func(ctx context.Context, path, remote string) deliveryEvidence {
+				return deliveryContextWith(ctx, path, remote, read)
+			}
+			if got := proof(t.Context(), tree, "origin"); got.Status != tc.want || got.number != 0 {
+				t.Fatalf("delivery = %+v, want %s", got, tc.want)
+			}
+			result, err := removeLinkedDeliveredWithProof(t.Context(), tree, SalvageOptions{Remote: "origin"}, proof)
+			if err == nil || result.Removed {
+				t.Fatalf("undelivered tree admitted to delivered removal: %+v %v", result, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(tree, "unique.go")); err != nil || string(data) != "unpushed work" {
+				t.Fatalf("refusal lost source: %q %v", data, err)
+			}
+		})
+	}
+}
