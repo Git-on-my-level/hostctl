@@ -16,6 +16,9 @@ BUILD_MODIFIED := $(shell test -z "$$(git status --porcelain --untracked-files=n
 VERSION ?= $(shell git describe --tags --always --dirty)
 DIST_DIR ?= dist
 DARWIN_ARCH ?= arm64
+CODESIGN_IDENTIFIER ?= dev.hostctl.hostctl
+CODESIGN_IDENTITY ?= auto
+export CODESIGN_IDENTIFIER CODESIGN_IDENTITY
 
 build:
 	GOOS=darwin GOARCH=arm64 $(GO_RUN) build ./cmd/hostctl
@@ -99,9 +102,14 @@ release: release-darwin release-linux
 release-darwin:
 	@test "$$(uname -s)" = Darwin || { echo "release-darwin requires macOS with Xcode command-line tools and CGO; refusing a reduced Keychain build"; exit 2; }
 	mkdir -p "$(DIST_DIR)"
-	CGO_ENABLED=1 GOOS=darwin GOARCH=$(DARWIN_ARCH) $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION) -X hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" ./cmd/hostctl
-	codesign --force --sign - "$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)"
-	"$(DIST_DIR)/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" version | python3 scripts/check_native_release.py
+	@set -e; stage=$$(mktemp -d "$(DIST_DIR)/.hostctl-release.XXXXXX"); \
+		trap 'rm -rf "$$stage"' EXIT; \
+		binary="$$stage/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)"; \
+		CGO_ENABLED=1 GOOS=darwin GOARCH=$(DARWIN_ARCH) $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION) -X hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$$binary" ./cmd/hostctl; \
+		python3 scripts/sign_darwin_release.py --identifier "$$CODESIGN_IDENTIFIER" --identity="$$CODESIGN_IDENTITY" "$$binary"; \
+		"$$binary" version > "$$stage/version.json"; \
+		python3 scripts/check_native_release.py < "$$stage/version.json"; \
+		mv -f "$$binary" "$(DIST_DIR)/"
 
 hooks:
 	git config core.hooksPath .githooks

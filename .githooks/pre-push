@@ -176,7 +176,7 @@ if [ "$full" -eq 1 ]; then
   run_step "test-race" make test-race
   run_step "check-bundles" make check-bundles
   if [ "$(uname -s)" = Darwin ]; then
-    run_step "release-darwin" make release-darwin DARWIN_ARCH="$(go env GOHOSTARCH)" VERSION=ci
+    run_step "release-darwin" make release-darwin CODESIGN_IDENTITY=- DARWIN_ARCH="$(go env GOHOSTARCH)" VERSION=ci
     run_step "reduced keychain" env CGO_ENABLED=0 go test ./internal/secrets/darwinkeychain
   fi
   run_step "release-linux" make release-linux VERSION=ci

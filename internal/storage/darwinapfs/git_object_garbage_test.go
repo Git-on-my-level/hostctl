@@ -16,8 +16,10 @@ func gitObjectGarbageAdapter() *Adapter {
 // A temp pack inside a real object store fails the generic probe, because Git
 // refuses work-tree discovery inside .git, and passes the garbage probe.
 func TestGitObjectGarbageProbeAcceptsTempPackTheGenericProbeRefuses(t *testing.T) {
-	if _, err := exec.LookPath("lsof"); err != nil {
-		t.Skip("lsof unavailable")
+	// The apply probe runs lsofPath (/usr/sbin/lsof on macOS) by absolute path,
+	// so the test needs that exact binary, not whatever lsof is on PATH.
+	if _, err := os.Stat(lsofPath); err != nil {
+		t.Skipf("%s unavailable: %v", lsofPath, err)
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

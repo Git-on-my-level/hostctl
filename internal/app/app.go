@@ -673,7 +673,13 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		if source.Identity.State != "ready" {
 			prescription = nil
 		}
-		envelope.Result = statusResult(second, growth, prescription)
+		result := statusResult(second, growth, prescription)
+		history, findings := growthHistoryResult(second, a.Now())
+		result["growth_history"] = history
+		for _, item := range findings {
+			envelope.Warnings = append(envelope.Warnings, contract.Warn(item.Code, item.Message, item.Evidence))
+		}
+		envelope.Result = result
 		return envelope, contract.ExitOK
 	}
 	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the host was probed"); changed {
@@ -691,6 +697,9 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 	}
 	result, _ := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
+	history, growthFindings := growthHistoryResult(second, a.Now())
+	result["observation"].(map[string]any)["growth_history"] = history
+	result["findings"] = append(result["findings"].([]finding), growthFindings...)
 	a.addJudgmentHealth(result, source, planning.Reports, &envelope)
 	addMaintenanceHealth(result, a.Now(), source.Storage.Supervisor != nil, maintenanceFreshness(source.Storage.Supervisor))
 	if source.Storage.Supervisor != nil {
@@ -1231,7 +1240,12 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	}
 	var fixtureGate storageeval.GeneratedFixtureGate
 	var ignoredGate storageeval.WorktreeIgnoredContentGate
+	var activityGate storageeval.WorktreeActivityGate
 	if len(adapters) != 0 {
+		activityGate = func(ctx context.Context, path string) (bool, string) {
+			verdict := ephemeralWorktreeActivity(ctx, adapters[0], path, "")
+			return verdict.safe, verdict.reason
+		}
 		if prober, supported := adapters[0].(StorageGeneratedFixtureProber); supported {
 			fixtureGate = func(ctx context.Context, path string, proofs []config.GeneratedFixtureProof) (bool, string) {
 				verdict := prober.ProbeGeneratedFixtureCredentials(ctx, path, proofs)
@@ -1258,7 +1272,7 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	storageeval.RunScheduledClasses(parent, storage.Classes, names, workers, storage.SharedDiscoveryReaders(), func(name string) {
 		storageeval.BeginScheduledClass(parent, name)
 		class := storage.Classes[name]
-		report := storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate)
+		report := storageeval.EvaluateContextWithAdmissionGates(parent, name, class, now, pressure, trackedCache, fixtureGate, ignoredGate, activityGate)
 		results <- result{name: name, report: report}
 	})
 	close(results)
@@ -1619,6 +1633,11 @@ func (a *App) Parse(args []string) (Request, error) {
 			planTakesValue = true
 		}
 	}
+	// `--json` is an alias for `--output json`, the spelling the shared JSON
+	// contract asks every machine-output tool to accept. Both flags select the
+	// same mode, so a request may repeat one of them, but mixing `--json` with
+	// `--output text` is refused rather than letting the last flag win.
+	outputSet, jsonSet := false, false
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--config":
@@ -1635,7 +1654,17 @@ func (a *App) Parse(args []string) (Request, error) {
 			if args[i] != "json" && args[i] != "text" {
 				return Request{}, fmt.Errorf("--output requires json or text")
 			}
+			if jsonSet && args[i] != "json" {
+				return Request{}, fmt.Errorf("--json conflicts with --output %s", args[i])
+			}
+			outputSet = true
 			request.Output = args[i]
+		case "--json":
+			if outputSet && request.Output != "json" {
+				return Request{}, fmt.Errorf("--json conflicts with --output %s", request.Output)
+			}
+			jsonSet = true
+			request.Output = "json"
 		case "--require":
 			if i+1 >= len(args) {
 				return Request{}, fmt.Errorf("--require needs an expression")
@@ -1792,7 +1821,36 @@ func (a *App) Parse(args []string) (Request, error) {
 		// which is how `hostctl doctor` came to look like a typo for something
 		// that did not exist. `doctor` really is a top-level verb now, and the
 		// per-subsystem verbs are grouped under the subsystem they belong to.
-		return Request{}, fmt.Errorf("%s", "usage: hostctl [--config DIR] [--output json|text] <command>\n"+
+		rejected := ""
+		var unknownFlag string
+		var commandWords []string
+		for _, tok := range positionals {
+			if strings.HasPrefix(tok, "-") {
+				if tok != "--help" && tok != "-h" && unknownFlag == "" {
+					unknownFlag = tok
+				}
+				continue
+			}
+			commandWords = append(commandWords, tok)
+		}
+		switch {
+		case unknownFlag != "":
+			if len(commandWords) > 0 && commandWords[0] == "secrets" {
+				// Never echo unrecognized flag-shaped tokens after `secrets`,
+				// which could be a secret value starting with `-`.
+				rejected = "unknown flag for secrets command\n"
+			} else {
+				rejected = "unknown flag " + strconv.Quote(unknownFlag) + "\n"
+			}
+		case len(commandWords) > 0:
+			// Never echo stray trailing arguments after `secrets <verb>`, which
+			// might be a secret value passed on argv by mistake instead of stdin.
+			if commandWords[0] == "secrets" && len(commandWords) > 2 {
+				commandWords = commandWords[:2]
+			}
+			rejected = "unknown command " + strconv.Quote(strings.Join(commandWords, " ")) + "\n"
+		}
+		return Request{}, fmt.Errorf("%s", rejected+"usage: hostctl [--config DIR] [--output json|text] <command>\n"+
 			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
 			"  install:       install check\n"+
 			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n"+
@@ -1834,7 +1892,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		return Request{}, fmt.Errorf("storage census requires --class NAME")
 	}
 	if request.Class != "" && request.Command != "storage.census" && request.Command != "storage.activity" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.judge" && request.Command != "storage.inventory" && request.Command != "storage.review" && request.Command != "storage.preview" {
-		return Request{}, fmt.Errorf("--class is valid only for storage plan, storage doctor, storage apply, storage auto, storage inventory, storage review, and storage preview")
+		return Request{}, fmt.Errorf("--class is valid only for storage census, storage activity, storage plan, storage doctor, storage apply, storage auto, storage judge, storage inventory, storage review, and storage preview")
 	}
 	// A review sheet is issued for one named class. Issuing one document
 	// covering several classes would make a single signature approve work in

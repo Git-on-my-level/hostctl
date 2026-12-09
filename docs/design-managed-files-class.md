@@ -109,8 +109,11 @@ At observation time the adapter:
    earlier observation;
 4. compares its identity before and after the read and refuses a raced source;
 5. computes SHA-256 in process and emits only the digest and byte count;
-6. `lstat`s the target and, if it is a symlink, reads link text without
-   resolving it.
+6. `lstat`s the symlink target path and, if it finds a symlink, reads the link
+   text without resolving it;
+7. for an absent symlink target, `lstat`s the immediate parent. If that returns
+   `ENOENT`, it checks ancestor directories to identify the first unresolvable
+   component.
 
 No source or target content is emitted. A permission error, identity race,
 oversized source, or ambiguous filesystem result is indeterminate, never
@@ -175,8 +178,33 @@ Before mutation is designed:
 `managed-files plan` takes the pre-provisioned shared class lock and freezes the
 host, config digest and commit, adapter, capability digest, source digest,
 target state, target identity where present, and immediate parent identity.
-Planning refuses every non-symlink collision, unsafe parent, source drift,
-missing source, and indeterminate observation. A plan expires after 15 minutes.
+Planning defers source drift and missing sources per reference. Non-symlink
+collisions and indeterminate observations refuse only the affected reference,
+subject to the parent safety check. If a target `lstat` failed, an immediate
+parent that is a symlink, is another non-directory, is owned by a different
+uid than the effective uid, or permits group or world writes refuses the whole
+plan. An `ENOTDIR` lookup error also refuses the whole plan because it
+identifies a non-directory ancestor in the parent path. A parent inspection
+failure such as `EACCES`, `ELOOP` or `EIO` leaves that target indeterminate
+and refuses only that reference.
+
+For an absent symlink target, `ENOENT` from the immediate parent's `lstat`
+records a per-reference `parent_missing` refusal. Its `parent_path` carries
+the first unresolvable ancestor from the observation and falls back to the
+immediate parent if planning first detects the missing parent. Any other
+parent failure for an absent target refuses the whole plan. An unsafe or
+uninspectable parent also refuses the whole plan for a
+`wrong_link` target. Other states that prevent a trustworthy artifact still
+refuse the whole plan. The plan digests each refusal's name, target path,
+state and any `parent_path`. Refusals count as deferred, safe siblings still
+plan, and the plan exits partial (`3`). A plan expires after 15 minutes.
+
+Status and inventory report the first unresolvable ancestor in
+`observation.parent_path` when an absent symlink's immediate parent returns
+`ENOENT`. Doctor uses that same path in its critical
+`managed_file_parent_missing` finding. The host provisioning authority must
+resolve the named ancestor and provision the immediate parent before the link
+can be applied.
 
 `managed-files apply --plan PATH` accepts only the complete canonical artifact.
 Immediately before acting it takes the pre-provisioned exclusive class lock,
@@ -184,6 +212,8 @@ revalidates the config and exact source SHA-256, opens the planned parent as an
 `os.Root`, rechecks its frozen identity, and rechecks exact prior absence or
 symlink identity and text. It creates a new symlink under a random unused name
 inside that already-open parent and renames it atomically over the target.
+Recorded refusals remain untouched and make forward apply, including its dry
+run, partial rather than successful.
 
 Before each target syscall, apply durably records an owner-only `applying`
 receipt state. It records `applied` only after the atomic mutation. An
@@ -298,9 +328,10 @@ from copying content, and hostctl must not acquire privilege. So a drifted copy
 is counted in `deferred_count` and listed in the plan's
 `privileged_install_required` array (omitted when empty, so plans without
 copies keep their canonical bytes). The envelope then carries the warning
-`managed_file_privileged_install_required`. An indeterminate copy refuses
-the plan, as an indeterminate symlink reference does. Apply refuses any plan
-action that names a verify-only reference before it takes the exclusive lock.
+`managed_file_privileged_install_required`. An indeterminate copy is recorded
+in `refusals` and counted deferred, as an indeterminate symlink reference is,
+so a safe sibling still plans. Apply refuses any plan action that names a
+verify-only reference before it takes the exclusive lock.
 
 Capability assurance is additive. `managed_file_status` gains:
 

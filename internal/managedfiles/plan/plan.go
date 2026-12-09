@@ -45,6 +45,15 @@ type Action struct {
 	Prior           PriorTarget `json:"prior_target"`
 }
 
+// ReferenceRefusal records a target whose observed state cannot authorize an
+// action. It is deferred individually so safe sibling references can still plan.
+type ReferenceRefusal struct {
+	Name       string `json:"name"`
+	TargetPath string `json:"target_path"`
+	State      string `json:"state"`
+	ParentPath string `json:"parent_path,omitempty"`
+}
+
 // PrivilegedInstall names a verify-only target whose observed state differs
 // from the prescription. The plan never acts on it: repairing a root-owned copy
 // is the privileged install authority's job, and hostctl does not acquire root.
@@ -83,9 +92,10 @@ type Artifact struct {
 	AlreadyCurrentCount int           `json:"already_current_count"`
 	DeferredCount       int           `json:"deferred_count"`
 	Actions             []Action      `json:"actions"`
-	// PrivilegedInstallRequired is omitted when empty so that plans without
-	// verify-only targets keep their prior canonical bytes.
+	// PrivilegedInstallRequired and Refusals are omitted when empty so that
+	// plans without those outcomes keep their prior canonical bytes.
 	PrivilegedInstallRequired []PrivilegedInstall `json:"privileged_install_required,omitempty"`
+	Refusals                  []ReferenceRefusal  `json:"refusals,omitempty"`
 	Digest                    string              `json:"digest"`
 }
 
@@ -133,6 +143,11 @@ func Build(input BuildInput) (Artifact, error) {
 					install.UnsafeParent = observation.Copy.UnsafeParent
 				}
 				artifact.PrivilegedInstallRequired = append(artifact.PrivilegedInstallRequired, install)
+			case observation.State == "indeterminate":
+				// Unreadable bytes or an ACL with no other drift cannot authorize
+				// a privileged install, but they must not refuse every sibling.
+				artifact.DeferredCount++
+				artifact.Refusals = append(artifact.Refusals, ReferenceRefusal{Name: reference.Name, TargetPath: reference.Target.Path, State: observation.State})
 			default:
 				return Artifact{}, fmt.Errorf("reference %s state %s is not safe to plan", reference.Name, observation.State)
 			}
@@ -146,12 +161,38 @@ func Build(input BuildInput) (Artifact, error) {
 			artifact.DeferredCount++
 			continue
 		case "absent", "wrong_link":
+		case "indeterminate":
+			// A failed target lookup can itself be caused by an unsafe parent,
+			// for example when a component of the parent path is a regular file.
+			if observation.IndeterminateBy != nil && *observation.IndeterminateBy == managedfiles.TargetLstatFailed {
+				_, err := inspectParent(filepath.Dir(reference.Target.Path))
+				var unsafe *unsafeParentError
+				if errors.As(err, &unsafe) {
+					return Artifact{}, fmt.Errorf("reference %s parent: %w", reference.Name, err)
+				}
+			}
+			fallthrough
 		case "collision":
-			return Artifact{}, fmt.Errorf("reference %s target is a non-symlink collision", reference.Name)
+			artifact.DeferredCount++
+			artifact.Refusals = append(artifact.Refusals, ReferenceRefusal{Name: reference.Name, TargetPath: reference.Target.Path, State: observation.State})
+			continue
 		default:
 			return Artifact{}, fmt.Errorf("reference %s state %s is not safe to plan", reference.Name, observation.State)
 		}
-		parent, err := inspectParent(filepath.Dir(reference.Target.Path))
+		parentPath := filepath.Dir(reference.Target.Path)
+		parent, err := inspectParent(parentPath)
+		if observation.State == "absent" && errors.Is(err, fs.ErrNotExist) {
+			// The parent can disappear between observation and planning.
+			missingParent := observation.ParentPath
+			if missingParent == "" {
+				missingParent = parentPath
+			}
+			artifact.DeferredCount++
+			artifact.Refusals = append(artifact.Refusals, ReferenceRefusal{
+				Name: reference.Name, TargetPath: reference.Target.Path, State: "parent_missing", ParentPath: missingParent,
+			})
+			continue
+		}
 		if err != nil {
 			return Artifact{}, fmt.Errorf("reference %s parent: %w", reference.Name, err)
 		}
@@ -227,8 +268,8 @@ func ValidateShape(artifact Artifact) error {
 		return errors.New("plan binding or counts are invalid")
 	}
 	seenNames, seenTargets := map[string]bool{}, map[string]bool{}
-	if len(artifact.PrivilegedInstallRequired) > artifact.DeferredCount {
-		return errors.New("plan privileged installs exceed deferred count")
+	if len(artifact.PrivilegedInstallRequired)+len(artifact.Refusals) > artifact.DeferredCount {
+		return errors.New("plan deferred reference details exceed deferred count")
 	}
 	for _, install := range artifact.PrivilegedInstallRequired {
 		if !validName(install.Name) || !cleanAbsolute(install.TargetPath) || !CopyDriftStates[install.State] || install.Mismatches == nil || seenNames[install.Name] || seenTargets[install.TargetPath] {
@@ -243,6 +284,25 @@ func ValidateShape(artifact Artifact) error {
 			return fmt.Errorf("plan privileged install %q has an invalid unsafe parent", install.Name)
 		}
 		seenNames[install.Name], seenTargets[install.TargetPath] = true, true
+	}
+	for _, refusal := range artifact.Refusals {
+		if !validName(refusal.Name) || !cleanAbsolute(refusal.TargetPath) || seenNames[refusal.Name] || seenTargets[refusal.TargetPath] {
+			return fmt.Errorf("plan refusal %q is invalid", refusal.Name)
+		}
+		switch refusal.State {
+		case "collision", "indeterminate":
+			if refusal.ParentPath != "" {
+				return fmt.Errorf("plan refusal %q unexpectedly names a parent", refusal.Name)
+			}
+		case "parent_missing":
+			relative, err := filepath.Rel(refusal.ParentPath, filepath.Dir(refusal.TargetPath))
+			if !cleanAbsolute(refusal.ParentPath) || err != nil || !filepath.IsLocal(relative) {
+				return fmt.Errorf("plan refusal %q has an invalid missing parent", refusal.Name)
+			}
+		default:
+			return fmt.Errorf("plan refusal %q has an invalid state", refusal.Name)
+		}
+		seenNames[refusal.Name], seenTargets[refusal.TargetPath] = true, true
 	}
 	for _, action := range artifact.Actions {
 		if !validName(action.Name) || !cleanAbsolute(action.SourcePath) || !cleanAbsolute(action.TargetPath) || action.DesiredLinkText != action.SourcePath || !ValidDigest(action.SourceSHA256) || !validIdentity(action.Parent) || seenNames[action.Name] || seenTargets[action.TargetPath] {
@@ -275,23 +335,34 @@ func IdentityFromInfo(info fs.FileInfo) (Identity, error) {
 	return identity(info, stat), nil
 }
 
+type unsafeParentError struct {
+	reason string
+	cause  error
+}
+
+func (err *unsafeParentError) Error() string { return err.reason }
+func (err *unsafeParentError) Unwrap() error { return err.cause }
+
 func inspectParent(path string) (Identity, error) {
 	info, err := os.Lstat(path)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return Identity{}, &unsafeParentError{reason: err.Error(), cause: err}
+	}
 	if err != nil {
 		return Identity{}, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return Identity{}, errors.New("parent is not a real directory")
+		return Identity{}, &unsafeParentError{reason: "parent is not a real directory"}
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return Identity{}, errors.New("parent identity unavailable")
 	}
 	if int(stat.Uid) != os.Geteuid() {
-		return Identity{}, fmt.Errorf("parent uid %d is not the effective uid", stat.Uid)
+		return Identity{}, &unsafeParentError{reason: fmt.Sprintf("parent uid %d is not the effective uid", stat.Uid)}
 	}
 	if info.Mode().Perm()&0o022 != 0 {
-		return Identity{}, fmt.Errorf("parent mode %04o permits group or world writes", info.Mode().Perm())
+		return Identity{}, &unsafeParentError{reason: fmt.Sprintf("parent mode %04o permits group or world writes", info.Mode().Perm())}
 	}
 	return identity(info, stat), nil
 }

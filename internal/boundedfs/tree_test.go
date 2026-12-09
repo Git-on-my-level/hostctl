@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -116,5 +117,43 @@ func TestEntryBudgetNamesCumulativeUnit(t *testing.T) {
 	}
 	if limit.Limit != 2 || limit.Consumed != 3 || limit.TraversalUnit != root || filepath.Dir(limit.StoppedPath) != root || limit.Complete {
 		t.Fatalf("%+v", limit)
+	}
+}
+
+func TestWalkVisitsChildrenInNameOrder(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"charlie", "alpha", "bravo"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var visited []string
+	err := Walk(context.Background(), root, MaxEntries, MaxDepth, func(p string, _ fs.DirEntry, _ error) error {
+		visited = append(visited, filepath.Base(p))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Base(root), "alpha", "bravo", "charlie"}
+	if strings.Join(visited, ",") != strings.Join(want, ",") {
+		t.Fatalf("visit order=%v want %v", visited, want)
+	}
+}
+
+func TestEntryBudgetStopsAtSameNameRegardlessOfCreationOrder(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"charlie", "alpha", "bravo"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := Walk(context.Background(), root, 2, MaxDepth, func(string, fs.DirEntry, error) error { return nil })
+	var limit *LimitError
+	if !errors.As(err, &limit) {
+		t.Fatalf("missing limit error: %v", err)
+	}
+	if got := filepath.Base(limit.StoppedPath); got != "charlie" {
+		t.Fatalf("stopped at %q, want the name-ordered third entry charlie", got)
 	}
 }

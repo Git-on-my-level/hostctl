@@ -5,12 +5,16 @@
     "exit": 1,
     "stdout": "empty",
     "stderr": "usage",
+    "rejected_argv": [[], ["--help"], ["-h"]],
     "note": "An argv that does not match a command in this table is the one outcome that produces no envelope: hostctl writes a single usage line to stderr, nothing to stdout, and exits 1. Bare `hostctl`, `hostctl --help` and `hostctl -h` are all argv parse failures and take this path; the structured, machine-readable form of this table is `hostctl help`."
   },
   "global_flags": [
-    "--output"
+    "--output",
+    "--json",
+    "--help",
+    "-h"
   ],
-  "output_text": "--output text is presentation only: it renders the same envelope as one 'field: value' line per top-level envelope field, in a fixed order, with each value JSON-encoded. It never adds, removes, or reshapes a field, so a consumer that keys on codes reads the same contract in either mode. --output json remains the default and the machine-readable form.",
+  "output_text": "--output text is presentation only: it renders the same envelope as one 'field: value' line per top-level envelope field, in a fixed order, with each value JSON-encoded. It never adds, removes, or reshapes a field, so a consumer that keys on codes reads the same contract in either mode. --output json remains the default and the machine-readable form. --json is an alias for --output json and is refused together with --output text.",
   "commands": {
     "storage.activity": {
       "argv": [
@@ -935,7 +939,7 @@
         "managed-files",
         "status"
       ],
-      "description": "Inspect prescribed regular source documents and exact symlink text without following target links or emitting content.",
+      "description": "Inspect prescribed regular source documents and exact symlink text and identify missing target parents without following target links or emitting content.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
@@ -954,7 +958,7 @@
         "managed-files",
         "inventory"
       ],
-      "description": "Report managed-file states, bounded source metadata, and capability assurance without file content.",
+      "description": "Report managed-file states, missing target parents, bounded source metadata, and capability assurance without file content.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
@@ -973,7 +977,7 @@
         "managed-files",
         "doctor"
       ],
-      "description": "Fail closed on source drift, missing or wrong links, collisions, indeterminacy, or an unmet current-reference floor.",
+      "description": "Fail closed on source drift, missing target parents, missing or wrong links, collisions, indeterminacy, or an unmet current-reference floor.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
@@ -992,12 +996,13 @@
         "managed-files",
         "plan"
       ],
-      "description": "Freeze source, target, parent, prescription, host, adapter, and capability preconditions for exact symlink convergence. The command writes nothing.",
+      "description": "Freeze safe source, target, parent, prescription, host, adapter, and capability preconditions for exact symlink convergence, recording per-reference collisions, indeterminate observations, and missing target parents as partial outcomes. The command writes nothing.",
       "side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
         0,
         2,
+        3,
         4,
         5
       ],
@@ -1011,13 +1016,14 @@
         "managed-files",
         "apply"
       ],
-      "description": "Apply one explicit frozen managed-files plan under the pre-provisioned class lock with source revalidation, atomic same-parent symlink replacement, and durable receipts.",
+      "description": "Apply the safe actions in one explicit frozen managed-files plan under the pre-provisioned class lock with source revalidation, atomic same-parent symlink replacement, and durable receipts; report recorded refusals as partial.",
       "side_effect_class": "local_operational_write",
       "dry_run_flag_side_effect_class": "read_only",
       "requires_ready_config": true,
       "allowed_exits": [
         0,
         2,
+        3,
         4,
         5
       ],

@@ -66,7 +66,7 @@ func unsafeApply(code, detail string) model.ApplySafety {
 }
 
 // ProbeApplySafety fail-closes on service PrivateTmp trees, then scans /proc
-// for cwd/root/fd references at or below the exact target. A missing or
+// for cwd/root/fd and build targets at or below the exact target. A missing or
 // unreadable /proc is never treated as "nothing is using this path".
 func (a *Adapter) ProbeApplySafety(path string) model.ApplySafety {
 	if _, err := os.Lstat(path); err != nil {
@@ -90,7 +90,7 @@ func (a *Adapter) probeOpenHandles(path string) model.ApplySafety {
 	if handle != "" {
 		return unsafeApply("open_handle_present", handle)
 	}
-	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "no process cwd, root, or fd is at or below the exact target"}
+	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "no process cwd, root, fd, or explicit build target is at or below the exact target"}
 }
 
 type procProbeError struct {
@@ -162,6 +162,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 			return "", err
 		}
 		processVanished := false
+		var cwd string
 		for _, suffix := range []string{"cwd", "root"} {
 			link := filepath.Join(pidDir, suffix)
 			if err := checkDeadline(link); err != nil {
@@ -183,6 +184,9 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 					}
 				}
 				return "", newProcProbeError(fmt.Sprintf("could not inspect process %s: %v", link, linkErr), linkErr)
+			}
+			if suffix == "cwd" {
+				cwd = resolved
 			}
 			if target != "" && pathCoversTarget(resolved, target) {
 				return "a process cwd or root is at or below the exact target", nil
@@ -231,6 +235,25 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 				return "a process has an open file descriptor at or below the exact target", nil
 			}
 		}
+		if a.processClaims != nil {
+			claimed, err := a.processClaims(pidDir, cwd, target)
+			if deadlineErr := checkDeadline(pidDir); deadlineErr != nil {
+				return "", deadlineErr
+			}
+			if err != nil {
+				vanished, verifyErr := a.processVanished(pidDir)
+				if verifyErr != nil {
+					return "", verifyErr
+				}
+				if vanished {
+					continue
+				}
+				return "", newProcProbeError(fmt.Sprintf("could not verify process metadata at %s: %v", pidDir, err), err)
+			}
+			if target != "" && claimed {
+				return "a process working directory or explicit build target is at or below the exact target", nil
+			}
+		}
 	}
 	if err := checkDeadline(procPath); err != nil {
 		return "", err
@@ -274,7 +297,7 @@ func (a *Adapter) classApplyCapability(probed, valid, observeState string) contr
 	constraints := linuxApplyBaselineConstraints()
 	if _, err := a.scanProcessReferences(""); err != nil {
 		constraints["open_handle_probe"] = contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
-		constraints["availability_reason"] = constraint("proc_visibility_incomplete", "implementation", "linux-proc-open-handle@3", "guarantee")
+		constraints["availability_reason"] = constraint("proc_visibility_incomplete", "implementation", "linux-proc-open-handle@4", "guarantee")
 		return contract.Capability{Status: "unavailable", Executable: false, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: "failed"}
 	}
 	return contract.Capability{Status: "supported", Executable: true, Constraints: constraints, ProbedAt: probed, ValidUntil: valid, ProbeState: "complete"}
@@ -288,11 +311,11 @@ func linuxApplyBaselineConstraints() map[string]contract.Constraint {
 		"target_identity":     impl("lstat_device_inode", "linux-fs-target-identity@1"),
 		"filesystem_boundary": impl("lstat_device", "linux-fs-filesystem-boundary@1"),
 		"open_handle_probe": impl(map[string]any{
-			"mechanism":       "proc_cwd_root_fd_plus_systemd_private_name",
+			"mechanism":       "proc_cwd_root_fd_argv_build_env_plus_systemd_private_name",
 			"file_scope":      "exact_path_or_ancestor",
 			"directory_scope": "whole_subtree",
 			"failure_mode":    "closed",
-		}, "linux-proc-open-handle@3"),
+		}, "linux-proc-open-handle@4"),
 		"tracked_content_probe": impl(map[string]any{
 			"mechanism":    "apply_refuses_in_repository_until_git_gates_land",
 			"scope":        "exact_path",

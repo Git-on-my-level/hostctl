@@ -114,6 +114,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-ignored-copies-of-unknown", code: "config_value_invalid"},
 	{fixture: "invalid-ignored-copies-of-artifacts-scope", code: "config_value_invalid"},
 	{fixture: "valid-judged-salvage", accept: true},
+	{fixture: "valid-ephemeral-reclaim", accept: true},
 	{fixture: "invalid-salvage-root-missing", code: "config_value_invalid"},
 	{fixture: "invalid-salvage-without-judgment", code: "config_value_invalid"},
 	{fixture: "valid-worktree-reclaim-rules", accept: true},
@@ -882,6 +883,9 @@ func TestRecoveryReviewConfigAgreement(t *testing.T) {
 		{name: "zero_age", mutate: func(r map[string]any) { r["decision_max_age_hours"] = 0 }},
 		{name: "long_age", mutate: func(r map[string]any) { r["decision_max_age_hours"] = 169 }},
 		{name: "without_salvage", mutate: func(map[string]any) {}, withoutSalvage: true},
+		{name: "compact_bounds", mutate: func(r map[string]any) { r["compact_after_hours"] = 8760 }, valid: true},
+		{name: "compact_zero", mutate: func(r map[string]any) { r["compact_after_hours"] = 0 }},
+		{name: "compact_long", mutate: func(r map[string]any) { r["compact_after_hours"] = 8761 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var doc map[string]any
@@ -897,6 +901,166 @@ func TestRecoveryReviewConfigAgreement(t *testing.T) {
 					delete(destroy, "salvage")
 					delete(destroy, "salvage_root")
 				}
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagnostics := goVerdict(data)
+			ga := len(diagnostics) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, diagnostics)
+			}
+		})
+	}
+}
+
+// recovery_compaction is the review-free form of compact_after_hours: Go and
+// the schema agree on its members, bounds, salvage requirement and its
+// exclusion of recovery_review.
+func TestRecoveryCompactionConfigAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := func() map[string]any {
+		return map[string]any{"compact_after_hours": 6, "regenerable_names": []any{"node_modules", ".venv"}}
+	}
+	names := make([]any, 33)
+	for i := range names {
+		names[i] = fmt.Sprintf("n%d", i)
+	}
+	for _, tc := range []struct {
+		name           string
+		mutate         func(map[string]any)
+		withoutSalvage bool
+		withReview     bool
+		valid          bool
+	}{
+		{name: "minimal", mutate: func(map[string]any) {}, valid: true},
+		{name: "bounds", mutate: func(r map[string]any) { r["compact_after_hours"] = 8760 }, valid: true},
+		{name: "unknown_member", mutate: func(r map[string]any) { r["document"] = "/var/tmp/x.json" }},
+		{name: "missing_hours", mutate: func(r map[string]any) { delete(r, "compact_after_hours") }},
+		{name: "zero_hours", mutate: func(r map[string]any) { r["compact_after_hours"] = 0 }},
+		{name: "long_hours", mutate: func(r map[string]any) { r["compact_after_hours"] = 8761 }},
+		{name: "missing_names", mutate: func(r map[string]any) { delete(r, "regenerable_names") }},
+		{name: "empty_names", mutate: func(r map[string]any) { r["regenerable_names"] = []any{} }},
+		{name: "dot_name", mutate: func(r map[string]any) { r["regenerable_names"] = []any{".."} }},
+		{name: "path_name", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"a/b"} }},
+		{name: "duplicate_names", mutate: func(r map[string]any) { r["regenerable_names"] = []any{"build", "build"} }},
+		{name: "too_many_names", mutate: func(r map[string]any) { r["regenerable_names"] = names }},
+		{name: "without_salvage", mutate: func(map[string]any) {}, withoutSalvage: true},
+		{name: "with_review", mutate: func(map[string]any) {}, withReview: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				destroy := raw.(map[string]any)["destroy"].(map[string]any)
+				compaction := valid()
+				tc.mutate(compaction)
+				destroy["recovery_compaction"] = compaction
+				if tc.withReview {
+					destroy["recovery_review"] = map[string]any{
+						"authority_id": "anx", "workspace": "omi", "subject_ref": "card:retained-worktrees",
+						"document": "/var/tmp/hostctl/recovery-review.json", "regenerable_names": []any{"node_modules"},
+					}
+				}
+				if tc.withoutSalvage {
+					delete(destroy, "salvage")
+					delete(destroy, "salvage_root")
+				}
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagnostics := goVerdict(data)
+			ga := len(diagnostics) == 0
+			sa := len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0
+			if ga != tc.valid || sa != tc.valid {
+				t.Fatalf("go=%v schema=%v want=%v diagnostics=%v", ga, sa, tc.valid, diagnostics)
+			}
+		})
+	}
+}
+
+// pin_retention is valid only on a whole-worktree reclaim class; both the
+// schema and Go refuse it on an artifacts class.
+func TestPinRetentionRefusedOnArtifactsClass(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := readAgreementFixture(t, "valid-worktree-artifacts")
+	if d, s := goVerdict(base), validator.ValidateJSON(storageConfigSchemaID, base); len(d) != 0 || len(s) != 0 {
+		t.Fatalf("baseline fixture invalid: go=%v schema=%v", d, s)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(base, &doc); err != nil {
+		t.Fatal(err)
+	}
+	added := 0
+	for _, raw := range doc["classes"].(map[string]any) {
+		class := raw.(map[string]any)
+		destroy, ok := class["destroy"].(map[string]any)
+		if !ok {
+			destroy = map[string]any{"scope": "artifacts"}
+			class["destroy"] = destroy
+		}
+		destroy["pin_retention"] = map[string]any{"repositories": []any{"/repo/.git"}}
+		added++
+	}
+	if added == 0 {
+		t.Fatal("fixture has no class")
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(goVerdict(data)) == 0 {
+		t.Fatal("go accepted pin_retention on an artifacts class")
+	}
+	if len(validator.ValidateJSON(storageConfigSchemaID, data)) == 0 {
+		t.Fatal("schema accepted pin_retention on an artifacts class")
+	}
+}
+
+func TestPinRetentionConfigAgreement(t *testing.T) {
+	validator, err := schema.NewValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		value map[string]any
+		valid bool
+	}{
+		{name: "minimal", value: map[string]any{"repositories": []any{"/repo/.git"}}, valid: true},
+		{name: "full", value: map[string]any{"repositories": []any{"/repo/.git", "/other/.git"}, "remote": "upstream", "max_age_hours": 2160}, valid: true},
+		{name: "bounds", value: map[string]any{"repositories": []any{"/repo/.git"}, "max_age_hours": 87600}, valid: true},
+		{name: "no_repositories", value: map[string]any{"repositories": []any{}}},
+		{name: "relative_repository", value: map[string]any{"repositories": []any{"repo/.git"}}},
+		{name: "dotdot_repository", value: map[string]any{"repositories": []any{"/repo/../other/.git"}}},
+		{name: "dot_repository", value: map[string]any{"repositories": []any{"/repo/./.git"}}},
+		{name: "trailing_slash_repository", value: map[string]any{"repositories": []any{"/repo/.git/"}}},
+		{name: "double_slash_repository", value: map[string]any{"repositories": []any{"/repo//.git"}}},
+		{name: "duplicate_repository", value: map[string]any{"repositories": []any{"/repo/.git", "/repo/.git"}}},
+		{name: "bad_remote", value: map[string]any{"repositories": []any{"/repo/.git"}, "remote": "a/b"}},
+		{name: "short_age", value: map[string]any{"repositories": []any{"/repo/.git"}, "max_age_hours": 167}},
+		{name: "long_age", value: map[string]any{"repositories": []any{"/repo/.git"}, "max_age_hours": 87601}},
+		{name: "unknown_member", value: map[string]any{"repositories": []any{"/repo/.git"}, "all": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(readAgreementFixture(t, "valid-judged-salvage"), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range doc["classes"].(map[string]any) {
+				raw.(map[string]any)["destroy"].(map[string]any)["pin_retention"] = tc.value
 			}
 			data, err := json.Marshal(doc)
 			if err != nil {

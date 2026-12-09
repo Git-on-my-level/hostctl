@@ -466,7 +466,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			// nonjudged plans retain the entries, while judged native removal
 			// binds its root and charges the same bytes on the directory unit.
 			var adminActions []Action
-			if destroysWorktree {
+			if destroysWorktree && !class.EphemeralReclaim() {
 				leftover, leftoverErr := vcs.UnregisteredLeftoverContext(ctx, path)
 				if leftoverErr != nil {
 					return Artifact{}, fmt.Errorf("class %s target %s leftover probe: %w", className, path, leftoverErr)

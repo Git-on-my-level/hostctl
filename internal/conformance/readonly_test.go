@@ -187,7 +187,7 @@ func TestRealBinaryParseFailureEmitsUsageOnly(t *testing.T) {
 	beforeSandbox := harnessSnapshot(t, sandbox)
 	beforeFixture := harnessSnapshot(t, fixture)
 
-	for _, argv := range [][]string{
+	cases := append(table.ArgvParseFailure.RejectedArgv, [][]string{
 		// storage apply without --plan: SPEC §5 gives apply no invocation
 		// without exactly one explicit plan reference, so this is a usage
 		// failure with no envelope rather than a refusal.
@@ -196,7 +196,8 @@ func TestRealBinaryParseFailureEmitsUsageOnly(t *testing.T) {
 		{"not-a-command"},
 		{"--output", "xml", "version"},
 		{"config", "source", "init"},
-	} {
+	}...)
+	for _, argv := range cases {
 		stdout, stderr, exit := harnessRun(t, binary, home, tmp, argv)
 		if exit != table.ArgvParseFailure.Exit {
 			t.Errorf("argv %v: exit=%d want %d", argv, exit, table.ArgvParseFailure.Exit)

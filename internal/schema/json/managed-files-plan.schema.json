@@ -11,6 +11,17 @@
     "reference_count": {"type": "integer", "minimum": 1}, "already_current_count": {"type": "integer", "minimum": 0}, "deferred_count": {"type": "integer", "minimum": 0},
     "actions": {"type": "array", "items": {"$ref": "#/$defs/action"}},
     "privileged_install_required": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["name", "target_path", "state", "mismatches", "unsafe_parent"], "properties": {"name": {"type": "string"}, "target_path": {"type": "string", "pattern": "^/"}, "state": {"enum": ["absent", "stale_copy", "wrong_owner", "wrong_mode", "unsafe_parent", "unsafe_acl", "collision"]}, "mismatches": {"type": "array", "uniqueItems": true, "items": {"enum": ["type", "owner", "acl", "parent", "mode", "content"]}}, "unsafe_parent": {"type": ["string", "null"], "pattern": "^/"}}}},
+    "refusals": {"type": "array", "minItems": 1, "items": {
+      "type": "object", "additionalProperties": false, "required": ["name", "target_path", "state"],
+      "properties": {
+        "name": {"type": "string"}, "target_path": {"type": "string", "pattern": "^/"},
+        "state": {"enum": ["collision", "indeterminate", "parent_missing"]},
+        "parent_path": {"type": "string", "pattern": "^/", "description": "First unresolvable ancestor from the observation, or the immediate parent if planning first detects it missing. Must be a clean absolute path to the immediate parent or one of its ancestors."}
+      },
+      "if": {"properties": {"state": {"const": "parent_missing"}}},
+      "then": {"required": ["parent_path"]},
+      "else": {"properties": {"parent_path": false}}
+    }},
     "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
   },
   "$defs": {

@@ -7,6 +7,8 @@ import (
 	managedconfig "hostctl/internal/managedfiles/config"
 )
 
+const TargetLstatFailed = "target_lstat_failed"
+
 type Observation struct {
 	State           string  `json:"state"`
 	SourcePath      string  `json:"source_path"`
@@ -16,6 +18,8 @@ type Observation struct {
 	SourceBytes     *int64  `json:"source_bytes"`
 	ObservedLink    *string `json:"observed_link"`
 	IndeterminateBy *string `json:"indeterminate_by"`
+	// ParentPath names the first unresolvable ancestor when an absent symlink target's immediate parent is missing.
+	ParentPath string `json:"parent_path,omitempty"`
 	// Copy is present only for verify-only root-owned copy targets.
 	Copy *CopyObservation `json:"copy,omitempty"`
 }

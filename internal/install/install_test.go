@@ -30,34 +30,63 @@ func TestInstallerPlanIdempotencyUpgradeAndLegacyMigration(t *testing.T) {
 		t.Fatalf("plan mutated prefix: %v", err)
 	}
 	run(t, script, "--binary", v1, "--prefix", prefix)
-	link := filepath.Join(prefix, "bin", "hostctl")
-	firstTarget, err := os.Readlink(link)
-	if err != nil {
-		t.Fatal(err)
+	launcher := filepath.Join(prefix, "bin", "hostctl")
+	resolvedLauncher := func() string {
+		t.Helper()
+		target, err := filepath.EvalSymlinks(launcher)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS == "darwin" {
+			resolved, err := filepath.EvalSymlinks(filepath.Dir(launcher))
+			if err != nil || target != filepath.Join(resolved, "hostctl") {
+				t.Fatalf("Darwin launcher resolves to %q, want a regular file at %s: %v", target, launcher, err)
+			}
+		} else if info, err := os.Lstat(launcher); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("Linux launcher is not a symlink: %v %v", info, err)
+		}
+		return target
 	}
-	firstInfo, err := os.Stat(firstTarget)
+	firstPath := resolvedLauncher()
+	firstInfo, err := os.Stat(launcher)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run(t, script, "--binary", v1, "--prefix", prefix)
-	secondInfo, err := os.Stat(firstTarget)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !os.SameFile(firstInfo, secondInfo) {
-		t.Fatal("idempotent install replaced the binary inode")
+	sameInfo, err := os.Stat(launcher)
+	if err != nil || !os.SameFile(firstInfo, sameInfo) {
+		t.Fatalf("idempotent install replaced the binary inode: %v", err)
 	}
 	run(t, script, "--binary", v2, "--prefix", prefix)
-	secondTarget, err := os.Readlink(link)
-	if err != nil {
-		t.Fatal(err)
+	secondPath := resolvedLauncher()
+	secondInfo, err := os.Stat(launcher)
+	if err != nil || os.SameFile(firstInfo, secondInfo) {
+		t.Fatalf("upgrade must replace the executable inode: %v", err)
 	}
-	if secondTarget == firstTarget {
-		t.Fatal("upgrade did not select a new immutable path")
+	if (firstPath == secondPath) != (runtime.GOOS == "darwin") {
+		t.Fatalf("unexpected activation paths: first=%q second=%q", firstPath, secondPath)
 	}
-	oldTarget, err := os.Readlink(filepath.Join(prefix, "bin", "hostctl.old"))
-	if err != nil || oldTarget != firstTarget {
-		t.Fatalf("old target=%q err=%v want=%q", oldTarget, err, firstTarget)
+	previous := filepath.Join(prefix, "bin", "hostctl.old")
+	if got, want := readFile(t, previous), readFile(t, v1); got != want {
+		t.Fatal("upgrade did not preserve the previous executable")
+	}
+	if got, want := readFile(t, launcher), readFile(t, v2); got != want {
+		t.Fatal("upgrade did not activate the new executable")
+	}
+	if runtime.GOOS != "darwin" {
+		oldTarget, err := filepath.EvalSymlinks(previous)
+		if err != nil || oldTarget != firstPath {
+			t.Fatalf("Linux rollback target=%q err=%v want=%q", oldTarget, err, firstPath)
+		}
+	}
+
+	run(t, script, "--binary", v1, "--prefix", prefix)
+	if got, want := readFile(t, launcher), readFile(t, v1); got != want {
+		t.Fatal("rollback did not activate the archived executable")
+	}
+	stagedCopies, err := filepath.Glob(filepath.Join(prefix, "lib", "hostctl", ".hostctl-stage.*"))
+	if err != nil || len(stagedCopies) != 0 {
+		t.Fatalf("rollback left staging copies: %v %v", stagedCopies, err)
 	}
 
 	legacyPrefix := filepath.Join(t.TempDir(), "prefix")
@@ -79,6 +108,54 @@ func TestInstallerPlanIdempotencyUpgradeAndLegacyMigration(t *testing.T) {
 	oldInfo, err := os.Lstat(filepath.Join(legacyPrefix, "bin", "hostctl.old"))
 	if err != nil || oldInfo.Mode()&os.ModeSymlink != 0 {
 		t.Fatalf("legacy previous copy was not preserved as a file: info=%v err=%v", oldInfo, err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestDarwinInstallerMigratesCurrentVersionFromSymlink(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Darwin activation layout")
+	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "scripts", "install.sh")
+	binary := fakeBinary(t, t.TempDir(), "hostctl", "v1.0.0")
+	prefix := filepath.Join(t.TempDir(), "prefix")
+	run(t, script, "--binary", binary, "--prefix", prefix)
+	launcher := filepath.Join(prefix, "bin", "hostctl")
+	matches, err := filepath.Glob(filepath.Join(prefix, "lib", "hostctl", "hostctl-*"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected one immutable archive, got %v: %v", matches, err)
+	}
+	if err := os.Remove(launcher); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(matches[0], launcher); err != nil {
+		t.Fatal(err)
+	}
+	run(t, script, "--binary", binary, "--prefix", prefix, "--plan")
+	if _, err := os.Readlink(launcher); err != nil {
+		t.Fatalf("plan modified legacy symlink: %v", err)
+	}
+	run(t, script, "--binary", binary, "--prefix", prefix)
+	if info, err := os.Lstat(launcher); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("legacy symlink was not replaced by a regular executable: %v %v", info, err)
+	}
+	if got, want := readFile(t, launcher), readFile(t, binary); got != want {
+		t.Fatal("migration changed the executable bytes")
+	}
+	if got, err := os.Readlink(launcher + ".old"); err != nil || got != matches[0] {
+		t.Fatalf("migration did not preserve the prior install: %q %v", got, err)
 	}
 }
 
@@ -302,7 +379,7 @@ func TestInstallerRefusesIncompatibleCandidateWithoutTouchingCurrentOrLocks(t *t
 	runtimeDir := filepath.Join(t.TempDir(), "runtime")
 	run(t, script, "--binary", current, "--prefix", prefix, "--runtime-dir", runtimeDir)
 	link := filepath.Join(prefix, "bin", "hostctl")
-	wantTarget, err := os.Readlink(link)
+	prior, err := os.Lstat(link)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,9 +392,9 @@ func TestInstallerRefusesIncompatibleCandidateWithoutTouchingCurrentOrLocks(t *t
 	if err == nil || !strings.Contains(out, "not compatible") {
 		t.Fatalf("incompatible candidate err=%v out=%s", err, out)
 	}
-	gotTarget, err := os.Readlink(link)
-	if err != nil || gotTarget != wantTarget {
-		t.Fatalf("current symlink changed: got=%q want=%q err=%v", gotTarget, wantTarget, err)
+	currentEntry, err := os.Lstat(link)
+	if err != nil || !os.SameFile(prior, currentEntry) {
+		t.Fatalf("incompatible candidate replaced the active entry: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(prefix, "bin", "hostctl.old")); !os.IsNotExist(err) {
 		t.Fatal("incompatible candidate preserved a previous binary that did not exist")
@@ -337,7 +414,8 @@ func TestInstallerRefusesOlderCandidateLackingInstallCheck(t *testing.T) {
 	prefix := filepath.Join(t.TempDir(), "prefix")
 	runtimeDir := filepath.Join(t.TempDir(), "runtime")
 	run(t, script, "--binary", current, "--prefix", prefix, "--runtime-dir", runtimeDir)
-	wantTarget, err := os.Readlink(filepath.Join(prefix, "bin", "hostctl"))
+	launcher := filepath.Join(prefix, "bin", "hostctl")
+	prior, err := os.Lstat(launcher)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,9 +424,9 @@ func TestInstallerRefusesOlderCandidateLackingInstallCheck(t *testing.T) {
 	if err == nil || !strings.Contains(out, "does not implement install check") {
 		t.Fatalf("older candidate err=%v out=%s", err, out)
 	}
-	gotTarget, err := os.Readlink(filepath.Join(prefix, "bin", "hostctl"))
-	if err != nil || gotTarget != wantTarget {
-		t.Fatalf("older candidate changed current symlink: got=%q want=%q err=%v", gotTarget, wantTarget, err)
+	currentEntry, err := os.Lstat(launcher)
+	if err != nil || !os.SameFile(prior, currentEntry) {
+		t.Fatalf("older candidate replaced the active entry: %v", err)
 	}
 	storageAfter, secretsAfter, managedAfter := statClassLocks(t, runtimeDir)
 	if !os.SameFile(storage, storageAfter) || !os.SameFile(secretsLock, secretsAfter) || !os.SameFile(managed, managedAfter) {

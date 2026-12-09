@@ -15,7 +15,7 @@
         "type": "object", "additionalProperties": false,
         "required": ["code", "severity", "message", "evidence"],
         "properties": {
-          "code": {"enum": ["managed_file_absent", "managed_file_wrong_link", "managed_file_collision", "managed_file_source_missing", "managed_file_source_drift", "managed_file_copy_absent", "managed_file_copy_stale", "managed_file_copy_wrong_owner", "managed_file_copy_wrong_mode", "managed_file_copy_unsafe_parent", "managed_file_copy_unsafe_acl", "managed_file_copy_wrong_type", "managed_file_observation_indeterminate", "managed_file_coverage_unmet"]},
+          "code": {"enum": ["managed_file_absent", "managed_file_parent_missing", "managed_file_wrong_link", "managed_file_collision", "managed_file_source_missing", "managed_file_source_drift", "managed_file_copy_absent", "managed_file_copy_stale", "managed_file_copy_wrong_owner", "managed_file_copy_wrong_mode", "managed_file_copy_unsafe_parent", "managed_file_copy_unsafe_acl", "managed_file_copy_wrong_type", "managed_file_observation_indeterminate", "managed_file_coverage_unmet"]},
           "severity": {"const": "critical"},
           "message": {"type": "string"},
           "evidence": {"type": "object"}
@@ -64,6 +64,7 @@
             "source_path": {"type": "string"}, "target_path": {"type": "string"}, "expected_digest": {"type": "string"},
             "observed_digest": {"type": ["string", "null"]}, "source_bytes": {"type": ["integer", "null"]},
             "observed_link": {"type": ["string", "null"]}, "indeterminate_by": {"type": ["string", "null"]},
+            "parent_path": {"type": "string", "pattern": "^/", "description": "First unresolvable ancestor of an absent symlink target whose immediate parent returned ENOENT. Planning uses this same path for a parent_missing refusal when the observation provides it."},
             "copy": {"$ref": "#/$defs/copy"}
           }
         }

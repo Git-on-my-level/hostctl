@@ -21,20 +21,75 @@ func IsLinkedWorktree(path string) (bool, error) {
 }
 
 func IsLinkedWorktreeContext(ctx context.Context, path string) (bool, error) {
+	linked, _, err := WorktreeGitFileContext(ctx, path)
+	return linked, err
+}
+
+// WorktreeGitFileContext distinguishes linked worktree markers from Git's
+// absorbed submodule markers. A stale or malformed non-submodule marker still
+// represents a possible worktree leftover.
+func WorktreeGitFileContext(ctx context.Context, path string) (linked, submodule bool, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, false, err
 	}
-	info, err := os.Lstat(filepath.Join(path, ".git"))
+	marker := filepath.Join(path, ".git")
+	info, err := os.Lstat(marker)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
+			return false, false, nil
 		}
-		return false, err
+		return false, false, err
 	}
-	return info.Mode().IsRegular(), nil
+	if !info.Mode().IsRegular() {
+		return false, false, nil
+	}
+	// Git paths fit well within this bound. Leave malformed oversized files
+	// to the existing leftover classification.
+	if info.Size() > 64<<10 {
+		return true, false, nil
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil {
+		return false, false, err
+	}
+	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	if !ok {
+		return true, false, nil
+	}
+	gitdir = strings.TrimSpace(gitdir)
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(path, gitdir)
+	}
+	if submoduleGitDir(gitdir) {
+		return false, true, nil
+	}
+	if resolved, err := filepath.EvalSymlinks(gitdir); err == nil && submoduleGitDir(resolved) {
+		return false, true, nil
+	}
+	return true, false, nil
+}
+
+func submoduleGitDir(path string) bool {
+	clean := filepath.ToSlash(filepath.Clean(path))
+	idx := strings.LastIndex(clean, "/.git/")
+	if idx < 0 {
+		return false
+	}
+	rest := "/" + strings.Trim(clean[idx+len("/.git/"):], "/") + "/"
+	lastMod := strings.LastIndex(rest, "/modules/")
+	if lastMod < 0 {
+		return false
+	}
+	lastWt := -1
+	if wt := strings.LastIndex(rest, "/worktrees/"); wt >= 0 {
+		if strings.Trim(rest[wt+len("/worktrees/"):], "/") != "" {
+			lastWt = wt
+		}
+	}
+	return lastMod > lastWt
 }
 
 // IsRegisteredLinked asks the repository named by path's .git pointer whether

@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"hostctl/internal/config"
+	"hostctl/internal/vcs"
 )
 
 // DiscoveryQueue contains scheduling names, never gate verdicts. No partial
@@ -26,11 +27,19 @@ type DiscoveryQueue struct {
 	Excluded           int                   `json:"excluded"`
 }
 
+func discoveryQueueKey(name string, class config.Class, root config.Root) string {
+	key := name + ":" + selectorDigest(class) + ":" + root.Path
+	if mode := class.HandlerParameters.Discovery.Mode; mode == "linked_worktrees" || mode == "staged_worktrees" {
+		key += ":gitfile-kind"
+	}
+	return key
+}
+
 func (s *Schedule) discoverLinked(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
 	return s.discover(ctx, root, class, report)
 }
 func (s *Schedule) discover(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
-	key := report.Name + ":" + selectorDigest(class) + ":" + root.Path
+	key := discoveryQueueKey(report.Name, class, root)
 	s.mu.Lock()
 	if s.Discovery == nil {
 		s.Discovery = map[string]*DiscoveryQueue{}
@@ -142,23 +151,25 @@ func processDiscoveryDirectory(ctx context.Context, path, owner string, root con
 	if depth > maxDepth {
 		return tx, nil
 	}
+	linked := false
+	if entry.IsDir() && path != root.Path && path != worktree && (mode == "linked_worktrees" || mode == "staged_worktrees") {
+		var submodule bool
+		linked, submodule, err = vcs.WorktreeGitFileContext(ctx, path)
+		if err != nil || submodule || (linked && worktree != "") {
+			return tx, err
+		}
+	}
 	switch {
 	case mode == "linked_worktrees":
 		if !entry.IsDir() {
 			prune = true
 			break
 		}
-		if path != root.Path {
-			marker, err := os.Lstat(filepath.Join(path, ".git"))
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return tx, err
-			}
-			if err == nil && marker.Mode().IsRegular() {
-				q.Found = append(q.Found, path)
-				q.Discovered++
-				reportProgress(ctx, "discovered", path)
-				prune = true
-			}
+		if linked {
+			q.Found = append(q.Found, path)
+			q.Discovered++
+			reportProgress(ctx, "discovered", path)
+			prune = true
 		}
 	case mode == "staged_worktrees" && worktree == "":
 		if !entry.IsDir() {

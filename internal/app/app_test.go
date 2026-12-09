@@ -61,7 +61,7 @@ func TestPlatformAdaptersShareCommandAndResultShape(t *testing.T) {
 	wantKeys := map[string][]string{
 		"context":              {"config_pointer", "config_source", "host_summary", "human_gates", "prescriptions", "runtime_lock", "service_orientation"},
 		"capabilities.storage": {"adapter", "capabilities", "class", "requirements"},
-		"storage.status":       {"adapter", "capacity", "growth", "headroom"},
+		"storage.status":       {"adapter", "capacity", "growth", "growth_history", "headroom"},
 		"storage.inventory":    {"adapter", "capacity", "devices", "observed_at"},
 	}
 	for _, adapterID := range []string{"storage/darwin-apfs", "storage/linux-fs"} {
@@ -908,8 +908,21 @@ func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	if request, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "plan"}); err != nil || request.Command != "storage.plan" || request.Class != "scratch-tmp" {
 		t.Fatalf("storage plan --class parse=%+v err=%v", request, err)
 	}
-	if _, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "status"}); err == nil {
-		t.Fatal("--class was accepted for storage status")
+	if _, err := a.Parse([]string{"--class", "scratch-tmp", "storage", "status"}); err == nil || !strings.Contains(err.Error(), "storage census") || !strings.Contains(err.Error(), "storage activity") || !strings.Contains(err.Error(), "storage judge") {
+		t.Fatalf("--class diagnostic = %v", err)
+	}
+	for _, tc := range []struct {
+		args []string
+		cmd  string
+	}{
+		{[]string{"--class", "labelled-trash", "storage", "census"}, "storage.census"},
+		{[]string{"--class", "labelled-trash", "storage", "activity"}, "storage.activity"},
+		{[]string{"--class", "labelled-trash", "storage", "judge"}, "storage.judge"},
+	} {
+		req, err := a.Parse(tc.args)
+		if err != nil || req.Command != tc.cmd || req.Class != "labelled-trash" {
+			t.Fatalf("Parse(%v) = %+v err=%v", tc.args, req, err)
+		}
 	}
 	request, err := a.Parse([]string{"--output", "text", "version"})
 	if err != nil || request.Output != "text" {
@@ -917,6 +930,22 @@ func TestParseRejectsOutOfScopeCommands(t *testing.T) {
 	}
 	if _, err := a.Parse([]string{"--output", "xml", "version"}); err == nil {
 		t.Fatal("unsupported output format succeeded")
+	}
+	// --json is the shared-contract spelling of --output json.
+	if request, err := a.Parse([]string{"--json", "version"}); err != nil || request.Command != "version" || request.Output != "json" {
+		t.Fatalf("--json parse=%+v err=%v", request, err)
+	}
+	if request, err := a.Parse([]string{"version", "--json"}); err != nil || request.Command != "version" || request.Output != "json" {
+		t.Fatalf("trailing --json parse=%+v err=%v", request, err)
+	}
+	if request, err := a.Parse([]string{"--output", "json", "--json", "version"}); err != nil || request.Output != "json" {
+		t.Fatalf("--output json with --json parse=%+v err=%v", request, err)
+	}
+	if _, err := a.Parse([]string{"--json", "--output", "text", "version"}); err == nil {
+		t.Fatal("--json combined with --output text succeeded")
+	}
+	if _, err := a.Parse([]string{"--output", "text", "--json", "version"}); err == nil {
+		t.Fatal("--output text combined with --json succeeded")
 	}
 	initRequest, err := a.Parse([]string{"config", "source", "init", "--remote", "/tmp/repo", "--ref", "main", "--plan"})
 	if err != nil || initRequest.Command != "config.source.init" || initRequest.Remote != "/tmp/repo" || initRequest.Ref != "main" || !initRequest.Plan {

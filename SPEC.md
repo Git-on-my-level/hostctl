@@ -393,6 +393,14 @@ any residual per-entry expansion (administrative gitdirs, and older plans). It
 is not the primary way directory candidates become units.
 
 Ordinary exact-target apply measurement uses a 30-second operation window.
+Generic directory-unit removal opens each directory relative to its parent
+descriptor without following symlinks. It unlinks symlink entries and refuses
+a device boundary or, on Linux, a changed or unverifiable mount ID. On a permission error it
+may grant the owner mode `0700` on a directory within the authorized tree and
+retry the failing operation once. It never changes ancestor permissions outside
+the tree. Native worktree removal and retained-recovery removal keep their
+own authorities and gates.
+
 A directory unit's recursive measurement and recursive removal receive
 distinct windows, each independently capped by the remaining frozen-plan apply
 deadline (`expires_at`) rather than sharing one 30-second context. Ordinary
@@ -1351,6 +1359,35 @@ Adapter constraints that MUST be reported rather than assumed:
   closed. `lsof +D` is directory-only and emits a usage error on a regular file;
   an adapter that reads that as "in use" will silently do nothing.
 
+The in-use gate includes process working directories and explicit build paths
+in supported argv options and Cargo target variables. A reference claims its
+exact path and the candidate trees enclosing that path. A working directory
+above a candidate does not claim the candidate. Linux reads procfs and retains
+its root and file-descriptor checks. Darwin checks processes with the caller's
+effective user (all users for a privileged caller) alongside the existing
+`lsof` gate. Unreadable in-scope metadata refuses the target. A known build
+tool under a different effective user or a Cargo tool with a redacted launch
+environment makes the verdict indeterminate.
+The probe never scans the candidate tree for build targets.
+
+Storage history records pre-cleanup capacity and any class sizes already
+measured during a locked automatic evaluation. A frozen-plan apply records
+capacity because it does not evaluate whole classes. State is atomically
+replaced in the owner-only runtime directory. It keeps one observation per UTC
+hour for the last 48 hours, then one per UTC day through 120 days. Where a
+bucket has multiple observations, broader class coverage takes precedence.
+
+`storage status` and `storage doctor` read this history without updating it.
+They report observed class bytes and compare complete observations with matching
+selectors over a 12–48 hour window nearest one day. Advisory anomalies flag at
+least 5 GiB/day of class growth, at least 2 GiB/day with a doubling from a
+positive baseline, or at least
+20 GiB/day of lost free space. A time-to-full estimate requires at least a day
+of comparable capacity and two declining intervals of at least six hours each.
+The estimate assumes the measured net burn continues. Missing or stale history,
+partial class observations and unreadable state remain distinguishable in the
+result and cannot authorise action.
+
 The storage instance of §1's first invariant: a handler removes only content
 that is shown to be non-unique — recoverable elsewhere, a verified copy, or
 generated — or that a reviewed prescription declares disposable because it is
@@ -1592,7 +1629,34 @@ derived from a single implementation, which is the costume failure §3 forbids.
 `destroy.artifact_names` is required when and only when scope is `artifacts`,
 and names the destroyable descendants of a retained candidate.
 
-**Discovery: roots scan, registry confirms.** Scope remains enumerable roots
+**Ephemeral TTL reclaim.** A whole-worktree class can explicitly set
+`destroy.ephemeral_ttl_reclaim: true` with self age, `salvage: patch`, and a
+salvage root outside the reclaim roots. This policy uses the selected normal or
+critical age floor and the current claims and process activity, with
+`DISK_SPACE_KEEP` protecting both the worktree and descendants of a marked
+ancestor. It does not consult judgment or remote completion. The plan
+contains one directory action per candidate. Apply rechecks those gates
+immediately before removing the exact tree. An unregistered directory can
+participate if it still carries a non-submodule Git file.
+
+A clean checkout whose HEAD is contained in a local remote-tracking ref needs
+no archive. Otherwise the remover publishes a manifest, a Git patch (bounded
+to 4 MiB), and up to 16 MiB and 1,024 files of regular non-generated untracked
+content. It pins HEAD in the local repository when possible, records capture
+omissions in the manifest, and removes the original directory without retaining
+a worktree copy. A patch-only archive depends on the shared repository for
+the base commit. The separate `recovery_compaction.disposable_ignored` option
+allows compaction of previously retained copies to discard ignored content
+while still verifying the tracked patch and untracked snapshot and preserving
+the necessary commit refs.
+
+A storage root with `optional: true`, or a root in a class with a
+`coverage.allow_no_matches` exception, reports `absent_allowed` on ENOENT.
+Other filesystem errors and coverage floors retain their existing effect.
+Linked and staged discovery exclude submodule Git files and stop looking for
+worktree roots once they have found a worktree.
+
+**Discovery: roots scan, registry confirms.** For standard reclaim, scope remains enumerable roots
 (§10.1). The version-control registry MUST NOT be the scope: a registry is
 computed, unbounded, and cannot be reviewed in advance. Discovery scans the
 configured roots; the registry then confirms each candidate. The two disagree in
@@ -2555,7 +2619,8 @@ work intact under the class salvage root and marks its bundle with
 `.hostctl-retained-worktree`. The marker protects the recovery from every class;
 without a `worktree/` child it protects a patch bundle from every class except
 bundle expiry (§11.1).
-Without a decider it is kept forever, and on a busy agent host that is a leak:
+Absent both `recovery_review` and `recovery_compaction` it is kept forever, and
+on a busy agent host that is a leak:
 recoveries are whole checkouts plus their build output.
 
 A judged whole-worktree class with patch salvage MAY declare
@@ -2571,6 +2636,9 @@ A judged whole-worktree class with patch salvage MAY declare
 - `max_items` (1–20, default 10) — new questions per judge run.
 - `decision_max_age_hours` (1–168, default 24) — how long an answer authorises
   action.
+- `compact_after_hours` (1–8760, omitted = off) — lets the prescription itself
+  release a recovery whose salvage is at least this old and whose bundle
+  provably holds everything the tree would lose (below).
 
 **Two authorities, split by what is unique.** A directory inside a recovery
 whose basename is in `regenerable_names`, that Git ignores and that holds no
@@ -2594,8 +2662,80 @@ requests stand until the tree changes. The pass is reported under
 overwritten, so recorded answers survive. Any incomplete pass emits
 `recovery_review_incomplete` and marks the run limited. Judge removes nothing.
 
-Successful recovery outcomes preserve `recovery_artifact:` or
-`recovery_authorized:` in their action reason and journal detail.
+A class with no decider MAY instead declare `destroy.recovery_compaction`,
+for hosts whose owner has ruled salvage disposable. It excludes
+`recovery_review` and has the same class requirement (judged whole-worktree
+reclaim with patch salvage):
+
+- `compact_after_hours` (1–8760, required) — as in `recovery_review`.
+- `regenerable_names` (1–32 basenames, required) — as in `recovery_review`.
+
+It authorises exactly what the prescription authorises under
+`recovery_review`, namely regenerable-artifact strips and the compaction
+below, and nothing a decider would. `storage judge` files nothing for such a
+class and no review document is read or written. A recovery whose proof fails
+keeps its tree; only its regenerable artifacts are planned, and plan projection
+reports it in a `recovery_compaction_incomplete` warning (a complete count and
+up to five named recoveries with their proof failures), because no judge will
+surface it. A recovery that cannot be bound is counted the same way, with
+nothing planned for it. A recovery refused only for being younger than
+`compact_after_hours` clears by itself: it is counted as `too_new` and raises
+no warning alone. Planning gaps for such a class use the same code. The compaction
+authorization, its apply re-checks and its outcome reason are identical to
+those of `recovery_review` with `compact_after_hours`, so journals do not
+distinguish the two. Removing the block withdraws the authority: apply refuses
+any planned action whose class no longer prescribes either form.
+
+**Compaction.** With `compact_after_hours`, plan projection releases a
+recovery without asking when all of the following hold, from live reads; a
+recovery that fails any of them falls back to strip-then-ask unchanged when a
+review is prescribed, and to strip only under `recovery_compaction`:
+
+- the manifest's `created_at` is at least `compact_after_hours` old;
+- no merge, rebase, cherry-pick, revert, sequencer or bisect state is in the
+  worktree's admin directory, and it has no `refs/worktree/`, `refs/bisect/`
+  or `refs/rewritten/` refs;
+- the tree has no `.gitmodules` (`git worktree move` cannot relocate a tree
+  with submodules), and no submodule is reported changed
+  (`git status --porcelain=v2 --ignore-submodules=none`): salvage captures
+  the superproject only;
+- the worktree's own HEAD reflog reaches at most 256 commits that no branch,
+  tag, remote or hostctl ref reaches;
+- re-capturing the tree exactly as salvage does yields the manifest's HEAD,
+  a byte-identical tracked patch, the same deleted paths, and the same
+  untracked files with the same digests, compared as sets with no duplicate
+  manifest paths; the bundle's `tracked.patch` and every `untracked/` copy
+  read back with the manifest digests;
+- no bundled untracked or ignored file is executable, because the bundle
+  stores bytes, not modes;
+- every ignored entry outside a regenerable artifact is a regular file listed
+  in the manifest's `ignored` with the live file's digest, and its `ignored/`
+  copy reads back. A symlink, socket, nested repository, or any ignored file
+  salvage chose not to copy keeps the recovery.
+
+The plan records a `recovery` action whose authorization has decision
+`compact` and decider `prescription:compact_after_hours`, bound to the
+recovery's state digest. No strip is planned beside it. Apply requires the
+class to still prescribe `compact_after_hours`, the state digest to be
+unchanged, the proof to hold again, and no open handle on the tree or its
+registration. The removal proves losslessness once more and pins HEAD exactly
+as a reclaim does. It then pins each reflog-only commit as
+`refs/hostctl/recovered-reflog/<bundle>/<commit>`, and moves the tree with
+`git worktree move` to `.compacting-worktree` inside its bundle, so a writer
+that addresses it by path no longer reaches it. It proves losslessness again
+there, requiring no unpinned reflog-only commit, and only then runs
+`git worktree remove --force --force`. If that proof fails, the tree is moved
+back. Immediately before removal, apply's open-handle probe runs again on the
+quarantined tree and its registration; a refusal moves the tree back. The
+remaining exposure is a descriptor opened in the instant between that probe
+and removal. A bundle holding `.compacting-worktree` records an interrupted
+compaction: bundle expiry refuses it and enumeration counts it as malformed. The proof, not a clean status, licenses discarding the local
+changes: the patch, deletions and copies are in the bundle. The bundle keeps its
+marker, as after a reclaim.
+
+Successful recovery outcomes preserve `recovery_artifact:`,
+`recovery_authorized:` or `recovery_compacted:` in their action reason and
+journal detail.
 
 **Plan and apply.** Plan projection, in `auto` and `plan` alike, turns
 authorised recoveries into `recovery` actions and regenerable artifacts into
@@ -2614,7 +2754,8 @@ digest as before. Plan validation refuses a recovery action without a matching
 entry or outside a destroy-authorised worktree class. Immediately before acting,
 apply requires all of the following, or skips the candidate:
 
-- the class still prescribes the review;
+- the class still prescribes `recovery_review` or `recovery_compaction`, and a
+  reclaim additionally still prescribes a review;
 - the target is a recovery directly under its salvage root;
 - for a reclaim, the recorded answer is the one the plan was built from and is
   still attributable, bound and fresh;
@@ -2640,6 +2781,34 @@ marker.
 
 Both platforms run the same protocol. The authority reader is a bounded
 subprocess with a closed result vocabulary, and no GUI approval is involved.
+
+**Pin retention.** A whole-worktree class MAY declare `destroy.pin_retention`:
+
+- `repositories` — 1 to 32 canonical absolute Git directories whose pins it
+  prunes. Only a whole-worktree `worktree_reclaim` class may declare it.
+- `remote` (default `origin`) — the remote whose `refs/remotes/<remote>/HEAD`
+  names the default branch.
+- `max_age_hours` (168–87600, omitted = off) — pin age past which a pin is
+  pruned even when unmerged. Set it no shorter than the salvage bundle
+  retention, because a bundle's restore names the pinned HEAD.
+
+After a mutating `storage auto` apply that is neither refused nor uncertain,
+under the same lock, each repository's refs under `refs/hostctl/reclaimed/`,
+`refs/hostctl/recovered/` and `refs/hostctl/recovered-reflog/` are read. No
+other ref is read or deleted. The default branch is the remote's live
+advertisement (`git ls-remote --symref <remote> HEAD`), never the local
+tracking ref, which a force-push can leave stale. It is read with stored
+credentials only (no askpass, credential-manager UI or interactive SSH), and
+every local read forbids a partial clone's lazy fetch. When that cannot be read or
+its commit is not present locally, the merged rule is skipped. Otherwise a pin
+whose commit that live commit contains is redundant and pruned. With
+`max_age_hours`, a pin whose reflog's first entry is older is pruned. A pin
+with no readable reflog is counted `undated` and kept unless redundant. Each
+deletion is compare-and-swap on the commit read, in atomic batches of at most
+500. The result's `pin_retention` reports, per repository, the pins found,
+merged, expired, undated and pruned. A failure in one repository emits
+`pin_retention_incomplete` and changes neither the apply outcome nor any other
+repository.
 
 
 ## 12. Scheduling and self-management
@@ -2903,17 +3072,51 @@ deferred, lists it in `privileged_install_required` and warns
 a verify-only target, and apply refuses one that does.
 
 The read commands prove source confinement, bounded exact SHA-256, and target
-`lstat` plus link text. Planning additionally binds the host, config digest and
-commit, adapter, capability digest, source digest, exact prior target state, and
-owner-controlled non-group/world-writable parent identity. A collision with any
-non-symlink refuses the whole plan. A `source_drift` or `source_missing`
-observation defers that reference and does not refuse planning of sibling
-`absent` or `wrong_link` references.
+`lstat` plus link text. For an absent symlink target, the adapter `lstat`s
+the immediate parent. If that returns `ENOENT`, status and inventory report
+the first unresolvable ancestor in `observation.parent_path`. Managed-files
+doctor reports this as a critical `managed_file_parent_missing` finding with
+`reference`, `target_path` and `parent_path` evidence. The host provisioning
+authority must resolve the named ancestor and provision the immediate parent
+before the link can be applied.
+
+Planning additionally binds the host, config digest and commit, adapter,
+capability digest, source digest, exact prior target state, and owner-controlled
+non-group/world-writable parent identity. A collision with any non-symlink or
+an `indeterminate` observation refuses only that reference, subject to the
+parent safety check. If an absent symlink target's immediate parent returns
+`ENOENT` from `lstat`, planning defers that reference with state
+`parent_missing` and copies the observation's first unresolvable ancestor to
+the refusal's `parent_path`. If planning detects the missing parent after an
+observation without that evidence, it records the immediate parent. Readers
+accept the immediate parent or any of its ancestors. The plan records each
+refusal by reference name, exact target path and state in the additive optional
+`refusals` member, counts it as deferred, emits
+`managed_file_reference_refused`, and exits partial (`3`) with `ok: false`. The
+member is omitted when empty, so plans without refusals retain their previous
+canonical bytes and digest. Refused targets have no actions and MUST NOT be
+touched. Safe sibling `absent` and `wrong_link` references still plan normally;
+a `source_drift` or `source_missing` observation retains its existing deferred
+semantics. For an indeterminate symlink target whose `lstat` failed, planning
+checks the immediate parent. A symlink, another non-directory, an owner
+different from the effective uid, or group or world write permission refuses
+the whole plan. An `ENOTDIR` lookup error also refuses the whole plan because
+it identifies a non-directory ancestor in the parent path. A parent inspection
+failure such as `EACCES`, `ELOOP` or `EIO` leaves the refusal per-reference.
+For an absent target, every parent failure except `ENOENT` refuses the whole
+plan. An unsafe or uninspectable parent for a `wrong_link` target, unrecognized
+states, and incomplete artifact-wide bindings also refuse the whole plan.
 
 Apply and reverse require one explicit unmodified plan artifact and the
 pre-provisioned `managed-files` class lock. Apply MUST revalidate source bytes,
 parent identity, and exact prior target state immediately before each action,
-then replace a link only by same-parent atomic rename. Reverse MUST require a
+then replace a link only by same-parent atomic rename. Forward apply, including
+its dry run, exits partial (`3`) with `ok: false` and emits
+`managed_file_reference_refused` when the frozen plan records refusals, after
+executing or revalidating every safe action as applicable. Reverse is complete
+when its own frozen reversal actions complete, without changing the recorded
+refusals. Apply-time revalidation and refusal recording do not weaken the
+plan's digest binding or per-action checks. Reverse MUST require a
 durable applied receipt and restore exact prior absence or link text in reverse
 order. Intent is durable before the target syscall; an intent without outcome is
 uncertain and MUST block retry. Neither a current-looking link nor a digest
@@ -3105,11 +3308,14 @@ unenrolled host. A host with a managed source but no prescription of its own is
 compatible. Absent or locked credentials do not fail this check.
 
 The installer stages a candidate at an immutable path, runs that candidate's
-`install check`, and activates the symlink only after a proven compatible
-result. `--plan` runs the same check read-only and creates nothing. A candidate
-that lacks the command cannot prove compatibility and MUST NOT be activated.
-There is no latest-pull or bypass flag. A refused candidate leaves the current
-symlink, previous-binary evidence, and every lock inode unchanged.
+`install check`, and atomically activates the candidate only after a proven
+compatible result. Darwin installs a regular executable at the stable launcher
+path for path-based privacy permissions. Linux activates a symlink to the
+immutable candidate. `--plan` runs the same check read-only and creates nothing.
+A candidate that lacks the command cannot prove compatibility and MUST NOT be
+activated. There is no latest-pull or bypass flag. A refused candidate leaves
+the current executable, previous-binary evidence, and every lock inode
+unchanged.
 
 `status` and `inventory` are read-only and attributes-only. `doctor` is
 `local_operational_write` because references configured for non-interactive

@@ -25,6 +25,31 @@ func writeRootCopyConfigFixture(t *testing.T, root, hostID, authorityRoot, targe
 	}
 }
 
+func TestVerifyOnlyIndeterminateRefusalStillMatchesPrescription(t *testing.T) {
+	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	sourceRoot := "/authority"
+	prescription := &managedconfig.Config{
+		Authorities: map[string]managedconfig.Authority{"docs": {Root: sourceRoot}},
+		References: map[string]managedconfig.Reference{
+			"copy": {Name: "copy", Source: managedconfig.Source{Authority: "docs", Path: "a", SHA256: digest}, Target: managedconfig.Target{Path: "/opt/example/copy", Kind: managedconfig.TargetRootOwnedCopy, Owner: "root", Mode: "0644"}},
+			"link": {Name: "link", Source: managedconfig.Source{Authority: "docs", Path: "b", SHA256: digest}, Target: managedconfig.Target{Path: "/home/link"}},
+		},
+	}
+	sourcePath := managedconfig.ExpectedSourcePath(prescription, prescription.References["link"])
+	artifact := managedplan.Artifact{
+		ReferenceCount: 2,
+		Actions:        []managedplan.Action{{Name: "link", SourcePath: sourcePath, SourceSHA256: digest, TargetPath: "/home/link", DesiredLinkText: sourcePath}},
+		Refusals:       []managedplan.ReferenceRefusal{{Name: "copy", TargetPath: "/opt/example/copy", State: "indeterminate"}},
+	}
+	if err := validateManagedFileActions(artifact, prescription); err != nil {
+		t.Fatal(err)
+	}
+	artifact.Refusals[0].State = "collision"
+	if err := validateManagedFileActions(artifact, prescription); err == nil {
+		t.Fatal("verify-only collision refusal was accepted")
+	}
+}
+
 func TestManagedFilesDoctorReportsRootCopyDriftAndPlanDefersIt(t *testing.T) {
 	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
 	hostID := "darwin:LIVE"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -12,6 +13,7 @@ import (
 	"hostctl/internal/boundedexec"
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/model"
+	"hostctl/internal/storage/procclaims"
 )
 
 const (
@@ -37,6 +39,7 @@ type Adapter struct {
 	Runner         Runner
 	ApplyRunner    ApplyProbeRunner
 	ApplyToolProbe func(context.Context, string) error
+	processClaims  func(context.Context, string) (bool, error)
 	Now            func() time.Time
 	Timeout        time.Duration
 	// DirectoryProbeTimeout bounds the recursive `lsof +D` open-handle walk,
@@ -48,7 +51,11 @@ type Adapter struct {
 }
 
 func New() *Adapter {
-	return &Adapter{Runner: ExecRunner{}, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: executableToolProbe, Now: time.Now, Timeout: 30 * time.Second, DirectoryProbeTimeout: 60 * time.Second, AllocUnit: statfsAllocationUnit, RootDevice: statfsRootDevice}
+	a := &Adapter{Runner: ExecRunner{}, ApplyRunner: ExecApplyProbeRunner{}, ApplyToolProbe: executableToolProbe, Now: time.Now, Timeout: 30 * time.Second, DirectoryProbeTimeout: 60 * time.Second, AllocUnit: statfsAllocationUnit, RootDevice: statfsRootDevice}
+	if runtime.GOOS == "darwin" {
+		a.processClaims = procclaims.ScanDarwin
+	}
+	return a
 }
 
 func (*Adapter) AdapterID() string { return AdapterID }
