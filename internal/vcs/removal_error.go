@@ -3,6 +3,7 @@ package vcs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"hostctl/internal/removalrefusal"
 	"os"
 	"os/exec"
@@ -32,6 +33,17 @@ func nativeRemovalFailureCode(code string, err error) error {
 		return removalrefusal.Wrap("authority_unavailable", err)
 	}
 	return &NativeRemovalError{Err: removalrefusal.Wrap(code, err)}
+}
+
+// submoduleReleasedState describes a worktree left behind after a submodule
+// release: proven regenerable, but no longer as its owner left it.
+const submoduleReleasedState = "the worktree is kept, its submodule checkouts are unpopulated and its per-worktree submodule repositories removed (proven to hold nothing their remotes lack); `git submodule update --init --recursive` restores them"
+
+// submoduleReleaseIncomplete reports a release that began deleting proven
+// regenerable submodule state and stopped. It is a native mutation failure
+// with its own persistent code, whatever the underlying error wraps.
+func submoduleReleaseIncomplete(err error) error {
+	return &NativeRemovalError{Err: &removalrefusal.Error{Code: "submodule_release_incomplete", Err: fmt.Errorf("submodule release did not complete; the worktree is kept with its proven-regenerable submodule state partly removed: %w", err)}}
 }
 
 // Directory deletion consumes the caller's remaining apply budget. A caller

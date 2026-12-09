@@ -2603,8 +2603,63 @@ safety decision; stale or changed evidence produces `skip_gate`. Explicit apply
 may consume judged worktree plans, subject to the same adapter assurances as
 auto. Registered removal still uses `git worktree remove --` without force.
 Git refusing a dirty tree leaves both the tree and administrative state intact;
-judged administrative paths are never separately unlinked. Thus eligible is an
-admission decision, not a promise that non-force Git removal will succeed.
+judged administrative paths are never separately unlinked, with the one
+exception of submodule release below. Thus eligible is an admission decision,
+not a promise that non-force Git removal will succeed.
+
+**Submodule release.** Native Git refuses to remove or move any linked worktree
+whose administrative directory holds per-worktree submodule repositories or
+whose index names a populated submodule, however clean. Only when a delivered
+removal is refused with exactly that refusal (matched on Git's untranslated
+diagnostic and exit status) may the remover release the worktree's submodule
+state and then retry the same non-force removal exactly once. Release MUST
+first prove, for a linked worktree only and never for a primary checkout,
+whose modules live in the shared repository:
+
+- every module repository in the worktree's private store, nested and stale
+  ones included, is a plain Git directory with no symlink or special file
+  anywhere in it, no paused or in-progress operation, and no linked worktree of
+  its own;
+- every commit reachable from its HEAD, from any ref other than
+  remote-tracking refs, or from the reflogs of HEAD and of those refs other
+  than tags, is contained in a branch or tag its surviving remotes advertise in
+  a live read. Remote-tracking refs are not evidence: the release deletes them.
+  A remote is read by name at the URL Git resolves for it; a local repository
+  inside the worktree or its administrative directory, which removal deletes,
+  and a relative or unresolvable local path do not count.
+  An annotated tag object must itself be advertised. With no remote, any
+  reachable commit refuses. Reflog-only commits refuse because, unlike a
+  superproject worktree's, nothing of a module repository survives and nothing
+  can be pinned in it;
+- every populated submodule checkout links to exactly one module in that store,
+  resolves through Git to that pair, carries no index flags that hide content
+  or tracked content filter, and has an empty status with untracked and
+  ignored files listed and submodules not ignored. An ignored file inside a
+  submodule refuses: the ignored-content and credential gates read only the
+  superproject's ignored set and never examined it;
+- every unpopulated module's index equals its HEAD, and its recorded work tree
+  and every unpopulated submodule directory is absent or empty;
+- the superproject's status is empty with submodules not ignored.
+
+When the worktree has a per-worktree module store or declares submodules, the
+proof, with its live remote reads, runs read-only before the host claim,
+completion and activity gates, the HEAD pin and the final local content
+checks, so all of them follow it and no remote IO separates them from
+deletion. Release then re-runs the entire proof without
+remote IO against the advertisements already read, requires the identical
+module and checkout set, and removes only each checkout's Git link file and the
+private module store, through descriptor-verified deletion that never follows
+symlinks. It never runs `git submodule deinit`, which in a linked worktree
+rewrites the configuration shared with every other worktree. A failed or
+ambiguous proof changes nothing and the original refusal stands with its
+original code. A release that stops part way reports
+`submodule_release_incomplete`, and a retry Git still refuses reports
+`git_worktree_remove_refused_after_submodule_release`; both keep the worktree,
+state that its submodules were released, and persist like other non-force Git
+refusals. Recovery removal and judged salvage's transfer into retained
+recovery never release submodules; Git's refusal stands for both. The transfer
+reclaims nothing and exists to keep the tree whole, and Git cannot move a
+populated submodule into a recovery in the first place.
 
 Supervisor desired state adds one hostctl-owned unscoped judge unit every twenty
 minutes when any auto class declares judgment, including a judge-only schedule

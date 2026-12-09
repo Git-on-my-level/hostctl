@@ -31,7 +31,7 @@ func TestCodedRemovalRefusalPersistenceIgnoresDiagnostics(t *testing.T) {
 		"active_claim_claimed", "active_claim_indeterminate", "active_claim_document_absent", "active_claim_document_unreadable", "active_claim_document_malformed", "active_claim_authority_mismatch", "active_claim_document_stale",
 		"apply_time_active_claim_claimed", "apply_time_active_claim_indeterminate", "apply_time_active_claim_document_absent", "apply_time_active_claim_document_unreadable", "apply_time_active_claim_document_malformed", "apply_time_active_claim_authority_mismatch", "apply_time_active_claim_document_stale",
 	}
-	for _, code := range append(transient, "ignored_credential_marker", "ignored_content_not_allowlisted", "ignored_secret_pattern", "credential_probe_partial", "credential_probe_lstat_failed", "salvage_index_flags", "salvage_staged_unstaged", "salvage_content_filter", "salvage_byte_limit", "git_worktree_remove_refused", "future_unknown", "removal_unknown", "") {
+	for _, code := range append(transient, "ignored_credential_marker", "ignored_content_not_allowlisted", "ignored_secret_pattern", "credential_probe_partial", "credential_probe_lstat_failed", "salvage_index_flags", "salvage_staged_unstaged", "salvage_content_filter", "salvage_byte_limit", "git_worktree_remove_refused", "git_worktree_remove_refused_after_submodule_release", "submodule_release_incomplete", "future_unknown", "removal_unknown", "") {
 		t.Run(code, func(t *testing.T) {
 			file := refusalTestHome(t)
 			persistent := true
