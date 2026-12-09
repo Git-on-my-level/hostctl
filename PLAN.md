@@ -65,7 +65,7 @@ costume, and Host L exists to stop the contract from being Darwin-shaped.
 | M0L — headless Linux contract check | criteria 1 and 2 met and CI-gated; 3 not met |
 | M1 — planning and direction-2 drift | Host A half recorded; Host B parser and recipe landed, binaries shipped, first Host B recording in progress |
 | M2 — bounded Darwin mutation | mutating apply, safety gates, candidate-atomic gating and journal rotation implemented; both dogfood defects fixed and re-dogfooded |
-| M2L — bounded headless Linux mutation | fail-closed `/proc` visibility substrate implemented; real-host acceptance not started |
+| M2L — bounded headless Linux mutation | tree removal, in-worktree build-output removal and whole-worktree removal run the shared apply gates over a fail-closed `/proc` open-handle probe; container scenarios exercised; real-host comparison bundle not yet recorded |
 | M3 — typed fleet collection | not started |
 | M4 — supervisor class and self-scheduling | accepted on Host B; the hostctl unit is live, a real tick and live reverse/forward exercise are recorded, and the exact incumbent remains parked and re-enableable |
 | M5 — first cutover | accepted on Host B for the five prescribed classes; storage, secrets, packages, managed-files, and services each have recorded evidence and an explicit retained-authority split |
@@ -541,6 +541,13 @@ The open finding from M0L is a hard prerequisite. The adapter now fails closed
 unless `/proc` gives it complete process visibility, but no Linux class becomes
 `auto` until that assurance and the candidate-specific re-check have passed the
 real-host M2L comparison above.
+
+The Linux adapter now runs the same apply gates as Darwin: it supplies its
+`/proc` scan (cwd, root, descriptors, memory mappings, argv and build
+environment) as the open-handle probe of the shared gate implementation, so
+plain trees, build output inside a worktree, and whole linked worktrees are
+gated identically on both platforms. That is implementation parity exercised
+in a Linux container, not the recorded real-host comparison M2L requires.
 
 ## M3 — make fleet observation stop guessing
 
