@@ -3538,8 +3538,9 @@ existing item's ACL claim.
    Commits before the removal still hold them, and some early recordings
    captured credentials in process listings. That history is private for the
    same reason the recordings are. A public copy of this repository MUST start
-   from a commit that has none of that history as an ancestor, and every object
-   reachable in it MUST be scanned for credentials before it is first pushed.
+   from a commit that has none of that history as an ancestor, and every commit
+   reachable in it MUST be scanned for credentials before it is first pushed
+   (`make check-publishable`).
 
 2. **Protection provenance on cutover.** §11 states the two compatible shapes —
    a `protect` verb that writes a marker carrying reason and owner, or a

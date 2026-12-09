@@ -1,4 +1,4 @@
-.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles example-bundle check-secrets ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
+.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles example-bundle check-secrets check-publishable ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
 
 GO ?= go
 # A loaded host has measured 648s in internal/app; retain a finite per-package
@@ -89,6 +89,14 @@ example-bundle:
 # locations and rule names only, never the matched value.
 check-secrets:
 	scripts/check-secrets.sh
+
+# Scan every commit a public push of PUBLISH_REV would publish (SPEC §14.1).
+# Removing a file from the tree leaves it in earlier commits, so this is the
+# gate before a first public push; pass PUBLISH_REV=--all to read every ref.
+# It is not part of `make ci`: the private history is known not to pass.
+PUBLISH_REV ?= HEAD
+check-publishable:
+	scripts/check-secrets.sh --history "$(PUBLISH_REV)"
 
 # M0L criterion 1 is that the same tests pass unchanged on Darwin and Linux.
 # Building for Linux does not check that; only running there does. This target
