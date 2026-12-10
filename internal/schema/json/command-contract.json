@@ -518,6 +518,14 @@
           "argv": [
             "help",
             "storage",
+            "init"
+          ],
+          "topic": "storage.init"
+        },
+        {
+          "argv": [
+            "help",
+            "storage",
             "publish-claims"
           ],
           "topic": "storage.publish-claims"
@@ -1297,6 +1305,32 @@
         "--config"
       ],
       "result_schema": "storage-publish-claims.schema.json"
+    },
+    "storage.init": {
+      "argv": [
+        "storage",
+        "init"
+      ],
+      "description": "Write a starter storage prescription into an existing host root, so a host with no config repository can plan at once. --config names the existing directory to write <DIR>/storage/ephemeral.json into; --root (repeatable, at least one) names a directory that holds git checkouts and linked worktrees. The starter binds the live host id, is valid for 90 days, and declares only eligibility:review classes built from shipped gates: build output inside worktrees, whole linked worktrees, tool caches, and (on macOS) Xcode DerivedData. It schedules nothing, so nothing is reclaimed until a person acknowledges specific candidates. Never overwrites: any existing storage prescription refuses, and publication is a no-clobber hard link. Does not create the host root, does not initialise Git, and refuses the managed config-source checkout, the home directory or an ancestor as a root, and roots the storage validator rejects. --plan is read-only and returns the exact document.",
+      "side_effect_class": "local_operational_write",
+      "plan_flag_side_effect_class": "read_only",
+      "requires_ready_config": false,
+      "allowed_exits": [
+        0,
+        2,
+        5
+      ],
+      "flags": [
+        "--config",
+        "--root",
+        "--plan"
+      ],
+      "required_flags": [
+        "--config",
+        "--root"
+      ],
+      "result_schema": "storage-init.schema.json",
+      "plan_flag_result_schema": "storage-init.schema.json"
     },
     "storage.auto": {
       "argv": [

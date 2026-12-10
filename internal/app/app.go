@@ -219,6 +219,9 @@ type Request struct {
 	SecretRef        string
 	Overwrite        bool
 	Attended         bool
+	// Roots are the repeatable `--root DIR` arguments of `storage init`: the
+	// directories that hold git checkouts and linked worktrees.
+	Roots []string
 }
 
 // Run dispatches the request, preserves explicit follow-up selections, and
@@ -354,6 +357,8 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 		return a.runStorageJudge(request, source, envelope)
 	case "storage.publish-claims":
 		return a.runStoragePublishClaims(request, source, envelope)
+	case "storage.init":
+		return a.runStorageInit(request, envelope, now)
 	case "storage.preview":
 		return a.runStoragePreview(request, source, envelope)
 	case "storage.auto":
@@ -1790,6 +1795,12 @@ func (a *App) Parse(args []string) (Request, error) {
 				return Request{}, fmt.Errorf("--attended may be specified once")
 			}
 			request.Attended = true
+		case "--root":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return Request{}, fmt.Errorf("--root requires one directory")
+			}
+			i++
+			request.Roots = append(request.Roots, args[i])
 		default:
 			positionals = append(positionals, args[i])
 		}
@@ -1833,7 +1844,7 @@ func (a *App) Parse(args []string) (Request, error) {
 		request.Command = "services." + positionals[1]
 	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
 		request.Command = "supervisor." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "census" || positionals[1] == "activity" || positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "judge" || positionals[1] == "publish-claims" || positionals[1] == "review" || positionals[1] == "preview"):
+	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "census" || positionals[1] == "activity" || positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "judge" || positionals[1] == "publish-claims" || positionals[1] == "init" || positionals[1] == "review" || positionals[1] == "preview"):
 		request.Command = "storage." + positionals[1]
 	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
 		request.Command = "config.source." + positionals[2]
@@ -1882,7 +1893,7 @@ func (a *App) Parse(args []string) (Request, error) {
 			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
 			"  install:       install check\n"+
 			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n"+
-			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n"+
+			"  storage:       storage {status | init | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n"+
 			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n"+
 			"  packages:      packages {status | inventory | doctor}\n"+
 			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n"+
@@ -1986,8 +1997,16 @@ func (a *App) Parse(args []string) (Request, error) {
 	} else if request.Remote != "" || request.Ref != "" {
 		return Request{}, fmt.Errorf("--remote and --ref are valid only for config source init")
 	}
-	if request.Plan && request.Command != "config.source.init" && request.Command != "config.source.update" {
-		return Request{}, fmt.Errorf("--plan is valid only for config source init and update")
+	if request.Plan && request.Command != "config.source.init" && request.Command != "config.source.update" && request.Command != "storage.init" {
+		return Request{}, fmt.Errorf("--plan is valid only for config source init, config source update and storage init")
+	}
+	// storage init writes a new host root, so the directory is named, never
+	// inferred, and it needs at least one place where worktrees live.
+	if request.Command == "storage.init" && (request.ConfigPath == "" || len(request.Roots) == 0) {
+		return Request{}, fmt.Errorf("storage init requires --config DIR and at least one --root DIR")
+	}
+	if len(request.Roots) != 0 && request.Command != "storage.init" {
+		return Request{}, fmt.Errorf("--root is valid only for storage init")
 	}
 	if request.ConfigPath != "" && strings.HasPrefix(request.Command, "config.source.") {
 		return Request{}, fmt.Errorf("--config is not valid for config source commands")

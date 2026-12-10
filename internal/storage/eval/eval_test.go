@@ -1700,6 +1700,152 @@ func TestAgeAndSizeEntryLimitIsIncompleteNotError(t *testing.T) {
 	}
 }
 
+// An age read from a candidate's contents covers every entry, including those
+// past the bound that limits a size-only walk. A candidate too large to walk
+// completely is withheld in planning and refused at the apply recheck.
+func TestRecursiveAgeReadsPastTheSizeBound(t *testing.T) {
+	root := t.TempDir()
+	unit := filepath.Join(root, "node_modules")
+	if err := os.Mkdir(unit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-72 * time.Hour)
+	for i := 0; i < 24; i++ {
+		name := filepath.Join(unit, fmt.Sprintf("file-%02d", i))
+		if err := os.WriteFile(name, []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(name, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The walk visits names in order, so this file lies past a bound of 8.
+	last := filepath.Join(unit, "zz-last")
+	if err := os.WriteFile(last, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setTimes := func(lastChanged time.Time) {
+		t.Helper()
+		if err := os.Chtimes(last, lastChanged, lastChanged); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(unit, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := basicClass(root)
+	class.Roots[0].AllChildren = true
+	class.Coverage = config.Coverage{MinDiscoveredItems: 1, MinMatchedItems: 1}
+	class.Age = config.AgePolicy{Source: "recursive", MinAgeHours: 24, ExcludeGlobs: []string{}}
+	previous := maxTraversalEntries
+	maxTraversalEntries = 8
+	t.Cleanup(func() { maxTraversalEntries = previous })
+	now := time.Now()
+
+	setTimes(now.Add(-time.Hour))
+	if report := Evaluate("fixture", class, now); report.MatchedCandidates != 1 || report.EligibleCandidates != 0 {
+		t.Fatalf("a unit changed an hour ago past the size bound: matched=%d eligible=%d", report.MatchedCandidates, report.EligibleCandidates)
+	}
+	if gate := RecheckCandidate(unit, class, now); gate.Passed {
+		t.Fatalf("a unit changed an hour ago past the size bound passed the recheck: %+v", gate)
+	}
+
+	setTimes(old)
+	report := Evaluate("fixture", class, now)
+	if report.EligibleCandidates != 1 {
+		t.Fatalf("an idle unit was not eligible: withheld=%+v", report.Withheld)
+	}
+	if gate := RecheckCandidate(unit, class, now); !gate.Passed {
+		t.Fatalf("an idle unit failed the recheck: %+v", gate)
+	}
+
+	previousAge := maxAgeTraversalEntries
+	maxAgeTraversalEntries = 8
+	t.Cleanup(func() { maxAgeTraversalEntries = previousAge })
+	report = Evaluate("fixture", class, now)
+	if report.MatchedCandidates != 1 || report.EligibleCandidates != 0 {
+		t.Fatalf("an incompletely walked unit: matched=%d eligible=%d", report.MatchedCandidates, report.EligibleCandidates)
+	}
+	if len(report.Withheld) != 1 || !strings.HasPrefix(report.Withheld[0].Reason, "indeterminate:age walk: traversal_limit_exceeded") {
+		t.Fatalf("withheld=%+v", report.Withheld)
+	}
+	gate := RecheckCandidate(unit, class, now)
+	if gate.Passed || gate.Err == nil || !strings.HasPrefix(gate.Reason, "candidate_gate_indeterminate:age walk: traversal_limit_exceeded") {
+		t.Fatalf("recheck=%+v", gate)
+	}
+
+	// A self age comes from the directory alone, so the same incomplete walk
+	// leaves the unit a candidate with an incomplete size. The directory's
+	// change time is the moment setTimes ran, hence the later clock.
+	class.Age = config.AgePolicy{Source: "self", MinAgeHours: 24, ExcludeGlobs: []string{}}
+	if report := Evaluate("fixture", class, now.Add(48*time.Hour)); report.EligibleCandidates != 1 {
+		t.Fatalf("a self-aged unit past the size bound was not eligible: withheld=%+v", report.Withheld)
+	}
+}
+
+// A whole worktree aged by its contents follows the same rule.
+func TestWholeWorktreeRecursiveAgeRefusesAnIncompleteWalk(t *testing.T) {
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	main := filepath.Join(root, "main")
+	gitRun(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	gitRun(t, root, "clone", "-q", origin, main)
+	gitRun(t, main, "commit", "--allow-empty", "-qm", "one")
+	gitRun(t, main, "push", "-q", "origin", "main")
+	trees := filepath.Join(root, "trees")
+	if err := os.Mkdir(trees, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(trees, "wide")
+	gitRun(t, main, "worktree", "add", "-q", "-b", "wt-wide", linked)
+	for i := 0; i < 24; i++ {
+		if err := os.WriteFile(filepath.Join(linked, fmt.Sprintf("file-%02d.txt", i)), []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitRun(t, linked, "add", ".")
+	gitRun(t, linked, "commit", "-qm", "files")
+	gitRun(t, linked, "push", "-q", "-u", "origin", "wt-wide")
+
+	class := worktreeClass(t, trees, 1)
+	class.Age = config.AgePolicy{Source: "recursive", MinAgeHours: 24, ExcludeGlobs: []string{}}
+	later := time.Now().Add(48 * time.Hour)
+
+	if report := Evaluate("trees", class, later); report.EligibleCandidates != 1 {
+		t.Fatalf("a fully walked idle worktree was not eligible: withheld=%+v retained=%+v", report.Withheld, report.Retained)
+	}
+	if gate := RecheckCandidate(linked, class, later); !gate.Passed {
+		t.Fatalf("a fully walked idle worktree failed the recheck: %+v", gate)
+	}
+	if report := Evaluate("trees", class, time.Now().Add(time.Hour)); report.EligibleCandidates != 0 {
+		t.Fatalf("a worktree written an hour ago was eligible: %+v", report.Candidates)
+	}
+
+	// The size-only bound does not limit a walk that reads an age.
+	previous := maxTraversalEntries
+	maxTraversalEntries = 8
+	t.Cleanup(func() { maxTraversalEntries = previous })
+	if report := Evaluate("trees", class, later); report.EligibleCandidates != 1 {
+		t.Fatalf("the size bound cut an age walk short: withheld=%+v", report.Withheld)
+	}
+
+	previousAge := maxAgeTraversalEntries
+	maxAgeTraversalEntries = 8
+	t.Cleanup(func() { maxAgeTraversalEntries = previousAge })
+
+	report := Evaluate("trees", class, later)
+	if report.EligibleCandidates != 0 {
+		t.Fatalf("an incompletely walked worktree was eligible: %+v", report.Candidates)
+	}
+	if len(report.Withheld) != 1 || !strings.HasPrefix(report.Withheld[0].Reason, "indeterminate:age walk: traversal_limit_exceeded") {
+		t.Fatalf("withheld=%+v", report.Withheld)
+	}
+	gate := RecheckCandidate(linked, class, later)
+	if gate.Passed || gate.Err == nil || !strings.HasPrefix(gate.Reason, "candidate_gate_indeterminate:age walk: traversal_limit_exceeded") {
+		t.Fatalf("recheck=%+v", gate)
+	}
+}
+
 func TestWorktreeSelfAgeDoesNotInspectDescendants(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: "+filepath.Join(t.TempDir(), "missing")+"\n"), 0600); err != nil {

@@ -140,6 +140,11 @@ func harnessRequiredFlagArgs(command harnessCommand) []string {
 			args = append(args, "--config", "/nonexistent/conformance-config")
 		case "--code":
 			args = append(args, "--code", "conformance-fabricated-code")
+		case "--root":
+			// storage init's worktree root. A directory that does not exist
+			// makes even the mutating variant refuse before any write, so
+			// the shared config fixtures stay untouched.
+			args = append(args, "--root", "/nonexistent/conformance-root")
 		case "--plan":
 			// storage apply's --plan takes exactly one plan artifact path
 			// (SPEC §5). A path that names nothing is deliberate: apply must
