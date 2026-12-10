@@ -110,6 +110,39 @@ func TestParseCharacterization(t *testing.T) {
 	}
 }
 
+// TestParseCharacterizationCorpusCoversTheContract fails when the fixed token
+// lists in parseCharacterizationCorpus fall behind the contract: every flag the
+// table declares appears in some argv, and every command has at least one argv
+// that parses to it. Without this a new command or flag is pinned only by its
+// refusals.
+func TestParseCharacterizationCorpusCoversTheContract(t *testing.T) {
+	table, err := loadContractTable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &App{}
+	tokens := map[string]bool{}
+	accepted := map[string]bool{}
+	for _, argv := range parseCharacterizationCorpus(table) {
+		for _, token := range argv {
+			tokens[token] = true
+		}
+		if request, err := a.Parse(argv); err == nil {
+			accepted[request.Command] = true
+		}
+	}
+	for flag := range table.FlagArity {
+		if !tokens[flag] {
+			t.Errorf("no corpus argv carries contract flag %s; add it to the token lists", flag)
+		}
+	}
+	for name := range table.Commands {
+		if !accepted[name] {
+			t.Errorf("no corpus argv parses to contract command %s; give its required flags a value in requiredValue", name)
+		}
+	}
+}
+
 type parseOutcome struct {
 	argv    string
 	outcome string
@@ -231,19 +264,19 @@ func parseCharacterizationCorpus(table contractTable) [][]string {
 		{"--topic", "storage"}, {"--code", "usage_error"}, {"--plan", "/p.json"}, {"--plan"}, {"--dry-run"},
 		{"--operation", "install"}, {"--matched-set"}, {"--acknowledgement", "/ack.json"}, {"--owner", "agent"},
 		{"--bytes", "1024"}, {"--bytes", "0"}, {"--bytes", "-5"}, {"--bytes", "ten"}, {"--overwrite"}, {"--attended"},
-		{"--help"}, {"-h"}, {"--bogus"}, {"-x"}, {"--ref", "apply"}, {"--class", "reverse"},
+		{"--help"}, {"-h"}, {"--bogus"}, {"-x"}, {"--ref", "apply"}, {"--class", "reverse"}, {"--root", "/code"},
 	}
 	flags := []string{
 		"--config", "--output", "--json", "--require", "--class", "--remote", "--ref", "--topic", "--code", "--plan",
 		"--dry-run", "--operation", "--matched-set", "--acknowledgement", "--owner", "--bytes", "--overwrite",
-		"--attended", "--help", "-h", "--bogus",
+		"--attended", "--help", "-h", "--bogus", "--root",
 	}
-	valueFlags := []string{"--config", "--output", "--require", "--class", "--remote", "--ref", "--topic", "--code", "--plan", "--operation", "--acknowledgement", "--owner", "--bytes"}
+	valueFlags := []string{"--config", "--output", "--require", "--class", "--remote", "--ref", "--topic", "--code", "--plan", "--operation", "--acknowledgement", "--owner", "--bytes", "--root"}
 	globals := []item{{"--config", "/cfg"}, {"--output", "text"}, {"--json"}, {"--output", "json", "--json"}, {"--json", "--output", "text"}, {"--output", "text", "--json"}}
 	requiredValue := map[string][]string{
 		"--owner": {"--owner", "agent"}, "--bytes": {"--bytes", "1024"}, "--remote": {"--remote", "/r.git"},
 		"--ref": {"--ref", "main"}, "--config": {"--config", "/cfg"}, "--code": {"--code", "usage_error"},
-		"--plan": {"--plan", "/p.json"}, "--operation": {"--operation", "install"}, "--class": {"--class", "cache"},
+		"--plan": {"--plan", "/p.json"}, "--operation": {"--operation", "install"}, "--class": {"--class", "cache"}, "--root": {"--root", "/code"},
 	}
 	cat := func(parts ...[]string) []string {
 		out := []string{}
@@ -318,7 +351,7 @@ func parseCharacterizationCorpus(table contractTable) [][]string {
 	for _, name := range []string{
 		"version", "help", "explain", "config.lint", "config.source.init", "config.source.update",
 		"config.source.schedule.apply", "storage.apply", "storage.census", "secrets.set",
-		"workspace.acquire", "supervisor.plan", "capabilities.storage",
+		"workspace.acquire", "supervisor.plan", "capabilities.storage", "storage.init",
 	} {
 		command, ok := table.Commands[name]
 		if !ok {

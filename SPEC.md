@@ -813,7 +813,9 @@ which `hostctl help` renders. It lists each command's argv words and the flags
 the command accepts and requires. Its `flag_arity` map says whether each flag
 token consumes the next argv word (`value`), stands alone (`switch`), or
 depends on the command (`per_command`, which each command that lists the flag
-resolves in its own `flag_arity`). A token absent from that map is not a flag.
+resolves in its own `flag_arity`). A token absent from that map is not a flag
+the parser accepts. `--help` and `-h` are absent on purpose: an argv that
+carries either is the parse failure described above, which prints usage.
 The parser resolves commands and flags from this table, not from a list of its
 own. An argv that matches no entry is the parse failure described above.
 
