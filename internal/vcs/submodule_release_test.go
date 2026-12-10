@@ -44,6 +44,10 @@ func newSubmoduleFixture(t *testing.T, nested bool) submoduleFixture {
 		t.Helper()
 		cmd := exec.Command(gittool.Path, append([]string{"-c", "protocol.file.allow=always", "-C", dir}, args...)...)
 		cmd.Env = append(os.Environ(), fixedIdentity...)
+		if len(args) > 0 && args[0] == "submodule" {
+			cmd = submodulePorcelain(t, dir, args[1:]...)
+			cmd.Env = append(cmd.Env, fixedIdentity...)
+		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git -C %s %v: %v\n%s", dir, args, err, out)
