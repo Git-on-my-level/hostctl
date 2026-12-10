@@ -144,9 +144,11 @@ func RenderStarter(params StarterParams) ([]byte, error) {
 			"manifest":  {Type: "parent_has_file", ParentFilesByCandidate: manifests},
 		},
 		RequireSentinels: []string{"ignored", "manifest", "untracked"},
-		Age:              AgePolicy{Source: "self", MinAgeHours: 168},
-		Coverage:         noMatches("starter prescription: this host's normal count of build output directories is not known yet; replace this exception with a min_discovered_items floor once plans show it"),
-		Description:      "Build output (node_modules, .next, target, .build) inside git checkouts and worktrees under the declared roots: git-ignored, holding no tracked file, next to the manifest that regenerates it, and untouched for a week. Review only.",
+		// Recursive, not self: a build rewrites files deep inside target or
+		// node_modules without touching the directory's own timestamp.
+		Age:         AgePolicy{Source: "recursive", MinAgeHours: 168},
+		Coverage:    noMatches("starter prescription: this host's normal count of build output directories is not known yet; replace this exception with a min_discovered_items floor once plans show it"),
+		Description: "Build output (node_modules, .next, target, .build) inside git checkouts and worktrees under the declared roots: git-ignored, holding no tracked file, next to the manifest that regenerates it, with nothing inside changed for a week. Review only.",
 	})
 	classes["linked-worktrees"] = starterClass(Class{
 		Handler: "worktree_reclaim",

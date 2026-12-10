@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"hostctl/internal/config"
 	"hostctl/internal/configsource"
@@ -289,6 +290,52 @@ func TestStorageInitInsideGitWarnsThatTheSourceIsDirty(t *testing.T) {
 	if !found {
 		t.Fatalf("warnings=%+v", envelope.Warnings)
 	}
+	// A dirty source refuses every plan, so no plan is suggested.
+	for _, action := range envelope.NextActions {
+		if action.Code == "next_storage_plan" {
+			t.Fatalf("a dirty host root was told to plan: %+v", envelope.NextActions)
+		}
+	}
+}
+
+// TestStorageInitRefusesAHomeDirectorySpelledDifferently covers a volume that
+// ignores case: the home directory or an ancestor named in another case is the
+// same directory and must be refused like the exact spelling.
+func TestStorageInitRefusesAHomeDirectorySpelledDifferently(t *testing.T) {
+	f := newStorageInitFixture(t)
+	grand := filepath.Dir(filepath.Dir(f.home))
+	for name, original := range map[string]string{"home": f.home, "ancestor": grand} {
+		t.Run(name, func(t *testing.T) {
+			alias := filepath.Join(filepath.Dir(original), swapCase(filepath.Base(original)))
+			if alias == original {
+				t.Skip("the name has no letters to respell")
+			}
+			want, err := os.Stat(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.Stat(alias); err != nil || !os.SameFile(got, want) {
+				t.Skip("this volume distinguishes case, so the other spelling names no directory")
+			}
+			before := appSnapshot(t, f.home)
+			envelope, exit := runArgv(t, f.app(), []string{"storage", "init", "--config", f.configDir, "--root", alias})
+			if exit != contract.ExitRefusal || envelopeCode(envelope) != "storage_init_root_invalid" {
+				t.Fatalf("root %s: exit=%d errors=%+v", alias, exit, envelope.Errors)
+			}
+			if after := appSnapshot(t, f.home); after != before {
+				t.Fatal("a refused init changed the host")
+			}
+		})
+	}
+}
+
+func swapCase(value string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsUpper(r) {
+			return unicode.ToLower(r)
+		}
+		return unicode.ToUpper(r)
+	}, value)
 }
 
 func TestStorageInitParseRules(t *testing.T) {

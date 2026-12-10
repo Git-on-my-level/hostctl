@@ -1000,7 +1000,8 @@ It is conservative by construction:
   is `stale` and plans refuse until a person reviews it.
 - Classes: build output (`node_modules`, `.next`, `target`, `.build`) inside
   worktrees, each beside its regenerating manifest and required to be
-  git-ignored with no tracked content; whole linked worktrees; tool caches
+  git-ignored with no tracked content, aged by the newest change anywhere
+  inside (`age.source: recursive`); whole linked worktrees; tool caches
   that their tools re-create on demand; and, on macOS, Xcode DerivedData. Cache
   roots are `optional`, so an absent cache is not a coverage failure.
 
@@ -1012,10 +1013,13 @@ publishes with a hard link that fails rather than replace a file. Init does not
 create the host root, does not initialise Git, and refuses the managed
 config-source cache, a root that is the home directory or one of its ancestors,
 a missing root, and roots for which the storage validator rejects the rendered
-document. The document is validated by the same decoder and validator runtime
+document. The home directory and its ancestors are recognised by file identity,
+so another spelling of the same directory on a volume that ignores case is
+refused too. The document is validated by the same decoder and validator runtime
 loading uses before anything is written. A host with no verifiable host id
 refuses. A root inside a Git repository is left dirty with a warning, because
-a dirty source never authorises a plan.
+a dirty source never authorises a plan; `next_storage_plan` is offered only
+when the written root is `ready`.
 
 `--plan` is `read_only`, writes nothing, and returns the exact document and its
 digest. Without `--plan` the command is `local_operational_write`. Exit `0` on
