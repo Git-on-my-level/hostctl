@@ -28,11 +28,12 @@ make release VERSION=vX.Y.Z
 ```
 
 Transfer the matching release binary and `scripts/install.sh` to the target.
-On the target, preview and then install it:
+On the target, preview and then install it. The file name below is one example:
+use the release file for your version, system and processor.
 
 ```sh
-scripts/install.sh --binary ./hostctl_vX.Y.Z_<os>_<arch> --plan
-scripts/install.sh --binary ./hostctl_vX.Y.Z_<os>_<arch>
+scripts/install.sh --binary ./hostctl_v1.2.3_darwin_arm64 --plan
+scripts/install.sh --binary ./hostctl_v1.2.3_darwin_arm64
 hostctl context
 ```
 
@@ -71,12 +72,16 @@ recorded remote and ref. It does not enroll, pull a binary, or reset a dirty or
 non-fast-forward checkout. Do not fold it into the storage-auto cutover.
 
 Do not copy another host's cutover. Each host needs its own `hosts/<name>/`
-file: its `host_id`, its roots, and, if it will self-schedule, a
-`supervisor.previous_authority` that names that host's own incumbent unit and
-its plist or service path. A host may install the binary and initialize the
-config source before that block exists. It must not apply `supervisor …
-cutover` until the block exists and a recorded comparison on that host is
-honest. Linux `/var/tmp` stays refused for unattended apply.
+file: its `host_id`, its roots, and, if it will self-schedule, a `supervisor`
+block. Name a `supervisor.previous_authority` only when that host already runs
+another scheduler for the same directories: it names that host's own incumbent
+unit and its plist or service path, and `cutover` displaces it. A host with no
+earlier scheduler leaves the field out. There `install` then `enable` is the
+whole path, and `cutover` and `reverse` are refused
+([going unattended](going-unattended.md)). A host may install the binary and
+initialize the config source before the block exists. A host that names an
+incumbent must not apply `supervisor … cutover` until a recorded comparison on
+that host is honest. Linux `/var/tmp` stays refused for unattended apply.
 
 For Linux, also run `make ci` in a Linux checkout or the repository's Linux CI
 container before enrollment. A Linux `/var/tmp` class refuses

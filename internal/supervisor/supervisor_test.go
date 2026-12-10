@@ -696,6 +696,87 @@ func TestLifecycleInstallEnableInactiveDisableRemoveBothPlatforms(t *testing.T) 
 	}
 }
 
+// recordingLifecycle records every native call the lifecycle runner answers.
+type recordingLifecycle struct {
+	*lifecycleRunner
+	calls [][]string
+}
+
+func (r *recordingLifecycle) Run(name string, args ...string) ([]byte, error) {
+	r.calls = append(r.calls, append([]string{name}, args...))
+	return r.lifecycleRunner.Run(name, args...)
+}
+
+// A prescription with no previous authority is a host with no earlier
+// scheduler. install, enable, run state, disable and remove work on both
+// platforms without probing an incumbent, and cutover and reverse are refused
+// at planning and at apply because there is nothing to displace or restore.
+func TestLifecycleWithoutPreviousAuthorityBothPlatforms(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			home := t.TempDir()
+			spec, paths := fixture()
+			spec.PreviousAuthority = config.PreviousAuthority{}
+			paths.Home = home
+			paths.Binary = "/bin/hostctl"
+			paths.Config = "/config"
+			r := &recordingLifecycle{lifecycleRunner: &lifecycleRunner{goos: goos, home: home}}
+			a := New(goos, r)
+			for _, op := range []string{"cutover", "reverse"} {
+				if _, err := BuildPlan(op, a, spec, paths); err == nil || !strings.Contains(err.Error(), "previous_authority") {
+					t.Fatalf("BuildPlan(%s) err=%v, want a refusal naming previous_authority", op, err)
+				}
+			}
+			for _, op := range []string{"install", "enable", "disable", "remove"} {
+				p, err := BuildPlan(op, a, spec, paths)
+				if err != nil {
+					t.Fatalf("BuildPlan(%s): %v", op, err)
+				}
+				if p.Incumbent != (config.PreviousAuthority{}) {
+					t.Fatalf("plan %s names an incumbent: %+v", op, p.Incumbent)
+				}
+			}
+			artifacts, err := a.Derive(spec, paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = a.Apply("install", spec, paths, artifacts); err != nil {
+				t.Fatal(err)
+			}
+			for _, op := range []string{"cutover", "reverse"} {
+				if err := a.Apply(op, spec, paths, artifacts); err == nil {
+					t.Fatalf("Apply(%s) succeeded with no previous authority", op)
+				}
+			}
+			if err = a.Apply("enable", spec, paths, artifacts); err != nil {
+				t.Fatal(err)
+			}
+			state := a.Observe(spec, paths, artifacts)
+			if !state.Installed || !state.Loaded || state.Incumbent != (UnitState{}) {
+				t.Fatalf("enabled state=%+v", state)
+			}
+			if err = a.Apply("disable", spec, paths, artifacts); err != nil {
+				t.Fatal(err)
+			}
+			if err = a.Apply("remove", spec, paths, artifacts); err != nil {
+				t.Fatal(err)
+			}
+			for _, x := range artifacts {
+				if _, err := os.Stat(x.Path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("artifact still exists: %s", x.Path)
+				}
+			}
+			for _, call := range r.calls {
+				for _, arg := range call[1:] {
+					if strings.TrimSpace(arg) == "" {
+						t.Fatalf("native call with an empty unit argument: %q", call)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestCutoverAndReverseNeverOverlapAuthorities(t *testing.T) {
 	for _, goos := range []string{"darwin", "linux"} {
 		t.Run(goos, func(t *testing.T) {

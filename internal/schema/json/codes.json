@@ -1747,8 +1747,8 @@
     },
     "supervisor_operation_invalid": {
       "kind": "error",
-      "meaning": "The requested supervisor plan operation is not in the closed operation vocabulary.",
-      "remediation": "Use install, enable, disable, remove, cutover, or reverse."
+      "meaning": "The requested supervisor plan operation is not in the closed operation vocabulary, or it is cutover or reverse and the prescription names no supervisor.previous_authority.",
+      "remediation": "Use install, enable, disable, remove, cutover, or reverse. cutover and reverse need a prescribed previous authority; a host with no earlier scheduler uses install and enable only."
     },
     "supervisor_plan_invalid": {
       "kind": "error",

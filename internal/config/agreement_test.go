@@ -155,6 +155,7 @@ var agreementCorpus = []agreementCase{
 	{fixture: "valid-supervisor-user-default", accept: true},
 	{fixture: "valid-supervisor-user-explicit", accept: true},
 	{fixture: "valid-supervisor-system-scope", accept: true},
+	{fixture: "valid-supervisor-no-previous-authority", accept: true},
 
 	{fixture: "invalid-unknown-top-level-field", code: "config_unknown_field"},
 	{fixture: "invalid-unknown-class-field", code: "config_unknown_field"},
@@ -217,6 +218,10 @@ var agreementCorpus = []agreementCase{
 	{fixture: "invalid-supervisor-owner-root", code: "config_name_invalid"},
 	{fixture: "invalid-supervisor-owner-numeric", code: "config_name_invalid"},
 	{fixture: "invalid-supervisor-owner-malformed", code: "config_name_invalid"},
+	{fixture: "invalid-supervisor-previous-authority-empty-unit", code: "config_value_required"},
+	{fixture: "invalid-supervisor-previous-authority-all-empty", code: "config_value_required"},
+	{fixture: "invalid-supervisor-previous-authority-relative-path", code: "config_previous_authority_path_not_absolute"},
+	{fixture: "invalid-supervisor-previous-authority-missing-path", code: "config_required_field_missing"},
 
 	{fixture: "divergent-valid-until-before-reviewed-at", code: "config_time_order_invalid"},
 	{fixture: "divergent-root-not-canonical", code: "config_root_not_canonical"},
@@ -1199,5 +1204,31 @@ func TestRecoveryReviewExchangeDirectoryPlacement(t *testing.T) {
 				t.Fatal("misplaced exchange was accepted")
 			}
 		})
+	}
+}
+
+// An absent previous authority must stay absent through a decode and encode:
+// re-emitting it as an empty object would turn a valid prescription invalid.
+func TestSupervisorWithoutPreviousAuthorityRoundTripsAbsent(t *testing.T) {
+	storage, diagnostics := decodeStorage(readAgreementFixture(t, "valid-supervisor-no-previous-authority"))
+	if len(diagnostics) != 0 {
+		t.Fatalf("decode failed: %s", formatDiagnostics(diagnostics))
+	}
+	if storage.Supervisor == nil || storage.Supervisor.PreviousAuthority != (PreviousAuthority{}) {
+		t.Fatalf("supervisor = %+v, want a schedule and no previous authority", storage.Supervisor)
+	}
+	roundTrip, err := json.Marshal(storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generic map[string]any
+	if err := json.Unmarshal(roundTrip, &generic); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := generic["supervisor"].(map[string]any)["previous_authority"]; present {
+		t.Fatalf("round-trip introduced previous_authority: %s", roundTrip)
+	}
+	if _, diagnostics := decodeStorage(roundTrip); len(diagnostics) != 0 {
+		t.Fatalf("round-trip no longer validates: %s", formatDiagnostics(diagnostics))
 	}
 }

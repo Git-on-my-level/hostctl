@@ -1,10 +1,14 @@
 package conformance
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
 	"hostctl/internal/contract"
 	"hostctl/internal/schema"
@@ -81,8 +85,37 @@ func TestRealBinaryStorageInitFlow(t *testing.T) {
 	}
 	plannedResult := plannedObject["result"].(map[string]any)
 	writtenResult := writtenObject["result"].(map[string]any)
-	if writtenResult["written"] != true || plannedResult["written"] != false || writtenResult["digest"] != plannedResult["digest"] {
-		t.Fatalf("plan and write disagree: planned=%v written=%v", plannedResult["digest"], writtenResult["digest"])
+	if writtenResult["written"] != true || plannedResult["written"] != false {
+		t.Fatalf("written flags: planned=%v written=%v", plannedResult["written"], writtenResult["written"])
+	}
+	// The plan and the write are two invocations, each stamped with its own
+	// clock, so their digests agree only when both land in the same second.
+	// What must agree is everything the clock does not decide: the same
+	// document with a timestamp wherever the other has one.
+	var undated func(value any) any
+	undated = func(value any) any {
+		switch typed := value.(type) {
+		case map[string]any:
+			out := map[string]any{}
+			for key, member := range typed {
+				out[key] = undated(member)
+			}
+			return out
+		case []any:
+			out := make([]any, len(typed))
+			for i, member := range typed {
+				out[i] = undated(member)
+			}
+			return out
+		case string:
+			if _, err := time.Parse(time.RFC3339, typed); err == nil {
+				return "<timestamp>"
+			}
+		}
+		return value
+	}
+	if !reflect.DeepEqual(undated(plannedResult["document"]), undated(writtenResult["document"])) {
+		t.Fatalf("plan and write disagree beyond their timestamps:\nplanned=%v\nwritten=%v", plannedResult["document"], writtenResult["document"])
 	}
 	for label, result := range map[string]any{"plan": plannedResult, "write": writtenResult} {
 		data, _ := json.Marshal(result)
@@ -96,6 +129,9 @@ func TestRealBinaryStorageInitFlow(t *testing.T) {
 	}
 	if violations := validator.ValidateJSON("hostctl/storage-config/2.0", document); len(violations) != 0 {
 		t.Fatalf("written prescription violates storage-config: %v", violations)
+	}
+	if sum := sha256.Sum256(document); writtenResult["digest"] != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Fatalf("reported digest %v is not the digest of the written file", writtenResult["digest"])
 	}
 
 	lint, _, exit := run("config", "lint", "--config", configDir)
