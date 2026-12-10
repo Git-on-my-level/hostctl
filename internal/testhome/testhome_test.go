@@ -189,3 +189,43 @@ func moduleRoot(t *testing.T) string {
 		dir = parent
 	}
 }
+
+// TestShortSkipsNameRealTests keeps the -short list honest: every entry must
+// name a top-level test that exists in that package directory, so a rename
+// cannot leave a stale entry that looks like coverage policy.
+func TestShortSkipsNameRealTests(t *testing.T) {
+	root := moduleRoot(t)
+	skips := testhome.ShortSkips()
+	if len(skips) == 0 {
+		t.Fatal("no -short skips; make test-fast would equal make test")
+	}
+	for dir, names := range skips {
+		files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(dir), "*_test.go"))
+		if err != nil || len(files) == 0 {
+			t.Errorf("%s: no test files (%v)", dir, err)
+			continue
+		}
+		declared := map[string]bool{}
+		for _, file := range files {
+			parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatalf("parse %s: %v", file, err)
+			}
+			for _, decl := range parsed.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
+					declared[fn.Name.Name] = true
+				}
+			}
+		}
+		seen := map[string]bool{}
+		for _, name := range names {
+			if !declared[name] {
+				t.Errorf("%s: -short skip %q names no test", dir, name)
+			}
+			if seen[name] {
+				t.Errorf("%s: -short skip %q listed twice", dir, name)
+			}
+			seen[name] = true
+		}
+	}
+}

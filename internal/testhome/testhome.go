@@ -13,6 +13,7 @@
 package testhome
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -48,6 +49,13 @@ func Main(m *testing.M) {
 	home, owned, err := Setup()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "testhome: refusing to run tests against the real home: %v\n", err)
+		os.Exit(2)
+	}
+	if err := applyShortSkips(); err != nil {
+		fmt.Fprintf(os.Stderr, "testhome: %v\n", err)
+		if owned {
+			_ = remove(home)
+		}
 		os.Exit(2)
 	}
 	code := m.Run()
@@ -184,6 +192,56 @@ func stale(path string, pid int) bool {
 		return false
 	}
 	return syscall.Kill(pid, 0) == syscall.ESRCH
+}
+
+// applyShortSkips leaves this package's shortSkips out of a -short run by
+// setting -test.skip, and says so on stderr (shown with -v or on failure; make
+// test-fast also says it). It never touches a run without -short, and leaves an
+// explicit -skip from the caller alone rather than silently widening it.
+func applyShortSkips() error {
+	flag.Parse()
+	if !testing.Short() {
+		return nil
+	}
+	dir, err := packageDir()
+	if err != nil {
+		return fmt.Errorf("locate package for -short: %w", err)
+	}
+	names := shortSkips[dir]
+	if len(names) == 0 {
+		return nil
+	}
+	skip := flag.Lookup("test.skip")
+	if skip == nil {
+		return fmt.Errorf("-short: this Go toolchain has no -test.skip flag")
+	}
+	if skip.Value.String() != "" {
+		fmt.Fprintf(os.Stderr, "testhome: -short: %s's %d slow tests run because -skip was given explicitly\n", dir, len(names))
+		return nil
+	}
+	if err := skip.Value.Set("^(" + strings.Join(names, "|") + ")$"); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "testhome: -short skips %d slow tests in %s; make test runs them\n", len(names), dir)
+	return nil
+}
+
+// packageDir is the module-relative directory of the package under test, which
+// `go test` makes the working directory of the test binary.
+func packageDir() (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for dir := wd; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			rel, err := filepath.Rel(dir, wd)
+			return filepath.ToSlash(rel), err
+		}
+		if filepath.Dir(dir) == dir {
+			return "", fmt.Errorf("no go.mod above %s", wd)
+		}
+	}
 }
 
 // goEnv asks the toolchain for a value while HOME is still the real one, and

@@ -43,6 +43,15 @@ test:
 	@echo "Go test per-package timeout: $(TEST_TIMEOUT)"
 	@$(TEST_ENV) $(GO) test -timeout=$(TEST_TIMEOUT) ./...
 
+# test-fast is a contributor tier, not a gate: -short leaves out the slowest
+# tests of the packages that set the suite's wall-clock time (the list and how
+# it was chosen: internal/testhome/short.go). make test, check, ci, ci-darwin,
+# ci-linux, test-linux and the pre-push hook always run the full suite.
+.PHONY: test-fast
+test-fast:
+	@echo "Go test per-package timeout: $(TEST_TIMEOUT); -short skips the slow tests listed in internal/testhome/short.go (make test runs them)"
+	@$(TEST_ENV) $(GO) test -short -timeout=$(TEST_TIMEOUT) ./...
+
 test-scripts:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"
 
