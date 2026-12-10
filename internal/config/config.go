@@ -386,13 +386,14 @@ type ActiveClaim struct {
 // Supervisor is the data-only prescription from which the platform adapter
 // derives hostctl's scheduled one-shot. It names the previous authority as a
 // host fact; no incumbent executable or platform-specific policy is built into
-// hostctl.
+// hostctl. A zero PreviousAuthority means the host has no earlier scheduler for
+// the class: there is nothing to cut over from or reverse to.
 type Supervisor struct {
 	ResourcePriority  *string           `json:"resource_priority,omitempty"`
 	Scope             *string           `json:"scope,omitempty"`
 	Owner             *string           `json:"owner,omitempty"`
 	Schedule          Schedule          `json:"schedule"`
-	PreviousAuthority PreviousAuthority `json:"previous_authority"`
+	PreviousAuthority PreviousAuthority `json:"previous_authority,omitzero"`
 	Freshness         *Freshness        `json:"freshness,omitempty"`
 }
 
@@ -887,7 +888,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		if !ok {
 			c.add("config_type_invalid", "supervisor must be an object", "/supervisor", safeValue(raw))
 		} else {
-			requireKeys(c, sup, "/supervisor", "schedule", "previous_authority")
+			requireKeys(c, sup, "/supervisor", "schedule")
 			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority", "freshness", "resource_priority", "scope", "owner")
 			if value, present := sup["scope"]; present {
 				if scope, ok := value.(string); !ok {
@@ -919,12 +920,24 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 					c.add("config_type_invalid", "supervisor interval must be an integer", "/supervisor/schedule/interval_minutes", nil)
 				}
 			}
-			if previous, ok := sup["previous_authority"].(map[string]any); !ok {
-				c.add("config_type_invalid", "previous_authority must be an object", "/supervisor/previous_authority", safeValue(sup["previous_authority"]))
+			// previous_authority is optional: absent means this host has no
+			// earlier scheduler for the class, so there is nothing to cut over
+			// from or reverse to. Present, it must name one completely.
+			if raw, present := sup["previous_authority"]; !present {
+			} else if previous, ok := raw.(map[string]any); !ok {
+				c.add("config_type_invalid", "previous_authority must be an object", "/supervisor/previous_authority", safeValue(raw))
 			} else {
 				requireKeys(c, previous, "/supervisor/previous_authority", "unit", "path")
 				rejectUnknown(c, previous, "/supervisor/previous_authority", "unit", "path")
 				checkStrings(c, previous, "/supervisor/previous_authority", "unit", "path")
+				// Checked here, where presence is known: a present but empty
+				// member decodes to the same zero value as an absent one.
+				if unit, ok := previous["unit"].(string); ok && strings.TrimSpace(unit) == "" {
+					c.add("config_value_required", "previous authority unit is required", "/supervisor/previous_authority/unit", unit)
+				}
+				if path, ok := previous["path"].(string); ok && !filepath.IsAbs(path) {
+					c.add("config_previous_authority_path_not_absolute", "previous authority path must be absolute", "/supervisor/previous_authority/path", path)
+				}
 			}
 			if freshness, exists := sup["freshness"]; exists {
 				freshnessObject, ok := freshness.(map[string]any)
@@ -1494,8 +1507,10 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		}
 		check(s.Supervisor.Schedule.Hour < 0 || s.Supervisor.Schedule.Hour > 23, "config_value_out_of_range", "supervisor schedule hour must be between 0 and 23", "/supervisor/schedule/hour", s.Supervisor.Schedule.Hour)
 		check(s.Supervisor.Schedule.Minute < 0 || s.Supervisor.Schedule.Minute > 59, "config_value_out_of_range", "supervisor schedule minute must be between 0 and 59", "/supervisor/schedule/minute", s.Supervisor.Schedule.Minute)
-		check(strings.TrimSpace(s.Supervisor.PreviousAuthority.Unit) == "", "config_value_required", "previous authority unit is required", "/supervisor/previous_authority/unit", s.Supervisor.PreviousAuthority.Unit)
-		check(!filepath.IsAbs(s.Supervisor.PreviousAuthority.Path), "config_previous_authority_path_not_absolute", "previous authority path must be absolute", "/supervisor/previous_authority/path", s.Supervisor.PreviousAuthority.Path)
+		if s.Supervisor.PreviousAuthority != (PreviousAuthority{}) {
+			check(strings.TrimSpace(s.Supervisor.PreviousAuthority.Unit) == "", "config_value_required", "previous authority unit is required", "/supervisor/previous_authority/unit", s.Supervisor.PreviousAuthority.Unit)
+			check(!filepath.IsAbs(s.Supervisor.PreviousAuthority.Path), "config_previous_authority_path_not_absolute", "previous authority path must be absolute", "/supervisor/previous_authority/path", s.Supervisor.PreviousAuthority.Path)
+		}
 		if s.Supervisor.Freshness != nil {
 			check(s.Supervisor.Freshness.MaxAgeSeconds <= 0, "config_value_out_of_range", "supervisor freshness max_age_seconds must be positive", "/supervisor/freshness/max_age_seconds", s.Supervisor.Freshness.MaxAgeSeconds)
 			check(s.Supervisor.Freshness.MaxAgeSeconds > math.MaxInt64/int64(time.Second), "config_value_out_of_range", "supervisor freshness max_age_seconds is too large", "/supervisor/freshness/max_age_seconds", s.Supervisor.Freshness.MaxAgeSeconds)

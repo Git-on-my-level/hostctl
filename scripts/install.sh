@@ -178,7 +178,9 @@ import plistlib
 import subprocess
 import sys
 
-LABELS = ("dev.hostctl.storage-auto", "dev.hostctl.storage-judge", "dev.hostctl.config-source-update")
+# The claims publisher comes first: the maintenance tick kicked below reads
+# the document it writes, and refuses when that document is stale.
+LABELS = ("dev.hostctl.storage-claims", "dev.hostctl.storage-auto", "dev.hostctl.storage-judge", "dev.hostctl.config-source-update")
 
 
 def reload_agents(home, binary, run=subprocess.run):

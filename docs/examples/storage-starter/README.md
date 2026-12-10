@@ -44,3 +44,6 @@ smaller, for example after its build output is reclaimed.
 Promoting a class to `auto` or adding a `supervisor` block is a deliberate
 edit you review like any other change to the prescription. An `auto` class that
 reclaims whole worktrees must also declare `active_claim` (SPEC §11.3).
+[`../storage-unattended/`](../storage-unattended/README.md) is this starter
+after that edit, with the reason for each class's eligibility, and
+[Going unattended](../../going-unattended.md) gives the commands.

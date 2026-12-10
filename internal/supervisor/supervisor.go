@@ -212,6 +212,9 @@ func BuildPlan(operation string, adapter Adapter, spec config.Supervisor, paths 
 	default:
 		return Plan{}, fmt.Errorf("unknown operation %q", operation)
 	}
+	if (operation == "cutover" || operation == "reverse") && !previousAuthorityRequired(spec) {
+		return Plan{}, fmt.Errorf("operation %q needs supervisor.previous_authority; this prescription names no previous scheduler, so install and enable are the whole path", operation)
+	}
 	a, err := adapter.Derive(spec, paths)
 	if err != nil {
 		return Plan{}, err
@@ -848,10 +851,12 @@ func (s *systemd) ObserveAt(c config.Supervisor, p Paths, a []Artifact, now time
 	st.WillSurviveReboot = st.Loaded
 	_, e = s.run.Run("systemctl", "--user", "is-active", systemdServiceName(a))
 	st.Active = e == nil
-	_, e = s.run.Run("systemctl", "--user", "is-enabled", c.PreviousAuthority.Unit)
-	st.Incumbent.Enabled = e == nil
-	_, e = s.run.Run("systemctl", "--user", "is-active", c.PreviousAuthority.Unit)
-	st.Incumbent.Active = e == nil
+	if previousAuthorityRequired(c) {
+		_, e = s.run.Run("systemctl", "--user", "is-enabled", c.PreviousAuthority.Unit)
+		st.Incumbent.Enabled = e == nil
+		_, e = s.run.Run("systemctl", "--user", "is-active", c.PreviousAuthority.Unit)
+		st.Incumbent.Active = e == nil
+	}
 	st.Run = inspectRun(c, p, executionUnit(a), now)
 	return st
 }

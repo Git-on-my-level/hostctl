@@ -353,7 +353,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		// plan deliberately names no evaluated classes and can authorize no act.
 		applyRequest.Class = ""
 	}
-	envelope, exit := a.applyStorageArtifact(applyRequest, source, envelope, planning.Artifact, inProcessPlanOrigin, true, held)
+	envelope, exit := a.applyStorageArtifact(storageApplyInput{Request: applyRequest, Source: source, Envelope: envelope, Artifact: planning.Artifact, Caller: automaticStorageApply{ClassLock: held}})
 	result := autoResultFrom(planning.Artifact, envelope.Result, capabilities)
 	result.TargetFreeBytes = gibBytes(source.Storage.Headroom.TargetFreeGiB)
 	result.GoalFreeBytes = goalFreeBytes

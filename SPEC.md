@@ -808,6 +808,19 @@ the order `5`, `3`, `4`, `2`, `1`. `ok` is true only for exit `0`. A signal or
 crash may prevent an envelope; apply's journal must make the uncertain action
 visible to the next run.
 
+The argv grammar is the bundled command contract, `command-contract.json`,
+which `hostctl help` renders. It lists each command's argv words and the flags
+the command accepts and requires. Its `flag_arity` map says whether each flag
+token consumes the next argv word (`value`), stands alone (`switch`), or
+depends on the command (`per_command`, which each command that lists the flag
+resolves in its own `flag_arity`). A token absent from that map is not a flag
+the parser accepts. `--help` and `-h` are absent on purpose: an argv that
+carries either as a word of its own is the parse failure described above, which
+prints usage. A word that a `value` flag consumes is that flag's value, whatever
+it looks like.
+The parser resolves commands and flags from this table, not from a list of its
+own. An argv that matches no entry is the parse failure described above.
+
 `hostctl schema` lists bundled normative JSON schemas and their digests. All
 examples in this document are illustrative subsets unless labelled normative.
 
@@ -3397,6 +3410,16 @@ overlapping them is not. `hostctl` MUST refuse to enable an `auto` unit for a
 class while it can still observe an enabled incumbent unit prescribed as that
 class's previous authority, and reversing a cutover MUST be a supported,
 recorded operation rather than a manual repair.
+
+The previous authority is a prescribed host fact, and it is optional. A
+prescription that names none declares that this host has no earlier scheduler
+for the class: install and enable are the whole path, and `cutover` and
+`reverse` are refused at planning because there is nothing to displace or
+restore. An absent previous authority is the prescription's statement, not
+`hostctl`'s observation — `hostctl` does not scan the host for other schedulers
+it might recognise, so a host that does run one MUST name it, or two actors can
+own the class. A previous authority that is present MUST name both the unit and
+its absolute unit path; a partial one is invalid rather than read as absent.
 
 A reversal is the same ordering run backward: disable and verify-inactive
 `hostctl`'s unit, then re-enable the incumbent's, so the never-two-owners
