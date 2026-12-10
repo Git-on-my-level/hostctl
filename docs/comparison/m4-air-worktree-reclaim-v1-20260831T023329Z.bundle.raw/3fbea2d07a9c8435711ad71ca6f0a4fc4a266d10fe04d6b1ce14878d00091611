@@ -1,5 +1,0 @@
-[tier2 DRY RUN] base=/Users/dazheng/workspace/omi/upstream-keep-clean root=/Volumes/scratch/worktrees/omi
-Eligible worktrees: 0
-Skipped: dirty-or-untracked=17, git-lock=5, out-of-scope=19, recent-root=4, unknown-ignored-content=70, unpushed-commits=42
-DRY RUN ONLY - no Git state changed.
-STATS	0	0	0		0

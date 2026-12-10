@@ -163,7 +163,7 @@ func TestObserveFailsClosedWhenRootDeviceCannotBeResolved(t *testing.T) {
 
 func TestProbeTimeoutCannotProduceSupportedCapability(t *testing.T) {
 	now := time.Now().UTC()
-	a := New()
+	a := newQuiet()
 	set := a.Capabilities(nil, errors.New("diskutil probe timeout"), now)
 	for name, capability := range set {
 		if capability.Status == "supported" {
@@ -173,7 +173,7 @@ func TestProbeTimeoutCannotProduceSupportedCapability(t *testing.T) {
 }
 
 func TestGrowthLabelsShortWindow(t *testing.T) {
-	a := New()
+	a := newQuiet()
 	start := Observation{CapacityKind: "apfs_container", CapacityReference: "disk3", FreeBytes: 1000, ObservedAt: "2026-08-18T12:00:00Z"}
 	end := Observation{CapacityKind: "apfs_container", CapacityReference: "disk3", FreeBytes: 900, ObservedAt: "2026-08-18T12:00:01Z"}
 	growth, err := a.Growth(start, end)

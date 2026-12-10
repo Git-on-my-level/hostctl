@@ -269,10 +269,6 @@ func ompPath() string {
 	return ""
 }
 
-// Available reports the legacy publisher's executable; Contract.Available
-// covers every adapter.
-func Available() bool { return Contract{}.Available() }
-
 // HostVerdict decides a candidate from host-collected evidence alone when the
 // answer does not depend on judgment. It returns ok=false only when the model
 // is needed: origin contains HEAD but the tree also holds local changes.
@@ -700,6 +696,11 @@ func publicationFailure(err error, stage string, checkpointWritten bool) *Public
 func judgeWithModel(ctx context.Context, contract Contract, policy []byte, evidence []Evidence, readStream func([]Evidence) []byte) ([]Verdict, Publisher, string, error) {
 	// The stream hook replaces the installed publisher entirely (tests); the
 	// executable probe only gates real publisher runs.
+	if contract.HostOnly() {
+		// Callers publish undecided candidates as host retains instead; a
+		// host contract never runs or attests a model.
+		return nil, Publisher{}, "judgment_publisher_unavailable", errors.New("judgment.publisher.adapter host runs no model")
+	}
 	if readStream == nil && !contract.Available() {
 		return nil, Publisher{}, "judgment_publisher_unavailable", errors.New(contract.MissingReason())
 	}

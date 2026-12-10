@@ -211,6 +211,94 @@ func TestReviewUnofferedAnswerAuthorizesNothing(t *testing.T) {
 	}
 }
 
+func TestReviewDoesNotCarryAnswerAcrossAuthoritySwitch(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+	live := Live{Device: "1", Inode: "2", StateDigest: "digest"}
+	rec := Recovery{Path: "/s/b/worktree", Manifest: vcs.SalvageManifest{Head: "abc", Branch: "lane"}}
+	optsFor := func(authority string) (ReviewOptions, *fakeAuthority) {
+		auth := &fakeAuthority{answers: map[string]Answer{}}
+		return ReviewOptions{
+			Authority: auth, AuthorityID: authority, SubjectRef: "card:c", MaxItems: 5, MaxAge: 24 * time.Hour, Now: now.Add(time.Hour),
+			Bind: func(context.Context, string) (Live, error) { return live, nil },
+			Measure: func(context.Context, Recovery, []string) (Measured, error) {
+				return Measured{Item: Item{Head: "abc", Branch: "lane"}}, nil
+			},
+		}, auth
+	}
+	// A self-declared exchange reclaim, and an anx reclaim. Either one stays
+	// attributable on its own item; only the document's authority says which
+	// assurance model recorded it.
+	reclaim := func(askID, askedBy, decidedBy string) Item {
+		return Item{
+			Recovery: rec.Path, Device: live.Device, Inode: live.Inode, StateDigest: live.StateDigest,
+			Head: "abc", Branch: "lane", AskID: askID, AskedBy: askedBy,
+			AskedAt: now.Add(-time.Hour).Format(time.RFC3339Nano), Outcome: OutcomeAnswered,
+			Decision: DecisionReclaim, DecidedBy: decidedBy, DecidedAt: now.Format(time.RFC3339Nano),
+		}
+	}
+	items := map[string]Item{
+		AuthorityExchange: reclaim("exchange:0123456789abcdef0123456789abcdef", ExchangeAsker, "operator"),
+		AuthorityANX:      reclaim("event:1", "agent_hostctl", "actor_ext_david"),
+	}
+	for _, from := range []string{AuthorityExchange, AuthorityANX} {
+		to := AuthorityANX
+		if from == AuthorityANX {
+			to = AuthorityExchange
+		}
+		t.Run(from+"->"+to, func(t *testing.T) {
+			previous := Document{Schema: DocumentSchema, AuthorityID: from, Items: []Item{items[from]}}
+			if _, reason := Authorize(items[from], live, nil, now.Add(time.Hour), 24*time.Hour); reason != "" {
+				t.Fatalf("answer is not attributable on its own: %s", reason)
+			}
+			opts, auth := optsFor(to)
+			doc, stats := Review(ctx, previous, []Recovery{rec}, 0, opts)
+			if doc.AuthorityID != to || stats.Answered != 0 || stats.Asked != 1 || len(auth.asks) != 1 {
+				t.Fatalf("switch did not re-ask: stats=%+v doc=%+v asks=%d", stats, doc, len(auth.asks))
+			}
+			if len(doc.Items) != 1 || doc.Items[0].Decision != "" || doc.Items[0].DecidedBy != "" || doc.Items[0].AskID == items[from].AskID {
+				t.Fatalf("prior answer carried onto %s: %+v", to, doc.Items)
+			}
+			if _, reason := Authorize(doc.Items[0], live, nil, opts.Now, opts.MaxAge); reason == "" {
+				t.Fatal("re-asked recovery authorised removal")
+			}
+		})
+	}
+
+	t.Run("same authority carries", func(t *testing.T) {
+		previous := Document{Schema: DocumentSchema, AuthorityID: AuthorityExchange, Items: []Item{items[AuthorityExchange]}}
+		opts, auth := optsFor(AuthorityExchange)
+		doc, stats := Review(ctx, previous, []Recovery{rec}, 0, opts)
+		if stats.Asked != 0 || len(auth.asks) != 0 || stats.Answered != 1 || doc.Items[0] != items[AuthorityExchange] {
+			t.Fatalf("same authority did not carry: stats=%+v item=%+v", stats, doc.Items)
+		}
+	})
+
+	t.Run("protected answer is not retitled", func(t *testing.T) {
+		previous := Document{Schema: DocumentSchema, AuthorityID: AuthorityExchange, Items: []Item{items[AuthorityExchange]}}
+		opts, _ := optsFor(AuthorityANX)
+		opts.Protection = func(context.Context, string) (string, error) { return "DISK_SPACE_KEEP", nil }
+		dropped, stats := Review(ctx, previous, []Recovery{rec}, 0, opts)
+		if stats.Protected != 1 || stats.Asked != 0 || dropped.AuthorityID != AuthorityANX || len(dropped.Items) != 0 {
+			t.Fatalf("protected answer kept under the new authority: stats=%+v doc=%+v", stats, dropped)
+		}
+		// Once the pin is gone, the next pass asks the prescribed authority.
+		// It must not find the exchange decision waiting in the document.
+		opts.Protection = nil
+		opts.Authority = &fakeAuthority{answers: map[string]Answer{}}
+		next, stats := Review(ctx, dropped, []Recovery{rec}, 0, opts)
+		if stats.Asked != 1 || len(next.Items) != 1 || next.Items[0].Decision != "" || next.Items[0].DecidedBy != "" {
+			t.Fatalf("dropped protected answer returned: stats=%+v item=%+v", stats, next.Items)
+		}
+		opts.AuthorityID = AuthorityExchange
+		opts.Protection = func(context.Context, string) (string, error) { return "DISK_SPACE_KEEP", nil }
+		kept, stats := Review(ctx, previous, []Recovery{rec}, 0, opts)
+		if stats.Protected != 1 || len(kept.Items) != 1 || kept.Items[0] != items[AuthorityExchange] {
+			t.Fatalf("same authority did not keep a protected answer: stats=%+v doc=%+v", stats, kept)
+		}
+	})
+}
+
 func TestReviewDefersBeyondMaxItems(t *testing.T) {
 	fx := newRecovery(t)
 	ctx := context.Background()

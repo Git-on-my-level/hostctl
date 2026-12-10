@@ -137,6 +137,13 @@
           "document": {
             "type": "string"
           },
+          "authority_id": {
+            "enum": ["anx", "exchange"]
+          },
+          "authority_assurance": {
+            "enum": ["authority_recorded_responder", "self_declared_responder_file_owner"],
+            "description": "How an answer's responder is attributed: recorded by the authority itself, or self-declared by whoever can write the exchange answers file as the hostctl user."
+          },
           "recoveries": {
             "type": "integer",
             "minimum": 0

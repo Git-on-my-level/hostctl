@@ -22,7 +22,7 @@ func TestPostArchiveContentActivityRecheck(t *testing.T) {
 			writeFixtureFile(t, filepath.Join(primary, ".git", "info", "exclude"), ".env\napp.db\n")
 			writeFixtureFile(t, filepath.Join(path, "agent-brief.md"), "known artifact")
 			salvageRoot := filepath.Join(filepath.Dir(path), "salvage")
-			adapter := New()
+			adapter := newQuiet()
 			calls := 0
 			var handle *os.File
 			options := model.WorktreeSafetyOptions{Judged: true}

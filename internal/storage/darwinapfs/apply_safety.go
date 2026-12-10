@@ -293,6 +293,10 @@ func (a *Adapter) applyCapability(now time.Time) contract.Capability {
 	state := a.probeApplyTools()
 	constraints := applyBaselineConstraints()
 	constraints["apply_probe_tools"] = constraint([]string{"/usr/sbin/lsof", "/usr/bin/git"}, "probe", state.evidence, "direct")
+	// With no target the process-claim source verifies its mechanism: the
+	// table lists this process and this process's metadata is readable. Another
+	// process's state at this instant is not a capability; the per-candidate
+	// gate refuses for it at apply time.
 	if state.status == "supported" && a.processClaims != nil {
 		ctx, cancel := a.probeContext()
 		_, err := a.processClaims(ctx, "")

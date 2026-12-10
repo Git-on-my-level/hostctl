@@ -1,7 +1,8 @@
 # M0 dogfood record — m5-mbp, 2026-08-19
 
 > **Superseded as evidence** by
-> `docs/comparison/m5-mbp-m0-20260820T052808Z.bundle.json` (2026-08-20), which
+> the bundle `m5-mbp-m0-20260820T052808Z.bundle.json` (2026-08-20, kept with
+> this host's comparison evidence in its private config repository), which
 > records the same comparison as a checkable bundle. This page is kept for its
 > narrative — particularly the adapter defect it found and the growth-rate
 > argument — but its numbers were read off a terminal at GiB precision and

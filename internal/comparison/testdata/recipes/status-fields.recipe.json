@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M0",
+  "host_id": "linux:0123456789abcdef0123456789abcdef",
+  "host_nick": "host-b",
+  "hostctl_binary": "/opt/hostctl/bin/hostctl",
+  "config_path": "/srv/host-config/hosts/host-b",
+  "quiescence": {
+    "basis": "Synthetic fixture with the shape of a recorded status recipe: structural inventory unchanged, byte counters declared volatile.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": ["storage", "status"],
+    "incumbent_argv": ["/opt/incumbent/bin/status-reporter", "--json"],
+    "incumbent_timeout_seconds": 60,
+    "fields": [
+      {
+        "field": "container_id",
+        "kind": "exact",
+        "hostctl_pointer": "/capacity/container_id",
+        "incumbent_pointer": "/container"
+      },
+      {
+        "field": "volume_count",
+        "kind": "count",
+        "hostctl_pointer": "/devices",
+        "incumbent_pointer": "/volumes"
+      },
+      {
+        "field": "container_free_bytes",
+        "kind": "numeric",
+        "hostctl_pointer": "/capacity/free_bytes",
+        "incumbent_pointer": "/free_bytes",
+        "tolerance": 2096356,
+        "tolerance_basis": "Synthetic: a measured allocation rate over a 60 s maximum separation plus one allocation unit, fixed before the recipe was committed."
+      },
+      {
+        "field": "growth_bytes_per_hour",
+        "kind": "numeric",
+        "hostctl_pointer": "/growth/bytes_per_hour",
+        "incumbent_pointer": "/growth_gib_per_hour",
+        "incumbent_scale": 1073741824,
+        "incumbent_scale_basis": "The incumbent reports GiB per hour and hostctl bytes per hour; this converts the incumbent's number into hostctl's unit.",
+        "tolerance": 0
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "command_output",
+      "description": "the incumbent's own health report, bracketing the window",
+      "method": "command",
+      "argv": ["/opt/incumbent/bin/status-reporter", "--health"],
+      "timeout_seconds": 10
+    },
+    {
+      "kind": "command_output",
+      "description": "a disposable fixture exercise that must run exactly once, after the read-only comparison",
+      "method": "command",
+      "argv": ["/opt/fixture/bin/exercise", "--once"],
+      "timeout_seconds": 60,
+      "capture": "after"
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the prescription checkout: a read-only run must not touch it",
+      "path": "/srv/host-config",
+      "method": "listing_digest",
+      "max_depth": 3
+    },
+    {
+      "kind": "process_snapshot",
+      "description": "every running process",
+      "method": "command",
+      "argv": ["/bin/ps", "-eo", "pid,ppid,comm"]
+    }
+  ]
+}

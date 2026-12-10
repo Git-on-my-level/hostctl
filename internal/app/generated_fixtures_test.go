@@ -12,7 +12,6 @@ import (
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
-	"hostctl/internal/storage/darwinapfs"
 	"hostctl/internal/storage/model"
 )
 
@@ -22,7 +21,7 @@ type fixtureProofTestStorage struct {
 }
 
 func (s *fixtureProofTestStorage) ProbeGeneratedFixtureCredentials(ctx context.Context, path string, proofs []config.GeneratedFixtureProof) model.ApplySafety {
-	return darwinapfs.New().ProbeGeneratedFixtureCredentials(ctx, path, proofs)
+	return quietDarwinAdapter().ProbeGeneratedFixtureCredentials(ctx, path, proofs)
 }
 func (s *fixtureProofTestStorage) ProbeApplySafetyWithGeneratedFixtures(ctx context.Context, path string, proofs []config.GeneratedFixtureProof) model.ApplySafety {
 	s.finalCalls++

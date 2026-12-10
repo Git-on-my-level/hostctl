@@ -1436,7 +1436,7 @@
     },
     "plan_capability_mismatch": {
       "kind": "refusal",
-      "meaning": "The stable capability projection digest at apply time differs from the one the plan bound.",
+      "meaning": "The stable capability projection digest at apply time differs from the one the plan bound. Not reported when a required capability's live probe timed out or was partial; that refuses as plan_capability_unsatisfactory instead.",
       "remediation": "Re-run `hostctl capabilities storage` to see what changed, then regenerate the plan."
     },
     "plan_capability_unsatisfactory": {

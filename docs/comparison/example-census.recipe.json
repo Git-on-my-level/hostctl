@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0",
+  "milestone": "worked-example",
+  "host_id": "linux:0123456789abcdef0123456789abcdef",
+  "host_nick": "example-container",
+  "hostctl_binary": "/opt/hostctl/bin/hostctl",
+  "config_path": "/srv/example/config",
+  "quiescence": {
+    "basis": "Worked example in a disposable Linux container: a read-only census of a fixed fixture tree compared with an independent walk by the platform filesystem. Capacity counters of the container's filesystem move with unrelated activity and are declared volatile; the structural inventory (adapter, filesystem reference, allocation unit, device membership) must be unchanged.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "status": {
+    "hostctl_command": ["storage", "census", "--class", "example-census"],
+    "incumbent_argv": [
+      "/usr/bin/python3",
+      "/src/hostctl/scripts/comparison/census-authority.py",
+      "/srv/example/tree"
+    ],
+    "incumbent_timeout_seconds": 10,
+    "fields": [
+      {
+        "field": "complete",
+        "kind": "exact",
+        "hostctl_pointer": "/roots/0/complete",
+        "incumbent_pointer": "/complete"
+      },
+      {
+        "field": "visited_entries",
+        "kind": "exact",
+        "hostctl_pointer": "/roots/0/visited_entries",
+        "incumbent_pointer": "/visited_entries"
+      },
+      {
+        "field": "excluded_entries",
+        "kind": "exact",
+        "hostctl_pointer": "/roots/0/excluded_entries",
+        "incumbent_pointer": "/excluded_entries"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the fixture tree the census walks; a read-only run must not change it",
+      "path": "/srv/example/tree",
+      "method": "listing_digest",
+      "max_depth": 3
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the fixture prescription; a read-only run must not touch it",
+      "path": "/srv/example/config",
+      "method": "listing_digest",
+      "max_depth": 2
+    }
+  ]
+}

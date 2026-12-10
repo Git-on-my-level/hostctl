@@ -1398,6 +1398,27 @@ tool under a different effective user or a Cargo tool with a redacted launch
 environment makes the verdict indeterminate.
 The probe never scans the candidate tree for build targets.
 
+A process table changes while it is read. A process whose metadata could not
+be read is skipped only when a fresh lookup taken after the failed read proves
+it can no longer hold the target: no process has that PID, the process is
+exiting or a zombie, the PID now belongs to a process with a different start
+time, or the process now runs as a different effective user (which the rule for
+other users above then governs). A process that still exists as the same
+lifetime and user is re-read for a bounded window, because the kernel briefly
+refuses argument reads across `exec`; a failure that persists refuses the
+target. Processes started after the snapshot are outside it, as they are for
+`lsof`. A verified claim is reported in preference to another process's
+unreadable metadata; both refuse.
+
+The adapter's apply capability verifies the mechanism, not the host's current
+processes: the process table must list the calling process and its own
+metadata must be readable. Another process's state at that instant is not a
+capability; the per-target gate refuses for it. When a required capability's
+live probe timed out or was partial, apply refuses with
+`plan_capability_unsatisfactory` naming the incomplete probe, and does not
+report `plan_capability_mismatch`: a probe that did not finish observed nothing
+to compare.
+
 Storage history records pre-cleanup capacity and any class sizes already
 measured during a locked automatic evaluation. A frozen-plan apply records
 capacity because it does not evaluate whole classes. State is atomically
@@ -1525,8 +1546,9 @@ independently written implementation's policy into this vocabulary and failing �
 either the prescription was refused, or a recorded comparison on a real host
 disagreed with the incumbent and the disagreement traced back to something this
 schema could not say. The evidence is in
-`docs/finding-scratch-class-overlap.md` and
-`docs/comparison/m5-mbp-m1-findings.md`.
+`docs/finding-scratch-class-overlap.md` and in the reference host's recorded
+comparison findings, which are kept with that host's other comparison evidence
+in its owner's private config repository (§14.1).
 
 | Member | Where | What it says |
 |---|---|---|
@@ -2496,8 +2518,28 @@ resolution of the request, not a provider attestation; a prescription that
 needs a specific model pins it. The supervisor's own timeout is kept inside the
 publish deadline, which is the rest of the judge run's deadline and never less
 than two minutes. Omitting `publisher`, or `adapter: omp`, is the legacy
-adapter with its fixed provider and model and no selector. A document attested
-by one adapter never answers for a class prescribing another.
+adapter with its fixed provider and model and no selector. `adapter: host`
+runs no model and takes no selector: a candidate host evidence decides is
+published as usual, and every other candidate is published as a host `retain`
+that names the missing publisher as its reason, so it is visibly looked at
+and kept rather than missing from the document. `max_items` bounds model
+calls, so under a host contract it defers nothing. A host contract accepts no
+model attestation, never reads or repairs the shared publisher quota state,
+and is never reported
+as an unavailable publisher; it is strictly narrower than any model adapter.
+A document attested by one adapter never answers for a class prescribing
+another.
+
+Every named adapter is optional. hostctl looks for `omp` on `PATH`,
+`~/.bun/bin` and `~/.local/bin`, and for `agentctl` on `PATH` and
+`~/.local/bin`; that lookup is a readiness hint, never proof. A class whose
+adapter is absent still validates: the host verdicts keep flowing, the model
+candidates wait with `judgment_publisher_unavailable`, and `doctor` reports
+that finding with the adapter named and the shipped alternatives (`agentctl`
+for a model, `host` for none). A present adapter without a fresh verified run
+is reported as exactly that. hostctl never accepts a prescription that names a
+command (§10): a model the binary does not ship reaches judgment through the
+agent supervisor's selector.
 
 Local binding is bounded to 30 seconds, 4 MiB per Git metadata read or raw
 index, 64 MiB aggregate index/file bytes and 20000 Git-reported dirty paths.
@@ -2854,12 +2896,16 @@ recoveries are whole checkouts plus their build output.
 A judged whole-worktree class with patch salvage MAY declare
 `destroy.recovery_review`:
 
-- `authority_id` — the shipped reader that carries questions and answers. The
-  only value is `anx`.
-- `workspace`, `subject_ref` — where the authority files the question
-  (`card:<slug>`).
+- `authority_id` — the shipped reader that carries questions and answers:
+  `exchange` (the file contract below, needing no tool) or `anx` (an optional
+  integration with that decision service).
+- `exchange_dir` — `exchange` only, required: a canonical absolute directory,
+  outside the salvage root, where questions and answers are exchanged.
+- `workspace`, `subject_ref` — `anx` only, required: where it files the
+  question (`card:<slug>`).
 - `document` — where `storage judge` records requests and answers. It is
-  evidence, not desired state, and MUST lie outside the salvage root.
+  evidence, not desired state, and MUST lie outside the salvage root and
+  outside any `exchange_dir`.
 - `regenerable_names` — 1 to 32 basenames of regenerable artifact directories.
 - `max_items` (1–20, default 10) — new questions per judge run.
 - `decision_max_age_hours` (1–168, default 24) — how long an answer authorises
@@ -2882,21 +2928,75 @@ loses: commits stay reachable and untracked files stay in the bundle. An answer 
 exactly one offered option is `unclear` and authorises nothing.
 
 **Judge.** For each such class, `storage judge` binds every recovery to its
-live state, carries forward a request only while that state is unchanged,
-reads answers to open requests, and files new requests up to `max_items`. A
-removal answer that expired unused is asked again; Keep, unclear, and closed
-requests stand until the tree changes. The pass is reported under
+live state, carries forward a request only while the document's `authority_id`
+is the one prescribed and that state is unchanged, reads answers to open
+requests, and files new requests up to `max_items`. A document recorded by a
+different authority is not carried: those answers were not given through the
+prescribed authority, so the recoveries are asked again. A removal answer
+that expired unused is asked again; Keep, unclear, and closed requests stand
+until the tree changes. The pass is reported under
 `recovery_reviews` with its counts. A document judge cannot read is never
 overwritten, so recorded answers survive. Any incomplete pass emits
 `recovery_review_incomplete` and marks the run limited. Judge removes nothing.
+
+**The review exchange (`hostctl-review-exchange/1`).** With
+`authority_id: exchange` the authority is a directory, not a tool, in the
+shape of the claims protocol (§11.3): hostctl publishes a schema and a reader,
+and any decider — a person with an editor, a script, a model behind the
+host's own tooling — opts in by writing a document. hostctl names, discovers
+and invokes nothing.
+
+- **Asks.** `storage judge` writes `<exchange_dir>/asks.json`
+  (`hostctl-review-asks/1`, bundled as `review-exchange-asks`) atomically,
+  owner-only. It holds one open ask per recovery: `ask_id`
+  (`exchange:` and 32 hex digits, unique to the recovery, its state digest and
+  the time asked), the recovery path, state digest, HEAD and branch, and the
+  same title, body, recommendation and two offered answers any authority
+  receives. Filing replaces an earlier ask about the same recovery and drops
+  asks whose recovery no longer exists. An asks file judge cannot read back is
+  never overwritten; the ask fails and the pass is incomplete. `asker` is
+  always `hostctl`.
+- **Answers.** A decider writes `<exchange_dir>/answers.json`
+  (`hostctl-review-answers/1`, bundled as `review-exchange-answers`):
+  `{"schema", "answers": [{"ask_id", "outcome", "answer", "responder",
+  "answered_at"}]}`. `outcome` is `answered` (with a non-blank `answer`) or
+  `closed` (with none); `responder` is non-blank; `answered_at` is UTC
+  RFC 3339. The list is required even when empty, at most 5000 entries, with
+  no repeated `ask_id`. An answer whose text is not exactly an offered option
+  is `unclear`, as for any authority.
+- **Reading.** The answers file MUST be a regular file, not a symlink, owned
+  by the user hostctl runs as, with no group or other permission bits, and at
+  most 1 MiB; it is decoded strictly (unknown or duplicate fields refuse).
+  Before every read and write the exchange directory is resolved through
+  symlinks and refused when it resolves to or inside the resolved salvage
+  root, which the lexical config check alone cannot establish.
+  No file, or no entry for an ask, is pending: the decider has not answered.
+  Any other failure is a read error that makes the pass incomplete and decides
+  nothing; it is never read as an empty answer.
+- **Assurance.** anx records who answered; an exchange responder is
+  self-declared by whoever can write the answers file as the hostctl user.
+  The judge result names each review's `authority_id` and
+  `authority_assurance` (`authority_recorded_responder` or
+  `self_declared_responder_file_owner`), so the two are distinguishable
+  without reading source. Every answer, from either authority, still passes
+  the same rule before anything acts: attributable to a responder other than
+  the asker, bound to the unchanged device, inode and state digest, and fresh
+  within `decision_max_age_hours`. Plan and apply also require the document's
+  `authority_id` to be the one prescribed, so an answer cannot authorise
+  removal under a different authority's assurance, including before the next
+  judge run.
+
+`docs/review-exchange-contract.md` is the decider-facing guide, with a worked
+example in `docs/examples/review-exchange/`.
 
 **Keep markers.** A recovery, or a regenerable artifact inside one, is pinned
 when it or any directory between it and the salvage root carries one of the
 class's protect markers (judged classes always include `DISK_SPACE_KEEP`).
 Planning skips a pinned recovery or artifact and reports the complete counts
 and the marker names in a `recovery_protected` warning. Judge files no
-question for a pinned recovery, keeps any recorded answer unchanged, and
-counts it as `protected`.
+question for a pinned recovery, keeps a recorded answer from the prescribed
+authority unchanged, and counts it as `protected`. An answer recorded by a
+different authority is not kept.
 
 Compaction deletes a recovery's regenerable artifacts with its tree, so a pin
 on the recovery, on any ancestor within the salvage root, or on any of its
@@ -3010,8 +3110,9 @@ apply requires all of the following, or skips the candidate:
 - the class still prescribes `recovery_review` or `recovery_compaction`, and a
   reclaim additionally still prescribes a review;
 - the target is a recovery directly under its salvage root;
-- for a reclaim, the recorded answer is the one the plan was built from and is
-  still attributable, bound and fresh;
+- for a reclaim, the review document's `authority_id` is the one prescribed,
+  and the recorded answer is the one the plan was built from and is still
+  attributable, bound and fresh;
 - for an artifact, it is still an ignored, untracked, prescribed name, reached
   through real directories with no `.git` or prescribed name above it; this is
   re-proved for that one target, not by re-listing the recovery;
@@ -3634,15 +3735,35 @@ existing item's ACL claim.
 
 ## 14. Open questions
 
-1. **Publishing recorded evidence.** Comparison bundles are deliberately raw —
-   real command lines, real absolute paths, real incumbent tool names — because
-   that rawness is what makes their digests independently checkable by someone
-   who was not present. Redaction weakens the evidence; publication exposes a
-   private home-directory layout and the names of private tools. Options: keep
-   evidence in a private sibling repository and publish only findings and
-   digests; publish redacted bundles using the schema's existing `redactions`
-   field and accept weaker checkability; or publish in full. This must be decided
-   before the repository is made public, not after.
+1. **Publishing recorded evidence.** *Resolved for the tree; the history
+   condition below still binds publication.* Comparison bundles are
+   deliberately raw — real command lines, real absolute paths, real incumbent
+   tool names — because that rawness is what makes their digests independently
+   checkable by someone who was not present. Redaction would weaken that, so
+   real-host evidence is not redacted and not published here: each bundle, the
+   recipe it was recorded from and its raw sidecar live in the host owner's
+   private config repository, next to the prescriptions they exercised. The
+   evidence requirement is unchanged. No class claims parity with an incumbent
+   or platform authority without such a bundle, recorded with this repository's
+   public tooling (`make bundle`) from a recipe committed before the run, and
+   re-verified with the same checker (`make check-bundles BUNDLES=<dir>`). This
+   repository carries that tooling and one synthetic worked example recorded at
+   role paths in a disposable container, so the rule stays demonstrable and its
+   tests stay meaningful without publishing a real host's layout.
+
+   Removing the recordings from the tree does not remove them from history.
+   Commits before the removal still hold them, and some early recordings
+   captured credentials in process listings. That history is private for the
+   same reason the recordings are. A public copy of this repository MUST start
+   from a commit that has none of that history as an ancestor, and every commit
+   reachable in it MUST be scanned for credentials before it is first pushed
+   (`make check-publishable`).
+
+   Starting a public copy leaves this repository's history in place, and that
+   history is the only copy of the recordings. Any recording still relied on
+   as evidence MUST be copied into the private config repository, and
+   re-verified there with `make check-bundles BUNDLES=<dir>`, before this
+   repository's history is rewritten or the repository is deleted.
 
 2. **Protection provenance on cutover.** §11 states the two compatible shapes —
    a `protect` verb that writes a marker carrying reason and owner, or a
@@ -3678,6 +3799,15 @@ existing item's ACL claim.
    prescribable freshness bound for review acknowledgements (§11). Each is an
    additive mechanism under §11.6 and a change to a named code gate, never a
    relaxation of a gate in place.
+
+7. **A file exchange for judgment's model step.** Retained-recovery review has
+   a tool-neutral file authority (§11.6); judgment's model step does not. It
+   reaches any model through the agent supervisor's selector, or runs none
+   (`adapter: host`). An asynchronous request/response exchange for judgment
+   would need a second publication path through per-batch cursors,
+   output-limit splitting, the one-shot retry of omitted or stale rows and
+   batch-failing reconcile rules (§11.5). Whether that is worth it, and how a
+   partial response is published, is undecided.
 
 Resolved, recorded here so a reversal or a decision is visible rather than
 silent:

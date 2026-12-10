@@ -277,14 +277,19 @@ func TestSystemdPathAssignmentQuotingRule(t *testing.T) {
 	}
 }
 
+// TestRecordedDarwinArtifactMatchesDerivation pins the pure Darwin derivation
+// to a plist recorded from a real host's cutover. The fixture is that recorded
+// artifact byte for byte, with the account's home directory and host
+// directory replaced by role names; the recording itself lives in the host
+// owner's private config repository.
 func TestRecordedDarwinArtifactMatchesDerivation(t *testing.T) {
-	spec := config.Supervisor{Schedule: config.Schedule{Hour: 4, Minute: 15}, PreviousAuthority: config.PreviousAuthority{Unit: "gui/501/com.dazheng.mac-cleanup", Path: "/Users/dazheng/Library/LaunchAgents/com.dazheng.mac-cleanup.plist"}}
-	paths := Paths{Home: "/Users/dazheng", Binary: "/Users/dazheng/.local/bin/hostctl", Config: "/Users/dazheng/Library/Application Support/hostctl/config-source/checkout/hosts/m5-mbp"}
+	spec := config.Supervisor{Schedule: config.Schedule{Hour: 4, Minute: 15}, PreviousAuthority: config.PreviousAuthority{Unit: "gui/501/com.example.cleanup", Path: "/Users/operator/Library/LaunchAgents/com.example.cleanup.plist"}}
+	paths := Paths{Home: "/Users/operator", Binary: "/Users/operator/.local/bin/hostctl", Config: "/Users/operator/Library/Application Support/hostctl/config-source/checkout/hosts/host-b"}
 	artifacts, err := New("darwin", &fakeRunner{}).Derive(spec, paths)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorded, err := os.ReadFile(filepath.Join("..", "..", "docs", "comparison", "m5-mbp-m4-supervisor.raw", "derived.plist"))
+	recorded, err := os.ReadFile(filepath.Join("testdata", "recorded-darwin-storage-auto.plist"))
 	if err != nil {
 		t.Fatal(err)
 	}

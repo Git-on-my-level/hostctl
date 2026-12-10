@@ -203,11 +203,19 @@ type Authorization struct {
 	Item
 }
 
+// RecordedBy reports whether this document was written under authorityID.
+// A missing document and an empty authority match nothing: their answers
+// belong to no prescribed authority.
+func (d Document) RecordedBy(authorityID string) bool {
+	return authorityID != "" && d.AuthorityID == authorityID
+}
+
 // Authorize applies the one rule every decision must pass before hostctl acts
 // on it: attributable (a decider other than the requester, recorded by the
 // authority), bound (identity and state digest unchanged since it was judged),
-// and fresh (decided within maxAge and not in the future). Anything else,
-// including a live read that fails, authorises nothing.
+// and fresh (decided within maxAge and not in the future). Callers must
+// already have refused a document that was not RecordedBy the prescribed
+// authority. Anything else, including a live read that fails, authorises nothing.
 func Authorize(item Item, live Live, liveErr error, now time.Time, maxAge time.Duration) (Authorization, string) {
 	if item.Outcome != OutcomeAnswered {
 		return Authorization{}, "recovery_unanswered"

@@ -5,13 +5,76 @@ is explicit about what that means: "'Agrees', 'unchanged', and 'without
 incident' mean a checked assertion in that bundle, not reviewer judgment from a
 terminal transcript."
 
-This directory holds those bundles, and the recipes they were recorded from.
+The rule and its tooling are public. Real-host recordings are not: a bundle
+embeds real command lines and absolute paths on purpose, so the bundles, the
+recipes they were recorded from, and their raw sidecars live in each host
+owner's **private config repository**, next to the prescriptions they exercised
+(SPEC §14.1). This directory holds this README and one synthetic worked example.
+
+Earlier commits of this repository still hold the real recordings, so that
+history is private as well: a public copy starts from a commit without it
+(SPEC §14.1).
+
+## The worked example
+
+`example-census.recipe.json` compares a read-only `storage census` of a small
+fixture tree with an independent walk by the platform filesystem
+(`scripts/comparison/census-authority.py`). It runs at role paths
+(`/srv/example`, `/opt/hostctl`) in a disposable Linux container with a
+synthetic machine id, so it records the same shape anywhere without naming a
+real host. `example-census-<UTC>.bundle.json` and its `.bundle.raw/` sidecar are
+the recording; `make check-bundles` re-validates it, and
+`TestCommittedRecipesLoad` holds the recipe to the loader.
+
+```bash
+make example-bundle      # re-record from a clone of HEAD in a container
+make check-bundles       # validate the example (BUNDLES defaults to docs/comparison)
+```
+
+`make example-bundle` clones the committed HEAD into the container, so commit a
+recipe change before re-recording, as the rule below requires.
+`scripts/comparison/example-census-fixture.sh` builds the fixture and refuses
+to run outside a container.
+
+## Recording on your own host
+
+1. In your private config repository, write a recipe next to the host's
+   prescription, for example `comparison/<host>-<class>.recipe.json`, and
+   **commit it** before the run.
+2. From a checkout of this repository, record into that repository:
+
+   ```bash
+   make bundle RECIPE=<config-repo>/comparison/<host>-<class>.recipe.json \
+               OUT=<config-repo>/comparison/<host>-<class>-<UTC>.bundle.json
+   ```
+
+   The recorder writes the bundle and its `<name>.bundle.raw/` sidecar beside
+   `OUT`, and notes whether the recipe was tracked and clean in git at record
+   time. Keep `OUT` outside the prescription directory the recipe snapshots,
+   or the recording itself will show up as a change inside the window.
+3. Commit the bundle, its sidecar, and any findings in the config repository.
+   Keep bundles that did not qualify too (see below).
+4. Re-verify the whole directory whenever this repository's schema or recorder
+   changes, and before relying on the evidence:
+
+   ```bash
+   make check-bundles BUNDLES=<config-repo>/comparison
+   ```
+
+   The checker walks the directory for `*.bundle.json`, skipping `.git` and the
+   `.bundle.raw/` sidecars, and exits 0 when every bundle conforms, 1 when any
+   does not, and 2 when a bundle cannot be read or the directory holds no
+   bundles at all.
+
+Read-only recipes may be run against a live host. A recipe whose evidence
+mutates anything must target a disposable fixture and say so in its own
+evidence descriptions.
 
 ## How a run works
 
 ```bash
-go run ./scripts/bundle record --recipe docs/comparison/m4-air-m1.recipe.json --out docs/comparison/m4-air-m1-<UTC>.bundle.json
-go run ./scripts/check-bundle docs/comparison/m4-air-m1-<UTC>.bundle.json
+go run ./scripts/bundle record --recipe <recipe.json> --out <bundle.json>
+go run ./scripts/check-bundle <bundle.json | directory>
 ```
 
 Exit 0 means a complete bundle was recorded. Exit 1 means the bundle was
@@ -27,9 +90,10 @@ if the tolerance existed before anyone saw the result. The recipe is that
 evidence: it is committed first, the recorder digests it and records whether it
 was clean in git at record time, and the bundle carries both.
 
-A tolerance also has to come from somewhere. `m4-air-free-space-calibration.tsv`
-is the measurement the m4 tolerance was derived from, recorded before the recipe
-was written.
+A tolerance also has to come from somewhere: record the calibration it was
+derived from (for example, paired free-space samples from both implementations)
+in the config repository before the recipe is written, and cite it in the
+recipe's `tolerance_basis`.
 
 Evidence normally runs before and after the comparison window. A committed
 evidence item with `"capture": "after"` is the narrow exception for an
@@ -41,8 +105,8 @@ must still bracket the window on both sides.
 ## Why quiescence is structural, not byte-for-byte
 
 M1 asks for "a verified quiescent window ... with equal pre/post inventory
-digests". Taken literally on this host that criterion can never be met: one of
-the classes under test *is* the machine's `TMPDIR`, and free space moves by
+digests". Taken literally on a working host that criterion can never be met:
+a class under test may *be* the machine's `TMPDIR`, and free space moves by
 hundreds of megabytes a minute while software builds. A gate nobody can pass is
 a gate someone will eventually explain away.
 
@@ -94,137 +158,31 @@ Bundles that did not qualify are kept. A discarded window is evidence; deleting
 it and re-running until the numbers look good is the failure mode the whole
 apparatus exists to prevent.
 
-## What is committed
+## What is kept
 
-The bundle, its recipe, and the `.raw/` sidecar of every digested output. The
-sidecar is what makes the digests checkable by someone who was not at the
-keyboard, so it is committed with the bundle rather than left on the host that
-recorded it. Committed recipes are held to the loader by
-`TestCommittedRecipesLoad`, and every committed bundle is re-validated against
-the schema by `make check-bundles`, which `make ci` runs: a schema change that
-invalidates recorded evidence should fail loudly rather than quietly.
-
-## Recorded runs
-
-- `m4-air-package-identities-20260908T1350` — complete native Homebrew
-  identity comparison: all eight fields agree across five exact references,
-  including renamed, tap-qualified and orphaned installed packages. Three
-  references remain correctly outdated. The refused `1348` source-isolation
-  run is retained. See `m4-air-package-identities-findings.md`.
-
-- `m4-air-worktree-reclaim-v1-20260831T033850Z` — complete read-only
-  whole-worktree comparison from the clean detached `review` prescription.
-  Eligible mutation targets agree exactly at zero with no hostctl-only eligible
-  path. Discovery remains unequal at 139 hostctl matches versus 138 incumbent
-  in-scope matches after 19 explicitly out-of-scope registry entries are
-  excluded, and the incumbent does not enumerate its 138 withheld paths. This
-  bundle therefore records target parity but does not accept discovery coverage
-  or activate the class.
-- `m4-air-m1-20260820T050806Z` — first real comparison against the m4-air
-  reapers. Findings in `m4-air-m1-findings.md`; the short version is that the
-  prescription's `artifact_names` is narrower than the incumbent's selector and
-  misses a `build` directory, `dev-bundles` agrees exactly, and `scratch-tmp`
-  is indeterminate because it moved while being measured.
-- `m5-mbp-m0-20260820T052808Z` — M0 status parity against `macctl cleanup
-  status --json`. Findings in `m5-mbp-m0-findings.md`. Container identity,
-  capacity, and volume count agree; free and used differ by 16 384 bytes against
-  a pre-fixed tolerance; growth disagrees deliberately; macctl publishes no
-  thresholds in `--json`, which is recorded as an omission rather than skipped.
-- `m5-mbp-m6-20260824T045700Z` — M6 secrets inventory and promptless presence
-  comparison against the incumbent. All 12 prescribed reference names and all
-  12 presence states agree. The evidence window also records a healthy audited
-  read-and-discard doctor result for all 12 references; no value is embedded in
-  the bundle.
-- `m5-mbp-m6-write-20260824T211217Z` — complete promptless Darwin write
-  boundary. A generated disposable Keychain records create, overwrite refusal,
-  approved overwrite, Background-domain exact read after explicit unlock,
-  unchanged user search list, exact cleanup, and no emitted value. It does not
-  claim that Background can unlock the login Keychain; findings are in
-  `m5-mbp-m6-write-findings.md`.
-- `m5-mbp-packages-v1-20260824T182300Z` — M7 headed-Darwin packages comparison
-  against the incumbent Brewfile plus direct local Homebrew observations. All
-  42 prescribed names, authority kinds, and presence states agree across 129
-  predeclared fields; findings are in `m5-mbp-packages-v1-findings.md`.
-- `m5-mbp-packages-catalog-v1-pre-20260824T194600Z` — complete pre-convergence
-  local-catalog comparison. Hostctl and direct Homebrew observations agree on
-  the exact 42-reference projection: 39 current and three outdated. Findings
-  and the required post-convergence condition are in
-  `m5-mbp-packages-catalog-v1-findings.md`.
-- `m5-mbp-packages-catalog-v1-post-20260824T195000Z` — complete
-  post-convergence run from the same precommitted recipe. The exact projection
-  agrees at 42 present/current and zero absent/outdated.
-- `m5-mbp-packages-ownership-v1-20260824T195500Z` — complete ownership-window
-  run. It records hostctl -> retained Homebrew declaration -> hostctl with both
-  projections healthy and an unchanged complete package inventory.
-- `m5-mbp-services-v1-20260824T202000Z` — retained pre-hardening services
-  observation.
-- `m5-mbp-services-v1-20260824T203000Z` — acceptance comparison of five exact
-  reviewed launchd units against direct `launchctl print` authority. All 19
-  fields agree: five loaded, zero absent, five satisfied, with equal per-unit
-  state and activity. Lifecycle ownership remains with launchd.
-- `m5-mbp-services-domains-v1-20260831T004710Z` — exact-domain follow-up after
-  the services 1.1 result shape made each launchd namespace explicit. All 24
-  predeclared fields agree, including the `user` reference and four `gui`
-  references; the structural observation window remained quiescent. Findings
-  are in `m5-mbp-services-domains-v1-findings.md`.
-- `m5-mbp-services-hermes-gui-v1-20261008T172210Z` — complete read-only
-  comparison of the worktree m5 prescription after `hermes-gateway` selects
-  `gui`. All 24 predeclared supervisor fields agree, including that reference
-  loaded and running. It does not apply the prescription or compare an
-  application readiness receipt. Findings are in
-  `m5-mbp-services-hermes-gui-v1-findings.md`.
-- `m5-mbp-services-ownership-v1-20260824T212007Z` — complete ownership window:
-  exact aggregate incumbent park, exercised plist reversal, second park, and an
-  unchanged healthy five-unit native projection throughout. The incumbent
-  remains installed and re-loadable.
-- `linux-services-v1-20260824T202300Z` — retained pre-hardening systemd-user
-  observation.
-- `linux-services-v1-20260824T203100Z` — acceptance comparison against a real
-  systemd user manager in a disposable headless-Linux container. All 13 fields
-  agree for running, dormant, and authoritatively absent units. Findings are in
-  `linux-services-v1-findings.md`.
-- `linux-packages-v1-20260824T183000Z` — M7 disposable headless-Linux packages
-  comparison against direct dpkg installed-status records. All three fixture
-  names, `deb` kinds, and presence states agree across 12 predeclared fields;
-  findings are in `linux-packages-v1-findings.md`.
-- `m5-mbp-managed-files-v1-20260824T185600Z` — M8 headed-Darwin managed-files
-  comparison against direct incumbent filesystem observations. All 11 names,
-  source digests, and exact link states agree across 39 predeclared fields;
-  findings are in `m5-mbp-managed-files-v1-findings.md`.
-- `linux-managed-files-v1-20260824T190100Z` — M8 disposable headless-Linux
-  managed-files comparison against direct filesystem observations. The current,
-  absent, and collision fixture states agree across 15 predeclared fields;
-  findings are in `linux-managed-files-v1-findings.md`.
-- `m5-mbp-managed-files-mutation-v1-20260824T200000Z` — first complete M9
-  synthetic-link dry-run/forward/reverse/forward/cleanup window. It is retained
-  as the earlier qualifying observation; the v2 run below carries stronger raw
-  per-command detail.
-- `m5-mbp-managed-files-mutation-v2-20260824T201500Z` — acceptance M9 window on
-  the headed reference host. Five selected command results record dry run,
-  forward, exact reversal, second forward, and cleanup reversal; all nine final
-  status fields agree and the target ends absent. Findings are in
-  `m5-mbp-managed-files-mutation-v2-findings.md`.
-- `linux-headless-m6-20260824T172059Z` — retained incomplete headless secrets
-  run. The direct TPM2 probe truthfully returned its nonzero partial-support
-  status, which the first evidence recipe could not record.
-- `linux-headless-m6-20260824T172213Z` — complete headless secrets comparison.
-  Owner-only file create/overwrite/receipt and exact cleanup pass without a
-  value leak; the platform's partial TPM2 result is recorded as unavailable and
-  the sealed reference fails closed without a plaintext fallback. Findings are
-  in `linux-headless-m6-findings.md`.
+The bundle, its recipe, and the `.raw/` sidecar of every digested output, all
+in the host owner's config repository. The sidecar is what makes the digests
+checkable by someone who was not at the keyboard, so it is kept with the bundle
+rather than left on the host that recorded it. This repository's
+`TestCommittedRecipesLoad` holds the worked example and synthetic recipes in
+`internal/comparison/testdata/recipes/` — which together use every incumbent
+parser, status field kind and evidence kind — to the loader, and `make
+check-bundles` re-validates the example: a schema change that invalidates
+recorded evidence should fail loudly rather than quietly. Run the private
+check as well before changing the schema or the recorder.
 
 ## Running on a host with no Go toolchain
 
-m5 has no `go`. Both binaries are built on m4 and shipped, following PLAN.md's
-M0 delivery constraint: copy to a temp path, move into place, `codesign --force
--s -`, never overwrite in place — macOS caches signatures per inode and kills
-processes spawned from a binary overwritten underneath it.
+Build both binaries elsewhere and ship them, following PLAN.md's M0 delivery
+constraint: copy to a temp path, move into place, and on macOS re-sign with
+`codesign --force -s -`; never overwrite in place — macOS caches signatures per
+inode and kills processes spawned from a binary overwritten underneath it.
 
 ```bash
 GOOS=darwin GOARCH=arm64 go build -o /tmp/bundle ./scripts/bundle
 # ship /tmp/bundle, ./hostctl, the recipe, and the host's prescription directory
-# to a temp path; codesign both binaries; run; copy the bundle and its .raw/
-# directory back; remove everything shipped.
+# to a temp path; sign both binaries; run; copy the bundle and its .raw/
+# directory back into the config repository; remove everything shipped.
 ```
 
 Two provenance consequences are worth knowing before reading such a bundle: the

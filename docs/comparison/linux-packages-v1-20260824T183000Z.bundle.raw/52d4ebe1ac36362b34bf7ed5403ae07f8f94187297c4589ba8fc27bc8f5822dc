@@ -1,1 +1,0 @@
-{"counts":{"absent":0,"present":3,"total":3},"references":[{"name":"certificate-roots","authority_kind":"deb","state":"present"},{"name":"secure-shell-client","authority_kind":"deb","state":"present"},{"name":"version-control","authority_kind":"deb","state":"present"}]}

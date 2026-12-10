@@ -35,8 +35,10 @@ When changing code or design:
 - Normative documents are written public-first. `VISION.md`, `SPEC.md`,
   `PLAN.md`, `README.md`, and this file name roles — "the incumbent authority",
   "a headless Linux host" — never real hostnames, absolute home paths, or
-  private tool names. Real identifiers belong in recorded evidence under
-  `docs/`, which has its own unresolved publication question (SPEC §14.1).
+  private tool names. Real identifiers belong in recorded evidence, and
+  real-host comparison evidence is recorded in the host owner's private config
+  repository, not in this one. Recordings made before that rule exist only in
+  this repository's private history until they are copied there (SPEC §14.1).
 - Never claim a capability an adapter can only infer. If the adapter cannot
   verify it on this host, its status is `degraded` or `unavailable`, with a
   constraint saying why.
@@ -63,9 +65,12 @@ prompt is not done.
 GitHub Actions CI is disabled for this private repo and branch protection is unavailable, so nothing server-side checks a push or a merge. Checks run in `.githooks/pre-push` on push, and `make merge-pr` (see Merging) on merge. Run `make hooks` once per checkout — without it, pushes run no checks. `git push --no-verify` skips the hook. The fast tier (default) runs `make fmt-check vet test test-scripts check-secrets`. `PREPUSH_FULL=1` (or `.githooks/pre-push --ci`) adds the rest of the macOS host-safety job — `test-race`, `check-bundles`, `release-darwin`, the reduced-Keychain test, a cross-compiled `release-linux` — and the Linux container suite (`make test-linux`) when a working docker or podman is on PATH; with no container runtime the summary records `SKIP test-linux`, which does not fail the push. `make ci` remains the broader local bar, including the Linux container suite, and does not build release archives.
 
 Run `make ci`. Do not claim parity with an existing tool without a recorded
-comparison run on a real host — and "recorded" means a comparison bundle in
-`docs/comparison/`, produced by `make bundle` from a recipe committed before the
-run. A terminal transcript is not a recording. See `docs/comparison/README.md`.
+comparison run on a real host — and "recorded" means a comparison bundle
+produced by this repository's `make bundle` from a recipe committed before the
+run, stored with its recipe and raw sidecar in the host owner's private config
+repository and re-verified there with `make check-bundles BUNDLES=<dir>`. A
+terminal transcript is not a recording. This repository keeps the tooling and
+one synthetic worked example; see `docs/comparison/README.md`.
 
 That bar applies to **every class, without exception**, including classes that
 only read. A class with no incumbent is compared against the platform's own
@@ -135,11 +140,15 @@ contract, not the code — update the normative document and the gate together.
   is a breaking change to every recorded plan digest and must be treated as
   one.
 - **Recorded comparisons stay valid**: `make check-bundles` (part of `make ci`)
-  re-validates every bundle in `docs/comparison/` against
-  `comparison-bundle.schema.json`, and `TestCommittedRecipesLoad` in
-  `internal/comparison` holds every committed recipe to the loader. A schema or
-  validation change that invalidates recorded evidence fails here rather than
-  silently orphaning it.
+  re-validates the worked example in `docs/comparison/` against
+  `comparison-bundle.schema.json`, and fails on a directory with no bundles;
+  `make check-bundles BUNDLES=<dir>` does the same for a private config
+  repository's evidence. `TestCommittedRecipesLoad` in `internal/comparison`
+  holds the example and the synthetic recipes in its `testdata/` — which
+  together use every incumbent parser, status field kind and evidence kind —
+  to the loader. A schema or validation change that invalidates recorded
+  evidence fails here rather than silently orphaning it; run the private
+  check too before changing either.
 - **The compared tool cannot record the comparison**:
   `TestHostctlBinaryDoesNotLinkTheHarness` fails if `cmd/hostctl` ever links
   `internal/comparison`. PLAN.md M1 reserves bundle and plan-file writing to the
@@ -181,9 +190,10 @@ Recorded because each has already cost time or nearly shipped a defect.
   gate changes, that case still fails closed; never describe it as available.
 - **Normative documents are written public-first.** Roles, not hostnames; no
   real absolute paths, usernames, or private tool names in `SPEC.md`, `PLAN.md`,
-  `VISION.md`, `AGENTS.md`, or `docs/design-*.md`. Recorded evidence under
-  `docs/comparison/` is the deliberate exception and its publication is an open
-  question, not a settled one.
+  `VISION.md`, `AGENTS.md`, or `docs/design-*.md`. Real-host comparison
+  evidence is raw by design and is kept out of this repository: it lives in the
+  host owner's private config repository (SPEC §14.1). The worked example in
+  `docs/comparison/` uses role paths and a synthetic host id.
 - **Delegated work is not believed until verified here.** Run the suite
   yourself. A claim that a failure is pre-existing must be proved by stashing
   and re-running at clean HEAD; it has twice been claimed and twice been false.

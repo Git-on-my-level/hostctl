@@ -55,8 +55,9 @@ func (s ReviewStats) Limited() bool {
 }
 
 // Review reconciles previous with the recoveries on disk: it carries requests
-// whose recovery is unchanged, reads answers for open requests, and files new
-// requests for recoveries nobody has been asked about at their current state.
+// whose recovery is unchanged and that were recorded by the prescribed
+// authority, reads answers for open requests, and files new requests for
+// recoveries nobody has been asked about at their current state.
 // It never decides anything itself.
 func Review(ctx context.Context, previous Document, recoveries []Recovery, malformed int, opts ReviewOptions) (Document, ReviewStats) {
 	bind := opts.Bind
@@ -68,9 +69,14 @@ func Review(ctx context.Context, previous Document, recoveries []Recovery, malfo
 		measure = MeasureItem
 	}
 	stats := ReviewStats{Recoveries: len(recoveries), Malformed: malformed}
+	// An answer recorded by another authority is not this prescription's
+	// answer. Carrying it would keep a decision across assurance models
+	// after the document is rewritten under the new authority.
 	prior := map[string]Item{}
-	for _, item := range previous.Items {
-		prior[item.Recovery] = item
+	if previous.RecordedBy(opts.AuthorityID) {
+		for _, item := range previous.Items {
+			prior[item.Recovery] = item
+		}
 	}
 	next := Document{Schema: DocumentSchema, GeneratedAt: opts.Now.UTC().Format(time.RFC3339Nano), AuthorityID: opts.AuthorityID, Workspace: opts.Workspace, Items: []Item{}}
 	asked := 0
@@ -235,7 +241,7 @@ func askFor(item Item, otherIgnored []string, subject string) Ask {
 	fmt.Fprintf(&b, "## Options\n\n- **%s**: remove the worktree. The branch, the salvage patches and the manifest stay.\n- **%s**: change nothing. You are asked again only if the worktree changes.\n\n", AnswerReclaim, AnswerKeep)
 	fmt.Fprintf(&b, "## Recommendation\n\n%s\n\n", recommend)
 	fmt.Fprintf(&b, "## Evidence\n\nhostctl acts on an answer only while the worktree is unchanged since this ask and for a bounded time after you answer. Any change voids it and asks again.\n")
-	return Ask{Title: title, Body: b.String(), SubjectRef: subject, Recommend: recommend}
+	return Ask{Title: title, Body: b.String(), SubjectRef: subject, Recommend: recommend, Recovery: item.Recovery, StateDigest: item.StateDigest, Head: item.Head, Branch: item.Branch}
 }
 
 func shortID(head string) string {

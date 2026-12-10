@@ -9,8 +9,8 @@ it intends to change, and makes that change within stated bounds — identical t
 call on a laptop and on a headless server, and honest about what it can
 actually guarantee.
 
-`macctl` is the headed-Mac incumbent being retired. `hostctl` is its
-replacement on macOS and Linux. New work goes here; do not extend `macctl`.
+`hostctl` began as the replacement for a private, Mac-only maintenance tool;
+that migration is complete.
 
 - **Behaviour here, facts there.** This repository ships algorithms, adapters,
   and schemas, and contains no machine facts. A private per-host config repo
@@ -273,6 +273,12 @@ safety, and non-force Git removal may still refuse dirty trees. Use
 `hostctl storage doctor` for publication and supervisor health. See
 [the judgment-v1 operator guide](docs/judgment-v1.md) for enrollment, publisher
 environment, failure semantics, and the exact assurance limits.
+
+Judgment and retained-recovery review need no particular tool. A judged class
+can run with no model (`judgment.publisher.adapter: host`) or reach one through
+`agentctl`; retained recoveries can be reviewed through a plain file exchange
+any person, script or model can answer
+([the review exchange contract](docs/review-exchange-contract.md)).
 
 For cleanup that may outlive the caller's tool timeout, use a reviewed
 `supervisor plan --operation run` followed by `supervisor apply --plan PATH`
