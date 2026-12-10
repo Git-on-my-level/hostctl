@@ -527,7 +527,7 @@ func (a *Adapter) applyCapabilities(probed, valid string) (contract.Capability, 
 		if _, err := a.scanProcessReferences(nil); err != nil {
 			unknown := contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
 			applyConstraints["open_handle_probe"], worktreeConstraints["open_handle_probe"] = unknown, unknown
-			status, state, reason, evidence = "unavailable", "failed", "proc_visibility_incomplete", "linux-proc-open-handle@5"
+			status, state, reason, evidence = "unavailable", "failed", "proc_visibility_incomplete", "linux-proc-open-handle@6"
 		}
 	}
 	if status != "supported" {
@@ -548,7 +548,7 @@ func linuxOpenHandleConstraint() contract.Constraint {
 		"path_namespace":  "paths_as_resolved_in_hostctl_mount_namespace",
 		"proc_visibility": "hidepid_restricted_proc_refuses",
 		"failure_mode":    "closed",
-	}, "implementation", "linux-proc-open-handle@5", "guarantee")
+	}, "implementation", "linux-proc-open-handle@6", "guarantee")
 }
 
 func linuxApplyBaselineConstraints() map[string]contract.Constraint {

@@ -8,3 +8,6 @@ func ShortSkips() map[string][]string {
 	}
 	return copied
 }
+
+// ShortSkipsApplied reports whether this binary set -test.skip for -short.
+func ShortSkipsApplied() bool { return shortSkipsApplied }

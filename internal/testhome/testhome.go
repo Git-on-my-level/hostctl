@@ -150,6 +150,11 @@ func Setup() (string, bool, error) {
 // pid. A live or unverifiable creator keeps its directory, so pid reuse can
 // only delay a removal, never cause a wrong one. Errors are ignored: sweeping
 // is housekeeping, never a precondition for running tests.
+//
+// The pid check is only as wide as this process's pid namespace. Test runs in
+// separate pid namespaces (two containers, or a container and its host) must
+// not share one TMPDIR as the same user: each would see the other's creator
+// as gone. make test-linux gives its container a private /tmp.
 func sweep(dir string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -193,6 +198,11 @@ func stale(path string, pid int) bool {
 	return syscall.Kill(pid, 0) == syscall.ESRCH
 }
 
+// shortSkipsApplied records that applyShortSkips set -test.skip for this
+// binary, so TestShortSkipsTakeEffect can tell a skip that stopped working
+// from a run that never asked for one.
+var shortSkipsApplied bool
+
 // applyShortSkips leaves this package's shortSkips out of a -short run by
 // setting -test.skip, and says so on stderr (shown with -v or on failure; make
 // test-fast also says it). It never touches a run without -short, and leaves an
@@ -221,6 +231,7 @@ func applyShortSkips() error {
 	if err := skip.Value.Set("^(" + strings.Join(names, "|") + ")$"); err != nil {
 		return err
 	}
+	shortSkipsApplied = true
 	fmt.Fprintf(os.Stderr, "testhome: -short skips %d slow tests in %s; make test runs them\n", len(names), dir)
 	return nil
 }

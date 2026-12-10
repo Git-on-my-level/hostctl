@@ -229,3 +229,12 @@ func TestShortSkipsNameRealTests(t *testing.T) {
 		}
 	}
 }
+
+// TestShortSkipsTakeEffect is listed in the -short skip list, so a -short run
+// must never reach it. If one does, setting -test.skip from TestMain has
+// stopped working and make test-fast is the full suite under a shorter name.
+func TestShortSkipsTakeEffect(t *testing.T) {
+	if testing.Short() && testhome.ShortSkipsApplied() {
+		t.Fatal("-short set -test.skip for this package and the listed test still ran")
+	}
+}

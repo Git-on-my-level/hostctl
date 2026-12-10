@@ -73,6 +73,10 @@ var shortSkips = map[string][]string{
 		"TestApplySafetyIgnoredAllowlistAndCredentialGates",
 		"TestIgnoredScratchSalvage",
 	},
+	// Not slow: listed so that a -short run proves the skip took effect.
+	"internal/testhome": {
+		"TestShortSkipsTakeEffect",
+	},
 	"internal/vcs": {
 		"TestDeliveredRemovalReleasesOnlyRegenerableSubmodules",
 		"TestExactMergedPRRemovalAndRefusal",
