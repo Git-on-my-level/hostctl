@@ -48,7 +48,7 @@ contract from being Darwin-shaped.
 
 | Milestone | State |
 |---|---|
-| M0 — contract kernel, read-only Darwin parity | criterion 1 recorded with two clauses explicitly unmet; 2–5 tested but not recorded as bundles |
+| M0 — contract kernel, read-only Darwin parity | criterion 1 recorded with two clauses explicitly unmet; 2, 4, and 5 tested but not recorded as bundles; 3 untested in this tree |
 | M0L — headless Linux contract check | criteria 1 and 2 met and CI-gated; 3 not met |
 | M1 — planning and direction-2 drift | Host A half recorded and not accepted; Host B class comparison owed |
 | M2 — bounded Darwin mutation | implemented and dogfooded; criteria are tested, not all recorded as bundles |
