@@ -92,11 +92,12 @@ $ hostctl config lint --config ~/hostctl-host | jq -c '{ok, classes: [.result.cl
 ### Whole worktrees
 
 `linked-worktrees` stays on `review`, so a timer run proposes none of them and
-no worktree is removed. `hostctl storage review --class linked-worktrees` shows
-which ones pass every gate, but a signed sheet does not remove them:
-`storage apply` refuses the plan (`plan_worktree_destroy_unsupported`), because
-this class has no judgment policy. The timer removes them once the class is
-`auto`.
+no worktree is removed unattended. You remove them by hand:
+`hostctl storage review --class linked-worktrees` shows which ones pass every
+gate, you set the ones you agree with to `true`, and `storage plan
+--acknowledgement` followed by `storage apply` removes those and no others. The
+sheet is good for one day. The timer removes them without asking once the class
+is `auto`.
 
 A removed worktree can be checked out again, because every commit it held is on
 `origin`. But a paused agent session that comes back to a missing directory has

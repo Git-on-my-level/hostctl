@@ -1551,8 +1551,8 @@
     },
     "plan_worktree_destroy_unsupported": {
       "kind": "refusal",
-      "meaning": "The plan carries an administrative removal or a recovery action for a whole-worktree candidate, but the running apply path may not authorise it: either the adapter does not expose the worktree-specific candidate and administrative-directory gate set, or this is `storage apply` (mutating or `--dry-run`) and the class declares no judgment policy. Each refusal's message says which.",
-      "remediation": "For a class with no judgment policy, these actions are authorised by `storage auto` when the class's eligibility is `auto`, or by `storage apply` once the class declares `judgment` and the plan is judged. Otherwise run the plan with an adapter that projects executable worktree_reclaim assurance. Never substitute the ordinary cache gate set, which correctly refuses tracked repository content."
+      "meaning": "The plan carries an administrative removal or a recovery action for a whole-worktree candidate, but the running apply path may not authorise it: either the adapter does not expose the worktree-specific candidate and administrative-directory gate set, or this is `storage apply` (mutating or `--dry-run`), the class declares no judgment policy, and no current review acknowledgement in the plan admits the candidate. Each refusal's message says which.",
+      "remediation": "For a class with no judgment policy, `storage apply` authorises the administrative removal of a candidate that a signed `storage review` sheet admits, when the class's eligibility is `review`, it names an `active_claim` document, and the sheet was issued within the last 24 hours: run `storage review`, sign, and re-plan with `--acknowledgement`. `storage auto` authorises these actions when the class's eligibility is `auto`, and `storage apply` does once the class declares `judgment` and the plan is judged. Otherwise run the plan with an adapter that projects executable worktree_reclaim assurance. Never substitute the ordinary cache gate set, which correctly refuses tracked repository content."
     },
     "reclaim_measurement_divergence": {
       "kind": "warning",
