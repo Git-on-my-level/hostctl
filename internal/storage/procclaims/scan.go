@@ -221,6 +221,12 @@ func otherUserProcess(proc Process) error {
 	return nil
 }
 
+// OtherUserCommand applies the same rule to a process of another user that is
+// known only by the kernel's short command name.
+func OtherUserCommand(command string) error {
+	return otherUserProcess(Process{Command: command})
+}
+
 func (s Scanner) verifyMechanism(ctx context.Context) error {
 	procs, err := s.Table.List()
 	if err != nil {

@@ -225,9 +225,11 @@ What it cannot see:
   hidden by `hidepid`, and processes in another PID namespace. These are
   counted in `observation.not_visible` and raise the warning
   `claims_processes_not_visible`; on Linux this includes the caller's own
-  non-dumpable processes.
+  processes that the kernel denies it: non-dumpable ones, and ones holding a
+  capability the caller lacks, such as `systemd --user`.
 - **Open files without a working directory** in the tree. The apply-time
-  open-handle check covers those, but only at the moment of deletion.
+  open-handle check covers those, but only at the moment of deletion and only
+  for processes the caller is permitted to read.
 - **The start-versus-reclaim race.** Work that starts after the last refresh is
   not in the document. Only apply's own process check can see it, and only at
   deletion.

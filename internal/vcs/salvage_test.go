@@ -34,8 +34,13 @@ func salvageFixture(t *testing.T) (root, repo string, run func(args ...string) s
 	}
 	run = func(args ...string) string {
 		t.Helper()
+		identity := []string{"GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid"}
 		cmd := exec.Command(gittool.Path, args...)
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		cmd.Env = append(os.Environ(), identity...)
+		if len(args) > 4 && args[0] == "-C" && args[2] == "-c" && args[3] == "protocol.file.allow=always" && args[4] == "submodule" {
+			cmd = submodulePorcelain(t, args[1], args[5:]...)
+			cmd.Env = append(cmd.Env, identity...)
+		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)

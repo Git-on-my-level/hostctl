@@ -29,6 +29,7 @@ func closedWorldAdapter(t *testing.T) *Adapter {
 	requireSystemGit(t)
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == procPath {
 			return []os.DirEntry{}, nil
@@ -554,6 +555,7 @@ func TestLinuxApplyCapabilitiesFollowGitAndProc(t *testing.T) {
 	t.Run("supported", func(t *testing.T) {
 		a := New()
 		a.ProcVisibility = visibleProc
+		privilegedCaller(a)
 		a.ReadDir = emptyProc
 		a.ApplyToolProbe = func(context.Context, string) error { return nil }
 		set := project(t, a)
@@ -570,7 +572,7 @@ func TestLinuxApplyCapabilitiesFollowGitAndProc(t *testing.T) {
 			if mechanism := c.Constraints["tracked_content_probe"].Value.(map[string]any)["mechanism"]; mechanism != "git_ls-files_literal_pathspec_nul" {
 				t.Fatalf("%s tracked mechanism = %v", name, mechanism)
 			}
-			if evidence := *c.Constraints["open_handle_probe"].Evidence; evidence != "linux-proc-open-handle@6" {
+			if evidence := *c.Constraints["open_handle_probe"].Evidence; evidence != "linux-proc-open-handle@7" {
 				t.Fatalf("%s open-handle evidence = %s", name, evidence)
 			}
 		}
@@ -598,6 +600,7 @@ func TestLinuxApplyCapabilitiesFollowGitAndProc(t *testing.T) {
 	t.Run("proc_visibility_incomplete", func(t *testing.T) {
 		a := New()
 		a.ProcVisibility = visibleProc
+		privilegedCaller(a)
 		a.ReadDir = func(string) ([]os.DirEntry, error) { return nil, os.ErrPermission }
 		a.ApplyToolProbe = func(context.Context, string) error { return nil }
 		set := project(t, a)
@@ -620,7 +623,7 @@ func requireRealProc(t *testing.T) *Adapter {
 	}
 	requireSystemGit(t)
 	a := New()
-	if _, err := a.scanProcessReferences(nil); err != nil {
+	if _, _, err := a.scanProcessReferences(nil); err != nil {
 		t.Skipf("this host's /proc is not fully visible: %v", err)
 	}
 	return a

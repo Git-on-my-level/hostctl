@@ -19,6 +19,7 @@ func TestProbeApplySafetyRefusesSystemdPrivateTemp(t *testing.T) {
 	}
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.ReadDir = func(string) ([]os.DirEntry, error) { return nil, nil }
 	a.ReadLink = func(string) (string, error) { return "", os.ErrNotExist }
 	verdict := a.ProbeApplySafety(target)
@@ -31,6 +32,7 @@ func TestProbeApplySafetyDetectsProcessCwdUnderTarget(t *testing.T) {
 	target := t.TempDir()
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == "/proc" {
 			return []os.DirEntry{fakeDir("1"), fakeDir("self"), fakeDir("stat")}, nil
@@ -56,6 +58,7 @@ func TestProbeApplySafetyClearWhenProcShowsNoHandles(t *testing.T) {
 	}
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.processClaims = func(string, string, []string) (bool, error) { return false, nil }
 	a.ReadProcFile = func(string) ([]byte, error) {
 		return []byte("00400000-00452000 r-xp 00000000 08:02 173521 /usr/bin/unrelated\n"), nil
@@ -77,6 +80,7 @@ func TestProbeApplySafetyFailsClosedOnUnreadableProcessFds(t *testing.T) {
 	target := t.TempDir()
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		switch path {
 		case "/proc":
@@ -100,6 +104,7 @@ func TestProbeApplySafetyFailsClosedOnUnreadableProcessFdLink(t *testing.T) {
 	target := t.TempDir()
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		switch path {
 		case "/proc":
@@ -126,6 +131,7 @@ func TestProbeApplySafetyFailsClosedOnUnreadableProcessCwd(t *testing.T) {
 	target := t.TempDir()
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == "/proc" {
 			return []os.DirEntry{fakeDir("7")}, nil
@@ -148,6 +154,7 @@ func TestProbeApplySafetyFailsClosedOnUnreadableProcessRoot(t *testing.T) {
 	target := t.TempDir()
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == "/proc" {
 			return []os.DirEntry{fakeDir("7")}, nil
@@ -170,6 +177,7 @@ func TestProbeApplySafetySkipsGenuinelyVanishedProcess(t *testing.T) {
 	target := t.TempDir()
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.processClaims = func(string, string, []string) (bool, error) { return false, nil }
 	a.ReadProcFile = func(string) ([]byte, error) { return nil, nil }
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
@@ -200,6 +208,7 @@ func TestProbeApplySafetyDoesNotTreatMissingCwdOnLiveProcessAsVanished(t *testin
 	target := t.TempDir()
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == "/proc" {
 			return []os.DirEntry{fakeDir("7")}, nil
@@ -228,6 +237,7 @@ func TestProbeApplySafetyFailsClosedWhenProcUnreadable(t *testing.T) {
 	target := t.TempDir()
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.ReadDir = func(string) ([]os.DirEntry, error) { return nil, os.ErrPermission }
 	verdict := a.ProbeApplySafety(target)
 	if verdict.Safe || verdict.Code != "open_handle_probe_permission_denied" {
@@ -241,6 +251,7 @@ func TestProbeApplySafetyFailsClosedWhenProcessScanTimesOut(t *testing.T) {
 	ticks := 0
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.Timeout = 2 * time.Second
 	a.Now = func() time.Time {
 		ticks++
@@ -264,6 +275,7 @@ func TestProbeApplySafetyReturnsWhenProcReadBlocksPastDeadline(t *testing.T) {
 	blocked := make(chan struct{})
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.Timeout = 20 * time.Millisecond
 	a.ReadDir = func(string) ([]os.DirEntry, error) {
 		<-blocked
@@ -284,6 +296,7 @@ func TestLinuxClassApplyIsSupportedWhenProcReadable(t *testing.T) {
 	now := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.Now = func() time.Time { return now }
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == "/proc" {
@@ -308,6 +321,7 @@ func TestLinuxClassApplyIsUnavailableWhenProcessVisibilityIsIncomplete(t *testin
 	now := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
 	a := New()
 	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
 	a.Now = func() time.Time { return now }
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == "/proc" {
@@ -355,3 +369,16 @@ func fakeDir(name string) os.DirEntry  { return fakeEnt{name: name, isDir: true}
 func fakeFile(name string) os.DirEntry { return fakeEnt{name: name} }
 
 func visibleProc() error { return nil }
+
+// privilegedCaller makes the adapter act as root over a fake /proc of running
+// processes. Root is permitted to read every process, so one that denies a
+// read is a fault and must refuse.
+func privilegedCaller(a *Adapter) {
+	a.EUID = func() int { return 0 }
+	a.ReadProcFile = func(path string) ([]byte, error) {
+		if strings.HasSuffix(path, "/stat") {
+			return []byte("1 (sleep) S 0 1 1 0 -1"), nil
+		}
+		return nil, nil
+	}
+}

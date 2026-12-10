@@ -84,7 +84,7 @@ func (a *Adapter) probeOpenHandles(path string) model.ApplySafety {
 	if err != nil {
 		return unsafeApply("open_handle_probe_failed", err.Error())
 	}
-	handle, err := a.scanProcessReferences(targets)
+	handle, skipped, err := a.scanProcessReferences(targets)
 	if err != nil {
 		var probeErr *procProbeError
 		if errors.As(err, &probeErr) && probeErr.permission {
@@ -92,10 +92,15 @@ func (a *Adapter) probeOpenHandles(path string) model.ApplySafety {
 		}
 		return unsafeApply("open_handle_probe_failed", err.Error())
 	}
-	if handle != "" {
-		return unsafeApply("open_handle_present", handle)
+	notInspected := ""
+	if skipped > 0 {
+		notInspected = fmt.Sprintf("; %d processes could not be read by this account and were not inspected", skipped)
 	}
-	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: "no process cwd, root, fd, or explicit build target is at or below the exact target"}
+	if handle != "" {
+		return unsafeApply("open_handle_present", handle+notInspected)
+	}
+	detail := "no process cwd, root, fd, or explicit build target is at or below the exact target" + notInspected
+	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: detail}
 }
 
 type procProbeError struct {
@@ -106,8 +111,9 @@ type procProbeError struct {
 func (e *procProbeError) Error() string { return e.detail }
 
 type processReferenceScanResult struct {
-	detail string
-	err    error
+	detail  string
+	skipped int
+	err     error
 }
 
 // scanProcessReferences takes one bounded snapshot of /proc's numeric entries
@@ -117,28 +123,33 @@ type processReferenceScanResult struct {
 //
 // A process that disappears during the scan is ordinary procfs churn and may be
 // skipped. A process that still exists but denies or omits cwd/root/fd state is
-// different: the adapter did not look, so the scan fails closed.
-func (a *Adapter) scanProcessReferences(targets []string) (string, error) {
+// different: the adapter did not look. For a privileged caller, which is
+// permitted to read every process, the scan fails closed. A process the kernel
+// does not permit an unprivileged caller to read is outside this check, as
+// another user's process is on Darwin: it is counted in skipped and not
+// inspected, unless it is a known build tool, whose destinations cannot be
+// read and which therefore refuses.
+func (a *Adapter) scanProcessReferences(targets []string) (string, int, error) {
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
 	results := make(chan processReferenceScanResult, 1)
 	go func() {
-		detail, err := a.scanProcessReferencesSync(targets, timeout)
-		results <- processReferenceScanResult{detail: detail, err: err}
+		detail, skipped, err := a.scanProcessReferencesSync(targets, timeout)
+		results <- processReferenceScanResult{detail: detail, skipped: skipped, err: err}
 	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case result := <-results:
-		return result.detail, result.err
+		return result.detail, result.skipped, result.err
 	case <-timer.C:
-		return "", &procProbeError{detail: fmt.Sprintf("process reference scan exceeded %s", timeout)}
+		return "", 0, &procProbeError{detail: fmt.Sprintf("process reference scan exceeded %s", timeout)}
 	}
 }
 
-func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Duration) (string, error) {
+func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Duration) (string, int, error) {
 	deadline := a.probeNow().Add(timeout)
 	checkDeadline := func(scope string) error {
 		if !a.probeNow().Before(deadline) {
@@ -147,18 +158,19 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 		return nil
 	}
 	if err := checkDeadline(procPath); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if err := a.procVisibility(); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	entries, err := a.readDir(procPath)
 	if err != nil {
-		return "", newProcProbeError(fmt.Sprintf("could not list %s: %v", procPath, err), err)
+		return "", 0, newProcProbeError(fmt.Sprintf("could not list %s: %v", procPath, err), err)
 	}
 	if err := checkDeadline(procPath); err != nil {
-		return "", err
+		return "", 0, err
 	}
+	skipped := 0
 	for _, entry := range entries {
 		if _, err := strconv.Atoi(entry.Name()); err != nil {
 			continue
@@ -168,154 +180,235 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 		}
 		pidDir := filepath.Join(procPath, entry.Name())
 		if err := checkDeadline(pidDir); err != nil {
-			return "", err
+			return "", 0, err
 		}
-		processVanished := false
-		var cwd string
-		for _, suffix := range []string{"cwd", "root"} {
-			link := filepath.Join(pidDir, suffix)
-			if err := checkDeadline(link); err != nil {
-				return "", err
-			}
-			resolved, linkErr := a.readLink(link)
-			if err := checkDeadline(link); err != nil {
-				return "", err
-			}
-			if linkErr != nil {
-				seen := ""
-				if procEntryAbsent(linkErr) {
-					vanished, observed, verifyErr := a.processGone(pidDir)
-					seen = observed
-					if verifyErr != nil {
-						return "", verifyErr
-					}
-					if vanished {
-						processVanished = true
-						break
-					}
+		detail, err := a.inspectProcess(pidDir, targets, checkDeadline)
+		if err != nil {
+			var probeErr *procProbeError
+			if errors.As(err, &probeErr) && probeErr.permission {
+				outside, scopeErr := a.unreadableProcessOutsideCheck(pidDir, len(targets) != 0)
+				if outside {
+					skipped++
+					continue
 				}
-				return "", newProcProbeError(fmt.Sprintf("could not inspect process %s: %v%s", link, linkErr, seen), linkErr)
-			}
-			if suffix == "cwd" {
-				cwd = resolved
-			}
-			if procclaims.Covers(targets, resolved) {
-				return "a process cwd or root is at or below the exact target", nil
-			}
-		}
-		if processVanished {
-			continue
-		}
-		if err := checkDeadline(filepath.Join(pidDir, "fd")); err != nil {
-			return "", err
-		}
-		fds, fdErr := a.readDir(filepath.Join(pidDir, "fd"))
-		if err := checkDeadline(filepath.Join(pidDir, "fd")); err != nil {
-			return "", err
-		}
-		if fdErr != nil {
-			seen := ""
-			if procEntryAbsent(fdErr) {
-				vanished, observed, verifyErr := a.processGone(pidDir)
-				seen = observed
+				// A process that is exiting has released its memory map, and
+				// procfs then denies its descriptors even to a privileged
+				// reader of its own user. That is churn, not a process nobody
+				// looked at, so it is skipped once it is verifiably gone.
+				vanished, _, verifyErr := a.processGone(pidDir)
 				if verifyErr != nil {
-					return "", verifyErr
+					return "", 0, verifyErr
 				}
 				if vanished {
 					continue
 				}
-			}
-			return "", newProcProbeError(fmt.Sprintf("could not list process fds at %s: %v%s", pidDir, fdErr, seen), fdErr)
-		}
-		for _, fd := range fds {
-			link := filepath.Join(pidDir, "fd", fd.Name())
-			if err := checkDeadline(link); err != nil {
-				return "", err
-			}
-			resolved, linkErr := a.readLink(link)
-			if err := checkDeadline(link); err != nil {
-				return "", err
-			}
-			if linkErr != nil {
-				// ENOENT is this descriptor closing between enumeration and
-				// readlink; it no longer holds anything. ESRCH is the task
-				// being torn down. The kernel drops the memory map before it
-				// closes files, so an empty maps read cannot stand in for a
-				// descriptor the scan did not see. Skip that hold only once
-				// the process is a single-task zombie, as cwd, root, and maps do.
-				if os.IsNotExist(linkErr) {
-					continue
-				}
-				seen := ""
-				if errors.Is(linkErr, syscall.ESRCH) {
-					vanished, observed, verifyErr := a.processGone(pidDir)
-					seen = observed
-					if verifyErr != nil {
-						return "", verifyErr
-					}
-					if vanished {
-						processVanished = true
-						break
-					}
-				}
-				return "", newProcProbeError(fmt.Sprintf("could not inspect process fd %s: %v%s", link, linkErr, seen), linkErr)
-			}
-			if procclaims.Covers(targets, resolved) {
-				return "a process has an open file descriptor at or below the exact target", nil
-			}
-		}
-		if processVanished {
-			continue
-		}
-		mapsPath := filepath.Join(pidDir, "maps")
-		if err := checkDeadline(mapsPath); err != nil {
-			return "", err
-		}
-		maps, mapsErr := a.readProcFile(mapsPath)
-		if err := checkDeadline(mapsPath); err != nil {
-			return "", err
-		}
-		if mapsErr != nil {
-			seen := ""
-			if procEntryAbsent(mapsErr) {
-				vanished, observed, verifyErr := a.processGone(pidDir)
-				seen = observed
-				if verifyErr != nil {
-					return "", verifyErr
-				}
-				if vanished {
-					continue
+				if scopeErr != nil {
+					return "", 0, scopeErr
 				}
 			}
-			return "", newProcProbeError(fmt.Sprintf("could not read process mappings at %s: %v%s", mapsPath, mapsErr, seen), mapsErr)
+			return "", 0, err
 		}
-		if mappingsCoverTarget(maps, targets) {
-			return "a process has a file mapped into memory at or below the exact target", nil
-		}
-		if a.processClaims != nil {
-			claimed, err := a.processClaims(pidDir, cwd, targets)
-			if deadlineErr := checkDeadline(pidDir); deadlineErr != nil {
-				return "", deadlineErr
-			}
-			if err != nil {
-				vanished, seen, verifyErr := a.processGone(pidDir)
-				if verifyErr != nil {
-					return "", verifyErr
-				}
-				if vanished {
-					continue
-				}
-				return "", newProcProbeError(fmt.Sprintf("could not verify process metadata at %s: %v%s", pidDir, err, seen), err)
-			}
-			if len(targets) != 0 && claimed {
-				return "a process working directory or explicit build target is at or below the exact target", nil
-			}
+		if detail != "" {
+			return detail, skipped, nil
 		}
 	}
 	if err := checkDeadline(procPath); err != nil {
+		return "", 0, err
+	}
+	return "", skipped, nil
+}
+
+// inspectProcess reads one process's cwd, root, descriptors, mappings and
+// build destinations. A non-empty detail names a reference at or below a
+// target. An error means the process was not fully read; a vanished or exited
+// process returns neither.
+func (a *Adapter) inspectProcess(pidDir string, targets []string, checkDeadline func(string) error) (string, error) {
+	processVanished := false
+	var cwd string
+	for _, suffix := range []string{"cwd", "root"} {
+		link := filepath.Join(pidDir, suffix)
+		if err := checkDeadline(link); err != nil {
+			return "", err
+		}
+		resolved, linkErr := a.readLink(link)
+		if err := checkDeadline(link); err != nil {
+			return "", err
+		}
+		if linkErr != nil {
+			seen := ""
+			if procEntryAbsent(linkErr) {
+				vanished, observed, verifyErr := a.processGone(pidDir)
+				seen = observed
+				if verifyErr != nil {
+					return "", verifyErr
+				}
+				if vanished {
+					processVanished = true
+					break
+				}
+			}
+			return "", newProcProbeError(fmt.Sprintf("could not inspect process %s: %v%s", link, linkErr, seen), linkErr)
+		}
+		if suffix == "cwd" {
+			cwd = resolved
+		}
+		if procclaims.Covers(targets, resolved) {
+			return "a process cwd or root is at or below the exact target", nil
+		}
+	}
+	if processVanished {
+		return "", nil
+	}
+	if err := checkDeadline(filepath.Join(pidDir, "fd")); err != nil {
 		return "", err
 	}
+	fds, fdErr := a.readDir(filepath.Join(pidDir, "fd"))
+	if err := checkDeadline(filepath.Join(pidDir, "fd")); err != nil {
+		return "", err
+	}
+	if fdErr != nil {
+		seen := ""
+		if procEntryAbsent(fdErr) {
+			vanished, observed, verifyErr := a.processGone(pidDir)
+			seen = observed
+			if verifyErr != nil {
+				return "", verifyErr
+			}
+			if vanished {
+				return "", nil
+			}
+		}
+		return "", newProcProbeError(fmt.Sprintf("could not list process fds at %s: %v%s", pidDir, fdErr, seen), fdErr)
+	}
+	for _, fd := range fds {
+		link := filepath.Join(pidDir, "fd", fd.Name())
+		if err := checkDeadline(link); err != nil {
+			return "", err
+		}
+		resolved, linkErr := a.readLink(link)
+		if err := checkDeadline(link); err != nil {
+			return "", err
+		}
+		if linkErr != nil {
+			// ENOENT is this descriptor closing between enumeration and
+			// readlink; it no longer holds anything. ESRCH is the task
+			// being torn down. The kernel drops the memory map before it
+			// closes files, so an empty maps read cannot stand in for a
+			// descriptor the scan did not see. Skip that hold only once
+			// the process is a single-task zombie, as cwd, root, and maps do.
+			if os.IsNotExist(linkErr) {
+				continue
+			}
+			seen := ""
+			if errors.Is(linkErr, syscall.ESRCH) {
+				vanished, observed, verifyErr := a.processGone(pidDir)
+				seen = observed
+				if verifyErr != nil {
+					return "", verifyErr
+				}
+				if vanished {
+					processVanished = true
+					break
+				}
+			}
+			return "", newProcProbeError(fmt.Sprintf("could not inspect process fd %s: %v%s", link, linkErr, seen), linkErr)
+		}
+		if procclaims.Covers(targets, resolved) {
+			return "a process has an open file descriptor at or below the exact target", nil
+		}
+	}
+	if processVanished {
+		return "", nil
+	}
+	mapsPath := filepath.Join(pidDir, "maps")
+	if err := checkDeadline(mapsPath); err != nil {
+		return "", err
+	}
+	maps, mapsErr := a.readProcFile(mapsPath)
+	if err := checkDeadline(mapsPath); err != nil {
+		return "", err
+	}
+	if mapsErr != nil {
+		seen := ""
+		if procEntryAbsent(mapsErr) {
+			vanished, observed, verifyErr := a.processGone(pidDir)
+			seen = observed
+			if verifyErr != nil {
+				return "", verifyErr
+			}
+			if vanished {
+				return "", nil
+			}
+		}
+		return "", newProcProbeError(fmt.Sprintf("could not read process mappings at %s: %v%s", mapsPath, mapsErr, seen), mapsErr)
+	}
+	if mappingsCoverTarget(maps, targets) {
+		return "a process has a file mapped into memory at or below the exact target", nil
+	}
+	if a.processClaims != nil {
+		claimed, err := a.processClaims(pidDir, cwd, targets)
+		if deadlineErr := checkDeadline(pidDir); deadlineErr != nil {
+			return "", deadlineErr
+		}
+		if err != nil {
+			vanished, seen, verifyErr := a.processGone(pidDir)
+			if verifyErr != nil {
+				return "", verifyErr
+			}
+			if vanished {
+				return "", nil
+			}
+			return "", newProcProbeError(fmt.Sprintf("could not verify process metadata at %s: %v%s", pidDir, err, seen), err)
+		}
+		if len(targets) != 0 && claimed {
+			return "a process working directory or explicit build target is at or below the exact target", nil
+		}
+	}
 	return "", nil
+}
+
+// unreadableProcessOutsideCheck reports whether a process the caller was not
+// permitted to read is outside this check. The kernel denies an unprivileged
+// caller another user's process, and also its own when that process is
+// non-dumpable or holds a capability the caller lacks: on a systemd host every
+// account has two such, `systemd --user` and `(sd-pam)`. Those are not
+// inspected and are counted. A privileged caller is permitted to read every
+// process, so nothing is outside its check and a denial refuses. A known build
+// tool refuses for any caller, because the directory it writes to is named in
+// arguments this caller cannot read. That refusal belongs to a candidate: the
+// capability probe passes no target, and a build tool running somewhere on
+// the host says nothing about whether this process can read /proc.
+func (a *Adapter) unreadableProcessOutsideCheck(pidDir string, candidate bool) (bool, error) {
+	euid := os.Geteuid()
+	if a.EUID != nil {
+		euid = a.EUID()
+	}
+	if euid == 0 {
+		return false, nil
+	}
+	stat, err := a.readProcFile(filepath.Join(pidDir, "stat"))
+	if err != nil {
+		return false, nil
+	}
+	command, ok := processCommand(stat)
+	if !ok {
+		return false, &procProbeError{detail: fmt.Sprintf("process state at %s is malformed", pidDir)}
+	}
+	if err := procclaims.OtherUserCommand(command); err != nil && candidate {
+		return false, &procProbeError{permission: true, detail: fmt.Sprintf("could not inspect process %s (%s): %v", pidDir, command, err)}
+	}
+	return true, nil
+}
+
+// processCommand is the kernel's short command name from a /proc/<pid>/stat
+// record: the text between the first "(" and the last ")".
+func processCommand(stat []byte) (string, bool) {
+	record := string(stat)
+	start, end := strings.IndexByte(record, '('), strings.LastIndexByte(record, ')')
+	if start < 0 || end <= start {
+		return "", false
+	}
+	return record[start+1 : end], true
 }
 
 func (a *Adapter) probeNow() time.Time {
@@ -524,10 +617,10 @@ func (a *Adapter) applyCapabilities(probed, valid string) (contract.Capability, 
 		status, state, evidence = "unavailable", "failed", toolEvidence+"-"+reason
 	}
 	if status == "supported" {
-		if _, err := a.scanProcessReferences(nil); err != nil {
+		if _, _, err := a.scanProcessReferences(nil); err != nil {
 			unknown := contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
 			applyConstraints["open_handle_probe"], worktreeConstraints["open_handle_probe"] = unknown, unknown
-			status, state, reason, evidence = "unavailable", "failed", "proc_visibility_incomplete", "linux-proc-open-handle@6"
+			status, state, reason, evidence = "unavailable", "failed", "proc_visibility_incomplete", "linux-proc-open-handle@7"
 		}
 	}
 	if status != "supported" {
@@ -541,14 +634,15 @@ func (a *Adapter) applyCapabilities(probed, valid string) (contract.Capability, 
 
 func linuxOpenHandleConstraint() contract.Constraint {
 	return constraint(map[string]any{
-		"mechanism":       "proc_cwd_root_fd_maps_argv_build_env_plus_systemd_private_name",
-		"file_scope":      "exact_path_or_ancestor",
-		"directory_scope": "whole_subtree",
-		"process_scope":   "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_unreadable_pids_refuse",
-		"path_namespace":  "paths_as_resolved_in_hostctl_mount_namespace",
-		"proc_visibility": "hidepid_restricted_proc_refuses",
-		"failure_mode":    "closed",
-	}, "implementation", "linux-proc-open-handle@6", "guarantee")
+		"mechanism":        "proc_cwd_root_fd_maps_argv_build_env_plus_systemd_private_name",
+		"file_scope":       "exact_path_or_ancestor",
+		"directory_scope":  "whole_subtree",
+		"process_scope":    "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_unreadable_pids_refuse_for_privileged_caller",
+		"unreadable_scope": "unprivileged_caller_skips_pids_the_kernel_denies_it_known_build_tool_refuses_privileged_caller_inspects_all",
+		"path_namespace":   "paths_as_resolved_in_hostctl_mount_namespace",
+		"proc_visibility":  "hidepid_restricted_proc_refuses",
+		"failure_mode":     "closed",
+	}, "implementation", "linux-proc-open-handle@7", "guarantee")
 }
 
 func linuxApplyBaselineConstraints() map[string]contract.Constraint {
