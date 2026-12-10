@@ -969,6 +969,60 @@ their new fields remain optional in the bundled v1 result schemas so recorded
 older envelopes retain their meaning. Tests enforce their presence on current
 results on macOS and Linux.
 
+### 9.2 Starter storage prescription (`storage init`)
+
+A host with no config repository has nothing for `plan` to evaluate. `storage
+init --config DIR --root DIR [--root DIR]... [--plan]` is the on-ramp: it writes
+one reviewable storage prescription into an existing host root so that
+`config lint`, `storage doctor` and `storage plan` can run immediately. It adds
+no resolution path. The written root is selected exactly like any other, by
+an explicit `--config`, and a host with a managed source or pointer keeps it.
+The full config repository remains the full-power path; the starter is a file
+in the same layout, to be committed, edited and eventually moved into one.
+
+The starter is data rendered from host facts the binary can observe: the probed
+host id, the account's canonical home and cache directories, and the `--root`
+directories the caller names as holding git checkouts and linked worktrees.
+It is conservative by construction:
+
+- Every class is `eligibility: review`. The starter can plan no action until a
+  person acknowledges specific candidates (§11). It declares no `supervisor`
+  and no `claims_publisher`, so nothing is scheduled and `auto` has nothing
+  to act on.
+- Every class uses only shipped gates, honours the protect marker
+  `DISK_SPACE_KEEP`, and opts into no narrowed veto: no judgment, salvage,
+  ignored-content disposal, merged-work proof or disposable marker. Whole
+  linked worktrees require plain containment of HEAD in a ref advertised by the
+  `origin` remote.
+- Coverage floors are unknown on a new host, so each class carries an
+  `allow_no_matches` exception whose reason says so and which expires with the
+  prescription. The validity window is 90 days, after which the prescription
+  is `stale` and plans refuse until a person reviews it.
+- Classes: build output (`node_modules`, `.next`, `target`, `.build`) inside
+  worktrees, each beside its regenerating manifest and required to be
+  git-ignored with no tracked content; whole linked worktrees; tool caches
+  that their tools re-create on demand; and, on macOS, Xcode DerivedData. Cache
+  roots are `optional`, so an absent cache is not a coverage failure.
+
+Init MUST NOT overwrite. Any existing storage prescription name (`.json`,
+`.yaml`, `.yml`) in any form refuses with `storage_init_prescription_exists`,
+and so does an inspection error. Publication writes a private temporary file
+beside the target, re-checks that no prescription name has appeared, and
+publishes with a hard link that fails rather than replace a file. Init does not
+create the host root, does not initialise Git, and refuses the managed
+config-source cache, a root that is the home directory or one of its ancestors,
+a missing root, and roots for which the storage validator rejects the rendered
+document. The document is validated by the same decoder and validator runtime
+loading uses before anything is written. A host with no verifiable host id
+refuses. A root inside a Git repository is left dirty with a warning, because
+a dirty source never authorises a plan.
+
+`--plan` is `read_only`, writes nothing, and returns the exact document and its
+digest. Without `--plan` the command is `local_operational_write`. Exit `0` on
+success, `2` on any refusal, and `5` when the write itself fails. The committed
+examples under `docs/examples/storage-starter/` are the starter rendered for
+fixed example facts, and a test fails when they drift from the renderer.
+
 ## 10. Prescription expressiveness
 
 This section resolves what was the leading open question of this design, now

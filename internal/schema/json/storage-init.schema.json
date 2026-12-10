@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-init/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["directory", "prescription_path", "written", "digest", "host_id", "reviewed_at", "valid_until", "worktree_roots", "classes", "document"],
+  "properties": {
+    "directory": {"type": "string", "pattern": "^/", "description": "the canonical host root named by --config"},
+    "prescription_path": {"type": "string", "pattern": "^/", "description": "<directory>/storage/ephemeral.json"},
+    "written": {"type": "boolean", "description": "true only when the prescription was published by this invocation; always false under --plan"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "sha256 of the exact document bytes written (or that would be written)"},
+    "host_id": {"type": "string", "minLength": 1},
+    "reviewed_at": {"type": "string", "format": "date-time"},
+    "valid_until": {"type": "string", "format": "date-time"},
+    "worktree_roots": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^/"}},
+    "classes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "eligibility", "handler", "description"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "eligibility": {"const": "review", "description": "the starter never prescribes an auto class"},
+          "handler": {"enum": ["bounded_tree", "worktree_artifacts", "worktree_reclaim"]},
+          "description": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "document": {"type": "object", "description": "the complete storage prescription, byte-identical in meaning to the file; it validates against hostctl/storage-config/2.0"}
+  }
+}
