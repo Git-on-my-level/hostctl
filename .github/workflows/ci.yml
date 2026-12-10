@@ -1,0 +1,53 @@
+# Public CI. Every job is skipped while the repository is private, because a
+# private repository here has no CI minutes; there the pre-push hook is the
+# gate. Once the repository is public, these run on every pull request and on
+# every push to main at no cost.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  # A new push to a pull request cancels its superseded run; pushes to main
+  # each run to completion, so every main commit gets a result.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  macos:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Every ci-darwin gate runs on a hosted arm64 runner: none needs a
+      # signing identity, and the Keychain test uses a disposable keychain it
+      # creates itself without UI. release-darwin is left to the tag workflow.
+      - run: make ci-darwin
+      # The reduced (no-CGO) build must never advertise the native Keychain;
+      # the pre-push full tier runs the same check.
+      - run: env CGO_ENABLED=0 go test -timeout=30m ./internal/secrets/darwinkeychain
+  linux:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # Root's caches below are not the runner user's, so there is nothing
+          # for setup-go to save.
+          cache: false
+      # Native on the runner: make test-linux would start a container inside
+      # the runner to get the same Linux kernel the runner already is.
+      #
+      # As root, like test-linux's container: the Linux open-handle probe fails
+      # closed when /proc shows a process it may not inspect, and the runner
+      # has root-owned processes, so as the unprivileged runner user ten
+      # internal/app apply tests are refused with *_permission_denied.
+      - run: sudo env "PATH=$PATH" HOME=/root GOCACHE=/tmp/hostctl-go-cache make ci-linux
