@@ -294,8 +294,8 @@ classes:
 	}
 }
 
-func TestM4AirMalformedFixtureReportsEveryMatchedFloor(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "m4-air-malformed.json"))
+func TestHostAMalformedFixtureReportsEveryMatchedFloor(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "host-a-malformed.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

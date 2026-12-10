@@ -48,7 +48,7 @@ type storageInitResult struct {
 // a storage prescription is refused, and the final publication is a hard link
 // that fails rather than replace a file that appeared meanwhile. With --plan
 // it reports exactly the document it would write and writes nothing.
-func (a *App) runStorageInit(request Request, source config.Source, envelope contract.Envelope, now time.Time) (contract.Envelope, int) {
+func (a *App) runStorageInit(request Request, envelope contract.Envelope, now time.Time) (contract.Envelope, int) {
 	if !request.Plan {
 		// SPEC §8: the class is declared by the command shape, including on
 		// refusals that never reach the write.
@@ -66,7 +66,14 @@ func (a *App) runStorageInit(request Request, source config.Source, envelope con
 		if pathErr != nil {
 			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", "managed config source paths could not be resolved, so the target cannot be proven to lie outside the managed checkout", map[string]any{"directory": directory, "error": pathErr.Error()})
 		}
-		if base, baseErr := canonicalAllowingMissing(paths.Base); baseErr != nil || pathWithin(directory, base) {
+		// An unresolvable base is refused too: the target's canonical path
+		// cannot be compared with a base whose real location is unknown, and
+		// its configured spelling proves nothing about where it resolves.
+		base, baseErr := canonicalAllowingMissing(paths.Base)
+		if baseErr != nil {
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", "the managed config source base could not be resolved, so the target cannot be proven to lie outside the managed checkout", map[string]any{"directory": directory, "managed_source": paths.Base, "error": baseErr.Error()})
+		}
+		if pathWithin(directory, base) {
 			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", "the managed config source is a cache of a reviewed repository; edit the authoring repository instead", map[string]any{"directory": directory, "managed_source": paths.Base})
 		}
 	}
@@ -102,7 +109,7 @@ func (a *App) runStorageInit(request Request, source config.Source, envelope con
 	if renderErr != nil {
 		var invalid *config.StarterInvalidError
 		if errors.As(renderErr, &invalid) {
-			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_starter_invalid", "the starter prescription for these roots fails the storage validator; choose roots that do not overlap the cache directories", map[string]any{"diagnostics": invalid.Diagnostics})
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_starter_invalid", starterInvalidMessage(invalid.Diagnostics), map[string]any{"diagnostics": invalid.Diagnostics})
 		}
 		return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_starter_invalid", renderErr.Error(), nil)
 	}
@@ -138,11 +145,32 @@ func (a *App) runStorageInit(request Request, source config.Source, envelope con
 	if written.Identity.State == "dirty" {
 		envelope.Warnings = append(envelope.Warnings, contract.Message{Code: "storage_init_commit_required", Message: "the host root is inside a Git repository and now has uncommitted changes; commit the new prescription before planning, because a dirty source never authorises a plan", Details: map[string]any{"path": finalPath}})
 	}
-	envelope.NextActions = append(envelope.NextActions,
-		contract.Message{Code: "next_config_lint", Message: "validate the new host root", Details: map[string]any{"argv": []string{"hostctl", "config", "lint", "--config", request.ConfigPath}}},
-		contract.Message{Code: "next_storage_plan", Message: "plan against the starter prescription; review classes plan no action until a person acknowledges candidates", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}},
-	)
+	envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_config_lint", Message: "validate the new host root", Details: map[string]any{"argv": []string{"hostctl", "config", "lint", "--config", request.ConfigPath}}})
+	// A plan is suggested only when it can run: a root that is not ready, such
+	// as one with the uncommitted prescription above, refuses every plan.
+	if written.Identity.State == "ready" {
+		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan", Message: "plan against the starter prescription; review classes plan no action until a person acknowledges candidates", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}})
+	}
 	return envelope, contract.ExitOK
+}
+
+// starterInvalidMessage reports the validator diagnostics that rejected the
+// rendered starter. Overlap of a worktree root with a cache root is one such
+// diagnostic, and the message carries whichever diagnostics were produced.
+func starterInvalidMessage(diagnostics []contract.ConfigDiagnostic) string {
+	parts := make([]string, 0, len(diagnostics))
+	seen := map[string]bool{}
+	for _, item := range diagnostics {
+		if item.Message == "" || seen[item.Message] {
+			continue
+		}
+		seen[item.Message] = true
+		parts = append(parts, item.Message)
+	}
+	if len(parts) == 0 {
+		return "the starter prescription for these roots fails the storage validator"
+	}
+	return "the starter prescription for these roots fails the storage validator: " + strings.Join(parts, "; ")
 }
 
 func starterParams(hostID, home string, roots []string, now time.Time) (config.StarterParams, error) {
@@ -187,7 +215,11 @@ func storageInitRoots(requested []string, home string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("--root %q must name an existing directory: %v", value, err)
 		}
-		if root == "/" || pathWithin(home, root) {
+		refused, err := homeOrAncestor(root, home)
+		if err != nil {
+			return nil, fmt.Errorf("--root %q could not be compared with the home directory: %v", value, err)
+		}
+		if refused {
 			return nil, fmt.Errorf("--root %q is the home directory or one of its ancestors; name the directories that hold your checkouts and worktrees instead", value)
 		}
 		if !seen[root] {
@@ -197,6 +229,29 @@ func storageInitRoots(requested []string, home string) ([]string, error) {
 	}
 	sort.Strings(roots)
 	return roots, nil
+}
+
+// homeOrAncestor reports whether root is the home directory or one of its
+// ancestors. It compares file identity, not spelling: on a case-insensitive
+// volume /users/me names the same directory as /Users/me, and resolving
+// symbolic links does not change how a path is spelled.
+func homeOrAncestor(root, home string) (bool, error) {
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return false, err
+	}
+	for current := home; ; current = filepath.Dir(current) {
+		info, err := os.Stat(current)
+		if err != nil {
+			return false, err
+		}
+		if os.SameFile(rootInfo, info) {
+			return true, nil
+		}
+		if filepath.Dir(current) == current {
+			return false, nil
+		}
+	}
 }
 
 func storageInitSummary(directory, finalPath string, document []byte, roots []string) (storageInitResult, error) {

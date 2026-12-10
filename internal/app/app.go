@@ -358,7 +358,7 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 	case "storage.publish-claims":
 		return a.runStoragePublishClaims(request, source, envelope)
 	case "storage.init":
-		return a.runStorageInit(request, source, envelope, now)
+		return a.runStorageInit(request, envelope, now)
 	case "storage.preview":
 		return a.runStoragePreview(request, source, envelope)
 	case "storage.auto":
@@ -671,6 +671,9 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			}
 		} else {
 			nextStorageApplyDryRun(&envelope)
+		}
+		for _, class := range classesAwaitingReview(planning.Reports, acknowledgements) {
+			nextStorageReview(&envelope, class)
 		}
 		return envelope, contract.ExitOK
 	}

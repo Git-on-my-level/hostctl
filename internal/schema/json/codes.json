@@ -241,7 +241,7 @@
     "storage_init_starter_invalid": {
       "kind": "error",
       "meaning": "storage init could not render a starter prescription the storage validator accepts for these roots on this platform; details carry the validator diagnostics.",
-      "remediation": "Choose worktree roots that do not overlap the cache roots named in the diagnostics, then run init again."
+      "remediation": "Correct the problem named by the diagnostics in the error details, then run init again."
     },
     "storage_init_write_failed": {
       "kind": "error",

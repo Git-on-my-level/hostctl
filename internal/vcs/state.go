@@ -117,10 +117,6 @@ func entryPresent(path string) (bool, error) {
 	return false, fmt.Errorf("inspect %s: %w", path, err)
 }
 
-func resolveGitDir(path string) (string, error) {
-	return resolveGitDirContext(context.Background(), path)
-}
-
 func resolveGitDirContext(ctx context.Context, path string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()

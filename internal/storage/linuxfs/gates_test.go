@@ -436,8 +436,41 @@ func TestLinuxScanSkipsReapableZombie(t *testing.T) {
 
 func TestLinuxScanRefusesZombieLeaderWithLiveThreads(t *testing.T) {
 	a := zombieProc(t, "Z", []os.DirEntry{fakeDir("42"), fakeDir("43")}, nil)
-	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe || v.Code != "open_handle_probe_failed" {
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); v.Safe || v.Code != "open_handle_probe_failed" || !strings.Contains(v.Detail, "exited leader (state Z) with 2 tasks after") {
 		t.Fatalf("a zombie leader whose threads still share its descriptors was skipped: %+v", v)
+	}
+}
+
+// TestLinuxScanWaitsForZombieLeaderThreadsToExit: exit_group makes the
+// leader a zombie while the kernel is still tearing down the other threads.
+// Under load that lasts long enough to be seen; a leader whose threads finish
+// within the settle bound holds nothing, and one whose threads stay refuses
+// (TestLinuxScanRefusesZombieLeaderWithLiveThreads).
+func TestLinuxScanWaitsForZombieLeaderThreadsToExit(t *testing.T) {
+	a := zombieProc(t, "Z", nil, nil)
+	listings := 0
+	readDir := a.ReadDir
+	a.ReadDir = func(path string) ([]os.DirEntry, error) {
+		if path != "/proc/42/task" {
+			return readDir(path)
+		}
+		listings++
+		if listings < 3 {
+			return []os.DirEntry{fakeDir("42"), fakeDir("43")}, nil
+		}
+		return []os.DirEntry{fakeDir("42")}, nil
+	}
+	if v := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); !v.Safe || listings < 3 {
+		t.Fatalf("a zombie leader whose threads finished exiting within the settle bound blocked reclaim: %+v listings=%d", v, listings)
+	}
+}
+
+// TestReadDirReportsAnEmptyDirectoryAsEmpty: an exiting process's fd directory
+// is empty, and a bounded ReadDir reports that as io.EOF; it must not refuse.
+func TestReadDirReportsAnEmptyDirectoryAsEmpty(t *testing.T) {
+	entries, err := New().readDir(t.TempDir())
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("empty directory: entries=%v err=%v", entries, err)
 	}
 }
 
@@ -537,7 +570,7 @@ func TestLinuxApplyCapabilitiesFollowGitAndProc(t *testing.T) {
 			if mechanism := c.Constraints["tracked_content_probe"].Value.(map[string]any)["mechanism"]; mechanism != "git_ls-files_literal_pathspec_nul" {
 				t.Fatalf("%s tracked mechanism = %v", name, mechanism)
 			}
-			if evidence := *c.Constraints["open_handle_probe"].Evidence; evidence != "linux-proc-open-handle@5" {
+			if evidence := *c.Constraints["open_handle_probe"].Evidence; evidence != "linux-proc-open-handle@6" {
 				t.Fatalf("%s open-handle evidence = %s", name, evidence)
 			}
 		}

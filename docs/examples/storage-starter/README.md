@@ -23,8 +23,8 @@ host.
 
 | Class | Handler | Selects | Gates beyond the shipped apply checks |
 | --- | --- | --- | --- |
-| `worktree-build-output` | `worktree_artifacts` | `node_modules`, `.next`, `target`, `.build` inside git checkouts and worktrees under each root | `git_ignored`, `git_tracked_empty`, the regenerating manifest beside it (`package.json`, `Cargo.toml`, `Package.swift`), unchanged for 7 days |
-| `linked-worktrees` | `worktree_reclaim` | whole linked worktrees under each root | native `git worktree` removal only, clean, HEAD contained in a ref `origin` advertises, idle for 14 days |
+| `worktree-build-output` | `worktree_artifacts` | `node_modules`, `.next`, `target`, `.build` inside git checkouts and worktrees under each root | `git_ignored`, `git_tracked_empty`, the regenerating manifest beside it (`package.json`, `Cargo.toml`, `Package.swift`), nothing inside changed for 7 days |
+| `linked-worktrees` | `worktree_reclaim` | whole linked worktrees under each root | native `git worktree` removal only, clean, HEAD contained in a ref `origin` advertises, nothing inside changed for 14 days |
 | `tool-caches` | `bounded_tree` | `go-build`, `pip`, `node-gyp`, Yarn's cache and npm's `_cacache` | nothing inside changed for 30 days |
 | `xcode-derived-data` (macOS) | `bounded_tree` | per-project folders in Xcode's DerivedData | nothing inside changed for 14 days |
 
@@ -33,6 +33,13 @@ inside a candidate as a protect marker, and carries a no-match exception that
 expires with the prescription. Nothing is scheduled. Use `hostctl storage review
 --class NAME` to issue an acknowledgement sheet for the candidates a plan holds,
 and `hostctl storage plan --acknowledgement PATH` to plan the ones you approve.
+
+"Nothing inside changed" is read by walking every entry of the candidate. A
+candidate that cannot be read completely is left alone, because the part the
+walk did not reach could hold a recent change. That happens when a candidate
+holds more than 5,000,000 entries, or when one candidate takes longer than 45
+seconds to evaluate. A linked worktree that large can be evaluated once it is
+smaller, for example after its build output is reclaimed.
 
 Promoting a class to `auto` or adding a `supervisor` block is a deliberate
 edit you review like any other change to the prescription. An `auto` class that

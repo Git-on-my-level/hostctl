@@ -13,7 +13,6 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1071,7 +1070,6 @@ func ignoreNotLoaded(err error) error {
 	}
 	return err
 }
-func SortArtifacts(a []Artifact) { sort.Slice(a, func(i, j int) bool { return a[i].Name < a[j].Name }) }
 
 // A run request may target only the exact derived storage unit. It cannot start
 // an incumbent, a judgment publisher, or a config-source update service.
@@ -1362,13 +1360,6 @@ func splitSupervisorWords(value string) ([]string, bool) {
 	}
 	flush()
 	return words, len(words) > 0
-}
-
-func parseSystemdUnitStates(out string) (loadState, activeState string, ok bool) {
-	fields := parseSystemdFields(out)
-	loadState, loadOK := fields["LoadState"]
-	activeState, activeOK := fields["ActiveState"]
-	return loadState, activeState, loadOK && activeOK
 }
 
 func parseSystemdUnitStatesWithPath(out string) (map[string]string, bool) {

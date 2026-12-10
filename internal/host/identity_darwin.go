@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +21,8 @@ const (
 	ioregProbeTimeout  = 10 * time.Second
 	ioregProbeAttempts = 3
 )
+
+var platformUUID = regexp.MustCompile(`"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]+)"`)
 
 type hostUUIDProbe func() (string, error)
 type ioregRunner func(context.Context) ([]byte, error)

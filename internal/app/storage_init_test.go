@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"hostctl/internal/config"
 	"hostctl/internal/configsource"
@@ -246,6 +247,9 @@ func TestStorageInitRefusesBadTargetsAndRoots(t *testing.T) {
 			if exit != contract.ExitRefusal || envelopeCode(envelope) != tc.code || envelope.Result != nil {
 				t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
 			}
+			if tc.code == "storage_init_starter_invalid" && !strings.Contains(envelope.Errors[0].Message, "overlapping roots") {
+				t.Fatalf("message=%q", envelope.Errors[0].Message)
+			}
 			if envelope.SideEffectClass != "local_operational_write" {
 				t.Fatalf("refusal side_effect_class=%s", envelope.SideEffectClass)
 			}
@@ -253,6 +257,58 @@ func TestStorageInitRefusesBadTargetsAndRoots(t *testing.T) {
 				t.Fatal("a refused init changed the host")
 			}
 		})
+	}
+}
+
+// An unresolvable managed base cannot be compared with the target, so init
+// refuses and says that, instead of calling the target the managed checkout.
+func TestStorageInitRefusesWhenTheManagedBaseCannotBeResolved(t *testing.T) {
+	f := newStorageInitFixture(t)
+	loop := filepath.Join(f.home, "loop")
+	if err := os.Symlink("loop", loop); err != nil {
+		t.Fatal(err)
+	}
+	f.source.Base = filepath.Join(loop, "config-source")
+	f.source.Checkout = filepath.Join(f.source.Base, "checkout")
+	f.source.State = filepath.Join(f.source.Base, "state.json")
+	envelope, exit := runArgv(t, f.app(), f.argv())
+	if exit != contract.ExitRefusal || envelopeCode(envelope) != "storage_init_config_dir_invalid" {
+		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	if message := envelope.Errors[0].Message; !strings.Contains(message, "could not be resolved") || strings.Contains(message, "authoring repository") {
+		t.Fatalf("message=%q", message)
+	}
+	if _, err := os.Lstat(f.prescription()); !os.IsNotExist(err) {
+		t.Fatalf("a refused init wrote the prescription: %v", err)
+	}
+}
+
+func TestStorageInitRefusesTheManagedCheckoutAsContainment(t *testing.T) {
+	f := newStorageInitFixture(t)
+	if err := os.MkdirAll(f.source.Checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	envelope, exit := runArgv(t, f.app(), []string{"storage", "init", "--config", f.source.Checkout, "--root", f.root})
+	if exit != contract.ExitRefusal || envelopeCode(envelope) != "storage_init_config_dir_invalid" {
+		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	if !strings.Contains(envelope.Errors[0].Message, "authoring repository") {
+		t.Fatalf("message=%q", envelope.Errors[0].Message)
+	}
+}
+
+func TestStarterInvalidMessageReportsTheDiagnostic(t *testing.T) {
+	host := starterInvalidMessage([]contract.ConfigDiagnostic{{
+		Code: "config_value_required", Message: "host_id must not be empty", Path: "/host_id",
+	}})
+	if strings.Contains(host, "overlap") || !strings.Contains(host, "host_id must not be empty") {
+		t.Fatalf("message=%q", host)
+	}
+	overlap := starterInvalidMessage([]contract.ConfigDiagnostic{{
+		Code: "config_cross_class_root_overlap", Message: `classes "a" and "b" declare overlapping roots`, Path: "/classes",
+	}})
+	if !strings.Contains(overlap, "overlapping roots") || strings.Contains(overlap, "choose roots") {
+		t.Fatalf("message=%q", overlap)
 	}
 }
 
@@ -289,6 +345,52 @@ func TestStorageInitInsideGitWarnsThatTheSourceIsDirty(t *testing.T) {
 	if !found {
 		t.Fatalf("warnings=%+v", envelope.Warnings)
 	}
+	// A dirty source refuses every plan, so no plan is suggested.
+	for _, action := range envelope.NextActions {
+		if action.Code == "next_storage_plan" {
+			t.Fatalf("a dirty host root was told to plan: %+v", envelope.NextActions)
+		}
+	}
+}
+
+// TestStorageInitRefusesAHomeDirectorySpelledDifferently covers a volume that
+// ignores case: the home directory or an ancestor named in another case is the
+// same directory and must be refused like the exact spelling.
+func TestStorageInitRefusesAHomeDirectorySpelledDifferently(t *testing.T) {
+	f := newStorageInitFixture(t)
+	grand := filepath.Dir(filepath.Dir(f.home))
+	for name, original := range map[string]string{"home": f.home, "ancestor": grand} {
+		t.Run(name, func(t *testing.T) {
+			alias := filepath.Join(filepath.Dir(original), swapCase(filepath.Base(original)))
+			if alias == original {
+				t.Skip("the name has no letters to respell")
+			}
+			want, err := os.Stat(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.Stat(alias); err != nil || !os.SameFile(got, want) {
+				t.Skip("this volume distinguishes case, so the other spelling names no directory")
+			}
+			before := appSnapshot(t, f.home)
+			envelope, exit := runArgv(t, f.app(), []string{"storage", "init", "--config", f.configDir, "--root", alias})
+			if exit != contract.ExitRefusal || envelopeCode(envelope) != "storage_init_root_invalid" {
+				t.Fatalf("root %s: exit=%d errors=%+v", alias, exit, envelope.Errors)
+			}
+			if after := appSnapshot(t, f.home); after != before {
+				t.Fatal("a refused init changed the host")
+			}
+		})
+	}
+}
+
+func swapCase(value string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsUpper(r) {
+			return unicode.ToLower(r)
+		}
+		return unicode.ToUpper(r)
+	}, value)
 }
 
 func TestStorageInitParseRules(t *testing.T) {
