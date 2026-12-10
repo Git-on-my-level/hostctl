@@ -107,6 +107,15 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 	if paramErr != nil {
 		return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_starter_invalid", "the starter prescription could not be rendered for this host", map[string]any{"error": paramErr.Error()})
 	}
+	// hostctl's own state is not something a worktree class should walk, and a
+	// claims document belongs outside every class root. On Linux the default
+	// document sits under ~/.local/state, which a root of ~/.local would hold.
+	for _, root := range roots {
+		if rel, err := filepath.Rel(root, params.ClaimsDocument); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			message := fmt.Sprintf("--root %q contains the directory hostctl keeps its claims document in (%s); name the directories that hold your checkouts and worktrees instead", root, filepath.Dir(params.ClaimsDocument))
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_root_invalid", message, map[string]any{"roots": request.Roots})
+		}
+	}
 	document, renderErr := config.RenderStarter(params)
 	if renderErr != nil {
 		var invalid *config.StarterInvalidError

@@ -226,6 +226,18 @@ func TestStorageInitRefusesBadTargetsAndRoots(t *testing.T) {
 		"ancestor of home as root": {func(f *storageInitFixture) []string {
 			return []string{"storage", "init", "--config", f.configDir, "--root", filepath.Dir(f.home)}
 		}, "storage_init_root_invalid"},
+		"root holding the claims document": {func(f *storageInitFixture) []string {
+			// ~/.local on Linux, ~/Library on macOS: each holds the default
+			// claims document two or three levels down.
+			holder := filepath.Join(f.home, ".local")
+			if runtime.GOOS == "darwin" {
+				holder = filepath.Join(f.home, "Library")
+			}
+			if err := os.MkdirAll(holder, 0o755); err != nil {
+				panic(err)
+			}
+			return []string{"storage", "init", "--config", f.configDir, "--root", holder}
+		}, "storage_init_root_invalid"},
 	}
 	if runtime.GOOS == "darwin" {
 		cases["root overlapping DerivedData"] = struct {
@@ -249,6 +261,9 @@ func TestStorageInitRefusesBadTargetsAndRoots(t *testing.T) {
 				t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
 			}
 			if tc.code == "storage_init_starter_invalid" && !strings.Contains(envelope.Errors[0].Message, "overlapping roots") {
+				t.Fatalf("message=%q", envelope.Errors[0].Message)
+			}
+			if name == "root holding the claims document" && !strings.Contains(envelope.Errors[0].Message, "claims document") {
 				t.Fatalf("message=%q", envelope.Errors[0].Message)
 			}
 			if envelope.SideEffectClass != "local_operational_write" {

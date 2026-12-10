@@ -235,7 +235,7 @@
     },
     "storage_init_root_invalid": {
       "kind": "error",
-      "meaning": "storage init refused a --root: it does not exist, is not a directory, is the home directory or one of its ancestors, or the home directory itself could not be resolved.",
+      "meaning": "storage init refused a --root: it does not exist, is not a directory, is the home directory or one of its ancestors, contains the directory hostctl keeps its claims document in, or the home directory itself could not be resolved.",
       "remediation": "Pass each directory that holds your git checkouts and linked worktrees, for example the folder you clone into, not your whole home directory."
     },
     "storage_init_starter_invalid": {

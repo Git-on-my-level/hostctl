@@ -215,6 +215,11 @@ func BuildPlan(operation string, adapter Adapter, spec config.Supervisor, paths 
 	if (operation == "cutover" || operation == "reverse") && !previousAuthorityRequired(spec) {
 		return Plan{}, fmt.Errorf("operation %q needs supervisor.previous_authority; this prescription names no previous scheduler, so install and enable are the whole path", operation)
 	}
+	// A plan that apply can only refuse is not a plan. With the publisher alone
+	// there is no maintenance unit to run, and the publisher's own timer runs it.
+	if c, ok := adapter.(*claimsAdapter); ok && operation == "run" && c.inner == nil {
+		return Plan{}, errors.New("operation \"run\" starts the storage-auto unit, and no storage-auto unit is prescribed; the claims publisher is run by its own timer, or by hand with `hostctl storage publish-claims`")
+	}
 	a, err := adapter.Derive(spec, paths)
 	if err != nil {
 		return Plan{}, err

@@ -108,6 +108,22 @@ func TestClaimsPublisherApplyRefusesArtifactsOutsideTheDerivation(t *testing.T) 
 	}
 }
 
+// Plan and apply are a pair: a publisher-only prescription has nothing for
+// `run` to start, so it gets no plan either. The other operations still plan.
+func TestClaimsPublisherAlonePlansEverythingButRun(t *testing.T) {
+	paths := Paths{Home: "/home/operator", Binary: "/opt/bin/hostctl", Config: "/etc/host-config"}
+	publisherOnly := WithClaimsPublisher(nil, &launchd{&fakeRunner{}}, 1)
+	if _, err := BuildPlan("run", publisherOnly, config.Supervisor{}, paths); err == nil || !strings.Contains(err.Error(), "no storage-auto unit") {
+		t.Fatalf("publisher-only run was planned: %v", err)
+	}
+	for _, operation := range []string{"install", "enable", "disable", "remove"} {
+		plan, err := BuildPlan(operation, publisherOnly, config.Supervisor{}, paths)
+		if err != nil || len(plan.Artifacts) == 0 {
+			t.Fatalf("%s: artifacts=%d err=%v", operation, len(plan.Artifacts), err)
+		}
+	}
+}
+
 func TestClaimsPublisherObservationReportsDocumentFreshnessElsewhere(t *testing.T) {
 	paths := Paths{Home: t.TempDir(), Binary: "/opt/bin/hostctl", Config: "/etc/host-config"}
 	base := &launchd{&fakeRunner{}}
