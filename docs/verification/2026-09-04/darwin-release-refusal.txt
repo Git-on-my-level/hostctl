@@ -1,4 +1,0 @@
-Expected refusal: attempting native Darwin release on Linux must exit 2, not silently emit a reduced Keychain binary.
-
-release-darwin requires macOS with Xcode command-line tools and CGO; refusing a reduced Keychain build
-make: *** [Makefile:79: release-darwin] Error 2
