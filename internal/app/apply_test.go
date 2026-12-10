@@ -20,6 +20,7 @@ import (
 	"hostctl/internal/schema"
 	"hostctl/internal/storage/apply"
 	"hostctl/internal/storage/darwinapfs"
+	"hostctl/internal/storage/linuxfs"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
 )
@@ -309,19 +310,24 @@ func TestStorageApplyMutatesInPlanOrderAndReplaysIdempotently(t *testing.T) {
 }
 
 func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("Darwin apply safety probe uses the platform lsof adapter")
-	}
 	fixture := newApplyFixture(t)
 	app := fixture.mutatingApp()
 	storage := app.Storage.(*supportedApplyStorage)
-	probe := quietDarwinAdapter()
-	// This integration test proves apply-time tracked-content recheck. Real lsof
-	// is covered without flake in darwinapfs apply_safety_test.go; a hermetic
-	// closed-world open-handle answer keeps transient fixture handles from racing
-	// the production git safety path this test owns.
-	probe.ApplyRunner = clearLsofApplyRunner{}
-	storage.safety = probe.ProbeApplySafety
+	switch runtime.GOOS {
+	case "darwin":
+		probe := quietDarwinAdapter()
+		// This integration test proves apply-time tracked-content recheck. Real lsof
+		// is covered without flake in darwinapfs apply_safety_test.go; a hermetic
+		// closed-world open-handle answer keeps transient fixture handles from racing
+		// the production git safety path this test owns.
+		probe.ApplyRunner = clearLsofApplyRunner{}
+		storage.safety = probe.ProbeApplySafety
+	case "linux":
+		// The Linux adapter runs the same shared Git gates over the live /proc.
+		storage.safety = linuxfs.New().ProbeApplySafety
+	default:
+		t.Skip("no platform apply safety adapter")
+	}
 	artifact := fixture.planWithApp(t, app)
 	planPath := writePlanFile(t, artifact)
 	provisionApplyLock(t)

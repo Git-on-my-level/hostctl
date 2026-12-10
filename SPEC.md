@@ -1387,11 +1387,34 @@ Adapter constraints that MUST be reported rather than assumed:
   closed. `lsof +D` is directory-only and emits a usage error on a regular file;
   an adapter that reads that as "in use" will silently do nothing.
 
+Apply-time content gates are one implementation on both platforms. The
+tracked-content, ignored-content, credential, generated-fixture, Git
+object-garbage and linked-worktree gates are Git and filesystem logic with no
+platform dependency; only the open-handle probe is platform-specific (`lsof`
+plus native process metadata on Darwin, a `/proc` scan on Linux). An adapter
+reuses the shared gates by supplying its open-handle probe, never by
+re-implementing a gate. `class_apply` and `worktree_reclaim` are therefore
+`supported` on Linux exactly when the system Git the gates execute is a usable
+executable and a complete `/proc` scan succeeds; either failing makes both
+`unavailable` with the reason as a probe constraint. `class_plan` stays
+`degraded` on both platforms because open handles are checked only at apply.
+
 The in-use gate includes process working directories and explicit build paths
 in supported argv options and Cargo target variables. A reference claims its
 exact path and the candidate trees enclosing that path. A working directory
 above a candidate does not claim the candidate. Linux reads procfs and retains
-its root and file-descriptor checks. Darwin checks processes with the caller's
+its root and file-descriptor checks, and also refuses a target any process has
+mapped into memory (`/proc/<pid>/maps`, including unlinked mappings), which is
+how a running binary or a loaded native module stays in use after its
+descriptor closes. An exited process awaiting its parent's wait whose only
+task is its leader holds nothing and is skipped; a zombie leader with live
+threads, or a process whose state cannot be read, refuses. A `/proc` mounted
+with `hidepid` hides processes the caller cannot ptrace, and whether a
+capability lifts that for every process cannot be proved from procfs; such a
+view is incomplete whoever the caller is, so every scan refuses and
+`class_apply` and `worktree_reclaim` are `unavailable`. Linux compares paths as resolved in hostctl's own mount
+namespace; a process in another mount namespace that reaches the target only
+through a bind mount is not translated, and the capability constraint says so. Darwin checks processes with the caller's
 effective user (all users for a privileged caller) alongside the existing
 `lsof` gate. Unreadable in-scope metadata refuses the target. A known build
 tool under a different effective user or a Cargo tool with a redacted launch
@@ -1917,7 +1940,7 @@ them. Refused candidates report no discarded entries; a recovery-retained
 candidate reports the leaves discarded before its transfer.
 No payload or symlink target enters these count fields. The shared native
 Darwin/Linux admission probe implements the same policy without a graphical
-session; Linux worktree mutation remains unavailable.
+session.
 
 `destroy.salvage_ignored_max_bytes` bounds aggregate allocated bytes of ignored
 payloads per candidate (`st_blocks` in 512-byte units), independently of the existing patch-plus-untracked bound. Omission
@@ -3891,8 +3914,7 @@ never replaces the complete plan byte charge. Accounting I/O errors,
 depth overflow and deadline expiry retain their explicit skip behavior. Every
 final identity, liveness, content, credential and preservation gate still runs
 immediately before mutation; inability to finish retains the candidate for a
-fresh run. These traversal rules apply on headed macOS and headless Linux;
-they do not add an executable Linux worktree-removal capability.
+fresh run. These traversal rules apply on headed macOS and headless Linux.
 
 Discovery budget failures identify phase, limit kind, configured limit,
 consumed count, traversal unit and exact stopped path, with `complete:false`.

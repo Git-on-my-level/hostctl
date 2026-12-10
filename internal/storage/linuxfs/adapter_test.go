@@ -119,8 +119,10 @@ func TestObservePilotLVMExt4Facts(t *testing.T) {
 	if set["clone_backed_copy"].Status != "unavailable" || set["clone_backed_copy"].Executable {
 		t.Fatalf("ext4 clone capability=%+v", set["clone_backed_copy"])
 	}
-	if capability := set["worktree_reclaim"]; capability.Status != "unavailable" || capability.Executable || capability.Constraints["availability_reason"].Value != "worktree_apply_gates_not_implemented" {
-		t.Fatalf("Linux claimed worktree reclaim without apply-time Git gates: %+v", capability)
+	// Whole-worktree removal rests on exactly the facts tree removal does: a
+	// usable system Git and a complete /proc scan. The two never disagree.
+	if apply, worktree := set["class_apply"], set["worktree_reclaim"]; apply.Status != worktree.Status || apply.Executable != worktree.Executable || worktree.Constraints["registered_worktree_probe"].Basis != "implementation" {
+		t.Fatalf("worktree_reclaim diverged from class_apply: apply=%+v worktree=%+v", apply, worktree)
 	}
 	assertBoundednessConstraints(t, set, a.timeout().Milliseconds(), "linux-fs-boundedexec@1")
 }
