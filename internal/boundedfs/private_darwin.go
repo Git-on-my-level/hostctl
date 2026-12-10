@@ -28,6 +28,7 @@ func PrivateSize(path string) (size int64, ok bool, err error) {
 	if err != nil {
 		return 0, false, err
 	}
+	//lint:ignore SA1019 x/sys/unix exports no getattrlist wrapper on Darwin
 	_, _, errno := unix.Syscall6(unix.SYS_GETATTRLIST,
 		uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&attrs)),
 		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)),

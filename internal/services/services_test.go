@@ -1,5 +1,7 @@
 package services
 
+//lint:file-ignore SA1012 ProbeHealth accepts a nil context and these tests exercise that
+
 import (
 	"context"
 	"net/http"

@@ -21,9 +21,10 @@ var (
 	harnessBuildErr  string
 )
 
-// harnessBuild compiles the real CLI once per test run. A build failure is an
-// environmental skip (no toolchain, no network for the module cache, sandboxed
-// GOCACHE) and always reports the compiler's own words.
+// harnessBuild compiles the real CLI once per test run. A build failure fails
+// the test with the compiler's own words: a skip here once hid these tests on
+// every run that could not stamp version control details, which is every
+// container run. The binary reads no such details, so the build leaves them out.
 func harnessBuild(t *testing.T) string {
 	t.Helper()
 	harnessBuildOnce.Do(func() {
@@ -33,7 +34,7 @@ func harnessBuild(t *testing.T) string {
 			harnessBuildErr = "create build dir: " + err.Error()
 			return
 		}
-		cmd := exec.Command("go", "build", "-o", out, "./cmd/hostctl")
+		cmd := exec.Command("go", "build", "-buildvcs=false", "-o", out, "./cmd/hostctl")
 		cmd.Dir = root
 		if combined, err := cmd.CombinedOutput(); err != nil {
 			harnessBuildErr = err.Error() + ": " + string(combined)
@@ -42,7 +43,7 @@ func harnessBuild(t *testing.T) string {
 		harnessBinary = out
 	})
 	if harnessBinary == "" {
-		t.Skipf("real-binary conformance skipped: go build ./cmd/hostctl failed: %s", harnessBuildErr)
+		t.Fatalf("real-binary conformance cannot run: go build ./cmd/hostctl failed: %s", harnessBuildErr)
 	}
 	return harnessBinary
 }
