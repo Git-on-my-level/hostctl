@@ -8,6 +8,10 @@ GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
 # Tests run against a throwaway HOME, so they never read this host's real
 # runtime locks or state, and a TMPDIR resolved past any symlink (macOS /var),
 # because salvage refuses symlinked ancestors. The module cache stays shared.
+# This is the second layer: every test binary also isolates itself in TestMain
+# (internal/testhome), so a bare `go test ./...` or an editor's run button is
+# as safe as `make test`, and a test package without that TestMain fails
+# TestEveryTestPackageUsesTestHome.
 TEST_ENV = home=$$(mktemp -d "$${TMPDIR:-/tmp}/hostctl-test-home.XXXXXX") && trap 'rm -rf "$$home"' EXIT && \
 	modcache=$$($(GO) env GOMODCACHE) && gopath=$$($(GO) env GOPATH) && tmp=$$(cd "$${TMPDIR:-/tmp}" && pwd -P)/ && \
 	env -u GOROOT TMPDIR="$$tmp" GOCACHE="$${TMPDIR:-/tmp}/hostctl-go-cache" GOMODCACHE="$$modcache" GOPATH="$$gopath" HOME="$$home"
