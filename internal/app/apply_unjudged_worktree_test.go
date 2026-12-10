@@ -16,11 +16,11 @@ import (
 	"hostctl/internal/vcs/gittool"
 )
 
-// A whole-worktree class with no judgment policy is removed by storage auto and
-// never by storage apply. The dry run used to validate such a plan as storage
-// auto would and report would_proceed, after which the mutating apply refused
-// it. This pins both halves: the dry run names the refusal ahead of time, and
-// the refusal says the class has no judgment policy.
+// storage apply authorises the administrative removal of a registered worktree
+// only for a class with a judgment policy. The dry run used to validate such a
+// plan as storage auto would and report would_proceed, after which the
+// mutating apply refused it. This pins both halves: the dry run refuses the
+// same way, and the refusal says the class has no judgment policy.
 func TestExplicitApplyOfUnjudgedWorktreeClassIsRefusedAndTheDryRunSaysSo(t *testing.T) {
 	f := newApplyFixture(t)
 	run := func(dir string, args ...string) {
@@ -88,32 +88,24 @@ func TestExplicitApplyOfUnjudgedWorktreeClassIsRefusedAndTheDryRunSaysSo(t *test
 	planPath := writePlanFile(t, f.planWithApp(t, a))
 
 	dry, exit := a.Run(Request{Command: "storage.apply", ConfigPath: f.configDir, PlanPath: planPath, DryRun: true})
-	if exit != contract.ExitOK {
+	if exit != contract.ExitRefusal {
 		t.Fatalf("dry run exit=%d errors=%+v", exit, dry.Errors)
 	}
 	report := applyResultOf(t, dry)
-	if !report.Validation.Passed || len(report.Actions) == 0 {
-		t.Fatalf("the dry run should still report each action: %+v", report)
+	if report.Validation.Passed || report.WouldProceed {
+		t.Fatalf("the dry run accepted a plan the mutating apply refuses: validation=%+v would_proceed=%v", report.Validation, report.WouldProceed)
 	}
-	if report.WouldProceed {
-		t.Fatal("would_proceed was true for a plan the mutating apply refuses")
+	if !blockerListed(report.Blockers, apply.ReasonWorktreeDestroyUnsupported) {
+		t.Fatalf("blockers did not name the refusal: %v", report.Blockers)
 	}
-	if len(report.Blockers) == 0 || report.Blockers[0] != apply.ReasonWorktreeDestroyUnsupported {
-		t.Fatalf("blockers should lead with the refusal the mutating apply returns: %v", report.Blockers)
-	}
-	warned := false
-	for _, warning := range dry.Warnings {
-		if warning.Code != "apply_worktree_class_unjudged" {
-			continue
-		}
-		warned = true
-		classes, _ := warning.Details["classes"].([]string)
-		if len(classes) != 1 || classes[0] != "targets" {
-			t.Fatalf("warning names classes %v", warning.Details["classes"])
+	named := false
+	for _, refusal := range report.Validation.Refusals {
+		if refusal.Code == apply.ReasonWorktreeDestroyUnsupported && strings.Contains(refusal.Message, "declares no judgment policy") {
+			named = true
 		}
 	}
-	if !warned {
-		t.Fatalf("dry run did not warn that the class is unjudged: %+v", dry.Warnings)
+	if !named {
+		t.Fatalf("no dry-run refusal named the missing judgment policy: %+v", report.Validation.Refusals)
 	}
 
 	a.ApplyRemoveDirectory = func(_ context.Context, path string) error {

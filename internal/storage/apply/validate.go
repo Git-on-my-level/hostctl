@@ -254,7 +254,7 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 		if (action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != "") && (!input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class]) {
 			message := fmt.Sprintf("action path %q includes administrative removal, but class %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path, action.Class)
 			if input.AllowWorktreeDestroy && input.UnjudgedWorktreeClasses[action.Class] {
-				message = fmt.Sprintf("action path %q includes administrative removal, but class %q declares no judgment policy: `storage apply` removes whole worktrees only for a judged class, and `storage auto` removes them for a class whose eligibility is auto", action.Path, action.Class)
+				message = fmt.Sprintf("action path %q includes administrative removal, but class %q declares no judgment policy: `storage apply` authorises administrative removal only for a judged class, and `storage auto` authorises it for a class whose eligibility is auto", action.Path, action.Class)
 			}
 			addAction(index, ReasonWorktreeDestroyUnsupported, message)
 		}
@@ -265,7 +265,7 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 			if !input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class] {
 				message := fmt.Sprintf("recovery action %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path)
 				if input.AllowWorktreeDestroy && input.UnjudgedWorktreeClasses[action.Class] {
-					message = fmt.Sprintf("recovery action %q belongs to class %q, which declares no judgment policy: `storage apply` acts on whole worktrees only for a judged class", action.Path, action.Class)
+					message = fmt.Sprintf("recovery action %q belongs to class %q, which declares no judgment policy: `storage apply` authorises recovery actions only for a judged class", action.Path, action.Class)
 				}
 				addAction(index, ReasonWorktreeDestroyUnsupported, message)
 			} else if !recoveryActionAuthorized(artifact.RecoveryAuthorizations, action) {

@@ -112,12 +112,11 @@ hostctl storage apply --plan plan.json --config $C
 Every command prints one JSON document. `--plan` and `--acknowledgement` take
 the document inside `result`, which is why the example uses `jq`.
 
-The example removes build output. Whole worktrees do not go this way yet: a
-signed sheet for `linked-worktrees` produces a plan, but `storage apply`
-refuses it with `plan_worktree_destroy_unsupported`, and the dry run reports
-that refusal before you try. Whole worktrees are removed by the timer, once
-the class is `auto` and names a claims document
-([Going unattended](#going-unattended)).
+The example removes build output. The starter's whole-worktree class does not
+go this way yet: a signed sheet for `linked-worktrees` produces a plan, but
+`storage apply` refuses it with `plan_worktree_destroy_unsupported`, and so
+does the dry run. Those worktrees are removed by the timer, once the class is
+`auto` and names a claims document ([Going unattended](#going-unattended)).
 
 See [SPEC §9.2](SPEC.md#92-starter-storage-prescription-storage-init) and
 [the committed starter examples](docs/examples/storage-starter/).
@@ -276,10 +275,11 @@ structured output is what a fleet observer reads.
 
 Storage reclaim runs on macOS (APFS) and Linux through the same gates; the two
 differ only in how open files are found (`lsof` on macOS, `/proc` on Linux).
-On Linux, removal currently works only as root. The open-file check reads
-every process under `/proc` and stops when it cannot read another user's, so
-an ordinary account can plan and review but every removal is refused, including
-one started by the systemd user timer. Linux also reads the host id from
+On Linux, removal currently needs an account that can read every process
+`/proc` shows, which on an ordinary host means root. The open-file check stops
+at the first process it cannot read, so an ordinary account can plan and
+review but its removals are refused, including those started by the systemd
+user timer. Linux also reads the host id from
 `/etc/machine-id`, which a container image may lack; `storage init` says so
 when it is missing.
 `secrets`, `managed-files`, `packages`, `services`, `workspace` and the derived
