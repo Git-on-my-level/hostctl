@@ -1351,6 +1351,7 @@ type contractTable struct {
 	OutputText       string                  `json:"output_text"`
 	ArgvParseFailure map[string]any          `json:"argv_parse_failure"`
 	GlobalFlags      []string                `json:"global_flags"`
+	FlagArity        map[string]string       `json:"flag_arity"`
 	Commands         map[string]tableCommand `json:"commands"`
 }
 
@@ -1360,12 +1361,15 @@ type helpAlias struct {
 }
 
 type tableCommand struct {
-	Aliases             []helpAlias `json:"aliases,omitempty"`
-	Argv                []string    `json:"argv"`
-	Flags               []string    `json:"flags"`
-	RequiredFlags       []string    `json:"required_flags"`
-	SideEffectClass     string      `json:"side_effect_class"`
-	PlanSideEffectClass *string     `json:"plan_flag_side_effect_class"`
+	Aliases []helpAlias `json:"aliases,omitempty"`
+	Argv    []string    `json:"argv"`
+	Flags   []string    `json:"flags"`
+	// FlagArity is set only for a command that lists a flag the table marks
+	// per_command, and states that flag's arity for this command.
+	FlagArity           map[string]string `json:"flag_arity,omitempty"`
+	RequiredFlags       []string          `json:"required_flags"`
+	SideEffectClass     string            `json:"side_effect_class"`
+	PlanSideEffectClass *string           `json:"plan_flag_side_effect_class"`
 	// DryRunSideEffectClass and DryRunResultSchema are the `--dry-run` variant of
 	// the same declaration: `storage apply` is a local operational write, and its
 	// dry run is read-only and has its own result schema.
@@ -1429,6 +1433,7 @@ func runHelp(request Request, envelope contract.Envelope) (contract.Envelope, in
 		"topic":                   nullableString(request.Topic),
 		"commands":                commands,
 		"global_flags":            nonNilStrings(table.GlobalFlags),
+		"flag_arity":              table.FlagArity,
 		"exit_codes":              exitTable(),
 		"argv_parse_failure":      table.ArgvParseFailure,
 		"output_text":             table.OutputText,
@@ -1644,46 +1649,63 @@ func truncatedClasses(artifact storageplan.Artifact) []string {
 	return names
 }
 
+// Parse reads argv against the grammar in command-contract.json: the table
+// decides which word sequences are commands, which tokens are flags, whether
+// each flag consumes a value, and which flags each command accepts and
+// requires. What Parse adds is which Request field each flag fills and the
+// wording of each refusal. Checks run in a fixed order, so an argv that breaks
+// several rules always gets the same message.
 func (a *App) Parse(args []string) (Request, error) {
+	grammar, err := loadParseGrammar()
+	if err != nil {
+		return Request{}, fmt.Errorf("the bundled command contract could not be read: %v", err)
+	}
 	request := Request{Output: "json"}
 	var positionals []string
 	// `--plan` is two different flags in the normative table: a boolean dry-run
 	// switch for `config source init|update`, and the mandatory path of the
 	// frozen plan artifact for `storage apply` (SPEC §5, which forbids a digest,
-	// "latest", or an implicit cached plan). The token alone cannot say which, so
-	// the verb decides, before any flag is read.
-	planTakesValue := false
-	for _, arg := range args {
-		if arg == "apply" || arg == "reverse" {
-			planTakesValue = true
-		}
-	}
+	// "latest", or an implicit cached plan). The token alone cannot say which,
+	// so the table marks it per_command and the verb decides, before any flag is
+	// read (parseGrammar.flagArity).
+	//
 	// `--json` is an alias for `--output json`, the spelling the shared JSON
 	// contract asks every machine-output tool to accept. Both flags select the
 	// same mode, so a request may repeat one of them, but mixing `--json` with
 	// `--output text` is refused rather than letting the last flag win.
 	outputSet, jsonSet := false, false
 	for i := 0; i < len(args); i++ {
-		switch args[i] {
+		flag := args[i]
+		isFlag, takesValue := grammar.flagArity(flag, args)
+		if !isFlag {
+			positionals = append(positionals, flag)
+			continue
+		}
+		// A value flag with no word after it is refused below, in that flag's
+		// own words.
+		value, hasValue := "", false
+		if takesValue && i+1 < len(args) {
+			i++
+			value, hasValue = args[i], true
+		}
+		switch flag {
 		case "--config":
-			if i+1 >= len(args) || request.ConfigPath != "" {
+			if !hasValue || request.ConfigPath != "" {
 				return Request{}, fmt.Errorf("--config requires exactly one directory")
 			}
-			i++
-			request.ConfigPath = args[i]
+			request.ConfigPath = value
 		case "--output":
-			if i+1 >= len(args) {
+			if !hasValue {
 				return Request{}, fmt.Errorf("--output requires json or text")
 			}
-			i++
-			if args[i] != "json" && args[i] != "text" {
+			if value != "json" && value != "text" {
 				return Request{}, fmt.Errorf("--output requires json or text")
 			}
-			if jsonSet && args[i] != "json" {
-				return Request{}, fmt.Errorf("--json conflicts with --output %s", args[i])
+			if jsonSet && value != "json" {
+				return Request{}, fmt.Errorf("--json conflicts with --output %s", value)
 			}
 			outputSet = true
-			request.Output = args[i]
+			request.Output = value
 		case "--json":
 			if outputSet && request.Output != "json" {
 				return Request{}, fmt.Errorf("--json conflicts with --output %s", request.Output)
@@ -1691,48 +1713,41 @@ func (a *App) Parse(args []string) (Request, error) {
 			jsonSet = true
 			request.Output = "json"
 		case "--require":
-			if i+1 >= len(args) {
+			if !hasValue {
 				return Request{}, fmt.Errorf("--require needs an expression")
 			}
-			i++
-			request.Requirements = append(request.Requirements, args[i])
+			request.Requirements = append(request.Requirements, value)
 		case "--class":
-			if i+1 >= len(args) || request.Class != "" {
+			if !hasValue || request.Class != "" {
 				return Request{}, fmt.Errorf("--class requires exactly one storage class name")
 			}
-			i++
-			request.Class = args[i]
+			request.Class = value
 		case "--remote":
-			if i+1 >= len(args) || request.Remote != "" {
+			if !hasValue || request.Remote != "" {
 				return Request{}, fmt.Errorf("--remote requires exactly one git URL")
 			}
-			i++
-			request.Remote = args[i]
+			request.Remote = value
 		case "--ref":
-			if i+1 >= len(args) || request.Ref != "" {
+			if !hasValue || request.Ref != "" {
 				return Request{}, fmt.Errorf("--ref requires exactly one git ref")
 			}
-			i++
-			request.Ref = args[i]
+			request.Ref = value
 		case "--topic":
-			if i+1 >= len(args) || request.Topic != "" {
+			if !hasValue || request.Topic != "" {
 				return Request{}, fmt.Errorf("--topic requires exactly one command name")
 			}
-			i++
-			request.Topic = args[i]
+			request.Topic = value
 		case "--code":
-			if i+1 >= len(args) || request.Code != "" {
+			if !hasValue || request.Code != "" {
 				return Request{}, fmt.Errorf("--code requires exactly one code")
 			}
-			i++
-			request.Code = args[i]
+			request.Code = value
 		case "--plan":
-			if planTakesValue {
-				if i+1 >= len(args) || request.PlanPath != "" {
+			if takesValue {
+				if !hasValue || request.PlanPath != "" {
 					return Request{}, fmt.Errorf("--plan requires exactly one plan artifact path")
 				}
-				i++
-				request.PlanPath = args[i]
+				request.PlanPath = value
 				break
 			}
 			if request.Plan {
@@ -1745,38 +1760,34 @@ func (a *App) Parse(args []string) (Request, error) {
 			}
 			request.DryRun = true
 		case "--operation":
-			if i+1 >= len(args) || request.Operation != "" {
+			if !hasValue || request.Operation != "" {
 				return Request{}, fmt.Errorf("--operation requires exactly one operation")
 			}
-			i++
-			request.Operation = args[i]
+			request.Operation = value
 		case "--matched-set":
 			if request.MatchedSet {
 				return Request{}, fmt.Errorf("--matched-set may be specified once")
 			}
 			request.MatchedSet = true
 		case "--acknowledgement":
-			if i+1 >= len(args) {
+			if !hasValue {
 				return Request{}, fmt.Errorf("--acknowledgement requires one acknowledgement document path")
 			}
-			i++
-			request.Acknowledgements = append(request.Acknowledgements, args[i])
+			request.Acknowledgements = append(request.Acknowledgements, value)
 		case "--owner":
-			if i+1 >= len(args) || request.Owner != "" {
+			if !hasValue || request.Owner != "" {
 				return Request{}, fmt.Errorf("--owner requires exactly one execution identity")
 			}
-			i++
-			request.Owner = args[i]
+			request.Owner = value
 		case "--bytes":
-			if i+1 >= len(args) || request.WorkspaceBytes != 0 {
+			if !hasValue || request.WorkspaceBytes != 0 {
 				return Request{}, fmt.Errorf("--bytes requires exactly one positive byte count")
 			}
-			i++
-			value, err := strconv.ParseInt(args[i], 10, 64)
-			if err != nil || value <= 0 {
+			parsed, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || parsed <= 0 {
 				return Request{}, fmt.Errorf("--bytes must be a positive integer")
 			}
-			request.WorkspaceBytes = value
+			request.WorkspaceBytes = parsed
 		case "--overwrite":
 			if request.Overwrite {
 				return Request{}, fmt.Errorf("--overwrite may be specified once")
@@ -1788,7 +1799,9 @@ func (a *App) Parse(args []string) (Request, error) {
 			}
 			request.Attended = true
 		default:
-			positionals = append(positionals, args[i])
+			// The table declares a flag this parser has no field for. A test
+			// keeps the two in step; at run time the argv is refused.
+			return Request{}, fmt.Errorf("flag %s is declared by the command contract but not implemented", flag)
 		}
 	}
 	if topic, ok := positionalHelpTopic(positionals); ok {
@@ -1799,44 +1812,8 @@ func (a *App) Parse(args []string) (Request, error) {
 		positionals = []string{"help"}
 	}
 
-	switch {
-	case len(positionals) == 1 && (positionals[0] == "context" || positionals[0] == "schema" || positionals[0] == "version" || positionals[0] == "help" || positionals[0] == "explain" || positionals[0] == "doctor"):
-		request.Command = positionals[0]
-	case len(positionals) == 2 && positionals[0] == "install" && positionals[1] == "check":
-		request.Command = "install.check"
-	case len(positionals) == 2 && positionals[0] == "config" && positionals[1] == "lint":
-		request.Command = "config.lint"
-	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "storage":
-		request.Command = "capabilities.storage"
-	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "supervisor":
-		request.Command = "capabilities.supervisor"
-	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "secrets":
-		request.Command = "capabilities.secrets"
-	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "packages":
-		request.Command = "capabilities.packages"
-	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "managed-files":
-		request.Command = "capabilities.managed-files"
-	case len(positionals) == 2 && positionals[0] == "capabilities" && positionals[1] == "services":
-		request.Command = "capabilities.services"
-	case len(positionals) == 2 && positionals[0] == "secrets" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "set" || positionals[1] == "resolve"):
-		request.Command = "secrets." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "workspace" && (positionals[1] == "status" || positionals[1] == "acquire" || positionals[1] == "renew" || positionals[1] == "release"):
-		request.Command = "workspace." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "packages" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor"):
-		request.Command = "packages." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "managed-files" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "reverse"):
-		request.Command = "managed-files." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "services" && (positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor"):
-		request.Command = "services." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "supervisor" && (positionals[1] == "plan" || positionals[1] == "apply"):
-		request.Command = "supervisor." + positionals[1]
-	case len(positionals) == 2 && positionals[0] == "storage" && (positionals[1] == "census" || positionals[1] == "activity" || positionals[1] == "status" || positionals[1] == "inventory" || positionals[1] == "doctor" || positionals[1] == "plan" || positionals[1] == "apply" || positionals[1] == "auto" || positionals[1] == "judge" || positionals[1] == "publish-claims" || positionals[1] == "review" || positionals[1] == "preview"):
-		request.Command = "storage." + positionals[1]
-	case len(positionals) == 3 && positionals[0] == "config" && positionals[1] == "source" && (positionals[2] == "init" || positionals[2] == "status" || positionals[2] == "update"):
-		request.Command = "config.source." + positionals[2]
-	case len(positionals) == 4 && positionals[0] == "config" && positionals[1] == "source" && positionals[2] == "schedule" && (positionals[3] == "plan" || positionals[3] == "apply"):
-		request.Command = "config.source.schedule." + positionals[3]
-	default:
+	command, ok := grammar.command(positionals)
+	if !ok {
 		// Bare `hostctl`, `hostctl --help` and `hostctl -h` all land here: the
 		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
 		// documented no-envelope exception, and `hostctl help` is its structured
@@ -1875,107 +1852,88 @@ func (a *App) Parse(args []string) (Request, error) {
 			}
 			rejected = "unknown command " + strconv.Quote(strings.Join(commandWords, " ")) + "\n"
 		}
-		return Request{}, fmt.Errorf("%s", rejected+"usage: hostctl [--config DIR] [--output json|text] <command>\n"+
-			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
-			"  install:       install check\n"+
-			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n"+
-			"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n"+
-			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n"+
-			"  packages:      packages {status | inventory | doctor}\n"+
-			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n"+
-			"  services:      services {status | inventory | doctor}\n"+
-			"  workspace:     workspace {status | acquire | renew | release}\n"+
-			"  supervisor:    supervisor {plan | apply}\n"+
-			"  config:        config lint | config source {status | init | update | schedule {plan | apply}}\n"+
-			"\n"+
-			"`doctor` alone fans out to every subsystem's read-only doctor on this host."+grammarHint(positionals))
+		return Request{}, fmt.Errorf("%s", rejected+usageText+grammarHint(positionals))
 	}
-	if strings.HasPrefix(request.Command, "workspace.") {
+	request.Command = command
+	// words is the command as the user typed it, for refusals.
+	words := strings.ReplaceAll(command, ".", " ")
+
+	if strings.HasPrefix(command, "workspace.") {
 		request.WorkspaceRef = request.Ref
 		request.Ref = ""
-		if request.Command != "workspace.status" && (request.WorkspaceRef == "" || request.Owner == "") {
+		if (grammar.requires(command, "--ref") && request.WorkspaceRef == "") || (grammar.requires(command, "--owner") && request.Owner == "") {
 			return Request{}, fmt.Errorf("workspace mutations require --ref and --owner")
 		}
-		if request.Command == "workspace.acquire" && request.WorkspaceBytes == 0 {
-			return Request{}, fmt.Errorf("workspace acquire requires --bytes")
+		if grammar.requires(command, "--bytes") && request.WorkspaceBytes == 0 {
+			return Request{}, fmt.Errorf("%s requires --bytes", words)
 		}
 	}
-	if request.Owner != "" && request.Command != "workspace.acquire" && request.Command != "workspace.renew" && request.Command != "workspace.release" {
+	if request.Owner != "" && !grammar.allows(command, "--owner") {
 		return Request{}, fmt.Errorf("--owner is valid only for workspace mutations")
 	}
-	if request.WorkspaceBytes != 0 && request.Command != "workspace.acquire" {
+	if request.WorkspaceBytes != 0 && !grammar.allows(command, "--bytes") {
 		return Request{}, fmt.Errorf("--bytes is valid only for workspace acquire")
 	}
-	if request.Command == "secrets.set" || request.Command == "secrets.resolve" {
+	secretRefCommand := strings.HasPrefix(command, "secrets.") && grammar.allows(command, "--ref")
+	if secretRefCommand {
 		request.SecretRef = request.Ref
 		request.Ref = ""
 	}
-	if len(request.Requirements) > 0 && request.Command != "capabilities.storage" && request.Command != "capabilities.supervisor" && request.Command != "capabilities.secrets" && request.Command != "capabilities.packages" && request.Command != "capabilities.managed-files" && request.Command != "capabilities.services" {
+	if len(request.Requirements) > 0 && !grammar.allows(command, "--require") {
 		return Request{}, fmt.Errorf("--require is valid only for capabilities storage, capabilities supervisor, capabilities secrets, capabilities packages, capabilities managed-files, or capabilities services")
-	}
-	if request.Command == "storage.census" && request.Class == "" {
-		return Request{}, fmt.Errorf("storage census requires --class NAME")
-	}
-	if request.Class != "" && request.Command != "storage.census" && request.Command != "storage.activity" && request.Command != "storage.plan" && request.Command != "storage.doctor" && request.Command != "storage.apply" && request.Command != "storage.auto" && request.Command != "storage.judge" && request.Command != "storage.inventory" && request.Command != "storage.review" && request.Command != "storage.preview" {
-		return Request{}, fmt.Errorf("--class is valid only for storage census, storage activity, storage plan, storage doctor, storage apply, storage auto, storage judge, storage inventory, storage review, and storage preview")
 	}
 	// A review sheet is issued for one named class. Issuing one document
 	// covering several classes would make a single signature approve work in
 	// more than one place, which is the opposite of what per-candidate
-	// acknowledgement is for.
-	if request.Command == "storage.review" && request.Class == "" {
-		return Request{}, fmt.Errorf("storage review requires --class NAME")
+	// acknowledgement is for. That is why `storage review`, like `storage
+	// census`, requires --class.
+	if grammar.requires(command, "--class") && request.Class == "" {
+		return Request{}, fmt.Errorf("%s requires --class NAME", words)
+	}
+	if request.Class != "" && !grammar.allows(command, "--class") {
+		return Request{}, fmt.Errorf("--class is valid only for storage census, storage activity, storage plan, storage doctor, storage apply, storage auto, storage judge, storage inventory, storage review, and storage preview")
 	}
 	// SPEC §5: auto considers only eligibility:auto classes and never treats
 	// absence of a human as approval, so it has no acknowledgement flag at all.
-	if len(request.Acknowledgements) > 0 && request.Command != "storage.plan" {
+	if len(request.Acknowledgements) > 0 && !grammar.allows(command, "--acknowledgement") {
 		return Request{}, fmt.Errorf("--acknowledgement is valid only for storage plan")
 	}
-	if request.MatchedSet && request.Command != "storage.inventory" {
+	if request.MatchedSet && !grammar.allows(command, "--matched-set") {
 		return Request{}, fmt.Errorf("--matched-set is valid only for storage inventory")
 	}
-	if (request.Command == "secrets.set" || request.Command == "secrets.resolve") && request.SecretRef == "" {
+	if secretRefCommand && grammar.requires(command, "--ref") && request.SecretRef == "" {
 		return Request{}, fmt.Errorf("secrets set/resolve requires --ref NAME")
 	}
-	if request.SecretRef != "" && request.Command != "secrets.set" && request.Command != "secrets.resolve" {
+	if request.SecretRef != "" && !secretRefCommand {
 		return Request{}, fmt.Errorf("secret --ref is valid only for secrets set or resolve")
 	}
-	if request.Overwrite && request.Command != "secrets.set" {
+	if request.Overwrite && !grammar.allows(command, "--overwrite") {
 		return Request{}, fmt.Errorf("--overwrite is valid only for secrets set")
 	}
-	if request.Attended && request.Command != "secrets.set" {
+	if request.Attended && !grammar.allows(command, "--attended") {
 		return Request{}, fmt.Errorf("--attended is valid only for secrets set")
 	}
 	// SPEC §5: apply receives exactly one explicit plan reference, always. There
 	// is no invocation of apply without one, so a missing --plan is a usage error
 	// with no envelope, exactly like `explain` without --code.
-	if request.Command == "storage.apply" && request.PlanPath == "" {
-		return Request{}, fmt.Errorf("storage apply requires --plan PATH")
+	if grammar.requires(command, "--plan") && request.PlanPath == "" {
+		return Request{}, fmt.Errorf("%s requires --plan PATH", words)
 	}
-	if request.Command == "supervisor.apply" && request.PlanPath == "" {
-		return Request{}, fmt.Errorf("supervisor apply requires --plan PATH")
-	}
-	if request.Command == "config.source.schedule.apply" && request.PlanPath == "" {
-		return Request{}, fmt.Errorf("config source schedule apply requires --plan PATH")
-	}
-	if (request.Command == "managed-files.apply" || request.Command == "managed-files.reverse") && request.PlanPath == "" {
-		return Request{}, fmt.Errorf("%s requires --plan PATH", strings.ReplaceAll(request.Command, ".", " "))
-	}
-	if request.PlanPath != "" && request.Command != "storage.apply" && request.Command != "supervisor.apply" && request.Command != "config.source.schedule.apply" && request.Command != "managed-files.apply" && request.Command != "managed-files.reverse" {
+	if request.PlanPath != "" && !grammar.allowsAs(command, "--plan", arityValue) {
 		return Request{}, fmt.Errorf("--plan takes a plan artifact path only for storage apply, supervisor apply, config source schedule apply, managed-files apply, or managed-files reverse")
 	}
-	if request.Command == "supervisor.plan" && request.Operation == "" {
-		return Request{}, fmt.Errorf("supervisor plan requires --operation")
+	if grammar.requires(command, "--operation") && request.Operation == "" {
+		return Request{}, fmt.Errorf("%s requires --operation", words)
 	}
-	if request.Command == "config.source.schedule.plan" && request.Operation == "" {
-		return Request{}, fmt.Errorf("config source schedule plan requires --operation")
-	}
-	if request.Operation != "" && request.Command != "supervisor.plan" && request.Command != "config.source.schedule.plan" {
+	if request.Operation != "" && !grammar.allows(command, "--operation") {
 		return Request{}, fmt.Errorf("--operation is valid only for supervisor plan or config source schedule plan")
 	}
-	if request.DryRun && request.Command != "storage.apply" && request.Command != "managed-files.apply" && request.Command != "managed-files.reverse" {
+	if request.DryRun && !grammar.allows(command, "--dry-run") {
 		return Request{}, fmt.Errorf("--dry-run is valid only for storage apply, managed-files apply, or managed-files reverse")
 	}
+	// --ref has already been moved into WorkspaceRef or SecretRef for the
+	// commands that read it that way, so what remains here is the config
+	// source's git ref.
 	if request.Command == "config.source.init" {
 		if request.Remote == "" || request.Ref == "" {
 			return Request{}, fmt.Errorf("config source init requires --remote and --ref")
@@ -1983,25 +1941,46 @@ func (a *App) Parse(args []string) (Request, error) {
 	} else if request.Remote != "" || request.Ref != "" {
 		return Request{}, fmt.Errorf("--remote and --ref are valid only for config source init")
 	}
-	if request.Plan && request.Command != "config.source.init" && request.Command != "config.source.update" {
+	if request.Plan && !grammar.allowsAs(command, "--plan", aritySwitch) {
 		return Request{}, fmt.Errorf("--plan is valid only for config source init and update")
 	}
-	if request.ConfigPath != "" && strings.HasPrefix(request.Command, "config.source.") {
+	// Not grammar.allows: the table does not list --config for `help` or
+	// `explain`, but Parse has always accepted it there. Only the config source
+	// commands refuse it.
+	if request.ConfigPath != "" && strings.HasPrefix(command, "config.source.") {
 		return Request{}, fmt.Errorf("--config is not valid for config source commands")
 	}
-	if request.Topic != "" && request.Command != "help" {
+	if request.Topic != "" && !grammar.allows(command, "--topic") {
 		return Request{}, fmt.Errorf("--topic is valid only for help")
 	}
-	if request.Command == "explain" && request.Code == "" {
-		return Request{}, fmt.Errorf("explain requires --code")
+	if grammar.requires(command, "--code") && request.Code == "" {
+		return Request{}, fmt.Errorf("%s requires --code", words)
 	}
-	if request.Code != "" && request.Command != "explain" {
+	if request.Code != "" && !grammar.allows(command, "--code") {
 		return Request{}, fmt.Errorf("--code is valid only for explain")
 	}
 	// config lint is deliberately not served by the managed source fallback: it
 	// validates a document a caller names, off-host, so the directory is required.
-	if request.Command == "config.lint" && request.ConfigPath == "" {
-		return Request{}, fmt.Errorf("config lint requires --config DIR")
+	if grammar.requires(command, "--config") && request.ConfigPath == "" {
+		return Request{}, fmt.Errorf("%s requires --config DIR", words)
 	}
 	return request, nil
 }
+
+// usageText is the argv parse-failure usage block (SPEC §8). It groups each
+// subsystem's verbs under that subsystem; a test holds it to the command
+// table so a command cannot be added to one and not the other.
+const usageText = "usage: hostctl [--config DIR] [--output json|text] <command>\n" +
+	"  global:        help | explain --code CODE | context | schema | version | doctor\n" +
+	"  install:       install check\n" +
+	"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n" +
+	"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n" +
+	"  secrets:       secrets {status | inventory | doctor | set | resolve}\n" +
+	"  packages:      packages {status | inventory | doctor}\n" +
+	"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n" +
+	"  services:      services {status | inventory | doctor}\n" +
+	"  workspace:     workspace {status | acquire | renew | release}\n" +
+	"  supervisor:    supervisor {plan | apply}\n" +
+	"  config:        config lint | config source {status | init | update | schedule {plan | apply}}\n" +
+	"\n" +
+	"`doctor` alone fans out to every subsystem's read-only doctor on this host."

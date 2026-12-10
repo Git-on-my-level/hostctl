@@ -10,6 +10,7 @@
     "topic",
     "commands",
     "global_flags",
+    "flag_arity",
     "exit_codes",
     "argv_parse_failure",
     "output_text"
@@ -37,6 +38,18 @@
       "items": {
         "type": "string",
         "minLength": 1
+      }
+    },
+    "flag_arity": {
+      "type": "object",
+      "description": "How the parser reads each flag token. value: the flag consumes the next argv word as its value. switch: the flag stands alone. per_command: each command that lists the flag states its arity in its own flag_arity. A token absent here is not a flag.",
+      "minProperties": 1,
+      "additionalProperties": {
+        "enum": [
+          "value",
+          "switch",
+          "per_command"
+        ]
       }
     },
     "exit_codes": {
@@ -143,6 +156,16 @@
             "minLength": 1
           },
           "uniqueItems": true
+        },
+        "flag_arity": {
+          "type": "object",
+          "description": "This command's arity for each per_command flag it lists.",
+          "additionalProperties": {
+            "enum": [
+              "value",
+              "switch"
+            ]
+          }
         },
         "required_flags": {
           "type": "array",

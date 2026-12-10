@@ -808,6 +808,15 @@ the order `5`, `3`, `4`, `2`, `1`. `ok` is true only for exit `0`. A signal or
 crash may prevent an envelope; apply's journal must make the uncertain action
 visible to the next run.
 
+The argv grammar is the bundled command contract, `command-contract.json`,
+which `hostctl help` renders. It lists each command's argv words and the flags
+the command accepts and requires. Its `flag_arity` map says whether each flag
+token consumes the next argv word (`value`), stands alone (`switch`), or
+depends on the command (`per_command`, which each command that lists the flag
+resolves in its own `flag_arity`). A token absent from that map is not a flag.
+The parser resolves commands and flags from this table, not from a list of its
+own. An argv that matches no entry is the parse failure described above.
+
 `hostctl schema` lists bundled normative JSON schemas and their digests. All
 examples in this document are illustrative subsets unless labelled normative.
 

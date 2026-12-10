@@ -15,6 +15,26 @@
     "-h"
   ],
   "output_text": "--output text is presentation only: it renders the same envelope as one 'field: value' line per top-level envelope field, in a fixed order, with each value JSON-encoded. It never adds, removes, or reshapes a field, so a consumer that keys on codes reads the same contract in either mode. --output json remains the default and the machine-readable form. --json is an alias for --output json and is refused together with --output text.",
+  "flag_arity": {
+    "--config": "value",
+    "--output": "value",
+    "--json": "switch",
+    "--require": "value",
+    "--class": "value",
+    "--remote": "value",
+    "--ref": "value",
+    "--topic": "value",
+    "--code": "value",
+    "--plan": "per_command",
+    "--dry-run": "switch",
+    "--operation": "value",
+    "--matched-set": "switch",
+    "--acknowledgement": "value",
+    "--owner": "value",
+    "--bytes": "value",
+    "--overwrite": "switch",
+    "--attended": "switch"
+  },
   "commands": {
     "storage.activity": {
       "argv": [
@@ -1040,6 +1060,9 @@
         "--plan",
         "--dry-run"
       ],
+      "flag_arity": {
+        "--plan": "value"
+      },
       "required_flags": [
         "--plan"
       ],
@@ -1066,6 +1089,9 @@
         "--plan",
         "--dry-run"
       ],
+      "flag_arity": {
+        "--plan": "value"
+      },
       "required_flags": [
         "--plan"
       ],
@@ -1252,6 +1278,9 @@
         "--plan",
         "--dry-run"
       ],
+      "flag_arity": {
+        "--plan": "value"
+      },
       "required_flags": [
         "--plan"
       ],
@@ -1359,6 +1388,9 @@
         "--config",
         "--plan"
       ],
+      "flag_arity": {
+        "--plan": "value"
+      },
       "required_flags": [
         "--plan"
       ]
@@ -1397,6 +1429,9 @@
         "--ref",
         "--plan"
       ],
+      "flag_arity": {
+        "--plan": "switch"
+      },
       "required_flags": [
         "--remote",
         "--ref"
@@ -1422,6 +1457,9 @@
       "flags": [
         "--plan"
       ],
+      "flag_arity": {
+        "--plan": "switch"
+      },
       "result_schema": "config-source-status.schema.json",
       "plan_flag_result_schema": "config-source-plan.schema.json"
     },
@@ -1467,6 +1505,9 @@
       "flags": [
         "--plan"
       ],
+      "flag_arity": {
+        "--plan": "value"
+      },
       "required_flags": [
         "--plan"
       ]
