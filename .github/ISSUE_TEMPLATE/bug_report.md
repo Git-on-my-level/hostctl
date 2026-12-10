@@ -7,6 +7,11 @@ labels: bug
 If this bug could make hostctl delete data it should not, or expose a secret,
 do not file it here. Follow `SECURITY.md` instead.
 
+Issues are public. Command output names paths on your machine and carries a
+host identifier, so replace anything you would not publish (paths, host ids,
+user and repository names) before pasting it. Keep the structure and the
+codes: those are what the report needs.
+
 ## What happened
 
 <!-- What you ran, what you expected, and what happened instead. -->
@@ -18,14 +23,14 @@ Output of `hostctl version`:
 ```json
 ```
 
-Output of `hostctl context` (remove anything you consider private):
+Output of `hostctl context`:
 
 ```json
 ```
 
 ## Envelope
 
-The full JSON envelope of the failing command, and its exit code:
+The JSON envelope of the failing command, redacted as above, and its exit code:
 
 ```json
 ```
