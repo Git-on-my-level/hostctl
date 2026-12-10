@@ -723,13 +723,6 @@ func sortPaths(paths []string, candidatePaths map[string]struct{}, sizes map[str
 	})
 }
 
-// selectionSizes is the ranking key for largest_candidate_bytes. Admission
-// for whole-worktree self-age stores the directory inode's size, a lower
-// bound; ranking by that field ties siblings and falls back to path order.
-func selectionSizes(ctx context.Context, candidates []eval.Candidate, class config.Class, eligibility, order string) (map[string]int64, error) {
-	return selectionSizesUsing(ctx, candidates, class, eligibility, order, apparentTreeBytesContext)
-}
-
 func selectionSizesUsing(ctx context.Context, candidates []eval.Candidate, class config.Class, eligibility, order string, measure func(context.Context, string) (int64, error)) (map[string]int64, error) {
 	sizes := make(map[string]int64, len(candidates))
 	measureTree := order == selectionOrderLargest && eligibility == "auto" &&
@@ -760,14 +753,6 @@ func selectionSizesUsing(ctx context.Context, candidates []eval.Candidate, class
 		sizes[candidate.Path] = size
 	}
 	return sizes, nil
-}
-
-func expandRoot(class, root string, report *eval.Report) ([]Action, error) {
-	return expandRootContext(context.Background(), class, root, report)
-}
-
-func expandRootContext(ctx context.Context, class, root string, report *eval.Report) ([]Action, error) {
-	return expandRootContextUsing(ctx, class, root, report, apparentTreeBytesContext)
 }
 
 func expandRootContextUsing(ctx context.Context, class, root string, report *eval.Report, measure func(context.Context, string) (int64, error)) ([]Action, error) {
@@ -845,10 +830,6 @@ func apparentTreeBytesContext(ctx context.Context, root string) (int64, error) {
 	return total, nil
 }
 
-func expand(class, root string, report *eval.Report) ([]Action, error) {
-	return expandContext(context.Background(), class, root, report)
-}
-
 func expandContext(ctx context.Context, class, root string, report *eval.Report) ([]Action, error) {
 	var actions []Action
 	rootVanished := false
@@ -903,10 +884,6 @@ func expandContext(ctx context.Context, class, root string, report *eval.Report)
 		return depthI > depthJ
 	})
 	return actions, nil
-}
-
-func retainedSubActions(root string, subActions []config.SubAction, report *eval.Report) ([]string, error) {
-	return retainedSubActionsContext(context.Background(), root, subActions, report)
 }
 
 func retainedSubActionsContext(ctx context.Context, root string, subActions []config.SubAction, report *eval.Report) ([]string, error) {

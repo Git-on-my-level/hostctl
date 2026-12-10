@@ -13,6 +13,7 @@ func TestValueCannotLeakThroughSerializationOrFormatting(t *testing.T) {
 	value := NewValue(literal)
 	defer value.Destroy()
 	outputs := []string{fmt.Sprint(value), fmt.Sprintf("%v", value), fmt.Sprintf("%#v", value)}
+	//lint:ignore SA9005 the test asserts that marshalling a Value emits nothing
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)

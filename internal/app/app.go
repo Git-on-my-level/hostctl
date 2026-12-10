@@ -672,6 +672,9 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		} else {
 			nextStorageApplyDryRun(&envelope)
 		}
+		for _, class := range classesAwaitingReview(planning.Reports, acknowledgements) {
+			nextStorageReview(&envelope, class)
+		}
 		return envelope, contract.ExitOK
 	}
 	if request.Command == "storage.inventory" {

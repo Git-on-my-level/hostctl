@@ -115,6 +115,7 @@ func observeDarwinCwd(pid int) (string, error) {
 		maxPathLen        = 1024
 	)
 	var info [vnodePathInfoSize]byte
+	//lint:ignore SA1019 x/sys/unix exports no proc_pidinfo wrapper on Darwin
 	n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callPIDInfo, uintptr(pid), pidVnodePathInfo, 0, uintptr(unsafe.Pointer(&info[0])), uintptr(len(info)))
 	if errno != 0 {
 		return "", errno
