@@ -1,0 +1,232 @@
+{
+  "schema_version": "2.6",
+  "host_id": "linux:00000000000000000000000000000000",
+  "reviewed_at": "2026-12-09T00:00:00Z",
+  "valid_until": "2027-03-09T00:00:00Z",
+  "headroom": {
+    "warn_free_gib": 50,
+    "critical_free_gib": 20,
+    "protected_reserve_gib": 10,
+    "growth_warn_gib_per_hour": 10
+  },
+  "plans": {
+    "max_age_minutes": 30
+  },
+  "automatic": {
+    "max_items": 500,
+    "max_bytes_gib": 100
+  },
+  "supervisor": {
+    "schedule": {
+      "hour": 4,
+      "minute": 15
+    }
+  },
+  "claims_publisher": {
+    "document": "/home/example/.local/state/hostctl/claims/hostctl-claims.json",
+    "coverage_roots": [
+      "/home/example/code"
+    ]
+  },
+  "classes": {
+    "linked-worktrees": {
+      "eligibility": "auto",
+      "handler": "worktree_reclaim",
+      "handler_parameters": {
+        "discovery": {
+          "mode": "linked_worktrees",
+          "worktree_max_depth": 4
+        },
+        "sub_actions": []
+      },
+      "roots": [
+        {
+          "path": "/home/example/code",
+          "max_depth": 4,
+          "all_children": false,
+          "exclude_names": []
+        }
+      ],
+      "name_globs": [],
+      "protect_markers": [
+        "DISK_SPACE_KEEP"
+      ],
+      "disposable_markers": [],
+      "sentinels": {},
+      "require_sentinels": [],
+      "age": {
+        "source": "recursive",
+        "min_age_hours": 336,
+        "exclude_globs": []
+      },
+      "exact_pins": [],
+      "coverage": {
+        "min_discovered_items": 0,
+        "allow_no_matches": {
+          "reason": "starter prescription: this host's normal count of linked worktrees is not known yet; replace this exception with a min_discovered_items floor once plans show it",
+          "expires_at": "2027-03-09T00:00:00Z"
+        }
+      },
+      "description": "Whole linked git worktrees under the declared roots, when nothing inside has changed for two weeks. Removed only through native git worktree removal, only when clean, holding no unique ignored content, and with HEAD contained in a ref the origin remote advertises. Reclaimed unattended while no observed process works inside it.",
+      "active_claim": {
+        "authority_id": "hostctl-processes",
+        "document": "/home/example/.local/state/hostctl/claims/hostctl-claims.json"
+      },
+      "destroy": {
+        "scope": "worktree"
+      },
+      "vcs_synced": {
+        "remote": "origin"
+      }
+    },
+    "tool-caches": {
+      "eligibility": "auto",
+      "handler": "bounded_tree",
+      "handler_parameters": {
+        "discovery": {
+          "mode": "bounded"
+        },
+        "sub_actions": []
+      },
+      "roots": [
+        {
+          "optional": true,
+          "path": "/home/example/.cache",
+          "max_depth": 1,
+          "all_children": false,
+          "exclude_names": []
+        },
+        {
+          "optional": true,
+          "path": "/home/example/.npm",
+          "max_depth": 1,
+          "all_children": false,
+          "exclude_names": []
+        }
+      ],
+      "name_globs": [
+        "_cacache",
+        "go-build",
+        "node-gyp",
+        "pip",
+        "yarn"
+      ],
+      "entry_types": [
+        "directory"
+      ],
+      "protect_markers": [
+        "DISK_SPACE_KEEP"
+      ],
+      "disposable_markers": [],
+      "sentinels": {},
+      "require_sentinels": [],
+      "age": {
+        "source": "recursive",
+        "min_age_hours": 720,
+        "exclude_globs": []
+      },
+      "exact_pins": [],
+      "coverage": {
+        "min_discovered_items": 0,
+        "allow_no_matches": {
+          "reason": "starter prescription: a tool cache is absent until its tool first runs",
+          "expires_at": "2027-03-09T00:00:00Z"
+        }
+      },
+      "description": "Package and build caches that their tools re-create on demand (_cacache, go-build, node-gyp, pip, yarn), when nothing inside has changed for thirty days. Reclaimed unattended."
+    },
+    "worktree-build-output": {
+      "eligibility": "auto",
+      "handler": "worktree_artifacts",
+      "handler_parameters": {
+        "discovery": {
+          "mode": "staged_worktrees",
+          "worktree_marker": ".git",
+          "worktree_max_depth": 4,
+          "artifact_names": [
+            ".build",
+            ".next",
+            "node_modules",
+            "target"
+          ],
+          "artifact_max_depth": 6,
+          "prune_at_artifact_match": true
+        },
+        "sub_actions": []
+      },
+      "roots": [
+        {
+          "path": "/home/example/code",
+          "max_depth": 4,
+          "all_children": false,
+          "exclude_names": []
+        }
+      ],
+      "name_globs": [],
+      "protect_markers": [
+        "DISK_SPACE_KEEP"
+      ],
+      "disposable_markers": [],
+      "sentinels": {
+        "ignored": {
+          "type": "git_ignored"
+        },
+        "manifest": {
+          "type": "parent_has_file",
+          "parent_files_by_candidate": {
+            ".build": {
+              "all_of": [
+                "Package.swift"
+              ],
+              "any_of": []
+            },
+            ".next": {
+              "all_of": [
+                "package.json"
+              ],
+              "any_of": []
+            },
+            "node_modules": {
+              "all_of": [
+                "package.json"
+              ],
+              "any_of": []
+            },
+            "target": {
+              "all_of": [
+                "Cargo.toml"
+              ],
+              "any_of": []
+            }
+          }
+        },
+        "untracked": {
+          "type": "git_tracked_empty"
+        }
+      },
+      "require_sentinels": [
+        "ignored",
+        "manifest",
+        "untracked"
+      ],
+      "age": {
+        "source": "recursive",
+        "min_age_hours": 168,
+        "exclude_globs": []
+      },
+      "exact_pins": [],
+      "coverage": {
+        "min_discovered_items": 0,
+        "allow_no_matches": {
+          "reason": "starter prescription: this host's normal count of build output directories is not known yet; replace this exception with a min_discovered_items floor once plans show it",
+          "expires_at": "2027-03-09T00:00:00Z"
+        }
+      },
+      "description": "Build output (node_modules, .next, target, .build) inside git checkouts and worktrees under the declared roots: git-ignored, holding no tracked file, next to the manifest that regenerates it, with nothing inside changed for a week. Reclaimed unattended while no observed process works inside it.",
+      "active_claim": {
+        "authority_id": "hostctl-processes",
+        "document": "/home/example/.local/state/hostctl/claims/hostctl-claims.json"
+      }
+    }
+  }
+}

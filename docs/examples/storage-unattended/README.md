@@ -10,7 +10,8 @@ as the starter:
   `/home/example/code`.
 
 [Going unattended](../../going-unattended.md) walks through making this change on a real host and
-installing the timer.
+installing the timer. [`../storage-unattended-all/`](../storage-unattended-all/README.md)
+is the same opt-in with whole worktrees moved to `auto` as well.
 
 ## What changed from the starter
 
@@ -22,19 +23,21 @@ Diff either file against its starter twin; these are the only differences.
    the whole path and `cutover`/`reverse` are refused (SPEC §12). If your host
    already runs a cleanup job over the same directories, name it here instead,
    or two schedulers will own one class.
-2. **`claims_publisher`**: hostctl's built-in process observer (SPEC §11.3.1),
-   covering exactly the worktree roots. It publishes a `claims-v1` document
-   every minute listing the paths under those roots where a process is working.
-   Defaults apply: refresh 1 minute, TTL 180 seconds, linger 600 seconds.
-3. **`active_claim`** on the two worktree classes, naming authority
-   `hostctl-processes` and the publisher's document. A candidate that a fresh
-   document claims is kept. If the document is missing, stale, or does not
-   cover the candidate, the gate is indeterminate and the candidate is kept.
-4. **`eligibility: auto`** on build output, tool caches and Xcode DerivedData,
+2. **`eligibility: auto`** on build output, tool caches and Xcode DerivedData,
    with the description's "Review only." replaced. Whole linked worktrees stay
    on `review`.
 
-The rest of the starter is unchanged: headroom, the `automatic` caps (500 items
+The claims side is the starter's own and is unchanged. `claims_publisher` is
+hostctl's built-in process observer (SPEC §11.3.1), covering exactly the
+worktree roots. It publishes a `claims-v1` document every minute listing the
+paths under those roots where a process is working. Defaults apply: refresh 1
+minute, TTL 180 seconds, linger 600 seconds. The two worktree classes name
+authority `hostctl-processes` and that document in `active_claim`. A candidate
+that a fresh document claims is kept. If the document is missing, stale, or
+does not cover the candidate, the gate is indeterminate and the candidate is
+kept.
+
+The rest of the starter is unchanged too: headroom, the `automatic` caps (500 items
 and 100 GiB per run), the protect marker `DISK_SPACE_KEEP`, the coverage
 exceptions, and the 90-day validity window. When `valid_until` passes, the
 prescription is stale and unattended runs refuse until a person reviews it and
@@ -84,8 +87,8 @@ its document instead of the built-in one.
   bundled JSON Schema over both roots.
 - `TestUnattendedExampleOptIn` pins the opt-in: no previous authority, the
   publisher covering exactly the worktree roots, the worktree classes reading
-  it, whole worktrees still on `review`, and the starter's protect marker and
-  absence of judgment kept.
+  it, which classes are `auto` in each example, and the starter's protect
+  marker and absence of judgment kept.
 - `TestUnattendedExamplesDeriveInstallPlans` (`internal/supervisor`) derives
   `supervisor plan --operation install` from each file and checks it yields
   `dev.hostctl.storage-auto` and `dev.hostctl.storage-claims` on macOS, the

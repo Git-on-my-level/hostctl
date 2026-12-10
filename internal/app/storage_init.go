@@ -151,6 +151,12 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 	// A plan is suggested only when it can run: a root that is not ready, such
 	// as one with the uncommitted prescription above, refuses every plan.
 	if written.Identity.State == "ready" {
+		// The starter's worktree classes read the built-in claims publisher.
+		// Until its document is fresh every worktree candidate is kept, so the
+		// publisher comes before the first plan.
+		envelope.NextActions = append(envelope.NextActions,
+			contract.Message{Code: "next_storage_publish_claims", Message: "publish the process-observation claims document once; until it is fresh, every candidate in a worktree class is kept", Details: map[string]any{"argv": []string{"hostctl", "storage", "publish-claims"}}},
+			contract.Message{Code: "next_claims_publisher_supervisor", Message: "install the timer that keeps the claims document fresh: apply this plan with hostctl supervisor apply --plan PATH, then repeat with --operation enable", Details: map[string]any{"argv": []string{"hostctl", "supervisor", "plan", "--operation", "install"}}})
 		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan", Message: "plan against the starter prescription; review classes plan no action until a person acknowledges candidates", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}})
 	}
 	return envelope, contract.ExitOK
@@ -183,6 +189,9 @@ func starterParams(hostID, home string, roots []string, now time.Time) (config.S
 	}
 	switch runtime.GOOS {
 	case "darwin":
+		if params.ClaimsDocument, err = canonicalAllowingMissing(filepath.Join(home, "Library", "Application Support", "hostctl", "claims", "hostctl-claims.json")); err != nil {
+			return params, err
+		}
 		if params.CacheHome, err = canonicalAllowingMissing(filepath.Join(home, "Library", "Caches")); err != nil {
 			return params, err
 		}
@@ -190,6 +199,15 @@ func starterParams(hostID, home string, roots []string, now time.Time) (config.S
 			return params, err
 		}
 	case "linux":
+		// Beside the runtime directory (internal/lock.RuntimeDir): state that
+		// must survive a logout, so not XDG_RUNTIME_DIR.
+		state := os.Getenv("XDG_STATE_HOME")
+		if state == "" || !filepath.IsAbs(state) {
+			state = filepath.Join(home, ".local", "state")
+		}
+		if params.ClaimsDocument, err = canonicalAllowingMissing(filepath.Join(state, "hostctl", "claims", "hostctl-claims.json")); err != nil {
+			return params, err
+		}
 		cache := os.Getenv("XDG_CACHE_HOME")
 		if cache == "" || !filepath.IsAbs(cache) {
 			// The XDG base directory specification says a relative value is

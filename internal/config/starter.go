@@ -47,7 +47,10 @@ type StarterParams struct {
 	// WorktreeRoots are the directories that hold git checkouts and linked
 	// worktrees. At least one is required.
 	WorktreeRoots []string
-	ReviewedAt    time.Time
+	// ClaimsDocument is where the built-in claims publisher writes: a
+	// per-account state path outside every class root.
+	ClaimsDocument string
+	ReviewedAt     time.Time
 }
 
 // StarterInvalidError carries the validator's diagnostics for a starter
@@ -96,7 +99,7 @@ func RenderStarter(params StarterParams) ([]byte, error) {
 	if len(params.WorktreeRoots) == 0 {
 		return nil, fmt.Errorf("starter prescription requires at least one worktree root")
 	}
-	paths := append([]string{params.Home, params.CacheHome, params.NPMHome}, params.WorktreeRoots...)
+	paths := append([]string{params.Home, params.CacheHome, params.NPMHome, params.ClaimsDocument}, params.WorktreeRoots...)
 	if params.GOOS == "darwin" {
 		paths = append(paths, params.DerivedData)
 	}
@@ -124,9 +127,16 @@ func RenderStarter(params StarterParams) ([]byte, error) {
 		manifests[name] = ParentFiles{AllOf: []string{starterBuildManifests[name]}, AnyOf: []string{}}
 	}
 
+	// Both worktree classes read the built-in process observer: their
+	// candidates live where an agent may be working. A missing or stale
+	// document keeps every candidate, so claims are on from the first run.
+	claim := func() *ActiveClaim {
+		return &ActiveClaim{AuthorityID: ProcessClaimsAuthorityID, Document: params.ClaimsDocument}
+	}
 	classes := map[string]Class{}
 	classes["worktree-build-output"] = starterClass(Class{
-		Handler: "worktree_artifacts",
+		Handler:     "worktree_artifacts",
+		ActiveClaim: claim(),
 		HandlerParameters: HandlerParameters{
 			Discovery: Discovery{
 				Mode:                 "staged_worktrees",
@@ -151,7 +161,8 @@ func RenderStarter(params StarterParams) ([]byte, error) {
 		Description: "Build output (node_modules, .next, target, .build) inside git checkouts and worktrees under the declared roots: git-ignored, holding no tracked file, next to the manifest that regenerates it, with nothing inside changed for a week. Review only.",
 	})
 	classes["linked-worktrees"] = starterClass(Class{
-		Handler: "worktree_reclaim",
+		Handler:     "worktree_reclaim",
+		ActiveClaim: claim(),
 		HandlerParameters: HandlerParameters{
 			Discovery: Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 4},
 		},
@@ -196,6 +207,10 @@ func RenderStarter(params StarterParams) ([]byte, error) {
 		ReviewedAt:    reviewed.Format(time.RFC3339),
 		ValidUntil:    validUntil,
 		Classes:       classes,
+		ClaimsPublisher: &ClaimsPublisher{
+			Document:      params.ClaimsDocument,
+			CoverageRoots: append([]string(nil), params.WorktreeRoots...),
+		},
 	}
 	storage.Headroom.WarnFreeGiB = 50
 	storage.Headroom.CriticalFreeGiB = 20

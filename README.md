@@ -38,10 +38,11 @@ who operate a fleet of them.
   still claims the directory. The claim can come from whatever starts the
   work, through a small [published contract](docs/claims-authority-contract.md),
   or from `hostctl`'s own process observer on a machine with no orchestrator.
-  The starter classes name no claims document, so on a first run nothing
-  asks that second question: the person who signs the review sheet is the one
-  answering whether a worktree with no running process is still in use.
-  [Going unattended](#going-unattended) adds a claims document.
+  The rules `storage init` writes turn that observer on for the two worktree
+  classes, so the question is asked from the first run, and a missing or stale
+  answer keeps every candidate in them. The observer cannot see a paused
+  session with no local process, so for a whole worktree the person who signs
+  the review sheet still answers whether it is in use.
 - **It stops when it cannot tell.** An unreadable claims document, a process
   table it could not read in full, a prescription past its review date: each
   one stops cleanup of the affected class and says why. None is treated as
@@ -90,17 +91,35 @@ mkdir -p ~/.config/hostctl
 hostctl storage init --config ~/.config/hostctl --root ~/code --plan   # show the document
 hostctl storage init --config ~/.config/hostctl --root ~/code          # write it
 hostctl config lint --config ~/.config/hostctl
+hostctl storage publish-claims --config ~/.config/hostctl              # what is in use right now
 hostctl storage plan --config ~/.config/hostctl
 ```
 
 `init` writes one file, `storage/ephemeral.json`, and never overwrites an
 existing one. It is bound to this host and valid for 90 days. Its classes are
 build output inside worktrees, whole linked worktrees, re-creatable tool caches
-and, on macOS, Xcode DerivedData. Every class starts as `review` and nothing is
-scheduled, so the first plan proposes nothing. To act on a class, review it:
+and, on macOS, Xcode DerivedData. Every class starts as `review` and no cleanup
+is scheduled, so the first plan proposes nothing.
+
+The two worktree classes read a claims document that `hostctl`'s process
+observer writes. `publish-claims` writes it once, and it counts as fresh for
+three minutes. While it is missing or stale, every candidate in those classes
+is kept and `storage doctor` reports the publisher as not loaded. To keep it
+fresh, install the publisher's timer. It is a LaunchAgent on macOS and a
+systemd user timer on Linux, and with the starter rules it is the only unit
+these commands install:
 
 ```text
 C=~/.config/hostctl
+hostctl supervisor plan --operation install --config $C | jq .result > install.json
+hostctl supervisor apply --plan install.json --config $C
+hostctl supervisor plan --operation enable --config $C | jq .result > enable.json
+hostctl supervisor apply --plan enable.json --config $C
+```
+
+To act on a class, review it:
+
+```text
 hostctl storage review --class worktree-build-output --config $C | jq .result.acknowledgement > sheet.json
 # In sheet.json: set "acknowledged": true on the candidates you approve,
 # and "acknowledged_by" to your name.
@@ -126,27 +145,22 @@ See [SPEC §9.2](SPEC.md#92-starter-storage-prescription-storage-init) and
 Leaving cleanup to a timer is a change to the rules file, made by you and
 reviewable as a diff:
 
-1. Give `hostctl` a way to know what is in use. Add a `claims_publisher`
-   member so `hostctl` watches local processes itself
-   ([how](docs/claims-authority-contract.md#the-built-in-process-publisher)),
-   or use the claims document an orchestrator already writes. Then name that
-   document in each worktree class's `active_claim`.
-2. Move the classes you trust from `"eligibility": "review"` to `"auto"`. The
-   example moves build output and caches, and keeps whole worktrees on
-   `review`, where none is removed, until you decide otherwise.
-3. Add a `supervisor` member with a schedule, then install and enable the
-   timer `hostctl` derives from it. Each step is a plan you apply. It is a
-   LaunchAgent on macOS and a systemd user timer on Linux. There is no daemon.
+1. Decide what tells `hostctl` a directory is in use. The starter already uses
+   `hostctl`'s own process observer
+   ([what it sees](docs/claims-authority-contract.md#the-built-in-process-publisher)).
+   If an orchestrator writes a claims document, name that document in each
+   worktree class's `active_claim` instead.
+2. Move the classes you trust from `"eligibility": "review"` to `"auto"`.
+3. Add a `supervisor` member with a schedule, then run the four `supervisor`
+   commands above again. They now install the cleanup timer beside the
+   publisher's. Each step is a plan you apply. There is no daemon.
 
-   ```text
-   hostctl supervisor plan --operation install --config $C | jq .result > install.json
-   hostctl supervisor apply --plan install.json --config $C
-   hostctl supervisor plan --operation enable --config $C | jq .result > enable.json
-   hostctl supervisor apply --plan enable.json --config $C
-   ```
-
-[Going unattended](docs/going-unattended.md) has the exact edits and commands,
-and [a complete example](docs/examples/storage-unattended/) of the result.
+There are two complete examples of the result.
+[One](docs/examples/storage-unattended/) moves build output and caches and
+keeps whole worktrees on `review`, where none is removed.
+[The other](docs/examples/storage-unattended-all/) also removes whole worktrees
+unattended, and says when that is safe.
+[Going unattended](docs/going-unattended.md) has the exact edits and commands.
 
 Each run is bounded by the item and byte ceilings in the rules file, and
 `hostctl storage doctor` reports when the host and the rules have drifted

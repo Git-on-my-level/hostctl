@@ -149,7 +149,7 @@ func TestStorageInitWritesTheStarterOnce(t *testing.T) {
 			t.Errorf("%s lost the host root: %v", action.Code, argv)
 		}
 	}
-	if strings.Join(codes, ",") != "next_config_lint,next_storage_plan" {
+	if strings.Join(codes, ",") != "next_config_lint,next_storage_publish_claims,next_claims_publisher_supervisor,next_storage_plan" {
 		t.Fatalf("next actions=%v", codes)
 	}
 	for _, class := range result.Classes {
@@ -354,8 +354,8 @@ func TestStorageInitInsideGitWarnsThatTheSourceIsDirty(t *testing.T) {
 	}
 	// A dirty source refuses every plan, so no plan is suggested.
 	for _, action := range envelope.NextActions {
-		if action.Code == "next_storage_plan" {
-			t.Fatalf("a dirty host root was told to plan: %+v", envelope.NextActions)
+		if action.Code != "next_config_lint" {
+			t.Fatalf("a dirty host root was told to do more than lint: %+v", envelope.NextActions)
 		}
 	}
 }

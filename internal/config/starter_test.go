@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,24 +21,26 @@ func starterExampleParams(goos string) StarterParams {
 	reviewed := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
 	if goos == "darwin" {
 		return StarterParams{
-			GOOS:          "darwin",
-			HostID:        "darwin:00000000-0000-0000-0000-000000000000",
-			Home:          "/Users/example",
-			CacheHome:     "/Users/example/Library/Caches",
-			DerivedData:   "/Users/example/Library/Developer/Xcode/DerivedData",
-			NPMHome:       "/Users/example/.npm",
-			WorktreeRoots: []string{"/Users/example/code"},
-			ReviewedAt:    reviewed,
+			GOOS:           "darwin",
+			HostID:         "darwin:00000000-0000-0000-0000-000000000000",
+			Home:           "/Users/example",
+			CacheHome:      "/Users/example/Library/Caches",
+			DerivedData:    "/Users/example/Library/Developer/Xcode/DerivedData",
+			NPMHome:        "/Users/example/.npm",
+			WorktreeRoots:  []string{"/Users/example/code"},
+			ClaimsDocument: "/Users/example/Library/Application Support/hostctl/claims/hostctl-claims.json",
+			ReviewedAt:     reviewed,
 		}
 	}
 	return StarterParams{
-		GOOS:          "linux",
-		HostID:        "linux:00000000000000000000000000000000",
-		Home:          "/home/example",
-		CacheHome:     "/home/example/.cache",
-		NPMHome:       "/home/example/.npm",
-		WorktreeRoots: []string{"/home/example/code"},
-		ReviewedAt:    reviewed,
+		GOOS:           "linux",
+		HostID:         "linux:00000000000000000000000000000000",
+		Home:           "/home/example",
+		CacheHome:      "/home/example/.cache",
+		NPMHome:        "/home/example/.npm",
+		WorktreeRoots:  []string{"/home/example/code"},
+		ClaimsDocument: "/home/example/.local/state/hostctl/claims/hostctl-claims.json",
+		ReviewedAt:     reviewed,
 	}
 }
 
@@ -106,8 +109,13 @@ func TestStarterIsReviewOnlyAndConservative(t *testing.T) {
 		if len(diagnostics) != 0 {
 			t.Fatalf("%s: decode: %+v", goos, diagnostics)
 		}
-		if storage.Supervisor != nil || storage.ClaimsPublisher != nil {
-			t.Fatalf("%s: the starter must not derive any scheduled unit", goos)
+		if storage.Supervisor != nil {
+			t.Fatalf("%s: the starter must not schedule cleanup", goos)
+		}
+		params := starterExampleParams(goos)
+		publisher := storage.ClaimsPublisher
+		if publisher == nil || publisher.Document != params.ClaimsDocument || strings.Join(publisher.CoverageRoots, "\n") != strings.Join(params.WorktreeRoots, "\n") {
+			t.Fatalf("%s: claims publisher=%+v; the starter publishes claims over exactly the worktree roots", goos, publisher)
 		}
 		want := map[string]bool{"worktree-build-output": true, "linked-worktrees": true, "tool-caches": true, "xcode-derived-data": goos == "darwin"}
 		for name, class := range storage.Classes {
@@ -126,8 +134,13 @@ func TestStarterIsReviewOnlyAndConservative(t *testing.T) {
 			if class.Coverage.AllowNoMatches == nil || class.Coverage.AllowNoMatches.ExpiresAt != storage.ValidUntil {
 				t.Errorf("%s: class %s no-match exception must expire with the prescription", goos, name)
 			}
-			if class.Judgment != nil || class.ActiveClaim != nil || len(class.DisposableMarkers) != 0 {
+			if class.Judgment != nil || len(class.DisposableMarkers) != 0 {
 				t.Errorf("%s: class %s widens admission beyond the shipped gates", goos, name)
+			}
+			worktreeClass := class.Handler == "worktree_reclaim" || class.Handler == "worktree_artifacts"
+			claimed := class.ActiveClaim != nil && class.ActiveClaim.AuthorityID == ProcessClaimsAuthorityID && class.ActiveClaim.Document == publisher.Document
+			if worktreeClass != claimed || (!worktreeClass && class.ActiveClaim != nil) {
+				t.Errorf("%s: class %s active_claim=%+v; exactly the worktree classes read the built-in publisher", goos, name, class.ActiveClaim)
 			}
 			if class.Destroy != nil && (class.Destroy.Salvage != "" || class.Destroy.IgnoredDisposal != "" || class.Destroy.IgnoredCopiesOf != "" || len(class.Destroy.IgnorableUntracked) != 0) {
 				t.Errorf("%s: class %s opts into a narrowed veto", goos, name)

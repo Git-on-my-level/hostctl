@@ -42,46 +42,43 @@ hostctl storage init --config ~/hostctl-host --root ~/code
 
 `--root` is a directory that holds your git checkouts and linked worktrees.
 Repeat the flag for each one. This writes `~/hostctl-host/storage/ephemeral.json`,
-where every class is `eligibility: review` and nothing is scheduled. The
+where every class is `eligibility: review` and no cleanup is scheduled. The
 classes are described in
 [`docs/examples/storage-starter`](examples/storage-starter/README.md).
 
-There is nothing to schedule yet:
+The starter already turns on the built-in claims publisher over the worktree
+roots, and the two worktree classes read it through `active_claim`. So the only
+unit there is to install at this point is the publisher's:
 
 ```text
-$ hostctl supervisor plan --operation install --config ~/hostctl-host | jq -c '{ok, errors}'
-{"ok":false,"errors":[{"code":"supervisor_unavailable","message":"supervisor artifacts could not be derived","details":{"error":"no supervisor schedule is prescribed"}}]}
+$ hostctl supervisor plan --operation install --config ~/hostctl-host | jq -c '{ok, artifacts: [.result.artifacts[].name]}'
+{"ok":true,"artifacts":["dev.hostctl.storage-claims"]}
 ```
+
+You can install it now with the commands in step 5, or leave it until the
+cleanup timer goes in beside it.
 
 ## 2. Opt in
 
 Opting in is an edit to the rules file, which you review like any other change.
 [`docs/examples/storage-unattended`](examples/storage-unattended/README.md) shows
 the result for an example home, and gives the reason for each class's setting.
-The edit makes four changes:
+The edit makes two changes:
 
 - adds a `supervisor` schedule. There is no `previous_authority`, because this
   host has no other cleanup scheduler. If yours has one, name it there instead;
-- adds the built-in claims publisher, covering the worktree roots;
-- makes the two worktree classes read the publisher's claims through
-  `active_claim`;
 - moves build output, tool caches and Xcode DerivedData to `auto`. Whole
   linked worktrees stay on `review`.
 
-This `jq` program makes those changes. Set `DOC` to an absolute path in a
-directory only you can read. On Linux, use
-`~/.local/state/hostctl/claims/hostctl-claims.json`.
+The claims publisher and the worktree classes' `active_claim` are already in
+the starter. This `jq` program makes the two changes:
 
 ```sh
 C=~/hostctl-host/storage/ephemeral.json
-DOC="$HOME/Library/Application Support/hostctl/claims/hostctl-claims.json"
-jq --arg doc "$DOC" '
+jq '
   .supervisor = {schedule: {hour: 4, minute: 15}}
-| .claims_publisher = {document: $doc, coverage_roots: [.classes["linked-worktrees"].roots[].path]}
 | .classes |= with_entries(if .key == "linked-worktrees" then . else
     (.value.eligibility = "auto" | .value.description |= sub(" Review only\\.$"; "")) end)
-| .classes["linked-worktrees"].active_claim = {authority_id: "hostctl-processes", document: $doc}
-| .classes["worktree-build-output"].active_claim = {authority_id: "hostctl-processes", document: $doc}
 ' "$C" > "$C.new" && mv "$C.new" "$C"
 ```
 
@@ -108,9 +105,10 @@ lost its place, and the built-in observer cannot see a paused session
 
 Promote the class when something stronger than the observer tells `hostctl`
 what is in use, such as an orchestrator that publishes claims when work starts
-and stops, or when 14 idle days is enough for how you work. Lint refuses `auto`
-on `linked-worktrees` without `active_claim`, which the edit above already
-added:
+and stops, or when 14 idle days is enough for how you work.
+[`docs/examples/storage-unattended-all`](examples/storage-unattended-all/README.md)
+is the result and says when it is safe. Lint refuses `auto` on
+`linked-worktrees` without `active_claim`, which the starter already carries:
 
 ```sh
 jq '.classes["linked-worktrees"] |= (.eligibility = "auto" | .description |= sub(" Review only\\.$"; ""))' \
@@ -242,19 +240,22 @@ The `disable` and `remove` plans name the same two units as `install`.
 and it never touches any other unit.
 
 Removing the units stops the timer, but the rules still say `auto`, so a manual
-`storage auto` would still act. Doctor will also keep reporting the missing
-publisher unit while `claims_publisher` is prescribed. To return to the starter
-behaviour completely, reverse the edit:
+`storage auto` would still act. To return to the starter rules, reverse the
+edit:
 
 ```sh
-jq 'del(.supervisor, .claims_publisher)
-  | .classes |= with_entries(.value.eligibility = "review" | del(.value.active_claim))' \
+jq 'del(.supervisor) | .classes |= with_entries(.value.eligibility = "review")' \
   "$C" > "$C.new" && mv "$C.new" "$C"
 ```
 
-After that, `config lint` passes and `storage doctor` reports no critical
-findings. The claims document and its `.observed` sidecar remain in `DOC`'s
-directory. Delete them by hand if you want them gone.
+After that, `config lint` passes. The starter still prescribes the claims
+publisher, so `storage doctor` keeps reporting its missing unit
+(`claims_publisher_unit_not_loaded`) and the worktree classes keep every
+candidate until the unit is installed again: run `install` and `enable` once
+more, and with no schedule they install the publisher alone. The claims
+document and its `.observed` sidecar stay in the publisher's state directory
+(`claims_publisher.document` in the rules file). Delete them by hand if you
+want them gone.
 
 ## What the observer cannot see
 

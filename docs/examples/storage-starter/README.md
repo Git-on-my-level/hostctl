@@ -30,7 +30,7 @@ host.
 
 Every class is `eligibility: review`. It honours a `DISK_SPACE_KEEP` file
 inside a candidate as a protect marker, and carries a no-match exception that
-expires with the prescription. Nothing is scheduled. Use `hostctl storage review
+expires with the prescription. No cleanup is scheduled. Use `hostctl storage review
 --class NAME` to issue an acknowledgement sheet for the candidates a plan holds,
 and `hostctl storage plan --acknowledgement PATH` to plan the ones you approve.
 
@@ -41,9 +41,21 @@ holds more than 5,000,000 entries, or when one candidate takes longer than 45
 seconds to evaluate. A linked worktree that large can be evaluated once it is
 smaller, for example after its build output is reclaimed.
 
+The starter declares hostctl's built-in process observer as its
+`claims_publisher` (SPEC §11.3.1), covering exactly the worktree roots, and
+both worktree classes read its document through `active_claim`. A candidate
+that a fresh document claims is kept. If the document is missing, stale, or
+does not cover the candidate, the candidate is kept too. So before the first
+review, publish the document (`hostctl storage publish-claims`), and to keep it
+fresh install the publisher's unit with `hostctl supervisor plan --operation
+install` and `--operation enable`. `storage init` prints both as next actions.
+It is the only unit the starter derives. The caches and DerivedData are outside
+the worktree roots and read no claims.
+
 Promoting a class to `auto` or adding a `supervisor` block is a deliberate
-edit you review like any other change to the prescription. An `auto` class that
-reclaims whole worktrees must also declare `active_claim` (SPEC §11.3).
+edit you review like any other change to the prescription.
 [`../storage-unattended/`](../storage-unattended/README.md) is this starter
-after that edit, with the reason for each class's eligibility, and
+after that edit with whole worktrees kept on `review`,
+[`../storage-unattended-all/`](../storage-unattended-all/README.md) is the same
+with whole worktrees removed unattended too, and
 [Going unattended](../../going-unattended.md) gives the commands.
