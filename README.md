@@ -111,7 +111,9 @@ reviewable as a diff:
    ([how](docs/claims-authority-contract.md#the-built-in-process-publisher)),
    or use the claims document an orchestrator already writes. Then name that
    document in each worktree class's `active_claim`.
-2. Move the classes you trust from `"eligibility": "review"` to `"auto"`.
+2. Move the classes you trust from `"eligibility": "review"` to `"auto"`. The
+   example moves build output and caches, and keeps whole worktrees on
+   `review` until you decide otherwise.
 3. Add a `supervisor` member with a schedule, then install the timer
    `hostctl` derives from it: `hostctl supervisor plan --operation install`,
    then `hostctl supervisor apply --plan PATH`. It is a LaunchAgent on macOS
