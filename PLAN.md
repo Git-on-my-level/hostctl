@@ -70,8 +70,9 @@ contract from being Darwin-shaped.
 - **M0L criterion 3.** Permission failure, symlink traversal, disappearing
   mounts, and probe timeout have unit fixtures but have not been provoked on a
   real host.
-- **M0 criteria 2–5 and M2 criteria as bundles.** Each is covered by tests in
-  `make ci`; none is yet a recorded real-host bundle.
+- **M0 criteria 2–5 and M2 criteria as bundles.** M0 criteria 2, 4, and 5 and
+  the M2 criteria are covered by tests in `make ci`; none is yet a recorded
+  real-host bundle. M0 criterion 3 has no check in this tree (see M0 below).
 - **M1.** The Host A recording disagrees on one artifact class (a prescription
   defect, see M1 below), and the Host B class comparison is not recorded. The v1
   storage schemas are not frozen until M1 is accepted.
@@ -107,7 +108,10 @@ agree; free and used bytes agree within tolerance. Two clauses are unmet and the
 bundle says so: growth rate is an explained disagreement (hostctl labels a short
 window `short_noisy`; the incumbent reports it as fact), and thresholds were
 compared by hand because the incumbent's JSON does not publish them.
-Criteria 2–5 are enforced by tests and not recorded as bundles.
+Criteria 2, 4, and 5 are enforced by tests and not recorded as bundles.
+Criterion 3 is unrecorded and untested here: its translation table named the
+private incumbent's findings and left this tree with the rest of the incumbent
+material.
 
 ## M0L — headless Linux contract check
 
