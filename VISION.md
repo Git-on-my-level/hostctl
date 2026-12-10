@@ -141,13 +141,15 @@ Two honest qualifications:
   example is usually describing that machine rather than a contract, and the
   constraint is what keeps the interface from being one implementation's shape
   wearing a costume.
-- **Recorded evidence is the exception, and it is unresolved.** Comparison
-  bundles under `docs/comparison/` are deliberately raw: they embed real command
-  lines, real absolute paths, and real incumbent tooling, because that rawness
-  is exactly what makes their digests independently checkable. Redacting them
-  weakens the evidence; publishing them exposes a home-directory layout and the
-  names of private tools. `SPEC.md` §14 records this as an open decision rather
-  than pretending the split is already clean.
+- **Recorded evidence is the exception, and it stays private.** Comparison
+  bundles are deliberately raw: they embed real command lines, real absolute
+  paths, and real incumbent tooling, because that rawness is exactly what makes
+  their digests independently checkable. Redacting them would weaken the
+  evidence, so a host's bundles live unredacted in its owner's private config
+  repository, recorded and re-verified with the public tooling here. This
+  repository's tree keeps only a synthetic worked example, and the earlier
+  history that held real recordings is private for the same reason
+  (`SPEC.md` §14.1).
 
 ## Neighbours
 

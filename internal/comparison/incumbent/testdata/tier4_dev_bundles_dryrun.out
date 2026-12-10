@@ -1,4 +1,4 @@
-[tier4 DRY RUN] root=/Users/dazheng/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h
+[tier4 DRY RUN] root=/Users/operator/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h
 Eligible identities: 0  reclaimable=0.0 B
 Would prune 0 crash snapshots; 0.0 B.
 DRY RUN ONLY - nothing deleted.

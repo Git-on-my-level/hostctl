@@ -1,6 +1,0 @@
-[tier4 DRY RUN] root=/Users/dazheng/Library/Application Support/Omi Dev Bundles keep=5 min_idle=48.0h
-Eligible identities: 0  reclaimable=0.0 B
-Would prune 0 crash snapshots; 0.0 B.
-DRY RUN ONLY - nothing deleted.
-Skipped: live-process=1, recent=4, stub-not-old-enough=18
-STATS	0	0	0		0	0

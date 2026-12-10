@@ -1,1 +1,0 @@
-{"authority":"systemd-creds","probe":"has-tpm2","result":"partial","available":false,"exit_code":19}

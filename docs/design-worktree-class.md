@@ -798,7 +798,8 @@ place that claim is tested rather than asserted.
   that rule is kept, not waived: every hostctl-only target in the recorded
   comparison must be individually attributable to the owner's stated rule,
   and the attribution belongs in a recorded decision document (the
-  artifact-names decision under `docs/comparison/` is the precedent — a
+  artifact-names decision kept with the host's comparison evidence is the
+  precedent — a
   deliberate divergence is recorded as one, never discovered at apply time).
   Until that bundle and decision exist, the whole-worktree class MUST remain
   `eligibility: review`. (§14.1.)

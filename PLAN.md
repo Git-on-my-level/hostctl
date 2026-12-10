@@ -28,8 +28,11 @@ mean a checked assertion in that bundle, not reviewer judgment from a terminal
 transcript.
 
 That bundle is a produced artifact, not a description: `make bundle RECIPE=...
-OUT=...` records one from a recipe committed beforehand, and `docs/comparison/`
-holds the recipes, the bundles, and the raw output their digests are taken over.
+OUT=...` records one from a recipe committed beforehand. Real-host recipes,
+bundles, and the raw output their digests are taken over live in the host
+owner's private config repository and are re-checked there with `make
+check-bundles BUNDLES=<dir>`; `docs/comparison/` holds the tooling's
+documentation and one synthetic worked example.
 `docs/comparison/README.md` explains the run procedure and why quiescence is
 gated structurally and per class rather than by demanding a byte-for-byte
 unchanged inventory, which no window on a working machine could satisfy.
@@ -37,8 +40,8 @@ unchanged inventory, which no window on a working machine could satisfy.
 ## Host roles
 
 This document names roles, not machines. Real host identifiers, absolute paths,
-and incumbent tool names appear only in recorded evidence under `docs/`, and the
-mapping from role to machine lives in the private prescription repository.
+and incumbent tool names appear only in recorded evidence, and the mapping from
+role to machine lives in the private prescription repository.
 The constraint is deliberate: a plan that reaches for one specific machine every
 time it needs an example tends to be describing that machine rather than a
 contract.
@@ -49,9 +52,10 @@ contract.
 | **Host B** | macOS, APFS | one config-driven reclaim tool with its own prescription file |
 | **Host L** | headless Linux, ext4 on LVM | none |
 
-File names under `docs/` still carry real host labels, because renaming recorded
-evidence would break the traceability that makes it evidence. Whether that
-subtree is published at all is an open decision (SPEC §14.1).
+Real-host comparison evidence keeps its real host labels, because renaming
+recorded evidence would break the traceability that makes it evidence. It is
+therefore kept in the host owner's private config repository rather than
+published here (SPEC §14.1).
 
 The two Mac incumbents are structurally different on purpose. Deriving the
 interface from both is what stops it from being either one's shape wearing a
@@ -113,8 +117,8 @@ M0 is accepted when all of the following are recorded on Host B:
 
 ### Recorded
 
-Criterion 1 is recorded as a bundle; see `docs/comparison/` for the bundle and
-its findings. Container identity, total capacity, and volume count agree; free
+Criterion 1 is recorded as a bundle, kept with its findings in Host B's private
+config repository. Container identity, total capacity, and volume count agree; free
 and used bytes differ by four allocation units against a tolerance fixed
 beforehand from a ten-sample calibration.
 
@@ -242,7 +246,8 @@ The v1 storage schemas freeze only after all five criteria pass.
 
 ### Recorded
 
-The Host A half of criterion 1 has been recorded once; see `docs/comparison/`.
+The Host A half of criterion 1 has been recorded once; the bundle is kept in
+Host A's private config repository.
 **It does not accept M1**, and two of the three reasons are about the criteria
 rather than the run.
 
@@ -253,9 +258,9 @@ rather than the run.
   exactly the path shape behind the motivating 2-of-76 incident. The coverage
   floors do not catch it, because the floor is satisfied by the names it does
   find. Acceptance is blocked until the prescription is corrected and the
-  comparison re-recorded. `docs/comparison/m4-air-artifact-names-decision.md`
-  records why the obvious widening is refused by hostctl and what has to be
-  decided instead.
+  comparison re-recorded. An artifact-names decision record, kept with Host A's
+  comparison evidence, says why the obvious widening is refused by hostctl and
+  what has to be decided instead.
 - The temp-directory class is indeterminate: it moved between the plan taken
   before the incumbent ran and the plan taken after. That is a measurement of
   the class, and it corroborates the revised M2 decision below.
@@ -637,8 +642,8 @@ root. `docs/design-bounded-auto-batches.md` holds the criterion checklist.
 
 Criteria 1, 2 and 5–7 landed with the shared supervisor interface. Golden and
 lifecycle tests cover the derived Darwin LaunchAgent and Linux systemd user
-timer/service; the real-host field comparison is recorded under
-`docs/comparison/m5-mbp-m4-supervisor-findings.md`. The live incumbent remains
+timer/service; the real-host field comparison is recorded with Host B's
+comparison evidence in its private config repository. The live incumbent remains
 loaded, so the refusal gate deliberately prevents enabling hostctl there.
 
 ### Two gaps this exposed

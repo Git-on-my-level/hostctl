@@ -1546,8 +1546,9 @@ independently written implementation's policy into this vocabulary and failing �
 either the prescription was refused, or a recorded comparison on a real host
 disagreed with the incumbent and the disagreement traced back to something this
 schema could not say. The evidence is in
-`docs/finding-scratch-class-overlap.md` and
-`docs/comparison/m5-mbp-m1-findings.md`.
+`docs/finding-scratch-class-overlap.md` and in the reference host's recorded
+comparison findings, which are kept with that host's other comparison evidence
+in its owner's private config repository (§14.1).
 
 | Member | Where | What it says |
 |---|---|---|
@@ -3617,15 +3618,35 @@ existing item's ACL claim.
 
 ## 14. Open questions
 
-1. **Publishing recorded evidence.** Comparison bundles are deliberately raw —
-   real command lines, real absolute paths, real incumbent tool names — because
-   that rawness is what makes their digests independently checkable by someone
-   who was not present. Redaction weakens the evidence; publication exposes a
-   private home-directory layout and the names of private tools. Options: keep
-   evidence in a private sibling repository and publish only findings and
-   digests; publish redacted bundles using the schema's existing `redactions`
-   field and accept weaker checkability; or publish in full. This must be decided
-   before the repository is made public, not after.
+1. **Publishing recorded evidence.** *Resolved for the tree; the history
+   condition below still binds publication.* Comparison bundles are
+   deliberately raw — real command lines, real absolute paths, real incumbent
+   tool names — because that rawness is what makes their digests independently
+   checkable by someone who was not present. Redaction would weaken that, so
+   real-host evidence is not redacted and not published here: each bundle, the
+   recipe it was recorded from and its raw sidecar live in the host owner's
+   private config repository, next to the prescriptions they exercised. The
+   evidence requirement is unchanged. No class claims parity with an incumbent
+   or platform authority without such a bundle, recorded with this repository's
+   public tooling (`make bundle`) from a recipe committed before the run, and
+   re-verified with the same checker (`make check-bundles BUNDLES=<dir>`). This
+   repository carries that tooling and one synthetic worked example recorded at
+   role paths in a disposable container, so the rule stays demonstrable and its
+   tests stay meaningful without publishing a real host's layout.
+
+   Removing the recordings from the tree does not remove them from history.
+   Commits before the removal still hold them, and some early recordings
+   captured credentials in process listings. That history is private for the
+   same reason the recordings are. A public copy of this repository MUST start
+   from a commit that has none of that history as an ancestor, and every commit
+   reachable in it MUST be scanned for credentials before it is first pushed
+   (`make check-publishable`).
+
+   Starting a public copy leaves this repository's history in place, and that
+   history is the only copy of the recordings. Any recording still relied on
+   as evidence MUST be copied into the private config repository, and
+   re-verified there with `make check-bundles BUNDLES=<dir>`, before this
+   repository's history is rewritten or the repository is deleted.
 
 2. **Protection provenance on cutover.** §11 states the two compatible shapes —
    a `protect` verb that writes a marker carrying reason and owner, or a

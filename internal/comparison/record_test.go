@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -509,14 +510,29 @@ func TestHostctlBinaryDoesNotLinkTheHarness(t *testing.T) {
 	// keeps this gate hermetic when CI copies a primary checkout into a container
 	// whose uid differs from the archive owner; Git otherwise refuses the copied
 	// repository as dubious before go list can report the dependency graph.
-	output, err := exec.Command(goTool, "list", "-buildvcs=false", "-deps", "hostctl/cmd/hostctl").CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list -deps hostctl/cmd/hostctl: %v\n%s", err, output)
+	// Derive both package paths from this package's own import path, so a
+	// module rename cannot turn the comparison below into one that never
+	// matches.
+	harnessPackage := reflect.TypeOf(Bundle{}).PkgPath()
+	module, found := strings.CutSuffix(harnessPackage, "/internal/comparison")
+	if !found {
+		t.Fatalf("harness package path %q does not end in /internal/comparison", harnessPackage)
 	}
+	binaryPackage := module + "/cmd/hostctl"
+	output, err := exec.Command(goTool, "list", "-buildvcs=false", "-deps", binaryPackage).CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps %s: %v\n%s", binaryPackage, err, output)
+	}
+	sawModule := false
 	for _, line := range strings.Split(string(output), "\n") {
-		if strings.TrimSpace(line) == "hostctl/internal/comparison" {
-			t.Fatal("cmd/hostctl links hostctl/internal/comparison: the tool being compared can write its own comparison bundle")
+		line = strings.TrimSpace(line)
+		sawModule = sawModule || strings.HasPrefix(line, module+"/")
+		if line == harnessPackage {
+			t.Fatalf("%s links %s: the tool being compared can write its own comparison bundle", binaryPackage, harnessPackage)
 		}
+	}
+	if !sawModule {
+		t.Fatalf("go list -deps %s named no package of module %s; the dependency graph was not observed", binaryPackage, module)
 	}
 }
 

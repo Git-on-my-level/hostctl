@@ -160,7 +160,7 @@ const (
 	// tolerance and an optional unit conversion.
 	StatusNumeric StatusFieldKind = "numeric"
 	// StatusCount compares how many members each side reports, not which.
-	// hostctl names volumes disk3s1, macctl names them "Macintosh HD"; the two
+	// hostctl names volumes disk3s1, an incumbent may name them "Macintosh HD"; the two
 	// vocabularies are not comparable as sets, and pretending otherwise would
 	// manufacture a disagreement out of naming. The entry records both actual
 	// collections next to the counts so a reader can see what was not compared.

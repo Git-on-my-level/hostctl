@@ -1,0 +1,90 @@
+{
+  "schema_version": "1.0",
+  "milestone": "M1",
+  "host_id": "darwin:00000000-0000-4000-8000-00000000000A",
+  "host_nick": "host-a",
+  "hostctl_binary": "/opt/hostctl/bin/hostctl",
+  "config_path": "/srv/host-config/hosts/host-a",
+  "quiescence": {
+    "basis": "Synthetic fixture with the shape of a recorded storage-class recipe: structural inventory must be unchanged across the window, and byte counters move on a live host, so they are declared volatile rather than treated as identity.",
+    "volatile_pointers": [
+      "/observed_at",
+      "/capacity/free_bytes",
+      "/capacity/used_bytes",
+      "/capacity/backing_pool/free_bytes",
+      "/devices/*/used_bytes"
+    ]
+  },
+  "free_space": {
+    "incumbent_argv": ["/opt/incumbent/bin/free-space-reporter", "free", "/srv/scratch"],
+    "incumbent_timeout_seconds": 60,
+    "tolerance_bytes": 88780816,
+    "tolerance_basis": "Synthetic: a measured allocation rate of 1479612 B/s over a 60 s maximum separation plus one 4096 B allocation unit, fixed before the recipe was committed."
+  },
+  "classes": [
+    {
+      "class": "worktree-artifacts",
+      "parser": "tier1_worktree_artifacts",
+      "incumbent_argv": ["/usr/bin/python3", "/opt/incumbent/reap_worktree_artifacts.py", "--stats"],
+      "incumbent_timeout_seconds": 900
+    },
+    {
+      "class": "worktrees",
+      "parser": "tier2_worktrees",
+      "incumbent_argv": ["/usr/bin/python3", "/opt/incumbent/reap_worktrees.py", "--stats"],
+      "incumbent_timeout_seconds": 900
+    },
+    {
+      "class": "scratch-tmp",
+      "parser": "tier3_scratch_tmp",
+      "incumbent_argv": ["/usr/bin/python3", "/opt/incumbent/reap_scratch_tmp.py", "--stats"],
+      "incumbent_timeout_seconds": 900
+    },
+    {
+      "class": "dev-bundles",
+      "parser": "tier4_dev_bundles",
+      "incumbent_argv": ["/usr/bin/python3", "/opt/incumbent/reap_dev_bundles.py", "--stats"],
+      "incumbent_timeout_seconds": 900
+    },
+    {
+      "class": "git-pack-garbage",
+      "parser": "git_count_objects_garbage",
+      "incumbent_argv": ["/usr/bin/git", "--git-dir=/srv/scratch/repo.git", "count-objects", "-v"],
+      "incumbent_timeout_seconds": 60
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "filesystem_snapshot",
+      "description": "a class root, immediate children with size and mtime",
+      "path": "/srv/scratch/tmp",
+      "method": "listing_digest",
+      "max_depth": 1
+    },
+    {
+      "kind": "filesystem_snapshot",
+      "description": "the prescription checkout: a read-only run must not touch it",
+      "path": "/srv/host-config",
+      "method": "listing_digest",
+      "max_depth": 3
+    },
+    {
+      "kind": "process_snapshot",
+      "description": "every running process, so an incumbent that started mid-window is visible",
+      "method": "command",
+      "argv": ["/bin/ps", "-Ao", "pid,ppid,comm"]
+    },
+    {
+      "kind": "launchd_domain",
+      "description": "the user launchd domain: the incumbent's scheduler must be unchanged by this run",
+      "method": "command",
+      "argv": ["/bin/launchctl", "list"]
+    },
+    {
+      "kind": "free_space",
+      "description": "the volume whose free space moves on this host, as the platform measures it",
+      "method": "command",
+      "argv": ["/bin/df", "-b", "/srv/scratch"]
+    }
+  ]
+}
