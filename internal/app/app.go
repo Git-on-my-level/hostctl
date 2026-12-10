@@ -1890,7 +1890,7 @@ func (a *App) Parse(args []string) (Request, error) {
 			"  global:        help | explain --code CODE | context | schema | version | doctor\n"+
 			"  install:       install check\n"+
 			"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n"+
-			"  storage:       storage {init | status | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n"+
+			"  storage:       storage {status | init | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n"+
 			"  secrets:       secrets {status | inventory | doctor | set | resolve}\n"+
 			"  packages:      packages {status | inventory | doctor}\n"+
 			"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n"+
