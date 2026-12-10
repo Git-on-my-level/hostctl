@@ -1,4 +1,4 @@
-# Fleet enrollment
+# Enrolling a host
 
 Enrollment installs the same `hostctl` binary everywhere and selects one
 reviewed prescription for the host. Machine-specific roots belong only in the
@@ -70,15 +70,15 @@ enrollment, plan and apply `config source schedule` with `install` then
 recorded remote and ref. It does not enroll, pull a binary, or reset a dirty or
 non-fast-forward checkout. Do not fold it into the storage-auto cutover.
 
-Do **not** copy Host B's cutover. Another Mac or Linux box needs its own
-`hosts/<name>/` file (`host_id`, roots, and if it will self-schedule, a
-`supervisor.previous_authority` that names *that* host's incumbent unit and
-plist/service path). `m4-air` and `pve1` can install the binary and init the
-config source today; they must not apply `supervisor … cutover` until that
-block exists and a recorded comparison on that host is honest. Linux
-`/var/tmp` stays refused for unattended apply.
+Do not copy another host's cutover. Each host needs its own `hosts/<name>/`
+file: its `host_id`, its roots, and, if it will self-schedule, a
+`supervisor.previous_authority` that names that host's own incumbent unit and
+its plist or service path. A host may install the binary and initialize the
+config source before that block exists. It must not apply `supervisor …
+cutover` until the block exists and a recorded comparison on that host is
+honest. Linux `/var/tmp` stays refused for unattended apply.
 
 For Linux, also run `make ci` in a Linux checkout or the repository's Linux CI
-container before enrollment. The existing `pve1` prescription demonstrates the
-`var-tmp-aged` shape; its refusal of `systemd-private-*` and `/proc`-observed
-in-use paths is part of the adapter contract, not host-specific policy.
+container before enrollment. A Linux `/var/tmp` class refuses
+`systemd-private-*` and `/proc`-observed in-use paths; that refusal is part of
+the adapter contract, not host-specific policy.

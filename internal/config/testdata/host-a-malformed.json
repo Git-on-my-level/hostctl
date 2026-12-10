@@ -26,7 +26,7 @@
         },
         "sub_actions": []
       },
-      "roots": [{ "path": "/Volumes/scratch/worktrees/omi", "max_depth": 2, "all_children": false, "exclude_names": [] }],
+      "roots": [{ "path": "/Volumes/scratch/worktrees/project", "max_depth": 2, "all_children": false, "exclude_names": [] }],
       "name_globs": [],
       "protect_markers": ["DISK_SPACE_KEEP"],
       "disposable_markers": [],
@@ -46,7 +46,7 @@
       "age": { "source": "self", "min_age_hours": 18, "exclude_globs": [] },
       "exact_pins": [],
       "coverage": { "min_discovered_items": 1, "min_matched_items": 0 },
-      "description": "Regenerable build output inside managed omi worktrees",
+      "description": "Regenerable build output inside managed project worktrees",
       "retention": { "keep_most_recent": 0, "size_floor_mib": 0, "below_floor_min_age_hours": 0 }
     },
     "scratch-tmp": {
@@ -72,11 +72,11 @@
         "discovery": { "mode": "bounded" },
         "sub_actions": [{
           "type": "prune_matching_descendants",
-          "relative_globs": ["users/*/backups/omi_corrupted_*.db", "users/*/backups/omi_prebucketreset_*.db"]
+          "relative_globs": ["users/*/backups/app_corrupted_*.db", "users/*/backups/app_prebucketreset_*.db"]
         }]
       },
-      "roots": [{ "path": "/Users/dazheng/Library/Application Support/Omi Dev Bundles", "max_depth": 1, "all_children": true, "exclude_names": [] }],
-      "name_globs": ["com.omi.*"],
+      "roots": [{ "path": "/Users/operator/Library/Application Support/Example Dev Bundles", "max_depth": 1, "all_children": true, "exclude_names": [] }],
+      "name_globs": ["com.example.*"],
       "protect_markers": ["DISK_SPACE_KEEP"],
       "disposable_markers": [],
       "sentinels": {},

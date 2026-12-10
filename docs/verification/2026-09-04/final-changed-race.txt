@@ -1,5 +1,0 @@
-Final claims, maintenance and workspace race regressions on Go 1.23.2; no os.Root shim.
-
-ok  	hostctl/internal/claims	1.028s
-ok  	hostctl/internal/maintenance	(cached)
-ok  	hostctl/internal/workspace	(cached)
