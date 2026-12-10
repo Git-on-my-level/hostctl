@@ -183,6 +183,12 @@ func CleanContext(ctx context.Context, path string, registration Registration, b
 }
 
 // PrivateStateContext never relaxes locks, paused operations, or private refs.
+//
+// Stashes are not probed. Git keeps them in the shared repository, so they
+// survive removal of a linked worktree. That is a fact about git, not a general
+// truth: SPEC §11.1 requires a VCS with worktree-local stashes to treat them as
+// blocking private state, and requires an adapter to report which case holds.
+// Nothing reports it in the capability projection yet.
 func PrivateStateContext(ctx context.Context, registration Registration) Answer {
 	if registration.AdminDir == "" {
 		return indeterminate("the worktree's administrative directory is unknown, so what removal would destroy cannot be enumerated")

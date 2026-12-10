@@ -24,7 +24,9 @@ var (
 // harnessBuild compiles the real CLI once per test run. A build failure fails
 // the test with the compiler's own words: a skip here once hid these tests on
 // every run that could not stamp version control details, which is every
-// container run. The binary reads no such details, so the build leaves them out.
+// container run. The build leaves them out. The only reader is the provenance
+// block of `version` and `install check`, which then reports its source as
+// unknown; no assertion here and no safety gate reads that block.
 func harnessBuild(t *testing.T) string {
 	t.Helper()
 	harnessBuildOnce.Do(func() {
