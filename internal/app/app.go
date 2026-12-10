@@ -219,6 +219,9 @@ type Request struct {
 	SecretRef        string
 	Overwrite        bool
 	Attended         bool
+	// Roots are the repeatable `--root DIR` arguments of `storage init`: the
+	// directories that hold git checkouts and linked worktrees.
+	Roots []string
 }
 
 // Run dispatches the request, preserves explicit follow-up selections, and
@@ -354,6 +357,8 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 		return a.runStorageJudge(request, source, envelope)
 	case "storage.publish-claims":
 		return a.runStoragePublishClaims(request, source, envelope)
+	case "storage.init":
+		return a.runStorageInit(request, envelope, now)
 	case "storage.preview":
 		return a.runStoragePreview(request, source, envelope)
 	case "storage.auto":
@@ -1801,6 +1806,11 @@ func (a *App) Parse(args []string) (Request, error) {
 				return Request{}, fmt.Errorf("--attended may be specified once")
 			}
 			request.Attended = true
+		case "--root":
+			if !hasValue || value == "" {
+				return Request{}, fmt.Errorf("--root requires one directory")
+			}
+			request.Roots = append(request.Roots, value)
 		default:
 			// The table declares a flag this parser has no field for. A test
 			// keeps the two in step; at run time the argv is refused.
@@ -1945,7 +1955,15 @@ func (a *App) Parse(args []string) (Request, error) {
 		return Request{}, fmt.Errorf("--remote and --ref are valid only for config source init")
 	}
 	if request.Plan && !grammar.allowsAs(command, "--plan", aritySwitch) {
-		return Request{}, fmt.Errorf("--plan is valid only for config source init and update")
+		return Request{}, fmt.Errorf("--plan is valid only for config source init, config source update and storage init")
+	}
+	// storage init writes a new host root, so the directory is named, never
+	// inferred, and it needs at least one place where worktrees live.
+	if grammar.requires(command, "--root") && (request.ConfigPath == "" || len(request.Roots) == 0) {
+		return Request{}, fmt.Errorf("%s requires --config DIR and at least one --root DIR", words)
+	}
+	if len(request.Roots) != 0 && !grammar.allows(command, "--root") {
+		return Request{}, fmt.Errorf("--root is valid only for storage init")
 	}
 	// Not grammar.allows: the table does not list --config for `help` or
 	// `explain`, but Parse has always accepted it there. Only the config source
@@ -1977,7 +1995,7 @@ const usageText = "usage: hostctl [--config DIR] [--output json|text] <command>\
 	"  global:        help | explain --code CODE | context | schema | version | doctor\n" +
 	"  install:       install check\n" +
 	"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n" +
-	"  storage:       storage {status | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n" +
+	"  storage:       storage {status | init | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n" +
 	"  secrets:       secrets {status | inventory | doctor | set | resolve}\n" +
 	"  packages:      packages {status | inventory | doctor}\n" +
 	"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n" +

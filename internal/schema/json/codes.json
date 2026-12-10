@@ -213,6 +213,46 @@
       "meaning": "next storage judge",
       "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
     },
+    "next_storage_init": {
+      "kind": "next_action",
+      "meaning": "Suggested next command: write the starter storage prescription that storage init --plan just reported.",
+      "remediation": "Run the argv in details.argv: `hostctl storage init --root <dir> --config <dir>`, then validate and plan against it."
+    },
+    "storage_init_host_id_unavailable": {
+      "kind": "error",
+      "meaning": "storage init refused because the live host id could not be verified, and a prescription must bind it.",
+      "remediation": "Run `hostctl context` to see why host identity is unavailable; init writes nothing until it can bind the probed host id."
+    },
+    "storage_init_config_dir_invalid": {
+      "kind": "error",
+      "meaning": "storage init refused its --config target: it does not exist, is not a directory, could not be resolved, or lies inside the managed config-source checkout.",
+      "remediation": "Create the directory yourself (init never creates a host root) or name a different one; edit a managed source in its authoring repository, never in the cached checkout."
+    },
+    "storage_init_prescription_exists": {
+      "kind": "error",
+      "meaning": "storage init refused because the host root already holds a storage prescription (ephemeral.json, .yaml or .yml), its presence could not be ruled out, or one appeared before publication. Nothing was overwritten.",
+      "remediation": "Edit the existing prescription instead, or pass --config for an empty host root. Init never overwrites or merges."
+    },
+    "storage_init_root_invalid": {
+      "kind": "error",
+      "meaning": "storage init refused a --root: it does not exist, is not a directory, is the home directory or one of its ancestors, or the home directory itself could not be resolved.",
+      "remediation": "Pass each directory that holds your git checkouts and linked worktrees, for example the folder you clone into, not your whole home directory."
+    },
+    "storage_init_starter_invalid": {
+      "kind": "error",
+      "meaning": "storage init could not render a starter prescription the storage validator accepts for these roots on this platform; details carry the validator diagnostics.",
+      "remediation": "Correct the problem named by the diagnostics in the error details, then run init again."
+    },
+    "storage_init_write_failed": {
+      "kind": "error",
+      "meaning": "storage init could not write or publish the starter prescription; no prescription was published.",
+      "remediation": "Check permissions and free space on the host root named in details.path, remove any stray .ephemeral.json.init-* temporary file, and run init again."
+    },
+    "storage_init_commit_required": {
+      "kind": "warning",
+      "meaning": "storage init wrote the starter into a host root inside a Git repository, which now has uncommitted changes; a dirty source never authorises a plan.",
+      "remediation": "Review and commit the new storage/ephemeral.json, then run hostctl storage plan --config <dir>."
+    },
     "next_storage_publish_claims": {
       "kind": "next_action",
       "meaning": "Publish a fresh built-in claims document now.",
@@ -1346,7 +1386,7 @@
     },
     "next_config_lint": {
       "kind": "next_action",
-      "meaning": "Suggested next command: validate the prescription document off-host, because the config source is not ready and the reason may be in the document rather than in the checkout.",
+      "meaning": "Suggested next command: validate the prescription document off-host, because the config source is not ready and the reason may be in the document rather than in the checkout, or because storage init has just written a new host root.",
       "remediation": "Run the argv in details.argv: `hostctl config lint --config <dir>`."
     },
     "next_config_source_init": {

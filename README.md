@@ -33,6 +33,28 @@ that migration is complete.
   supervisor units that invoke `hostctl`, as a scheduled one-shot with no
   resident daemon — and touches no unit it did not derive.
 
+## First run
+
+A host does not need a config repository to start. Name an existing, empty
+host root and the directories that hold your checkouts and worktrees:
+
+```text
+mkdir -p ~/.config/hostctl
+hostctl storage init --config ~/.config/hostctl --root ~/code --plan   # show the document
+hostctl storage init --config ~/.config/hostctl --root ~/code          # write it
+hostctl config lint --config ~/.config/hostctl
+hostctl storage plan --config ~/.config/hostctl
+```
+
+The starter (`storage/ephemeral.json`) is reviewable data. It is bound to this
+host and valid for 90 days. Its classes are build output inside worktrees, whole
+linked worktrees, re-creatable tool caches and, on macOS, Xcode DerivedData.
+Every class is review-only and nothing is scheduled. A plan therefore
+proposes nothing until you acknowledge candidates with `storage review`. Init
+never overwrites an existing prescription. See
+[SPEC §9.2](SPEC.md#92-starter-storage-prescription-storage-init) and
+[the committed examples](docs/examples/storage-starter/).
+
 `hostctl` pairs with [`agentctl`](https://github.com/Git-on-my-level/agentctl),
 which owns what agent work is running while `hostctl` owns what the machine is.
 The two share a shape — typed CLI, behaviour in the binary, specifics in a
@@ -107,6 +129,7 @@ hostctl capabilities secrets [--require capability.constraint=JSON]
 hostctl capabilities packages [--require capability.constraint=JSON]
 hostctl capabilities managed-files [--require capability.constraint=JSON]
 hostctl capabilities services [--require capability.constraint=JSON]
+hostctl storage init --config DIR --root DIR [--root DIR]... [--plan]
 hostctl storage status
 hostctl storage inventory [--matched-set]
 hostctl storage doctor

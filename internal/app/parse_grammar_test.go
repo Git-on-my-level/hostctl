@@ -177,7 +177,7 @@ func flagArgs(grammar *parseGrammar, command, flag string) []string {
 	values := map[string]string{
 		"--config": "/cfg", "--require": "class_plan.status=supported", "--class": "cache", "--remote": "/r.git",
 		"--ref": "main", "--topic": "storage", "--code": "usage_error", "--plan": "/p.json", "--operation": "install",
-		"--acknowledgement": "/ack.json", "--owner": "agent", "--bytes": "1024", "--output": "json",
+		"--acknowledgement": "/ack.json", "--owner": "agent", "--bytes": "1024", "--output": "json", "--root": "/code",
 	}
 	switch grammar.arity[flag] {
 	case aritySwitch:
@@ -260,7 +260,8 @@ func TestParseRefusalsNameTheContractCommands(t *testing.T) {
 		{flag: "--plan", arity: arityValue, argv: []string{"config", "source", "schedule", "plan", "--operation", "apply", "--plan", "x"}},
 		{flag: "--operation", argv: []string{"version", "--operation", "x"}},
 		{flag: "--dry-run", argv: []string{"version", "--dry-run"}},
-		{flag: "--plan", arity: aritySwitch, argv: []string{"version", "--plan"}, named: []string{"config.source.init", "config.source.update"}},
+		{flag: "--plan", arity: aritySwitch, argv: []string{"version", "--plan"}},
+		{flag: "--root", argv: []string{"version", "--root", "x"}},
 		{flag: "--topic", argv: []string{"version", "--topic", "x"}},
 		{flag: "--code", argv: []string{"version", "--code", "x"}},
 	}

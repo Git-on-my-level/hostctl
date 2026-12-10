@@ -978,6 +978,69 @@ their new fields remain optional in the bundled v1 result schemas so recorded
 older envelopes retain their meaning. Tests enforce their presence on current
 results on macOS and Linux.
 
+### 9.2 Starter storage prescription (`storage init`)
+
+A host with no config repository has nothing for `plan` to evaluate. `storage
+init --config DIR --root DIR [--root DIR]... [--plan]` is the on-ramp: it writes
+one reviewable storage prescription into an existing host root so that
+`config lint`, `storage doctor` and `storage plan` can run immediately. It adds
+no resolution path. The written root is selected exactly like any other, by
+an explicit `--config`, and a host with a managed source or pointer keeps it.
+The full config repository remains the full-power path; the starter is a file
+in the same layout, to be committed, edited and eventually moved into one.
+
+The starter is data rendered from host facts the binary can observe: the probed
+host id, the account's canonical home and cache directories, and the `--root`
+directories the caller names as holding git checkouts and linked worktrees.
+It is conservative by construction:
+
+- Every class is `eligibility: review`. The starter can plan no action until a
+  person acknowledges specific candidates (§11). It declares no `supervisor`
+  and no `claims_publisher`, so nothing is scheduled and `auto` has nothing
+  to act on.
+- Every class uses only shipped gates, honours the protect marker
+  `DISK_SPACE_KEEP`, and opts into no narrowed veto: no judgment, salvage,
+  ignored-content disposal, merged-work proof or disposable marker. Whole
+  linked worktrees require plain containment of HEAD in a ref advertised by the
+  `origin` remote.
+- Coverage floors are unknown on a new host, so each class carries an
+  `allow_no_matches` exception whose reason says so and which expires with the
+  prescription. The validity window is 90 days, after which the prescription
+  is `stale` and plans refuse until a person reviews it.
+- Classes: build output (`node_modules`, `.next`, `target`, `.build`) inside
+  worktrees, each beside its regenerating manifest and required to be
+  git-ignored with no tracked content; whole linked worktrees; tool caches
+  that their tools re-create on demand; and, on macOS, Xcode DerivedData. Cache
+  roots are `optional`, so an absent cache is not a coverage failure.
+- Every class is aged by the newest change anywhere inside the candidate
+  (`age.source: recursive`), because a file written deep in a tree does not
+  refresh the tree's own timestamp. The walk reads every entry of a candidate
+  that holds up to 5,000,000 of them, within the per-candidate evaluation
+  deadline. A candidate too large or too slow to read completely is never
+  planned from a partial age (§11.0).
+
+Init MUST NOT overwrite. Any existing storage prescription name (`.json`,
+`.yaml`, `.yml`) in any form refuses with `storage_init_prescription_exists`,
+and so does an inspection error. Publication writes a private temporary file
+beside the target, re-checks that no prescription name has appeared, and
+publishes with a hard link that fails rather than replace a file. Init does not
+create the host root, does not initialise Git, and refuses the managed
+config-source cache, a root that is the home directory or one of its ancestors,
+a missing root, and roots for which the storage validator rejects the rendered
+document. The home directory and its ancestors are recognised by file identity,
+so another spelling of the same directory on a volume that ignores case is
+refused too. The document is validated by the same decoder and validator runtime
+loading uses before anything is written. A host with no verifiable host id
+refuses. A root inside a Git repository is left dirty with a warning, because
+a dirty source never authorises a plan; `next_storage_plan` is offered only
+when the written root is `ready`.
+
+`--plan` is `read_only`, writes nothing, and returns the exact document and its
+digest. Without `--plan` the command is `local_operational_write`. Exit `0` on
+success, `2` on any refusal, and `5` when the write itself fails. The committed
+examples under `docs/examples/storage-starter/` are the starter rendered for
+fixed example facts, and a test fails when they drift from the renderer.
+
 ## 10. Prescription expressiveness
 
 This section resolves what was the leading open question of this design, now
@@ -1657,6 +1720,18 @@ checkout's `.git/modules/.../index` is the case that forced this, since Git
 touches it on its own schedule and it is not evidence the surrounding build
 tree is in use. Exclusions apply to age only. The measured size always covers
 every entry, because every one of those bytes is still reclaimed.
+
+An age read from a candidate's contents (`recursive` and `recursive_excluding`)
+MUST come from every entry that is not excluded. An age taken from part of a
+tree can be older than the newest change in it, which would make a tree in use
+look idle. The walk therefore continues to the directory-unit measurement bound
+of 5,000,000 entries, not the 100,000-entry bound that applies to a walk that
+reads size alone, so every candidate the planner can size was aged completely.
+A candidate above the entry bound, or one whose walk exceeds the per-candidate
+evaluation deadline, is withheld as indeterminate in planning and refused at
+the apply recheck, whatever its handler. No plan may carry an action whose age
+came from a partial walk. A `self` age is read from the directory alone, so
+there an incomplete walk leaves only the size unknown.
 
 The first two exist so that disjointness can be *stated*. Two classes claiming
 one root are a prescription defect that config validation must reject (§6), and
@@ -3958,7 +4033,11 @@ candidate directory's own mtime, without inspecting descendant mtimes or ctime.
 Candidate size at this admission stage is the directory inode's apparent size,
 a lower bound, not a recursively measured reclaim estimate. Plan and apply retain
 their bounded directory-unit accounting; entry-count overflow remains accounting
-incompleteness and does not veto deletion. Registered linked worktrees still use
+incompleteness and does not veto deletion. With any other `age.source` the age
+of a whole worktree comes from a walk of its contents, and that walk MUST reach
+every entry (§11.0): a worktree with more than 5,000,000 entries is withheld
+as indeterminate in planning and refused at apply. Registered linked worktrees
+still use
 `git worktree remove --` without force. Verified unregistered leftovers bypass
 origin containment and use one directory-unit removal; all other gates remain.
 
