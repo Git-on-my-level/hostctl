@@ -79,9 +79,9 @@ func TestPortableIgnoredAdmissionUsesNativeGitAndPrimaryCopies(t *testing.T) {
 	if v := a.ProbeWorktreeIgnoredContent(context.Background(), filepath.Join(root, "absent"), false); v.Safe || v.Code != "worktree_registration_indeterminate" {
 		t.Fatalf("missing native authority admitted: %+v", v)
 	}
-	// Read support cannot silently promote Linux's unsupported mutation.
+	// The admission reader's assurance stays visible in the projection.
 	cap := a.Capabilities(nil, nil, time.Now())["worktree_reclaim"]
-	if cap.Executable || cap.Status != "unavailable" || cap.Constraints["ignored_content_admission"].Basis != "implementation" {
-		t.Fatalf("reader promoted unsupported Linux mutation or hid assurance: %+v", cap)
+	if cap.Constraints["ignored_content_admission"].Basis != "implementation" {
+		t.Fatalf("projection hid ignored-content admission assurance: %+v", cap)
 	}
 }

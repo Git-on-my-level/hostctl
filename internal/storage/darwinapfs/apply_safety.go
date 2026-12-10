@@ -170,7 +170,9 @@ type applyToolState struct {
 
 var errApplyToolProbePartial = errors.New("apply tool probe partial")
 
-func executableToolProbe(ctx context.Context, path string) error {
+// ExecutableToolProbe proves path is a regular executable file this process
+// may execute, without running it.
+func ExecutableToolProbe(ctx context.Context, path string) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -223,22 +225,36 @@ func (a *Adapter) probeApplyTools() applyToolState {
 
 func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 	capability := a.applyCapability(now)
-	capability.Constraints["registered_worktree_probe"] = constraint(map[string]any{
+	for name, value := range WorktreeReclaimConstraints() {
+		capability.Constraints[name] = value
+	}
+	return capability
+}
+
+// WorktreeReclaimConstraints describes the destroy-scope gates this package
+// implements on top of the platform open-handle probe. Every gate it names is
+// Git, filesystem, and claims logic with no platform dependency, so an adapter
+// that reuses those gates through OpenHandleProbe reports the same constraints.
+// The evidence identifiers keep their historical darwin- prefix: they name the
+// implementation, which is shared, not the platform that runs it.
+func WorktreeReclaimConstraints() map[string]contract.Constraint {
+	constraints := map[string]contract.Constraint{}
+	constraints["registered_worktree_probe"] = constraint(map[string]any{
 		"mechanism":    "git_worktree_list_porcelain_exact_path",
 		"failure_mode": "closed",
 	}, "implementation", "darwin-git-worktree-registry@1", "guarantee")
-	capability.Constraints["worktree_state_apply_recheck"] = constraint(map[string]any{
+	constraints["worktree_state_apply_recheck"] = constraint(map[string]any{
 		"facts":        []string{"tracked_changes", "untracked_content", "paused_operation", "worktree_private_refs"},
 		"failure_mode": "closed",
 	}, "implementation", "darwin-git-worktree-apply-recheck@1", "guarantee")
-	capability.Constraints["active_claim_apply_recheck"] = constraint(map[string]any{
+	constraints["active_claim_apply_recheck"] = constraint(map[string]any{
 		"protocol":              "claims-v1",
 		"read_scope":            "per_candidate_and_again_after_salvage_before_mutation",
 		"admission":             "fresh_covering_unclaimed_answer",
 		"coordination_required": false,
 		"failure_mode":          "closed",
 	}, "implementation", "hostctl-claims-apply-recheck@3", "guarantee")
-	capability.Constraints["reclaim_recoverability"] = constraint(map[string]any{
+	constraints["reclaim_recoverability"] = constraint(map[string]any{
 		"delivered_removal":      "live_delivery_proof_verified_permanent_HEAD_pin_native_HEAD_lock_non_force_git_remove",
 		"artifact_recovery":      "verified_bundle_rooted_inode_archive_before_non_force_removal",
 		"final_local_gates":      "ignored_content_credentials_handles_cwd_after_archival_and_fsync_no_following_remote_IO",
@@ -251,7 +267,7 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"failure_mode":           "closed_or_reported_native_mutation_uncertainty",
 	}, "implementation", "hostctl-pinned-nonforce-reclaim@3", "guarantee")
 
-	capability.Constraints["ignored_copies_of_primary"] = constraint(map[string]any{
+	constraints["ignored_copies_of_primary"] = constraint(map[string]any{
 		"opt_in":          "destroy.ignored_copies_of: primary_worktree",
 		"reference":       "verified_primary_checkout_of_the_shared_repository",
 		"regular_files":   "sha256_equal_at_same_relative_path_max_256_MiB_context_bounded_streaming",
@@ -262,7 +278,7 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"missing_primary": "waives_nothing",
 		"failure_mode":    "closed",
 	}, "implementation", "darwin-ignored-copies-of-primary@2", "guarantee")
-	capability.Constraints["ignored_salvage"] = constraint(map[string]any{
+	constraints["ignored_salvage"] = constraint(map[string]any{
 		"opt_in":              "destroy.salvage_ignored_with_patch_salvage",
 		"default_max_bytes":   256 << 20,
 		"max_bytes_parameter": "destroy.salvage_ignored_max_bytes",
@@ -273,7 +289,7 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"final_gate":          "fresh_ignored_selection_then_published_ignored_size_sha256_and_root_bundle_identity_reverification_immediately_before_removal",
 		"failure_mode":        "closed",
 	}, "implementation", "hostctl-ignored-salvage@3", "guarantee")
-	capability.Constraints["ignored_disposal"] = constraint(map[string]any{
+	constraints["ignored_disposal"] = constraint(map[string]any{
 		"opt_in":        "destroy.ignored_disposal: credentials_and_symlinks",
 		"scope":         "whole_worktree_all_roots_explicitly_ephemeral",
 		"content":       "ignored_credential_marker_regular_files_and_ignored_symlinks",
@@ -283,8 +299,8 @@ func (a *Adapter) worktreeReclaimCapability(now time.Time) contract.Capability {
 		"special_files": "refused",
 		"failure_mode":  "closed",
 	}, "implementation", "hostctl-ignored-disposal@1", "guarantee")
-	capability.Constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
-	return capability
+	constraints["judgment_admission"] = constraint(map[string]any{"protocol": "judgment-v1", "remote_verification": "external_publisher", "local_state_binding": "HEAD_status_inode_mtime", "removal": "git_worktree_remove_without_force", "non_vcs_gates": "mandatory"}, "implementation", "hostctl-judgment-v1", "guarantee")
+	return constraints
 }
 
 func (a *Adapter) applyCapability(now time.Time) contract.Capability {
@@ -322,7 +338,7 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 	impl := func(value any, evidence string) contract.Constraint {
 		return constraint(value, "implementation", evidence, "guarantee")
 	}
-	return map[string]contract.Constraint{
+	constraints := map[string]contract.Constraint{
 		"target_identity":     impl("lstat_device_inode", "darwin-apfs-target-identity@2"),
 		"filesystem_boundary": impl("lstat_device", "darwin-apfs-filesystem-boundary@2"),
 		"open_handle_probe": impl(map[string]any{
@@ -331,6 +347,23 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 			"directory_scope": "whole_subtree",
 			"failure_mode":    "closed",
 		}, "darwin-lsof-open-handle@2"),
+		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
+		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
+	}
+	for name, value := range GitContentProbeConstraints() {
+		constraints[name] = value
+	}
+	return constraints
+}
+
+// GitContentProbeConstraints describes the platform-neutral tracked- and
+// ignored-content apply gates. See WorktreeReclaimConstraints for why the
+// evidence identifiers keep their darwin- prefix.
+func GitContentProbeConstraints() map[string]contract.Constraint {
+	impl := func(value any, evidence string) contract.Constraint {
+		return constraint(value, "implementation", evidence, "guarantee")
+	}
+	return map[string]contract.Constraint{
 		"tracked_content_probe": impl(map[string]any{
 			"mechanism":    "git_ls-files_literal_pathspec_nul",
 			"scope":        "exact_path_or_whole_subtree",
@@ -346,8 +379,6 @@ func applyBaselineConstraints() map[string]contract.Constraint {
 			"generated_fixture_proofs": "exact_candidate_relative_path_sha256_regular_file_max_64_KiB_no_symlink_components",
 			"failure_mode":             "closed",
 		}, "darwin-git-ignored-content@9"),
-		"reclaim_recoverability": impl("unlink_no_rollback", "darwin-unlink@1"),
-		"lock_coverage":          impl("exclusive_preprovisioned_nonblocking_class_lock", "hostctl-storage-exclusive-flock@1"),
 	}
 }
 
@@ -746,6 +777,16 @@ func (a *Adapter) probeOpenHandlesContext(parent context.Context, path string, d
 }
 
 func (a *Adapter) probeOpenHandlesWithContext(ctx context.Context, path string, directory bool) model.ApplySafety {
+	if a.OpenHandleProbe != nil {
+		if ctx.Err() != nil {
+			return unsafeApply("open_handle_probe_timeout", "open-handle probe did not start before its deadline")
+		}
+		verdict := a.OpenHandleProbe(ctx, path, directory)
+		if verdict.Safe && ctx.Err() != nil {
+			return unsafeApply("open_handle_probe_timeout", "open-handle probe did not complete before its deadline")
+		}
+		return verdict
+	}
 	if a.ApplyRunner == nil {
 		return unsafeApply("open_handle_tool_missing", "the apply probe runner is unavailable")
 	}

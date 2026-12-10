@@ -72,6 +72,10 @@ structured output is what a fleet observer reads.
 contract gets earned.
 
 Status: the contract kernel is implemented for Darwin/APFS and Linux filesystems.
+Storage reclaim runs on both: plain trees, build output inside a worktree, and
+whole linked worktrees pass the same apply gates on macOS and Linux, which
+differ only in how open files are found (`lsof` on macOS, `/proc` on Linux).
+The Linux real-host comparison recording is still owed (see PLAN.md M2L).
 `storage`, derived `supervisor` units, `packages`, `managed-files`, retained
 native `services`, and the headed/headless `secrets` class are implemented.
 Secrets values never have a CLI get surface: status and
