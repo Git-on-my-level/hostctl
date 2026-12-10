@@ -3377,6 +3377,16 @@ class while it can still observe an enabled incumbent unit prescribed as that
 class's previous authority, and reversing a cutover MUST be a supported,
 recorded operation rather than a manual repair.
 
+The previous authority is a prescribed host fact, and it is optional. A
+prescription that names none declares that this host has no earlier scheduler
+for the class: install and enable are the whole path, and `cutover` and
+`reverse` are refused at planning because there is nothing to displace or
+restore. An absent previous authority is the prescription's statement, not
+`hostctl`'s observation — `hostctl` does not scan the host for other schedulers
+it might recognise, so a host that does run one MUST name it, or two actors can
+own the class. A previous authority that is present MUST name both the unit and
+its absolute unit path; a partial one is invalid rather than read as absent.
+
 A reversal is the same ordering run backward: disable and verify-inactive
 `hostctl`'s unit, then re-enable the incumbent's, so the never-two-owners
 invariant holds in both directions and the unmanaged gap falls between the
