@@ -114,10 +114,12 @@ reviewable as a diff:
 2. Move the classes you trust from `"eligibility": "review"` to `"auto"`. The
    example moves build output and caches, and keeps whole worktrees on
    `review` until you decide otherwise.
-3. Add a `supervisor` member with a schedule, then install the timer
-   `hostctl` derives from it: `hostctl supervisor plan --operation install`,
-   then `hostctl supervisor apply --plan PATH`. It is a LaunchAgent on macOS
-   and a systemd user timer on Linux. There is no daemon.
+3. Add a `supervisor` member with a schedule, then install and enable the
+   timer `hostctl` derives from it. Each step is a plan you apply:
+   `hostctl supervisor plan --operation install`, then
+   `hostctl supervisor apply --plan PATH`, and the same pair with
+   `--operation enable`. It is a LaunchAgent on macOS and a systemd user timer
+   on Linux. There is no daemon.
 
 [Going unattended](docs/going-unattended.md) has the exact edits and commands,
 and [a complete example](docs/examples/storage-unattended/) of the result.
@@ -262,5 +264,6 @@ and system-scope supervisor installation.
 `make test-fast` runs the Go suite without its slowest tests, for a quick
 answer while you work. `make check` runs the full suite with the linters, and
 `make ci` adds the suite inside a Linux container. `make hooks` installs the
-pre-push hook that runs them. [CONTRIBUTING.md](CONTRIBUTING.md) covers the workflow for a change,
-and [SECURITY.md](SECURITY.md) how to report a vulnerability.
+pre-push hook that runs them. [CONTRIBUTING.md](CONTRIBUTING.md) covers the
+workflow for a change, and [SECURITY.md](SECURITY.md) how to report a
+vulnerability.
