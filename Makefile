@@ -1,4 +1,4 @@
-.PHONY: check check-doc-links build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles example-bundle check-secrets check-publishable ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
+.PHONY: check check-doc-links build build-linux fmt-check vet staticcheck test test-scripts test-race test-linux conformance bundle check-bundles example-bundle check-secrets check-publishable ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
 
 GO ?= go
 # A loaded host has measured 648s in internal/app; retain a finite per-package
@@ -28,7 +28,7 @@ build:
 	GOOS=darwin GOARCH=arm64 $(GO_RUN) build ./cmd/hostctl
 
 # The fast pre-push gates, available as a single local check.
-check: fmt-check vet test test-scripts check-secrets check-doc-links
+check: fmt-check vet staticcheck test test-scripts check-secrets check-doc-links
 
 build-linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -o $${TMPDIR:-/tmp}/hostctl-linux-amd64 ./cmd/hostctl
@@ -38,6 +38,18 @@ fmt-check:
 
 vet:
 	$(GO_RUN) vet ./...
+
+# The linter is built once for this machine and then reads the tree as each
+# supported platform, because build tags hide files from either one alone.
+# The version is pinned so a new release cannot turn the gate red by itself.
+STATICCHECK_VERSION ?= v0.8.2
+staticcheck:
+	@bin="$$(cd "$${TMPDIR:-/tmp}" && pwd -P)/hostctl-tools/staticcheck-$(STATICCHECK_VERSION)" && \
+		{ test -x "$$bin/staticcheck" || GOBIN="$$bin" $(GO_RUN) install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION); } && \
+		for os in darwin linux; do \
+			echo "staticcheck GOOS=$$os"; \
+			env -u GOROOT GOOS=$$os GOCACHE="$${TMPDIR:-/tmp}/hostctl-go-cache" "$$bin/staticcheck" ./... || exit 1; \
+		done
 
 test:
 	@echo "Go test per-package timeout: $(TEST_TIMEOUT)"
@@ -137,7 +149,7 @@ test-linux:
 # ci-darwin is every gate this machine can check by itself. ci adds the Linux
 # run, because a tool that claims to work on a fleet has to be tested on more
 # than one of its members.
-ci-darwin: fmt-check build build-linux vet test test-scripts test-race check-bundles check-secrets check-doc-links
+ci-darwin: fmt-check build build-linux vet staticcheck test test-scripts test-race check-bundles check-secrets check-doc-links
 
 ci: ci-darwin test-linux
 

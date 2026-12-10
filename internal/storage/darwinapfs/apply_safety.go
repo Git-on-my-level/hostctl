@@ -681,15 +681,6 @@ func (a *Adapter) ProbeWorktreeIgnoredContent(parent context.Context, path strin
 	return a.probeWorktreeIgnoredAdmission(parent, path, ignoredCopiesOfPrimary)
 }
 
-// ProbeNativeWorktreeIgnoredContent shares the native Git/filesystem reader
-// across platforms. Its policy helpers historically live in this package, but
-// this path initializes only the Git runner and deadline, without the platform
-// constructor, Darwin tools, or mutation. Admission is not full removal safety.
-func ProbeNativeWorktreeIgnoredContent(parent context.Context, path string, ignoredCopiesOfPrimary bool) model.ApplySafety {
-	reader := &Adapter{ApplyRunner: ExecApplyProbeRunner{}, Timeout: 30 * time.Second}
-	return reader.probeWorktreeIgnoredAdmission(parent, path, ignoredCopiesOfPrimary)
-}
-
 func (a *Adapter) probeWorktreeIgnoredAdmission(parent context.Context, path string, ignoredCopiesOfPrimary bool) model.ApplySafety {
 	if parent == nil {
 		parent = context.Background()
@@ -865,10 +856,6 @@ func swiftBuildCache(path string) bool {
 	return ok
 }
 
-func (a *Adapter) gitRepository(path string, directory bool) (string, model.ApplySafety) {
-	return a.gitRepositoryContext(context.Background(), path, directory)
-}
-
 func (a *Adapter) gitRepositoryContext(ctx context.Context, path string, directory bool) (string, model.ApplySafety) {
 	if a.ApplyRunner == nil {
 		return "", unsafeApply("git_tool_missing", "the apply probe runner is unavailable")
@@ -897,10 +884,6 @@ func (a *Adapter) gitRepositoryContext(ctx context.Context, path string, directo
 	return filepath.Clean(repo), model.ApplySafety{Safe: true}
 }
 
-func confirmNoGitAuthority(start string) model.ApplySafety {
-	return confirmNoGitAuthorityContext(context.Background(), start)
-}
-
 func confirmNoGitAuthorityContext(ctx context.Context, start string) model.ApplySafety {
 	current := filepath.Clean(start)
 	for {
@@ -927,10 +910,6 @@ func confirmNoGitAuthorityContext(ctx context.Context, start string) model.Apply
 	}
 }
 
-func (a *Adapter) gitPaths(repo, rel string, args ...string) ([]string, model.ApplySafety) {
-	return a.gitPathsContext(context.Background(), repo, rel, args...)
-}
-
 func (a *Adapter) gitPathsContext(ctx context.Context, repo, rel string, args ...string) ([]string, model.ApplySafety) {
 	out, verdict := a.runGitContext(ctx, repo, append([]string{"--literal-pathspecs"}, args...)...)
 	if !verdict.Safe {
@@ -945,12 +924,6 @@ func (a *Adapter) gitPathsContext(ctx context.Context, repo, rel string, args ..
 	}
 	sort.Strings(paths)
 	return paths, model.ApplySafety{Safe: true, Detail: rel}
-}
-
-func (a *Adapter) runGit(directory string, args ...string) (ApplyProbeOutput, model.ApplySafety) {
-	ctx, cancel := a.probeContext()
-	defer cancel()
-	return a.runGitWithContext(ctx, directory, args...)
 }
 
 func (a *Adapter) runGitContext(parent context.Context, directory string, args ...string) (ApplyProbeOutput, model.ApplySafety) {
@@ -1920,10 +1893,6 @@ func dependencyTreePath(path string) bool {
 		}
 	}
 	return false
-}
-
-func credentialMarker(path string) string {
-	return credentialMarkerWithDependencyPolicy(path, false)
 }
 
 // packagedNodeModulesDotenv is node_modules/<pkg>/.env (dotenv-cli ships one),

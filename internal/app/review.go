@@ -104,6 +104,27 @@ func declaredGates(class config.Class) []string {
 	return gates
 }
 
+// classesAwaitingReview names the classes whose candidates passed every gate
+// and are held only for a person, and for which this run was shown no sheet.
+// A class with a presented sheet is left out: its owner has already answered,
+// and what they did not approve was declined, not overlooked.
+func classesAwaitingReview(reports map[string]storageeval.Report, presented map[string]review.Document) []string {
+	var names []string
+	for name, report := range reports {
+		if _, answered := presented[name]; answered {
+			continue
+		}
+		for _, candidate := range report.Retained {
+			if candidate.Reason == "eligibility_review" {
+				names = append(names, name)
+				break
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 // retainedByGate is the other half of the sheet: what was *not* offered for
 // review, and which gate held it. Without it, "33 matched, 8 to review" is the
 // riddle storage inventory --matched-set already had to answer once.

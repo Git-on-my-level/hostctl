@@ -380,7 +380,7 @@ func projectReferences(references []referenceDocument) ([]ClaimedReference, erro
 		if err := ValidateDataPath(reference.Path); err != nil {
 			return nil, errors.New("receipt reference path is not an absolute data path")
 		}
-		out = append(out, ClaimedReference{Role: reference.Role, Path: reference.Path})
+		out = append(out, ClaimedReference(reference))
 	}
 	return out, nil
 }

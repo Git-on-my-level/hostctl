@@ -1456,24 +1456,6 @@ func provisionRuntimeInodes(t *testing.T, lockPath, journalPath, planDigest stri
 	}
 }
 
-// actOnlyBytes recomputes the reclaim total the way the summary must: the
-// planned size of the act actions, and nothing else.
-func actOnlyBytes(t *testing.T, result applyResult) int64 {
-	t.Helper()
-	total := int64(0)
-	for _, action := range result.Actions {
-		if action.Decision != "act" {
-			continue
-		}
-		info, err := os.Lstat(action.Path)
-		if err != nil {
-			t.Fatalf("act action %s could not be sized: %v", action.Path, err)
-		}
-		total += info.Size()
-	}
-	return total
-}
-
 func blockerListed(blockers []string, want string) bool {
 	for _, blocker := range blockers {
 		if blocker == want {
