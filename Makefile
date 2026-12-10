@@ -1,4 +1,4 @@
-.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles example-bundle check-secrets check-publishable ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
+.PHONY: check check-doc-links build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles example-bundle check-secrets check-publishable ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
 
 GO ?= go
 # A loaded host has measured 648s in internal/app; retain a finite per-package
@@ -28,7 +28,7 @@ build:
 	GOOS=darwin GOARCH=arm64 $(GO_RUN) build ./cmd/hostctl
 
 # The fast pre-push gates, available as a single local check.
-check: fmt-check vet test test-scripts check-secrets
+check: fmt-check vet test test-scripts check-secrets check-doc-links
 
 build-linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -o $${TMPDIR:-/tmp}/hostctl-linux-amd64 ./cmd/hostctl
@@ -54,6 +54,12 @@ test-fast:
 
 test-scripts:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"
+
+# Fails when a relative Markdown link points at a file that does not exist.
+# test-scripts also runs it over the tree, so the pre-push hook and the Linux
+# container suite enforce it without a separate step.
+check-doc-links:
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_doc_links.py
 
 test-race:
 	@echo "Go race test per-package timeout: $(TEST_TIMEOUT)"
@@ -131,7 +137,7 @@ test-linux:
 # ci-darwin is every gate this machine can check by itself. ci adds the Linux
 # run, because a tool that claims to work on a fleet has to be tested on more
 # than one of its members.
-ci-darwin: fmt-check build build-linux vet test test-scripts test-race check-bundles check-secrets
+ci-darwin: fmt-check build build-linux vet test test-scripts test-race check-bundles check-secrets check-doc-links
 
 ci: ci-darwin test-linux
 

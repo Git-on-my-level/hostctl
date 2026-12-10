@@ -1,8 +1,0 @@
-make fmt-check test-scripts. Separately bash -n scripts/install.sh returned exit 0.
-
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"
-......
-----------------------------------------------------------------------
-Ran 6 tests in 3.006s
-
-OK
