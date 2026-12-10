@@ -15,12 +15,12 @@ func TestBundledSchemasAreJSONObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The count includes the judgment-v1 document, storage judge result, storage
-	// preview result, services diagnostics, application-readiness receipt and
-	// observation, service orientation, and non-storage capability result
-	// schemas, plus shared judgment publisher quota state and the two
-	// retained-recovery review exchange documents.
-	if len(paths) != 67 {
-		t.Fatalf("bundled document count=%d want=67", len(paths))
+	// publish-claims result, storage preview result, services diagnostics,
+	// application-readiness receipt and observation, service orientation, and
+	// non-storage capability result schemas, plus shared judgment publisher
+	// quota state and the two retained-recovery review exchange documents.
+	if len(paths) != 68 {
+		t.Fatalf("bundled document count=%d want=68", len(paths))
 	}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hostctl/storage-publish-claims/1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["document", "authority_id", "published", "ttl_seconds", "linger_seconds", "coverage_roots", "claims", "running", "lingering", "observation", "coordination"],
+  "properties": {
+    "document": {"type": "string", "pattern": "^/"},
+    "authority_id": {"const": "hostctl-processes"},
+    "published": {"type": "boolean", "description": "true only when a complete observation was written; false leaves the previous document untouched"},
+    "generated_at": {"type": "string", "format": "date-time", "description": "the instant the observation began, which the document declares as its freshness origin"},
+    "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 3600},
+    "linger_seconds": {"type": "integer", "minimum": 0},
+    "coverage_roots": {"type": "array", "items": {"type": "string", "pattern": "^/"}},
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "holder", "state"],
+        "properties": {
+          "path": {"type": "string", "pattern": "^/"},
+          "holder": {"type": "string", "minLength": 1},
+          "state": {"enum": ["running", "recently_observed"]}
+        }
+      }
+    },
+    "running": {"type": "integer", "minimum": 0},
+    "lingering": {"type": "integer", "minimum": 0},
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["listed", "inspected", "exited", "not_visible"],
+      "properties": {
+        "listed": {"type": "integer", "minimum": 0},
+        "inspected": {"type": "integer", "minimum": 0},
+        "exited": {"type": "integer", "minimum": 0},
+        "not_visible": {"type": "integer", "minimum": 0, "description": "processes of another user, or otherwise unreadable to this user, that could not be claimed"}
+      }
+    },
+    "coordination": {"const": "not_attested", "description": "a process observer cannot attest the start/release storage-lock protocol"}
+  }
+}

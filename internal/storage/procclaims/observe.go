@@ -1,0 +1,207 @@
+package procclaims
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"hostctl/internal/boundedfs"
+)
+
+// Observed is one live process and every absolute path it was seen to use:
+// its working directory, its root when chrooted, and the explicit build
+// destinations the apply-time check also recognises. Paths are clean and
+// deduplicated; a build path appears both as written and resolved.
+type Observed struct {
+	PID   int      `json:"pid"`
+	Paths []string `json:"paths"`
+}
+
+// Observation is one complete pass over the process table. A pass that could
+// not be completed is an error, never an Observation with fewer processes.
+type Observation struct {
+	Processes []Observed `json:"processes"`
+	// Listed counts every process entry the table reported.
+	Listed int `json:"listed"`
+	// Inspected counts processes whose paths were fully read.
+	Inspected int `json:"inspected"`
+	// Exited counts processes that disappeared between listing and reading.
+	Exited int `json:"exited"`
+	// NotVisible counts processes owned by another user (or made
+	// non-dumpable) whose working directory this caller may not read. They
+	// are outside what the observer can claim, not evidence of absence.
+	NotVisible int `json:"not_visible"`
+}
+
+// errOtherUser marks a permission failure on a process this caller does not
+// own. It is the only read failure an observation may skip.
+var errOtherUser = errors.New("process belongs to another user")
+
+func (p process) observedPaths() ([]string, error) {
+	if !filepath.IsAbs(p.cwd) {
+		return nil, errors.New("process working directory is not absolute")
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(path string) {
+		if !filepath.IsAbs(path) {
+			return
+		}
+		path = filepath.Clean(path)
+		if !seen[path] {
+			seen[path] = true
+			out = append(out, path)
+		}
+	}
+	add(p.cwd)
+	add(strings.TrimSuffix(p.cwd, " (deleted)"))
+	if p.root != "" && p.root != "/" {
+		add(strings.TrimSuffix(p.root, " (deleted)"))
+	}
+	for _, value := range p.buildPaths() {
+		add(value)
+		resolved, err := resolvePath(value)
+		if err != nil {
+			return nil, errors.New("explicit build path could not be resolved")
+		}
+		add(resolved)
+	}
+	if p.envRedacted && len(p.argv) > 0 && cargoTool(filepath.Base(p.argv[0])) {
+		return nil, errors.New("Cargo process environment is redacted")
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ObserveProcFS reads every process under procRoot (normally /proc). euid is
+// the caller's effective uid; root must be able to read every process.
+//
+// Fail-closed: a listing error, an unreadable own-user process, or a context
+// deadline aborts the whole observation. A process that vanished mid-read is
+// skipped only after its directory is confirmed gone or it is a zombie.
+func ObserveProcFS(ctx context.Context, procRoot string, euid int) (Observation, error) {
+	obs := Observation{Processes: []Observed{}}
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return obs, fmt.Errorf("could not list %s: %w", procRoot, err)
+	}
+	if len(entries) > boundedfs.MaxEntries {
+		return obs, errors.New("process list exceeds the read limit")
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return obs, err
+		}
+		pid, convErr := strconv.Atoi(entry.Name())
+		if convErr != nil || pid <= 0 || !entry.IsDir() {
+			continue
+		}
+		obs.Listed++
+		pidDir := filepath.Join(procRoot, entry.Name())
+		observed, err := observeProcFSPID(pidDir, euid)
+		switch {
+		case err == nil:
+			obs.Inspected++
+			observed.PID = pid
+			obs.Processes = append(obs.Processes, observed)
+		case errors.Is(err, errVanished):
+			obs.Exited++
+		case errors.Is(err, errOtherUser):
+			obs.NotVisible++
+		default:
+			return obs, metadataError(pid, err)
+		}
+	}
+	return obs, ctx.Err()
+}
+
+var errVanished = errors.New("process exited")
+
+func observeProcFSPID(pidDir string, euid int) (Observed, error) {
+	classify := func(err error) error {
+		// procfs reports a non-dumpable process as owned by root, so this
+		// also covers the caller's own non-dumpable processes.
+		if errors.Is(err, fs.ErrPermission) && euid != 0 {
+			if owner, ownerErr := procFSOwner(pidDir); ownerErr == nil && owner != euid {
+				return errOtherUser
+			}
+		}
+		if gone, verifyErr := procFSGone(pidDir); verifyErr != nil {
+			return verifyErr
+		} else if gone {
+			return errVanished
+		}
+		return err
+	}
+	cwd, err := os.Readlink(filepath.Join(pidDir, "cwd"))
+	if err != nil {
+		return Observed{}, classify(err)
+	}
+	root, err := os.Readlink(filepath.Join(pidDir, "root"))
+	if err != nil {
+		return Observed{}, classify(err)
+	}
+	args, err := readMetadata(filepath.Join(pidDir, "cmdline"))
+	if err != nil {
+		return Observed{}, classify(err)
+	}
+	argv, err := splitMetadata(args)
+	if err != nil {
+		return Observed{}, err
+	}
+	rawEnv, err := readMetadata(filepath.Join(pidDir, "environ"))
+	if err != nil {
+		return Observed{}, classify(err)
+	}
+	env, err := cargoEnv(rawEnv)
+	if err != nil {
+		return Observed{}, err
+	}
+	// Kernel threads have no argv and no environment; that is not redaction.
+	p := process{cwd: cwd, root: root, argv: argv, env: env}
+	paths, err := p.observedPaths()
+	if err != nil {
+		return Observed{}, err
+	}
+	return Observed{Paths: paths}, nil
+}
+
+// procFSGone reports whether the process no longer exists or is a zombie,
+// whose links read as absent although its directory remains.
+func procFSGone(pidDir string) (bool, error) {
+	stat, err := os.ReadFile(filepath.Join(pidDir, "stat"))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// The state follows the parenthesised command name, which may itself
+	// contain spaces and parentheses.
+	end := bytes.LastIndexByte(stat, ')')
+	if end < 0 || end+2 >= len(stat) {
+		return false, errors.New("process stat record is malformed")
+	}
+	state := stat[end+2]
+	return state == 'Z' || state == 'X', nil
+}
+
+func procFSOwner(pidDir string) (int, error) {
+	info, err := os.Lstat(pidDir)
+	if err != nil {
+		return 0, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, errors.New("process owner unavailable")
+	}
+	return int(st.Uid), nil
+}

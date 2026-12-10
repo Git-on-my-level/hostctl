@@ -10,8 +10,9 @@ import (
 const maxProcMetadata = 8 << 20
 
 // ProcFSClaims extends the adapter's existing traversal of /proc. The caller
-// has already read this PID's cwd and verifies any disappearance.
-func ProcFSClaims(pidDir, cwd, target string) (bool, error) {
+// has already read this PID's cwd and verifies any disappearance. targets are
+// the candidate's Spellings.
+func ProcFSClaims(pidDir, cwd string, targets []string) (bool, error) {
 	args, err := readMetadata(filepath.Join(pidDir, "cmdline"))
 	if err != nil {
 		return false, err
@@ -31,10 +32,10 @@ func ProcFSClaims(pidDir, cwd, target string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if target == "" { // Capability admission verifies metadata visibility only.
+	if len(targets) == 0 { // Capability admission verifies metadata visibility only.
 		return false, nil
 	}
-	return (process{cwd: cwd, argv: argv, env: env}).claims(target)
+	return (process{cwd: cwd, argv: argv, env: env}).claims(targets)
 }
 
 func readMetadata(path string) ([]byte, error) {

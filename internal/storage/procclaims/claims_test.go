@@ -42,7 +42,7 @@ func TestBuildClaims(t *testing.T) {
 		{name: "unrelated program", cwd: parent, argv: []string{"echo", "-C", "checkout"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			claim, err := (process{cwd: test.cwd, argv: test.argv, env: test.env}).claims(target)
+			claim, err := (process{cwd: test.cwd, argv: test.argv, env: test.env}).claims([]string{target})
 			if err != nil || claim != test.claim {
 				t.Fatalf("claimed=%t want %t, error=%v", claim, test.claim, err)
 			}
@@ -52,26 +52,26 @@ func TestBuildClaims(t *testing.T) {
 
 func TestIncompleteMetadataCannotClearClaim(t *testing.T) {
 	p := process{cwd: "relative-or-missing", argv: []string{"cargo"}}
-	if claim, err := p.claims("/work/checkout"); claim || err == nil {
+	if claim, err := p.claims([]string{"/work/checkout"}); claim || err == nil {
 		t.Fatalf("claimed=%t error=%v", claim, err)
 	}
 	proc := t.TempDir()
 	if err := os.WriteFile(filepath.Join(proc, "cmdline"), []byte("cargo\x00"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if claim, err := ProcFSClaims(proc, "/work", "/work/checkout"); claim || !errors.Is(err, os.ErrNotExist) {
+	if claim, err := ProcFSClaims(proc, "/work", []string{"/work/checkout"}); claim || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unreadable environment: claimed=%t error=%v", claim, err)
 	}
 	if err := os.WriteFile(filepath.Join(proc, "environ"), []byte("CARGO_TARGET_DIR=checkout/target\x00"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if claim, err := ProcFSClaims(proc, "/work", "/work/checkout"); !claim || err != nil {
+	if claim, err := ProcFSClaims(proc, "/work", []string{"/work/checkout"}); !claim || err != nil {
 		t.Fatalf("environment claim: claimed=%t error=%v", claim, err)
 	}
 	if err := os.WriteFile(filepath.Join(proc, "cmdline"), []byte("cargo\x00--manifest-path"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if claim, err := ProcFSClaims(proc, "/work", "/work/checkout"); claim || err == nil {
+	if claim, err := ProcFSClaims(proc, "/work", []string{"/work/checkout"}); claim || err == nil {
 		t.Fatalf("truncated argv: claimed=%t error=%v", claim, err)
 	}
 }

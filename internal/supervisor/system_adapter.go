@@ -188,6 +188,11 @@ func (s *systemAdapter) matchDerived(spec config.Supervisor, paths Paths, artifa
 	if err == nil && artifactsIdentityEqual(artifacts, judgmentArtifacts(judge)) {
 		return true, ""
 	}
+	// The claims publisher unit is derived from its own claims spec, which
+	// the composing adapter passes here unchanged.
+	if claims, err := DeriveSystemStorage(s.goos, spec, paths, s.owner); err == nil && artifactsIdentityEqual(artifacts, claimsArtifacts(claims)) {
+		return true, ""
+	}
 	source, err := DeriveSystemConfigSource(s.goos, paths, s.owner)
 	if err == nil && artifactsIdentityEqual(artifacts, source) {
 		return true, ""

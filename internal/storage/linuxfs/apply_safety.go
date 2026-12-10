@@ -17,6 +17,7 @@ import (
 	"hostctl/internal/contract"
 	"hostctl/internal/storage/darwinapfs"
 	"hostctl/internal/storage/model"
+	"hostctl/internal/storage/procclaims"
 	"hostctl/internal/vcs/gittool"
 )
 
@@ -71,7 +72,13 @@ func unsafeApply(code, detail string) model.ApplySafety {
 }
 
 func (a *Adapter) probeOpenHandles(path string) model.ApplySafety {
-	handle, err := a.scanProcessReferences(filepath.Clean(path))
+	// The kernel reports resolved paths, so a candidate below a symlinked
+	// directory is compared in its resolved spelling as well as the planned one.
+	targets, err := procclaims.Spellings(path)
+	if err != nil {
+		return unsafeApply("open_handle_probe_failed", err.Error())
+	}
+	handle, err := a.scanProcessReferences(targets)
 	if err != nil {
 		var probeErr *procProbeError
 		if errors.As(err, &probeErr) && probeErr.permission {
@@ -98,20 +105,21 @@ type processReferenceScanResult struct {
 }
 
 // scanProcessReferences takes one bounded snapshot of /proc's numeric entries
-// and inspects each entry exactly once. An empty target performs the same scan
-// for capability admission without comparing link destinations.
+// and inspects each entry exactly once. targets are the candidate's spellings;
+// none performs the same scan for capability admission without comparing link
+// destinations.
 //
 // A process that disappears during the scan is ordinary procfs churn and may be
 // skipped. A process that still exists but denies or omits cwd/root/fd state is
 // different: the adapter did not look, so the scan fails closed.
-func (a *Adapter) scanProcessReferences(target string) (string, error) {
+func (a *Adapter) scanProcessReferences(targets []string) (string, error) {
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
 	results := make(chan processReferenceScanResult, 1)
 	go func() {
-		detail, err := a.scanProcessReferencesSync(target, timeout)
+		detail, err := a.scanProcessReferencesSync(targets, timeout)
 		results <- processReferenceScanResult{detail: detail, err: err}
 	}()
 	timer := time.NewTimer(timeout)
@@ -124,7 +132,7 @@ func (a *Adapter) scanProcessReferences(target string) (string, error) {
 	}
 }
 
-func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration) (string, error) {
+func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Duration) (string, error) {
 	deadline := a.probeNow().Add(timeout)
 	checkDeadline := func(scope string) error {
 		if !a.probeNow().Before(deadline) {
@@ -183,7 +191,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 			if suffix == "cwd" {
 				cwd = resolved
 			}
-			if target != "" && pathCoversTarget(resolved, target) {
+			if procclaims.Covers(targets, resolved) {
 				return "a process cwd or root is at or below the exact target", nil
 			}
 		}
@@ -240,7 +248,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 				}
 				return "", newProcProbeError(fmt.Sprintf("could not inspect process fd %s: %v", link, linkErr), linkErr)
 			}
-			if target != "" && pathCoversTarget(resolved, target) {
+			if procclaims.Covers(targets, resolved) {
 				return "a process has an open file descriptor at or below the exact target", nil
 			}
 		}
@@ -267,11 +275,11 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 			}
 			return "", newProcProbeError(fmt.Sprintf("could not read process mappings at %s: %v", mapsPath, mapsErr), mapsErr)
 		}
-		if target != "" && mappingsCoverTarget(maps, target) {
+		if mappingsCoverTarget(maps, targets) {
 			return "a process has a file mapped into memory at or below the exact target", nil
 		}
 		if a.processClaims != nil {
-			claimed, err := a.processClaims(pidDir, cwd, target)
+			claimed, err := a.processClaims(pidDir, cwd, targets)
 			if deadlineErr := checkDeadline(pidDir); deadlineErr != nil {
 				return "", deadlineErr
 			}
@@ -285,7 +293,7 @@ func (a *Adapter) scanProcessReferencesSync(target string, timeout time.Duration
 				}
 				return "", newProcProbeError(fmt.Sprintf("could not verify process metadata at %s: %v", pidDir, err), err)
 			}
-			if target != "" && claimed {
+			if len(targets) != 0 && claimed {
 				return "a process working directory or explicit build target is at or below the exact target", nil
 			}
 		}
@@ -458,16 +466,6 @@ func newProcProbeError(detail string, err error) error {
 	return &procProbeError{permission: os.IsPermission(err), detail: detail}
 }
 
-func pathCoversTarget(resolved, target string) bool {
-	resolved = filepath.Clean(resolved)
-	target = filepath.Clean(target)
-	if resolved == target {
-		return true
-	}
-	prefix := target + string(filepath.Separator)
-	return strings.HasPrefix(resolved, prefix)
-}
-
 // applyCapabilities projects class_apply and worktree_reclaim. Both depend on
 // the same two facts: the system Git the shared gates execute is a usable
 // executable, and a complete /proc scan is possible for this process. Either
@@ -496,7 +494,7 @@ func (a *Adapter) applyCapabilities(probed, valid string) (contract.Capability, 
 		status, state, evidence = "unavailable", "failed", toolEvidence+"-"+reason
 	}
 	if status == "supported" {
-		if _, err := a.scanProcessReferences(""); err != nil {
+		if _, err := a.scanProcessReferences(nil); err != nil {
 			unknown := contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
 			applyConstraints["open_handle_probe"], worktreeConstraints["open_handle_probe"] = unknown, unknown
 			status, state, reason, evidence = "unavailable", "failed", "proc_visibility_incomplete", "linux-proc-open-handle@5"
@@ -575,12 +573,12 @@ func (a *Adapter) readProcFile(path string) ([]byte, error) {
 }
 
 // mappingsCoverTarget reports whether any file-backed mapping in a
-// /proc/<pid>/maps table is at or below target. Each line is
+// /proc/<pid>/maps table is at or below one of the candidate's spellings. Each line is
 // "address perms offset dev inode [pathname]"; the kernel escapes a newline in
 // the pathname as \012 and appends " (deleted)" to an unlinked file. Both the
 // raw and the unescaped, suffix-stripped forms are compared, so neither
 // decoration can hide a match.
-func mappingsCoverTarget(maps []byte, target string) bool {
+func mappingsCoverTarget(maps []byte, targets []string) bool {
 	for _, line := range strings.Split(string(maps), "\n") {
 		path, ok := mappingPath(line)
 		if !ok {
@@ -588,7 +586,7 @@ func mappingsCoverTarget(maps []byte, target string) bool {
 		}
 		candidates := []string{path, strings.ReplaceAll(path, `\012`, "\n")}
 		for _, candidate := range candidates {
-			if pathCoversTarget(candidate, target) || pathCoversTarget(strings.TrimSuffix(candidate, " (deleted)"), target) {
+			if procclaims.Covers(targets, candidate) || procclaims.Covers(targets, strings.TrimSuffix(candidate, " (deleted)")) {
 				return true
 			}
 		}

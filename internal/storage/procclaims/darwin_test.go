@@ -44,6 +44,44 @@ func TestDarwinProcessBuildEnvironment(t *testing.T) {
 	}
 }
 
+// The kernel reports a working directory with its symbolic links resolved. A
+// candidate reached through a linked directory must still find the process.
+func TestDarwinScanSeesALiveCwdThroughASymlinkedAncestor(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(base, "srv", "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "srv"), filepath.Join(base, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sleep", "30")
+	cmd.Dir = project
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	candidate := filepath.Join(base, "alias", "project")
+	var claim bool
+	for range 50 { // the child may not have changed directory yet
+		if claim, err = ScanDarwin(ctx, candidate); claim || err != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !claim || err != nil {
+		t.Fatalf("process in %s missed for %s: claim=%t err=%v", project, candidate, claim, err)
+	}
+	if claim, err := ScanDarwin(ctx, filepath.Join(base, "alias", "other")); claim || err != nil {
+		t.Fatalf("sibling claim=%t err=%v", claim, err)
+	}
+}
+
 func TestDarwinTruncatedArgs(t *testing.T) {
 	args := binary.NativeEndian.AppendUint32(nil, 2)
 	args = append(args, "/bin/cargo\x00\x00cargo\x00build"...)
@@ -67,7 +105,7 @@ func TestDarwinRedactedCargoEnvironmentFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.cwd = "/parent"
-	if claim, err := p.claims("/parent/checkout"); claim || err == nil {
+	if claim, err := p.claims([]string{"/parent/checkout"}); claim || err == nil {
 		t.Fatalf("redacted Cargo environment: claim=%t err=%v", claim, err)
 	}
 }
