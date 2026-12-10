@@ -36,6 +36,18 @@ FAKE_GH = textwrap.dedent(
         pr = scenario["pr"]
         fields = argv[argv.index("--json") + 1]
         if fields == "state,isDraft,headRefOid":
+            # The pre-landing re-read fails recheck_failures times first, the
+            # way an exhausted GraphQL budget does; recheck_failure_hook runs
+            # on the first failure, while the script waits.
+            counter = os.environ["FAKE_GH_LOG"] + ".recheck-failures"
+            failed = int(open(counter).read()) if os.path.exists(counter) else 0
+            if failed < scenario.get("recheck_failures", 0):
+                with open(counter, "w") as handle:
+                    handle.write(str(failed + 1))
+                if failed == 0 and scenario.get("recheck_failure_hook"):
+                    subprocess.run(scenario["recheck_failure_hook"], shell=True, check=True)
+                print("GraphQL: API rate limit already exceeded for user ID 1.", file=sys.stderr)
+                sys.exit(1)
             now = dict(pr, **scenario.get("recheck", {{}}))
             print("\\t".join([now["state"], "true" if now["isDraft"] else "false", now["headRefOid"]]))
         elif fields == "title":
@@ -370,6 +382,104 @@ class MergePRTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn(needle, result.stderr)
                 self.assertEqual(self.main_sha(), base)
+
+    # --- the pre-landing re-read waits out a failed read -------------------
+    REREAD_NEEDLE = f"could not re-read PR #{PR} before landing"
+
+    def reread_env(self, deadline: str = "600") -> dict:
+        return {"HOSTCTL_MERGE_REREAD_DEADLINE_SECONDS": deadline, "HOSTCTL_MERGE_REREAD_PAUSE_SECONDS": "0"}
+
+    def rechecks(self) -> list[list[str]]:
+        return [call for call in self.gh_calls()
+                if call[:2] == ["pr", "view"] and "state,isDraft,headRefOid" in call]
+
+    def test_reread_failing_then_succeeding_lands_the_tested_merge(self) -> None:
+        head = self.open_pr()
+        self.write_scenario(recheck_failures=3)
+        result = self.run_script(str(PR), extra_env=self.reread_env())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        waits = [line for line in result.stdout.splitlines() if self.REREAD_NEEDLE in line]
+        self.assertEqual(len(waits), 3, result.stdout)
+        self.assertIn("(attempt 1, ", waits[0])
+        self.assertIn("retrying in 0s", waits[0])
+        self.assertEqual(len(self.rechecks()), 4, "every attempt is a real read")
+        self.assertEqual(len(self.make_calls()), 1, "make ci is not rerun")
+        self.assertTrue(self.landed(head))
+        self.assertEqual(self.git("rev-list", "--parents", "-n", "1", self.main_sha(), cwd=self.origin).split()[2], head)
+        self.assert_no_worktree_left()
+
+    def assert_reread_gave_up(self, deadline: str, pause: str = "0") -> subprocess.CompletedProcess:
+        base = self.main_sha()
+        head = self.open_pr()
+        self.write_scenario(recheck_failures=10**9)
+        env = dict(self.reread_env(deadline), HOSTCTL_MERGE_REREAD_PAUSE_SECONDS=pause)
+        result = self.run_script(str(PR), extra_env=env)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(f"merge-pr: {self.REREAD_NEEDLE}; nothing merged", result.stderr)
+        self.assertEqual(self.main_sha(), base)
+        self.assertFalse(self.landed(head))
+        self.assertEqual(self.merge_calls(), [])
+        self.assertEqual([p["state"] for p in self.status_posts()], ["success"], "only the head is recorded")
+        self.assert_no_worktree_left()
+        return result
+
+    def test_reread_never_succeeding_within_the_deadline_merges_nothing(self) -> None:
+        # A real one-second pause against a five-second deadline: the retry is
+        # observable however slowly a loaded host starts the fake gh, and the
+        # deadline, not an attempt count, is what ends the wait.
+        (self.bin / "sleep").unlink()
+        (self.bin / "sleep").symlink_to("/bin/sleep")
+        result = self.assert_reread_gave_up("5", pause="1")
+        self.assertGreater(len(self.rechecks()), 1)
+        self.assertIn(self.REREAD_NEEDLE, result.stdout)
+
+    def test_reread_with_a_zero_deadline_is_a_single_attempt(self) -> None:
+        result = self.assert_reread_gave_up("0")
+        self.assertEqual(len(self.rechecks()), 1)
+        self.assertNotIn(self.REREAD_NEEDLE, result.stdout)
+
+    def test_head_moving_while_the_reread_waits_is_refused(self) -> None:
+        base = self.main_sha()
+        head = self.open_pr()
+        newer = "3" * 40
+        self.write_scenario(recheck_failures=2, recheck={"headRefOid": newer})
+        result = self.run_script(str(PR), extra_env=self.reread_env())
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(sum(self.REREAD_NEEDLE in line for line in result.stdout.splitlines()), 2)
+        self.assertIn(f"PR #{PR} head moved from {head[:7]} to {newer[:7]} during the run; rerun", result.stderr)
+        self.assertEqual(self.main_sha(), base)
+        self.assertFalse(self.landed(head))
+        self.assert_no_worktree_left()
+
+    def test_main_moving_while_the_reread_waits_is_refused_before_pushing(self) -> None:
+        base = self.main_sha()
+        head = self.open_pr()
+        mover = self.root / "mover"
+        self.git("clone", "-q", str(self.origin), str(mover), cwd=self.root)
+        hook = f"git -C '{mover}' commit -q --allow-empty -m move && git -C '{mover}' push -q origin HEAD:main"
+        self.write_scenario(recheck_failures=2, recheck_failure_hook=hook)
+        # A pre-push hook proves the refusal comes before any push is attempted.
+        pushed = self.root / "pushed"
+        pre_push = self.local / ".git" / "hooks" / "pre-push"
+        pre_push.parent.mkdir(exist_ok=True)
+        pre_push.write_text(f"#!/bin/sh\ntouch '{pushed}'\n")
+        pre_push.chmod(0o755)
+        result = self.run_script(str(PR), extra_env=self.reread_env())
+        self.assertEqual(result.returncode, 2, result.stderr)
+        moved = self.git("rev-parse", "HEAD", cwd=mover)
+        self.assertIn(f"main moved from {base[:7]} to {moved[:7]}; rerun", result.stderr)
+        self.assertFalse(pushed.exists(), "nothing may be pushed once main moved")
+        self.assertEqual(self.main_sha(), moved)
+        self.assertFalse(self.landed(head))
+        self.assert_no_worktree_left()
+
+    def test_bad_reread_settings_are_refused_before_make_ci(self) -> None:
+        self.open_pr()
+        for name in ("HOSTCTL_MERGE_REREAD_DEADLINE_SECONDS", "HOSTCTL_MERGE_REREAD_PAUSE_SECONDS"):
+            for value in ("1h", "-5", "2.5"):
+                with self.subTest(name=name, value=value):
+                    env = dict(self.reread_env(), **{name: value})
+                    self.assert_refused_early(self.run_script(str(PR), extra_env=env), "must be whole numbers of seconds")
 
     def test_pr_not_shown_merged_after_landing_exits_3(self) -> None:
         self.open_pr()

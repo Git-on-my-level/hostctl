@@ -85,5 +85,5 @@ became declarative fields in storage schema v2; 6–7 became typed handler
 parameters (with `sub_actions` recorded in SPEC §11 as a known audit-rule
 violation to fix at the next schema major); 8 remains doctor-state territory.
 The ninth gap found later — gating on pull-request state in a code-hosting
-service — is admissible only under SPEC §10.4's external-fact rules. See
-`docs/design-review-2026-08-20.md` for the reasoning.
+service — is admissible only under SPEC §10.4's external-fact rules. SPEC §10.6
+records the rejected alternatives.

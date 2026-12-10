@@ -1,4 +1,4 @@
-.PHONY: check build build-linux fmt-check vet test test-scripts test-race test-linux conformance bundle check-bundles example-bundle check-secrets check-publishable ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
+.PHONY: check check-doc-links build build-linux fmt-check vet staticcheck test test-scripts test-race test-linux conformance bundle check-bundles example-bundle check-secrets check-publishable ci ci-darwin release release-darwin release-linux hooks merge-pr main-status main-check
 
 GO ?= go
 # A loaded host has measured 648s in internal/app; retain a finite per-package
@@ -8,6 +8,10 @@ GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
 # Tests run against a throwaway HOME, so they never read this host's real
 # runtime locks or state, and a TMPDIR resolved past any symlink (macOS /var),
 # because salvage refuses symlinked ancestors. The module cache stays shared.
+# This is the second layer: every test binary also isolates itself in TestMain
+# (internal/testhome), so a bare `go test ./...` or an editor's run button is
+# as safe as `make test`, and a test package without that TestMain fails
+# TestEveryTestPackageUsesTestHome.
 TEST_ENV = home=$$(mktemp -d "$${TMPDIR:-/tmp}/hostctl-test-home.XXXXXX") && trap 'rm -rf "$$home"' EXIT && \
 	modcache=$$($(GO) env GOMODCACHE) && gopath=$$($(GO) env GOPATH) && tmp=$$(cd "$${TMPDIR:-/tmp}" && pwd -P)/ && \
 	env -u GOROOT TMPDIR="$$tmp" GOCACHE="$${TMPDIR:-/tmp}/hostctl-go-cache" GOMODCACHE="$$modcache" GOPATH="$$gopath" HOME="$$home"
@@ -24,7 +28,7 @@ build:
 	GOOS=darwin GOARCH=arm64 $(GO_RUN) build ./cmd/hostctl
 
 # The fast pre-push gates, available as a single local check.
-check: fmt-check vet test test-scripts check-secrets
+check: fmt-check vet staticcheck test test-scripts check-secrets check-doc-links
 
 build-linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -o $${TMPDIR:-/tmp}/hostctl-linux-amd64 ./cmd/hostctl
@@ -35,12 +39,39 @@ fmt-check:
 vet:
 	$(GO_RUN) vet ./...
 
+# The linter is built once for this machine and then reads the tree as each
+# supported platform, because build tags hide files from either one alone.
+# The version is pinned so a new release cannot turn the gate red by itself.
+STATICCHECK_VERSION ?= v0.8.2
+staticcheck:
+	@bin="$$(cd "$${TMPDIR:-/tmp}" && pwd -P)/hostctl-tools/staticcheck-$(STATICCHECK_VERSION)" && \
+		{ test -x "$$bin/staticcheck" || GOBIN="$$bin" $(GO_RUN) install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION); } && \
+		for os in darwin linux; do \
+			echo "staticcheck GOOS=$$os"; \
+			env -u GOROOT GOOS=$$os GOCACHE="$${TMPDIR:-/tmp}/hostctl-go-cache" "$$bin/staticcheck" ./... || exit 1; \
+		done
+
 test:
 	@echo "Go test per-package timeout: $(TEST_TIMEOUT)"
 	@$(TEST_ENV) $(GO) test -timeout=$(TEST_TIMEOUT) ./...
 
+# test-fast is a contributor tier, not a gate: -short leaves out the slowest
+# tests of the packages that set the suite's wall-clock time (the list and how
+# it was chosen: internal/testhome/short.go). make test, check, ci, ci-darwin,
+# ci-linux, test-linux and the pre-push hook always run the full suite.
+.PHONY: test-fast
+test-fast:
+	@echo "Go test per-package timeout: $(TEST_TIMEOUT); -short skips the slow tests listed in internal/testhome/short.go (make test runs them)"
+	@$(TEST_ENV) $(GO) test -short -timeout=$(TEST_TIMEOUT) ./...
+
 test-scripts:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"
+
+# Fails when a relative Markdown link points at a file that does not exist.
+# test-scripts also runs it over the tree, so the pre-push hook and the Linux
+# container suite enforce it without a separate step.
+check-doc-links:
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_doc_links.py
 
 test-race:
 	@echo "Go race test per-package timeout: $(TEST_TIMEOUT)"
@@ -118,9 +149,15 @@ test-linux:
 # ci-darwin is every gate this machine can check by itself. ci adds the Linux
 # run, because a tool that claims to work on a fleet has to be tested on more
 # than one of its members.
-ci-darwin: fmt-check build build-linux vet test test-scripts test-race check-bundles check-secrets
+ci-darwin: fmt-check build build-linux vet staticcheck test test-scripts test-race check-bundles check-secrets check-doc-links
 
 ci: ci-darwin test-linux
+
+# ci-linux is the Linux half run natively, for a Linux host or CI runner that
+# is already the platform test-linux reaches through a container. On macOS keep
+# using test-linux. The platform-independent gates run in ci-darwin.
+.PHONY: ci-linux
+ci-linux: vet test test-scripts
 
 # A native Darwin runner is required; cross-compiling without CGO strips Keychain.
 release: release-darwin release-linux

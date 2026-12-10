@@ -63,10 +63,6 @@ type Registration struct {
 
 const probeTimeout = 20 * time.Second
 
-func run(dir string, args ...string) (string, error) {
-	return runContext(context.Background(), dir, args...)
-}
-
 func runContext(ctx context.Context, dir string, args ...string) (string, error) {
 	// A repository hook or config that prompts would hang an unattended run.
 	out, err := boundedexec.Run(ctx, dir, gittool.ReadEnv(), probeTimeout, gittool.Path, gittool.ReadArgs(args...)...)
@@ -187,6 +183,12 @@ func CleanContext(ctx context.Context, path string, registration Registration, b
 }
 
 // PrivateStateContext never relaxes locks, paused operations, or private refs.
+//
+// Stashes are not probed. Git keeps them in the shared repository, so they
+// survive removal of a linked worktree. That is a fact about git, not a general
+// truth: SPEC §11.1 requires a VCS with worktree-local stashes to treat them as
+// blocking private state, and requires an adapter to report which case holds.
+// Nothing reports it in the capability projection yet.
 func PrivateStateContext(ctx context.Context, registration Registration) Answer {
 	if registration.AdminDir == "" {
 		return indeterminate("the worktree's administrative directory is unknown, so what removal would destroy cannot be enumerated")
@@ -266,15 +268,6 @@ func JudgedPrivateStateContext(ctx context.Context, registration Registration) A
 	}
 	return PrivateStateContext(ctx, registration)
 }
-
-// StashesAreShared reports whether this VCS keeps stashes in the shared
-// repository rather than in the worktree.
-//
-// For git they are shared, so they survive removal and need no gate. That is a
-// fact about this VCS, not a general truth, and SPEC §11.1 requires an adapter
-// to report it as an implementation-basis fact rather than leaving it implicit:
-// a VCS with worktree-local stashes MUST treat them as blocking private state.
-func StashesAreShared() bool { return true }
 
 // PrimaryWorktreeContext returns the directory that holds a linked
 // worktree's shared repository as its `.git` directory: the primary checkout.

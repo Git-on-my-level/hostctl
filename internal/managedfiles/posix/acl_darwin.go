@@ -58,6 +58,7 @@ type attrList struct {
 func aclFd(fd int) (string, error) {
 	list := attrList{bitmapCount: attrBitMapCount, commonAttr: attrCmnExtendedSecurity}
 	buffer := make([]byte, 4096)
+	//lint:ignore SA1019 x/sys/unix exports no fgetattrlist wrapper on Darwin
 	_, _, errno := syscall.Syscall6(unix.SYS_FGETATTRLIST, uintptr(fd), uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)), 0, 0)
 	if errno != 0 {
 		return "", errno
@@ -74,6 +75,7 @@ func aclAt(dirFD int, name string) (string, error) {
 	}
 	list := attrList{bitmapCount: attrBitMapCount, commonAttr: attrCmnExtendedSecurity}
 	buffer := make([]byte, 4096)
+	//lint:ignore SA1019 x/sys/unix exports no getattrlistat wrapper on Darwin
 	_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLISTAT, uintptr(dirFD), uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)), fsoptNoFollow)
 	if errno != 0 {
 		return "", errno

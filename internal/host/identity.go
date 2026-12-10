@@ -6,10 +6,7 @@ import (
 	"strings"
 )
 
-var (
-	platformUUID = regexp.MustCompile(`"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]+)"`)
-	machineID    = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
-)
+var machineID = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
 func parseMachineID(data []byte) (string, error) {
 	value := strings.TrimSpace(string(data))

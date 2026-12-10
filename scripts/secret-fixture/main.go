@@ -774,7 +774,7 @@ func backgroundDomainAnchor(uid string) (backgroundAnchor, error) {
 	if err := command.Run(); err != nil || ctx.Err() != nil || output.overflow {
 		return backgroundAnchor{}, errors.New("inspect Background launchd domain")
 	}
-	return parseBackgroundDomain(string(output.Bytes()))
+	return parseBackgroundDomain(output.String())
 }
 
 func parseBackgroundDomain(output string) (backgroundAnchor, error) {
@@ -798,7 +798,7 @@ func processASID(pid int) (string, error) {
 	if err := command.Run(); err != nil || ctx.Err() != nil || output.overflow {
 		return "", errors.New("inspect background probe audit session")
 	}
-	match := asidPattern.FindStringSubmatch(string(output.Bytes()))
+	match := asidPattern.FindStringSubmatch(output.String())
 	if len(match) != 2 {
 		return "", errors.New("background probe audit session is missing")
 	}

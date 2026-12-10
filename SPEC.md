@@ -3859,7 +3859,7 @@ silent:
   the binary plus typed parameters to compiled handlers, with no executable
   escape hatch. `docs/schema-gaps.md` and the later pull-request-state gap are
   the evidence the decision was made against; §10.6 records the rejected
-  alternatives. `docs/design-review-2026-08-20.md` records the full reasoning.
+  alternatives.
 
 - *Language.* Go, matching the surrounding tools and the "Go for the trusted
   kernel" decision, at the cost of slower iteration than a scripting language.

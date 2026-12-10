@@ -39,6 +39,7 @@ func TestProbeHealthProjectsStatusAndConfiguredTopLevelFields(t *testing.T) {
 	}))
 	defer server.Close()
 
+	//lint:ignore SA1012 ProbeHealth accepts a nil context and this test exercises that
 	observation := ProbeHealth(nil, DiagnosticSpec{
 		HealthURL:           server.URL,
 		HealthIdentityField: "daemon_id",
@@ -58,10 +59,12 @@ func TestProbeHealthBoundsBodyAndRejectsNonLoopback(t *testing.T) {
 	}))
 	defer server.Close()
 
+	//lint:ignore SA1012 ProbeHealth accepts a nil context and this test exercises that
 	tooLarge := ProbeHealth(nil, DiagnosticSpec{HealthURL: server.URL}, true)
 	if tooLarge == nil || tooLarge.State != "unavailable" || tooLarge.StatusCode == nil {
 		t.Fatalf("tooLarge=%#v", tooLarge)
 	}
+	//lint:ignore SA1012 ProbeHealth accepts a nil context and this test exercises that
 	remote := ProbeHealth(nil, DiagnosticSpec{HealthURL: "http://example.com/health"}, true)
 	if remote == nil || remote.State != "unavailable" {
 		t.Fatalf("remote=%#v", remote)
