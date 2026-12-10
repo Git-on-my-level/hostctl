@@ -1,42 +1,89 @@
 # hostctl
 
-A CLI for agents to operate a host, where prescriptions are baked in as logic
-rather than prose. Licensed under [MIT](LICENSE).
+Reclaims disk on agent machines without deleting work in progress.
+Safe to leave unattended. macOS and Linux, one binary, [MIT](LICENSE).
 
-`hostctl` is a stable, typed, agent-facing contract over mechanisms that differ
-per machine. Hand it any machine you own and it answers what is true there, what
-it intends to change, and makes that change within stated bounds — identical to
-call on a laptop and on a headless server, and honest about what it can
-actually guarantee.
+Coding agents fill disks. Every task leaves a worktree, build output and caches
+behind, and nobody is watching the machine when it runs out of space. The usual
+fix is a cleaner that deletes whatever looks old. That works until it removes
+the worktree an agent is still using, or a branch that was never pushed.
 
-`hostctl` began as the replacement for a private, Mac-only maintenance tool;
-that migration is complete.
+`hostctl` is the other half: the rules that decide what is safe to delete,
+written down as data you can review, and checked again at the moment of
+deletion. With the rules in place, cleanup can run on a timer on a laptop or a
+headless build box and you do not have to be there.
 
-- **Behaviour here, facts there.** This repository ships algorithms, adapters,
-  and schemas, and contains no machine facts. A private per-host config repo
-  ships roots, thresholds, names, and pins, and contains no behaviour.
-- **Adapters, not forks.** A capability is implemented differently on a headed
-  Mac than on a headless Linux box. Callers see one interface and a truthful
-  capability projection describing what this host's adapter can really do.
-- **Dry run is the default.** `plan` never mutates. `apply` requires an explicit,
-  fresh, frozen plan.
-- **Prescriptions are executable.** `doctor` asserts that the host matches the
-  prescription *and* that the prescription still matches the host — the second
-  direction being the one that catches a tool which has quietly stopped
-  matching reality while still reporting success.
-- **Prescriptions are declarative, and bounded.** Safety policy is stated as a
-  closed vocabulary of typed gates the binary ships; a prescription composes
-  them by conjunction only and can never name an executable, so a reviewer
-  reading only the prescription can tell what may be deleted and why it is
-  safe (SPEC §10).
-- **It schedules itself.** `hostctl` derives, installs, and repairs the
-  supervisor units that invoke `hostctl`, as a scheduled one-shot with no
-  resident daemon — and touches no unit it did not derive.
+It is for people who run coding agents on their own machines, and for people
+who operate a fleet of them.
+
+## What makes it safe
+
+- **Nothing is deleted from a guess.** `plan` never changes the host. `apply`
+  takes a saved plan, refuses one that is stale or was made for another host,
+  and re-checks every target before it acts.
+- **A worktree goes only when its work exists elsewhere.** Under the rules
+  `storage init` writes, a linked git worktree is removed through
+  `git worktree remove`, never forced, and only when it is clean, its `HEAD` is
+  contained in a ref the remote advertises, and every ignored file in it is
+  known generated output with no credential file beside it. A rules file can
+  relax this only through a named opt-in you can see in the file. For example,
+  `destroy.ignored_disposal` lets a scratch class discard ignored credential
+  files and symlinks, and a judgment policy can admit a worktree that is not
+  clean or not pushed. The starter uses no such opt-in
+  ([storage options](docs/reference.md#storage-options)).
+- **In-use directories are off limits.** At the moment of deletion `hostctl`
+  always checks the directory for open files and live processes. A class that
+  names a claims document in `active_claim` gets a second check: before
+  planning and again before each removal, `hostctl` asks whether anything
+  still claims the directory. The claim can come from whatever starts the
+  work, through a small [published contract](docs/claims-authority-contract.md),
+  or from `hostctl`'s own process observer on a machine with no orchestrator.
+  The starter classes name no claims document, so on a first run nothing
+  asks that second question: the person who signs the review sheet is the one
+  answering whether a worktree with no running process is still in use.
+  [Going unattended](#going-unattended) adds a claims document.
+- **It stops when it cannot tell.** An unreadable claims document, a process
+  table it could not read in full, a prescription past its review date: each
+  one stops cleanup of the affected class and says why. None is treated as
+  "nobody is using it".
+- **A person can stay in the loop.** A class marked `review` proposes nothing
+  until someone signs off on the exact candidates. The sign-off is bound to
+  the host, the rules and each directory's identity, and it expires after a day.
+- **A file says "keep".** Put a file named `DISK_SPACE_KEEP` in a directory and
+  the starter classes leave it, and everything under it, alone.
+
+What it cannot see is written down too. The built-in process observer misses a
+paused session with no local process (after a ten-minute grace period), work
+done from another machine over a network mount, other users' processes, and
+work that starts between its refresh and the removal. See the
+[claims contract](docs/claims-authority-contract.md#the-built-in-process-publisher).
+
+## Install
+
+There are no published binaries yet. Build from a checkout with the Go
+toolchain named in `go.mod` (on macOS, the Xcode command-line tools as well,
+for Keychain support):
+
+```text
+go build -o hostctl ./cmd/hostctl
+scripts/install.sh --binary ./hostctl
+~/.local/bin/hostctl version
+```
+
+The installer copies the binary to `~/.local/bin` and creates the lock files
+that keep two cleanups from running at once. `hostctl` never creates those
+locks itself, so a binary copied into place by hand can plan but refuses to
+apply. [The operator reference](docs/reference.md#building-and-installing-a-release)
+covers release builds and the installer's options.
+
+The examples below assume `~/.local/bin` is on your `PATH`, and they use `jq`
+to pick fields out of the output.
 
 ## First run
 
 A host does not need a config repository to start. Name an existing, empty
-host root and the directories that hold your checkouts and worktrees:
+directory for the host's rules and the directories that hold your checkouts and
+worktrees:
 
 ```text
 mkdir -p ~/.config/hostctl
@@ -46,288 +93,206 @@ hostctl config lint --config ~/.config/hostctl
 hostctl storage plan --config ~/.config/hostctl
 ```
 
-The starter (`storage/ephemeral.json`) is reviewable data. It is bound to this
-host and valid for 90 days. Its classes are build output inside worktrees, whole
-linked worktrees, re-creatable tool caches and, on macOS, Xcode DerivedData.
-Every class is review-only and nothing is scheduled. A plan therefore
-proposes nothing until you acknowledge candidates with `storage review`. Init
-never overwrites an existing prescription. See
-[SPEC §9.2](SPEC.md#92-starter-storage-prescription-storage-init) and
-[the committed examples](docs/examples/storage-starter/).
+`init` writes one file, `storage/ephemeral.json`, and never overwrites an
+existing one. It is bound to this host and valid for 90 days. Its classes are
+build output inside worktrees, whole linked worktrees, re-creatable tool caches
+and, on macOS, Xcode DerivedData. Every class starts as `review` and nothing is
+scheduled, so the first plan proposes nothing. To act on a class, review it:
 
-`hostctl` pairs with [`agentctl`](https://github.com/Git-on-my-level/agentctl),
-which owns what agent work is running while `hostctl` owns what the machine is.
-The two share a shape — typed CLI, behaviour in the binary, specifics in a
-separate reviewed config repo — and `hostctl` builds and runs with no knowledge
-that `agentctl` exists: the one place they meet is a generic gate asking whether
-another authority still claims a directory, which is the only honest way to
-avoid reclaiming a worktree an agent is working in right now. Planning and
-mutating apply each ask that authority; a plan-time absence is never reused as
-proof that nobody claimed the directory before apply, and apply re-reads it
-under the held storage lock before each candidate. An orchestrator that also
-publishes start and release under that lock closes the race between work
-starting and cleanup; a periodic observation does not, and the open-handle and
-process checks at the moment of deletion still run either way.
+```text
+C=~/.config/hostctl
+hostctl storage review --class linked-worktrees --config $C | jq .result.acknowledgement > sheet.json
+# In sheet.json: set "acknowledged": true on the candidates you approve,
+# and "acknowledged_by" to your name.
+hostctl storage plan --config $C --acknowledgement sheet.json | jq .result > plan.json
+hostctl storage apply --plan plan.json --dry-run --config $C
+hostctl storage apply --plan plan.json --config $C
+```
 
-A host with no orchestrator can still answer that gate. Add
-`storage.claims_publisher` to the storage prescription and `hostctl` derives one
-more unit of its own that runs `hostctl storage publish-claims` every minute.
-That command observes the working directory, root and explicit build paths of
-every process it may read, and publishes a `claims-v1` document as
-`hostctl-processes`. A path stays claimed for ten minutes after its last process
-leaves. If the observation is incomplete, nothing is published, the old document
-expires, and cleanup of those worktrees stops rather than guessing. It cannot see:
-- a paused session with no local process once that grace period passes;
-- work done from another machine over a network mount;
-- other users' processes;
-- work that starts between its refresh and apply.
+Every command prints one JSON document. `--plan` and `--acknowledgement` take
+the document inside `result`, which is why the example uses `jq`.
 
-See [SPEC §11.3.1](SPEC.md#1131-the-built-in-process-observer) and the
-[claims contract](docs/claims-authority-contract.md#the-built-in-process-publisher).
+See [SPEC §9.2](SPEC.md#92-starter-storage-prescription-storage-init) and
+[the committed starter examples](docs/examples/storage-starter/).
 
-`hostctl` does not orchestrate fleets and does not report on them. A fleet
-observer observes and reports; `hostctl` acts and answers; `hostctl`'s
+### Going unattended
+
+Leaving cleanup to a timer is a change to the rules file, made by you and
+reviewable as a diff:
+
+1. Give `hostctl` a way to know what is in use. Add a `claims_publisher`
+   member so `hostctl` watches local processes itself
+   ([how](docs/claims-authority-contract.md#the-built-in-process-publisher)),
+   or use the claims document an orchestrator already writes. Then name that
+   document in each worktree class's `active_claim`.
+2. Move the classes you trust from `"eligibility": "review"` to `"auto"`. The
+   example moves build output and caches, and keeps whole worktrees on
+   `review` until you decide otherwise.
+3. Add a `supervisor` member with a schedule, then install and enable the
+   timer `hostctl` derives from it. Each step is a plan you apply. It is a
+   LaunchAgent on macOS and a systemd user timer on Linux. There is no daemon.
+
+   ```text
+   hostctl supervisor plan --operation install --config $C | jq .result > install.json
+   hostctl supervisor apply --plan install.json --config $C
+   hostctl supervisor plan --operation enable --config $C | jq .result > enable.json
+   hostctl supervisor apply --plan enable.json --config $C
+   ```
+
+[Going unattended](docs/going-unattended.md) has the exact edits and commands,
+and [a complete example](docs/examples/storage-unattended/) of the result.
+
+Each run is bounded by the item and byte ceilings in the rules file, and
+`hostctl storage doctor` reports when the host and the rules have drifted
+apart. See [SPEC §12](SPEC.md#12-scheduling-and-self-management) and the
+[agent host lifecycle guide](docs/agent-host-lifecycle.md).
+
+## Policy is reviewable data
+
+The rules are a JSON document, not a script. A class names where to look, how
+old a candidate must be, and which shipped safety gates it must pass. This is
+the starter's worktree class, trimmed:
+
+```json
+"linked-worktrees": {
+  "eligibility": "review",
+  "handler": "worktree_reclaim",
+  "roots": [{"path": "/Users/you/code", "max_depth": 4}],
+  "protect_markers": ["DISK_SPACE_KEEP"],
+  "age": {"source": "recursive", "min_age_hours": 336},
+  "vcs_synced": {"remote": "origin"},
+  "destroy": {"scope": "worktree"}
+}
+```
+
+Gates come from a closed list the binary ships. A rules file can only require
+more of them together, and it can never name a program to run. So someone who
+reads only the rules file can tell what may be deleted and why that is safe
+([SPEC §10](SPEC.md#10-prescription-expressiveness)). Keep the file in a
+private git repository and a change to cleanup policy becomes a pull request.
+
+The rules also expire. `hostctl doctor` checks that the host matches the rules
+and that the rules still match the host, so a policy that has quietly stopped
+describing the machine is reported instead of trusted.
+
+## Built for agents to call
+
+`hostctl` has no prompts and no interactive mode. An agent can run it without
+a wrapper:
+
+- One JSON envelope on stdout for every command, including refusals and
+  failures, with stable `code` values in `errors`, `warnings` and
+  `next_actions`. The one exception is a usage error, such as an unknown
+  command or a missing required flag: that prints a message on stderr,
+  nothing on stdout, and exits `1`.
+- `next_actions` carries the exact `argv` of the sensible next command.
+- Exit codes mean the same thing everywhere: `0` success, `1` usage error,
+  `2` refused for safety with nothing done, `3` partial, `4` config or input
+  that is absent, stale, malformed or written for another host, `5`
+  operational failure.
+- Every command declares its side effects in `side_effect_class`, so a caller
+  knows before running it whether it can change the host.
+- `hostctl explain --code CODE` describes any code. `hostctl schema` lists the
+  JSON schemas the output conforms to.
+
+```json
+{"schema_version": "1.0", "command": "storage.plan", "ok": true,
+ "side_effect_class": "read_only",
+ "result": {"actions": [], "digest": "sha256:…"},
+ "warnings": [], "errors": [],
+ "next_actions": [{"code": "next_storage_apply_dry_run",
+   "details": {"argv": ["hostctl", "storage", "apply", "--plan",
+     "<saved-plan.json>", "--dry-run", "--config", "/Users/you/.config/hostctl"]}}],
+ "limits": {"limited": false, "reason": null}}
+```
+
+The envelope above is trimmed. [SPEC §8](SPEC.md#8-output-and-failure-contract)
+is the full contract.
+
+## A different job from a cleaner
+
+[Mole](https://github.com/tw93/Mole) and CleanMyMac are cleaners: you run them,
+they find caches and leftovers, and you decide. Claude Code sweeps its own old
+sessions. Those are good at what they do, and `hostctl` does not replace them.
+
+`hostctl` is the policy that lets cleanup run when you are not there. It
+decides by evidence (is the work pushed, is anything using this directory)
+instead of by age alone, and it refuses when the evidence is missing.
+
+## More than storage
+
+Storage is where most people start. The same contract covers the rest of what
+makes a machine a usable agent host:
+
+- `secrets`: where credentials live on a headed Mac or a headless box, checked
+  without ever printing a value.
+- `managed-files`: files the host must have, with `plan`, `apply` and `reverse`.
+- `packages` and `services`: what must be installed and running, checked and
+  reported.
+- `workspace`: a ledger of which task owns which working directory.
+- `supervisor`: the timers `hostctl` installs for itself, and nothing it did
+  not derive.
+
+One `hostctl doctor` answers whether this machine is fit for work, in the same
+shape on a laptop and a server.
+
+If you already use Nix or nix-darwin, keep it: it owns what is installed and
+how it is configured. `hostctl` is for Macs and Linux boxes where you want the
+machine's rules written down and checked without adopting Nix, and for the
+part a declarative config does not cover, which is deciding at run time what
+is safe to delete.
+
+## With agentctl
+
+[`agentctl`](https://github.com/Git-on-my-level/agentctl) owns what agent work
+is running. `hostctl` owns what the machine is. Each builds and runs without
+the other, and they share a shape: a typed CLI, behaviour in the binary, and a
+machine's specifics in a separate reviewed config repository.
+
+The claims document is the one place where an orchestrator decides what
+`hostctl` may delete. `hostctl`'s own process observer looks once a minute, so
+it cannot see work that starts between its last look and a removal. An orchestrator that records the start and release of work under
+the lock cleanup holds closes that gap, which makes it the stronger answer on a
+busy machine. The [claims contract](docs/claims-authority-contract.md) is all
+an orchestrator has to implement. `agentctl` does not publish claims yet.
+
+There is one other, optional connection. A class with a judgment policy can
+have a model answer for the worktrees that host evidence cannot decide, and
+`judgment.publisher.adapter: agentctl` makes `hostctl` run `agentctl` to reach
+that model. The `host` adapter runs with no model and no `agentctl`
+([judgment guide](docs/judgment-v1.md)).
+
+`hostctl` does not orchestrate fleets and does not report on them. Its
 structured output is what a fleet observer reads.
 
-[VISION.md](VISION.md) states what this is for and where it is going.
-[SPEC.md](SPEC.md) is the contract; [PLAN.md](PLAN.md) is the order in which the
-contract gets earned.
+## Status
 
-Status: the contract kernel is implemented for Darwin/APFS and Linux filesystems.
-Storage reclaim runs on both: plain trees, build output inside a worktree, and
-whole linked worktrees pass the same apply gates on macOS and Linux, which
+Storage reclaim runs on macOS (APFS) and Linux through the same gates; the two
 differ only in how open files are found (`lsof` on macOS, `/proc` on Linux).
-The Linux real-host comparison recording is still owed (see PLAN.md M2L).
-`storage`, derived `supervisor` units, `packages`, `managed-files`, retained
-native `services`, and the headed/headless `secrets` class are implemented.
-Secrets values never have a CLI get surface: status and
-inventory are attributes-only, doctor performs configured audited
-read-and-discard verification, and set is attended and overwrite-gated by default.
-An exact file/sealed reference can opt into absent-only unattended creation.
-`secrets resolve` returns native consumption selectors, never values. Managed
-workspace admission and retention use a durable ownership ledger under the same
-storage lock as cleanup; reservations are explicitly not hard quotas.
+`secrets`, `managed-files`, `packages`, `services`, `workspace` and the derived
+`supervisor` units are implemented. A recorded real-host comparison on Linux is
+still owed (see [PLAN.md](PLAN.md)).
 
-System supervisor scope is available for artifact derivation and read-only
-observation as the declared nonroot owner. Administrative installation remains
-an external deployment step; system-scope `apply` currently refuses. Existing
-user scope is unchanged. See [scheduling and self-management](SPEC.md#12-scheduling-and-self-management)
-for ownership and persistence limits.
+Not implemented, and named so the gap is not mistaken for a feature: external
+secret brokering, secret deletion, package mutation, managed-files templating,
+and system-scope supervisor installation.
 
-See [Agent host lifecycle](docs/agent-host-lifecycle.md) for setup, new workflows,
-guarantees, and the required external-claims migration.
+## Read more
 
-GitHub Actions CI is disabled for this private repo. Checks run in the pre-push hook. Install with `make hooks`.
+- [Operator reference](docs/reference.md): the main commands, config
+  selection, release builds and the installer, and the less common storage
+  options. `hostctl help` lists every command and its flags.
+- [VISION.md](VISION.md): what this is for and where it is going.
+- [SPEC.md](SPEC.md): the contract. [PLAN.md](PLAN.md): the order in which the
+  contract gets earned.
+- [Agent host lifecycle](docs/agent-host-lifecycle.md): setting up a host for
+  agent work.
 
-Available commands are:
+## Development
 
-```text
-hostctl context
-hostctl doctor
-hostctl capabilities storage [--require capability.constraint=JSON]
-hostctl capabilities secrets [--require capability.constraint=JSON]
-hostctl capabilities packages [--require capability.constraint=JSON]
-hostctl capabilities managed-files [--require capability.constraint=JSON]
-hostctl capabilities services [--require capability.constraint=JSON]
-hostctl storage init --config DIR --root DIR [--root DIR]... [--plan]
-hostctl storage status
-hostctl storage inventory [--matched-set]
-hostctl storage doctor
-hostctl storage plan
-hostctl storage apply --plan PATH [--dry-run]
-hostctl storage auto
-hostctl secrets status
-hostctl secrets inventory
-hostctl secrets doctor
-hostctl secrets set --ref NAME [--attended] [--overwrite]
-hostctl secrets resolve --ref NAME
-hostctl workspace status [--ref ID]
-hostctl workspace acquire --ref ID --owner EXECUTION --bytes COUNT
-hostctl workspace renew --ref ID --owner EXECUTION
-hostctl workspace release --ref ID --owner EXECUTION
-hostctl packages status|inventory|doctor
-hostctl managed-files status|inventory|doctor
-hostctl managed-files plan
-hostctl managed-files apply --plan PATH [--dry-run]
-hostctl managed-files reverse --plan PATH [--dry-run]
-hostctl services status|inventory|doctor
-hostctl config source init --remote GIT_URL --ref REF --plan
-hostctl config source init --remote GIT_URL --ref REF
-hostctl config source status
-hostctl config source update --plan
-hostctl config source update
-hostctl config source schedule plan --operation install|enable|disable|remove
-hostctl config source schedule apply --plan PATH
-hostctl config lint --config DIR
-hostctl schema
-hostctl help
-hostctl explain --code CODE
-hostctl version
-hostctl install check
-```
-
-Managed-source provenance uses the private Git ref `refs/hostctl/reviewed`, so
-ordinary remote-tracking fetch/prune cannot overwrite it. A legacy marker is
-accepted only when it equals the recorded applied commit; `config source update`
-persists that verified migration before fetching. Status and doctor warn about
-the cached reserved legacy name and linked worktrees sharing refs. Use a separate
-clone for development. Status is local and read-only: it cannot verify whether
-a colliding branch still exists on the remote. See SPEC §9 for failure semantics.
-
-`context` includes a small table of contents under `result.prescriptions`: the
-host manifest and every supported class document, their paths and file-presence
-states, and an `inspect_argv` command that keeps the selected config root. This
-index does not assert document validity or host health. Use `config lint` to
-check the documents, and the class's inspection command to check the host.
-
-Suggested follow-up commands and doctor subsystem commands retain an explicit
-`--config` selection. Storage follow-ups also retain `--class` where accepted,
-so a class-specific diagnosis leads to a class-specific plan. Suggestions do
-not carry approvals forward; saved-plan and acknowledgement placeholders still
-require caller input.
-
-`config lint --config DIR` validates all supported documents in one host root,
-including roots with no storage prescription. It reports every class under
-`documents`, rejects malformed documents and conflicting host ids, and treats
-expired documents as warnings. It does not access native secrets or inspect
-prescribed workspace/source/target paths. Missing classes are explicitly absent;
-a root with no supported documents is an error.
-
-An explicit `--config DIR` always wins. Otherwise, a configured source selects
-this host's prescription by its probed `host_id` from
-`hosts/<name>/host.json` or a supported class prescription.
-Legacy storage JSON/YAML remains supported; other classes use their declared
-JSON files. A secrets-only host no longer requires a storage file. The managed checkout is a
-cache: edit and review in the private authoring repository, then run `config
-source update`. Status and context expose the applied/checkout commits,
-cleanliness, selected file, and content digests. Read-only commands never
-fetch. Update is explicit and fast-forward only. A mutating update that holds the
-overlap lock writes `last-attempt.json` in the managed source base when the
-attempt closes, so the last outcome is a bounded owner-only file rather than
-`state.json` mtime or an append-only log. An already-enrolled host may
-install a separate native timer that invokes that same update; it does not
-fetch from storage auto or from read-only commands, and it does not init,
-change remotes, or pull a binary.
-
-On macOS, `make release VERSION=vX.Y.Z` builds stamped `darwin/arm64` and
-`linux/amd64` binaries plus `SHA256SUMS`. Use `DARWIN_ARCH=amd64` on Intel Macs.
-Darwin releases require CGO and a valid Developer ID Application identity in
-the local Keychain. By default (`CODESIGN_IDENTITY=auto`), the signer selects the
-valid identity whose certificate expires latest. Set `CODESIGN_IDENTITY` to a
-certificate SHA-1 or an exact, unique identity name to pin the signer. Set
-`CODESIGN_IDENTITY=-` for ad-hoc builds used in local testing. Release signing
-fails if no eligible identity is available. The release verifies the stable
-identifier (`CODESIGN_IDENTIFIER`, default `dev.hostctl.hostctl`), the
-Developer ID signature, team identifier, hardened runtime and secure timestamp,
-then runs the artifact to verify native Keychain support. Keep the identifier
-and Developer ID team consistent across releases for macOS privacy grants.
-On Linux use `make release-linux VERSION=vX.Y.Z`. Install without a target Go
-toolchain using:
-
-```text
-scripts/install.sh --binary dist/hostctl_vX.Y.Z_darwin_arm64 --plan
-scripts/install.sh --binary dist/hostctl_vX.Y.Z_darwin_arm64
-```
-
-The installer writes every release to a new immutable path, runs the staged
-candidate's `install check` against this host's prescribed secret backings, and
-only then atomically activates it at `<prefix>/bin/hostctl`. On macOS this is a
-regular executable. On Linux it is a symlink to the archived binary. A
-successful upgrade preserves the previous install as `hostctl.old`. `--plan`
-runs that same check read-only and creates nothing. A candidate that lacks
-`install check` or cannot support a prescribed backing leaves the active
-executable, `hostctl.old`, and every lock inode unchanged. Absent or locked
-credentials do not fail this check. The default prefix is `~/.local`. Use an
-explicit absolute `--prefix` for a system install.
-
-macOS identifies an unbundled privacy client by its resolved executable path
-and checks its code requirement. When migrating from an older install, grant
-the permission to the new regular executable at `~/.local/bin/hostctl` in
-System Settings. A grant for a versioned symlink target or an ad-hoc signature
-will not transfer to the new identity. Use the updated installer for subsequent
-upgrades or to reinstall a prior Developer ID release for rollback. Full Disk
-Access and Removable Volumes are separate permissions. The installer enrolls
-neither permission.
-
-Planning emits a frozen, digested artifact but never writes it. `storage apply`
-re-checks a saved plan against the host. `--dry-run` reports what a mutating
-apply would do and changes nothing. Without `--dry-run` it mutates only the
-frozen plan's targets, after the same re-checks. `storage auto` plans and
-applies in one process under a single exclusive class lock. An auto class that
-is not plannable is skipped and reported; other auto classes still apply. When
-the eligible set is larger than one safe invocation, auto may execute a
-deterministic batch
-of complete candidates and reports the exact remaining candidate and byte
-backlog. Saved plan files never receive that auto-only authority, and a
-candidate that cannot fit the ceiling is never split. Nothing installs a
-supervisor unit implicitly. `supervisor plan --operation` derives an explicit
-frozen install, enable, disable, remove, cutover, reverse, or run action for the
-storage-auto unit; `config source schedule plan --operation` derives the separate
-config-source update unit. `supervisor apply --plan` and `config source schedule
-apply --plan` are the only mutation paths for those derived units. `capabilities supervisor`
-reports whether the user supervisor is manageable, and `storage doctor` reports
-derived-unit drift without repairing it. Darwin uses a LaunchAgent in the user
-domain; Linux uses a systemd user timer plus one-shot service.
-
-Not implemented, and named here so the gap is not mistaken for a feature:
-external secret brokering or loader replacement, secret deletion, package
-mutation, managed-files auto/templating/copy, and the remaining operational
-classes named in SPEC §3.
-
-### Headless macOS credentials
-
-Explicit `file` secret prescriptions on macOS use the owner-only POSIX store,
-with mode 0600 items under mode 0700 directories. This is same-account access,
-not a hardware seal; encryption at rest remains volume-dependent and is not
-claimed. `unattended_if_absent` permits only atomic creation of the exact
-reviewed reference. Overwrite still requires an attended assertion. Keychain
-prescriptions retain their native graphical-session checks and never fall back
-to files. Darwin does not support `hardware_sealed` prescriptions.
-
-Aggregate Darwin capability discovery describes the file backing scope;
-`secrets resolve --ref NAME` checks the exact backing and returns only native
-selectors. Hostctl writes and doctor reads are audited. External native file
-reads bypass hostctl's journal and must enforce permissions before consuming
-bytes in process. No CLI envelope contains a credential.
-
-Whole-worktree auto classes may opt into a document-based judgment admission
-policy. `hostctl storage judge` publishes bounded remote evidence verdicts;
-`storage auto` and `storage apply` consume the document deterministically. This
-widens admission for dirty/unsynced worktrees without bypassing claims or local
-safety, and non-force Git removal may still refuse dirty trees. Use
-`hostctl storage doctor` for publication and supervisor health. See
-[the judgment-v1 operator guide](docs/judgment-v1.md) for enrollment, publisher
-environment, failure semantics, and the exact assurance limits.
-
-Judgment and retained-recovery review need no particular tool. A judged class
-can run with no model (`judgment.publisher.adapter: host`) or reach one through
-`agentctl`; retained recoveries can be reviewed through a plain file exchange
-any person, script or model can answer
-([the review exchange contract](docs/review-exchange-contract.md)).
-
-For cleanup that may outlive the caller's tool timeout, use a reviewed
-`supervisor plan --operation run` followed by `supervisor apply --plan PATH`
-when the derived user storage unit is already installed and scheduled. The
-native supervisor owns execution; apply only acknowledges submission. Observe
-`storage activity` for a new receipt instead of keeping a terminal attached or
-interpreting submission as success. Existing incumbent wrappers use their
-owner's native execution interface. System-scope mutation remains unavailable.
-
-Scratch worktree classes can explicitly discard ignored credential files and
-ignored symlinks by setting `destroy.ignored_disposal` to
-`"credentials_and_symlinks"` and `lifecycle: "ephemeral"` on **every** root of
-that class. This applies only to `worktree_reclaim` with `destroy.scope:
-"worktree"`; omission preserves the existing policy. Symlinks are discarded
-without following them, and credential payloads never enter salvage. Other
-special files still refuse cleanup. Other safety gates remain mandatory;
-unique work requiring an intact recovery checkout stays at its original path.
-Successful receipts report discarded credential and symlink counts. See
-[SPEC §11](SPEC.md) for probe scope and preservation semantics.
-
-Storage cleanup can aim above its paging threshold. Keep
-`headroom.target_free_gib` at the storage SLO and set `headroom.goal_free_gib`
-to the desired cleanup headroom (at least the target). The goal defaults to the
-target when omitted. Auto keeps making bounded, verified-progress ticks below
-the goal and returns to hourly cadence at the goal; between target and goal it
-uses normal age gates and the existing per-tick limits. Receipts expose both
-thresholds. `storage_slo_met` and maintenance paging continue to use the target.
+`make test-fast` runs the Go suite without its slowest tests, for a quick
+answer while you work. `make check` runs the full suite with the linters, and
+`make ci` adds the suite inside a Linux container. `make hooks` installs the
+pre-push hook that runs them. [CONTRIBUTING.md](CONTRIBUTING.md) covers the
+workflow for a change, and [SECURITY.md](SECURITY.md) how to report a
+vulnerability.
