@@ -66,8 +66,21 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 		if pathErr != nil {
 			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", "managed config source paths could not be resolved, so the target cannot be proven to lie outside the managed checkout", map[string]any{"directory": directory, "error": pathErr.Error()})
 		}
-		if base, baseErr := canonicalAllowingMissing(paths.Base); baseErr != nil || pathWithin(directory, base) {
-			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", "the managed config source is a cache of a reviewed repository; edit the authoring repository instead", map[string]any{"directory": directory, "managed_source": paths.Base})
+		// Containment uses the resolved base. When resolution fails, refuse
+		// only a target inside the configured spelling, so an unrelated host
+		// root can still be initialized.
+		base, baseErr := canonicalAllowingMissing(paths.Base)
+		if baseErr != nil {
+			base = filepath.Clean(paths.Base)
+		}
+		if pathWithin(directory, base) {
+			details := map[string]any{"directory": directory, "managed_source": paths.Base}
+			message := "the managed config source is a cache of a reviewed repository; edit the authoring repository instead"
+			if baseErr != nil {
+				details["error"] = baseErr.Error()
+				message = "the managed config source base could not be resolved and this target lies inside its configured path; edit the authoring repository instead"
+			}
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", message, details)
 		}
 	}
 	storageDir := filepath.Join(directory, "storage")
@@ -102,7 +115,7 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 	if renderErr != nil {
 		var invalid *config.StarterInvalidError
 		if errors.As(renderErr, &invalid) {
-			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_starter_invalid", "the starter prescription for these roots fails the storage validator; choose roots that do not overlap the cache directories", map[string]any{"diagnostics": invalid.Diagnostics})
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_starter_invalid", starterInvalidMessage(invalid.Diagnostics), map[string]any{"diagnostics": invalid.Diagnostics})
 		}
 		return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_starter_invalid", renderErr.Error(), nil)
 	}
@@ -145,6 +158,25 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan", Message: "plan against the starter prescription; review classes plan no action until a person acknowledges candidates", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}})
 	}
 	return envelope, contract.ExitOK
+}
+
+// starterInvalidMessage reports the validator diagnostics that rejected the
+// rendered starter. Overlap of a worktree root with a cache root is one such
+// diagnostic, and the message carries whichever diagnostics were produced.
+func starterInvalidMessage(diagnostics []contract.ConfigDiagnostic) string {
+	parts := make([]string, 0, len(diagnostics))
+	seen := map[string]bool{}
+	for _, item := range diagnostics {
+		if item.Message == "" || seen[item.Message] {
+			continue
+		}
+		seen[item.Message] = true
+		parts = append(parts, item.Message)
+	}
+	if len(parts) == 0 {
+		return "the starter prescription for these roots fails the storage validator"
+	}
+	return "the starter prescription for these roots fails the storage validator: " + strings.Join(parts, "; ")
 }
 
 func starterParams(hostID, home string, roots []string, now time.Time) (config.StarterParams, error) {

@@ -43,7 +43,7 @@
       "sentinels": {},
       "require_sentinels": [],
       "age": {
-        "source": "self",
+        "source": "recursive",
         "min_age_hours": 336,
         "exclude_globs": []
       },
@@ -55,7 +55,7 @@
           "expires_at": "2027-03-09T00:00:00Z"
         }
       },
-      "description": "Whole linked git worktrees under the declared roots, idle for two weeks. Removed only through native git worktree removal, only when clean, holding no unique ignored content, and with HEAD contained in a ref the origin remote advertises. Review only.",
+      "description": "Whole linked git worktrees under the declared roots, when nothing inside has changed for two weeks. Removed only through native git worktree removal, only when clean, holding no unique ignored content, and with HEAD contained in a ref the origin remote advertises. Review only.",
       "destroy": {
         "scope": "worktree"
       },

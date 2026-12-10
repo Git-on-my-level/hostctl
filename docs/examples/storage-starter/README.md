@@ -23,8 +23,8 @@ host.
 
 | Class | Handler | Selects | Gates beyond the shipped apply checks |
 | --- | --- | --- | --- |
-| `worktree-build-output` | `worktree_artifacts` | `node_modules`, `.next`, `target`, `.build` inside git checkouts and worktrees under each root | `git_ignored`, `git_tracked_empty`, the regenerating manifest beside it (`package.json`, `Cargo.toml`, `Package.swift`), unchanged for 7 days |
-| `linked-worktrees` | `worktree_reclaim` | whole linked worktrees under each root | native `git worktree` removal only, clean, HEAD contained in a ref `origin` advertises, idle for 14 days |
+| `worktree-build-output` | `worktree_artifacts` | `node_modules`, `.next`, `target`, `.build` inside git checkouts and worktrees under each root | `git_ignored`, `git_tracked_empty`, the regenerating manifest beside it (`package.json`, `Cargo.toml`, `Package.swift`), nothing inside changed for 7 days |
+| `linked-worktrees` | `worktree_reclaim` | whole linked worktrees under each root | native `git worktree` removal only, clean, HEAD contained in a ref `origin` advertises, nothing inside changed for 14 days |
 | `tool-caches` | `bounded_tree` | `go-build`, `pip`, `node-gyp`, Yarn's cache and npm's `_cacache` | nothing inside changed for 30 days |
 | `xcode-derived-data` (macOS) | `bounded_tree` | per-project folders in Xcode's DerivedData | nothing inside changed for 14 days |
 

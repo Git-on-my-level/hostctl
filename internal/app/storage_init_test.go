@@ -247,6 +247,9 @@ func TestStorageInitRefusesBadTargetsAndRoots(t *testing.T) {
 			if exit != contract.ExitRefusal || envelopeCode(envelope) != tc.code || envelope.Result != nil {
 				t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
 			}
+			if tc.code == "storage_init_starter_invalid" && !strings.Contains(envelope.Errors[0].Message, "overlapping roots") {
+				t.Fatalf("message=%q", envelope.Errors[0].Message)
+			}
 			if envelope.SideEffectClass != "local_operational_write" {
 				t.Fatalf("refusal side_effect_class=%s", envelope.SideEffectClass)
 			}
@@ -254,6 +257,53 @@ func TestStorageInitRefusesBadTargetsAndRoots(t *testing.T) {
 				t.Fatal("a refused init changed the host")
 			}
 		})
+	}
+}
+
+func TestStorageInitUnresolvedManagedBaseDoesNotBlockAnOutsideRoot(t *testing.T) {
+	f := newStorageInitFixture(t)
+	loop := filepath.Join(f.home, "loop")
+	if err := os.Symlink("loop", loop); err != nil {
+		t.Fatal(err)
+	}
+	f.source.Base = filepath.Join(loop, "config-source")
+	f.source.Checkout = filepath.Join(f.source.Base, "checkout")
+	f.source.State = filepath.Join(f.source.Base, "state.json")
+	envelope, exit := runArgv(t, f.app(), f.argv())
+	if exit != contract.ExitOK || !envelope.OK {
+		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	if _, err := os.Stat(f.prescription()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStorageInitRefusesTheManagedCheckoutAsContainment(t *testing.T) {
+	f := newStorageInitFixture(t)
+	if err := os.MkdirAll(f.source.Checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	envelope, exit := runArgv(t, f.app(), []string{"storage", "init", "--config", f.source.Checkout, "--root", f.root})
+	if exit != contract.ExitRefusal || envelopeCode(envelope) != "storage_init_config_dir_invalid" {
+		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	if !strings.Contains(envelope.Errors[0].Message, "authoring repository") {
+		t.Fatalf("message=%q", envelope.Errors[0].Message)
+	}
+}
+
+func TestStarterInvalidMessageReportsTheDiagnostic(t *testing.T) {
+	host := starterInvalidMessage([]contract.ConfigDiagnostic{{
+		Code: "config_value_required", Message: "host_id must not be empty", Path: "/host_id",
+	}})
+	if strings.Contains(host, "overlap") || !strings.Contains(host, "host_id must not be empty") {
+		t.Fatalf("message=%q", host)
+	}
+	overlap := starterInvalidMessage([]contract.ConfigDiagnostic{{
+		Code: "config_cross_class_root_overlap", Message: `classes "a" and "b" declare overlapping roots`, Path: "/classes",
+	}})
+	if !strings.Contains(overlap, "overlapping roots") || strings.Contains(overlap, "choose roots") {
+		t.Fatalf("message=%q", overlap)
 	}
 }
 

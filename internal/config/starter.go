@@ -155,10 +155,12 @@ func RenderStarter(params StarterParams) ([]byte, error) {
 		HandlerParameters: HandlerParameters{
 			Discovery: Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 4},
 		},
-		Roots:       worktreeRoots,
-		Age:         AgePolicy{Source: "self", MinAgeHours: 336},
+		Roots: worktreeRoots,
+		// Recursive: a file written inside the worktree does not refresh the
+		// worktree directory's own timestamp.
+		Age:         AgePolicy{Source: "recursive", MinAgeHours: 336},
 		Coverage:    noMatches("starter prescription: this host's normal count of linked worktrees is not known yet; replace this exception with a min_discovered_items floor once plans show it"),
-		Description: "Whole linked git worktrees under the declared roots, idle for two weeks. Removed only through native git worktree removal, only when clean, holding no unique ignored content, and with HEAD contained in a ref the origin remote advertises. Review only.",
+		Description: "Whole linked git worktrees under the declared roots, when nothing inside has changed for two weeks. Removed only through native git worktree removal, only when clean, holding no unique ignored content, and with HEAD contained in a ref the origin remote advertises. Review only.",
 		Destroy:     &Destroy{Scope: "worktree"},
 		VcsSynced:   &VcsSynced{Remote: "origin"},
 	})
