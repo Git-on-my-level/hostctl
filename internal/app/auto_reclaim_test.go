@@ -190,7 +190,7 @@ func TestStorageAutoDeletesDeliveredButRetainsUnregisteredAndClaimedUnits(t *tes
 		}
 	}
 	if result.Summary.Applied != 1 {
-		t.Fatal("expected only the delivered registered tree to be deleted")
+		t.Fatalf("expected only the delivered registered tree to be deleted; summary=%+v\n%s", result.Summary, describeActionOutcomes(result.Actions))
 	}
 	if len(units) != 0 {
 		t.Fatalf("leftover rm calls=%v", units)
@@ -204,6 +204,19 @@ func TestStorageAutoDeletesDeliveredButRetainsUnregisteredAndClaimedUnits(t *tes
 	if registry := run(main, "worktree", "list", "--porcelain"); strings.Contains(registry, linked) {
 		t.Fatalf("removed tree still registered: %s", registry)
 	}
+}
+
+// describeActionOutcomes names, per action, the decision, result and the gate's
+// reason, so a refused apply says which gate refused and why.
+func describeActionOutcomes(actions []mutatingActionReport) string {
+	var lines []string
+	for _, action := range actions {
+		lines = append(lines, fmt.Sprintf("  action %d %s %s: decision=%s result=%s reason=%q", action.Index, action.Operation, action.Path, action.Decision, action.Result, action.Reason))
+	}
+	if len(lines) == 0 {
+		return "  (no actions reported)"
+	}
+	return strings.Join(lines, "\n")
 }
 
 type autoReclaimStorage struct{ supportedApplyStorage }
