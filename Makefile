@@ -135,6 +135,12 @@ ci-darwin: fmt-check build build-linux vet test test-scripts test-race check-bun
 
 ci: ci-darwin test-linux
 
+# ci-linux is the Linux half run natively, for a Linux host or CI runner that
+# is already the platform test-linux reaches through a container. On macOS keep
+# using test-linux. The platform-independent gates run in ci-darwin.
+.PHONY: ci-linux
+ci-linux: vet test test-scripts
+
 # A native Darwin runner is required; cross-compiling without CGO strips Keychain.
 release: release-darwin release-linux
 	cd "$(DIST_DIR)" && shasum -a 256 "hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)" "hostctl_$(VERSION)_linux_amd64" > SHA256SUMS
