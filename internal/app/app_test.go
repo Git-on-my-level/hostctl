@@ -489,6 +489,18 @@ func assertRefusalNamesANextAction(t *testing.T, envelope contract.Envelope) {
 	}
 }
 
+// nextActionArgv returns the argv of the first next action with this code, or
+// nil when the envelope suggests no such action.
+func nextActionArgv(envelope contract.Envelope, code string) []string {
+	for _, action := range envelope.NextActions {
+		if action.Code == code {
+			argv, _ := action.Details["argv"].([]string)
+			return argv
+		}
+	}
+	return nil
+}
+
 func TestDoctorReportsObservedCrossClassPathOverlap(t *testing.T) {
 	now := fixtureNow()
 	hostID := "darwin:LIVE"
@@ -1289,6 +1301,9 @@ func TestReviewSheetIsIssuedSignedAndPlanned(t *testing.T) {
 	if bare := envelope.Result.(storageplan.Artifact); len(bare.Actions) != 0 {
 		t.Fatalf("a review class planned %d actions with no acknowledgement", len(bare.Actions))
 	}
+	if argv := nextActionArgv(envelope, "next_storage_review"); !reflect.DeepEqual(argv, []string{"hostctl", "storage", "review", "--class", "worktrees", "--config", configRoot}) {
+		t.Fatalf("a plan holding review candidates did not say how to review them: argv=%v next=%+v", argv, envelope.NextActions)
+	}
 
 	// 4. Plan with the sheet acts on exactly what was approved.
 	a = newApp()
@@ -1308,6 +1323,9 @@ func TestReviewSheetIsIssuedSignedAndPlanned(t *testing.T) {
 		if !strings.HasPrefix(action.Path, approved) {
 			t.Fatalf("plan touched %s, which nobody approved", action.Path)
 		}
+	}
+	if argv := nextActionArgv(envelope, "next_storage_review"); argv != nil {
+		t.Fatalf("a plan shown the class's sheet asked for it to be reviewed again: argv=%v", argv)
 	}
 	if len(artifact.ReviewAcknowledgements) != 1 || artifact.ReviewAcknowledgements[0].AcknowledgedBy != "david" {
 		t.Fatalf("the plan did not record who approved: %+v", artifact.ReviewAcknowledgements)

@@ -14,12 +14,6 @@ import (
 	"hostctl/internal/vcs/gittool"
 )
 
-// IsLinkedWorktree reports whether path is a linked-worktree working copy:
-// a directory whose .git entry is a file, not a repository directory.
-func IsLinkedWorktree(path string) (bool, error) {
-	return IsLinkedWorktreeContext(context.Background(), path)
-}
-
 func IsLinkedWorktreeContext(ctx context.Context, path string) (bool, error) {
 	linked, _, err := WorktreeGitFileContext(ctx, path)
 	return linked, err
@@ -205,11 +199,6 @@ func AdminDirContext(ctx context.Context, path string) (string, error) {
 	return resolveGitDirContext(ctx, path)
 }
 
-// CommonGitDir resolves the shared repository git directory from a worktree
-// gitdir so one registry is enumerated once per repository.
-func CommonGitDir(gitDir string) (string, error) {
-	return CommonGitDirContext(context.Background(), gitDir)
-}
 func CommonGitDirContext(ctx context.Context, gitDir string) (string, error) {
 	return commonGitDirContext(ctx, gitDir)
 }
@@ -242,11 +231,6 @@ func RemoveLinkedContext(ctx context.Context, path string) error {
 // Judged admission never authorizes force-removal of an unbundled tree.
 func RemoveLinkedJudgedContext(ctx context.Context, path string) error {
 	return RemoveLinkedContext(ctx, path)
-}
-
-// ListRegistered returns every worktree path the repository currently claims.
-func ListRegistered(gitDir string) ([]string, error) {
-	return ListRegisteredContext(context.Background(), gitDir)
 }
 
 func ListRegisteredContext(ctx context.Context, gitDir string) ([]string, error) {

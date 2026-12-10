@@ -17,14 +17,6 @@ import (
 // answer for HEAD, as opposed to a pull-request read that failed.
 const UnknownCommitCompletionReason = "prescribed repository answered that HEAD is an unknown commit (HTTP 422 no commit found); no pull request, open or merged, preserves HEAD"
 
-// collectCompletion proves either default-branch delivery or exact live pushed
-// preservation. Both still require local-content, idle, and activity gates.
-// This metadata-only proof also runs in admission/apply; only the explicit
-// writable judge fetches objects.
-func collectCompletion(ctx context.Context, path string, e *Evidence) {
-	collectCompletionWith(ctx, path, "origin", e, git, githubPullRequests)
-}
-
 func collectCompletionWith(ctx context.Context, path, remote string, e *Evidence, readGit func(context.Context, string, ...string) (string, error), readPulls func(context.Context, string, string) ([]pullRequestProof, error)) {
 	collectCompletionOpts(ctx, path, remote, e, readGit, readPulls, CompletionOptions{PatchEquivalence: true, GitHubPulls: true})
 }

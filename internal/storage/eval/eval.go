@@ -2335,10 +2335,6 @@ func regularFileLiteral(path string) (bool, error) {
 	return false, err
 }
 
-func git(path string, args ...string) ([]byte, int, error) {
-	return gitContext(context.Background(), path, args...)
-}
-
 func gitContext(ctx context.Context, path string, args ...string) ([]byte, int, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -2680,10 +2676,6 @@ func containsAnyMarker(dir string, markers []string) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-func candidateSize(path string, report *Report) (int64, error) {
-	return candidateSizeContext(context.Background(), path, report)
 }
 
 func candidateSizeContext(ctx context.Context, path string, report *Report) (int64, error) {

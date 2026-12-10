@@ -130,12 +130,6 @@ func SyncedContext(ctx context.Context, path, remote string) SyncVerdict {
 	return SyncVerdict{SyncFailed, "no advertised remote ref contains the head"}
 }
 
-// resolvableCommits partitions advertised tips into those the local object
-// store can resolve to commits and those it cannot, with one git process.
-func resolvableCommits(path string, tips map[string]struct{}) ([]string, int, error) {
-	return resolvableCommitsContext(context.Background(), path, tips)
-}
-
 func resolvableCommitsContext(ctx context.Context, path string, tips map[string]struct{}) ([]string, int, error) {
 	ordered := make([]string, 0, len(tips))
 	for tip := range tips {

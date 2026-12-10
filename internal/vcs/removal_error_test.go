@@ -32,6 +32,7 @@ func TestNativeRemovalFailureDistinguishesProcessStartFromPossibleMutation(t *te
 }
 
 func TestNativeRemovalTimeoutHonorsRemainingDirectoryBudget(t *testing.T) {
+	//lint:ignore SA1012 a nil context is a supported input and takes the fallback
 	if nativeRemovalTimeout(nil) != 30*time.Second || nativeRemovalTimeout(context.Background()) != 30*time.Second {
 		t.Fatal("deadline-free native deletion lost its finite fallback")
 	}
