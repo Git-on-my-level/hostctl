@@ -129,12 +129,11 @@ func Setup() (string, bool, error) {
 		_ = os.RemoveAll(created)
 		return "", false, fmt.Errorf("resolve throwaway home: %w", err)
 	}
-	if err := os.Setenv("HOME", home); err == nil {
-		err = os.Setenv(Marker, home)
-	}
-	if err != nil {
-		_ = remove(home)
-		return "", false, err
+	for _, name := range []string{"HOME", Marker} {
+		if err := os.Setenv(name, home); err != nil {
+			_ = remove(home)
+			return "", false, err
+		}
 	}
 	if got, err := os.UserHomeDir(); err != nil || got != home {
 		_ = remove(home)
