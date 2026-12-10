@@ -305,8 +305,12 @@ func (a *App) runStorageApply(request Request, source config.Source, envelope co
 		// is what apply would do" and "apply may run at all" stays visible.
 		RequiredCapabilities: nil,
 		AllowWorktreeDestroy: supportsWorktreeApply(a.Storage),
-		WorktreeClasses:      destroyScopedWorktreeClasses(source.Storage),
-		Now:                  a.Now(),
+		// The same classes a mutating `storage apply` accepts, so a plan it
+		// refuses is refused here too. Validating as storage auto would made
+		// the dry run report would_proceed for a plan apply then refused.
+		WorktreeClasses:         applyWorktreeClasses(source.Storage, false),
+		UnjudgedWorktreeClasses: unjudgedWorktreeClasses(source.Storage, false),
+		Now:                     a.Now(),
 	})
 
 	// SPEC §6: a command that combines config with a host probe re-reads and
@@ -1043,7 +1047,9 @@ func (a *App) admitStorageApply(request Request, source config.Source, artifact 
 		AllowBoundedBatch:    automatic,
 		AllowWorktreeDestroy: supportsWorktreeApply(a.Storage),
 		WorktreeClasses:      applyWorktreeClasses(source.Storage, automatic),
-		Now:                  a.Now(),
+		// Passed only so the refusal can name its cause.
+		UnjudgedWorktreeClasses: unjudgedWorktreeClasses(source.Storage, automatic),
+		Now:                     a.Now(),
 	})
 	result.Validation = applyValidation{Passed: len(refusals) == 0, Refusals: renderRefusals(artifact, refusals)}
 	if exit, changed := a.confirmConfigUnchanged(envelope, request, source, "the mutating plan was checked against the host"); changed {
@@ -1649,6 +1655,20 @@ func applyWorktreeClasses(storage *config.Storage, automatic bool) map[string]bo
 		}
 	}
 	return classes
+}
+
+// unjudgedWorktreeClasses names the destroy-scoped whole-worktree classes an
+// explicit apply does not accept: those with no judgment policy. storage auto
+// accepts every destroy-scoped class, so the set is empty for it.
+func unjudgedWorktreeClasses(storage *config.Storage, automatic bool) map[string]bool {
+	accepted := applyWorktreeClasses(storage, automatic)
+	unjudged := map[string]bool{}
+	for name := range destroyScopedWorktreeClasses(storage) {
+		if !accepted[name] {
+			unjudged[name] = true
+		}
+	}
+	return unjudged
 }
 
 func destroyScopedWorktreeClasses(storage *config.Storage) map[string]bool {

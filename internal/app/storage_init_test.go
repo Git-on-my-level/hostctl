@@ -14,6 +14,7 @@ import (
 	"hostctl/internal/config"
 	"hostctl/internal/configsource"
 	"hostctl/internal/contract"
+	"hostctl/internal/host"
 )
 
 type storageInitFixture struct {
@@ -319,6 +320,12 @@ func TestStorageInitRefusesWithoutAHostID(t *testing.T) {
 	envelope, exit := runArgv(t, a, f.argv())
 	if exit != contract.ExitRefusal || envelopeCode(envelope) != "storage_init_host_id_unavailable" {
 		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
+	}
+	// The refusal has to say where the id comes from: a container with no
+	// /etc/machine-id is the first place a new user meets it.
+	source, _ := envelope.Errors[0].Details["identity_source"].(string)
+	if source == "" || source != host.IdentitySource() || !strings.Contains(envelope.Errors[0].Message, source) {
+		t.Fatalf("refusal does not name the identity source: message=%q details=%+v", envelope.Errors[0].Message, envelope.Errors[0].Details)
 	}
 	if _, err := os.Lstat(filepath.Join(f.configDir, "storage")); !os.IsNotExist(err) {
 		t.Fatalf("refused init created the storage directory: %v", err)

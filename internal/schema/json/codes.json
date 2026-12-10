@@ -221,7 +221,7 @@
     "storage_init_host_id_unavailable": {
       "kind": "error",
       "meaning": "storage init refused because the live host id could not be verified, and a prescription must bind it.",
-      "remediation": "Run `hostctl context` to see why host identity is unavailable; init writes nothing until it can bind the probed host id."
+      "remediation": "Read `details.identity_source` for where this platform reads the host id. On Linux it is `/etc/machine-id` (exactly 32 hexadecimal characters), which a container image often lacks; `systemd-machine-id-setup` creates it. On macOS it is the platform UUID, and a refusal means both `gethostuuid` and `ioreg` failed to return one. Init writes nothing until it can bind the probed host id."
     },
     "storage_init_config_dir_invalid": {
       "kind": "error",
@@ -1551,8 +1551,8 @@
     },
     "plan_worktree_destroy_unsupported": {
       "kind": "refusal",
-      "meaning": "The plan expands a whole-worktree candidate, but the running apply path does not expose the worktree-specific candidate and administrative-directory gate set required to authorise it.",
-      "remediation": "Run the plan with an adapter that projects executable worktree_reclaim assurance. Never substitute the ordinary cache gate set, which correctly refuses tracked repository content."
+      "meaning": "The plan carries an administrative removal or a recovery action for a whole-worktree candidate, but the running apply path may not authorise it: either the adapter does not expose the worktree-specific candidate and administrative-directory gate set, or this is `storage apply` (mutating or `--dry-run`) and the class declares no judgment policy. Each refusal's message says which.",
+      "remediation": "For a class with no judgment policy, these actions are authorised by `storage auto` when the class's eligibility is `auto`, or by `storage apply` once the class declares `judgment` and the plan is judged. Otherwise run the plan with an adapter that projects executable worktree_reclaim assurance. Never substitute the ordinary cache gate set, which correctly refuses tracked repository content."
     },
     "reclaim_measurement_divergence": {
       "kind": "warning",

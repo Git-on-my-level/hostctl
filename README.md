@@ -101,7 +101,7 @@ scheduled, so the first plan proposes nothing. To act on a class, review it:
 
 ```text
 C=~/.config/hostctl
-hostctl storage review --class linked-worktrees --config $C | jq .result.acknowledgement > sheet.json
+hostctl storage review --class worktree-build-output --config $C | jq .result.acknowledgement > sheet.json
 # In sheet.json: set "acknowledged": true on the candidates you approve,
 # and "acknowledged_by" to your name.
 hostctl storage plan --config $C --acknowledgement sheet.json | jq .result > plan.json
@@ -111,6 +111,12 @@ hostctl storage apply --plan plan.json --config $C
 
 Every command prints one JSON document. `--plan` and `--acknowledgement` take
 the document inside `result`, which is why the example uses `jq`.
+
+The example removes build output. The starter's whole-worktree class does not
+go this way yet: a signed sheet for `linked-worktrees` produces a plan, but
+`storage apply` refuses it with `plan_worktree_destroy_unsupported`, and so
+does the dry run. Those worktrees are removed by the timer, once the class is
+`auto` and names a claims document ([Going unattended](#going-unattended)).
 
 See [SPEC §9.2](SPEC.md#92-starter-storage-prescription-storage-init) and
 [the committed starter examples](docs/examples/storage-starter/).
@@ -127,7 +133,7 @@ reviewable as a diff:
    document in each worktree class's `active_claim`.
 2. Move the classes you trust from `"eligibility": "review"` to `"auto"`. The
    example moves build output and caches, and keeps whole worktrees on
-   `review` until you decide otherwise.
+   `review`, where none is removed, until you decide otherwise.
 3. Add a `supervisor` member with a schedule, then install and enable the
    timer `hostctl` derives from it. Each step is a plan you apply. It is a
    LaunchAgent on macOS and a systemd user timer on Linux. There is no daemon.
@@ -269,6 +275,13 @@ structured output is what a fleet observer reads.
 
 Storage reclaim runs on macOS (APFS) and Linux through the same gates; the two
 differ only in how open files are found (`lsof` on macOS, `/proc` on Linux).
+On Linux, removal currently needs an account that can read every process
+`/proc` shows, which on an ordinary host means root. The open-file check stops
+at the first process it cannot read, so an ordinary account can plan and
+review but its removals are refused, including those started by the systemd
+user timer. Linux also reads the host id from
+`/etc/machine-id`, which a container image may lack; `storage init` says so
+when it is missing.
 `secrets`, `managed-files`, `packages`, `services`, `workspace` and the derived
 `supervisor` units are implemented. A recorded real-host comparison on Linux is
 still owed (see [PLAN.md](PLAN.md)).
