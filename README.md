@@ -21,16 +21,25 @@ who operate a fleet of them.
 - **Nothing is deleted from a guess.** `plan` never changes the host. `apply`
   takes a saved plan, refuses one that is stale or was made for another host,
   and re-checks every target before it acts.
-- **A worktree goes only when its work exists elsewhere.** A linked git
-  worktree is removed through `git worktree remove`, and only when it is clean,
-  holds no ignored files found nowhere else, and its `HEAD` is contained in a
-  ref the remote advertises.
-- **In-use directories are off limits.** Before planning and again before each
-  removal, `hostctl` asks whether anything still claims the directory, and it
-  checks for open files and live processes at the moment of deletion. The
-  claim can come from whatever starts the work, through a small
-  [published contract](docs/claims-authority-contract.md), or from `hostctl`'s
-  own process observer on a machine with no orchestrator.
+- **A worktree goes only when its work exists elsewhere.** Under the rules
+  `storage init` writes, a linked git worktree is removed through
+  `git worktree remove`, never forced, and only when it is clean, its `HEAD` is
+  contained in a ref the remote advertises, and every ignored file in it is
+  known generated output with no credential file beside it. A rules file can
+  relax this only through a named opt-in you can see in the file. For example,
+  `destroy.ignored_disposal` lets a scratch class discard ignored credential
+  files and symlinks, and a judgment policy can admit a worktree that is not
+  clean or not pushed. The starter uses no such opt-in
+  ([storage options](docs/reference.md#storage-options)).
+- **In-use directories are off limits.** At the moment of deletion `hostctl`
+  always checks the directory for open files and live processes. A class that
+  names a claims document in `active_claim` gets a second check: before
+  planning and again before each removal, `hostctl` asks whether anything
+  still claims the directory. The claim can come from whatever starts the
+  work, through a small [published contract](docs/claims-authority-contract.md),
+  or from `hostctl`'s own process observer on a machine with no orchestrator.
+  The starter classes name no claims document.
+  [Going unattended](#going-unattended) adds one.
 - **It stops when it cannot tell.** An unreadable claims document, a process
   table it could not read in full, a prescription past its review date: each
   one stops cleanup of the affected class and says why. None is treated as
@@ -56,7 +65,7 @@ for Keychain support):
 ```text
 go build -o hostctl ./cmd/hostctl
 scripts/install.sh --binary ./hostctl
-hostctl version
+~/.local/bin/hostctl version
 ```
 
 The installer copies the binary to `~/.local/bin` and creates the lock files
@@ -64,6 +73,9 @@ that keep two cleanups from running at once. `hostctl` never creates those
 locks itself, so a binary copied into place by hand can plan but refuses to
 apply. [The operator reference](docs/reference.md#building-and-installing-a-release)
 covers release builds and the installer's options.
+
+The examples below assume `~/.local/bin` is on your `PATH`, and they use `jq`
+to pick fields out of the output.
 
 ## First run
 
@@ -115,11 +127,15 @@ reviewable as a diff:
    example moves build output and caches, and keeps whole worktrees on
    `review` until you decide otherwise.
 3. Add a `supervisor` member with a schedule, then install and enable the
-   timer `hostctl` derives from it. Each step is a plan you apply:
-   `hostctl supervisor plan --operation install`, then
-   `hostctl supervisor apply --plan PATH`, and the same pair with
-   `--operation enable`. It is a LaunchAgent on macOS and a systemd user timer
-   on Linux. There is no daemon.
+   timer `hostctl` derives from it. Each step is a plan you apply. It is a
+   LaunchAgent on macOS and a systemd user timer on Linux. There is no daemon.
+
+   ```text
+   hostctl supervisor plan --operation install --config $C | jq .result > install.json
+   hostctl supervisor apply --plan install.json --config $C
+   hostctl supervisor plan --operation enable --config $C | jq .result > enable.json
+   hostctl supervisor apply --plan enable.json --config $C
+   ```
 
 [Going unattended](docs/going-unattended.md) has the exact edits and commands,
 and [a complete example](docs/examples/storage-unattended/) of the result.
@@ -162,12 +178,16 @@ describing the machine is reported instead of trusted.
 `hostctl` has no prompts and no interactive mode. An agent can run it without
 a wrapper:
 
-- One JSON envelope on stdout for every command, including failures, with
-  stable `code` values in `errors`, `warnings` and `next_actions`.
+- One JSON envelope on stdout for every command, including refusals and
+  failures, with stable `code` values in `errors`, `warnings` and
+  `next_actions`. The one exception is a usage error, such as an unknown
+  command or a missing required flag: that prints a message on stderr,
+  nothing on stdout, and exits `1`.
 - `next_actions` carries the exact `argv` of the sensible next command.
 - Exit codes mean the same thing everywhere: `0` success, `1` usage error,
-  `2` refused for safety with nothing done, `3` partial, `4` missing or stale
-  config or input, `5` operational failure.
+  `2` refused for safety with nothing done, `3` partial, `4` config or input
+  that is absent, stale, malformed or written for another host, `5`
+  operational failure.
 - Every command declares its side effects in `side_effect_class`, so a caller
   knows before running it whether it can change the host.
 - `hostctl explain --code CODE` describes any code. `hostctl schema` lists the
@@ -227,12 +247,18 @@ is running. `hostctl` owns what the machine is. Each builds and runs without
 the other, and they share a shape: a typed CLI, behaviour in the binary, and a
 machine's specifics in a separate reviewed config repository.
 
-They meet in one place, the claims document. `hostctl`'s own process observer
-looks once a minute, so it cannot see work that starts between its last look
-and a removal. An orchestrator that records the start and release of work under
+The claims document is the one place where an orchestrator decides what
+`hostctl` may delete. `hostctl`'s own process observer looks once a minute, so
+it cannot see work that starts between its last look and a removal. An orchestrator that records the start and release of work under
 the lock cleanup holds closes that gap, which makes it the stronger answer on a
 busy machine. The [claims contract](docs/claims-authority-contract.md) is all
 an orchestrator has to implement. `agentctl` does not publish claims yet.
+
+There is one other, optional connection. A class with a judgment policy can
+have a model answer for the worktrees that host evidence cannot decide, and
+`judgment.publisher.adapter: agentctl` makes `hostctl` run `agentctl` to reach
+that model. The `host` adapter runs with no model and no `agentctl`
+([judgment guide](docs/judgment-v1.md)).
 
 `hostctl` does not orchestrate fleets and does not report on them. Its
 structured output is what a fleet observer reads.
@@ -251,8 +277,9 @@ and system-scope supervisor installation.
 
 ## Read more
 
-- [Operator reference](docs/reference.md): every command, config selection,
-  release builds and the installer, and the less common storage options.
+- [Operator reference](docs/reference.md): the main commands, config
+  selection, release builds and the installer, and the less common storage
+  options. `hostctl help` lists every command and its flags.
 - [VISION.md](VISION.md): what this is for and where it is going.
 - [SPEC.md](SPEC.md): the contract. [PLAN.md](PLAN.md): the order in which the
   contract gets earned.

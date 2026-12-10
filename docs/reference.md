@@ -1,7 +1,7 @@
 # Operator reference
 
 The README covers what hostctl is for and the first run. This page holds the
-operational detail: every command, how config is selected, installing a
+operational detail: the main commands, how config is selected, installing a
 release, and the less common storage options. [SPEC.md](../SPEC.md) is the contract.
 
 ## Commands
@@ -50,6 +50,12 @@ hostctl explain --code CODE
 hostctl version
 hostctl install check
 ```
+
+This list is not complete. `hostctl help` prints every command with its flags
+and side-effect class, as JSON. The commands left out above are
+`storage review`, `storage preview`, `storage census`, `storage activity`,
+`storage judge`, `storage publish-claims`, `supervisor plan`,
+`supervisor apply` and `capabilities supervisor`.
 
 ## What is implemented
 
