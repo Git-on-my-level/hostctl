@@ -1005,10 +1005,10 @@ It is conservative by construction:
   roots are `optional`, so an absent cache is not a coverage failure.
 - Every class is aged by the newest change anywhere inside the candidate
   (`age.source: recursive`), because a file written deep in a tree does not
-  refresh the tree's own timestamp. The walk is bounded at 100,000 entries. A
-  whole linked worktree larger than that is withheld as indeterminate. For
-  the other classes the age is then the newest change among the entries the
-  walk reached, so a later change beyond that point is not seen.
+  refresh the tree's own timestamp. The walk reads every entry of a candidate
+  that holds up to 5,000,000 of them, within the per-candidate evaluation
+  deadline. A candidate too large or too slow to read completely is never
+  planned from a partial age (§11.0).
 
 Init MUST NOT overwrite. Any existing storage prescription name (`.json`,
 `.yaml`, `.yml`) in any form refuses with `storage_init_prescription_exists`,
@@ -1711,6 +1711,18 @@ checkout's `.git/modules/.../index` is the case that forced this, since Git
 touches it on its own schedule and it is not evidence the surrounding build
 tree is in use. Exclusions apply to age only. The measured size always covers
 every entry, because every one of those bytes is still reclaimed.
+
+An age read from a candidate's contents (`recursive` and `recursive_excluding`)
+MUST come from every entry that is not excluded. An age taken from part of a
+tree can be older than the newest change in it, which would make a tree in use
+look idle. The walk therefore continues to the directory-unit measurement bound
+of 5,000,000 entries, not the 100,000-entry bound that applies to a walk that
+reads size alone, so every candidate the planner can size was aged completely.
+A walk that exceeds the per-candidate evaluation deadline withholds the
+candidate as indeterminate for that run. A candidate above the entry bound is
+withheld as indeterminate when it is a whole worktree, and is otherwise
+deferred as `candidate_measurement_overflow` when it is planned. No plan may
+carry an action whose age came from a partial walk.
 
 The first two exist so that disjointness can be *stated*. Two classes claiming
 one root are a prescription defect that config validation must reject (§6), and
@@ -4014,8 +4026,9 @@ a lower bound, not a recursively measured reclaim estimate. Plan and apply retai
 their bounded directory-unit accounting; entry-count overflow remains accounting
 incompleteness and does not veto deletion. With any other `age.source` the age
 of a whole worktree comes from a walk of its contents, and that walk MUST reach
-every entry: an entry-count overflow withholds the worktree as indeterminate in
-planning and refuses it at apply. Registered linked worktrees still use
+every entry: a worktree with more than 5,000,000 entries is withheld as
+indeterminate in planning and refused at apply. Registered linked worktrees
+still use
 `git worktree remove --` without force. Verified unregistered leftovers bypass
 origin containment and use one directory-unit removal; all other gates remain.
 

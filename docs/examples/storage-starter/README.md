@@ -34,11 +34,12 @@ expires with the prescription. Nothing is scheduled. Use `hostctl storage review
 --class NAME` to issue an acknowledgement sheet for the candidates a plan holds,
 and `hostctl storage plan --acknowledgement PATH` to plan the ones you approve.
 
-"Nothing inside changed" is read by walking the candidate, and the walk stops
-at 100,000 entries. A linked worktree larger than that is withheld, because
-the part the walk did not reach could hold a recent change; it can be
-evaluated once it is smaller, for example after its build output is reclaimed.
-For the other classes the age then comes from the entries the walk reached.
+"Nothing inside changed" is read by walking every entry of the candidate. A
+candidate that cannot be read completely is left alone, because the part the
+walk did not reach could hold a recent change. That happens when a candidate
+holds more than 5,000,000 entries, or when one candidate takes longer than 45
+seconds to evaluate. A linked worktree that large can be evaluated once it is
+smaller, for example after its build output is reclaimed.
 
 Promoting a class to `auto` or adding a `supervisor` block is a deliberate
 edit you review like any other change to the prescription. An `auto` class that

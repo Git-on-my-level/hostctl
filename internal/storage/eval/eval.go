@@ -44,6 +44,12 @@ const (
 // overflow is incomplete accounting, not a withheld candidate.
 var maxTraversalEntries = boundedfs.MaxEntries
 
+// maxAgeTraversalEntries bounds the walk that reads an age from a candidate's
+// contents. It is the planner's directory-unit measurement bound, so a tree
+// the planner can size is a tree whose every entry was aged, and a tree too
+// large to age completely is one the planner defers. Tests lower it.
+var maxAgeTraversalEntries = boundedfs.MaxWorktreeEntries
+
 // A host may budget more time for a large class without removing its deadline.
 // Apply-time rechecks retain their independent, shorter action budget.
 func evaluationTimeout(class config.Class) time.Duration {
@@ -1739,9 +1745,9 @@ afterVersionControl:
 		if !walked && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
 			// A whole worktree aged by its contents is somebody's workspace:
 			// an age read from part of it is not evidence that it is idle.
-			// Other directory units keep SPEC's rule that an entry overflow is
-			// accounting incompleteness.
-			return c, false, false, fmt.Errorf("age walk: traversal_limit_exceeded: the worktree holds more than %d entries, so the newest change inside it is unknown", maxTraversalEntries)
+			// Any other directory unit this large stays a candidate, and the
+			// planner defers it as candidate_measurement_overflow.
+			return c, false, false, fmt.Errorf("age walk: traversal_limit_exceeded: the worktree holds more than %d entries, so the newest change inside it is unknown", maxAgeTraversalEntries)
 		}
 		c.sizeComplete = !report.sizeIncomplete && len(report.vanishedPaths) == 0
 	}
@@ -2363,9 +2369,11 @@ func ageAndSizeContext(ctx context.Context, path string, policy config.AgePolicy
 	return newest, size, err
 }
 
-// measureAgeAndSize also reports whether the walk reached every entry. When
-// it did not, a recursive age is the newest change among the entries reached,
-// which can be older than the newest change in the tree.
+// measureAgeAndSize also reports whether the walk reached every entry. A walk
+// that reads only size stops at maxTraversalEntries. A walk that reads an age
+// from the contents continues to maxAgeTraversalEntries: an age taken from a
+// prefix of the tree can be older than the newest change in it. Past that
+// bound the age is the newest change among the entries reached.
 func measureAgeAndSize(ctx context.Context, path string, policy config.AgePolicy, report *Report) (time.Time, int64, bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -2393,7 +2401,11 @@ func measureAgeAndSize(ctx context.Context, path string, policy config.AgePolicy
 	// build tree is in use. Exclusions never affect the measured size; the
 	// bytes are still there to reclaim.
 	var excludedTrees []string
-	err = boundedfs.Walk(ctx, path, maxTraversalEntries, boundedfs.MaxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
+	limit := maxTraversalEntries
+	if policy.Source != "self" {
+		limit = maxAgeTraversalEntries
+	}
+	err = boundedfs.Walk(ctx, path, limit, boundedfs.MaxDepth, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if current != path && recordVanished(report, current, walkErr) {
 				return nil
