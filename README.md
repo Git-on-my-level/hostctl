@@ -257,7 +257,8 @@ and system-scope supervisor installation.
 
 ## Development
 
-`make check` runs the fast checks. `make ci` runs everything, including the
-suite inside a Linux container. `make hooks` installs the pre-push hook that
-runs them. [CONTRIBUTING.md](CONTRIBUTING.md) covers the workflow for a change,
+`make test-fast` runs the Go suite without its slowest tests, for a quick
+answer while you work. `make check` runs the full suite with the linters, and
+`make ci` adds the suite inside a Linux container. `make hooks` installs the
+pre-push hook that runs them. [CONTRIBUTING.md](CONTRIBUTING.md) covers the workflow for a change,
 and [SECURITY.md](SECURITY.md) how to report a vulnerability.
