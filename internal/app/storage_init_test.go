@@ -260,7 +260,9 @@ func TestStorageInitRefusesBadTargetsAndRoots(t *testing.T) {
 	}
 }
 
-func TestStorageInitUnresolvedManagedBaseDoesNotBlockAnOutsideRoot(t *testing.T) {
+// An unresolvable managed base cannot be compared with the target, so init
+// refuses and says that, instead of calling the target the managed checkout.
+func TestStorageInitRefusesWhenTheManagedBaseCannotBeResolved(t *testing.T) {
 	f := newStorageInitFixture(t)
 	loop := filepath.Join(f.home, "loop")
 	if err := os.Symlink("loop", loop); err != nil {
@@ -270,11 +272,14 @@ func TestStorageInitUnresolvedManagedBaseDoesNotBlockAnOutsideRoot(t *testing.T)
 	f.source.Checkout = filepath.Join(f.source.Base, "checkout")
 	f.source.State = filepath.Join(f.source.Base, "state.json")
 	envelope, exit := runArgv(t, f.app(), f.argv())
-	if exit != contract.ExitOK || !envelope.OK {
+	if exit != contract.ExitRefusal || envelopeCode(envelope) != "storage_init_config_dir_invalid" {
 		t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
 	}
-	if _, err := os.Stat(f.prescription()); err != nil {
-		t.Fatal(err)
+	if message := envelope.Errors[0].Message; !strings.Contains(message, "could not be resolved") || strings.Contains(message, "authoring repository") {
+		t.Fatalf("message=%q", message)
+	}
+	if _, err := os.Lstat(f.prescription()); !os.IsNotExist(err) {
+		t.Fatalf("a refused init wrote the prescription: %v", err)
 	}
 }
 

@@ -1731,9 +1731,17 @@ afterVersionControl:
 		// apparent size is a lower bound; plan/apply retain bounded accounting.
 		ageAt, size = pathInfo.ModTime(), pathInfo.Size()
 	} else {
-		ageAt, size, err = ageAndSizeContext(ctx, path, class.Age, report)
+		var walked bool
+		ageAt, size, walked, err = measureAgeAndSize(ctx, path, class.Age, report)
 		if err != nil {
 			return c, false, false, err
+		}
+		if !walked && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+			// A whole worktree aged by its contents is somebody's workspace:
+			// an age read from part of it is not evidence that it is idle.
+			// Other directory units keep SPEC's rule that an entry overflow is
+			// accounting incompleteness.
+			return c, false, false, fmt.Errorf("age walk: traversal_limit_exceeded: the worktree holds more than %d entries, so the newest change inside it is unknown", maxTraversalEntries)
 		}
 		c.sizeComplete = !report.sizeIncomplete && len(report.vanishedPaths) == 0
 	}
@@ -2355,16 +2363,24 @@ func ageAndSize(path string, policy config.AgePolicy, report *Report) (time.Time
 }
 
 func ageAndSizeContext(ctx context.Context, path string, policy config.AgePolicy, report *Report) (time.Time, int64, error) {
+	newest, size, _, err := measureAgeAndSize(ctx, path, policy, report)
+	return newest, size, err
+}
+
+// measureAgeAndSize also reports whether the walk reached every entry. When
+// it did not, a recursive age is the newest change among the entries reached,
+// which can be older than the newest change in the tree.
+func measureAgeAndSize(ctx context.Context, path string, policy config.AgePolicy, report *Report) (time.Time, int64, bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return time.Time{}, 0, err
+		return time.Time{}, 0, false, err
 	}
 	newest := info.ModTime()
 	if policy.Source == "self" && !info.IsDir() {
 		if changed := changeTime(info); changed.After(newest) {
 			newest = changed
 		}
-		return newest, info.Size(), nil
+		return newest, info.Size(), true, nil
 	}
 	selfAge := newest
 	if changed := changeTime(info); changed.After(selfAge) {
@@ -2414,9 +2430,9 @@ func ageAndSizeContext(ctx context.Context, path string, policy config.AgePolicy
 	}
 	if boundedfs.EntryLimit(err) {
 		report.sizeIncomplete = true
-		return newest, size, nil
+		return newest, size, false, nil
 	}
-	return newest, size, err
+	return newest, size, err == nil, err
 }
 
 // withinExcludedTree reports whether a walked path sits under a directory an

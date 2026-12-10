@@ -1700,6 +1700,71 @@ func TestAgeAndSizeEntryLimitIsIncompleteNotError(t *testing.T) {
 	}
 }
 
+// A whole worktree aged by its contents is withheld when the walk cannot reach
+// every entry: the newest change may lie in the part it never read. Planning
+// and the apply recheck both refuse.
+func TestWholeWorktreeRecursiveAgeRefusesAnIncompleteWalk(t *testing.T) {
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	main := filepath.Join(root, "main")
+	gitRun(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	gitRun(t, root, "clone", "-q", origin, main)
+	gitRun(t, main, "commit", "--allow-empty", "-qm", "one")
+	gitRun(t, main, "push", "-q", "origin", "main")
+	trees := filepath.Join(root, "trees")
+	if err := os.Mkdir(trees, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(trees, "wide")
+	gitRun(t, main, "worktree", "add", "-q", "-b", "wt-wide", linked)
+	for i := 0; i < 24; i++ {
+		if err := os.WriteFile(filepath.Join(linked, fmt.Sprintf("file-%02d.txt", i)), []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitRun(t, linked, "add", ".")
+	gitRun(t, linked, "commit", "-qm", "files")
+	gitRun(t, linked, "push", "-q", "-u", "origin", "wt-wide")
+
+	class := worktreeClass(t, trees, 1)
+	class.Age = config.AgePolicy{Source: "recursive", MinAgeHours: 24, ExcludeGlobs: []string{}}
+	later := time.Now().Add(48 * time.Hour)
+
+	if report := Evaluate("trees", class, later); report.EligibleCandidates != 1 {
+		t.Fatalf("a fully walked idle worktree was not eligible: withheld=%+v retained=%+v", report.Withheld, report.Retained)
+	}
+	if gate := RecheckCandidate(linked, class, later); !gate.Passed {
+		t.Fatalf("a fully walked idle worktree failed the recheck: %+v", gate)
+	}
+	if report := Evaluate("trees", class, time.Now().Add(time.Hour)); report.EligibleCandidates != 0 {
+		t.Fatalf("a worktree written an hour ago was eligible: %+v", report.Candidates)
+	}
+
+	previous := maxTraversalEntries
+	maxTraversalEntries = 8
+	t.Cleanup(func() { maxTraversalEntries = previous })
+
+	report := Evaluate("trees", class, later)
+	if report.EligibleCandidates != 0 {
+		t.Fatalf("an incompletely walked worktree was eligible: %+v", report.Candidates)
+	}
+	if len(report.Withheld) != 1 || !strings.HasPrefix(report.Withheld[0].Reason, "indeterminate:age walk: traversal_limit_exceeded") {
+		t.Fatalf("withheld=%+v", report.Withheld)
+	}
+	gate := RecheckCandidate(linked, class, later)
+	if gate.Passed || gate.Err == nil || !strings.HasPrefix(gate.Reason, "candidate_gate_indeterminate:age walk: traversal_limit_exceeded") {
+		t.Fatalf("recheck=%+v", gate)
+	}
+
+	// Other directory units keep the documented rule: an entry overflow is
+	// accounting incompleteness and the age comes from the entries reached.
+	unit := basicClass(trees)
+	unit.Age = config.AgePolicy{Source: "recursive", MinAgeHours: 24, ExcludeGlobs: []string{}}
+	if _, _, walked, err := measureAgeAndSize(context.Background(), linked, unit.Age, &Report{vanishedPaths: map[string]struct{}{}}); err != nil || walked {
+		t.Fatalf("walked=%v err=%v", walked, err)
+	}
+}
+
 func TestWorktreeSelfAgeDoesNotInspectDescendants(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: "+filepath.Join(t.TempDir(), "missing")+"\n"), 0600); err != nil {

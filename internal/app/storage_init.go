@@ -66,21 +66,15 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 		if pathErr != nil {
 			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", "managed config source paths could not be resolved, so the target cannot be proven to lie outside the managed checkout", map[string]any{"directory": directory, "error": pathErr.Error()})
 		}
-		// Containment uses the resolved base. When resolution fails, refuse
-		// only a target inside the configured spelling, so an unrelated host
-		// root can still be initialized.
+		// An unresolvable base is refused too: the target's canonical path
+		// cannot be compared with a base whose real location is unknown, and
+		// its configured spelling proves nothing about where it resolves.
 		base, baseErr := canonicalAllowingMissing(paths.Base)
 		if baseErr != nil {
-			base = filepath.Clean(paths.Base)
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", "the managed config source base could not be resolved, so the target cannot be proven to lie outside the managed checkout", map[string]any{"directory": directory, "managed_source": paths.Base, "error": baseErr.Error()})
 		}
 		if pathWithin(directory, base) {
-			details := map[string]any{"directory": directory, "managed_source": paths.Base}
-			message := "the managed config source is a cache of a reviewed repository; edit the authoring repository instead"
-			if baseErr != nil {
-				details["error"] = baseErr.Error()
-				message = "the managed config source base could not be resolved and this target lies inside its configured path; edit the authoring repository instead"
-			}
-			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", message, details)
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_config_dir_invalid", "the managed config source is a cache of a reviewed repository; edit the authoring repository instead", map[string]any{"directory": directory, "managed_source": paths.Base})
 		}
 	}
 	storageDir := filepath.Join(directory, "storage")

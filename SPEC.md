@@ -1000,10 +1000,15 @@ It is conservative by construction:
   is `stale` and plans refuse until a person reviews it.
 - Classes: build output (`node_modules`, `.next`, `target`, `.build`) inside
   worktrees, each beside its regenerating manifest and required to be
-  git-ignored with no tracked content, aged by the newest change anywhere
-  inside (`age.source: recursive`); whole linked worktrees; tool caches
+  git-ignored with no tracked content; whole linked worktrees; tool caches
   that their tools re-create on demand; and, on macOS, Xcode DerivedData. Cache
   roots are `optional`, so an absent cache is not a coverage failure.
+- Every class is aged by the newest change anywhere inside the candidate
+  (`age.source: recursive`), because a file written deep in a tree does not
+  refresh the tree's own timestamp. The walk is bounded at 100,000 entries. A
+  whole linked worktree larger than that is withheld as indeterminate. For
+  the other classes the age is then the newest change among the entries the
+  walk reached, so a later change beyond that point is not seen.
 
 Init MUST NOT overwrite. Any existing storage prescription name (`.json`,
 `.yaml`, `.yml`) in any form refuses with `storage_init_prescription_exists`,
@@ -4007,7 +4012,10 @@ candidate directory's own mtime, without inspecting descendant mtimes or ctime.
 Candidate size at this admission stage is the directory inode's apparent size,
 a lower bound, not a recursively measured reclaim estimate. Plan and apply retain
 their bounded directory-unit accounting; entry-count overflow remains accounting
-incompleteness and does not veto deletion. Registered linked worktrees still use
+incompleteness and does not veto deletion. With any other `age.source` the age
+of a whole worktree comes from a walk of its contents, and that walk MUST reach
+every entry: an entry-count overflow withholds the worktree as indeterminate in
+planning and refuses it at apply. Registered linked worktrees still use
 `git worktree remove --` without force. Verified unregistered leftovers bypass
 origin containment and use one directory-unit removal; all other gates remain.
 
