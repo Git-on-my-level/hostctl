@@ -14,8 +14,11 @@ of showing output.
 ## 0. Install hostctl with the installer
 
 ```sh
-scripts/install.sh --binary ./hostctl_vX.Y.Z_<os>_<arch>
+scripts/install.sh --binary ./hostctl_v1.2.3_darwin_arm64
 ```
+
+Give `--binary` the release file for your version, system and processor. The
+name above is one example. A Linux build ends in `_linux_amd64`.
 
 The installer puts `hostctl` in `~/.local/bin` and creates the runtime lock
 files. `storage auto` uses the storage lock to serialise with everything else
