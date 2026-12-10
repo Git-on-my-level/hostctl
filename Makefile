@@ -123,8 +123,11 @@ check-secrets:
 
 # Scan every commit a public push of PUBLISH_REV would publish (SPEC §14.1).
 # Removing a file from the tree leaves it in earlier commits, so this is the
-# gate before a first public push; pass PUBLISH_REV=--all to read every ref.
-# It is not part of `make ci`: the private history is known not to pass.
+# gate before the repository is first made public; pass PUBLISH_REV=--all, in
+# a clone that holds every branch, tag and pull-request ref, to read them all.
+# A finding that is not a live credential is recorded, one line at a time, in
+# scripts/history-exceptions.txt. It is not part of `make ci`: it reads every
+# commit, which takes many minutes.
 PUBLISH_REV ?= HEAD
 check-publishable:
 	scripts/check-secrets.sh --history "$(PUBLISH_REV)"
