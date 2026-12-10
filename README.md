@@ -38,8 +38,10 @@ who operate a fleet of them.
   still claims the directory. The claim can come from whatever starts the
   work, through a small [published contract](docs/claims-authority-contract.md),
   or from `hostctl`'s own process observer on a machine with no orchestrator.
-  The starter classes name no claims document.
-  [Going unattended](#going-unattended) adds one.
+  The starter classes name no claims document, so on a first run nothing
+  asks that second question: the person who signs the review sheet is the one
+  answering whether a worktree with no running process is still in use.
+  [Going unattended](#going-unattended) adds a claims document.
 - **It stops when it cannot tell.** An unreadable claims document, a process
   table it could not read in full, a prescription past its review date: each
   one stops cleanup of the affected class and says why. None is treated as
