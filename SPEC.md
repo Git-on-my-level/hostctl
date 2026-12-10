@@ -815,7 +815,9 @@ token consumes the next argv word (`value`), stands alone (`switch`), or
 depends on the command (`per_command`, which each command that lists the flag
 resolves in its own `flag_arity`). A token absent from that map is not a flag
 the parser accepts. `--help` and `-h` are absent on purpose: an argv that
-carries either is the parse failure described above, which prints usage.
+carries either as a word of its own is the parse failure described above, which
+prints usage. A word that a `value` flag consumes is that flag's value, whatever
+it looks like.
 The parser resolves commands and flags from this table, not from a list of its
 own. An argv that matches no entry is the parse failure described above.
 
