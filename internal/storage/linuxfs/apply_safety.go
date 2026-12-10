@@ -92,13 +92,14 @@ func (a *Adapter) probeOpenHandles(path string) model.ApplySafety {
 		}
 		return unsafeApply("open_handle_probe_failed", err.Error())
 	}
-	if handle != "" {
-		return unsafeApply("open_handle_present", handle)
-	}
-	detail := "no process cwd, root, fd, or explicit build target is at or below the exact target"
+	notInspected := ""
 	if skipped > 0 {
-		detail += fmt.Sprintf("; %d processes of other users could not be read by this account and were not inspected", skipped)
+		notInspected = fmt.Sprintf("; %d processes could not be read by this account and were not inspected", skipped)
 	}
+	if handle != "" {
+		return unsafeApply("open_handle_present", handle+notInspected)
+	}
+	detail := "no process cwd, root, fd, or explicit build target is at or below the exact target" + notInspected
 	return model.ApplySafety{Safe: true, Code: "apply_safety_complete", Detail: detail}
 }
 
@@ -122,10 +123,10 @@ type processReferenceScanResult struct {
 //
 // A process that disappears during the scan is ordinary procfs churn and may be
 // skipped. A process that still exists but denies or omits cwd/root/fd state is
-// different: the adapter did not look. For the caller's own process, and for
-// every process when the caller is privileged, the scan fails closed. A process
-// of another user that an unprivileged caller is not permitted to read is
-// outside this check, as it is on Darwin: it is counted in skipped and not
+// different: the adapter did not look. For a privileged caller, which is
+// permitted to read every process, the scan fails closed. A process the kernel
+// does not permit an unprivileged caller to read is outside this check, as
+// another user's process is on Darwin: it is counted in skipped and not
 // inspected, unless it is a known build tool, whose destinations cannot be
 // read and which therefore refuses.
 func (a *Adapter) scanProcessReferences(targets []string) (string, int, error) {
@@ -185,15 +186,15 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 		if err != nil {
 			var probeErr *procProbeError
 			if errors.As(err, &probeErr) && probeErr.permission {
-				outside, scopeErr := a.otherUserProcess(pidDir)
+				outside, scopeErr := a.unreadableProcessOutsideCheck(pidDir, len(targets) != 0)
 				if outside {
 					skipped++
 					continue
 				}
 				// A process that is exiting has released its memory map, and
-				// procfs then presents it as owned by root and unreadable even
-				// to its own user. That is churn, not a process nobody looked
-				// at, so it is skipped once it is verifiably gone.
+				// procfs then denies its descriptors even to a privileged
+				// reader of its own user. That is churn, not a process nobody
+				// looked at, so it is skipped once it is verifiably gone.
 				vanished, _, verifyErr := a.processGone(pidDir)
 				if verifyErr != nil {
 					return "", 0, verifyErr
@@ -208,7 +209,7 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 			return "", 0, err
 		}
 		if detail != "" {
-			return detail, 0, nil
+			return detail, skipped, nil
 		}
 	}
 	if err := checkDeadline(procPath); err != nil {
@@ -366,27 +367,23 @@ func (a *Adapter) inspectProcess(pidDir string, targets []string, checkDeadline 
 	return "", nil
 }
 
-// otherUserProcess reports whether a process the caller was not permitted to
-// read is outside this check: the caller is unprivileged, the kernel presents
-// the process as owned by another user, and it is not a known build tool. A
-// privileged caller reads every process, so nothing is outside its check. The
-// caller's own process stays inside it, so its unreadable state refuses. A
-// build tool of another user refuses because the directory it writes to is
-// named in arguments this caller cannot read.
-func (a *Adapter) otherUserProcess(pidDir string) (bool, error) {
+// unreadableProcessOutsideCheck reports whether a process the caller was not
+// permitted to read is outside this check. The kernel denies an unprivileged
+// caller another user's process, and also its own when that process is
+// non-dumpable or holds a capability the caller lacks: on a systemd host every
+// account has two such, `systemd --user` and `(sd-pam)`. Those are not
+// inspected and are counted. A privileged caller is permitted to read every
+// process, so nothing is outside its check and a denial refuses. A known build
+// tool refuses for any caller, because the directory it writes to is named in
+// arguments this caller cannot read. That refusal belongs to a candidate: the
+// capability probe passes no target, and a build tool running somewhere on
+// the host says nothing about whether this process can read /proc.
+func (a *Adapter) unreadableProcessOutsideCheck(pidDir string, candidate bool) (bool, error) {
 	euid := os.Geteuid()
 	if a.EUID != nil {
 		euid = a.EUID()
 	}
 	if euid == 0 {
-		return false, nil
-	}
-	owner := procclaims.ProcFSOwner
-	if a.ProcOwner != nil {
-		owner = a.ProcOwner
-	}
-	uid, err := owner(pidDir)
-	if err != nil || uid == euid {
 		return false, nil
 	}
 	stat, err := a.readProcFile(filepath.Join(pidDir, "stat"))
@@ -397,8 +394,8 @@ func (a *Adapter) otherUserProcess(pidDir string) (bool, error) {
 	if !ok {
 		return false, &procProbeError{detail: fmt.Sprintf("process state at %s is malformed", pidDir)}
 	}
-	if err := procclaims.OtherUserCommand(command); err != nil {
-		return false, &procProbeError{permission: true, detail: fmt.Sprintf("could not inspect process %s (%s) of user %d: %v", pidDir, command, uid, err)}
+	if err := procclaims.OtherUserCommand(command); err != nil && candidate {
+		return false, &procProbeError{permission: true, detail: fmt.Sprintf("could not inspect process %s (%s): %v", pidDir, command, err)}
 	}
 	return true, nil
 }
@@ -640,8 +637,8 @@ func linuxOpenHandleConstraint() contract.Constraint {
 		"mechanism":        "proc_cwd_root_fd_maps_argv_build_env_plus_systemd_private_name",
 		"file_scope":       "exact_path_or_ancestor",
 		"directory_scope":  "whole_subtree",
-		"process_scope":    "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_unreadable_pids_refuse_except_other_user_pids_for_unprivileged_caller",
-		"other_user_scope": "unprivileged_caller_skips_unreadable_other_user_pids_known_build_tool_refuses_privileged_caller_inspects_all",
+		"process_scope":    "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_unreadable_pids_refuse_for_privileged_caller",
+		"unreadable_scope": "unprivileged_caller_skips_pids_the_kernel_denies_it_known_build_tool_refuses_privileged_caller_inspects_all",
 		"path_namespace":   "paths_as_resolved_in_hostctl_mount_namespace",
 		"proc_visibility":  "hidepid_restricted_proc_refuses",
 		"failure_mode":     "closed",

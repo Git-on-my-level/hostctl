@@ -1502,20 +1502,23 @@ mapped into memory (`/proc/<pid>/maps`, including unlinked mappings), which is
 how a running binary or a loaded native module stays in use after its
 descriptor closes. An exited process awaiting its parent's wait whose only
 task is its leader holds nothing and is skipped; a zombie leader with live
-threads, or a process whose state cannot be read, refuses, with one exception
-that matches Darwin's scope. An unprivileged caller is not permitted to read
-another user's process, and procfs presents a non-dumpable process as owned by
-root whoever runs it. Such a process is outside the check: the scan does not
-inspect it, counts it, and says so in the open-handle verdict and in the
-capability's `other_user_scope`. It still refuses when that process is a known
-build tool, because the directory it writes to is named in arguments the caller
-cannot read. A privileged caller is permitted to read every process, so for it
-any unreadable process refuses. A root process holding a file or working
-directory inside a candidate is therefore not seen by an unprivileged caller on
-either platform. A process that is exiting has released its memory map, and
-procfs then presents it as root-owned and unreadable even to its own user; a
-process that denied a read is skipped once it has verifiably exited, under the
-same rule as any other vanished process. A `/proc` mounted
+threads, or a process whose state cannot be read, refuses, with one exception.
+The kernel does not permit an unprivileged caller to read another user's
+process, nor its own when that process is non-dumpable or holds a capability
+the caller lacks. Every account on a systemd host has two of the latter,
+`systemd --user` and `(sd-pam)`; agents for SSH and GPG keys, keyrings and
+sandboxed browser processes are others. A process the kernel denies an
+unprivileged caller is outside the check: the scan does not inspect it, counts
+it, and says so in the open-handle verdict and in the capability's
+`unreadable_scope`. It still refuses when that process is a known build tool,
+because the directory it writes to is named in arguments the caller cannot
+read. A privileged caller is permitted to read every process, so for it any
+unreadable process refuses. A process of that kind holding a file or working
+directory inside a candidate is therefore not seen by an unprivileged caller.
+A process that is exiting has released its memory map, and procfs then denies
+its descriptors; a process that denied a read is skipped once it has
+verifiably exited, under the same rule as any other vanished process, whoever
+the caller is. A `/proc` mounted
 with `hidepid` hides processes the caller cannot ptrace, and whether a
 capability lifts that for every process cannot be proved from procfs; such a
 view is incomplete whoever the caller is, so every scan refuses and
@@ -2515,8 +2518,8 @@ observation produces the same document.
 document untouched, so its TTL expires and every candidate becomes
 indeterminate:
 - the process listing fails, exceeds its bound, or misses its deadline;
-- a process owned by the caller cannot be read (a process verified to have
-  exited is skipped);
+- a privileged caller cannot read a process, or on Darwin a process owned by
+  the caller cannot be read (a process verified to have exited is skipped);
 - a build path cannot be resolved, or a Cargo process's environment is
   redacted;
 - the linger memory is unreadable or malformed;
@@ -2526,7 +2529,8 @@ indeterminate:
 A process belonging to another user, which the caller is not permitted to read,
 is outside the observer's view. It is counted in `observation.not_visible` and
 raises the warning `claims_processes_not_visible`. On Linux this also covers the
-caller's own non-dumpable processes, which procfs reports as root's.
+caller's own processes that the kernel denies it: non-dumpable ones, and ones
+holding a capability the caller lacks, such as `systemd --user`.
 
 **Coordination.** The observer MUST NOT write `coordination`, and it MUST NOT
 take the storage lock. It cannot attest the start/release protocol: it sees work

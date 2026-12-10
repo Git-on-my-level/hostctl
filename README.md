@@ -277,9 +277,11 @@ structured output is what a fleet observer reads.
 
 Storage reclaim runs on macOS (APFS) and Linux through the same gates; the two
 differ only in how open files are found (`lsof` on macOS, `/proc` on Linux).
-On both, an ordinary account checks its own processes and root checks
-everyone's: a file held open inside a candidate by another user's process, or
-by root's, is not seen unless `hostctl` runs as root. Linux also reads the host id from
+On both, an ordinary account checks the processes it is allowed to read and
+root checks everyone's. A file held open inside a candidate by another user's
+process, or by root's, is not seen unless `hostctl` runs as root. On Linux the
+same goes for a few of your own processes that the kernel hides from you, such
+as `systemd --user`, `ssh-agent` and sandboxed browser processes. Linux also reads the host id from
 `/etc/machine-id`, which a container image may lack; `storage init` says so
 when it is missing.
 `secrets`, `managed-files`, `packages`, `services`, `workspace` and the derived

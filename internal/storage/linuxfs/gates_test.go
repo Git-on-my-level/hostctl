@@ -29,7 +29,7 @@ func closedWorldAdapter(t *testing.T) *Adapter {
 	requireSystemGit(t)
 	a := New()
 	a.ProcVisibility = visibleProc
-	ownProcesses(a)
+	privilegedCaller(a)
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == procPath {
 			return []os.DirEntry{}, nil
@@ -555,7 +555,7 @@ func TestLinuxApplyCapabilitiesFollowGitAndProc(t *testing.T) {
 	t.Run("supported", func(t *testing.T) {
 		a := New()
 		a.ProcVisibility = visibleProc
-		ownProcesses(a)
+		privilegedCaller(a)
 		a.ReadDir = emptyProc
 		a.ApplyToolProbe = func(context.Context, string) error { return nil }
 		set := project(t, a)
@@ -600,7 +600,7 @@ func TestLinuxApplyCapabilitiesFollowGitAndProc(t *testing.T) {
 	t.Run("proc_visibility_incomplete", func(t *testing.T) {
 		a := New()
 		a.ProcVisibility = visibleProc
-		ownProcesses(a)
+		privilegedCaller(a)
 		a.ReadDir = func(string) ([]os.DirEntry, error) { return nil, os.ErrPermission }
 		a.ApplyToolProbe = func(context.Context, string) error { return nil }
 		set := project(t, a)

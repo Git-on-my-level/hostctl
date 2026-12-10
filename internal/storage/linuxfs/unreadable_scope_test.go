@@ -2,7 +2,6 @@ package linuxfs
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -12,22 +11,16 @@ import (
 	"hostctl/internal/storage/model"
 )
 
-// otherUserProc is a fake /proc holding the caller's readable pid 8 and pid 7,
-// whose cwd the caller is not permitted to read. owner is the user procfs presents for pid
-// 7, command its short name, and euid the caller.
-func otherUserProc(t *testing.T, euid, owner int, command string) *Adapter {
+// deniedProc is a fake /proc holding the caller's readable pid 8 and pid 7,
+// whose cwd, root and descriptors the kernel denies the caller. command is
+// pid 7's short name and euid the caller.
+func deniedProc(t *testing.T, euid int, command string) *Adapter {
 	t.Helper()
 	a := New()
 	a.ProcVisibility = visibleProc
 	a.ApplyToolProbe = func(context.Context, string) error { return nil }
 	a.processClaims = nil
 	a.EUID = func() int { return euid }
-	a.ProcOwner = func(pidDir string) (int, error) {
-		if pidDir == "/proc/7" {
-			return owner, nil
-		}
-		return euid, nil
-	}
 	a.ReadDir = func(path string) ([]os.DirEntry, error) {
 		if path == procPath {
 			return []os.DirEntry{fakeDir("7"), fakeDir("8")}, nil
@@ -49,21 +42,20 @@ func otherUserProc(t *testing.T, euid, owner int, command string) *Adapter {
 	return a
 }
 
-// An unprivileged caller cannot read another user's process. Such a process is
-// outside the check, as on Darwin, and the verdict says how many were not read.
-func TestUnprivilegedScanSkipsAnotherUsersUnreadableProcess(t *testing.T) {
-	for name, owner := range map[string]int{"root": 0, "another account": 1001} {
-		t.Run(name, func(t *testing.T) {
-			a := otherUserProc(t, 1000, owner, "systemd")
+// The kernel denies an unprivileged caller another user's process, and its own
+// when that process is non-dumpable or holds a capability the caller lacks.
+// Every account on a systemd host has two of the latter. Such a process is
+// outside the check, and the verdict says how many were not read.
+func TestUnprivilegedScanSkipsAProcessTheKernelDeniesIt(t *testing.T) {
+	for _, command := range []string{"systemd", "(sd-pam)", "ssh-agent"} {
+		t.Run(command, func(t *testing.T) {
+			a := deniedProc(t, 1000, command)
 			if verdict := a.ProbeApplySafety(t.TempDir()); !verdict.Safe || verdict.Code != "apply_safety_complete" {
-				t.Fatalf("another user's unreadable process refused the target: %+v", verdict)
+				t.Fatalf("an unreadable process refused the target: %+v", verdict)
 			}
 			verdict := a.ProbeOpenHandles(context.Background(), t.TempDir(), true)
-			if !verdict.Safe {
-				t.Fatalf("open-handle verdict = %+v", verdict)
-			}
-			if !strings.Contains(verdict.Detail, "1 processes of other users could not be read") {
-				t.Fatalf("the verdict does not say what was not inspected: %q", verdict.Detail)
+			if !verdict.Safe || !strings.Contains(verdict.Detail, "1 processes could not be read by this account") {
+				t.Fatalf("the verdict does not say what was not inspected: %+v", verdict)
 			}
 		})
 	}
@@ -72,18 +64,13 @@ func TestUnprivilegedScanSkipsAnotherUsersUnreadableProcess(t *testing.T) {
 // Everything that keeps an unreadable process inside the check still refuses.
 func TestUnreadableProcessInsideTheCheckStillRefuses(t *testing.T) {
 	cases := map[string]*Adapter{
-		// The caller's own process, including one procfs presents as the caller's.
-		"own process": otherUserProc(t, 1000, 1000, "sleep"),
 		// A privileged caller is permitted to read everything, so a denial is a fault.
-		"privileged caller": otherUserProc(t, 0, 1001, "sleep"),
+		"privileged caller": deniedProc(t, 0, "sleep"),
 		// A build tool writes where its arguments say, and those cannot be read.
-		"another user's cargo": otherUserProc(t, 1000, 0, "cargo"),
-		"another user's make":  otherUserProc(t, 1000, 1001, "make"),
+		"cargo": deniedProc(t, 1000, "cargo"),
+		"make":  deniedProc(t, 1000, "make"),
 	}
-	unknownOwner := otherUserProc(t, 1000, 0, "sleep")
-	unknownOwner.ProcOwner = func(string) (int, error) { return 0, errors.New("owner unavailable") }
-	cases["owner unknown"] = unknownOwner
-	unknownCommand := otherUserProc(t, 1000, 0, "sleep")
+	unknownCommand := deniedProc(t, 1000, "sleep")
 	unknownCommand.ReadProcFile = func(string) ([]byte, error) { return nil, os.ErrPermission }
 	cases["command unreadable"] = unknownCommand
 	for name, a := range cases {
@@ -96,10 +83,11 @@ func TestUnreadableProcessInsideTheCheckStillRefuses(t *testing.T) {
 	}
 }
 
-// A reference the caller can read refuses whoever owns the other processes.
-func TestOtherUserScopeDoesNotHideAReadableReference(t *testing.T) {
+// A reference the caller can read refuses whatever else it could not read,
+// and still says what it did not inspect.
+func TestUnreadableProcessDoesNotHideAReadableReference(t *testing.T) {
 	target := t.TempDir()
-	a := otherUserProc(t, 1000, 0, "systemd")
+	a := deniedProc(t, 1000, "systemd")
 	a.ReadLink = func(path string) (string, error) {
 		if strings.HasPrefix(path, "/proc/7/") {
 			return "", os.ErrPermission
@@ -109,14 +97,14 @@ func TestOtherUserScopeDoesNotHideAReadableReference(t *testing.T) {
 		}
 		return "/unrelated", nil
 	}
-	if verdict := a.ProbeApplySafety(target); verdict.Safe || verdict.Code != "open_handle_present" {
+	verdict := a.ProbeOpenHandles(context.Background(), target, true)
+	if verdict.Safe || verdict.Code != "open_handle_present" || !strings.Contains(verdict.Detail, "1 processes could not be read") {
 		t.Fatalf("verdict = %+v", verdict)
 	}
 }
 
 // The capability is what made every removal refuse for an ordinary account:
-// one unreadable root process made class_apply and worktree_reclaim
-// unavailable.
+// one unreadable process made class_apply and worktree_reclaim unavailable.
 func TestApplyCapabilitiesSupportedForAnUnprivilegedCaller(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	observation := &model.Observation{CapacityReference: "1:0", AllocationUnit: 4096, Facts: map[string]model.Fact{"shared_free_pool": {Known: true, Value: false, Evidence: "x", ProbeState: "complete"}}}
@@ -129,43 +117,43 @@ func TestApplyCapabilitiesSupportedForAnUnprivilegedCaller(t *testing.T) {
 		}
 		return set
 	}
-	set := project(t, otherUserProc(t, 1000, 0, "systemd"))
+	set := project(t, deniedProc(t, 1000, "systemd"))
 	for _, name := range []string{"class_apply", "worktree_reclaim"} {
 		c := set[name]
 		if c.Status != "supported" || !c.Executable {
 			t.Fatalf("%s = %+v", name, c)
 		}
 		scope := c.Constraints["open_handle_probe"].Value.(map[string]any)
-		if scope["other_user_scope"] == nil || scope["failure_mode"] != "closed" {
+		if scope["unreadable_scope"] == nil || scope["failure_mode"] != "closed" {
 			t.Fatalf("%s open-handle scope = %+v", name, scope)
 		}
 	}
-	own := project(t, otherUserProc(t, 1000, 1000, "sleep"))
-	if c := own["class_apply"]; c.Status != "unavailable" || c.Constraints["availability_reason"].Value != "proc_visibility_incomplete" {
-		t.Fatalf("an unreadable own process left class_apply %+v", c)
+	// A build tool the caller cannot read refuses a candidate. It is not a
+	// fact about whether this process can read /proc, so the capability
+	// stays supported while one runs.
+	if c := project(t, deniedProc(t, 1000, "cargo"))["class_apply"]; c.Status != "supported" {
+		t.Fatalf("an unreadable build tool made class_apply %+v", c)
+	}
+	privileged := project(t, deniedProc(t, 0, "sleep"))
+	if c := privileged["class_apply"]; c.Status != "unavailable" || c.Constraints["availability_reason"].Value != "proc_visibility_incomplete" {
+		t.Fatalf("a process root could not read left class_apply %+v", c)
 	}
 }
 
 // An exiting process releases its memory map before its files, and procfs
-// then presents it as root-owned and unreadable even to its own user. A git or
-// make that exits during the scan must not refuse the target.
+// then denies its descriptors. A git or make that exits during the scan must
+// not refuse the target, for either kind of caller.
 func TestScanSkipsAProcessThatDeniedAReadAndThenExited(t *testing.T) {
-	gone := func(a *Adapter) {
-		readDir := a.ReadDir
-		a.ReadDir = func(path string) ([]os.DirEntry, error) {
-			if strings.HasPrefix(path, "/proc/7") {
-				return nil, os.ErrNotExist
-			}
-			return readDir(path)
-		}
-	}
-	ownerGone := otherUserProc(t, 1000, 0, "git")
-	ownerGone.ProcOwner = func(string) (int, error) { return 0, os.ErrNotExist }
-	gone(ownerGone)
-	buildTool := otherUserProc(t, 1000, 0, "git")
-	gone(buildTool)
-	for name, a := range map[string]*Adapter{"owner lookup finds nothing": ownerGone, "build tool exited": buildTool} {
+	for name, euid := range map[string]int{"unprivileged": 1000, "privileged": 0} {
 		t.Run(name, func(t *testing.T) {
+			a := deniedProc(t, euid, "git")
+			readDir := a.ReadDir
+			a.ReadDir = func(path string) ([]os.DirEntry, error) {
+				if strings.HasPrefix(path, "/proc/7") {
+					return nil, os.ErrNotExist
+				}
+				return readDir(path)
+			}
 			if verdict := a.ProbeOpenHandles(context.Background(), t.TempDir(), true); !verdict.Safe {
 				t.Fatalf("an exited process refused the target: %+v", verdict)
 			}

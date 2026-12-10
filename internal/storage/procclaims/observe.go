@@ -35,15 +35,17 @@ type Observation struct {
 	Inspected int `json:"inspected"`
 	// Exited counts processes that disappeared between listing and reading.
 	Exited int `json:"exited"`
-	// NotVisible counts processes owned by another user (or made
-	// non-dumpable) whose working directory this caller may not read. They
-	// are outside what the observer can claim, not evidence of absence.
+	// NotVisible counts processes whose working directory the kernel does
+	// not permit this caller to read: another user's, and on Linux the
+	// caller's own when they are non-dumpable or hold a capability the caller
+	// lacks. They are outside what the observer can claim, not evidence of
+	// absence.
 	NotVisible int `json:"not_visible"`
 }
 
-// errOtherUser marks a permission failure on a process this caller does not
-// own. It is the only read failure an observation may skip.
-var errOtherUser = errors.New("process belongs to another user")
+// errOtherUser marks a process an unprivileged caller is not permitted to
+// read. It is the only read failure an observation may skip.
+var errOtherUser = errors.New("process is not readable by this user")
 
 func (p process) observedPaths() ([]string, error) {
 	if !filepath.IsAbs(p.cwd) {
@@ -127,12 +129,13 @@ var errVanished = errors.New("process exited")
 
 func observeProcFSPID(pidDir string, euid int) (Observed, error) {
 	classify := func(err error) error {
-		// procfs reports a non-dumpable process as owned by root, so this
-		// also covers the caller's own non-dumpable processes.
+		// The kernel denies an unprivileged caller another user's process,
+		// and also its own when that process is non-dumpable or holds a
+		// capability the caller lacks: on a systemd host every account has
+		// two such, `systemd --user` and `(sd-pam)`. A privileged caller is
+		// permitted to read everything, so for it a denial is a fault.
 		if errors.Is(err, fs.ErrPermission) && euid != 0 {
-			if owner, ownerErr := procFSOwner(pidDir); ownerErr == nil && owner != euid {
-				return errOtherUser
-			}
+			return errOtherUser
 		}
 		if gone, verifyErr := procFSGone(pidDir); verifyErr != nil {
 			return verifyErr
@@ -192,21 +195,4 @@ func procFSGone(pidDir string) (bool, error) {
 	}
 	state := stat[end+2]
 	return state == 'Z' || state == 'X', nil
-}
-
-// ProcFSOwner is the user the kernel presents as owning a /proc/<pid>
-// directory. procfs reports a non-dumpable process as owned by root, whoever
-// runs it.
-func ProcFSOwner(pidDir string) (int, error) { return procFSOwner(pidDir) }
-
-func procFSOwner(pidDir string) (int, error) {
-	info, err := os.Lstat(pidDir)
-	if err != nil {
-		return 0, err
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, errors.New("process owner unavailable")
-	}
-	return int(st.Uid), nil
 }

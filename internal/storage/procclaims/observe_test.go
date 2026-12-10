@@ -138,20 +138,23 @@ func TestObserveProcFSRefusals(t *testing.T) {
 	}
 }
 
-func TestObserveProcFSPermissionDependsOnOwner(t *testing.T) {
+func TestObserveProcFSPermissionDependsOnPrivilege(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permissions")
 	}
 	work := t.TempDir()
 	proc := writeFakeProc(t, map[string]fakeProc{"40": {cwd: work, cmdline: "a\x00", mode: 0600}})
-	// The caller's own process must be readable: fail closed.
-	if _, err := ObserveProcFS(context.Background(), proc, os.Geteuid()); err == nil {
-		t.Fatal("unreadable own-user process was skipped")
+	// A privileged caller is permitted to read everything: fail closed.
+	if _, err := ObserveProcFS(context.Background(), proc, 0); err == nil {
+		t.Fatal("a process a privileged caller could not read was skipped")
 	}
-	// Another user's process is outside what this caller can see.
-	obs, err := ObserveProcFS(context.Background(), proc, os.Geteuid()+1)
-	if err != nil || obs.NotVisible != 1 || obs.Inspected != 0 {
-		t.Fatalf("other user: %+v %v", obs, err)
+	// A process the kernel denies an unprivileged caller is outside what it
+	// can see, whoever owns it: the caller's own `systemd --user` is one.
+	for _, euid := range []int{os.Geteuid(), os.Geteuid() + 1} {
+		obs, err := ObserveProcFS(context.Background(), proc, euid)
+		if err != nil || obs.NotVisible != 1 || obs.Inspected != 0 {
+			t.Fatalf("euid %d: %+v %v", euid, obs, err)
+		}
 	}
 }
 
