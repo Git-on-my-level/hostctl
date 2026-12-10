@@ -16,6 +16,7 @@ import (
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
+	"hostctl/internal/host"
 )
 
 // storageInitPrescriptionNames are the storage prescription file names a host
@@ -55,7 +56,8 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 		envelope.SideEffectClass = "local_operational_write"
 	}
 	if envelope.Host.ID == nil || *envelope.Host.ID == "" {
-		return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_host_id_unavailable", "the live host id could not be verified, so no prescription can be bound to this host", nil)
+		source := host.IdentitySource()
+		return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_host_id_unavailable", "the live host id could not be verified, so no prescription can be bound to this host; "+source, map[string]any{"identity_source": source})
 	}
 	directory, err := canonicalExistingDirectory(request.ConfigPath)
 	if err != nil {

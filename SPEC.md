@@ -1432,6 +1432,16 @@ class; an approved candidate that has since gone dirty, unsynced, or claimed is
 not planned, and the operator is warned which and why. The document supplies
 only the fact the host cannot derive: a person said yes to these.
 
+**Current limit: whole worktrees.** The acknowledgement path plans an approved
+candidate of a destroy-scoped `worktree_reclaim` class, but explicit apply does
+not remove it. `storage apply` authorises whole-worktree removal only for a
+class that declares `judgment`, and refuses any other whole-worktree plan with
+`plan_worktree_destroy_unsupported`, naming the missing judgment policy.
+`storage apply --dry-run` still reports each action, and reports that refusal
+as its first blocker with the warning `apply_worktree_class_unjudged`, so
+`would_proceed` is false. Whole worktrees of an unjudged class are removed
+only by `storage auto`, on a class whose eligibility is `auto`.
+
 The approval is recorded in the frozen plan artifact — class, who acknowledged,
 the document's digest, and the admitted candidate roots — and is therefore
 inside the plan digest. It cannot be attached to a plan afterwards, and cannot
@@ -2897,7 +2907,9 @@ never converts retain or uncertainty to reclaim.
 Apply re-reads judgment under the storage lock immediately before the candidate
 safety decision; stale or changed evidence produces `skip_gate`. Explicit apply
 may consume judged worktree plans, subject to the same adapter assurances as
-auto. Registered removal still uses `git worktree remove --` without force.
+auto. It refuses a whole-worktree plan for a class with no judgment policy
+(`plan_worktree_destroy_unsupported`); `storage auto` alone removes those.
+Registered removal still uses `git worktree remove --` without force.
 Git refusing a dirty tree leaves both the tree and administrative state intact;
 judged administrative paths are never separately unlinked, with the one
 exception of submodule release below. Thus eligible is an admission decision,

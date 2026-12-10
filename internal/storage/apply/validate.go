@@ -128,6 +128,11 @@ type ValidateInput struct {
 	// WorktreeClasses names the config classes whose reviewed prescription is
 	// handler=worktree_reclaim with destroy.scope=worktree.
 	WorktreeClasses map[string]bool
+	// UnjudgedWorktreeClasses names the destroy-scoped whole-worktree classes
+	// the caller left out of WorktreeClasses only because this is an explicit
+	// apply and the class declares no judgment policy. It changes no decision:
+	// it lets the refusal name the actual cause.
+	UnjudgedWorktreeClasses map[string]bool
 	// Now is the apply-time clock reading.
 	Now time.Time
 }
@@ -247,14 +252,22 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 		// the worktree-specific adapter probe plus a destroy-scoped reviewed
 		// prescription can authorise them; ordinary containment remains strict.
 		if (action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != "") && (!input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class]) {
-			addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("action path %q includes administrative removal, but class %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path, action.Class))
+			message := fmt.Sprintf("action path %q includes administrative removal, but class %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path, action.Class)
+			if input.AllowWorktreeDestroy && input.UnjudgedWorktreeClasses[action.Class] {
+				message = fmt.Sprintf("action path %q includes administrative removal, but class %q declares no judgment policy: `storage apply` removes whole worktrees only for a judged class, and `storage auto` removes them for a class whose eligibility is auto", action.Path, action.Class)
+			}
+			addAction(index, ReasonWorktreeDestroyUnsupported, message)
 		}
 		// A retained recovery is acted on only under an authorisation recorded
 		// inside this plan's digest: a decider's reclaim for the recovery
 		// itself, or the prescription's strip for an artifact inside it.
 		if storageplan.IsRecoveryScope(action.Scope) {
 			if !input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class] {
-				addAction(index, ReasonWorktreeDestroyUnsupported, fmt.Sprintf("recovery action %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path))
+				message := fmt.Sprintf("recovery action %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path)
+				if input.AllowWorktreeDestroy && input.UnjudgedWorktreeClasses[action.Class] {
+					message = fmt.Sprintf("recovery action %q belongs to class %q, which declares no judgment policy: `storage apply` acts on whole worktrees only for a judged class", action.Path, action.Class)
+				}
+				addAction(index, ReasonWorktreeDestroyUnsupported, message)
 			} else if !recoveryActionAuthorized(artifact.RecoveryAuthorizations, action) {
 				addAction(index, ReasonMalformedAction, fmt.Sprintf("recovery action %q has no matching recovery authorization in the plan", action.Path))
 			}

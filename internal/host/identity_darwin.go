@@ -27,6 +27,12 @@ var platformUUID = regexp.MustCompile(`"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]+)"`
 type hostUUIDProbe func() (string, error)
 type ioregRunner func(context.Context) ([]byte, error)
 
+// IdentitySource says where this platform reads the host id from, for a
+// refusal that has to tell an operator why the id is unavailable.
+func IdentitySource() string {
+	return "on macOS the id is the platform UUID, read with gethostuuid and then with ioreg"
+}
+
 func Identity() contract.Host {
 	return identityWithProbes(nativeHostUUID, runIOReg, ioregProbeAttempts)
 }

@@ -359,6 +359,20 @@ func (a *App) runStorageApply(request Request, source config.Source, envelope co
 
 	result.Actions, result.Summary = recheckActions(artifact)
 	result.WouldProceed, result.Blockers = applyReadiness(result, capabilities)
+	// The dry run validates a whole-worktree plan as storage auto would, so
+	// the per-action report exists for every destroy-scoped class. A mutating
+	// `storage apply` is narrower: it removes whole worktrees only for a class
+	// with a judgment policy. Reporting would_proceed for a plan the mutating
+	// command then refuses would be a false statement about that command.
+	if unjudged := unjudgedWorktreeClassesInPlan(artifact, source.Storage); len(unjudged) != 0 {
+		result.WouldProceed = false
+		// The blocker is the code the mutating apply refuses with, first
+		// because validation is the first thing that apply does.
+		result.Blockers = append([]string{string(apply.ReasonWorktreeDestroyUnsupported)}, result.Blockers...)
+		envelope.Warnings = append(envelope.Warnings, contract.Warn("apply_worktree_class_unjudged",
+			"this dry run reports what apply would do, but `storage apply` removes whole worktrees only for a class that declares a judgment policy, so a mutating apply of this plan is refused",
+			map[string]any{"classes": unjudged}))
+	}
 	envelope.Result = result
 	// A dry run that discovers every action would be skipped still ran. What it
 	// found belongs in the result, not in the exit code.
@@ -1043,7 +1057,9 @@ func (a *App) admitStorageApply(request Request, source config.Source, artifact 
 		AllowBoundedBatch:    automatic,
 		AllowWorktreeDestroy: supportsWorktreeApply(a.Storage),
 		WorktreeClasses:      applyWorktreeClasses(source.Storage, automatic),
-		Now:                  a.Now(),
+		// Passed only so the refusal can name its cause.
+		UnjudgedWorktreeClasses: unjudgedWorktreeClasses(source.Storage, automatic),
+		Now:                     a.Now(),
 	})
 	result.Validation = applyValidation{Passed: len(refusals) == 0, Refusals: renderRefusals(artifact, refusals)}
 	if exit, changed := a.confirmConfigUnchanged(envelope, request, source, "the mutating plan was checked against the host"); changed {
@@ -1648,6 +1664,38 @@ func applyWorktreeClasses(storage *config.Storage, automatic bool) map[string]bo
 			}
 		}
 	}
+	return classes
+}
+
+// unjudgedWorktreeClasses names the destroy-scoped whole-worktree classes an
+// explicit apply does not accept: those with no judgment policy. storage auto
+// accepts every destroy-scoped class, so the set is empty for it.
+func unjudgedWorktreeClasses(storage *config.Storage, automatic bool) map[string]bool {
+	accepted := applyWorktreeClasses(storage, automatic)
+	unjudged := map[string]bool{}
+	for name := range destroyScopedWorktreeClasses(storage) {
+		if !accepted[name] {
+			unjudged[name] = true
+		}
+	}
+	return unjudged
+}
+
+// unjudgedWorktreeClassesInPlan returns, sorted, the classes of this plan's
+// whole-worktree actions that an explicit apply would refuse for want of a
+// judgment policy.
+func unjudgedWorktreeClassesInPlan(artifact storageplan.Artifact, storage *config.Storage) []string {
+	unjudged := unjudgedWorktreeClasses(storage, false)
+	seen := map[string]bool{}
+	classes := []string{}
+	for _, action := range artifact.Actions {
+		wholeWorktree := action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != "" || storageplan.IsRecoveryScope(action.Scope)
+		if wholeWorktree && unjudged[action.Class] && !seen[action.Class] {
+			seen[action.Class] = true
+			classes = append(classes, action.Class)
+		}
+	}
+	slices.Sort(classes)
 	return classes
 }
 

@@ -143,8 +143,11 @@ test-linux:
 	@test -n "$(CONTAINER)" || { echo "test-linux needs docker or podman: the Linux half of the contract cannot be checked from Darwin alone."; echo "Run 'make ci-darwin' to run only the gates this machine can honestly check."; exit 2; }
 	@# Stream the tree instead of bind-mounting it: Docker Desktop cannot mount
 	@# worktrees on volumes outside its file-sharing allowlist.
+	@# The toolchain image ships no /etc/machine-id, the only place Linux reads
+	@# the host id from. Without one the storage-init flow skips itself, so the
+	@# container gets a fixed id and that flow is exercised.
 	COPYFILE_DISABLE=1 tar --no-xattrs -cf - . | $(CONTAINER) run --rm -i -e GOCACHE=/tmp/gocache -e HOME=/tmp -e TEST_TIMEOUT="$(TEST_TIMEOUT)" $(LINUX_IMAGE) \
-		sh -c 'mkdir /work && tar -xf - -C /work && cd /work && go vet ./... && echo "Go test per-package timeout: $$TEST_TIMEOUT" && go test -timeout="$$TEST_TIMEOUT" ./... && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"'
+		sh -c 'mkdir /work && tar -xf - -C /work && cd /work && { test -s /etc/machine-id || echo 0123456789abcdef0123456789abcdef > /etc/machine-id; } && go vet ./... && echo "Go test per-package timeout: $$TEST_TIMEOUT" && go test -timeout="$$TEST_TIMEOUT" ./... && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"'
 
 # ci-darwin is every gate this machine can check by itself. ci adds the Linux
 # run, because a tool that claims to work on a fleet has to be tested on more
