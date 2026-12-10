@@ -54,12 +54,16 @@ toolchain named in `go.mod` (on macOS, the Xcode command-line tools as well,
 for Keychain support):
 
 ```text
-go build -o ~/.local/bin/hostctl ./cmd/hostctl
+go build -o hostctl ./cmd/hostctl
+scripts/install.sh --binary ./hostctl
 hostctl version
 ```
 
-[The operator reference](docs/reference.md#building-and-installing-a-release)
-covers signed release builds and the installer.
+The installer copies the binary to `~/.local/bin` and creates the lock files
+that keep two cleanups from running at once. `hostctl` never creates those
+locks itself, so a binary copied into place by hand can plan but refuses to
+apply. [The operator reference](docs/reference.md#building-and-installing-a-release)
+covers release builds and the installer's options.
 
 ## First run
 
