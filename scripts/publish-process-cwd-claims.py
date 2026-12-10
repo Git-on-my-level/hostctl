@@ -4,6 +4,10 @@
 hostctl worktree_reclaim auto requires a live claims document. This writer
 opts into that file schema: one claim per cwd under the coverage roots.
 It does not name hostctl internals. Rewrite atomically.
+
+Superseded by `hostctl storage publish-claims` (storage.claims_publisher),
+which hostctl schedules itself on Darwin and Linux. This script is kept so
+existing hosts keep working until they switch; it is not maintained further.
 """
 from __future__ import annotations
 

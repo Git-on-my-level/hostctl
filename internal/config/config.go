@@ -443,8 +443,11 @@ type Storage struct {
 		// opt into a pressure-time largest-candidate order explicitly.
 		SelectionOrder string `json:"selection_order,omitempty"`
 	} `json:"automatic"`
-	Supervisor *Supervisor      `json:"supervisor,omitempty"`
-	Classes    map[string]Class `json:"classes"`
+	Supervisor *Supervisor `json:"supervisor,omitempty"`
+	// ClaimsPublisher enables hostctl's built-in process-observation claims
+	// publisher and its derived scheduled unit. See claims_publisher.go.
+	ClaimsPublisher *ClaimsPublisher `json:"claims_publisher,omitempty"`
+	Classes         map[string]Class `json:"classes"`
 }
 
 type Source struct {
@@ -822,7 +825,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 		return c.finish()
 	}
 	requireKeys(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "classes")
-	rejectUnknown(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "supervisor", "classes")
+	rejectUnknown(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until", "headroom", "plans", "automatic", "supervisor", "claims_publisher", "classes")
 	checkStrings(c, top, "/", "schema_version", "host_id", "reviewed_at", "valid_until")
 	headroom, ok := top["headroom"].(map[string]any)
 	if !ok {
@@ -935,6 +938,7 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			}
 		}
 	}
+	checkClaimsPublisherShape(c, top)
 	classes, ok := top["classes"].(map[string]any)
 	if !ok || len(classes) == 0 {
 		if _, exists := top["classes"]; exists {
@@ -1478,6 +1482,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 		check(v < 1 || v > 16, "config_value_out_of_range", "shared discovery readers must be between 1 and 16", "/automatic/shared_discovery_readers", v)
 	}
 
+	validateClaimsPublisher(s, check)
 	if s.Supervisor != nil {
 		if s.Supervisor.ResourcePriority != nil {
 			v := *s.Supervisor.ResourcePriority

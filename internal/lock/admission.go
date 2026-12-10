@@ -34,6 +34,39 @@ func AcquireAdmission() (*Exclusive, error) {
 	if err != nil {
 		return nil, err
 	}
+	held, err := acquireLazy(path)
+	if errors.Is(err, ErrLockHeld) {
+		return nil, ErrAdmissionLockHeld
+	}
+	return held, err
+}
+
+// ClaimsPublisherLockPath returns the lazily-created lock that serializes
+// built-in claims publications, so an older process observation can never
+// replace a newer document. It is deliberately not the storage lock: storage
+// auto holds that across a whole apply, and a publisher queued behind it
+// would let its own document expire while apply waits for it to refresh.
+func ClaimsPublisherLockPath() (string, error) {
+	dir, err := LockDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "claims-publisher.lock"), nil
+}
+
+// AcquireClaimsPublisher takes the claims publisher lock, waiting at most two
+// seconds. Contention returns ErrLockHeld.
+func AcquireClaimsPublisher() (*Exclusive, error) {
+	path, err := ClaimsPublisherLockPath()
+	if err != nil {
+		return nil, err
+	}
+	return acquireLazy(path)
+}
+
+// acquireLazy creates an owner-only lock inode on first use and takes it with
+// a two-second bounded wait. It must never be used for the storage lock.
+func acquireLazy(path string) (*Exclusive, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
@@ -44,7 +77,7 @@ func AcquireAdmission() (*Exclusive, error) {
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode().Perm() != 0700 || !ok || int(st.Uid) != os.Geteuid() {
-		return nil, errors.New("admission lock directory must be an owner-only directory")
+		return nil, errors.New("lock directory must be an owner-only directory")
 	}
 	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0600)
 	if err == nil {
@@ -63,9 +96,6 @@ func AcquireAdmission() (*Exclusive, error) {
 			return held, nil
 		}
 		if !errors.Is(acquireErr, ErrLockHeld) || !time.Now().Before(deadline) {
-			if errors.Is(acquireErr, ErrLockHeld) {
-				return nil, ErrAdmissionLockHeld
-			}
 			return nil, acquireErr
 		}
 		time.Sleep(10 * time.Millisecond)

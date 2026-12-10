@@ -13,6 +13,7 @@ const DerivedLogLimitBytes = 64 << 20
 var derivedLogNames = []string{
 	"storage-auto.log", "storage-auto.err.log",
 	"storage-judge.log", "storage-judge.err.log",
+	"storage-claims.log", "storage-claims.err.log",
 	"config-source-update.log", "config-source-update.err.log",
 }
 

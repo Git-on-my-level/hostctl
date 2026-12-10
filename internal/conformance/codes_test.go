@@ -108,6 +108,8 @@ var helperArgs = map[string]map[string]int{
 		"add":        0, // (*diagnosticCollector).add(code, message, path, value)
 		"check":      1, // check(failed, code, message, path, value) closure in validateStorage
 	},
+	// validateStorage passes its check closure to the claims publisher validator.
+	filepath.Join("internal", "config", "claims_publisher.go"): {"add": 0, "check": 1},
 }
 
 // helperKind is the kind produced by each recognised helper name.

@@ -27,7 +27,13 @@ func (a *App) supervisorPaths(source config.Source) (supervisor.Paths, error) {
 
 func (a *App) supervisorInputs(source config.Source) (supervisor.Adapter, config.Supervisor, supervisor.Paths, []supervisor.Artifact, error) {
 	judgeOnly := source.Storage != nil && source.Storage.Supervisor == nil && hasAutoJudgment(source.Storage)
-	if judgeOnly {
+	publisher := (*config.ClaimsPublisher)(nil)
+	if source.Storage != nil {
+		publisher = source.Storage.ClaimsPublisher
+	}
+	// A publisher alone still derives its own unit, with no maintenance unit.
+	claimsOnly := source.Storage != nil && source.Storage.Supervisor == nil && !judgeOnly && publisher != nil
+	if judgeOnly || claimsOnly {
 		copyStorage := *source.Storage
 		copyStorage.Supervisor = &config.Supervisor{}
 		source.Storage = &copyStorage
@@ -43,8 +49,16 @@ func (a *App) supervisorInputs(source config.Source) (supervisor.Adapter, config
 	if err != nil {
 		return nil, config.Supervisor{}, paths, nil, err
 	}
+	raw := adapter
 	if hasAutoJudgment(source.Storage) {
 		adapter = supervisor.WithJudgment(adapter, judgeOnly)
+	}
+	if publisher != nil {
+		inner := adapter
+		if claimsOnly {
+			inner = nil
+		}
+		adapter = supervisor.WithClaimsPublisher(inner, raw, publisher.Refresh())
 	}
 	artifacts, err := adapter.Derive(*source.Storage.Supervisor, paths)
 	return adapter, *source.Storage.Supervisor, paths, artifacts, err

@@ -213,6 +213,26 @@
       "meaning": "next storage judge",
       "remediation": "Inspect the judgment prescription, publisher environment and supervisor state; run hostctl storage judge and use hostctl supervisor plan/apply to install and enable its unit."
     },
+    "next_storage_publish_claims": {
+      "kind": "next_action",
+      "meaning": "Publish a fresh built-in claims document now.",
+      "remediation": "Run hostctl storage publish-claims; a failure names why the observation or write could not complete."
+    },
+    "next_claims_publisher_supervisor": {
+      "kind": "next_action",
+      "meaning": "Install and enable the derived claims publisher unit.",
+      "remediation": "Run hostctl supervisor plan --operation install, apply the plan, then repeat with --operation enable."
+    },
+    "claims_publisher_not_fresh": {
+      "kind": "finding",
+      "meaning": "storage.claims_publisher is prescribed but its claims-v1 document is absent, unreadable, malformed, mis-attributed or stale, so every class reading it is indeterminate and auto worktree reclaim does nothing.",
+      "remediation": "Read evidence.probe_code and evidence.reason. Run hostctl storage publish-claims to see why publication fails, and make sure the derived storage-claims unit is installed and enabled."
+    },
+    "claims_publisher_unit_not_loaded": {
+      "kind": "finding",
+      "meaning": "storage.claims_publisher is prescribed but its derived supervisor unit is absent, unloaded or drifted, so nothing refreshes the claims document.",
+      "remediation": "Run hostctl supervisor plan --operation install and apply it, then repeat with --operation enable."
+    },
     "config_document_unreadable": {
       "kind": "config_diagnostic",
       "meaning": "A prescription is unreadable, is not a regular file, or exceeds the lint byte limit.",
@@ -867,6 +887,41 @@
       "kind": "config_diagnostic",
       "meaning": "A worktree_reclaim class is eligibility:auto but does not declare active_claim, so unattended reclaim would have no liveness gate.",
       "remediation": "Add classes.<name>.active_claim with an absolute claims-v1 document path, or set eligibility to review."
+    },
+    "claims_publisher_not_prescribed": {
+      "kind": "error",
+      "meaning": "storage publish-claims ran against a storage prescription that declares no claims_publisher.",
+      "remediation": "Add storage.claims_publisher (document and coverage_roots) to the host's storage prescription, or stop invoking the publisher."
+    },
+    "claims_publish_busy": {
+      "kind": "error",
+      "meaning": "Another claims publication held the publisher lock for the whole bounded wait. Nothing was observed or written.",
+      "remediation": "Retry; the derived unit's next tick publishes. Persistent contention means a publisher is hung: find it by the lock path in details."
+    },
+    "claims_observation_failed": {
+      "kind": "error",
+      "meaning": "The process observation could not be completed (listing failure, an unreadable process owned by this user, unresolved build path, redacted Cargo environment, or deadline). The previous claims document was left untouched so it expires and the claim gate fails closed.",
+      "remediation": "Read details.error. A persistent failure keeps worktree candidates indeterminate; fix the unreadable process or run the publisher where it can see its own processes."
+    },
+    "claims_publish_failed": {
+      "kind": "error",
+      "meaning": "The claims document or its linger state could not be read, derived or written securely. The previous claims document was left untouched.",
+      "remediation": "Read details.error. The document's directory must be an owner-only 0700 directory and the document and its .observed sidecar owner-only 0600 regular files."
+    },
+    "claims_processes_not_visible": {
+      "kind": "warning",
+      "meaning": "The publisher published a complete observation of the processes it may inspect, but some processes belong to another user or are otherwise unreadable to it, so they could not be claimed.",
+      "remediation": "Expected when other users run processes on this host. Work run as another user is not protected by this authority; run the publisher as that user or rely on an orchestrator authority for it."
+    },
+    "config_claims_publisher_mismatch": {
+      "kind": "config_diagnostic",
+      "meaning": "A class reads the built-in claims publisher's document under an authority other than hostctl-processes, or names hostctl-processes at a document the built-in publisher does not write, so its active-claim gate could never pass.",
+      "remediation": "Point the class's active_claim at storage.claims_publisher.document with authority_id hostctl-processes, or at another authority's own document and id."
+    },
+    "config_claims_publisher_coverage_gap": {
+      "kind": "config_diagnostic",
+      "meaning": "A class reads the built-in claims publisher's document but one of its roots lies outside every claims_publisher.coverage_roots entry, so its candidates there would always be indeterminate.",
+      "remediation": "Add a coverage root at or above the class root, or move the class to an authority that covers it."
     },
     "config_coverage_choice_invalid": {
       "kind": "config_diagnostic",

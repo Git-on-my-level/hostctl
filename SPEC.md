@@ -1402,7 +1402,13 @@ executable and a complete `/proc` scan succeeds; either failing makes both
 The in-use gate includes process working directories and explicit build paths
 in supported argv options and Cargo target variables. A reference claims its
 exact path and the candidate trees enclosing that path. A working directory
-above a candidate does not claim the candidate. Linux reads procfs and retains
+above a candidate does not claim the candidate. The kernel reports a process's
+paths with symbolic links resolved, while a candidate found below a linked
+directory keeps that directory's spelling, so each reference is compared with
+the candidate both as planned and with the links in its parent directories
+resolved; a candidate whose parent cannot be resolved is refused. The
+candidate's own final component is not followed, because removing a link
+leaves its destination in place. Linux reads procfs and retains
 its root and file-descriptor checks, and also refuses a target any process has
 mapped into memory (`/proc/<pid>/maps`, including unlinked mappings), which is
 how a running binary or a loaded native module stays in use after its
@@ -2329,6 +2335,125 @@ long run without relaxing the gate. When the last maintenance run refused
 candidates for this reason, storage doctor reports the warning
 `claims_authority_lagging`, pointing at the publisher rather than the trees.
 
+#### 11.3.1 The built-in process observer
+
+A host with no orchestrator that publishes claims would otherwise leave the
+gate permanently indeterminate, so `auto` worktree reclaim would never act
+there. `hostctl` therefore ships one authority of its own: a process observer.
+This does not break the one-way rule above. The observer does not name, discover,
+or invoke any tool. It reads the process table, a fact this host can observe, and
+publishes the same `claims-v1` document any other authority would. The reader
+treats its document exactly like any other.
+
+**Prescription.** An optional `storage.claims_publisher` member enables it:
+
+```json
+"claims_publisher": {
+  "document": "/absolute/state/dir/hostctl-claims.json",
+  "coverage_roots": ["/absolute/worktree/root"],
+  "refresh_minutes": 1,
+  "ttl_seconds": 180,
+  "linger_seconds": 600
+}
+```
+
+`document` and every coverage root MUST be canonical absolute paths, and a
+coverage root MUST NOT be `/`. `refresh_minutes` is 1 through 15 (default 1).
+`ttl_seconds` MUST cover at least two refresh intervals and MUST NOT exceed
+3600 (default: three intervals). `linger_seconds` is 0 through 86400 (default
+600). The publisher always writes authority id `hostctl-processes`; the id is
+not configurable, so a process observation can never be published under an
+orchestrator's name. Config validation MUST refuse three cases, each of which
+would leave a class permanently indeterminate:
+- a class whose `active_claim.document` is the publisher's document but whose
+  `authority_id` is something else (`config_claims_publisher_mismatch`);
+- a class naming `hostctl-processes` at any other document (same code);
+- a class root on the publisher's document that lies outside every coverage
+  root (`config_claims_publisher_coverage_gap`).
+
+**Command.** `storage publish-claims [--config PATH]` is a
+`local_operational_write` that requires a ready config. It:
+1. takes a lazily created publisher lock, not the storage lock;
+2. reads its linger memory;
+3. records `generated_at` *before* observing anything;
+4. reads every process it may inspect: the working directory, the root when it
+   is not `/`, and the explicit build paths the apply-time process check
+   already recognises in argv and the Cargo environment, both as written and
+   resolved.
+
+It publishes one claim for each observed path at or below a coverage root, with
+holder `pid-<pid>` and state `running`. The kernel reports resolved paths,
+but the gate compares paths lexically, in the spelling candidates are discovered
+under. So every coverage root, and every root of a class that reads this
+document, is resolved, and a path observed through any of them is published in
+both spellings. Discovery never follows a symlink below a root, so these
+spellings are the only ones a candidate can be asked in. A root that does not
+exist yet is resolved through its nearest existing directory, so work started
+there after it is created is still mapped. If a root cannot be resolved, which
+includes a link on its path that has no destination, publication fails rather
+than leaving that location covered and unclaimed.
+A path stays claimed with state `recently_observed` for `linger_seconds` after
+its last process was seen; the memory for this lives in an owner-only `.observed`
+sidecar file. The document and the sidecar are written atomically as owner-only
+0600 files in an owner-only 0700 directory. Repeating the command with the same
+observation produces the same document.
+
+**Failing closed.** Each of the following refuses and leaves the previous
+document untouched, so its TTL expires and every candidate becomes
+indeterminate:
+- the process listing fails, exceeds its bound, or misses its deadline;
+- a process owned by the caller cannot be read (a process verified to have
+  exited is skipped);
+- a build path cannot be resolved, or a Cargo process's environment is
+  redacted;
+- the linger memory is unreadable or malformed;
+- another publisher holds the lock;
+- a write is refused.
+
+A process belonging to another user, which the caller is not permitted to read,
+is outside the observer's view. It is counted in `observation.not_visible` and
+raises the warning `claims_processes_not_visible`. On Linux this also covers the
+caller's own non-dumpable processes, which procfs reports as root's.
+
+**Coordination.** The observer MUST NOT write `coordination`, and it MUST NOT
+take the storage lock. It cannot attest the start/release protocol: it sees work
+only after the work starts, and starting work does not take the lock. It also
+must not queue behind `storage auto`, which holds the storage lock across a
+whole apply; if it did, its own document would go stale and apply would refuse
+every candidate. Its assurance is therefore the observation-only assurance that
+§11.3 and the claims contract already define. Apply re-reads the document under
+the held storage lock before each candidate, and an overlapping claim retains
+that candidate. Every other gate still runs, including the open-handle and
+process check at the moment of deletion.
+
+**What it cannot see.** This MUST be stated wherever the feature is offered.
+- A session paused with no local process, once `linger_seconds` has passed.
+- Work driven from another machine over a network mount.
+- Other users' processes when the caller is not privileged, and processes
+  hidden by `hidepid` or in another PID namespace.
+- A file held open without a working directory in the tree. Only the apply-time
+  open-handle check sees that.
+- Work that starts between the last refresh and apply's own process check. The
+  start-versus-reclaim race is not closed.
+
+An orchestrator that publishes synchronously and implements coordination remains
+the stronger authority. A class names one authority, so a host that has an
+orchestrator points its classes at that orchestrator.
+
+**Scheduling and doctor.** When `claims_publisher` is present, the supervisor
+derivation adds one hostctl-owned unit:
+- launchd: `dev.hostctl.storage-claims`;
+- systemd: `hostctl-storage-claims.service` and `hostctl-storage-claims.timer`.
+
+The unit runs `hostctl --config PATH storage publish-claims` every
+`refresh_minutes`, with a first run at load or boot and no calendar tick. It is
+derived with or without a maintenance schedule, and it is installed, enabled,
+disabled and removed through the ordinary §12 plan/apply flow. Its freshness is
+the document's own: `storage doctor` reads the document exactly as the gate
+does and reports `claims_publisher_not_fresh` (critical) when it is not
+answering, and `claims_publisher_unit_not_loaded` (critical) when the unit is
+absent, unloaded or drifted.
+
 ### 11.4 Why v3 is a major, and what it pays down
 
 Adding the handler, the kind, the gates, and the capabilities would be a minor
@@ -3130,7 +3255,7 @@ workers overlap independent read-only class evaluation with scheduled shared
 discovery jobs; results merge in sorted class-name order regardless of pool size.
 
 Derived units append their output to logs under the owner's log directory.
-`storage auto`, `storage judge` and `config source update` keep those logs
+`storage auto`, `storage judge`, `storage publish-claims` and `config source update` keep those logs
 bounded: when the process's own stdout or stderr is a derived log path's exact
 inode and that file exceeds 64 MiB, it is renamed to `<name>.1`, replacing the
 previous generation. The run keeps writing to the renamed inode, and the
