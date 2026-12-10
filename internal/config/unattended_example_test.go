@@ -34,9 +34,10 @@ func unattendedClaimsDocument(params StarterParams) string {
 // unattendedAuto is the closed set of starter classes the example moves to
 // auto. The README in docs/examples/storage-unattended gives the reason for
 // each; a class added to the starter stays on review until someone decides.
+// Whole linked worktrees stay on review: the built-in observer is the only
+// claims authority the example has, and it cannot see a paused session.
 var unattendedAuto = map[string]bool{
 	"worktree-build-output": true,
-	"linked-worktrees":      true,
 	"tool-caches":           true,
 	"xcode-derived-data":    true,
 }
@@ -50,8 +51,8 @@ var unattendedClaimed = map[string]bool{
 
 // unattendedFromStarter applies the owner's opt-in to a rendered starter: the
 // built-in claims publisher over the worktree roots, active_claim on the
-// worktree classes, auto eligibility, and a daily schedule on a host with no
-// previous scheduler. It changes nothing else.
+// worktree classes, auto eligibility for the classes in unattendedAuto, and a
+// daily schedule on a host with no previous scheduler. It changes nothing else.
 func unattendedFromStarter(t *testing.T, params StarterParams) []byte {
 	t.Helper()
 	rendered, err := RenderStarter(params)
@@ -66,14 +67,16 @@ func unattendedFromStarter(t *testing.T, params StarterParams) []byte {
 	storage.ClaimsPublisher = &ClaimsPublisher{Document: document, CoverageRoots: append([]string(nil), params.WorktreeRoots...)}
 	storage.Supervisor = &Supervisor{Schedule: Schedule{Hour: 4, Minute: 15}}
 	for name, class := range storage.Classes {
-		if !unattendedAuto[name] {
-			continue
-		}
-		class.Eligibility = "auto"
-		class.Description = strings.TrimSuffix(class.Description, " Review only.") + " Reclaimed unattended."
 		if unattendedClaimed[name] {
 			class.ActiveClaim = &ActiveClaim{AuthorityID: ProcessClaimsAuthorityID, Document: document}
-			class.Description = strings.TrimSuffix(class.Description, " Reclaimed unattended.") + " Reclaimed unattended while no observed process works inside it."
+		}
+		if unattendedAuto[name] {
+			class.Eligibility = "auto"
+			suffix := " Reclaimed unattended."
+			if unattendedClaimed[name] {
+				suffix = " Reclaimed unattended while no observed process works inside it."
+			}
+			class.Description = strings.TrimSuffix(class.Description, " Review only.") + suffix
 		}
 		storage.Classes[name] = class
 	}

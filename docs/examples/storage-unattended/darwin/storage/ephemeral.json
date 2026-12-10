@@ -30,7 +30,7 @@
   },
   "classes": {
     "linked-worktrees": {
-      "eligibility": "auto",
+      "eligibility": "review",
       "handler": "worktree_reclaim",
       "handler_parameters": {
         "discovery": {
@@ -55,7 +55,7 @@
       "sentinels": {},
       "require_sentinels": [],
       "age": {
-        "source": "self",
+        "source": "recursive",
         "min_age_hours": 336,
         "exclude_globs": []
       },
@@ -67,7 +67,7 @@
           "expires_at": "2027-03-09T00:00:00Z"
         }
       },
-      "description": "Whole linked git worktrees under the declared roots, idle for two weeks. Removed only through native git worktree removal, only when clean, holding no unique ignored content, and with HEAD contained in a ref the origin remote advertises. Reclaimed unattended while no observed process works inside it.",
+      "description": "Whole linked git worktrees under the declared roots, when nothing inside has changed for two weeks. Removed only through native git worktree removal, only when clean, holding no unique ignored content, and with HEAD contained in a ref the origin remote advertises. Review only.",
       "active_claim": {
         "authority_id": "hostctl-processes",
         "document": "/Users/example/Library/Application Support/hostctl/claims/hostctl-claims.json"
@@ -210,7 +210,7 @@
         "untracked"
       ],
       "age": {
-        "source": "self",
+        "source": "recursive",
         "min_age_hours": 168,
         "exclude_globs": []
       },
@@ -222,7 +222,7 @@
           "expires_at": "2027-03-09T00:00:00Z"
         }
       },
-      "description": "Build output (node_modules, .next, target, .build) inside git checkouts and worktrees under the declared roots: git-ignored, holding no tracked file, next to the manifest that regenerates it, and untouched for a week. Reclaimed unattended while no observed process works inside it.",
+      "description": "Build output (node_modules, .next, target, .build) inside git checkouts and worktrees under the declared roots: git-ignored, holding no tracked file, next to the manifest that regenerates it, with nothing inside changed for a week. Reclaimed unattended while no observed process works inside it.",
       "active_claim": {
         "authority_id": "hostctl-processes",
         "document": "/Users/example/Library/Application Support/hostctl/claims/hostctl-claims.json"

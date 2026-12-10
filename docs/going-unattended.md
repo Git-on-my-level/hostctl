@@ -54,7 +54,7 @@ $ hostctl supervisor plan --operation install --config ~/hostctl-host | jq -c '{
 
 Opting in is an edit to the rules file, which you review like any other change.
 [`docs/examples/storage-unattended`](examples/storage-unattended/README.md) shows
-the result for an example home, and explains why each class is safe to automate.
+the result for an example home, and gives the reason for each class's setting.
 The edit makes four changes:
 
 - adds a `supervisor` schedule. There is no `previous_authority`, because this
@@ -62,7 +62,8 @@ The edit makes four changes:
 - adds the built-in claims publisher, covering the worktree roots;
 - makes the two worktree classes read the publisher's claims through
   `active_claim`;
-- moves every class to `auto`.
+- moves build output, tool caches and Xcode DerivedData to `auto`. Whole
+  linked worktrees stay on `review`.
 
 This `jq` program makes those changes. Set `DOC` to an absolute path in a
 directory only you can read. On Linux, use
@@ -74,18 +75,38 @@ DOC="$HOME/Library/Application Support/hostctl/claims/hostctl-claims.json"
 jq --arg doc "$DOC" '
   .supervisor = {schedule: {hour: 4, minute: 15}}
 | .claims_publisher = {document: $doc, coverage_roots: [.classes["linked-worktrees"].roots[].path]}
-| .classes |= with_entries(.value.eligibility = "auto" | .value.description |= sub(" Review only\\.$"; ""))
+| .classes |= with_entries(if .key == "linked-worktrees" then . else
+    (.value.eligibility = "auto" | .value.description |= sub(" Review only\\.$"; "")) end)
 | .classes["linked-worktrees"].active_claim = {authority_id: "hostctl-processes", document: $doc}
 | .classes["worktree-build-output"].active_claim = {authority_id: "hostctl-processes", document: $doc}
 ' "$C" > "$C.new" && mv "$C.new" "$C"
 ```
 
-To keep a class on `review`, leave its eligibility alone. Lint refuses `auto`
-on `linked-worktrees` without `active_claim`.
+To keep another class on `review`, leave its eligibility alone.
 
 ```text
 $ hostctl config lint --config ~/hostctl-host | jq -c '{ok, classes: [.result.classes[] | {name, eligibility}]}'
-{"ok":true,"classes":[{"name":"linked-worktrees","eligibility":"auto"},{"name":"tool-caches","eligibility":"auto"},{"name":"worktree-build-output","eligibility":"auto"},{"name":"xcode-derived-data","eligibility":"auto"}]}
+{"ok":true,"classes":[{"name":"linked-worktrees","eligibility":"review"},{"name":"tool-caches","eligibility":"auto"},{"name":"worktree-build-output","eligibility":"auto"},{"name":"xcode-derived-data","eligibility":"auto"}]}
+```
+
+### Whole worktrees
+
+`linked-worktrees` stays on `review`, so a timer run proposes none of them and
+you approve each one with `hostctl storage review --class linked-worktrees`. A
+removed worktree can be checked out again, because every commit it held is on
+`origin`. But a paused agent session that comes back to a missing directory has
+lost its place, and the built-in observer cannot see a paused session
+([What the observer cannot see](#what-the-observer-cannot-see)).
+
+Promote the class when something stronger than the observer tells `hostctl`
+what is in use, such as an orchestrator that publishes claims when work starts
+and stops, or when 14 idle days is enough for how you work. Lint refuses `auto`
+on `linked-worktrees` without `active_claim`, which the edit above already
+added:
+
+```sh
+jq '.classes["linked-worktrees"] |= (.eligibility = "auto" | .description |= sub(" Review only\\.$"; ""))' \
+  "$C" > "$C.new" && mv "$C.new" "$C"
 ```
 
 ## 3. Publish claims once by hand
@@ -243,9 +264,11 @@ nothing else. It does not see:
 
 The full list and the reasons are in
 [the claims contract](claims-authority-contract.md#the-built-in-process-publisher).
-In the example rules, the age gates are what protect a paused session: 7 days
-for build output and 14 days for a whole worktree. A linked worktree is removed
-only when every commit it holds is already on `origin`.
+In the example rules, the age gate is what protects a paused session's build
+output: nothing inside it changed for 7 days. Whole worktrees stay on `review`
+for the same reason. If you promote them, 14 idle days is the protection, and a
+linked worktree is removed only when every commit it holds is already on
+`origin`.
 
 An orchestrator that publishes claims when work starts and stops, rather than
 being sampled once a minute, is the stronger answer. If your agents run under
