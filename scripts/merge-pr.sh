@@ -36,7 +36,12 @@
 #
 # Settings: HOSTCTL_MERGE_WORKTREE_DIR is where the throwaway worktree and its
 # log go (default $TMPDIR, else /tmp); set it on hosts whose git only allows
-# linked worktrees under a managed root. No flag or variable selects the make
+# linked worktrees under a managed root. HOSTCTL_MERGE_REREAD_DEADLINE_SECONDS
+# (default 4500) and HOSTCTL_MERGE_REREAD_PAUSE_SECONDS (default 60) bound how
+# long a failed pre-landing re-read of the PR is retried: `gh pr view` spends
+# the account's GraphQL budget, which other tools share and which refills
+# hourly, so the default outlasts one refill rather than discarding a passing
+# make ci. A deadline of 0 restores a single attempt. No flag or variable selects the make
 # binary or a target other than `ci`; tests put a fake make first on PATH.
 set -euo pipefail
 
@@ -187,6 +192,14 @@ fi
 case "$pr" in
   ''|0*|*[!0-9]*) printf 'merge-pr: PR must be a positive number, got %s\n' "$pr" >&2; usage ;;
 esac
+# Validated now, not after make ci: a typo must not cost a whole CI run.
+reread_deadline="${HOSTCTL_MERGE_REREAD_DEADLINE_SECONDS:-4500}"
+reread_pause="${HOSTCTL_MERGE_REREAD_PAUSE_SECONDS:-60}"
+for value in "$reread_deadline" "$reread_pause"; do
+  case "$value" in
+    ''|*[!0-9]*) die 2 "HOSTCTL_MERGE_REREAD_DEADLINE_SECONDS and HOSTCTL_MERGE_REREAD_PAUSE_SECONDS must be whole numbers of seconds" ;;
+  esac
+done
 
 # --- 1. Resolve the PR ------------------------------------------------------
 pr_fields="$(gh pr view "$pr" --json number,state,isDraft,baseRefName,headRefOid,headRefName,headRepositoryOwner \
@@ -270,13 +283,29 @@ now_main="$(fetch_main)" || die 2 "could not re-fetch origin/main; not merging"
 
 # The PR itself must still be the one that was tested: an open, non-draft PR
 # whose head is the tested head. A head pushed during the run is untested.
-recheck="$(gh pr view "$pr" --json state,isDraft,headRefOid \
-  --jq '[.state, .isDraft, .headRefOid] | @tsv')" || die 2 "could not re-read PR #$pr before landing; nothing merged"
+# Only a failed read is retried, typically an exhausted GraphQL budget; an
+# answer that reads is judged at once, and nothing lands without one.
+reread_start=$SECONDS
+reread_attempt=1
+until recheck="$(gh pr view "$pr" --json state,isDraft,headRefOid \
+  --jq '[.state, .isDraft, .headRefOid] | @tsv')"; do
+  reread_waited=$((SECONDS - reread_start))
+  [ "$reread_waited" -lt "$reread_deadline" ] || die 2 "could not re-read PR #$pr before landing; nothing merged"
+  say "could not re-read PR #$pr before landing (attempt $reread_attempt, ${reread_waited}s of ${reread_deadline}s); make ci passed, retrying in ${reread_pause}s"
+  sleep "$reread_pause"
+  reread_attempt=$((reread_attempt + 1))
+done
 IFS=$'\t' read -r now_state now_draft now_head <<<"$recheck" || die 2 "could not parse PR #$pr before landing; nothing merged"
 [ "$now_head" = "$head_sha" ] \
   || die 2 "PR #$pr head moved from ${head_sha:0:7} to ${now_head:0:7} during the run; rerun"
 [ "$now_state" = OPEN ] || die 2 "PR #$pr became $now_state during the run; nothing merged"
 [ "$now_draft" = false ] || die 2 "PR #$pr became a draft during the run; nothing merged"
+# Main is checked again after the re-read, which may have waited for a long
+# time: the fast-forward push would reject a moved main too, but this refuses
+# it before anything is pushed and says why.
+now_main="$(fetch_main)" || die 2 "could not re-fetch origin/main; not merging"
+[ "$now_main" = "$base_sha" ] \
+  || die 2 "main moved from ${base_sha:0:7} to ${now_main:0:7}; rerun"
 
 if [ "$dry_run" -eq 1 ]; then
   say "dry-run: would push the tested merge ${tested_sha:0:7} to main (fast-forward of ${base_sha:0:7})"

@@ -117,6 +117,9 @@ func TestStarterIsReviewOnlyAndConservative(t *testing.T) {
 			if class.Eligibility != "review" {
 				t.Errorf("%s: class %s eligibility=%s; the starter never auto-reclaims", goos, name, class.Eligibility)
 			}
+			if class.Age.Source != "recursive" {
+				t.Errorf("%s: class %s age source=%s; the starter's idleness claim walks content mtimes", goos, name, class.Age.Source)
+			}
 			if len(class.ProtectMarkers) != 1 || class.ProtectMarkers[0] != StarterProtectMarker {
 				t.Errorf("%s: class %s protect markers=%v", goos, name, class.ProtectMarkers)
 			}

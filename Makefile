@@ -8,6 +8,10 @@ GO_RUN = env -u GOROOT GOCACHE=$${TMPDIR:-/tmp}/hostctl-go-cache $(GO)
 # Tests run against a throwaway HOME, so they never read this host's real
 # runtime locks or state, and a TMPDIR resolved past any symlink (macOS /var),
 # because salvage refuses symlinked ancestors. The module cache stays shared.
+# This is the second layer: every test binary also isolates itself in TestMain
+# (internal/testhome), so a bare `go test ./...` or an editor's run button is
+# as safe as `make test`, and a test package without that TestMain fails
+# TestEveryTestPackageUsesTestHome.
 TEST_ENV = home=$$(mktemp -d "$${TMPDIR:-/tmp}/hostctl-test-home.XXXXXX") && trap 'rm -rf "$$home"' EXIT && \
 	modcache=$$($(GO) env GOMODCACHE) && gopath=$$($(GO) env GOPATH) && tmp=$$(cd "$${TMPDIR:-/tmp}" && pwd -P)/ && \
 	env -u GOROOT TMPDIR="$$tmp" GOCACHE="$${TMPDIR:-/tmp}/hostctl-go-cache" GOMODCACHE="$$modcache" GOPATH="$$gopath" HOME="$$home"
@@ -50,6 +54,15 @@ staticcheck:
 test:
 	@echo "Go test per-package timeout: $(TEST_TIMEOUT)"
 	@$(TEST_ENV) $(GO) test -timeout=$(TEST_TIMEOUT) ./...
+
+# test-fast is a contributor tier, not a gate: -short leaves out the slowest
+# tests of the packages that set the suite's wall-clock time (the list and how
+# it was chosen: internal/testhome/short.go). make test, check, ci, ci-darwin,
+# ci-linux, test-linux and the pre-push hook always run the full suite.
+.PHONY: test-fast
+test-fast:
+	@echo "Go test per-package timeout: $(TEST_TIMEOUT); -short skips the slow tests listed in internal/testhome/short.go (make test runs them)"
+	@$(TEST_ENV) $(GO) test -short -timeout=$(TEST_TIMEOUT) ./...
 
 test-scripts:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p "test_*.py"
@@ -139,6 +152,12 @@ test-linux:
 ci-darwin: fmt-check build build-linux vet staticcheck test test-scripts test-race check-bundles check-secrets check-doc-links
 
 ci: ci-darwin test-linux
+
+# ci-linux is the Linux half run natively, for a Linux host or CI runner that
+# is already the platform test-linux reaches through a container. On macOS keep
+# using test-linux. The platform-independent gates run in ci-darwin.
+.PHONY: ci-linux
+ci-linux: vet test test-scripts
 
 # A native Darwin runner is required; cross-compiling without CGO strips Keychain.
 release: release-darwin release-linux

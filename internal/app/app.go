@@ -358,7 +358,7 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 	case "storage.publish-claims":
 		return a.runStoragePublishClaims(request, source, envelope)
 	case "storage.init":
-		return a.runStorageInit(request, source, envelope, now)
+		return a.runStorageInit(request, envelope, now)
 	case "storage.preview":
 		return a.runStoragePreview(request, source, envelope)
 	case "storage.auto":

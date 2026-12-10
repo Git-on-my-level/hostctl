@@ -44,6 +44,12 @@ func (a *Adapter) readDirSource(path string) ([]os.DirEntry, error) {
 	}
 	defer directory.Close()
 	entries, err := directory.ReadDir(boundedfs.MaxEntries + 1)
+	// A bounded ReadDir reports an empty directory as io.EOF. An exiting
+	// process's /proc/<pid>/fd is empty once its files are released, and an
+	// empty listing is an answer, not a failure to look.
+	if errors.Is(err, io.EOF) && len(entries) == 0 {
+		return []os.DirEntry{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -176,8 +182,10 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 				return "", err
 			}
 			if linkErr != nil {
+				seen := ""
 				if procEntryAbsent(linkErr) {
-					vanished, verifyErr := a.processGone(pidDir)
+					vanished, observed, verifyErr := a.processGone(pidDir)
+					seen = observed
 					if verifyErr != nil {
 						return "", verifyErr
 					}
@@ -186,7 +194,7 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 						break
 					}
 				}
-				return "", newProcProbeError(fmt.Sprintf("could not inspect process %s: %v", link, linkErr), linkErr)
+				return "", newProcProbeError(fmt.Sprintf("could not inspect process %s: %v%s", link, linkErr, seen), linkErr)
 			}
 			if suffix == "cwd" {
 				cwd = resolved
@@ -206,8 +214,10 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 			return "", err
 		}
 		if fdErr != nil {
+			seen := ""
 			if procEntryAbsent(fdErr) {
-				vanished, verifyErr := a.processGone(pidDir)
+				vanished, observed, verifyErr := a.processGone(pidDir)
+				seen = observed
 				if verifyErr != nil {
 					return "", verifyErr
 				}
@@ -215,7 +225,7 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 					continue
 				}
 			}
-			return "", newProcProbeError(fmt.Sprintf("could not list process fds at %s: %v", pidDir, fdErr), fdErr)
+			return "", newProcProbeError(fmt.Sprintf("could not list process fds at %s: %v%s", pidDir, fdErr, seen), fdErr)
 		}
 		for _, fd := range fds {
 			link := filepath.Join(pidDir, "fd", fd.Name())
@@ -236,8 +246,10 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 				if os.IsNotExist(linkErr) {
 					continue
 				}
+				seen := ""
 				if errors.Is(linkErr, syscall.ESRCH) {
-					vanished, verifyErr := a.processGone(pidDir)
+					vanished, observed, verifyErr := a.processGone(pidDir)
+					seen = observed
 					if verifyErr != nil {
 						return "", verifyErr
 					}
@@ -246,7 +258,7 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 						break
 					}
 				}
-				return "", newProcProbeError(fmt.Sprintf("could not inspect process fd %s: %v", link, linkErr), linkErr)
+				return "", newProcProbeError(fmt.Sprintf("could not inspect process fd %s: %v%s", link, linkErr, seen), linkErr)
 			}
 			if procclaims.Covers(targets, resolved) {
 				return "a process has an open file descriptor at or below the exact target", nil
@@ -264,8 +276,10 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 			return "", err
 		}
 		if mapsErr != nil {
+			seen := ""
 			if procEntryAbsent(mapsErr) {
-				vanished, verifyErr := a.processGone(pidDir)
+				vanished, observed, verifyErr := a.processGone(pidDir)
+				seen = observed
 				if verifyErr != nil {
 					return "", verifyErr
 				}
@@ -273,7 +287,7 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 					continue
 				}
 			}
-			return "", newProcProbeError(fmt.Sprintf("could not read process mappings at %s: %v", mapsPath, mapsErr), mapsErr)
+			return "", newProcProbeError(fmt.Sprintf("could not read process mappings at %s: %v%s", mapsPath, mapsErr, seen), mapsErr)
 		}
 		if mappingsCoverTarget(maps, targets) {
 			return "a process has a file mapped into memory at or below the exact target", nil
@@ -284,14 +298,14 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 				return "", deadlineErr
 			}
 			if err != nil {
-				vanished, verifyErr := a.processGone(pidDir)
+				vanished, seen, verifyErr := a.processGone(pidDir)
 				if verifyErr != nil {
 					return "", verifyErr
 				}
 				if vanished {
 					continue
 				}
-				return "", newProcProbeError(fmt.Sprintf("could not verify process metadata at %s: %v", pidDir, err), err)
+				return "", newProcProbeError(fmt.Sprintf("could not verify process metadata at %s: %v%s", pidDir, err, seen), err)
 			}
 			if len(targets) != 0 && claimed {
 				return "a process working directory or explicit build target is at or below the exact target", nil
@@ -377,9 +391,12 @@ func procHidesProcesses(mountinfo []byte) (bool, error) {
 // exitSettle bounds how long the scan waits for a process that looks like it
 // is exiting to reach a verifiable state. A process in exit releases its
 // memory (empty argv, unreadable environ) before it becomes a zombie; the
-// gap is normally microseconds. After this bound the process refuses.
+// gap is normally microseconds, but on a CPU-starved host an exiting process
+// or its last threads can wait hundreds of milliseconds to be scheduled: with
+// 100ms, a stress run measured exits still settling at the bound, and none
+// at 500ms. After this bound the process refuses.
 const (
-	exitSettle     = 100 * time.Millisecond
+	exitSettle     = 500 * time.Millisecond
 	exitSettlePoll = 5 * time.Millisecond
 )
 
@@ -388,56 +405,69 @@ const (
 // its parent's wait (state Z or X) whose only task is its leader. Such a
 // zombie has released its descriptors, working directory, root and memory
 // map, which is why those reads fail or come back empty. A zombie leader with
-// live threads is not gone: those threads still share its descriptor table,
-// so that case stays indeterminate. A process still running is re-checked
-// for at most exitSettle in case it is mid-exit; any read error is
-// indeterminate.
-func (a *Adapter) processGone(pidDir string) (bool, error) {
+// other tasks is not gone: those threads still share its descriptor table.
+// Both it and a process still running are re-checked for at most exitSettle
+// in case they are mid-exit, and stay indeterminate after that; any read
+// error is indeterminate.
+func (a *Adapter) processGone(pidDir string) (bool, string, error) {
 	started := a.probeNow()
 	for {
-		gone, live, err := a.processGoneOnce(pidDir)
-		if gone || err != nil || !live {
-			return gone, err
+		gone, live, observed, err := a.processGoneOnce(pidDir)
+		if gone || err != nil {
+			return gone, "", err
 		}
-		if a.probeNow().Sub(started) >= exitSettle {
-			return false, nil
+		waited := a.probeNow().Sub(started)
+		if !live {
+			return false, "; it is " + observed, nil
+		}
+		if waited >= exitSettle {
+			return false, fmt.Sprintf("; it was still %s after %s", observed, waited.Round(time.Millisecond)), nil
 		}
 		time.Sleep(exitSettlePoll)
 	}
 }
 
-// processGoneOnce returns live=true only when the process is in a running
-// state and could still be on its way to exit.
-func (a *Adapter) processGoneOnce(pidDir string) (gone, live bool, err error) {
+// processGoneOnce returns live=true only when the process could still be on
+// its way to exit: it is in a running state, or it is an exited leader whose
+// other tasks have not finished exiting. observed describes what it saw
+// when the process is not gone, for the refusal's detail.
+func (a *Adapter) processGoneOnce(pidDir string) (gone, live bool, observed string, err error) {
 	_, err = a.readDir(pidDir)
 	if procEntryAbsent(err) {
-		return true, false, nil
+		return true, false, "", nil
 	}
 	if err != nil {
-		return false, false, newProcProbeError(fmt.Sprintf("could not verify whether process %s still exists: %v", pidDir, err), err)
+		return false, false, "", newProcProbeError(fmt.Sprintf("could not verify whether process %s still exists: %v", pidDir, err), err)
 	}
 	stat, err := a.readProcFile(filepath.Join(pidDir, "stat"))
 	if procEntryAbsent(err) {
-		return true, false, nil
+		return true, false, "", nil
 	}
 	if err != nil {
-		return false, false, newProcProbeError(fmt.Sprintf("could not read process state at %s: %v", pidDir, err), err)
+		return false, false, "", newProcProbeError(fmt.Sprintf("could not read process state at %s: %v", pidDir, err), err)
 	}
 	state, ok := processState(stat)
 	if !ok {
-		return false, false, &procProbeError{detail: fmt.Sprintf("process state at %s is malformed", pidDir)}
+		return false, false, "", &procProbeError{detail: fmt.Sprintf("process state at %s is malformed", pidDir)}
 	}
 	if state != "Z" && state != "X" {
-		return false, true, nil
+		return false, true, "in state " + state, nil
 	}
 	tasks, err := a.readDir(filepath.Join(pidDir, "task"))
 	if procEntryAbsent(err) {
-		return true, false, nil
+		return true, false, "", nil
 	}
 	if err != nil {
-		return false, false, newProcProbeError(fmt.Sprintf("could not list tasks of exited process %s: %v", pidDir, err), err)
+		return false, false, "", newProcProbeError(fmt.Sprintf("could not list tasks of exited process %s: %v", pidDir, err), err)
 	}
-	return len(tasks) == 1 && tasks[0].Name() == filepath.Base(pidDir), false, nil
+	if len(tasks) == 1 && tasks[0].Name() == filepath.Base(pidDir) {
+		return true, false, "", nil
+	}
+	// A leader that has exited while other tasks remain is what exit_group
+	// looks like while the kernel tears down a multi-threaded process's other
+	// threads, so it settles like a running process. Threads still there
+	// after exitSettle may share its descriptors, and refuse.
+	return false, true, fmt.Sprintf("an exited leader (state %s) with %d tasks", state, len(tasks)), nil
 }
 
 // procEntryAbsent is true when a /proc read failed because the process has
@@ -497,7 +527,7 @@ func (a *Adapter) applyCapabilities(probed, valid string) (contract.Capability, 
 		if _, err := a.scanProcessReferences(nil); err != nil {
 			unknown := contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
 			applyConstraints["open_handle_probe"], worktreeConstraints["open_handle_probe"] = unknown, unknown
-			status, state, reason, evidence = "unavailable", "failed", "proc_visibility_incomplete", "linux-proc-open-handle@5"
+			status, state, reason, evidence = "unavailable", "failed", "proc_visibility_incomplete", "linux-proc-open-handle@6"
 		}
 	}
 	if status != "supported" {
@@ -518,7 +548,7 @@ func linuxOpenHandleConstraint() contract.Constraint {
 		"path_namespace":  "paths_as_resolved_in_hostctl_mount_namespace",
 		"proc_visibility": "hidepid_restricted_proc_refuses",
 		"failure_mode":    "closed",
-	}, "implementation", "linux-proc-open-handle@5", "guarantee")
+	}, "implementation", "linux-proc-open-handle@6", "guarantee")
 }
 
 func linuxApplyBaselineConstraints() map[string]contract.Constraint {
