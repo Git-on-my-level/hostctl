@@ -24,7 +24,7 @@ correctly blocks `auto` for any class declaring it.
   "coverage_roots": ["/Volumes/scratch/tmp/worktrees"],
   "claims": [
     {
-      "path": "/Volumes/scratch/tmp/worktrees/omi/track0-ssrf",
+      "path": "/Volumes/scratch/tmp/worktrees/project/feature-branch",
       "holder": "exec-area-cargo-tornado-symptom-comfort-parrot",
       "state": "running"
     }

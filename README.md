@@ -259,4 +259,5 @@ and system-scope supervisor installation.
 
 `make check` runs the fast checks. `make ci` runs everything, including the
 suite inside a Linux container. `make hooks` installs the pre-push hook that
-runs them.
+runs them. [CONTRIBUTING.md](CONTRIBUTING.md) covers the workflow for a change,
+and [SECURITY.md](SECURITY.md) how to report a vulnerability.
