@@ -69,11 +69,12 @@ class ReloadTests(unittest.TestCase):
     def test_retry_recovers_each_agent_after_interrupted_bootout(self):
         for interrupted in reload.LABELS:
             with self.subTest(label=interrupted), tempfile.TemporaryDirectory() as home:
+                self.fixture(home)
+                fixture = 'dev.hostctl.storage-auto'
+                source = Path(home)/'Library/LaunchAgents'/f'{fixture}.plist'
                 for label in reload.LABELS:
-                    self.fixture(home) if label == reload.LABELS[0] else None
-                    source = Path(home)/'Library/LaunchAgents'/f'{reload.LABELS[0]}.plist'
-                    if label != reload.LABELS[0]:
-                        (source.parent/f'{label}.plist').write_bytes(source.read_bytes().replace(reload.LABELS[0].encode(),label.encode()))
+                    if label != fixture:
+                        (source.parent/f'{label}.plist').write_bytes(source.read_bytes().replace(fixture.encode(),label.encode()))
                 loaded = set(reload.LABELS)
                 killed = False
                 calls = []
@@ -100,6 +101,9 @@ class ReloadTests(unittest.TestCase):
                 self.assertEqual(loaded, set(reload.LABELS))
                 self.assertIn(('bootstrap',interrupted), calls)
                 self.assertNotIn(('bootout',interrupted), calls)
+
+    def test_claims_publisher_is_reloaded_before_the_tick_that_reads_it(self):
+        self.assertLess(reload.LABELS.index('dev.hostctl.storage-claims'), reload.LABELS.index('dev.hostctl.storage-auto'))
 
     def test_transient_bootstrap_failure_is_recovered_immediately(self):
         with tempfile.TemporaryDirectory() as home:
