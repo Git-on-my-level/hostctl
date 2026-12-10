@@ -53,6 +53,7 @@ func newStorageInitFixture(t *testing.T) storageInitFixture {
 	f.source = configsource.Paths{Base: filepath.Join(f.home, "managed"), Checkout: filepath.Join(f.home, "managed", "checkout"), State: filepath.Join(f.home, "managed", "state.json")}
 	t.Setenv("HOME", f.home)
 	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	return f
 }
 
@@ -403,6 +404,35 @@ func TestStorageInitRefusesAHomeDirectorySpelledDifferently(t *testing.T) {
 				t.Fatal("a refused init changed the host")
 			}
 		})
+	}
+}
+
+// The directory that holds hostctl's claims document is refused under another
+// spelling too, where the volume treats the two spellings as one directory.
+func TestStorageInitRefusesTheClaimsHolderSpelledDifferently(t *testing.T) {
+	f := newStorageInitFixture(t)
+	holder := filepath.Join(f.home, ".local")
+	if runtime.GOOS == "darwin" {
+		holder = filepath.Join(f.home, "Library")
+	}
+	if err := os.MkdirAll(holder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(f.home, swapCase(filepath.Base(holder)))
+	want, err := os.Stat(holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Stat(alias); err != nil || !os.SameFile(got, want) {
+		t.Skip("this volume distinguishes case, so the other spelling names no directory")
+	}
+	before := appSnapshot(t, f.home)
+	envelope, exit := runArgv(t, f.app(), []string{"storage", "init", "--config", f.configDir, "--root", alias})
+	if exit != contract.ExitRefusal || envelopeCode(envelope) != "storage_init_root_invalid" || !strings.Contains(envelope.Errors[0].Message, "claims document") {
+		t.Fatalf("root %s: exit=%d errors=%+v", alias, exit, envelope.Errors)
+	}
+	if after := appSnapshot(t, f.home); after != before {
+		t.Fatal("a refused init changed the host")
 	}
 }
 

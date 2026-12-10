@@ -111,7 +111,11 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 	// claims document belongs outside every class root. On Linux the default
 	// document sits under ~/.local/state, which a root of ~/.local would hold.
 	for _, root := range roots {
-		if rel, err := filepath.Rel(root, params.ClaimsDocument); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		holds, holdErr := directoryHolds(root, params.ClaimsDocument)
+		if holdErr != nil {
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_root_invalid", fmt.Sprintf("--root %q could not be compared with hostctl's claims directory: %v", root, holdErr), map[string]any{"roots": request.Roots})
+		}
+		if holds {
 			message := fmt.Sprintf("--root %q contains the directory hostctl keeps its claims document in (%s); name the directories that hold your checkouts and worktrees instead", root, filepath.Dir(params.ClaimsDocument))
 			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_root_invalid", message, map[string]any{"roots": request.Roots})
 		}
@@ -276,6 +280,31 @@ func homeOrAncestor(root, home string) (bool, error) {
 		}
 		if os.SameFile(rootInfo, info) {
 			return true, nil
+		}
+		if filepath.Dir(current) == current {
+			return false, nil
+		}
+	}
+}
+
+// directoryHolds reports whether path is root or lies beneath it. Like
+// homeOrAncestor it compares file identity, so a root spelled ~/library holds
+// ~/Library/... on a case-insensitive volume. The path need not exist yet: a
+// component that does not exist cannot be the root, so it is passed over.
+func directoryHolds(root, path string) (bool, error) {
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return false, err
+	}
+	for current := path; ; current = filepath.Dir(current) {
+		info, err := os.Stat(current)
+		switch {
+		case err == nil:
+			if os.SameFile(rootInfo, info) {
+				return true, nil
+			}
+		case !errors.Is(err, fs.ErrNotExist):
+			return false, err
 		}
 		if filepath.Dir(current) == current {
 			return false, nil
