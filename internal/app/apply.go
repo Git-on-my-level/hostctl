@@ -374,130 +374,81 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitConfig, "apply_plan_malformed", "the plan artifact is not a decodable storage plan", map[string]any{"plan": request.PlanPath, "error": err.Error()})
 	}
-	return a.applyStorageArtifact(request, source, envelope, artifact, request.PlanPath, false, nil)
+	return a.applyStorageArtifact(storageApplyInput{Request: request, Source: source, Envelope: envelope, Artifact: artifact, Caller: explicitStorageApply{PlanPath: request.PlanPath}})
 }
 
+// storageApplyInput is one mutating apply of a decoded plan artifact.
+type storageApplyInput struct {
+	Request  Request
+	Source   config.Source
+	Envelope contract.Envelope
+	Artifact storageplan.Artifact
+	Caller   storageApplyCaller
+}
+
+// storageApplyCaller is who asked for the mutating apply. There are two
+// callers, and each fixes three things together: the plan identity the result
+// reports, who owns the exclusive class lock, and whether auto's allowances (a
+// bounded batch, the auto-eligible worktree classes) apply. Each caller is its
+// own type, so those three cannot disagree.
+type storageApplyCaller interface {
+	storageApplyCaller()
+}
+
+// explicitStorageApply is `storage apply --plan PATH`. Apply takes the
+// exclusive class lock itself after whole-plan validation and releases it when
+// the run finishes.
+type explicitStorageApply struct {
+	PlanPath string
+}
+
+// automaticStorageApply is `storage auto` applying the plan it has just frozen
+// in process; the result reports inProcessPlanOrigin as the plan path. It runs
+// under the class lock auto took for planning, so planning and applying share
+// one acquisition, and that lock stays auto's to release.
+type automaticStorageApply struct {
+	ClassLock *lock.Exclusive
+}
+
+func (explicitStorageApply) storageApplyCaller()  {}
+func (automaticStorageApply) storageApplyCaller() {}
+
 // applyStorageArtifact is the mutating apply body shared by `storage apply`
-// (origin is the plan file path) and `storage auto` (origin is the in-process
-// marker). held is the exclusive class lock already taken by `auto` so planning
-// and applying share one acquisition; apply passes nil and this function takes
-// the lock itself after whole-plan validation.
-func (a *App) applyStorageArtifact(request Request, source config.Source, envelope contract.Envelope, artifact storageplan.Artifact, origin string, automatic bool, held *lock.Exclusive) (contract.Envelope, int) {
+// and `storage auto`. It runs in four phases: admission (admitStorageApply),
+// the class lock and journal (lockStorageApply), the per-action loop that
+// re-checks, gates (candidateSafetyVerdict), journals and removes each action,
+// and the final classification (storageApplyExit, finishMutatingApply).
+func (a *App) applyStorageArtifact(input storageApplyInput) (contract.Envelope, int) {
+	request, source, envelope, artifact := input.Request, input.Source, input.Envelope, input.Artifact
+	// origin, automatic and held are the caller's facts as the phases read
+	// them. held is the lock auto already holds, or nil until apply takes it.
+	var origin string
+	var automatic bool
+	var held *lock.Exclusive
+	switch caller := input.Caller.(type) {
+	case explicitStorageApply:
+		origin = caller.PlanPath
+	case automaticStorageApply:
+		origin, automatic, held = inProcessPlanOrigin, true, caller.ClassLock
+	default:
+		// Both callers name themselves; a missing caller is a programming error
+		// caught before anything is read or locked.
+		panic(fmt.Sprintf("applyStorageArtifact: unknown caller %T", input.Caller))
+	}
 	result := mutatingApplyResult{
 		DryRun:     false,
 		Plan:       applyPlanIdentity{Path: origin, Digest: artifact.Digest, CreatedAt: artifact.CreatedAt, ExpiresAt: artifact.ExpiresAt, ActionCount: len(artifact.Actions), StorageClasses: nonNilStrings(artifact.StorageClasses)},
 		Validation: applyValidation{Refusals: []applyRefusal{}},
 		Actions:    []mutatingActionReport{},
 	}
-	if request.Class != "" && !stringSliceContains(artifact.StorageClasses, request.Class) {
-		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the requested class is absent from the plan")
-		envelope.Result = result
-		return envelope, envelope.Fail(contract.ExitRefusal, "apply_class_not_in_plan", "the plan does not include the requested policy class", map[string]any{"class": request.Class, "storage_classes": artifact.StorageClasses})
-	}
-
-	before, probeErr := a.Storage.Observe()
-	if probeErr != nil {
-		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because storage capacity could not be probed")
-		envelope.Result = result
-		return envelope, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "storage capacity facts could not be verified", map[string]any{"adapter": a.Storage.AdapterID(), "error": probeErr.Error()})
-	}
-	result.Effectiveness = applyEffectiveness{FreeBytesBefore: before.FreeBytes, FreeBytesAfter: before.FreeBytes, ProtectedReserveBytes: gibBytes(source.Storage.Headroom.ProtectedReserveGiB)}
-	capabilities := a.Storage.Capabilities(&before, nil, a.Now())
-	if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
-		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the capability projection was invalid")
-		envelope.Result = result
-		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
-	}
-	requiredCapabilities := []string{"class_apply"}
-	if artifactRequiresStrictWorktreeSafety(artifact, source.Storage) {
-		requiredCapabilities = append(requiredCapabilities, "worktree_reclaim")
-	}
-	refusals := apply.Validate(artifact, apply.ValidateInput{
-		HostID: pointerValue(envelope.Host.ID), Class: "storage",
-		AdapterID: before.AdapterID, AdapterVersion: before.AdapterVersion,
-		HostctlVersion: Version, ConfigState: source.Identity.State,
-		ConfigDigest: pointerValue(source.Identity.Digest), Capabilities: capabilities,
-		RequiredCapabilities: requiredCapabilities,
-		AllowBoundedBatch:    automatic,
-		AllowWorktreeDestroy: supportsWorktreeApply(a.Storage),
-		WorktreeClasses:      applyWorktreeClasses(source.Storage, automatic),
-		Now:                  a.Now(),
-	})
-	result.Validation = applyValidation{Passed: len(refusals) == 0, Refusals: renderRefusals(artifact, refusals)}
-	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the mutating plan was checked against the host"); changed {
-		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the prescription source changed during validation")
-		envelope.Result = result
+	before, admitted, exit := a.admitStorageApply(request, source, artifact, automatic, &envelope, &result)
+	if !admitted {
 		return envelope, exit
 	}
-	if len(refusals) != 0 {
-		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because whole-plan validation refused the plan")
-		envelope.Result, envelope.OK = result, false
-		envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_refused", Message: "the plan may not be applied", Details: map[string]any{"refusals": result.Validation.Refusals}})
-		nextStoragePlan(&envelope)
-		return envelope, contract.ExitRefusal
-	}
 
-	if held == nil {
-		var err error
-		held, err = lock.AcquireExclusive("storage")
-		if err != nil {
-			message := "the exclusive storage class lock could not be acquired"
-			if errors.Is(err, lock.ErrLockHeld) {
-				message = "another process holds the storage class lock; apply refuses rather than waits"
-			}
-			path, _ := lock.LockPath("storage")
-			result.Lock = mutatingLockReport{Path: path, Detail: message + ": " + err.Error()}
-			result.Journal = mutatingJournalReport{Detail: "journal was not opened because the class lock was unavailable"}
-			appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the class lock was unavailable")
-			envelope.Result, envelope.OK = result, false
-			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_lock_unavailable", Message: message, Details: map[string]any{"error": err.Error()}})
-			return envelope, contract.ExitRefusal
-		}
-	}
-	result.Lock = mutatingLockReport{Path: held.Path(), Acquired: true, Detail: "exclusive non-blocking class lock acquired"}
-	journalPath, err := lock.JournalPath("storage")
-	if err == nil {
-		err = ensureJournalDirectory(filepath.Dir(journalPath))
-	}
-	var journalReport mutatingJournalReport
-	if err == nil {
-		journalReport, err = prepareJournalForPlan(journalPath, artifact.Digest)
-	}
-	var journal *apply.Journal
-	if err == nil {
-		journal, err = apply.OpenJournal(journalPath)
-	}
-	if err != nil {
-		var closeErr error
-		if !automatic {
-			closeErr = held.Close()
-		}
-		result.Lock.Acquired = automatic
-		result.Lock.Detail = "exclusive class lock released after journal-open refusal"
-		if closeErr != nil {
-			result.Lock.Detail += ": " + closeErr.Error()
-		}
-		result.Journal = mutatingJournalReport{Path: journalPath, Detail: "the operational journal could not be opened safely: " + err.Error()}
-		appendStoppedResults(&result, artifact.Actions, 0, "not attempted because the journal was unavailable")
-		envelope.Result, envelope.OK = result, false
-		envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_journal_failed", Message: "the operational journal could not be opened safely", Details: map[string]any{"error": err.Error()}})
-		return envelope, contract.ExitOperational
-	}
-	journalReport.Opened = true
-	journalReport.Detail = "owner-only append journal opened"
-	if journalReport.Rotated {
-		journalReport.Detail = "previous plan's journal retained aside; fresh owner-only append journal opened"
-	}
-	result.Journal = journalReport
-	if journalReport.Rotated {
-		envelope.Warnings = append(envelope.Warnings, contract.Warn("apply_journal_rotated",
-			"a journal for a different plan was retained aside and a fresh one started",
-			map[string]any{"journal": journalPath, "retained": journalReport.RetainedPath, "uncertain_prior_actions": journalReport.UncertainPriorActions}))
-	}
-	if journalReport.UncertainPriorActions > 0 {
-		envelope.Warnings = append(envelope.Warnings, contract.Warn("apply_journal_uncertain_actions",
-			"a previous apply recorded actions as started with no outcome; they are resolved only by re-checking their exact targets",
-			map[string]any{"journal": journalPath, "uncertain_prior_actions": journalReport.UncertainPriorActions}))
+	held, journal, ready, exit := a.lockStorageApply(artifact, automatic, held, &envelope, &result)
+	if !ready {
+		return envelope, exit
 	}
 
 	if !automatic {
@@ -529,17 +480,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 	// tree and are still individually pinned, so the tree is still nobody
 	// else's business. Refusing to collapse it left every worktree with more
 	// entries than max_items permanently unplannable.
-	candidateDirectoryUnit := map[string]bool{}
-	candidateOtherInTree := map[string]bool{}
-	for _, action := range artifact.Actions {
-		if action.Path == action.CandidateRoot && action.Operation == "remove_directory" {
-			candidateDirectoryUnit[action.CandidateRoot] = true
-			continue
-		}
-		if withinTree(action.CandidateRoot, action.Path) {
-			candidateOtherInTree[action.CandidateRoot] = true
-		}
-	}
+	candidateDirectoryUnit, candidateOtherInTree := directoryUnitCandidates(artifact)
 	processed, authorizedBytes, probes := 0, int64(0), 0
 	limitedReason := ""
 	// Safety gating is candidate-atomic. A candidate expands into many actions,
@@ -648,103 +589,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 						key := action.Class + "\x00" + action.CandidateRoot
 						verdict, known := candidateSafety[key]
 						if !known {
-							var class config.Class
-							classFound := false
-							if current.Storage != nil {
-								class, classFound = current.Storage.Classes[action.Class]
-							}
-							verdict = applyWorkspaceVerdict(held, current, action.CandidateRoot, a.Now())
-							if verdict.safe {
-								verdict = a.applyTimeClaimVerdictAwaitingFresh(current, action.Class, action.CandidateRoot, action.Scope, budget.Deadline)
-							}
-							if verdict.safe && storageplan.IsRecoveryScope(action.Scope) {
-								verdict = a.recoveryApplyVerdict(applyParent, current, artifact, action)
-							} else if verdict.safe {
-								if !classFound {
-									verdict = applySafetyVerdict{reason: "apply_candidate_recheck: class is absent from the current prescription"}
-								} else if class.Retention == nil || (class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree") {
-									gate := storageeval.RecheckCandidateWithPressure(action.CandidateRoot, class, a.Now(), artifact.Pressure)
-									if !gate.Passed {
-										prefix := "candidate_recheck: "
-										if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
-											prefix = "worktree_candidate_recheck: "
-										}
-										verdict = applySafetyVerdict{reason: prefix + gate.Reason}
-									}
-								}
-							}
-							if verdict.safe && !storageplan.IsRecoveryScope(action.Scope) {
-								if class.EphemeralReclaim() {
-									verdict = ephemeralWorktreeActivity(applyParent, a.Storage, action.CandidateRoot, "")
-								} else if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
-									leftover, leftoverErr := vcs.UnregisteredLeftover(action.CandidateRoot)
-									if leftoverErr != nil {
-										verdict = applySafetyVerdict{code: "authority_unavailable", reason: "worktree_registry_indeterminate: " + leftoverErr.Error()}
-									} else if leftover {
-										if prober, available := a.Storage.(StorageLeftoverWorktreeProber); !available {
-											verdict = applySafetyVerdict{reason: "leftover_worktree_probe_unavailable: the adapter has no leftover destroy probe"}
-										} else {
-											safety := prober.ProbeLeftoverWorktreeApplySafety(action.CandidateRoot)
-											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
-										}
-									} else if class.Destroy.IgnoredCopiesOf != "" || class.Destroy.SalvageIgnored || class.Destroy.IgnoredDisposal != "" {
-										options := model.WorktreeSafetyOptions{DiscardIgnored: class.Destroy.IgnoredDisposal == "credentials_and_symlinks", Judged: class.Judgment != nil, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
-										if class.VcsSynced != nil {
-											options.Remote = class.VcsSynced.Remote
-										}
-										if prober, available := a.Storage.(StorageWorktreeSafetyOptionsProber); !available {
-											verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter cannot apply the prescribed ignored-content safety options"}
-										} else if class.Destroy.IgnoredCopiesOf != "" && !options.IgnoredCopiesOfPrimary {
-											verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: destroy.ignored_copies_of names an unsupported reference"}
-										} else if !options.Judged && options.Remote == "" {
-											verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
-										} else {
-											safety := prober.ProbeWorktreeApplySafetyOptions(context.Background(), action.CandidateRoot, options)
-											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
-										}
-									} else if class.Judgment != nil {
-										if prober, available := a.Storage.(interface {
-											ProbeJudgedWorktreeApplySafety(string) model.ApplySafety
-										}); available {
-											safety := prober.ProbeJudgedWorktreeApplySafety(action.CandidateRoot)
-											verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
-										} else {
-											verdict = applySafetyVerdict{reason: "judgment safety adapter unavailable"}
-										}
-									} else if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
-										verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
-									} else if prober, available := a.Storage.(StorageWorktreeApplySafetyProber); !available {
-										verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter has no destroy-scope safety probe"}
-									} else {
-										safety := prober.ProbeWorktreeApplySafety(action.CandidateRoot, class.VcsSynced.Remote)
-										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
-									}
-								} else if requiresGitObjectGarbage(class) {
-									// RecheckCandidate above has just asked Git again; a file
-									// inside an object store has no work tree to probe.
-									if prober, supported := a.Storage.(StorageGitObjectGarbageProber); supported {
-										safety := prober.ProbeGitObjectGarbageApplySafety(context.Background(), action.CandidateRoot)
-										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
-									} else if prober, available := a.Storage.(StorageApplySafetyProber); available {
-										safety := prober.ProbeApplySafety(action.CandidateRoot)
-										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
-									} else {
-										verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: the adapter has no apply-time safety probe"}
-									}
-								} else if len(class.GeneratedFixtureProofs) != 0 {
-									if prober, supported := a.Storage.(StorageGeneratedFixtureProber); !supported {
-										verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: adapter cannot verify generated_fixture_proofs"}
-									} else {
-										safety := prober.ProbeApplySafetyWithGeneratedFixtures(context.Background(), action.CandidateRoot, class.GeneratedFixtureProofs)
-										verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
-									}
-								} else if prober, available := a.Storage.(StorageApplySafetyProber); !available {
-									verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: the adapter has no apply-time safety probe"}
-								} else {
-									safety := prober.ProbeApplySafety(action.CandidateRoot)
-									verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
-								}
-							}
+							verdict = a.candidateSafetyVerdict(applyParent, held, current, artifact, action, budget.Deadline)
 							candidateSafety[key] = verdict
 						}
 						if !verdict.safe {
@@ -1151,9 +996,274 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 		authorizedBytes += action.Metadata.SizeBytes
 	}
 
-	exit, code, message := contract.ExitOK, "apply_partial", "one or more planned actions failed, were skipped, or remain uncertain"
 	if limitedReason != "" {
 		envelope.Limits.Limited, envelope.Limits.Reason = true, &limitedReason
+	}
+	exit, code, message := storageApplyExit(result, limitedReason, processed)
+	return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, exit, code, message, limitedReason)
+}
+
+// admitStorageApply is apply's admission phase. It refuses, before any lock
+// is taken or any path is touched, a plan that does not include the requested
+// class, a host whose capacity cannot be probed, an invalid capability
+// projection, a prescription that changed during validation, and any
+// whole-plan validation refusal. When it admits the plan it returns the
+// capacity observation the run is measured against. When it refuses, the
+// returned exit is the run's exit and envelope holds the refusal.
+func (a *App) admitStorageApply(request Request, source config.Source, artifact storageplan.Artifact, automatic bool, envelope *contract.Envelope, result *mutatingApplyResult) (before model.Observation, admitted bool, exit int) {
+	if request.Class != "" && !stringSliceContains(artifact.StorageClasses, request.Class) {
+		appendStoppedResults(result, artifact.Actions, 0, "not attempted because the requested class is absent from the plan")
+		envelope.Result = *result
+		return before, false, envelope.Fail(contract.ExitRefusal, "apply_class_not_in_plan", "the plan does not include the requested policy class", map[string]any{"class": request.Class, "storage_classes": artifact.StorageClasses})
+	}
+
+	before, probeErr := a.Storage.Observe()
+	if probeErr != nil {
+		appendStoppedResults(result, artifact.Actions, 0, "not attempted because storage capacity could not be probed")
+		envelope.Result = *result
+		return before, false, envelope.Fail(contract.ExitOperational, "storage_probe_failed", "storage capacity facts could not be verified", map[string]any{"adapter": a.Storage.AdapterID(), "error": probeErr.Error()})
+	}
+	result.Effectiveness = applyEffectiveness{FreeBytesBefore: before.FreeBytes, FreeBytesAfter: before.FreeBytes, ProtectedReserveBytes: gibBytes(source.Storage.Headroom.ProtectedReserveGiB)}
+	capabilities := a.Storage.Capabilities(&before, nil, a.Now())
+	if validationErr := contract.ValidateCapabilities(capabilities, contract.StorageBaselines, a.Now()); validationErr != nil {
+		appendStoppedResults(result, artifact.Actions, 0, "not attempted because the capability projection was invalid")
+		envelope.Result = *result
+		return before, false, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
+	}
+	requiredCapabilities := []string{"class_apply"}
+	if artifactRequiresStrictWorktreeSafety(artifact, source.Storage) {
+		requiredCapabilities = append(requiredCapabilities, "worktree_reclaim")
+	}
+	refusals := apply.Validate(artifact, apply.ValidateInput{
+		HostID: pointerValue(envelope.Host.ID), Class: "storage",
+		AdapterID: before.AdapterID, AdapterVersion: before.AdapterVersion,
+		HostctlVersion: Version, ConfigState: source.Identity.State,
+		ConfigDigest: pointerValue(source.Identity.Digest), Capabilities: capabilities,
+		RequiredCapabilities: requiredCapabilities,
+		AllowBoundedBatch:    automatic,
+		AllowWorktreeDestroy: supportsWorktreeApply(a.Storage),
+		WorktreeClasses:      applyWorktreeClasses(source.Storage, automatic),
+		Now:                  a.Now(),
+	})
+	result.Validation = applyValidation{Passed: len(refusals) == 0, Refusals: renderRefusals(artifact, refusals)}
+	if exit, changed := a.confirmConfigUnchanged(envelope, request, source, "the mutating plan was checked against the host"); changed {
+		appendStoppedResults(result, artifact.Actions, 0, "not attempted because the prescription source changed during validation")
+		envelope.Result = *result
+		return before, false, exit
+	}
+	if len(refusals) != 0 {
+		appendStoppedResults(result, artifact.Actions, 0, "not attempted because whole-plan validation refused the plan")
+		envelope.Result, envelope.OK = *result, false
+		envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_refused", Message: "the plan may not be applied", Details: map[string]any{"refusals": result.Validation.Refusals}})
+		nextStoragePlan(envelope)
+		return before, false, contract.ExitRefusal
+	}
+	return before, true, 0
+}
+
+// lockStorageApply is the step between admission and mutation. Unless the
+// caller already holds it, it takes the exclusive storage class lock without
+// waiting, then opens the plan's owner-only append journal, retaining aside a
+// journal left by a different plan. A journal that cannot be opened safely
+// releases a lock this apply took. It returns the lock and the open journal,
+// or the exit the run ends with.
+func (a *App) lockStorageApply(artifact storageplan.Artifact, automatic bool, held *lock.Exclusive, envelope *contract.Envelope, result *mutatingApplyResult) (_ *lock.Exclusive, _ *apply.Journal, ready bool, exit int) {
+	if held == nil {
+		var err error
+		held, err = lock.AcquireExclusive("storage")
+		if err != nil {
+			message := "the exclusive storage class lock could not be acquired"
+			if errors.Is(err, lock.ErrLockHeld) {
+				message = "another process holds the storage class lock; apply refuses rather than waits"
+			}
+			path, _ := lock.LockPath("storage")
+			result.Lock = mutatingLockReport{Path: path, Detail: message + ": " + err.Error()}
+			result.Journal = mutatingJournalReport{Detail: "journal was not opened because the class lock was unavailable"}
+			appendStoppedResults(result, artifact.Actions, 0, "not attempted because the class lock was unavailable")
+			envelope.Result, envelope.OK = *result, false
+			envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_lock_unavailable", Message: message, Details: map[string]any{"error": err.Error()}})
+			return held, nil, false, contract.ExitRefusal
+		}
+	}
+	result.Lock = mutatingLockReport{Path: held.Path(), Acquired: true, Detail: "exclusive non-blocking class lock acquired"}
+	journalPath, err := lock.JournalPath("storage")
+	if err == nil {
+		err = ensureJournalDirectory(filepath.Dir(journalPath))
+	}
+	var journalReport mutatingJournalReport
+	if err == nil {
+		journalReport, err = prepareJournalForPlan(journalPath, artifact.Digest)
+	}
+	var journal *apply.Journal
+	if err == nil {
+		journal, err = apply.OpenJournal(journalPath)
+	}
+	if err != nil {
+		var closeErr error
+		if !automatic {
+			closeErr = held.Close()
+		}
+		result.Lock.Acquired = automatic
+		result.Lock.Detail = "exclusive class lock released after journal-open refusal"
+		if closeErr != nil {
+			result.Lock.Detail += ": " + closeErr.Error()
+		}
+		result.Journal = mutatingJournalReport{Path: journalPath, Detail: "the operational journal could not be opened safely: " + err.Error()}
+		appendStoppedResults(result, artifact.Actions, 0, "not attempted because the journal was unavailable")
+		envelope.Result, envelope.OK = *result, false
+		envelope.Errors = append(envelope.Errors, contract.Message{Code: "apply_journal_failed", Message: "the operational journal could not be opened safely", Details: map[string]any{"error": err.Error()}})
+		return held, nil, false, contract.ExitOperational
+	}
+	journalReport.Opened = true
+	journalReport.Detail = "owner-only append journal opened"
+	if journalReport.Rotated {
+		journalReport.Detail = "previous plan's journal retained aside; fresh owner-only append journal opened"
+	}
+	result.Journal = journalReport
+	if journalReport.Rotated {
+		envelope.Warnings = append(envelope.Warnings, contract.Warn("apply_journal_rotated",
+			"a journal for a different plan was retained aside and a fresh one started",
+			map[string]any{"journal": journalPath, "retained": journalReport.RetainedPath, "uncertain_prior_actions": journalReport.UncertainPriorActions}))
+	}
+	if journalReport.UncertainPriorActions > 0 {
+		envelope.Warnings = append(envelope.Warnings, contract.Warn("apply_journal_uncertain_actions",
+			"a previous apply recorded actions as started with no outcome; they are resolved only by re-checking their exact targets",
+			map[string]any{"journal": journalPath, "uncertain_prior_actions": journalReport.UncertainPriorActions}))
+	}
+	return held, journal, true, 0
+}
+
+// directoryUnitCandidates indexes the plan's candidates for the
+// directory-unit rule described where it is applied: the candidates with a
+// remove_directory action at their own root, and the candidates with any other
+// action inside their tree.
+func directoryUnitCandidates(artifact storageplan.Artifact) (unit, otherInTree map[string]bool) {
+	unit, otherInTree = map[string]bool{}, map[string]bool{}
+	for _, action := range artifact.Actions {
+		if action.Path == action.CandidateRoot && action.Operation == "remove_directory" {
+			unit[action.CandidateRoot] = true
+			continue
+		}
+		if withinTree(action.CandidateRoot, action.Path) {
+			otherInTree[action.CandidateRoot] = true
+		}
+	}
+	return unit, otherInTree
+}
+
+// candidateSafetyVerdict is apply's gate evaluation for one candidate, run
+// once, before the first of that candidate's actions that would act (see the
+// candidate-atomic note where its verdict is cached). It asks, in order: the
+// workspace lease, live claims, then either the recovery gate or the class's
+// candidate re-check, and finally the class's own destroy-time safety probe.
+// Every step fails closed; the first unsafe answer is the verdict.
+func (a *App) candidateSafetyVerdict(ctx context.Context, held *lock.Exclusive, current config.Source, artifact storageplan.Artifact, action storageplan.Action, deadline time.Time) applySafetyVerdict {
+	var class config.Class
+	classFound := false
+	if current.Storage != nil {
+		class, classFound = current.Storage.Classes[action.Class]
+	}
+	verdict := applyWorkspaceVerdict(held, current, action.CandidateRoot, a.Now())
+	if verdict.safe {
+		verdict = a.applyTimeClaimVerdictAwaitingFresh(current, action.Class, action.CandidateRoot, action.Scope, deadline)
+	}
+	if verdict.safe && storageplan.IsRecoveryScope(action.Scope) {
+		verdict = a.recoveryApplyVerdict(ctx, current, artifact, action)
+	} else if verdict.safe {
+		if !classFound {
+			verdict = applySafetyVerdict{reason: "apply_candidate_recheck: class is absent from the current prescription"}
+		} else if class.Retention == nil || (class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree") {
+			gate := storageeval.RecheckCandidateWithPressure(action.CandidateRoot, class, a.Now(), artifact.Pressure)
+			if !gate.Passed {
+				prefix := "candidate_recheck: "
+				if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+					prefix = "worktree_candidate_recheck: "
+				}
+				verdict = applySafetyVerdict{reason: prefix + gate.Reason}
+			}
+		}
+	}
+	if verdict.safe && !storageplan.IsRecoveryScope(action.Scope) {
+		if class.EphemeralReclaim() {
+			verdict = ephemeralWorktreeActivity(ctx, a.Storage, action.CandidateRoot, "")
+		} else if class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
+			leftover, leftoverErr := vcs.UnregisteredLeftover(action.CandidateRoot)
+			if leftoverErr != nil {
+				verdict = applySafetyVerdict{code: "authority_unavailable", reason: "worktree_registry_indeterminate: " + leftoverErr.Error()}
+			} else if leftover {
+				if prober, available := a.Storage.(StorageLeftoverWorktreeProber); !available {
+					verdict = applySafetyVerdict{reason: "leftover_worktree_probe_unavailable: the adapter has no leftover destroy probe"}
+				} else {
+					safety := prober.ProbeLeftoverWorktreeApplySafety(action.CandidateRoot)
+					verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+				}
+			} else if class.Destroy.IgnoredCopiesOf != "" || class.Destroy.SalvageIgnored || class.Destroy.IgnoredDisposal != "" {
+				options := model.WorktreeSafetyOptions{DiscardIgnored: class.Destroy.IgnoredDisposal == "credentials_and_symlinks", Judged: class.Judgment != nil, IgnoredCopiesOfPrimary: class.Destroy.IgnoredCopiesOf == "primary_worktree", SalvageIgnored: class.Destroy.SalvageIgnored, SalvageIgnoredMaxBytes: class.Destroy.SalvageIgnoredMaxBytes}
+				if class.VcsSynced != nil {
+					options.Remote = class.VcsSynced.Remote
+				}
+				if prober, available := a.Storage.(StorageWorktreeSafetyOptionsProber); !available {
+					verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter cannot apply the prescribed ignored-content safety options"}
+				} else if class.Destroy.IgnoredCopiesOf != "" && !options.IgnoredCopiesOfPrimary {
+					verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: destroy.ignored_copies_of names an unsupported reference"}
+				} else if !options.Judged && options.Remote == "" {
+					verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
+				} else {
+					safety := prober.ProbeWorktreeApplySafetyOptions(context.Background(), action.CandidateRoot, options)
+					verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
+				}
+			} else if class.Judgment != nil {
+				if prober, available := a.Storage.(interface {
+					ProbeJudgedWorktreeApplySafety(string) model.ApplySafety
+				}); available {
+					safety := prober.ProbeJudgedWorktreeApplySafety(action.CandidateRoot)
+					verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
+				} else {
+					verdict = applySafetyVerdict{reason: "judgment safety adapter unavailable"}
+				}
+			} else if class.VcsSynced == nil || class.VcsSynced.Remote == "" {
+				verdict = applySafetyVerdict{reason: "worktree_vcs_policy_missing: the destroy prescription has no remote containment policy"}
+			} else if prober, available := a.Storage.(StorageWorktreeApplySafetyProber); !available {
+				verdict = applySafetyVerdict{reason: "worktree_apply_probe_unavailable: the adapter has no destroy-scope safety probe"}
+			} else {
+				safety := prober.ProbeWorktreeApplySafety(action.CandidateRoot, class.VcsSynced.Remote)
+				verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail, administrativeRoot: safety.AdministrativeRoot}
+			}
+		} else if requiresGitObjectGarbage(class) {
+			// RecheckCandidate above has just asked Git again; a file
+			// inside an object store has no work tree to probe.
+			if prober, supported := a.Storage.(StorageGitObjectGarbageProber); supported {
+				safety := prober.ProbeGitObjectGarbageApplySafety(context.Background(), action.CandidateRoot)
+				verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+			} else if prober, available := a.Storage.(StorageApplySafetyProber); available {
+				safety := prober.ProbeApplySafety(action.CandidateRoot)
+				verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+			} else {
+				verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: the adapter has no apply-time safety probe"}
+			}
+		} else if len(class.GeneratedFixtureProofs) != 0 {
+			if prober, supported := a.Storage.(StorageGeneratedFixtureProber); !supported {
+				verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: adapter cannot verify generated_fixture_proofs"}
+			} else {
+				safety := prober.ProbeApplySafetyWithGeneratedFixtures(context.Background(), action.CandidateRoot, class.GeneratedFixtureProofs)
+				verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+			}
+		} else if prober, available := a.Storage.(StorageApplySafetyProber); !available {
+			verdict = applySafetyVerdict{reason: "apply_safety_probe_unavailable: the adapter has no apply-time safety probe"}
+		} else {
+			safety := prober.ProbeApplySafety(action.CandidateRoot)
+			verdict = applySafetyVerdict{safe: safety.Safe, reason: safety.Code + ": " + safety.Detail}
+		}
+	}
+	return verdict
+}
+
+// storageApplyExit classifies a finished run: a budget that stopped it is a
+// refusal when nothing was processed and partial otherwise, and a failed,
+// uncertain or non-safety-skipped action makes it partial.
+func storageApplyExit(result mutatingApplyResult, limitedReason string, processed int) (exit int, code, message string) {
+	exit, code, message = contract.ExitOK, "apply_partial", "one or more planned actions failed, were skipped, or remain uncertain"
+	if limitedReason != "" {
 		if processed == 0 {
 			exit = contract.ExitRefusal
 		} else {
@@ -1166,7 +1276,7 @@ func (a *App) applyStorageArtifact(request Request, source config.Source, envelo
 			code, message = "apply_operation_timeout", "a planned action exceeded its remaining apply deadline"
 		}
 	}
-	return finishMutatingApply(envelope, result, held, journal, before, source, a, !automatic, exit, code, message, limitedReason)
+	return exit, code, message
 }
 
 // applyTimeClaimVerdict uses candidate-specific observations. A fresh, covering
