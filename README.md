@@ -137,7 +137,7 @@ the starter's worktree class, trimmed:
   "handler": "worktree_reclaim",
   "roots": [{"path": "/Users/you/code", "max_depth": 4}],
   "protect_markers": ["DISK_SPACE_KEEP"],
-  "age": {"source": "self", "min_age_hours": 336},
+  "age": {"source": "recursive", "min_age_hours": 336},
   "vcs_synced": {"remote": "origin"},
   "destroy": {"scope": "worktree"}
 }
