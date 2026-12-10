@@ -1700,9 +1700,9 @@ func TestAgeAndSizeEntryLimitIsIncompleteNotError(t *testing.T) {
 	}
 }
 
-// A whole worktree aged by its contents is withheld when the walk cannot reach
-// every entry: the newest change may lie in the part it never read. Planning
-// and the apply recheck both refuse.
+// An age read from a candidate's contents covers every entry, including those
+// past the bound that limits a size-only walk. A candidate too large to walk
+// completely is withheld in planning and refused at the apply recheck.
 func TestRecursiveAgeReadsPastTheSizeBound(t *testing.T) {
 	root := t.TempDir()
 	unit := filepath.Join(root, "node_modules")
@@ -1758,8 +1758,32 @@ func TestRecursiveAgeReadsPastTheSizeBound(t *testing.T) {
 	if gate := RecheckCandidate(unit, class, now); !gate.Passed {
 		t.Fatalf("an idle unit failed the recheck: %+v", gate)
 	}
+
+	previousAge := maxAgeTraversalEntries
+	maxAgeTraversalEntries = 8
+	t.Cleanup(func() { maxAgeTraversalEntries = previousAge })
+	report = Evaluate("fixture", class, now)
+	if report.MatchedCandidates != 1 || report.EligibleCandidates != 0 {
+		t.Fatalf("an incompletely walked unit: matched=%d eligible=%d", report.MatchedCandidates, report.EligibleCandidates)
+	}
+	if len(report.Withheld) != 1 || !strings.HasPrefix(report.Withheld[0].Reason, "indeterminate:age walk: traversal_limit_exceeded") {
+		t.Fatalf("withheld=%+v", report.Withheld)
+	}
+	gate := RecheckCandidate(unit, class, now)
+	if gate.Passed || gate.Err == nil || !strings.HasPrefix(gate.Reason, "candidate_gate_indeterminate:age walk: traversal_limit_exceeded") {
+		t.Fatalf("recheck=%+v", gate)
+	}
+
+	// A self age comes from the directory alone, so the same incomplete walk
+	// leaves the unit a candidate with an incomplete size. The directory's
+	// change time is the moment setTimes ran, hence the later clock.
+	class.Age = config.AgePolicy{Source: "self", MinAgeHours: 24, ExcludeGlobs: []string{}}
+	if report := Evaluate("fixture", class, now.Add(48*time.Hour)); report.EligibleCandidates != 1 {
+		t.Fatalf("a self-aged unit past the size bound was not eligible: withheld=%+v", report.Withheld)
+	}
 }
 
+// A whole worktree aged by its contents follows the same rule.
 func TestWholeWorktreeRecursiveAgeRefusesAnIncompleteWalk(t *testing.T) {
 	root := t.TempDir()
 	origin := filepath.Join(root, "origin.git")
@@ -1819,14 +1843,6 @@ func TestWholeWorktreeRecursiveAgeRefusesAnIncompleteWalk(t *testing.T) {
 	gate := RecheckCandidate(linked, class, later)
 	if gate.Passed || gate.Err == nil || !strings.HasPrefix(gate.Reason, "candidate_gate_indeterminate:age walk: traversal_limit_exceeded") {
 		t.Fatalf("recheck=%+v", gate)
-	}
-
-	// Any other directory unit past the age bound stays a candidate with the
-	// age of the entries reached; the planner defers it.
-	unit := basicClass(trees)
-	unit.Age = config.AgePolicy{Source: "recursive", MinAgeHours: 24, ExcludeGlobs: []string{}}
-	if _, _, walked, err := measureAgeAndSize(context.Background(), linked, unit.Age, &Report{vanishedPaths: map[string]struct{}{}}); err != nil || walked {
-		t.Fatalf("walked=%v err=%v", walked, err)
 	}
 }
 

@@ -1718,11 +1718,11 @@ tree can be older than the newest change in it, which would make a tree in use
 look idle. The walk therefore continues to the directory-unit measurement bound
 of 5,000,000 entries, not the 100,000-entry bound that applies to a walk that
 reads size alone, so every candidate the planner can size was aged completely.
-A walk that exceeds the per-candidate evaluation deadline withholds the
-candidate as indeterminate for that run. A candidate above the entry bound is
-withheld as indeterminate when it is a whole worktree, and is otherwise
-deferred as `candidate_measurement_overflow` when it is planned. No plan may
-carry an action whose age came from a partial walk.
+A candidate above the entry bound, or one whose walk exceeds the per-candidate
+evaluation deadline, is withheld as indeterminate in planning and refused at
+the apply recheck, whatever its handler. No plan may carry an action whose age
+came from a partial walk. A `self` age is read from the directory alone, so
+there an incomplete walk leaves only the size unknown.
 
 The first two exist so that disjointness can be *stated*. Two classes claiming
 one root are a prescription defect that config validation must reject (§6), and
@@ -4026,8 +4026,8 @@ a lower bound, not a recursively measured reclaim estimate. Plan and apply retai
 their bounded directory-unit accounting; entry-count overflow remains accounting
 incompleteness and does not veto deletion. With any other `age.source` the age
 of a whole worktree comes from a walk of its contents, and that walk MUST reach
-every entry: a worktree with more than 5,000,000 entries is withheld as
-indeterminate in planning and refused at apply. Registered linked worktrees
+every entry (§11.0): a worktree with more than 5,000,000 entries is withheld
+as indeterminate in planning and refused at apply. Registered linked worktrees
 still use
 `git worktree remove --` without force. Verified unregistered leftovers bypass
 origin containment and use one directory-unit removal; all other gates remain.

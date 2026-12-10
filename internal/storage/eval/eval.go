@@ -46,8 +46,8 @@ var maxTraversalEntries = boundedfs.MaxEntries
 
 // maxAgeTraversalEntries bounds the walk that reads an age from a candidate's
 // contents. It is the planner's directory-unit measurement bound, so a tree
-// the planner can size is a tree whose every entry was aged, and a tree too
-// large to age completely is one the planner defers. Tests lower it.
+// the planner can size is a tree whose every entry was aged. A tree too large
+// to age completely is withheld as indeterminate. Tests lower it.
 var maxAgeTraversalEntries = boundedfs.MaxWorktreeEntries
 
 // A host may budget more time for a large class without removing its deadline.
@@ -1742,12 +1742,12 @@ afterVersionControl:
 		if err != nil {
 			return c, false, false, err
 		}
-		if !walked && class.Handler == "worktree_reclaim" && class.Destroy != nil && class.Destroy.Scope == "worktree" {
-			// A whole worktree aged by its contents is somebody's workspace:
-			// an age read from part of it is not evidence that it is idle.
-			// Any other directory unit this large stays a candidate, and the
-			// planner defers it as candidate_measurement_overflow.
-			return c, false, false, fmt.Errorf("age walk: traversal_limit_exceeded: the worktree holds more than %d entries, so the newest change inside it is unknown", maxAgeTraversalEntries)
+		if !walked && class.Age.Source != "self" {
+			// An age read from part of a tree is not evidence that the tree
+			// is idle: the newest change may lie in the part never read. A
+			// self age comes from the directory alone, so there an
+			// incomplete walk leaves only the size unknown.
+			return c, false, false, fmt.Errorf("age walk: traversal_limit_exceeded: the candidate holds more than %d entries, so the newest change inside it is unknown", maxAgeTraversalEntries)
 		}
 		c.sizeComplete = !report.sizeIncomplete && len(report.vanishedPaths) == 0
 	}
