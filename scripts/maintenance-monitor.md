@@ -47,5 +47,5 @@ Do not relabel existing `native_apply_failed` receipts; they still page even
 when their counters contain only skips. A subsequent native run must establish
 new evidence.
 
-The retained-evidence replay is described in
-`docs/maintenance-noise-reconciliation-2026-10-13.md`.
+`scripts/replay_maintenance_noise.py` replays retained alert evidence against
+the current reader to show which alerts it preserves and which it suppresses.

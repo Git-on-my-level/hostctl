@@ -173,8 +173,7 @@ check as well before changing the schema or the recorder.
 
 ## Running on a host with no Go toolchain
 
-Build both binaries elsewhere and ship them, following PLAN.md's M0 delivery
-constraint: copy to a temp path, move into place, and on macOS re-sign with
+Build both binaries elsewhere and ship them: copy to a temp path, move into place, and on macOS re-sign with
 `codesign --force -s -`; never overwrite in place — macOS caches signatures per
 inode and kills processes spawned from a binary overwritten underneath it.
 
