@@ -59,6 +59,28 @@ class CheckDocLinksTest(unittest.TestCase):
         })
         self.assertEqual(check_doc_links.broken_links(root), [])
 
+    def test_language_tag_does_not_end_fence(self):
+        root = self.tree({
+            "README.md": "\n".join([
+                "```",
+                "[sample](missing.md)",
+                "```sh",
+                "[still sample](also-missing.md)",
+                "```   ",
+                "[after](gone.md)",
+                "~~~",
+                "~~~ python",
+                "[tilde sample](missing.md)",
+                "~~~~",
+                "[after tilde](gone-too.md)",
+                "[kept](README.md)",
+            ]),
+        })
+        self.assertEqual(check_doc_links.broken_links(root), [
+            ("README.md", 6, "gone.md"),
+            ("README.md", 11, "gone-too.md"),
+        ])
+
     def test_skips_hidden_paths_except_github(self):
         root = self.tree({
             ".work/notes.md": "[x](missing.md)\n",

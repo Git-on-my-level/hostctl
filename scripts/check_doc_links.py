@@ -21,7 +21,7 @@ SKIP_DIRS = {"dist", "node_modules"}
 INLINE = re.compile(r"!?\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
 REFERENCE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)")
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 
 
@@ -43,7 +43,12 @@ def link_targets(text):
     for number, line in enumerate(text.splitlines(), 1):
         match = FENCE.match(line)
         if fence is not None:
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence):
+            if (
+                match
+                and match.group(1)[0] == fence[0]
+                and len(match.group(1)) >= len(fence)
+                and match.group(2).strip(" \t") == ""
+            ):
                 fence = None
             continue
         if match:
