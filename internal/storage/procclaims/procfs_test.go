@@ -39,10 +39,10 @@ func TestProcFSReadsAnExternalCargoTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claim, err := ProcFSClaims(pidDir, cwd, target); !claim || err != nil {
+	if claim, err := ProcFSClaims(pidDir, cwd, []string{target}); !claim || err != nil {
 		t.Fatalf("native procfs claim=%t err=%v", claim, err)
 	}
-	if claim, err := ProcFSClaims(pidDir, cwd, filepath.Join(parent, "sibling")); claim || err != nil {
+	if claim, err := ProcFSClaims(pidDir, cwd, []string{filepath.Join(parent, "sibling")}); claim || err != nil {
 		t.Fatalf("procfs sibling claim=%t err=%v", claim, err)
 	}
 }

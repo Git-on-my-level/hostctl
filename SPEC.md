@@ -1402,7 +1402,13 @@ executable and a complete `/proc` scan succeeds; either failing makes both
 The in-use gate includes process working directories and explicit build paths
 in supported argv options and Cargo target variables. A reference claims its
 exact path and the candidate trees enclosing that path. A working directory
-above a candidate does not claim the candidate. Linux reads procfs and retains
+above a candidate does not claim the candidate. The kernel reports a process's
+paths with symbolic links resolved, while a candidate found below a linked
+directory keeps that directory's spelling, so each reference is compared with
+the candidate both as planned and with the links in its parent directories
+resolved; a candidate whose parent cannot be resolved is refused. The
+candidate's own final component is not followed, because removing a link
+leaves its destination in place. Linux reads procfs and retains
 its root and file-descriptor checks, and also refuses a target any process has
 mapped into memory (`/proc/<pid>/maps`, including unlinked mappings), which is
 how a running binary or a loaded native module stays in use after its
@@ -2381,9 +2387,11 @@ but the gate compares paths lexically, in the spelling candidates are discovered
 under. So every coverage root, and every root of a class that reads this
 document, is resolved, and a path observed through any of them is published in
 both spellings. Discovery never follows a symlink below a root, so these
-spellings are the only ones a candidate can be asked in. If one of them cannot
-be resolved, publication fails rather than leaving that location covered and
-unclaimed.
+spellings are the only ones a candidate can be asked in. A root that does not
+exist yet is resolved through its nearest existing directory, so work started
+there after it is created is still mapped. If a root cannot be resolved, which
+includes a link on its path that has no destination, publication fails rather
+than leaving that location covered and unclaimed.
 A path stays claimed with state `recently_observed` for `linger_seconds` after
 its last process was seen; the memory for this lives in an owner-only `.observed`
 sidecar file. The document and the sidecar are written atomically as owner-only

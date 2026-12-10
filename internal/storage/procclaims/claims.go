@@ -19,31 +19,65 @@ type process struct {
 	envRedacted bool
 }
 
-func contains(target, path string) bool {
-	if target == "" || !filepath.IsAbs(path) {
+// Spellings returns the paths one candidate can be held under: the path as
+// planned, and the same entry with the symbolic links in its parent
+// directories resolved. The kernel reports a working directory, an open file
+// or a mapping in the resolved form, while a candidate found below a symlinked
+// root keeps the root's spelling, so a comparison against the planned path
+// alone would miss a live process. The final component is not followed:
+// removing a link leaves its destination in place.
+func Spellings(target string) ([]string, error) {
+	if !filepath.IsAbs(target) {
+		return nil, errors.New("process-claim target is not absolute")
+	}
+	target = filepath.Clean(target)
+	parent, err := resolvePath(filepath.Dir(target))
+	if err != nil {
+		return nil, fmt.Errorf("process-claim target could not be resolved: %w", err)
+	}
+	resolved := filepath.Join(parent, filepath.Base(target))
+	if resolved == target {
+		return []string{target}, nil
+	}
+	return []string{target, resolved}, nil
+}
+
+// Covers reports whether path is at or below any of the targets.
+func Covers(targets []string, path string) bool {
+	if !filepath.IsAbs(path) {
 		return false
 	}
 	path = filepath.Clean(path)
-	return path == target || strings.HasPrefix(path, strings.TrimSuffix(target, "/")+"/")
+	for _, target := range targets {
+		if target == "" {
+			continue
+		}
+		if path == target || strings.HasPrefix(path, strings.TrimSuffix(target, "/")+"/") {
+			return true
+		}
+	}
+	return false
 }
 
-func (p process) claims(target string) (bool, error) {
+// claims compares one process with every spelling of the candidate. No
+// targets verifies that the metadata is usable without judging it.
+func (p process) claims(targets []string) (bool, error) {
 	if !filepath.IsAbs(p.cwd) {
 		return false, errors.New("process working directory is not absolute")
 	}
-	if contains(target, p.cwd) || contains(target, strings.TrimSuffix(p.cwd, " (deleted)")) {
+	if Covers(targets, p.cwd) || Covers(targets, strings.TrimSuffix(p.cwd, " (deleted)")) {
 		return true, nil
 	}
-	if target != "" {
+	if len(targets) != 0 {
 		for _, value := range p.buildPaths() {
-			if contains(target, value) {
+			if Covers(targets, value) {
 				return true, nil
 			}
 			resolved, err := resolvePath(value)
 			if err != nil {
 				return false, errors.New("explicit build path could not be resolved")
 			}
-			if contains(target, resolved) {
+			if Covers(targets, resolved) {
 				return true, nil
 			}
 		}

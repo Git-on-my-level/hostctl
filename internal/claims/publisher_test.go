@@ -245,4 +245,28 @@ func TestProcessPublicationMapsSymlinkedClassRootBelowCoverage(t *testing.T) {
 	if _, _, _, err := BuildProcessDocument(pub, observation, ObservedState{}, time.Now()); err == nil {
 		t.Fatal("unusable alias root accepted")
 	}
+	// A link with no destination names no directory, so it cannot be mapped.
+	dangling := filepath.Join(roots, "dangling")
+	if err := os.Symlink(filepath.Join(roots, "missing"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{dangling, filepath.Join(dangling, "class")} {
+		pub.AliasRoots = []string{root}
+		if _, _, _, err := BuildProcessDocument(pub, observation, ObservedState{}, time.Now()); err == nil {
+			t.Fatalf("alias root %s through a dangling link accepted", root)
+		}
+	}
+	// A class root that does not exist yet resolves through its parent, so a
+	// process that starts there after it is created is still mapped.
+	later := filepath.Join(alias, "later")
+	pub.AliasRoots = []string{later}
+	observation = procclaims.Observation{Processes: []procclaims.Observed{{PID: 6, Paths: []string{filepath.Join(target, "later", "job")}}}}
+	doc, _, _, err = BuildProcessDocument(pub, observation, ObservedState{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe = Probe{Answering: true, Document: doc, ExpectedAuthority: ProcessAuthorityID}
+	if v := probe.Evaluate(filepath.Join(later, "job")); v.Verdict != Claimed {
+		t.Fatalf("work under a class root created later read as %s: %+v", v.Verdict, doc)
+	}
 }

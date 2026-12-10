@@ -57,7 +57,7 @@ func procWithHolder(t *testing.T, holder string) *Adapter {
 		return "/", nil
 	}
 	a.ReadProcFile = func(string) ([]byte, error) { return nil, nil }
-	a.processClaims = func(string, string, string) (bool, error) { return false, nil }
+	a.processClaims = func(string, string, []string) (bool, error) { return false, nil }
 	return a
 }
 
@@ -197,6 +197,58 @@ func TestLinuxTreeGateRefusesHeldTarget(t *testing.T) {
 	dir := t.TempDir()
 	if v := procWithHolder(t, filepath.Join(dir, "sub")).ProbeApplySafety(dir); v.Safe || v.Code != "open_handle_present" {
 		t.Fatalf("a held target was admitted: %+v", v)
+	}
+}
+
+// aliasedDir builds <base>/srv/project and a link <base>/alias to <base>/srv,
+// and returns the project in the resolved and the aliased spelling.
+func aliasedDir(t *testing.T) (resolved, aliased string) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved = filepath.Join(base, "srv", "project")
+	if err := os.MkdirAll(resolved, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "srv"), filepath.Join(base, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	return resolved, filepath.Join(base, "alias", "project")
+}
+
+// /proc reports resolved paths. A candidate reached through a linked directory
+// is still held by a process whose cwd, descriptor or mapping is below it.
+func TestLinuxScanSeesAHolderThroughASymlinkedAncestor(t *testing.T) {
+	resolved, aliased := aliasedDir(t)
+	if v := procWithHolder(t, filepath.Join(resolved, "src")).ProbeOpenHandles(context.Background(), aliased, true); v.Safe || v.Code != "open_handle_present" {
+		t.Fatalf("a cwd below the resolved candidate was admitted: %+v", v)
+	}
+	mapped := procWithHolder(t, "/")
+	mapped.ReadProcFile = func(path string) ([]byte, error) {
+		if path == "/proc/42/maps" {
+			return []byte("7f0000000000-7f0000001000 r-xp 00000000 08:02 99 " + filepath.Join(resolved, "bin", "app") + "\n"), nil
+		}
+		return nil, nil
+	}
+	if v := mapped.ProbeOpenHandles(context.Background(), aliased, true); v.Safe || v.Code != "open_handle_present" {
+		t.Fatalf("a mapping below the resolved candidate was admitted: %+v", v)
+	}
+	var asked []string
+	claims := procWithHolder(t, "/")
+	claims.processClaims = func(_, _ string, targets []string) (bool, error) {
+		asked = targets
+		return false, nil
+	}
+	if v := claims.ProbeOpenHandles(context.Background(), aliased, true); !v.Safe {
+		t.Fatalf("a quiet candidate was refused: %+v", v)
+	}
+	if len(asked) != 2 || asked[0] != aliased || asked[1] != resolved {
+		t.Fatalf("build-path check asked about %v, want both spellings", asked)
+	}
+	if v := procWithHolder(t, filepath.Join(filepath.Dir(resolved), "other")).ProbeOpenHandles(context.Background(), aliased, true); !v.Safe {
+		t.Fatalf("a holder beside the candidate refused it: %+v", v)
 	}
 }
 
@@ -442,7 +494,7 @@ func TestMappingsCoverTarget(t *testing.T) {
 		"many spaces":      {"7f00-7f01 r--p 00000000 08:02 7          /work/repo/node_modules/x\n", true},
 		"truncated record": {"7f00-7f01 r--p 00000000\n", false},
 	} {
-		if got := mappingsCoverTarget([]byte(tc.maps), target); got != tc.want {
+		if got := mappingsCoverTarget([]byte(tc.maps), []string{target}); got != tc.want {
 			t.Errorf("%s: got %v want %v", name, got, tc.want)
 		}
 	}
@@ -535,7 +587,7 @@ func requireRealProc(t *testing.T) *Adapter {
 	}
 	requireSystemGit(t)
 	a := New()
-	if _, err := a.scanProcessReferences(""); err != nil {
+	if _, err := a.scanProcessReferences(nil); err != nil {
 		t.Skipf("this host's /proc is not fully visible: %v", err)
 	}
 	return a
@@ -579,6 +631,28 @@ func TestRealProcRefusesTreeHoldingAChildCwd(t *testing.T) {
 	}
 }
 
+func TestRealProcSeesAChildCwdThroughASymlinkedAncestor(t *testing.T) {
+	a := requireRealProc(t)
+	resolved, aliased := aliasedDir(t)
+	cmd := exec.Command("/bin/sleep", "30")
+	cmd.Dir = resolved
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot start a holder process: %v", err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		v := a.ProbeApplySafety(aliased)
+		if !v.Safe && v.Code == "open_handle_present" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a child process cwd below a linked directory was not seen: %+v", v)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func TestRealProcSeesOwnExecutableMapping(t *testing.T) {
 	a := requireRealProc(t)
 	self, err := os.Executable()
@@ -592,7 +666,7 @@ func TestRealProcSeesOwnExecutableMapping(t *testing.T) {
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
 		self = resolved
 	}
-	if !mappingsCoverTarget(maps, self) {
+	if !mappingsCoverTarget(maps, []string{self}) {
 		t.Fatalf("own executable %s not found in /proc/self/maps", self)
 	}
 }
@@ -704,7 +778,7 @@ func TestLinuxScanRechecksESRCHOnProcessDescriptor(t *testing.T) {
 			return "/", nil
 		}
 	}
-	closed.processClaims = func(string, string, string) (bool, error) { return false, nil }
+	closed.processClaims = func(string, string, []string) (bool, error) { return false, nil }
 	if v := closed.ProbeOpenHandles(context.Background(), target, true); v.Safe || v.Code != "open_handle_present" {
 		t.Fatalf("a closed descriptor hid one that still covers the target: %+v", v)
 	}

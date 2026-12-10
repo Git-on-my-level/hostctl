@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -76,15 +77,38 @@ func resolveCoverage(roots []string) ([]coverage, error) {
 		if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 			return nil, fmt.Errorf("coverage root %q is not a canonical absolute path", root)
 		}
-		resolved, err := filepath.EvalSymlinks(root)
-		if errors.Is(err, fs.ErrNotExist) {
-			resolved = root // nothing exists there yet, so nothing can be claimed through an alias
-		} else if err != nil {
+		resolved, err := resolveRoot(root)
+		if err != nil {
 			return nil, fmt.Errorf("coverage root %q could not be resolved: %w", root, err)
 		}
 		out = append(out, coverage{root, filepath.Clean(resolved)})
 	}
 	return out, nil
+}
+
+// resolveRoot resolves the symbolic links in root. A root that does not exist
+// yet resolves through its nearest existing directory, so a directory created
+// there later under a symlinked parent is still mapped. A dangling link names
+// no directory and is an error.
+func resolveRoot(root string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return resolved, err
+	}
+	if _, statErr := os.Lstat(root); statErr == nil {
+		return "", errors.New("a symbolic link on the path has no destination")
+	} else if !errors.Is(statErr, fs.ErrNotExist) {
+		return "", statErr
+	}
+	parent := filepath.Dir(root)
+	if parent == root {
+		return "", err
+	}
+	resolvedParent, err := resolveRoot(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolvedParent, filepath.Base(root)), nil
 }
 
 // aliases returns every spelling of path under a coverage root, or nil when
@@ -124,8 +148,9 @@ func BuildProcessDocument(p ProcessPublication, observation procclaims.Observati
 	}
 	// Mapping uses every configured spelling a candidate can be asked in: the
 	// coverage roots and the class roots below them, any of which may be a
-	// symlink. A class root that cannot be resolved fails publication, so an
-	// unmappable covered path never reads as covered and unclaimed.
+	// symlink. A class root that cannot be resolved, including one reached
+	// through a dangling link, fails publication, so an unmappable covered
+	// path never reads as covered and unclaimed.
 	classRoots, err := resolveCoverage(p.AliasRoots)
 	if err != nil {
 		return Document{}, ObservedState{}, PublishResult{}, err

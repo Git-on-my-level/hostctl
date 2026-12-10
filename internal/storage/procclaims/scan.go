@@ -74,7 +74,8 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 
 // Scan reports whether any process inspected through the table claims target.
 //
-// A non-empty target must be absolute. Every own-user process is inspected;
+// A non-empty target must be absolute and is compared in each of its
+// Spellings. Every own-user process is inspected;
 // processes of other effective users are lsof's to judge, except a known build
 // tool, which refuses because its build destinations cannot be read. A process
 // whose metadata cannot be read is skipped only when a fresh lookup proves it
@@ -99,10 +100,10 @@ func (s Scanner) Scan(ctx context.Context, target string) (bool, error) {
 	if target == "" {
 		return false, s.verifyMechanism(ctx)
 	}
-	if !filepath.IsAbs(target) {
-		return false, errors.New("process-claim target is not absolute")
+	targets, err := Spellings(target)
+	if err != nil {
+		return false, err
 	}
-	target = filepath.Clean(target)
 	procs, err := s.Table.List()
 	if err != nil {
 		return false, err
@@ -130,7 +131,7 @@ func (s Scanner) Scan(ctx context.Context, target string) (bool, error) {
 			}
 			continue
 		}
-		claimed, settled, err := s.inspect(proc, uid, target)
+		claimed, settled, err := s.inspect(proc, uid, targets)
 		if claimed {
 			return true, nil
 		}
@@ -184,7 +185,7 @@ func (s Scanner) Scan(ctx context.Context, target string) (bool, error) {
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
-			claimed, settled, err := s.inspect(item.proc, uid, target)
+			claimed, settled, err := s.inspect(item.proc, uid, targets)
 			if claimed {
 				return true, nil
 			}
@@ -260,19 +261,19 @@ func (s Scanner) verifyMechanism(ctx context.Context) error {
 // same user, so the caller may read it again. Skipping requires positive proof
 // from a fresh lookup taken after the failed read; a lookup error never
 // permits a skip.
-func (s Scanner) inspect(proc Process, uid uint32, target string) (claimed, settled bool, err error) {
+func (s Scanner) inspect(proc Process, uid uint32, targets []string) (claimed, settled bool, err error) {
 	// A judgement over metadata that was read is final; only a failed read is
 	// retried. A working directory at or below the target claims it before the
 	// argument block is needed.
 	cwd, err := s.Table.Cwd(proc.PID)
 	if err == nil {
-		if contains(target, cwd) {
+		if Covers(targets, cwd) {
 			return true, true, nil
 		}
 		var p process
 		if p, err = s.args(proc.PID); err == nil {
 			p.cwd = cwd
-			claimed, err = p.claims(target)
+			claimed, err = p.claims(targets)
 			return claimed, true, err
 		}
 	}

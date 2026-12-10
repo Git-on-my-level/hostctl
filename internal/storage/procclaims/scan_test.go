@@ -3,6 +3,8 @@ package procclaims_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -75,6 +77,67 @@ const target = "/work/checkout"
 
 func own(pid int, command string) procclaims.Process {
 	return procclaims.Process{PID: pid, UID: 501, Start: int64(pid) * 10, Command: command}
+}
+
+// aliasedCheckout builds <base>/srv/project and a link <base>/alias to
+// <base>/srv, and returns the project in the resolved and the aliased spelling.
+func aliasedCheckout(t *testing.T) (resolved, aliased string) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved = filepath.Join(base, "srv", "project")
+	if err := os.MkdirAll(resolved, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "srv"), filepath.Join(base, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	return resolved, filepath.Join(base, "alias", "project")
+}
+
+// A candidate found below a symlinked directory keeps that spelling, while the
+// kernel reports a holder's working directory resolved and a build names its
+// destination however it was typed. The scan must see the holder either way.
+func TestScanSeesAHolderThroughASymlinkedAncestor(t *testing.T) {
+	resolved, aliased := aliasedCheckout(t)
+	for name, entry := range map[string]proctest.Entry{
+		"working directory": {Process: own(77, "bash"), Cwd: filepath.Join(resolved, "src"), Argv: []string{"bash"}},
+		"build destination": {Process: own(78, "make"), Cwd: filepath.Dir(filepath.Dir(resolved)), Argv: []string{"make", "-C", filepath.Join(resolved, "src")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := scanner(newScripted(entry), &fakeClock{})
+			for _, candidate := range []string{aliased, resolved} {
+				if claimed, err := s.Scan(context.Background(), candidate); !claimed || err != nil {
+					t.Fatalf("holder missed for %s: claimed=%t err=%v", candidate, claimed, err)
+				}
+			}
+			if claimed, err := s.Scan(context.Background(), filepath.Join(filepath.Dir(aliased), "other")); claimed || err != nil {
+				t.Fatalf("sibling of the candidate: claimed=%t err=%v", claimed, err)
+			}
+		})
+	}
+}
+
+// Only the directories above a candidate are resolved. A candidate that is
+// itself a link is removed as a link, which leaves its destination and any
+// process working there untouched.
+func TestSpellingsKeepTheFinalComponent(t *testing.T) {
+	resolved, aliased := aliasedCheckout(t)
+	if got, err := procclaims.Spellings(aliased); err != nil || len(got) != 2 || got[0] != aliased || got[1] != resolved {
+		t.Fatalf("spellings of %s: %v err=%v", aliased, got, err)
+	}
+	link := filepath.Join(filepath.Dir(filepath.Dir(resolved)), "link")
+	if err := os.Symlink(resolved, link); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := procclaims.Spellings(link); err != nil || len(got) != 1 || got[0] != link {
+		t.Fatalf("spellings of a link candidate: %v err=%v", got, err)
+	}
+	if _, err := procclaims.Spellings("relative/path"); err == nil {
+		t.Fatal("a relative candidate was accepted")
+	}
 }
 
 func TestScanSkipsOnlyVerifiablyGoneProcesses(t *testing.T) {

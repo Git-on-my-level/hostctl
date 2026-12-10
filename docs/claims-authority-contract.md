@@ -192,8 +192,10 @@ What one run does:
 3. Publishes one claim per observed path at or below a coverage root, as
    `pid-<pid>` / `running`, in both the resolved and the configured spelling
    of any coverage root or reading class's root that is (or sits below) a
-   symlink. A root that cannot be resolved fails publication. A path stays claimed as `recently_observed` for
-   `linger_seconds` after its last process was seen.
+   symlink. A root that does not exist yet is resolved through its nearest
+   existing directory; a root that cannot be resolved, including one reached
+   through a link with no destination, fails publication. A path stays claimed
+   as `recently_observed` for `linger_seconds` after its last process was seen.
 4. Writes the sidecar and the document atomically (owner-only, fsynced, renamed
    into place).
 
