@@ -1,35 +1,80 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"hostctl/internal/config"
 	"hostctl/internal/contract"
+	"hostctl/internal/vcs"
+	"hostctl/internal/vcs/gittool"
 )
 
 // A class that sets destroy.ephemeral_ttl_reclaim declares no judgment policy,
 // yet storage apply accepts its plan: such a plan carries no administrative
 // removal, so the refusal for an unjudged registered worktree does not reach
 // it. SPEC states this exception; this pins it for both the dry run and the
-// mutating apply.
+// mutating apply, for a worktree Git still registers and for a leftover whose
+// administrative directory is gone.
 func TestExplicitApplyReclaimsAnEphemeralTreeOfAnUnjudgedClass(t *testing.T) {
-	f := newApplyFixture(t)
-	trees := filepath.Join(f.root, "ephemeral")
-	stale := filepath.Join(trees, "stale")
-	archive := filepath.Join(f.root, "archive")
-	if err := os.MkdirAll(stale, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range map[string]string{".git": "gitdir: ../../gone/.git/worktrees/task\n", "draft.txt": "work to keep"} {
-		if err := os.WriteFile(filepath.Join(stale, name), []byte(content), 0o600); err != nil {
+	t.Run("registered worktree", func(t *testing.T) {
+		f := newApplyFixture(t)
+		git := func(dir string, args ...string) {
+			t.Helper()
+			cmd := exec.Command(gittool.Path, append([]string{"-C", dir}, args...)...)
+			cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v: %s", args, err, out)
+			}
+		}
+		main := filepath.Join(f.root, "main")
+		trees := filepath.Join(f.root, "ephemeral")
+		tree := filepath.Join(trees, "task")
+		if err := os.Mkdir(trees, 0o700); err != nil {
 			t.Fatal(err)
 		}
-	}
+		git(f.root, "init", "-q", "-b", "main", main)
+		git(main, "commit", "--allow-empty", "-qm", "initial")
+		git(main, "worktree", "add", "-q", "-b", "task", tree)
+		if registered, err := vcs.IsRegisteredLinkedContext(context.Background(), tree); err != nil || !registered {
+			t.Fatalf("fixture worktree is not registered: registered=%v err=%v", registered, err)
+		}
+		if err := os.WriteFile(filepath.Join(tree, "draft.txt"), []byte("work to keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		explicitlyApplyEphemeralTree(t, f, trees, tree)
+		admin := filepath.Join(main, ".git", "worktrees", "task")
+		if _, err := os.Lstat(admin); !os.IsNotExist(err) {
+			t.Fatalf("the worktree is still registered at %s: %v", admin, err)
+		}
+	})
+	t.Run("unregistered leftover", func(t *testing.T) {
+		f := newApplyFixture(t)
+		trees := filepath.Join(f.root, "ephemeral")
+		tree := filepath.Join(trees, "stale")
+		if err := os.MkdirAll(tree, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, content := range map[string]string{".git": "gitdir: ../../gone/.git/worktrees/task\n", "draft.txt": "work to keep"} {
+			if err := os.WriteFile(filepath.Join(tree, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		explicitlyApplyEphemeralTree(t, f, trees, tree)
+	})
+}
+
+// explicitlyApplyEphemeralTree prescribes an unjudged ephemeral class over
+// trees, then plans, dry-runs and applies the one idle tree inside it.
+func explicitlyApplyEphemeralTree(t *testing.T, f *applyFixture, trees, stale string) {
+	t.Helper()
+	archive := filepath.Join(f.root, "archive")
 	old := f.now.Add(-48 * time.Hour)
 	if err := os.Chtimes(stale, old, old); err != nil {
 		t.Fatal(err)
