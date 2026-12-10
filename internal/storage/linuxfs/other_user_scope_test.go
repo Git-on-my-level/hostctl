@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +144,100 @@ func TestApplyCapabilitiesSupportedForAnUnprivilegedCaller(t *testing.T) {
 	own := project(t, otherUserProc(t, 1000, 1000, "sleep"))
 	if c := own["class_apply"]; c.Status != "unavailable" || c.Constraints["availability_reason"].Value != "proc_visibility_incomplete" {
 		t.Fatalf("an unreadable own process left class_apply %+v", c)
+	}
+}
+
+// A live build tool of another user refuses the candidate whose destination
+// it might be writing, and that is the whole of the rule. The capability
+// probe has no candidate: recording the tool makes class_apply unavailable
+// for its validity window after the tool has gone. Darwin leaves the same
+// process to the per-target gate.
+func TestCapabilityProbeIgnoresAnotherUsersLiveBuildTool(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	observation := &model.Observation{CapacityReference: "1:0", AllocationUnit: 4096, Facts: map[string]model.Fact{"shared_free_pool": {Known: true, Value: false, Evidence: "x", ProbeState: "complete"}}}
+	for _, command := range []string{"git", "go", "make", "cargo"} {
+		t.Run(command, func(t *testing.T) {
+			a := otherUserProc(t, 1000, 0, command)
+			a.Now = func() time.Time { return now }
+			started := time.Now()
+			set := a.Capabilities(observation, nil, now)
+			if elapsed := time.Since(started); elapsed >= exitSettle {
+				t.Fatalf("capability probe waited on a live %s for %s", command, elapsed)
+			}
+			if err := contract.ValidateCapabilities(set, contract.StorageBaselines, now); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"class_apply", "worktree_reclaim"} {
+				c := set[name]
+				if c.Status != "supported" || !c.Executable || c.ProbeState != "complete" {
+					t.Fatalf("%s = %+v", name, c)
+				}
+				if c.Constraints["open_handle_probe"].Basis != "implementation" || c.Constraints["availability_reason"].Value != nil {
+					t.Fatalf("%s recorded the build tool as incomplete proc visibility: %+v", name, c.Constraints)
+				}
+			}
+			verdict := a.ProbeOpenHandles(context.Background(), t.TempDir(), true)
+			if verdict.Safe || verdict.Code != "open_handle_probe_permission_denied" || !strings.Contains(verdict.Detail, "known build process") {
+				t.Fatalf("per-candidate verdict = %+v", verdict)
+			}
+		})
+	}
+}
+
+// Several live build tools of other users are ordinary on a shared host.
+// Each one is already classified, and waiting exitSettle for a process that
+// is simply running turns the refusal into a scan timeout.
+func TestLiveBuildToolsDoNotStallTheScan(t *testing.T) {
+	commands := []string{"git", "go", "make", "cargo", "rustc", "ninja"}
+	a := otherUserProc(t, 1000, 0, "git")
+	frozen := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	// probeNow does not advance, so an exit-settle loop never finishes and
+	// the wall-clock scan deadline wins. A running build tool must refuse
+	// before that.
+	a.Now = func() time.Time { return frozen }
+	a.Timeout = time.Second
+	a.ProcOwner = func(pidDir string) (int, error) {
+		if pidDir == "/proc/8" {
+			return 1000, nil
+		}
+		return 0, nil
+	}
+	a.ReadDir = func(path string) ([]os.DirEntry, error) {
+		if path != procPath {
+			return []os.DirEntry{}, nil
+		}
+		entries := make([]os.DirEntry, 0, len(commands)+1)
+		for i := range commands {
+			entries = append(entries, fakeDir(strconv.Itoa(i+1)))
+		}
+		entries = append(entries, fakeDir("8"))
+		return entries, nil
+	}
+	a.ReadLink = func(path string) (string, error) {
+		if strings.HasPrefix(path, "/proc/8/") {
+			return "/unrelated", nil
+		}
+		return "", os.ErrPermission
+	}
+	a.ReadProcFile = func(path string) ([]byte, error) {
+		if !strings.HasSuffix(path, "/stat") {
+			return nil, nil
+		}
+		pid := strings.TrimSuffix(strings.TrimPrefix(path, "/proc/"), "/stat")
+		for i, command := range commands {
+			if pid == strconv.Itoa(i+1) {
+				return []byte(pid + " (" + command + ") S 1 " + pid + " " + pid + " 0 -1"), nil
+			}
+		}
+		return []byte("8 (sleep) S 1 8 8 0 -1"), nil
+	}
+	started := time.Now()
+	verdict := a.ProbeOpenHandles(context.Background(), t.TempDir(), true)
+	if elapsed := time.Since(started); elapsed >= exitSettle {
+		t.Fatalf("live build tools stalled the scan for %s: %+v", elapsed, verdict)
+	}
+	if verdict.Safe || verdict.Code != "open_handle_probe_permission_denied" || !strings.Contains(verdict.Detail, "known build process") || strings.Contains(verdict.Detail, "exceeded") {
+		t.Fatalf("verdict = %+v", verdict)
 	}
 }
 

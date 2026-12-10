@@ -104,7 +104,11 @@ func (a *Adapter) probeOpenHandles(path string) model.ApplySafety {
 
 type procProbeError struct {
 	permission bool
-	detail     string
+	// buildTool is a per-candidate refusal: another user's known build tool,
+	// whose destinations this caller cannot read. It is not incomplete proc
+	// visibility, and a capability probe does not record it.
+	buildTool bool
+	detail    string
 }
 
 func (e *procProbeError) Error() string { return e.detail }
@@ -127,7 +131,11 @@ type processReferenceScanResult struct {
 // of another user that an unprivileged caller is not permitted to read is
 // outside this check, as it is on Darwin: it is counted in skipped and not
 // inspected, unless it is a known build tool, whose destinations cannot be
-// read and which therefore refuses.
+// read and which therefore refuses the candidate. Capability admission passes
+// no targets and does not record that tool; the per-candidate gate still
+// refuses while it is live. A build tool that has already gone is skipped, and
+// an exited leader whose other tasks are still leaving gets the exit settle.
+// A process that is simply running refuses at once.
 func (a *Adapter) scanProcessReferences(targets []string) (string, int, error) {
 	timeout := a.Timeout
 	if timeout <= 0 {
@@ -189,6 +197,28 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 				if outside {
 					skipped++
 					continue
+				}
+				if buildToolRefusal(scopeErr) {
+					// No candidate: the tool is not a capability fact.
+					if len(targets) == 0 {
+						skipped++
+						continue
+					}
+					// One look. A process that is simply running will still
+					// be running after exitSettle, and waiting for each one
+					// can outlast the scan deadline and replace this refusal
+					// with a timeout. Settle only an exited leader whose
+					// other tasks may still be leaving.
+					gone, settling, onceErr := a.processExitRace(pidDir)
+					if onceErr != nil {
+						return "", 0, onceErr
+					}
+					if gone {
+						continue
+					}
+					if !settling {
+						return "", 0, scopeErr
+					}
 				}
 				// A process that is exiting has released its memory map, and
 				// procfs then presents it as owned by root and unreadable even
@@ -398,9 +428,17 @@ func (a *Adapter) otherUserProcess(pidDir string) (bool, error) {
 		return false, &procProbeError{detail: fmt.Sprintf("process state at %s is malformed", pidDir)}
 	}
 	if err := procclaims.OtherUserCommand(command); err != nil {
-		return false, &procProbeError{permission: true, detail: fmt.Sprintf("could not inspect process %s (%s) of user %d: %v", pidDir, command, uid, err)}
+		return false, &procProbeError{permission: true, buildTool: true, detail: fmt.Sprintf("could not inspect process %s (%s) of user %d: %v", pidDir, command, uid, err)}
 	}
 	return true, nil
+}
+
+// buildToolRefusal reports the per-candidate refusal for another user's known
+// build tool. A malformed process state is a different error and stays inside
+// the check.
+func buildToolRefusal(err error) bool {
+	var probeErr *procProbeError
+	return errors.As(err, &probeErr) && probeErr.buildTool
 }
 
 // processCommand is the kernel's short command name from a /proc/<pid>/stat
@@ -496,6 +534,18 @@ const (
 	exitSettlePoll = 5 * time.Millisecond
 )
 
+// processExitRace reports whether a process that denied a read has already
+// gone, or is an exited leader whose other tasks may still be releasing its
+// descriptors. Any other live state is a running process: waiting exitSettle
+// does not change the refusal, and the caller returns it without sleeping.
+func (a *Adapter) processExitRace(pidDir string) (gone, settling bool, err error) {
+	gone, live, observed, err := a.processGoneOnce(pidDir)
+	if err != nil || gone || !live {
+		return gone, false, err
+	}
+	return false, strings.HasPrefix(observed, exitedLeaderPrefix), nil
+}
+
 // processGone reports whether a process whose state could not be read holds
 // nothing: it has vanished from /proc, or it is an exited process awaiting
 // its parent's wait (state Z or X) whose only task is its leader. Such a
@@ -563,8 +613,13 @@ func (a *Adapter) processGoneOnce(pidDir string) (gone, live bool, observed stri
 	// looks like while the kernel tears down a multi-threaded process's other
 	// threads, so it settles like a running process. Threads still there
 	// after exitSettle may share its descriptors, and refuse.
-	return false, true, fmt.Sprintf("an exited leader (state %s) with %d tasks", state, len(tasks)), nil
+	return false, true, fmt.Sprintf("%s (state %s) with %d tasks", exitedLeaderPrefix, state, len(tasks)), nil
 }
+
+// exitedLeaderPrefix is the processGoneOnce observation for a zombie leader
+// whose other tasks have not finished exiting. processExitRace treats only
+// that observation as an exit race.
+const exitedLeaderPrefix = "an exited leader"
 
 // procEntryAbsent is true when a /proc read failed because the process has
 // gone: ENOENT once its entry is removed, ESRCH while it is being torn down.
@@ -620,6 +675,9 @@ func (a *Adapter) applyCapabilities(probed, valid string) (contract.Capability, 
 		status, state, evidence = "unavailable", "failed", toolEvidence+"-"+reason
 	}
 	if status == "supported" {
+		// No target: verify that this process can read proc. Another user's
+		// build tool is not incomplete proc visibility; the per-candidate
+		// gate refuses for it.
 		if _, _, err := a.scanProcessReferences(nil); err != nil {
 			unknown := contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
 			applyConstraints["open_handle_probe"], worktreeConstraints["open_handle_probe"] = unknown, unknown
