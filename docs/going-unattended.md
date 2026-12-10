@@ -267,7 +267,8 @@ nothing else. It does not see:
 - other users' processes when hostctl runs unprivileged, and processes hidden
   by `hidepid` or in another PID namespace;
 - a file held open with no working directory in the tree (only the open-handle
-  check at deletion sees it);
+  check at deletion sees it, and only for processes hostctl is permitted to
+  read);
 - work that starts between the last refresh and apply's own process check.
 
 The full list and the reasons are in

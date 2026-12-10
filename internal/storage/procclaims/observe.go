@@ -194,6 +194,11 @@ func procFSGone(pidDir string) (bool, error) {
 	return state == 'Z' || state == 'X', nil
 }
 
+// ProcFSOwner is the user the kernel presents as owning a /proc/<pid>
+// directory. procfs reports a non-dumpable process as owned by root, whoever
+// runs it.
+func ProcFSOwner(pidDir string) (int, error) { return procFSOwner(pidDir) }
+
 func procFSOwner(pidDir string) (int, error) {
 	info, err := os.Lstat(pidDir)
 	if err != nil {

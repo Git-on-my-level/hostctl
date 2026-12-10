@@ -65,7 +65,13 @@ type Adapter struct {
 	// ProcVisibility replaces the check that listing /proc names every
 	// process (no hidepid restriction applies to this caller).
 	ProcVisibility func() error
-	processClaims  func(string, string, []string) (bool, error)
+	// EUID is the caller's effective user; nil means os.Geteuid. ProcOwner
+	// is the user the kernel presents as owning a /proc/<pid> directory; nil
+	// means procclaims.ProcFSOwner. Together they decide whether a process
+	// the scan could not read belongs to another user.
+	EUID          func() int
+	ProcOwner     func(string) (int, error)
+	processClaims func(string, string, []string) (bool, error)
 	// ApplyRunner runs Git for the shared apply gates; nil means the native
 	// bounded runner. ApplyToolProbe proves the Git executable is usable.
 	ApplyRunner    darwinapfs.ApplyProbeRunner

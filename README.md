@@ -55,7 +55,9 @@ who operate a fleet of them.
 What it cannot see is written down too. The built-in process observer misses a
 paused session with no local process (after a ten-minute grace period), work
 done from another machine over a network mount, other users' processes, and
-work that starts between its refresh and the removal. See the
+work that starts between its refresh and the removal. The check at the moment
+of deletion has the same limit for other users' processes when `hostctl` runs
+as an ordinary account. See the
 [claims contract](docs/claims-authority-contract.md#the-built-in-process-publisher).
 
 ## Install
@@ -275,11 +277,9 @@ structured output is what a fleet observer reads.
 
 Storage reclaim runs on macOS (APFS) and Linux through the same gates; the two
 differ only in how open files are found (`lsof` on macOS, `/proc` on Linux).
-On Linux, removal currently needs an account that can read every process
-`/proc` shows, which on an ordinary host means root. The open-file check stops
-at the first process it cannot read, so an ordinary account can plan and
-review but its removals are refused, including those started by the systemd
-user timer. Linux also reads the host id from
+On both, an ordinary account checks its own processes and root checks
+everyone's: a file held open inside a candidate by another user's process, or
+by root's, is not seen unless `hostctl` runs as root. Linux also reads the host id from
 `/etc/machine-id`, which a container image may lack; `storage init` says so
 when it is missing.
 `secrets`, `managed-files`, `packages`, `services`, `workspace` and the derived

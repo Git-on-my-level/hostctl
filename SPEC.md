@@ -1502,7 +1502,20 @@ mapped into memory (`/proc/<pid>/maps`, including unlinked mappings), which is
 how a running binary or a loaded native module stays in use after its
 descriptor closes. An exited process awaiting its parent's wait whose only
 task is its leader holds nothing and is skipped; a zombie leader with live
-threads, or a process whose state cannot be read, refuses. A `/proc` mounted
+threads, or a process whose state cannot be read, refuses, with one exception
+that matches Darwin's scope. An unprivileged caller is not permitted to read
+another user's process, and procfs presents a non-dumpable process as owned by
+root whoever runs it. Such a process is outside the check: the scan does not
+inspect it, counts it, and says so in the open-handle verdict and in the
+capability's `other_user_scope`. It still refuses when that process is a known
+build tool, because the directory it writes to is named in arguments the caller
+cannot read. A privileged caller is permitted to read every process, so for it
+any unreadable process refuses. A root process holding a file or working
+directory inside a candidate is therefore not seen by an unprivileged caller on
+either platform. A process that is exiting has released its memory map, and
+procfs then presents it as root-owned and unreadable even to its own user; a
+process that denied a read is skipped once it has verifiably exited, under the
+same rule as any other vanished process. A `/proc` mounted
 with `hidepid` hides processes the caller cannot ptrace, and whether a
 capability lifts that for every process cannot be proved from procfs; such a
 view is incomplete whoever the caller is, so every scan refuses and

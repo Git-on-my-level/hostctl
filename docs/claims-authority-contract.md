@@ -227,7 +227,8 @@ What it cannot see:
   `claims_processes_not_visible`; on Linux this includes the caller's own
   non-dumpable processes.
 - **Open files without a working directory** in the tree. The apply-time
-  open-handle check covers those, but only at the moment of deletion.
+  open-handle check covers those, but only at the moment of deletion and only
+  for processes the caller is permitted to read.
 - **The start-versus-reclaim race.** Work that starts after the last refresh is
   not in the document. Only apply's own process check can see it, and only at
   deletion.

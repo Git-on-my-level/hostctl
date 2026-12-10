@@ -46,8 +46,9 @@ jobs:
       # Native on the runner: make test-linux would start a container inside
       # the runner to get the same Linux kernel the runner already is.
       #
-      # As root, like test-linux's container: the Linux open-handle probe fails
-      # closed when /proc shows a process it may not inspect, and the runner
-      # has root-owned processes, so as the unprivileged runner user ten
-      # internal/app apply tests are refused with *_permission_denied.
+      # As root, like the first half of test-linux's container run: root is
+      # permitted to read every process, so this exercises the open-handle
+      # probe's full scope. make test-linux also runs the storage and app
+      # suites as an ordinary account, whose probe leaves other users'
+      # unreadable processes outside the check.
       - run: sudo env "PATH=$PATH" HOME=/root GOCACHE=/tmp/hostctl-go-cache make ci-linux
