@@ -1450,7 +1450,16 @@ time:
 - the class names an `active_claim` document, as `storage auto` requires of a
   whole-worktree class, so the per-target claim re-check has something to read;
 - the acknowledgement was issued no more than 24 hours before apply. Plan-time
-  expiry alone would let a plan written at hour 23 be applied later.
+  expiry alone would let a plan written at hour 23 be applied later;
+- the plan's action on the candidate root targets the device and inode that
+  were approved. The sheet's identity check runs before the plan expands a
+  candidate, so a directory swapped at the same path in between would
+  otherwise be planned under an approval given to another. The plan records
+  each approved identity, `storage plan` refuses to write a plan whose root
+  action targets a different one, and apply compares them again here.
+
+When an acknowledgement in the plan authorises nothing for a candidate, the
+refusal gives that reason rather than reporting the acknowledgement as absent.
 
 Another candidate of the same class, the same path under another class, and a
 recovery action are not authorised by an acknowledgement. Without one, `storage
@@ -1465,9 +1474,18 @@ limit: its plan carries no administrative action, so this refusal does not
 apply to it.
 
 The approval is recorded in the frozen plan artifact — class, who acknowledged,
-the document's digest, and the admitted candidate roots — and is therefore
-inside the plan digest. It cannot be attached to a plan afterwards, and cannot
-be stripped from one without invalidating it. The member is omitted entirely
+the document's digest, the admitted candidate roots and the identity each was
+approved as — and is therefore inside the plan digest. It cannot be attached to
+a plan afterwards, and cannot be stripped from one without invalidating it.
+
+What that record is, and is not: apply reads the approval from the plan, bound
+by the plan's digest, and does not re-read the signed document.
+`acknowledged_by` is a statement, not an authenticated identity. The
+acknowledgement path keeps "every rule passed" apart from "a person said yes"
+for an operator, or an agent, that follows the procedure. It is not a control
+against a process that already holds the account's authority and chooses to
+write the approval itself; such a process could as easily change the
+prescription. The member is omitted entirely
 when no review class contributed, so plans built before the mechanism digest
 identically.
 

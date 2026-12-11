@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +46,19 @@ func TestAcknowledgedCandidateAloneIsAuthorisedForAdministrativeRemoval(t *testi
 	// The adapter must still be able to remove a worktree.
 	if got := refused(ValidateInput{AllowWorktreeDestroy: false, AcknowledgedWorktreeCandidates: acknowledged, Now: now}); !got[0] {
 		t.Fatal("an acknowledgement authorised removal on an adapter without worktree support")
+	}
+	// A sheet the plan carries but that authorises nothing says why, instead of
+	// claiming the plan has no acknowledgement.
+	refusals := Validate(artifact, ValidateInput{AllowWorktreeDestroy: true, UnjudgedWorktreeClasses: map[string]bool{"trees": true}, Now: now,
+		AcknowledgementRefusals: map[string]map[string]string{"trees": {"/w/approved": "the class names no active_claim document"}}})
+	said := false
+	for _, refusal := range refusals {
+		if refusal.Code == ReasonWorktreeDestroyUnsupported && refusal.Action != nil && *refusal.Action == 0 {
+			said = strings.Contains(refusal.Message, "the class names no active_claim document") && !strings.Contains(refusal.Message, "no current review acknowledgement")
+		}
+	}
+	if !said {
+		t.Fatalf("the refusal does not give the acknowledgement's own reason: %+v", refusals)
 	}
 	// Without the acknowledgement nothing changes from before.
 	if got := refused(ValidateInput{AllowWorktreeDestroy: true, UnjudgedWorktreeClasses: map[string]bool{"trees": true}, Now: now}); !got[0] || !got[1] {

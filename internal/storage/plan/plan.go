@@ -229,6 +229,51 @@ type ReviewAcknowledgement struct {
 	// which is not necessarily every path the document approved: one that has
 	// since failed a gate, changed identity, or vanished is not here.
 	Candidates []string `json:"candidates"`
+	// Identities are the device and inode each admitted candidate had on the
+	// signed sheet. The sheet's identity check runs before the plan expands a
+	// candidate into actions, so a directory swapped at the same path in
+	// between would otherwise be planned under an approval given to another.
+	// Build refuses a plan whose action on a candidate root targets a different
+	// identity, and apply compares them again before it lets an acknowledgement
+	// authorise removing a whole worktree.
+	Identities []AcknowledgedIdentity `json:"identities,omitempty"`
+}
+
+// AcknowledgedIdentity is the directory a person approved at a path.
+type AcknowledgedIdentity struct {
+	Path   string `json:"path"`
+	Device string `json:"device"`
+	Inode  string `json:"inode"`
+}
+
+// AcknowledgedIdentityFault says why acknowledgement does not bind the plan's
+// action on candidate's root, or returns "" when it does: the plan records the
+// approved identity, holds an action on the root itself, and that action
+// targets the approved device and inode.
+func AcknowledgedIdentityFault(artifact Artifact, acknowledgement ReviewAcknowledgement, candidate string) string {
+	var approved *AcknowledgedIdentity
+	for index := range acknowledgement.Identities {
+		if acknowledgement.Identities[index].Path == candidate {
+			approved = &acknowledgement.Identities[index]
+		}
+	}
+	if approved == nil {
+		return "the plan records no approved identity for it"
+	}
+	planned := false
+	for _, action := range artifact.Actions {
+		if action.Class != acknowledgement.Class || action.Path != candidate {
+			continue
+		}
+		planned = true
+		if action.TargetIdentity.Device != approved.Device || action.TargetIdentity.Inode != approved.Inode {
+			return fmt.Sprintf("it was approved as device %s inode %s and planned as device %s inode %s, so the path named a different directory when the plan was written", approved.Device, approved.Inode, action.TargetIdentity.Device, action.TargetIdentity.Inode)
+		}
+	}
+	if !planned {
+		return "the plan holds no action on the candidate root itself"
+	}
+	return ""
 }
 
 type Artifact struct {
@@ -405,9 +450,14 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			counts := artifact.ClassCounts[className]
 			counts.EligibleCandidates = len(admitted)
 			artifact.ClassCounts[className] = counts
+			identities := make([]AcknowledgedIdentity, 0, len(admitted))
+			for _, path := range admitted {
+				approved := binding.Approved[filepath.Clean(path)]
+				identities = append(identities, AcknowledgedIdentity{Path: path, Device: approved.Device, Inode: approved.Inode})
+			}
 			artifact.ReviewAcknowledgements = append(artifact.ReviewAcknowledgements, ReviewAcknowledgement{
 				Class: className, AcknowledgedBy: binding.AcknowledgedBy, IssuedAt: binding.IssuedAt,
-				DocumentDigest: binding.DocumentDigest, Candidates: admitted,
+				DocumentDigest: binding.DocumentDigest, Candidates: admitted, Identities: identities,
 			})
 		}
 		// Sub-actions prune destroyable descendants of *retained* candidates,
@@ -681,6 +731,18 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 		orderCandidateGroupsByBytes(artifact.Actions, input.Storage)
 	}
 	artifact.Limits.PlannedActionItems = len(artifact.Actions)
+	// An approval binds a directory, not a path. Checked on the finished plan,
+	// because a candidate is identified again each time it is expanded.
+	for _, acknowledgement := range artifact.ReviewAcknowledgements {
+		for _, identity := range acknowledgement.Identities {
+			for _, action := range artifact.Actions {
+				if action.Class == acknowledgement.Class && action.Path == identity.Path &&
+					(action.TargetIdentity.Device != identity.Device || action.TargetIdentity.Inode != identity.Inode) {
+					return Artifact{}, fmt.Errorf("class %s target %s: %s; run storage review again", acknowledgement.Class, identity.Path, AcknowledgedIdentityFault(artifact, acknowledgement, identity.Path))
+				}
+			}
+		}
+	}
 	artifact.Digest, err = digestWithoutArtifactDigest(artifact)
 	if err != nil {
 		return Artifact{}, fmt.Errorf("canonicalize plan: %w", err)

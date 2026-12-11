@@ -206,13 +206,21 @@ func TestExplicitApplyKeepsAnApprovedWorktreeClaimedSinceItWasSigned(t *testing.
 	}
 }
 
-// The sheet's authority is narrow. Each case is a prescription or a moment at
-// which the same acknowledgement authorises nothing.
+// The sheet's authority is narrow. Each case is a prescription, a moment or a
+// plan for which the same acknowledgement authorises nothing, and says why.
 func TestAcknowledgedWorktreeCandidatesHoldsTheLivePrescriptionToAutosConditions(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	artifact := storageplan.Artifact{ReviewAcknowledgements: []storageplan.ReviewAcknowledgement{{
-		Class: "trees", AcknowledgedBy: "reviewer", IssuedAt: now.Add(-time.Hour).Format(time.RFC3339), Candidates: []string{"/w/approved"},
-	}}}
+	plan := func(planned storageplan.Identity, identities ...storageplan.AcknowledgedIdentity) storageplan.Artifact {
+		return storageplan.Artifact{
+			Actions: []storageplan.Action{{Class: "trees", CandidateRoot: "/w/approved", Path: "/w/approved", TargetIdentity: planned}},
+			ReviewAcknowledgements: []storageplan.ReviewAcknowledgement{{
+				Class: "trees", AcknowledgedBy: "reviewer", IssuedAt: now.Add(-time.Hour).Format(time.RFC3339),
+				Candidates: []string{"/w/approved"}, Identities: identities,
+			}},
+		}
+	}
+	approved := storageplan.AcknowledgedIdentity{Path: "/w/approved", Device: "1", Inode: "10"}
+	artifact := plan(storageplan.Identity{Device: "1", Inode: "10"}, approved)
 	base := func() config.Class {
 		return config.Class{
 			Handler: "worktree_reclaim", Eligibility: "review",
@@ -220,31 +228,46 @@ func TestAcknowledgedWorktreeCandidatesHoldsTheLivePrescriptionToAutosConditions
 			ActiveClaim: &config.ActiveClaim{AuthorityID: "process-cwd", Document: "/state/claims.json"},
 		}
 	}
-	admits := func(class config.Class, automatic bool, at time.Time) bool {
+	verdict := func(artifact storageplan.Artifact, class config.Class, automatic bool, at time.Time) (bool, string) {
 		storage := &config.Storage{Classes: map[string]config.Class{"trees": class}}
-		return acknowledgedWorktreeCandidates(artifact, storage, automatic, at)["trees"]["/w/approved"]
+		admitted, refused := acknowledgedWorktreeCandidates(artifact, storage, automatic, at)
+		return admitted["trees"]["/w/approved"], refused["trees"]["/w/approved"]
 	}
-	if !admits(base(), false, now) {
-		t.Fatal("a current sheet for a review class with a claims document was not admitted")
+	if admitted, why := verdict(artifact, base(), false, now); !admitted || why != "" {
+		t.Fatalf("a current sheet for a review class with a claims document was not admitted: %q", why)
 	}
 	change := func(edit func(*config.Class)) config.Class {
 		class := base()
 		edit(&class)
 		return class
 	}
-	cases := map[string]bool{
-		"storage auto takes no sheet":         admits(base(), true, now),
-		"the class is now auto":               admits(change(func(c *config.Class) { c.Eligibility = "auto" }), false, now),
-		"the class names no claims document":  admits(change(func(c *config.Class) { c.ActiveClaim = nil }), false, now),
-		"the class no longer destroys":        admits(change(func(c *config.Class) { c.Destroy = nil }), false, now),
-		"the class is another handler":        admits(change(func(c *config.Class) { c.Handler = "bounded_tree" }), false, now),
-		"the class reclaims by ephemeral TTL": admits(change(func(c *config.Class) { c.Destroy.EphemeralTTLReclaim = true; c.Destroy.Salvage = "patch" }), false, now),
-		"the sheet was issued over a day ago": admits(base(), false, now.Add(review.Lifetime)),
-		"the sheet is dated in the future":    admits(base(), false, now.Add(-2*time.Hour)),
+	type refusal struct {
+		artifact  storageplan.Artifact
+		class     config.Class
+		automatic bool
+		at        time.Time
+		// why is what the refusal must say. Empty means the candidate is left
+		// to the class's own refusal, which names something other than the sheet.
+		why string
 	}
-	for name, admitted := range cases {
+	for name, tc := range map[string]refusal{
+		"storage auto takes no sheet":                   {artifact, base(), true, now, ""},
+		"the class is now auto":                         {artifact, change(func(c *config.Class) { c.Eligibility = "auto" }), false, now, ""},
+		"the class no longer destroys":                  {artifact, change(func(c *config.Class) { c.Destroy = nil }), false, now, ""},
+		"the class is another handler":                  {artifact, change(func(c *config.Class) { c.Handler = "bounded_tree" }), false, now, ""},
+		"the class reclaims by ephemeral TTL":           {artifact, change(func(c *config.Class) { c.Destroy.EphemeralTTLReclaim = true; c.Destroy.Salvage = "patch" }), false, now, ""},
+		"the class names no claims document":            {artifact, change(func(c *config.Class) { c.ActiveClaim = nil }), false, now, "names no active_claim document"},
+		"the sheet was issued over a day ago":           {artifact, base(), false, now.Add(review.Lifetime), "run storage review again"},
+		"the sheet is dated in the future":              {artifact, base(), false, now.Add(-2 * time.Hour), "in the future"},
+		"the path named another directory when planned": {plan(storageplan.Identity{Device: "1", Inode: "11"}, approved), base(), false, now, "named a different directory"},
+		"the plan predates recorded identities":         {plan(storageplan.Identity{Device: "1", Inode: "10"}), base(), false, now, "records no approved identity"},
+	} {
+		admitted, why := verdict(tc.artifact, tc.class, tc.automatic, tc.at)
 		if admitted {
 			t.Errorf("admitted although %s", name)
+		}
+		if (tc.why == "") != (why == "") || !strings.Contains(why, tc.why) {
+			t.Errorf("%s: refusal says %q, want %q", name, why, tc.why)
 		}
 	}
 }

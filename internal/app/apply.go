@@ -289,6 +289,7 @@ func (a *App) runStorageApply(request Request, source config.Source, envelope co
 		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 	}
 
+	acknowledgedCandidates, acknowledgementRefusals := acknowledgedWorktreeCandidates(artifact, source.Storage, false, a.Now())
 	refusals := apply.Validate(artifact, apply.ValidateInput{
 		HostID:         pointerValue(envelope.Host.ID),
 		Class:          "storage",
@@ -311,7 +312,8 @@ func (a *App) runStorageApply(request Request, source config.Source, envelope co
 		// the dry run report would_proceed for a plan apply then refused.
 		WorktreeClasses:                applyWorktreeClasses(source.Storage, false),
 		UnjudgedWorktreeClasses:        unjudgedWorktreeClasses(source.Storage, false),
-		AcknowledgedWorktreeCandidates: acknowledgedWorktreeCandidates(artifact, source.Storage, false, a.Now()),
+		AcknowledgedWorktreeCandidates: acknowledgedCandidates,
+		AcknowledgementRefusals:        acknowledgementRefusals,
 		Now:                            a.Now(),
 	})
 
@@ -1040,6 +1042,7 @@ func (a *App) admitStorageApply(request Request, source config.Source, artifact 
 	if artifactRequiresStrictWorktreeSafety(artifact, source.Storage) {
 		requiredCapabilities = append(requiredCapabilities, "worktree_reclaim")
 	}
+	acknowledgedCandidates, acknowledgementRefusals := acknowledgedWorktreeCandidates(artifact, source.Storage, automatic, a.Now())
 	refusals := apply.Validate(artifact, apply.ValidateInput{
 		HostID: pointerValue(envelope.Host.ID), Class: "storage",
 		AdapterID: before.AdapterID, AdapterVersion: before.AdapterVersion,
@@ -1051,7 +1054,8 @@ func (a *App) admitStorageApply(request Request, source config.Source, artifact 
 		WorktreeClasses:      applyWorktreeClasses(source.Storage, automatic),
 		// Passed only so the refusal can name its cause.
 		UnjudgedWorktreeClasses:        unjudgedWorktreeClasses(source.Storage, automatic),
-		AcknowledgedWorktreeCandidates: acknowledgedWorktreeCandidates(artifact, source.Storage, automatic, a.Now()),
+		AcknowledgedWorktreeCandidates: acknowledgedCandidates,
+		AcknowledgementRefusals:        acknowledgementRefusals,
 		Now:                            a.Now(),
 	})
 	result.Validation = applyValidation{Passed: len(refusals) == 0, Refusals: renderRefusals(artifact, refusals)}
@@ -1687,32 +1691,49 @@ func unjudgedWorktreeClasses(storage *config.Storage, automatic bool) map[string
 // removal and is not this path. The sheet must have been issued within
 // review.Lifetime: a plan's own age limit is prescribed separately and can be
 // longer than the day a signature is good for.
-func acknowledgedWorktreeCandidates(artifact storageplan.Artifact, storage *config.Storage, automatic bool, now time.Time) map[string]map[string]bool {
-	admitted := map[string]map[string]bool{}
+func acknowledgedWorktreeCandidates(artifact storageplan.Artifact, storage *config.Storage, automatic bool, now time.Time) (admitted map[string]map[string]bool, refused map[string]map[string]string) {
+	admitted, refused = map[string]map[string]bool{}, map[string]map[string]string{}
 	if automatic || storage == nil {
-		return admitted
+		return admitted, refused
 	}
 	destroyScoped := destroyScopedWorktreeClasses(storage)
 	for _, acknowledgement := range artifact.ReviewAcknowledgements {
 		class := storage.Classes[acknowledgement.Class]
 		if !destroyScoped[acknowledgement.Class] || class.Eligibility != "review" || class.EphemeralReclaim() {
+			// Not this path. The class is refused, or authorised, on its own terms.
 			continue
 		}
-		if class.ActiveClaim == nil || class.ActiveClaim.Document == "" {
-			continue
-		}
+		reason := ""
 		issued, err := time.Parse(time.RFC3339, acknowledgement.IssuedAt)
-		if err != nil || now.Before(issued) || !now.Before(issued.Add(review.Lifetime)) {
-			continue
-		}
-		if admitted[acknowledgement.Class] == nil {
-			admitted[acknowledgement.Class] = map[string]bool{}
+		switch {
+		case class.ActiveClaim == nil || class.ActiveClaim.Document == "":
+			reason = "the class names no active_claim document, which removing a whole worktree requires so that each one is checked for a live session at apply"
+		case err != nil:
+			reason = fmt.Sprintf("the sheet's issue time %q cannot be read", acknowledgement.IssuedAt)
+		case now.Before(issued):
+			reason = fmt.Sprintf("the sheet is dated %s, which is in the future", acknowledgement.IssuedAt)
+		case !now.Before(issued.Add(review.Lifetime)):
+			reason = fmt.Sprintf("the sheet was issued at %s and is good for %s; run storage review again", acknowledgement.IssuedAt, review.Lifetime)
 		}
 		for _, candidate := range acknowledgement.Candidates {
+			why := reason
+			if why == "" {
+				why = storageplan.AcknowledgedIdentityFault(artifact, acknowledgement, candidate)
+			}
+			if why != "" {
+				if refused[acknowledgement.Class] == nil {
+					refused[acknowledgement.Class] = map[string]string{}
+				}
+				refused[acknowledgement.Class][candidate] = why
+				continue
+			}
+			if admitted[acknowledgement.Class] == nil {
+				admitted[acknowledgement.Class] = map[string]bool{}
+			}
 			admitted[acknowledgement.Class][candidate] = true
 		}
 	}
-	return admitted
+	return admitted, refused
 }
 
 func destroyScopedWorktreeClasses(storage *config.Storage) map[string]bool {
