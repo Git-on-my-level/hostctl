@@ -3907,16 +3907,19 @@ existing item's ACL claim.
    deliberately raw — real command lines, real absolute paths, real incumbent
    tool names — because that rawness is what makes their digests independently
    checkable by someone who was not present. Redaction would weaken that, so
-   real-host evidence is not redacted and not published here: each bundle, the
-   recipe it was recorded from and its raw sidecar live in the host owner's
-   private config repository, next to the prescriptions they exercised. The
+   real-host evidence is not redacted, and none is added to this repository's
+   tree: each new bundle, the recipe it was recorded from and its raw sidecar
+   live in the host owner's private config repository, next to the
+   prescriptions they exercised. Recordings made before this rule remain in
+   this repository's history, and the paragraphs below say on what condition
+   that history is published. The
    evidence requirement is unchanged. No class claims parity with an incumbent
    or platform authority without such a bundle, recorded with this repository's
    public tooling (`make bundle`) from a recipe committed before the run, and
    re-verified with the same checker (`make check-bundles BUNDLES=<dir>`). This
    repository carries that tooling and one synthetic worked example recorded at
    role paths in a disposable container, so the rule stays demonstrable and its
-   tests stay meaningful without publishing a real host's layout.
+   tests stay meaningful with no real host's layout in the tree.
 
    Removing the recordings from the tree does not remove them from history.
    Commits before the removal still hold them, with one host's names, paths
@@ -3926,19 +3929,18 @@ existing item's ACL claim.
    credential was revoked, each was offered to its issuing service that day
    and refused, and what remains is layout, not access.
 
-   That decision rests on a scan, not on memory. Before the repository is
-   first made public, every commit reachable from every ref that becomes
-   public MUST be scanned (`make check-publishable PUBLISH_REV=--all`, in a
-   clone that holds every branch, tag and pull-request ref), and the scan MUST
-   pass. A finding that is not a live credential (a revoked key, a test
-   fixture, a scanner's own sample) is recorded in
-   `scripts/history-exceptions.txt` with its reason. An exception names one
-   rule, one path and the digest of one line, so a different value at that
-   path, or the same line elsewhere, is still a finding; commit and tag
-   messages have no exceptions. A credential that is still live MUST be
-   revoked before publication, and a history that holds one that cannot be
-   revoked MUST NOT be published: the public copy then starts from a commit
-   without it.
+   That decision rests on a scan, not on memory. Before the repository is first
+   made public, every commit reachable from every ref that becomes public MUST
+   be scanned (`make check-publishable`, in a clone that holds every branch,
+   tag and pull-request ref), and the scan MUST pass. A finding that is not a
+   live credential (a revoked key, a test fixture, a scanner's own sample) is
+   recorded in `scripts/history-exceptions.txt` with its reason, and an entry
+   without one is refused. An exception names one rule, one path and the digest
+   of one line, so a different value at that path, or the same line elsewhere,
+   is still a finding; commit and tag messages have no exceptions. A credential
+   that is still live MUST be revoked before publication, and a history that
+   holds one that cannot be revoked MUST NOT be published: the public copy then
+   starts from a commit without it.
 
    This repository's history is the only copy of the recordings. Any
    recording still relied on as evidence MUST be copied into the private

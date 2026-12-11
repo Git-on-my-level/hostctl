@@ -6,6 +6,7 @@ assembled at run time so this file does not trip the scanner it tests.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -166,11 +167,11 @@ class CheckSecrets(unittest.TestCase):
         digest = self.history_digest(first, "old.txt")
         (self.repo / "scripts").mkdir()
         exceptions = self.repo / "scripts" / "history-exceptions.txt"
-        exceptions.write_text(f"private-key old.txt {digest}\n")
+        exceptions.write_text(f"# Reviewed.\nprivate-key old.txt {digest}\n")
         wrong_rule = self.scan("--history")
         self.assertEqual(wrong_rule.returncode, 1)
         self.assertIn("old.txt [bearer-token]", wrong_rule.stdout)
-        exceptions.write_text(f"bearer-token old.txt {digest}\n")
+        exceptions.write_text(f"# Reviewed.\nbearer-token old.txt {digest}\n")
         message = self.scan("--history")
         self.assertEqual(message.returncode, 1, message.stdout + message.stderr)
         self.assertNotIn("old.txt [", message.stdout)
@@ -180,7 +181,7 @@ class CheckSecrets(unittest.TestCase):
         self.commit("old.txt", f"{BEARER} {PREFIXED_KEY}\n", "record a listing")
         digest = self.history_digest(self.scan("--history"), "old.txt")
         (self.repo / "scripts").mkdir()
-        (self.repo / "scripts" / "history-exceptions.txt").write_text(f"bearer-token old.txt {digest}\n")
+        (self.repo / "scripts" / "history-exceptions.txt").write_text(f"# Reviewed.\nbearer-token old.txt {digest}\n")
         self.git("add", "-A")
         tree = self.scan()
         self.assertEqual(tree.returncode, 1, tree.stdout + tree.stderr)
@@ -195,6 +196,49 @@ class CheckSecrets(unittest.TestCase):
             done = self.scan("--history")
             self.assertEqual(done.returncode, 2, bad + done.stdout + done.stderr)
             self.assertIn("history-exceptions.txt:2", done.stderr)
+
+    def test_history_exception_without_a_reason_is_refused(self) -> None:
+        self.commit("old.txt", f"{BEARER} {PREFIXED_KEY}\n", "record a listing")
+        digest = self.history_digest(self.scan("--history"), "old.txt")
+        (self.repo / "scripts").mkdir()
+        exceptions = self.repo / "scripts" / "history-exceptions.txt"
+        # A reason covers the entries directly under it, not ones after a gap.
+        for text, line in ((f"bearer-token old.txt {digest}\n", 1), (f"# Reviewed.\n\nbearer-token old.txt {digest}\n", 3)):
+            exceptions.write_text(text)
+            done = self.scan("--history")
+            self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+            self.assertIn(f"history-exceptions.txt:{line} has no reason", done.stderr)
+        exceptions.write_text(f"# Revoked.\nbearer-token other.txt {digest}\nbearer-token old.txt {digest}\n")
+        self.assertEqual(self.scan("--history").returncode, 0)
+
+    def test_history_exception_names_the_whole_path_and_the_line_alone(self) -> None:
+        # A colon in a path once shifted the fields: the path was cut at the
+        # colon and the digest covered the line number as well as the line.
+        line = f"curl -H 'Authorization: {BEARER} {PREFIXED_KEY}'"
+        self.commit("foo:bar", f"\t{line}  \n", "a path with a colon")
+        first = self.scan("--history")
+        self.assertEqual(first.returncode, 1, first.stdout + first.stderr)
+        digest = self.history_digest(first, "foo:bar")
+        self.assertEqual(digest, hashlib.sha256((line + "\n").encode()).hexdigest())
+        (self.repo / "scripts").mkdir()
+        exceptions = self.repo / "scripts" / "history-exceptions.txt"
+        exceptions.write_text(f"# Reviewed.\nbearer-token foo {digest}\n")
+        self.assertEqual(self.scan("--history").returncode, 1)
+        exceptions.write_text(f"# Reviewed.\nbearer-token foo:bar {digest}\n")
+        done = self.scan("--history")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_history_finding_in_a_path_with_a_blank_cannot_be_excepted(self) -> None:
+        self.commit("old notes.txt", f"{BEARER} {PREFIXED_KEY}\n", "a path with a space")
+        first = self.scan("--history")
+        self.assertEqual(first.returncode, 1, first.stdout + first.stderr)
+        self.assertIn("old notes.txt [bearer-token] in 1 commit(s)", first.stdout)
+        self.assertIn("no exception can name", first.stdout)
+        self.assertNotIn("line sha256:", first.stdout)
+        digest = hashlib.sha256(f"{BEARER} {PREFIXED_KEY}\n".encode()).hexdigest()
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts" / "history-exceptions.txt").write_text(f"# Reviewed.\nbearer-token old {digest}\n")
+        self.assertEqual(self.scan("--history").returncode, 1)
 
     def test_history_scan_passes_from_a_commit_without_the_value(self) -> None:
         self.commit("listing.txt", f"{BEARER} {PREFIXED_KEY}\n", "record a listing")
