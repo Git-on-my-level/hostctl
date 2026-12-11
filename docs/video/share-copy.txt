@@ -1,0 +1,3 @@
+Coding agents fill disks, and the usual cleaner deletes whatever looks old, including the worktree an agent is still in. hostctl only removes a worktree that is clean, pushed and not in use, checks again at the moment of deletion, and tells you why it kept the rest. macOS + Linux, one binary, MIT: github.com/Git-on-my-level/hostctl
+
+Short: hostctl reclaims disk on agent machines without deleting work in progress. Safe to leave on a timer. github.com/Git-on-my-level/hostctl

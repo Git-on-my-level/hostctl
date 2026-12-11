@@ -3,6 +3,12 @@
 Reclaims disk on agent machines without deleting work in progress.
 Safe to leave unattended. macOS and Linux, one binary, [MIT](LICENSE).
 
+<p align="center">
+  <a href="docs/video/hostctl-launch-16x9.mp4"><img src="docs/video/hostctl-explainer.gif" alt="hostctl checks each worktree against five gates, keeps the four that still hold work, and reclaims the two that are safe" width="800"></a>
+  <br>
+  <sub><a href="docs/video/hostctl-launch-16x9.mp4">Watch the 50-second video with sound</a> · every verdict shown comes from a real run (<a href="docs/video/README.md">how it was made</a>)</sub>
+</p>
+
 Coding agents fill disks. Every task leaves a worktree, build output and caches
 behind, and nobody is watching the machine when it runs out of space. The usual
 fix is a cleaner that deletes whatever looks old. That works until it removes
