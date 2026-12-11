@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
 )
 
 type journalRecord struct {

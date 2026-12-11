@@ -3,7 +3,7 @@ package vcs
 import (
 	"context"
 	"errors"
-	"hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
 	"os"
 	"path/filepath"
 	"testing"

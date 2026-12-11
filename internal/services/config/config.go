@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 const SchemaVersion = "1.0"

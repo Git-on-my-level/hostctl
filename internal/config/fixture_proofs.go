@@ -3,7 +3,7 @@ package config
 import (
 	"fmt"
 
-	"hostctl/internal/fixtureproof"
+	"github.com/Git-on-my-level/hostctl/internal/fixtureproof"
 )
 
 func validateGeneratedFixtureProofs(c *diagnosticCollector, classPath string, class map[string]any) {

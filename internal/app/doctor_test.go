@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/configsource"
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 // doctorTestApp builds an App whose managed config source lives inside a private

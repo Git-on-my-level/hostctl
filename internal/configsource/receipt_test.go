@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 func TestUpdateLastAttemptSuccess(t *testing.T) {

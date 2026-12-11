@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 // ProbeGitObjectGarbageApplySafety is the apply gate for a file whose class

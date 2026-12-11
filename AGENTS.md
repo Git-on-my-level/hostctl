@@ -37,8 +37,9 @@ When changing code or design:
   "a headless Linux host" — never real hostnames, absolute home paths, or
   private tool names. Real identifiers belong in recorded evidence, and
   real-host comparison evidence is recorded in the host owner's private config
-  repository, not in this one. Recordings made before that rule exist only in
-  this repository's private history until they are copied there (SPEC §14.1).
+  repository, not in this one. Recordings made before that rule are not in the
+  tree but remain in this repository's history, which is published with them
+  once every commit passes the credential scan (SPEC §14.1).
 - Never claim a capability an adapter can only infer. If the adapter cannot
   verify it on this host, its status is `degraded` or `unavailable`, with a
   constraint saying why.
@@ -191,8 +192,9 @@ Recorded because each has already cost time or nearly shipped a defect.
 - **Normative documents are written public-first.** Roles, not hostnames; no
   real absolute paths, usernames, or private tool names in `SPEC.md`, `PLAN.md`,
   `VISION.md`, `AGENTS.md`, or `docs/design-*.md`. Real-host comparison
-  evidence is raw by design and is kept out of this repository: it lives in the
-  host owner's private config repository (SPEC §14.1). The worked example in
+  evidence is raw by design and is kept out of this repository's tree: new
+  recordings live in the host owner's private config repository, and earlier
+  ones remain only in history (SPEC §14.1). The worked example in
   `docs/comparison/` uses role paths and a synthetic host id.
 - **Delegated work is not believed until verified here.** Run the suite
   yourself. A claim that a failure is pre-existing must be proved by stashing

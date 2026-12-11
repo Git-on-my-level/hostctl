@@ -12,15 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/recovery"
-	"hostctl/internal/storage/apply"
-	"hostctl/internal/storage/model"
-	storageplan "hostctl/internal/storage/plan"
-	"hostctl/internal/vcs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/recovery"
+	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 type recoveryFixture struct {

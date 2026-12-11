@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 func TestConfigSourceDerivedArgvIsEnrolledUpdateOnly(t *testing.T) {

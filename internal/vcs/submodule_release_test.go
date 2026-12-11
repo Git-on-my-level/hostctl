@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/removalrefusal"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // fixedIdentity pins author, committer and dates so fixture commit ids are

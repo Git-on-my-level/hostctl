@@ -11,8 +11,10 @@ recipes they were recorded from, and their raw sidecars live in each host
 owner's **private config repository**, next to the prescriptions they exercised
 (SPEC §14.1). This directory holds this README and one synthetic worked example.
 
-Earlier commits of this repository still hold the real recordings, so that
-history is private as well: a public copy starts from a commit without it
+Earlier commits of this repository still hold real recordings from one host,
+with its names, paths and command lines. That history is published as it is.
+The credentials those recordings captured are revoked, and every commit must
+pass the credential scan before the repository is first made public
 (SPEC §14.1).
 
 ## The worked example

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 func TestRunUsesNativeNonblockingStorageUnitOnly(t *testing.T) {

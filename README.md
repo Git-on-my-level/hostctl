@@ -68,6 +68,8 @@ toolchain named in `go.mod` (on macOS, the Xcode command-line tools as well,
 for Keychain support):
 
 ```text
+git clone https://github.com/Git-on-my-level/hostctl.git
+cd hostctl
 go build -o hostctl ./cmd/hostctl
 scripts/install.sh --binary ./hostctl
 ~/.local/bin/hostctl version

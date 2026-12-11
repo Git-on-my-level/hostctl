@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/services"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/services"
 )
 
 func writeSystemDaemonServicesConfig(t *testing.T, hostID string) string {

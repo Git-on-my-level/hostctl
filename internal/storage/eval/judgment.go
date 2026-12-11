@@ -2,8 +2,8 @@ package eval
 
 import (
 	"context"
-	"hostctl/internal/config"
-	"hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
 	"time"
 )
 

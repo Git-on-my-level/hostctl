@@ -3,8 +3,8 @@ package eval
 import (
 	"context"
 	"errors"
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 	"io/fs"
 	"path/filepath"
 	"sort"

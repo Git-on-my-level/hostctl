@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/recovery"
-	"hostctl/internal/storage/apply"
-	storageplan "hostctl/internal/storage/plan"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/recovery"
+	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // compactable turns the app fixture into a recovery salvage fully covers

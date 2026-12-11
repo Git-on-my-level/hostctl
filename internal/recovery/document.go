@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 // DocumentSchema identifies the review document storage judge writes.

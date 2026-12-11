@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 func TestEvaluateContextCancellationReportsIncomplete(t *testing.T) {

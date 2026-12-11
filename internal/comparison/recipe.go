@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"hostctl/internal/canonical"
+	"github.com/Git-on-my-level/hostctl/internal/canonical"
 )
 
 // RecipeSchemaVersion is the only recipe shape this harness records from.

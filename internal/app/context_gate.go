@@ -1,6 +1,6 @@
 package app
 
-import "hostctl/internal/contract"
+import "github.com/Git-on-my-level/hostctl/internal/contract"
 
 func (a *App) storageHumanGate() map[string]any {
 	status, reason := "unavailable", "class_apply is unavailable or its capability proof could not be validated"

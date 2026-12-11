@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hostctl/internal/comparison"
+	"github.com/Git-on-my-level/hostctl/internal/comparison"
 )
 
 // IDGitCountObjectsGarbage is Git's own report of the garbage in one object

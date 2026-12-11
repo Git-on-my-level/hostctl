@@ -3,7 +3,7 @@ package judgment
 import (
 	"context"
 	"errors"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 	"os"
 	"os/exec"
 	"path/filepath"

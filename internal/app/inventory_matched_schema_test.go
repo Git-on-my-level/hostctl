@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"hostctl/internal/schema"
-	storageeval "hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 )
 
 func validateInventoryResultSchema(t *testing.T, result any) []byte {

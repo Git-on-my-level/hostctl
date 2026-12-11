@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // PinPrefixes are the ref namespaces worktree removal pins HEAD under. Pin

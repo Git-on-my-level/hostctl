@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 func TestAutoSpendsSharedDeadlineOnLargestClassFirst(t *testing.T) {

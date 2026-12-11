@@ -3,8 +3,8 @@
 package app
 
 import (
-	"hostctl/internal/packages"
-	"hostctl/internal/packages/dpkg"
+	"github.com/Git-on-my-level/hostctl/internal/packages"
+	"github.com/Git-on-my-level/hostctl/internal/packages/dpkg"
 )
 
 func defaultPackagesAdapter() packages.Adapter { return dpkg.New() }

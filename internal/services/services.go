@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/services/procfact"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/services/procfact"
 )
 
 const MaxOutputBytes = 2 * 1024 * 1024

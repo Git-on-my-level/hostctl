@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // git_object_garbage passes only for a file Git itself reports as garbage in

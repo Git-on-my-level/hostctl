@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 func TestSharedReadersBoundedAndInterruptedTransactionsResume(t *testing.T) {

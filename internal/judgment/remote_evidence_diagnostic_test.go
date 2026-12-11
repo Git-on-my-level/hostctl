@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/vcs/githubproof"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/githubproof"
 )
 
 func TestGitHubMetadataReadDiagnosticsRemainFailedAndSanitized(t *testing.T) {

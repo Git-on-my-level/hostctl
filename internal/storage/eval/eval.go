@@ -20,15 +20,15 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/claims"
-	"hostctl/internal/config"
-	"hostctl/internal/judgment"
-	"hostctl/internal/removalrefusal"
-	"hostctl/internal/storage/model"
-	"hostctl/internal/vcs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/claims"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 const (

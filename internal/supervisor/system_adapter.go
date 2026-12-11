@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 const maxSystemArtifactBytes = 1024 * 1024

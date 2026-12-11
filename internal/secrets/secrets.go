@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"hostctl/internal/contract"
-	secretconfig "hostctl/internal/secrets/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	secretconfig "github.com/Git-on-my-level/hostctl/internal/secrets/config"
 )
 
 const MaxValueBytes = 1024 * 1024

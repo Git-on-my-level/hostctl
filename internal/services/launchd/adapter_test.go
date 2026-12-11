@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/services"
+	"github.com/Git-on-my-level/hostctl/internal/services"
 )
 
 type recordingRunner struct {

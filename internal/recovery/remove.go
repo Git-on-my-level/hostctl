@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/vcs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // RecoveryRoot returns the recovery that contains path (or is path), found by

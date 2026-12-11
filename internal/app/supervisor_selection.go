@@ -5,8 +5,8 @@ import (
 	"os"
 	"runtime"
 
-	"hostctl/internal/config"
-	"hostctl/internal/supervisor"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/supervisor"
 )
 
 func selectSupervisorForScope(spec config.Supervisor, paths supervisor.Paths, fallback supervisor.Adapter) (supervisor.Adapter, error) {

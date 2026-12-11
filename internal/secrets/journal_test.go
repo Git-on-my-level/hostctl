@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 func TestJournalRecordsAccessAndReceiptWithoutValue(t *testing.T) {

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/canonical"
-	"hostctl/internal/schema"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/canonical"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 const testPlanDigest = "sha256:77cc7094a1698564951d79ca618c8ec95a5fd44aa008fe57aa13faf8a19d3fdb"

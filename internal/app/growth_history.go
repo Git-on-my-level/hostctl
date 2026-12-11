@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	storageeval "hostctl/internal/storage/eval"
-	"hostctl/internal/storage/growth"
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/storage/growth"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 func growthHistoryPath() (string, error) {

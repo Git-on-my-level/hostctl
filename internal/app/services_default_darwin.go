@@ -3,8 +3,8 @@
 package app
 
 import (
-	"hostctl/internal/services"
-	"hostctl/internal/services/launchd"
+	"github.com/Git-on-my-level/hostctl/internal/services"
+	"github.com/Git-on-my-level/hostctl/internal/services/launchd"
 )
 
 func defaultServicesAdapter() services.Adapter { return launchd.New() }

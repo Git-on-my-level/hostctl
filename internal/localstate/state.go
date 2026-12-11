@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 const MaxBytes = 4 << 20

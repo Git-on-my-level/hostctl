@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 )
 
 // AuthorityANX is the shipped reader for the anx decision service, an

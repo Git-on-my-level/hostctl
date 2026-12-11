@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/packages"
+	"github.com/Git-on-my-level/hostctl/internal/packages"
 )
 
 type fakeRunner struct {

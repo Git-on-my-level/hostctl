@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/judgment"
-	"hostctl/internal/removalrefusal"
-	storageeval "hostctl/internal/storage/eval"
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 func TestRemovalLedgerCodeSurvivesLongDiagnosticAndPath(t *testing.T) {

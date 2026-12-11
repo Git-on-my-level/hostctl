@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hostctl/internal/localstate"
-	storageeval "hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 )
 
 func TestWideDiscoveryCheckpointExceedingFourMiBResumes(t *testing.T) {

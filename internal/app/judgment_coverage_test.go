@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hostctl/internal/contract"
-	"hostctl/internal/schema"
-	storageeval "hostctl/internal/storage/eval"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
 )
 
 func coverageStream(rows []judgment.Evidence) []byte {

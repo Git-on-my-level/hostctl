@@ -11,8 +11,8 @@ import (
 	"strings"
 	"syscall"
 
-	"hostctl/internal/config"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 // DiscoveryQueue contains scheduling names, never gate verdicts. No partial

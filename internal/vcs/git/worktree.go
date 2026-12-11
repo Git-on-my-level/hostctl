@@ -21,9 +21,9 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // Verdict is a probe outcome. Only Clean and Registered are affirmative; every

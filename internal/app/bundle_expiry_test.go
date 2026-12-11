@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	storageplan "hostctl/internal/storage/plan"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 func TestBundleExpiryActionRequiresAgeFloorAndDirectChildOfARoot(t *testing.T) {

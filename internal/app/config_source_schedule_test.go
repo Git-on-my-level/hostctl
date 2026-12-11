@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/configsource"
-	"hostctl/internal/contract"
-	"hostctl/internal/supervisor"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/supervisor"
 )
 
 type scheduleRunner struct{}

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/schema"
-	"hostctl/internal/secrets"
-	secretconfig "hostctl/internal/secrets/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
+	secretconfig "github.com/Git-on-my-level/hostctl/internal/secrets/config"
 )
 
 type forbiddenSecretReads struct{ fakeSecretsAdapter }

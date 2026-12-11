@@ -1,6 +1,6 @@
 package apply
 
-import "hostctl/internal/judgment"
+import "github.com/Git-on-my-level/hostctl/internal/judgment"
 
 // ActionReasonCodes enumerates the registered judgment and recovery reasons
 // carried inside per-action reports and journal details rather than messages.

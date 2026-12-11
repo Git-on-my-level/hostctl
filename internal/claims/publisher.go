@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"time"
 
-	"hostctl/internal/localstate"
-	"hostctl/internal/storage/procclaims"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims"
 )
 
 // ProcessAuthorityID is the fixed authority id of hostctl's built-in process

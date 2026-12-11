@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // Collector owns only one explicit judge invocation's remote observations.

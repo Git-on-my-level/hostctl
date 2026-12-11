@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"hostctl/internal/localstate"
-	"hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
 )
 
 const maxPublisherBackoff = 6 * time.Hour

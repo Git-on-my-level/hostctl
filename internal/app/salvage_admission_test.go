@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/judgment"
-	storageeval "hostctl/internal/storage/eval"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func TestPatchAdmissionCombinedBoundDiffersFromRawSnapshot(t *testing.T) {

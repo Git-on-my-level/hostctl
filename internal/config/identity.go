@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 // Class-independent metadata lives in host.json. Without it a class's own

@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/judgment"
-	storageeval "hostctl/internal/storage/eval"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 // previewBudget bounds one preview run: the evaluation pass plus the predicted

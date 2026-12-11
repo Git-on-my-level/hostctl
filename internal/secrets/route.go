@@ -3,7 +3,7 @@ package secrets
 import (
 	"fmt"
 
-	secretconfig "hostctl/internal/secrets/config"
+	secretconfig "github.com/Git-on-my-level/hostctl/internal/secrets/config"
 )
 
 // NativeRoute contains selectors, never a credential value or a shell program.

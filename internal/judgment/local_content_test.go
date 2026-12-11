@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func contentFixture(t *testing.T) (string, func(...string) string) {

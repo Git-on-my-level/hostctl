@@ -15,13 +15,13 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/canonical"
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/eval"
-	"hostctl/internal/storage/review"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/canonical"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/storage/review"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 const SchemaVersion = "2.0"

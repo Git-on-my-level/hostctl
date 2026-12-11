@@ -1,4 +1,4 @@
-module hostctl
+module github.com/Git-on-my-level/hostctl
 
 go 1.26.4
 

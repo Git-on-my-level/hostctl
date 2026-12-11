@@ -10,13 +10,13 @@ import (
 	"strings"
 	"syscall"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/maintenance"
-	"hostctl/internal/recovery"
-	storageeval "hostctl/internal/storage/eval"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/recovery"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 // inProcessPlanOrigin is the plan identity path for a plan that never left this

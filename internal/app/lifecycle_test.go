@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/schema"
-	"hostctl/internal/secrets"
-	secretconfig "hostctl/internal/secrets/config"
-	"hostctl/internal/secrets/linuxstore"
-	"hostctl/internal/workspace"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
+	secretconfig "github.com/Git-on-my-level/hostctl/internal/secrets/config"
+	"github.com/Git-on-my-level/hostctl/internal/secrets/linuxstore"
+	"github.com/Git-on-my-level/hostctl/internal/workspace"
 )
 
 type noRetrieval struct{ *linuxstore.Adapter }

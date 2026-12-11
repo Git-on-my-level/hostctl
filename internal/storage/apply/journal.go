@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/canonical"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/canonical"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 // The write-ahead operational journal of SPEC section 6.

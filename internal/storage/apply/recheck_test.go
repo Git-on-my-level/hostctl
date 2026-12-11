@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	storageplan "hostctl/internal/storage/plan"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 func plannedFile() storageplan.Action {

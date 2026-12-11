@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/configsource"
-	"hostctl/internal/contract"
-	"hostctl/internal/fixtureproof"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/fixtureproof"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 const DefaultPointer = "/etc/hostctl/config-source"

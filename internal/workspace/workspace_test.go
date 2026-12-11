@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/localstate"
-	"hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
 )
 
 func fixture(t *testing.T) (Store, Policy, *lock.Exclusive, time.Time) {

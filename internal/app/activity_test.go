@@ -1,9 +1,9 @@
 package app
 
 import (
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
 	"os"
 	"testing"
 )

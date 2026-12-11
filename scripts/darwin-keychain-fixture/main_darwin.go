@@ -22,8 +22,8 @@ import (
 	"strconv"
 	"time"
 
-	"hostctl/internal/secrets"
-	"hostctl/internal/secrets/darwinkeychain"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
+	"github.com/Git-on-my-level/hostctl/internal/secrets/darwinkeychain"
 )
 
 const (

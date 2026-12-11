@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
 )
 
 func TestPreviewAgesRespectNonnegativeContract(t *testing.T) {

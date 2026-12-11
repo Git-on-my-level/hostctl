@@ -26,8 +26,8 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/comparison"
-	"hostctl/internal/comparison/incumbent"
+	"github.com/Git-on-my-level/hostctl/internal/comparison"
+	"github.com/Git-on-my-level/hostctl/internal/comparison/incumbent"
 )
 
 const (

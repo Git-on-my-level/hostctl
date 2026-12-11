@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/app"
-	"hostctl/internal/configsource"
-	"hostctl/internal/contract"
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/app"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 // TestParsedGrammarMatchesContractTable proves the accepted grammar and the

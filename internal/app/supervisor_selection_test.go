@@ -2,8 +2,8 @@ package app
 
 import (
 	"errors"
-	"hostctl/internal/config"
-	"hostctl/internal/supervisor"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/supervisor"
 	"testing"
 )
 

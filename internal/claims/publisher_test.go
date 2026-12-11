@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/storage/procclaims"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims"
 )
 
 func publisherFixture(t *testing.T) (string, string, ProcessPublication) {

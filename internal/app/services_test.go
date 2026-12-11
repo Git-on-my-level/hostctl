@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/services"
-	serviceconfig "hostctl/internal/services/config"
-	"hostctl/internal/services/procfact"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/services"
+	serviceconfig "github.com/Git-on-my-level/hostctl/internal/services/config"
+	"github.com/Git-on-my-level/hostctl/internal/services/procfact"
 )
 
 type fakeServicesAdapter struct {

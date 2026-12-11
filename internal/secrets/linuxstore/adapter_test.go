@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/secrets"
-	secretconfig "hostctl/internal/secrets/config"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
+	secretconfig "github.com/Git-on-my-level/hostctl/internal/secrets/config"
 )
 
 func TestFileWriteRoundtripAndOverwriteGate(t *testing.T) {

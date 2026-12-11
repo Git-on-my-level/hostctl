@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/managedfiles"
-	managedconfig "hostctl/internal/managedfiles/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/managedfiles"
+	managedconfig "github.com/Git-on-my-level/hostctl/internal/managedfiles/config"
 )
 
 func TestBuildNeverActsOnRootOwnedCopies(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 )
 
 func Available() bool {

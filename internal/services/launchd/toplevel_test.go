@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"hostctl/internal/services"
+	"github.com/Git-on-my-level/hostctl/internal/services"
 )
 
 const scopedTarget = "system/com.example.root-guard"

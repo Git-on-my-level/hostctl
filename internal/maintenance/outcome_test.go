@@ -2,7 +2,7 @@ package maintenance
 
 import (
 	"encoding/json"
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 	"testing"
 	"time"
 )

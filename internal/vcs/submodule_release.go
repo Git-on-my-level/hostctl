@@ -18,10 +18,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/boundedfs"
-	vcsgit "hostctl/internal/vcs/git"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	vcsgit "github.com/Git-on-my-level/hostctl/internal/vcs/git"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // gitSubmoduleRefusal is the exact diagnostic of Git's validate_no_submodules

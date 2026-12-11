@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/localstate"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
 )
 
 func refusalTestHome(t *testing.T) string {

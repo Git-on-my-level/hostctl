@@ -1,8 +1,8 @@
 package eval
 
 import (
-	"hostctl/internal/config"
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 const (

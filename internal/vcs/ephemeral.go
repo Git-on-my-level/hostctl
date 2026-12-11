@@ -15,9 +15,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 const (

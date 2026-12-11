@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
 	"io"
 	"io/fs"
 	"os"

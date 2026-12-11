@@ -25,10 +25,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/schema"
-	"hostctl/internal/storage/darwinapfs"
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 // harnessVariant is one shape a table command can be invoked in. A command may

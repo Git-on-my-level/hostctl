@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/schema"
-	"hostctl/internal/storage/apply"
-	"hostctl/internal/storage/darwinapfs"
-	"hostctl/internal/storage/linuxfs"
-	"hostctl/internal/storage/model"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
+	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/linuxfs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 // The dry run's whole promise is that it changes nothing, so every test here

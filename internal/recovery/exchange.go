@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 // AuthorityExchange is the generic review authority: hostctl writes asks to a

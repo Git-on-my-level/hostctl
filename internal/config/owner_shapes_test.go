@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 // ownerShapes mirrors, with roles instead of real hosts and paths, the

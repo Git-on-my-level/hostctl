@@ -5,8 +5,8 @@ import (
 	"os"
 	"testing"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/growth"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/growth"
 )
 
 func TestStorageHistoryRecordedOnlyByMutatingCommands(t *testing.T) {

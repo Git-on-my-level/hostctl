@@ -11,9 +11,9 @@ import (
 	"strings"
 	"syscall"
 
-	"hostctl/internal/changestamp"
-	"hostctl/internal/storage/model"
-	vcsgit "hostctl/internal/vcs/git"
+	"github.com/Git-on-my-level/hostctl/internal/changestamp"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	vcsgit "github.com/Git-on-my-level/hostctl/internal/vcs/git"
 )
 
 // This is a preservation proof, not a generated-artifact waiver. The bound

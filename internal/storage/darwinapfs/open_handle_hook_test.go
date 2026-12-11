@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 type refusingRunner struct{ t *testing.T }

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/recovery"
-	storageeval "hostctl/internal/storage/eval"
-	storageplan "hostctl/internal/storage/plan"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/recovery"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 // recoveryApplyVerdict re-derives, immediately before acting, every fact that

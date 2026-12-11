@@ -10,10 +10,10 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/model"
-	"hostctl/internal/storage/procclaims"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims"
 )
 
 const (

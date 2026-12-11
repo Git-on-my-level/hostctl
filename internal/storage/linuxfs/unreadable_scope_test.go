@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 // deniedProc is a fake /proc holding the caller's readable pid 8 and pid 7,

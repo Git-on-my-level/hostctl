@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"strconv"
 
-	storageplan "hostctl/internal/storage/plan"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 // Result is the per-action outcome vocabulary of SPEC section 6. Every planned

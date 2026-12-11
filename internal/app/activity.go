@@ -4,9 +4,9 @@ import (
 	"os"
 	"sort"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
 )
 
 const activityClassLimit = 128

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"hostctl/internal/schema"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 func TestExpectedAdministrativeRootRequiresWholeWorktreeAuthorization(t *testing.T) {

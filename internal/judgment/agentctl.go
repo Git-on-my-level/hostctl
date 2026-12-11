@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 )
 
 // agentctlBinary is a test seam.

@@ -5,10 +5,10 @@ import (
 	"sort"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/workspace"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/workspace"
 )
 
 func (a *App) runWorkspace(request Request, source config.Source, envelope contract.Envelope) (contract.Envelope, int) {

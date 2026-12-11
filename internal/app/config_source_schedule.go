@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"hostctl/internal/config"
-	"hostctl/internal/configsource"
-	"hostctl/internal/contract"
-	"hostctl/internal/supervisor"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/supervisor"
 )
 
 func (a *App) runConfigSourceSchedule(request Request, envelope contract.Envelope, paths configsource.Paths) (contract.Envelope, int) {

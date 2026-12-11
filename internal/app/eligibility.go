@@ -4,8 +4,8 @@ import (
 	"sort"
 	"strings"
 
-	storageeval "hostctl/internal/storage/eval"
-	storageplan "hostctl/internal/storage/plan"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 type classEligibility struct {

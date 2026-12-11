@@ -3,12 +3,12 @@ package secrets_test
 import (
 	"context"
 	"errors"
-	"hostctl/internal/secrets"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
 	"io"
 	"testing"
 	"time"
 
-	"hostctl/internal/secrets/linuxstore"
+	"github.com/Git-on-my-level/hostctl/internal/secrets/linuxstore"
 )
 
 func TestSupportsBackingUsesDeclaredBackingsNotAvailability(t *testing.T) {

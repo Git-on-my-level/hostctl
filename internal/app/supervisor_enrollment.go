@@ -2,7 +2,7 @@ package app
 
 import (
 	"fmt"
-	"hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
 	"os"
 )
 

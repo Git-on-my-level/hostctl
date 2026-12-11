@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/darwinapfs"
-	"hostctl/internal/storage/model"
-	vcsgit "hostctl/internal/vcs/git"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	vcsgit "github.com/Git-on-my-level/hostctl/internal/vcs/git"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // closedWorldAdapter answers the open-handle probe from an empty /proc, so a

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 // Cache-miss evaluateCandidate used to write report.trackedStates from every

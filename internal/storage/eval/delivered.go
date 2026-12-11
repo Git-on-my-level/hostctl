@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"hostctl/internal/judgment"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 // deliveredProbe answers "is this head's work already in the default branch"

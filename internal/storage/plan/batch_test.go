@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/config"
-	"hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/storage/eval"
 )
 
 func TestPromoteBoundedBatchPreservesSourceTruncationAndBacklog(t *testing.T) {

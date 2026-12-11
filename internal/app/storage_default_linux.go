@@ -2,6 +2,6 @@
 
 package app
 
-import "hostctl/internal/storage/linuxfs"
+import "github.com/Git-on-my-level/hostctl/internal/storage/linuxfs"
 
 func defaultStorageAdapter() StorageAdapter { return linuxfs.New() }

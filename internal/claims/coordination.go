@@ -5,8 +5,8 @@ import (
 	"os"
 	"syscall"
 
-	"hostctl/internal/localstate"
-	"hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
 )
 
 const CoordinationProtocol = "hostctl-storage-lock-v1"

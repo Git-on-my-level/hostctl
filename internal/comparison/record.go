@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/canonical"
+	"github.com/Git-on-my-level/hostctl/internal/canonical"
 )
 
 // ErrWindowDiscarded says the structural quiescence check failed: the inventory

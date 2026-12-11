@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
 )
 
 // Observe reads every process this user may inspect. On Darwin argv and the

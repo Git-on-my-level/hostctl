@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func IsLinkedWorktreeContext(ctx context.Context, path string) (bool, error) {

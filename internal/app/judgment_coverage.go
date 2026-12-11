@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
 )
 
 // Only scheduling uses these bounded apparent-byte observations. A partial

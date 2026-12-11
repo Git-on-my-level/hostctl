@@ -5,7 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
 	"os"
 )
 

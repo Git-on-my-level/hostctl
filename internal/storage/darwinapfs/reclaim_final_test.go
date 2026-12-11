@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/storage/model"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 func TestPostArchiveContentActivityRecheck(t *testing.T) {

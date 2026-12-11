@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/darwinapfs"
-	storageeval "hostctl/internal/storage/eval"
-	"hostctl/internal/storage/linuxfs"
-	"hostctl/internal/storage/model"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/storage/linuxfs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func TestAutomaticClaimAdmissionIsCandidateSpecific(t *testing.T) {

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/removalrefusal"
-	"hostctl/internal/storage/apply"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
+	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 func TestRemovalFailurePreservesRecoveryAndMutationEvidence(t *testing.T) {

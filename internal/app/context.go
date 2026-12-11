@@ -6,8 +6,8 @@ import (
 	"os/user"
 	"path/filepath"
 
-	"hostctl/internal/config"
-	serviceconfig "hostctl/internal/services/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	serviceconfig "github.com/Git-on-my-level/hostctl/internal/services/config"
 )
 
 // The index is deliberately cheaper than doctor: file presence only. The

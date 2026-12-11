@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 func TestDiscoveryModesStreamBeforeReturning(t *testing.T) {

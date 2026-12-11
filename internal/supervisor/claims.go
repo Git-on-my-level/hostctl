@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 // ClaimsCommand is the hostctl subcommand the derived claims unit runs.
