@@ -107,6 +107,19 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 	if paramErr != nil {
 		return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_starter_invalid", "the starter prescription could not be rendered for this host", map[string]any{"error": paramErr.Error()})
 	}
+	// hostctl's own state is not something a worktree class should walk, and a
+	// claims document belongs outside every class root. On Linux the default
+	// document sits under ~/.local/state, which a root of ~/.local would hold.
+	for _, root := range roots {
+		holds, holdErr := directoryHolds(root, params.ClaimsDocument)
+		if holdErr != nil {
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_root_invalid", fmt.Sprintf("--root %q could not be compared with hostctl's claims directory: %v", root, holdErr), map[string]any{"roots": request.Roots})
+		}
+		if holds {
+			message := fmt.Sprintf("--root %q contains the directory hostctl keeps its claims document in (%s); name the directories that hold your checkouts and worktrees instead", root, filepath.Dir(params.ClaimsDocument))
+			return envelope, envelope.Fail(contract.ExitRefusal, "storage_init_root_invalid", message, map[string]any{"roots": request.Roots})
+		}
+	}
 	document, renderErr := config.RenderStarter(params)
 	if renderErr != nil {
 		var invalid *config.StarterInvalidError
@@ -151,6 +164,12 @@ func (a *App) runStorageInit(request Request, envelope contract.Envelope, now ti
 	// A plan is suggested only when it can run: a root that is not ready, such
 	// as one with the uncommitted prescription above, refuses every plan.
 	if written.Identity.State == "ready" {
+		// The starter's worktree classes read the built-in claims publisher.
+		// Until its document is fresh every worktree candidate is kept, so the
+		// publisher comes before the first plan.
+		envelope.NextActions = append(envelope.NextActions,
+			contract.Message{Code: "next_storage_publish_claims", Message: "publish the process-observation claims document once; until it is fresh, every candidate in a worktree class is kept", Details: map[string]any{"argv": []string{"hostctl", "storage", "publish-claims"}}},
+			contract.Message{Code: "next_claims_publisher_supervisor", Message: "install the timer that keeps the claims document fresh: apply this plan with hostctl supervisor apply --plan PATH, then repeat with --operation enable", Details: map[string]any{"argv": []string{"hostctl", "supervisor", "plan", "--operation", "install"}}})
 		envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_storage_plan", Message: "plan against the starter prescription; review classes plan no action until a person acknowledges candidates", Details: map[string]any{"argv": []string{"hostctl", "storage", "plan"}}})
 	}
 	return envelope, contract.ExitOK
@@ -183,6 +202,9 @@ func starterParams(hostID, home string, roots []string, now time.Time) (config.S
 	}
 	switch runtime.GOOS {
 	case "darwin":
+		if params.ClaimsDocument, err = canonicalAllowingMissing(filepath.Join(home, "Library", "Application Support", "hostctl", "claims", "hostctl-claims.json")); err != nil {
+			return params, err
+		}
 		if params.CacheHome, err = canonicalAllowingMissing(filepath.Join(home, "Library", "Caches")); err != nil {
 			return params, err
 		}
@@ -190,6 +212,15 @@ func starterParams(hostID, home string, roots []string, now time.Time) (config.S
 			return params, err
 		}
 	case "linux":
+		// Beside the runtime directory (internal/lock.RuntimeDir): state that
+		// must survive a logout, so not XDG_RUNTIME_DIR.
+		state := os.Getenv("XDG_STATE_HOME")
+		if state == "" || !filepath.IsAbs(state) {
+			state = filepath.Join(home, ".local", "state")
+		}
+		if params.ClaimsDocument, err = canonicalAllowingMissing(filepath.Join(state, "hostctl", "claims", "hostctl-claims.json")); err != nil {
+			return params, err
+		}
 		cache := os.Getenv("XDG_CACHE_HOME")
 		if cache == "" || !filepath.IsAbs(cache) {
 			// The XDG base directory specification says a relative value is
@@ -249,6 +280,31 @@ func homeOrAncestor(root, home string) (bool, error) {
 		}
 		if os.SameFile(rootInfo, info) {
 			return true, nil
+		}
+		if filepath.Dir(current) == current {
+			return false, nil
+		}
+	}
+}
+
+// directoryHolds reports whether path is root or lies beneath it. Like
+// homeOrAncestor it compares file identity, so a root spelled ~/library holds
+// ~/Library/... on a case-insensitive volume. The path need not exist yet: a
+// component that does not exist cannot be the root, so it is passed over.
+func directoryHolds(root, path string) (bool, error) {
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return false, err
+	}
+	for current := path; ; current = filepath.Dir(current) {
+		info, err := os.Stat(current)
+		switch {
+		case err == nil:
+			if os.SameFile(rootInfo, info) {
+				return true, nil
+			}
+		case !errors.Is(err, fs.ErrNotExist):
+			return false, err
 		}
 		if filepath.Dir(current) == current {
 			return false, nil

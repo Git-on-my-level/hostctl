@@ -999,9 +999,14 @@ directories the caller names as holding git checkouts and linked worktrees.
 It is conservative by construction:
 
 - Every class is `eligibility: review`. The starter can plan no action until a
-  person acknowledges specific candidates (§11). It declares no `supervisor`
-  and no `claims_publisher`, so nothing is scheduled and `auto` has nothing
-  to act on.
+  person acknowledges specific candidates (§11). It declares no `supervisor`,
+  so no cleanup is scheduled and `auto` has nothing to act on.
+- It declares the built-in `claims_publisher` (§11.3.1) over the `--root`
+  directories, writing to a per-account state path beside the runtime
+  directory, and both worktree classes read it through `active_claim`. Until
+  that document is fresh, every candidate in those classes is retained by the
+  claim gate. The publisher's unit is the only one the supervisor derives from
+  the starter.
 - Every class uses only shipped gates, honours the protect marker
   `DISK_SPACE_KEEP`, and opts into no narrowed veto: no judgment, salvage,
   ignored-content disposal, merged-work proof or disposable marker. Whole
@@ -1036,8 +1041,9 @@ so another spelling of the same directory on a volume that ignores case is
 refused too. The document is validated by the same decoder and validator runtime
 loading uses before anything is written. A host with no verifiable host id
 refuses. A root inside a Git repository is left dirty with a warning, because
-a dirty source never authorises a plan; `next_storage_plan` is offered only
-when the written root is `ready`.
+a dirty source never authorises a plan. When the written root is `ready`, init
+offers `next_storage_publish_claims`, `next_claims_publisher_supervisor` and
+`next_storage_plan`, in that order; otherwise it offers only `next_config_lint`.
 
 `--plan` is `read_only`, writes nothing, and returns the exact document and its
 digest. Without `--plan` the command is `local_operational_write`. Exit `0` on

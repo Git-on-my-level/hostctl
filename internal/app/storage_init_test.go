@@ -53,6 +53,7 @@ func newStorageInitFixture(t *testing.T) storageInitFixture {
 	f.source = configsource.Paths{Base: filepath.Join(f.home, "managed"), Checkout: filepath.Join(f.home, "managed", "checkout"), State: filepath.Join(f.home, "managed", "state.json")}
 	t.Setenv("HOME", f.home)
 	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	return f
 }
 
@@ -149,7 +150,7 @@ func TestStorageInitWritesTheStarterOnce(t *testing.T) {
 			t.Errorf("%s lost the host root: %v", action.Code, argv)
 		}
 	}
-	if strings.Join(codes, ",") != "next_config_lint,next_storage_plan" {
+	if strings.Join(codes, ",") != "next_config_lint,next_storage_publish_claims,next_claims_publisher_supervisor,next_storage_plan" {
 		t.Fatalf("next actions=%v", codes)
 	}
 	for _, class := range result.Classes {
@@ -226,6 +227,18 @@ func TestStorageInitRefusesBadTargetsAndRoots(t *testing.T) {
 		"ancestor of home as root": {func(f *storageInitFixture) []string {
 			return []string{"storage", "init", "--config", f.configDir, "--root", filepath.Dir(f.home)}
 		}, "storage_init_root_invalid"},
+		"root holding the claims document": {func(f *storageInitFixture) []string {
+			// ~/.local on Linux, ~/Library on macOS: each holds the default
+			// claims document two or three levels down.
+			holder := filepath.Join(f.home, ".local")
+			if runtime.GOOS == "darwin" {
+				holder = filepath.Join(f.home, "Library")
+			}
+			if err := os.MkdirAll(holder, 0o755); err != nil {
+				panic(err)
+			}
+			return []string{"storage", "init", "--config", f.configDir, "--root", holder}
+		}, "storage_init_root_invalid"},
 	}
 	if runtime.GOOS == "darwin" {
 		cases["root overlapping DerivedData"] = struct {
@@ -249,6 +262,9 @@ func TestStorageInitRefusesBadTargetsAndRoots(t *testing.T) {
 				t.Fatalf("exit=%d errors=%+v", exit, envelope.Errors)
 			}
 			if tc.code == "storage_init_starter_invalid" && !strings.Contains(envelope.Errors[0].Message, "overlapping roots") {
+				t.Fatalf("message=%q", envelope.Errors[0].Message)
+			}
+			if name == "root holding the claims document" && !strings.Contains(envelope.Errors[0].Message, "claims document") {
 				t.Fatalf("message=%q", envelope.Errors[0].Message)
 			}
 			if envelope.SideEffectClass != "local_operational_write" {
@@ -354,8 +370,8 @@ func TestStorageInitInsideGitWarnsThatTheSourceIsDirty(t *testing.T) {
 	}
 	// A dirty source refuses every plan, so no plan is suggested.
 	for _, action := range envelope.NextActions {
-		if action.Code == "next_storage_plan" {
-			t.Fatalf("a dirty host root was told to plan: %+v", envelope.NextActions)
+		if action.Code != "next_config_lint" {
+			t.Fatalf("a dirty host root was told to do more than lint: %+v", envelope.NextActions)
 		}
 	}
 }
@@ -388,6 +404,35 @@ func TestStorageInitRefusesAHomeDirectorySpelledDifferently(t *testing.T) {
 				t.Fatal("a refused init changed the host")
 			}
 		})
+	}
+}
+
+// The directory that holds hostctl's claims document is refused under another
+// spelling too, where the volume treats the two spellings as one directory.
+func TestStorageInitRefusesTheClaimsHolderSpelledDifferently(t *testing.T) {
+	f := newStorageInitFixture(t)
+	holder := filepath.Join(f.home, ".local")
+	if runtime.GOOS == "darwin" {
+		holder = filepath.Join(f.home, "Library")
+	}
+	if err := os.MkdirAll(holder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(f.home, swapCase(filepath.Base(holder)))
+	want, err := os.Stat(holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Stat(alias); err != nil || !os.SameFile(got, want) {
+		t.Skip("this volume distinguishes case, so the other spelling names no directory")
+	}
+	before := appSnapshot(t, f.home)
+	envelope, exit := runArgv(t, f.app(), []string{"storage", "init", "--config", f.configDir, "--root", alias})
+	if exit != contract.ExitRefusal || envelopeCode(envelope) != "storage_init_root_invalid" || !strings.Contains(envelope.Errors[0].Message, "claims document") {
+		t.Fatalf("root %s: exit=%d errors=%+v", alias, exit, envelope.Errors)
+	}
+	if after := appSnapshot(t, f.home); after != before {
+		t.Fatal("a refused init changed the host")
 	}
 }
 

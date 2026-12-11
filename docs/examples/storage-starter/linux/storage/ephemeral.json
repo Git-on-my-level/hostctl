@@ -16,6 +16,12 @@
     "max_items": 500,
     "max_bytes_gib": 100
   },
+  "claims_publisher": {
+    "document": "/home/example/.local/state/hostctl/claims/hostctl-claims.json",
+    "coverage_roots": [
+      "/home/example/code"
+    ]
+  },
   "classes": {
     "linked-worktrees": {
       "eligibility": "review",
@@ -56,6 +62,10 @@
         }
       },
       "description": "Whole linked git worktrees under the declared roots, when nothing inside has changed for two weeks. Removed only through native git worktree removal, only when clean, holding no unique ignored content, and with HEAD contained in a ref the origin remote advertises. Review only.",
+      "active_claim": {
+        "authority_id": "hostctl-processes",
+        "document": "/home/example/.local/state/hostctl/claims/hostctl-claims.json"
+      },
       "destroy": {
         "scope": "worktree"
       },
@@ -206,7 +216,11 @@
           "expires_at": "2027-03-09T00:00:00Z"
         }
       },
-      "description": "Build output (node_modules, .next, target, .build) inside git checkouts and worktrees under the declared roots: git-ignored, holding no tracked file, next to the manifest that regenerates it, with nothing inside changed for a week. Review only."
+      "description": "Build output (node_modules, .next, target, .build) inside git checkouts and worktrees under the declared roots: git-ignored, holding no tracked file, next to the manifest that regenerates it, with nothing inside changed for a week. Review only.",
+      "active_claim": {
+        "authority_id": "hostctl-processes",
+        "document": "/home/example/.local/state/hostctl/claims/hostctl-claims.json"
+      }
     }
   }
 }
