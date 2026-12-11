@@ -29,7 +29,7 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 // Verdict is one candidate's active-claim outcome.

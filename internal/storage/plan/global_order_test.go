@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/eval"
 )
 
 func TestLargestBatchPrioritizesWorktreesAcrossClasses(t *testing.T) {

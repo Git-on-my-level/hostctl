@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
 )
 
 func TestAutomaticLoopReceiptAlwaysCapturesReadyThresholds(t *testing.T) {

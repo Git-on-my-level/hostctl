@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
 )
 
 func TestInstallerPlanIdempotencyUpgradeAndLegacyMigration(t *testing.T) {

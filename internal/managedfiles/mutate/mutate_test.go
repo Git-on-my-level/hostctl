@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	managedplan "hostctl/internal/managedfiles/plan"
+	managedplan "github.com/Git-on-my-level/hostctl/internal/managedfiles/plan"
 )
 
 func TestForwardReverseForwardExactAbsence(t *testing.T) {

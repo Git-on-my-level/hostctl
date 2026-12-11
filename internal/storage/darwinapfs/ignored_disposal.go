@@ -5,9 +5,9 @@ import (
 	"io/fs"
 	"time"
 
-	"hostctl/internal/removalrefusal"
-	"hostctl/internal/storage/model"
-	vcsgit "hostctl/internal/vcs/git"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	vcsgit "github.com/Git-on-my-level/hostctl/internal/vcs/git"
 )
 
 // Disposal is tried before either archival or primary-copy comparison: neither

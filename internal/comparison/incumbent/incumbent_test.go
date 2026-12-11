@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/comparison"
+	"github.com/Git-on-my-level/hostctl/internal/comparison"
 )
 
 // TestParsersAreRegistered pins the id list. These strings appear in recorded

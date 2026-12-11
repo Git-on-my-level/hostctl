@@ -1,7 +1,7 @@
 package app
 
 import (
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 	"testing"
 )
 

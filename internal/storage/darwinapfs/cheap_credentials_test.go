@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
 )
 
 func TestCheapGeneratedCredentialProbe(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hostctl/internal/supervisor"
+	"github.com/Git-on-my-level/hostctl/internal/supervisor"
 )
 
 // resolveSystemOwner binds a prescription's account name to the native account

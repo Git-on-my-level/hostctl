@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/canonical"
+	"github.com/Git-on-my-level/hostctl/internal/canonical"
 )
 
 // listingEntry is one line of a filesystem listing digest.

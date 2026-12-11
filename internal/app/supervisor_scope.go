@@ -2,7 +2,7 @@ package app
 
 import (
 	"fmt"
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 // requireSupervisorScope prevents a new prescription from silently falling

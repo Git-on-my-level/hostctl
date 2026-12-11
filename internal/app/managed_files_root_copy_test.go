@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	managedconfig "hostctl/internal/managedfiles/config"
-	managedplan "hostctl/internal/managedfiles/plan"
-	"hostctl/internal/managedfiles/posix"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	managedconfig "github.com/Git-on-my-level/hostctl/internal/managedfiles/config"
+	managedplan "github.com/Git-on-my-level/hostctl/internal/managedfiles/plan"
+	"github.com/Git-on-my-level/hostctl/internal/managedfiles/posix"
 )
 
 func writeRootCopyConfigFixture(t *testing.T, root, hostID, authorityRoot, targetPath, digest string) {

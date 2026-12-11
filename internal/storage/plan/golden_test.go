@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/storage/eval"
 )
 
 // canonicalBytesForTest runs the same encode/normalize/canonicalize pipeline as

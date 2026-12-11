@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/localstate"
-	"hostctl/internal/lock"
-	"hostctl/internal/removalrefusal"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
 )
 
 // RefusalSchema identifies the removal-refusal ledger. Version 3 is the first

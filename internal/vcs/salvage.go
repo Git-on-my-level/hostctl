@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hostctl/internal/removalrefusal"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
 	"io"
 	"io/fs"
 	"os"
@@ -21,10 +21,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/changestamp"
-	"hostctl/internal/storage/model"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/changestamp"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // SalvageSchema identifies the manifest written into every salvage bundle.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 	"os/exec"
 )
 

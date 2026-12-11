@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/configsource"
-	"hostctl/internal/contract"
-	packageconfig "hostctl/internal/packages/config"
-	serviceconfig "hostctl/internal/services/config"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	packageconfig "github.com/Git-on-my-level/hostctl/internal/packages/config"
+	serviceconfig "github.com/Git-on-my-level/hostctl/internal/services/config"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func TestResolveWithManagedSelectsHostAndPreservesExplicitOverride(t *testing.T) {

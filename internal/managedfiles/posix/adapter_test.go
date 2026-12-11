@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	managedconfig "hostctl/internal/managedfiles/config"
+	managedconfig "github.com/Git-on-my-level/hostctl/internal/managedfiles/config"
 )
 
 func TestInspectExactLinkAndTypedDrift(t *testing.T) {

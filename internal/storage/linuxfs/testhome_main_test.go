@@ -3,7 +3,7 @@ package linuxfs
 import (
 	"testing"
 
-	"hostctl/internal/testhome"
+	"github.com/Git-on-my-level/hostctl/internal/testhome"
 )
 
 // TestMain runs this package's tests against a throwaway HOME; see testhome.

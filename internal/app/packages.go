@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"sort"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/packages"
-	packageconfig "hostctl/internal/packages/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/packages"
+	packageconfig "github.com/Git-on-my-level/hostctl/internal/packages/config"
 )
 
 type packageReferenceResult struct {

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"time"
 
-	"hostctl/internal/contract"
-	packageconfig "hostctl/internal/packages/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	packageconfig "github.com/Git-on-my-level/hostctl/internal/packages/config"
 )
 
 const MaxOutputBytes = 4 * 1024 * 1024

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 func TestScheduleResumesOnlyPastStartedCandidates(t *testing.T) {

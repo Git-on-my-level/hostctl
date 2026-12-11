@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 // Binary-contract cadence for the config-source one-shot. This is behaviour,

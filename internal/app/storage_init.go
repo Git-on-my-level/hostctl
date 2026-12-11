@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/host"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/host"
 )
 
 // storageInitPrescriptionNames are the storage prescription file names a host

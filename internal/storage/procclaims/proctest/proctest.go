@@ -8,7 +8,7 @@ import (
 	"errors"
 	"syscall"
 
-	"hostctl/internal/storage/procclaims"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims"
 )
 
 // Entry is one process in a fixed table.

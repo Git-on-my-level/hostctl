@@ -13,15 +13,15 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/configsource"
-	"hostctl/internal/lock"
-	"hostctl/internal/maintenance"
-	"hostctl/internal/testhome"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/testhome"
 )
 
 func TestMain(m *testing.M) { testhome.Main(m) }
 
-const importPath = "hostctl/internal/testhome"
+const importPath = "github.com/Git-on-my-level/hostctl/internal/testhome"
 
 // TestStateResolvesUnderThrowawayHome is the direct proof that a test binary
 // using testhome.Main cannot reach the real runtime directory, config-source

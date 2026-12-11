@@ -27,7 +27,7 @@ import (
 	"strconv"
 	"time"
 
-	"hostctl/internal/secrets"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
 )
 
 const (

@@ -3,13 +3,13 @@ package app
 import (
 	"context"
 	"fmt"
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
 )
 
 func TestJudgeKeepsCompletedHostProofsAfterCancellationHoles(t *testing.T) {

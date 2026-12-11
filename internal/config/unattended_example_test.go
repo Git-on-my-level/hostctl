@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 // The committed examples under docs/examples/storage-unattended and

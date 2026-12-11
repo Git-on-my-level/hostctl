@@ -180,7 +180,7 @@ release-darwin:
 	@set -e; stage=$$(mktemp -d "$(DIST_DIR)/.hostctl-release.XXXXXX"); \
 		trap 'rm -rf "$$stage"' EXIT; \
 		binary="$$stage/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)"; \
-		CGO_ENABLED=1 GOOS=darwin GOARCH=$(DARWIN_ARCH) $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION) -X hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$$binary" ./cmd/hostctl; \
+		CGO_ENABLED=1 GOOS=darwin GOARCH=$(DARWIN_ARCH) $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X github.com/Git-on-my-level/hostctl/internal/app.Version=$(VERSION) -X github.com/Git-on-my-level/hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X github.com/Git-on-my-level/hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$$binary" ./cmd/hostctl; \
 		python3 scripts/sign_darwin_release.py --identifier "$$CODESIGN_IDENTIFIER" --identity="$$CODESIGN_IDENTITY" "$$binary"; \
 		"$$binary" version > "$$stage/version.json"; \
 		python3 scripts/check_native_release.py < "$$stage/version.json"; \
@@ -208,4 +208,4 @@ hooks:
 
 release-linux:
 	mkdir -p "$(DIST_DIR)"
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X hostctl/internal/app.Version=$(VERSION) -X hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$(DIST_DIR)/hostctl_$(VERSION)_linux_amd64" ./cmd/hostctl
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X github.com/Git-on-my-level/hostctl/internal/app.Version=$(VERSION) -X github.com/Git-on-my-level/hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X github.com/Git-on-my-level/hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$(DIST_DIR)/hostctl_$(VERSION)_linux_amd64" ./cmd/hostctl

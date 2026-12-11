@@ -3,8 +3,8 @@
 package app
 
 import (
-	"hostctl/internal/secrets"
-	"hostctl/internal/secrets/linuxstore"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
+	"github.com/Git-on-my-level/hostctl/internal/secrets/linuxstore"
 )
 
 func defaultSecretsAdapter() secrets.Adapter { return linuxstore.New() }

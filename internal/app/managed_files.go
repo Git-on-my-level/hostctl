@@ -6,13 +6,13 @@ import (
 	"io"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/managedfiles"
-	managedconfig "hostctl/internal/managedfiles/config"
-	"hostctl/internal/managedfiles/mutate"
-	managedplan "hostctl/internal/managedfiles/plan"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/managedfiles"
+	managedconfig "github.com/Git-on-my-level/hostctl/internal/managedfiles/config"
+	"github.com/Git-on-my-level/hostctl/internal/managedfiles/mutate"
+	managedplan "github.com/Git-on-my-level/hostctl/internal/managedfiles/plan"
 )
 
 type managedFileReferenceResult struct {

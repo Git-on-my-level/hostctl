@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/storage/model"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func TestPortableIgnoredAdmissionUsesNativeGitAndPrimaryCopies(t *testing.T) {

@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/canonical"
-	"hostctl/internal/contract"
-	"hostctl/internal/managedfiles"
-	managedconfig "hostctl/internal/managedfiles/config"
+	"github.com/Git-on-my-level/hostctl/internal/canonical"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/managedfiles"
+	managedconfig "github.com/Git-on-my-level/hostctl/internal/managedfiles/config"
 )
 
 const SchemaVersion = "1.0"

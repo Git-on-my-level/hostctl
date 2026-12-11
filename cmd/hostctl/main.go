@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"hostctl/internal/app"
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/app"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 func main() {

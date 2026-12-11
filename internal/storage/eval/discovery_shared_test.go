@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 func sharedFixture(t *testing.T) (string, map[string]config.Class) {

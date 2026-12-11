@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/vcs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // DecisionCompact releases a retained recovery's worktree/ on the

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/storage/procclaims"
-	"hostctl/internal/storage/procclaims/proctest"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims/proctest"
 )
 
 // scriptedTable wraps a fixed table and lets a test change what one PID

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/storage/model"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 func TestIgnoredDisposal(t *testing.T) {

@@ -1,10 +1,10 @@
 package app
 
 import (
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/secrets"
-	secretconfig "hostctl/internal/secrets/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
+	secretconfig "github.com/Git-on-my-level/hostctl/internal/secrets/config"
 )
 
 func (a *App) runSecretResolve(request Request, source config.Source, envelope contract.Envelope, prescription *secretconfig.Config) (contract.Envelope, int) {

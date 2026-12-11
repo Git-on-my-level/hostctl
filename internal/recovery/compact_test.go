@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/vcs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 var compactNames = []string{"node_modules"}

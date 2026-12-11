@@ -3,7 +3,7 @@ package judgment
 import (
 	"context"
 	"errors"
-	"hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 	"os/exec"
 	"strings"
 	"testing"

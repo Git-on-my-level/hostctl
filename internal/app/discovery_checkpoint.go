@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hostctl/internal/localstate"
-	storageeval "hostctl/internal/storage/eval"
-	"hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 // Shard scheduling names, never safety evidence. Publishing the small manifest

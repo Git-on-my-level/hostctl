@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	managedplan "hostctl/internal/managedfiles/plan"
-	"hostctl/internal/managedfiles/posix"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	managedplan "github.com/Git-on-my-level/hostctl/internal/managedfiles/plan"
+	"github.com/Git-on-my-level/hostctl/internal/managedfiles/posix"
 )
 
 func TestManagedFilesDoctorVerifiesExactLinkWithoutEmittingContent(t *testing.T) {

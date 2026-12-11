@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/claims"
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/storage/procclaims"
-	"hostctl/internal/supervisor"
+	"github.com/Git-on-my-level/hostctl/internal/claims"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims"
+	"github.com/Git-on-my-level/hostctl/internal/supervisor"
 )
 
 // claimsPublisherFixture adds storage.claims_publisher to the apply fixture's

@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/contract"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 const (

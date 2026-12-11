@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/localstate"
-	storageeval "hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 )
 
 // Opt-in, generated trees only. Run with HOSTCTL_DISCOVERY_PROFILE=<absolute

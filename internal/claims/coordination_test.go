@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
 )
 
 func TestCoordinatedPublicationAndLockIdentity(t *testing.T) {

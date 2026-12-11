@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/services/procfact"
+	"github.com/Git-on-my-level/hostctl/internal/services/procfact"
 )
 
 const (

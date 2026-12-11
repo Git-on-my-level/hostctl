@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
 )
 
 func TestIgnoredAdmissionRunsOnlyAfterMechanicalAdmission(t *testing.T) {

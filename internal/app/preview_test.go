@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"hostctl/internal/config"
-	storageeval "hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // storage preview must report one decision per candidate without mutating

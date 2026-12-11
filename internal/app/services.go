@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/services"
-	serviceconfig "hostctl/internal/services/config"
-	"hostctl/internal/services/procfact"
-	"hostctl/internal/services/readiness"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/services"
+	serviceconfig "github.com/Git-on-my-level/hostctl/internal/services/config"
+	"github.com/Git-on-my-level/hostctl/internal/services/procfact"
+	"github.com/Git-on-my-level/hostctl/internal/services/readiness"
 )
 
 type serviceReferenceResult struct {

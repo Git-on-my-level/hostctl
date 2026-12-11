@@ -24,7 +24,7 @@ import (
 	"sort"
 	"strings"
 
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 // BundleSchemaID is the $id of the normative bundle schema.

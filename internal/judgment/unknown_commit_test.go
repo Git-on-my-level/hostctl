@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/vcs/githubproof"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/githubproof"
 )
 
 // unknownCommitGit is a prescribed GitHub remote whose live default tip does

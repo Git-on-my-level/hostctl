@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"hostctl/internal/config"
-	"hostctl/internal/fixtureproof"
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/fixtureproof"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 // ProbeGeneratedFixtureCredentials runs the same bounded credential gate used

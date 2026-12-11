@@ -5,7 +5,7 @@ package host
 import (
 	"os"
 
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 // IdentitySource says where this platform reads the host id from, for a

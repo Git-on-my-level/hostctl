@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/maintenance"
-	"hostctl/internal/schema"
-	storageeval "hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 )
 
 func TestCleanupGoalAdmissionCadenceAndSLO(t *testing.T) {

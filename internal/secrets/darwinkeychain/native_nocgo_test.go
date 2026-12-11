@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 func TestReducedBuildNeverAdvertisesNativeKeychain(t *testing.T) {

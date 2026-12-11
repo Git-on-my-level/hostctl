@@ -3,7 +3,7 @@ package app
 import (
 	"testing"
 
-	"hostctl/internal/storage/apply"
+	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
 )
 
 func privateBytes(v int64) *int64 { return &v }

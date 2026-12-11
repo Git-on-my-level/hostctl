@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
 )
 
 // systemOwnerSourcePaths resolves the standard enrollment location of a system

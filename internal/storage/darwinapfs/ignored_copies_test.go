@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 // ignoredCopiesFixture is a linked worktree with a committed ignore rule for

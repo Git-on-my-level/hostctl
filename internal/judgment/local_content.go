@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/changestamp"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/changestamp"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 const maxSnapshotMetadata = 4 << 20

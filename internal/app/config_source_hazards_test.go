@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/configsource"
-	"hostctl/internal/contract"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func TestStatusAndDoctorExposeSharedRefHazardsWithoutRefusingReadySource(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/services"
+	"github.com/Git-on-my-level/hostctl/internal/services"
 )
 
 // systemPrint mirrors the unprivileged `launchctl print system/<label>` shape

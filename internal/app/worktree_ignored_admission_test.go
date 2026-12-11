@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/judgment"
-	storageeval "hostctl/internal/storage/eval"
-	storageplan "hostctl/internal/storage/plan"
-	"hostctl/internal/vcs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func ignoredAdmissionFixture(t *testing.T, copies bool) (*applyFixture, *App, string, string, config.Class, int64) {

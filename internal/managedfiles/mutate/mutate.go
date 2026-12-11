@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/lock"
-	managedplan "hostctl/internal/managedfiles/plan"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	managedplan "github.com/Git-on-my-level/hostctl/internal/managedfiles/plan"
 )
 
 const receiptSchemaVersion = "1.0"

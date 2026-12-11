@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/vcs/githubproof"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/githubproof"
 )
 
 func TestExactMergedPRRemovalAndRefusal(t *testing.T) {

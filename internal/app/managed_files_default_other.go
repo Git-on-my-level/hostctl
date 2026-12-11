@@ -5,7 +5,7 @@ package app
 import (
 	"runtime"
 
-	"hostctl/internal/managedfiles"
+	"github.com/Git-on-my-level/hostctl/internal/managedfiles"
 )
 
 func defaultManagedFilesAdapter() managedfiles.Adapter {

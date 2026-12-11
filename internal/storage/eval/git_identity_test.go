@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hostctl/internal/config"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func TestGitSentinelsUseNativeGitWithoutPATH(t *testing.T) {

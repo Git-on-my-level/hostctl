@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 func TestSelectPressureUsesCriticalThresholdInclusively(t *testing.T) {

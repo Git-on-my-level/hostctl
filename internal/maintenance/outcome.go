@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 // OutcomeDetails is execution evidence, not policy. Old receipts lack this

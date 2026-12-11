@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/localstate"
-	"hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
 )
 
 const SchemaVersion = "1.0"

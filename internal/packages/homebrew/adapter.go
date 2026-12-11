@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/contract"
-	"hostctl/internal/packages"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/packages"
 )
 
 var executableCandidates = []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"}

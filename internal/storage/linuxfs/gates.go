@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/storage/darwinapfs"
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 // The destructive apply gates are shared with the Darwin adapter. Its

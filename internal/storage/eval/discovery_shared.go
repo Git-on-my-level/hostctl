@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 // SharedDiscoveryQueue persists only traversal names, including the classes

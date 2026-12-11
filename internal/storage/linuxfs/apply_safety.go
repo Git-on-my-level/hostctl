@@ -13,12 +13,12 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/darwinapfs"
-	"hostctl/internal/storage/model"
-	"hostctl/internal/storage/procclaims"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 const procPath = "/proc"

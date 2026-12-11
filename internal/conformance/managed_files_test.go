@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/app"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	managedplan "hostctl/internal/managedfiles/plan"
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/app"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	managedplan "github.com/Git-on-my-level/hostctl/internal/managedfiles/plan"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 func TestManagedFilesMissingParentEnvelopes(t *testing.T) {

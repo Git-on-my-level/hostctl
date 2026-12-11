@@ -14,12 +14,12 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/judgment"
-	"hostctl/internal/strictjson"
-	"hostctl/internal/vcs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // markerContent is what judged salvage writes into a retained recovery bundle.

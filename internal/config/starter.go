@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 // StarterSchemaVersion is the storage schema the starter prescription is

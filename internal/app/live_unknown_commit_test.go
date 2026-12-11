@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 // unknownCommitApplyFixture builds a linked worktree holding one never-pushed

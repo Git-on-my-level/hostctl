@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/contract"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 // Refusal reason codes. These are stable identifiers: they appear in output and

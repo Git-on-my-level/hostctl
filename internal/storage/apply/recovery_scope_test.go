@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/eval"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 func recoveryPlan(t *testing.T) storageplan.Artifact {

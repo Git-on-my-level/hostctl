@@ -1,7 +1,7 @@
 package app
 
 import (
-	"hostctl/internal/removalrefusal"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
 	"strings"
 )
 

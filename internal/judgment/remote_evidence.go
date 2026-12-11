@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/vcs/githubproof"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/githubproof"
 )
 
 // UnknownCommitCompletionReason records the prescribed repository's negative

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 // starterExampleParams are the fixed host facts the committed examples under

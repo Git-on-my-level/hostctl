@@ -11,13 +11,13 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/contract"
-	managedconfig "hostctl/internal/managedfiles/config"
-	packageconfig "hostctl/internal/packages/config"
-	secretconfig "hostctl/internal/secrets/config"
-	serviceconfig "hostctl/internal/services/config"
-	"hostctl/internal/strictjson"
-	"hostctl/internal/workspace"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	managedconfig "github.com/Git-on-my-level/hostctl/internal/managedfiles/config"
+	packageconfig "github.com/Git-on-my-level/hostctl/internal/packages/config"
+	secretconfig "github.com/Git-on-my-level/hostctl/internal/secrets/config"
+	serviceconfig "github.com/Git-on-my-level/hostctl/internal/services/config"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/workspace"
 )
 
 // This is the existing host-root layout, not a filesystem search. Preserve its

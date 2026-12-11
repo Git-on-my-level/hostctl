@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 // newSubmoduleRecovery builds a retained recovery whose clean, pushed

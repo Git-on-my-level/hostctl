@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 var gitExecPath = sync.OnceValues(func() (string, error) {

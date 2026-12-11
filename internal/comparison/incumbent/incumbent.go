@@ -25,7 +25,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hostctl/internal/comparison"
+	"github.com/Git-on-my-level/hostctl/internal/comparison"
 )
 
 // Parser ids, one per incumbent dialect that participates in a comparison.

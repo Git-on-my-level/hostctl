@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func TestCollectorSharesCompletePRAdvertisementAcrossCandidateHeads(t *testing.T) {

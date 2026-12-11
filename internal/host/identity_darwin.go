@@ -13,7 +13,7 @@ import (
 	"time"
 	"unsafe"
 
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 const (

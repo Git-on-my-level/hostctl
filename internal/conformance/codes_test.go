@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/storage/apply"
+	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
 )
 
 const (

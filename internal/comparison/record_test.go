@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 // scriptedRunner replaces every command the recorder would run.

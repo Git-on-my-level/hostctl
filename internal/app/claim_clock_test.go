@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/claims"
-	"hostctl/internal/config"
-	storageeval "hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/claims"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 )
 
 func TestQueuedClassReadsClaimsAtObservationTime(t *testing.T) {

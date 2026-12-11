@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"hostctl/internal/managedfiles"
-	managedconfig "hostctl/internal/managedfiles/config"
+	"github.com/Git-on-my-level/hostctl/internal/managedfiles"
+	managedconfig "github.com/Git-on-my-level/hostctl/internal/managedfiles/config"
 )
 
 // pinnedDir is one ancestor of a copy target, held open after it was checked

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	storageplan "hostctl/internal/storage/plan"
-	"hostctl/internal/storage/review"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/storage/review"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // signedWorktreePlan builds two pushed, idle linked worktrees in a review class

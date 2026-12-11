@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/vcs"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func git(t *testing.T, dir string, args ...string) string {

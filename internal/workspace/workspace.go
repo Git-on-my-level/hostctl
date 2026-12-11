@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/localstate"
-	"hostctl/internal/lock"
-	"hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 const SchemaVersion = "1.0"

@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 func chmodUnreadable(t *testing.T, path string) {

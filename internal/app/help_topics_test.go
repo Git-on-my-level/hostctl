@@ -1,7 +1,7 @@
 package app
 
 import (
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 	"strings"
 	"testing"
 )

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/apply"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // storage apply authorises the administrative removal of a registered worktree

@@ -2,10 +2,10 @@ package app
 
 import (
 	"context"
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	storageeval "hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 	"time"
 )
 

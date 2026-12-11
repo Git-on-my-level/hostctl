@@ -19,7 +19,7 @@ import (
 	"runtime"
 	"syscall"
 
-	"hostctl/internal/secrets"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
 )
 
 const maxOutputBytes = 1 << 20

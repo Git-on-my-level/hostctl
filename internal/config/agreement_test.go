@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 // hostctl has two authorities over a storage prescription: the hand-written Go

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
 	"os"
 	"path/filepath"
 	"strings"

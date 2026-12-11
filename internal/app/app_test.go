@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/darwinapfs"
-	storageeval "hostctl/internal/storage/eval"
-	"hostctl/internal/storage/model"
-	storageplan "hostctl/internal/storage/plan"
-	"hostctl/internal/storage/procclaims/proctest"
-	"hostctl/internal/storage/review"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims/proctest"
+	"github.com/Git-on-my-level/hostctl/internal/storage/review"
 )
 
 type fakeStorage struct {

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"hostctl/internal/packages"
+	"github.com/Git-on-my-level/hostctl/internal/packages"
 )
 
 func TestParseStatusIncludesOnlyFullyInstalledRecords(t *testing.T) {

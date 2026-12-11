@@ -3,8 +3,8 @@ package app
 import (
 	"path/filepath"
 
-	"hostctl/internal/config"
-	storageplan "hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 // bundleExpiryAction reports an action that may remove one whole salvage patch

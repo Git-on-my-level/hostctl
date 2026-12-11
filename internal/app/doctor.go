@@ -5,8 +5,8 @@ import (
 	"slices"
 	"sort"
 
-	"hostctl/internal/configsource"
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/configsource"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 // Top-level `hostctl doctor`.

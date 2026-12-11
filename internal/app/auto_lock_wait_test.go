@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/maintenance"
-	"hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
 )
 
 // fakeLockClock drives storage auto's lock wait without sleeping: Now and the

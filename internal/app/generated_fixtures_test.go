@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/model"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
 type fixtureProofTestStorage struct {

@@ -1,6 +1,6 @@
 package app
 
-import "hostctl/internal/contract"
+import "github.com/Git-on-my-level/hostctl/internal/contract"
 
 // ContinueStorageAuto is deliberately limited to verified reclaim progress.
 // The next invocation reacquires the same lock and recomputes every gate.

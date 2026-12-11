@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/schema"
-	"hostctl/internal/strictjson"
+	"github.com/Git-on-my-level/hostctl/internal/schema"
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 const (

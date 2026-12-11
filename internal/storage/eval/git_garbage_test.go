@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func TestParseGitGarbageFailsClosed(t *testing.T) {

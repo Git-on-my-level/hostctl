@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
 )
 
 // Process is one row of a process-table snapshot.

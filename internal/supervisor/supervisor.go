@@ -18,9 +18,9 @@ import (
 	"syscall"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/config"
-	"hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
 )
 
 const Marker = "hostctl-derived-v1"

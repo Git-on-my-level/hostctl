@@ -4,9 +4,9 @@ import (
 	"os"
 	"time"
 
-	"hostctl/internal/claims"
-	"hostctl/internal/config"
-	"hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/claims"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
 )
 
 func maintenanceFreshness(spec *config.Supervisor) time.Duration {

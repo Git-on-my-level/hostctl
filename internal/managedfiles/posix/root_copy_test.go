@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	managedconfig "hostctl/internal/managedfiles/config"
+	managedconfig "github.com/Git-on-my-level/hostctl/internal/managedfiles/config"
 )
 
 type copyFixture struct {

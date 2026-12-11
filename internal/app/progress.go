@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"hostctl/internal/localstate"
-	"hostctl/internal/lock"
-	storageeval "hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 )
 
 type evaluationCursor struct {

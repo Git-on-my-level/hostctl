@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/supervisor"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/supervisor"
 )
 
 func (a *App) supervisorAdapter() supervisor.Adapter {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/packages"
+	"github.com/Git-on-my-level/hostctl/internal/packages"
 )
 
 func TestNativeCaskOutdatedUsesNameAndKeepsOneAuthorityIdentity(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 func gitAt(t *testing.T, dir, date string, args ...string) string {

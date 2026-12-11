@@ -2,7 +2,7 @@
 
 package host
 
-import "hostctl/internal/contract"
+import "github.com/Git-on-my-level/hostctl/internal/contract"
 
 // IdentitySource says why no host id exists on this platform.
 func IdentitySource() string {

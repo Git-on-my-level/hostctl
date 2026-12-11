@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/boundedexec"
-	"hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
 const apfsFixture = `<?xml version="1.0" encoding="UTF-8"?>

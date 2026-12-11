@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/maintenance"
-	"hostctl/internal/storage/apply"
-	storageeval "hostctl/internal/storage/eval"
-	storageplan "hostctl/internal/storage/plan"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
+	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 func TestFinalInUseRefusalIsNeutralAndNativeFailureIsStillUncertain(t *testing.T) {

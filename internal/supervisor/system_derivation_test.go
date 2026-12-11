@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
 )
 
 func systemFixture(home string, uid int) (config.Supervisor, Paths, SystemOwner) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hostctl/internal/boundedexec"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/contract"
-	"hostctl/internal/storage/procclaims/proctest"
-	"hostctl/internal/vcs"
-	vcsgit "hostctl/internal/vcs/git"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims/proctest"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
+	vcsgit "github.com/Git-on-my-level/hostctl/internal/vcs/git"
 )
 
 // newQuiet is New with a closed-world process table, for tests whose subject

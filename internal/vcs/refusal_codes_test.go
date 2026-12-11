@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/removalrefusal"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
 )
 
 func TestFinalGateRefusalCodeSurvivesSalvageAndDeliveredPaths(t *testing.T) {

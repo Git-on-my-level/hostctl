@@ -3,8 +3,8 @@ package managedfiles
 import (
 	"time"
 
-	"hostctl/internal/contract"
-	managedconfig "hostctl/internal/managedfiles/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	managedconfig "github.com/Git-on-my-level/hostctl/internal/managedfiles/config"
 )
 
 const TargetLstatFailed = "target_lstat_failed"

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"hostctl/internal/services/procfact"
+	"github.com/Git-on-my-level/hostctl/internal/services/procfact"
 )
 
 func TestReadyReceiptMatchesKernelStart(t *testing.T) {

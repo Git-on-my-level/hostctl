@@ -6,16 +6,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hostctl/internal/removalrefusal"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"hostctl/internal/boundedexec"
-	vcsgit "hostctl/internal/vcs/git"
-	"hostctl/internal/vcs/gittool"
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
+	vcsgit "github.com/Git-on-my-level/hostctl/internal/vcs/git"
+	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
 )
 
 // DeliveredContext proves exact pushed-branch preservation or delivery to the

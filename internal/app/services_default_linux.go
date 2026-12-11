@@ -3,8 +3,8 @@
 package app
 
 import (
-	"hostctl/internal/services"
-	"hostctl/internal/services/systemd"
+	"github.com/Git-on-my-level/hostctl/internal/services"
+	"github.com/Git-on-my-level/hostctl/internal/services/systemd"
 )
 
 func defaultServicesAdapter() services.Adapter { return systemd.New() }

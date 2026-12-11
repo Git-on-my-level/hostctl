@@ -13,7 +13,7 @@ import (
 	"strings"
 	"syscall"
 
-	"hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
 )
 
 // Observed is one live process and every absolute path it was seen to use:

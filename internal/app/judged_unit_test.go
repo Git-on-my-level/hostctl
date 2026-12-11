@@ -4,20 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hostctl/internal/boundedfs"
-	"hostctl/internal/storage/apply"
+	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/judgment"
-	"hostctl/internal/storage/model"
-	storageplan "hostctl/internal/storage/plan"
-	"hostctl/internal/vcs"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/judgment"
+	"github.com/Git-on-my-level/hostctl/internal/storage/model"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/vcs"
 )
 
 type judgedUnitStorage struct {

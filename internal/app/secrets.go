@@ -9,11 +9,11 @@ import (
 	"reflect"
 	"sort"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/lock"
-	"hostctl/internal/secrets"
-	secretconfig "hostctl/internal/secrets/config"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/lock"
+	"github.com/Git-on-my-level/hostctl/internal/secrets"
+	secretconfig "github.com/Git-on-my-level/hostctl/internal/secrets/config"
 )
 
 type secretReferenceResult struct {

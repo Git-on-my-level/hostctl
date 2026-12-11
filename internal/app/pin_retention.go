@@ -5,9 +5,9 @@ import (
 	"sort"
 	"time"
 
-	"hostctl/internal/config"
-	"hostctl/internal/contract"
-	"hostctl/internal/recovery"
+	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/recovery"
 )
 
 // prunePrescribedPins runs each class's destroy.pin_retention after apply,

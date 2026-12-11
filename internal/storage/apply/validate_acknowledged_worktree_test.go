@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	storageplan "hostctl/internal/storage/plan"
+	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
 // A review acknowledgement authorises the administrative removal of exactly
