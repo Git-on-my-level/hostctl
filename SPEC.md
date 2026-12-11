@@ -1438,22 +1438,54 @@ class; an approved candidate that has since gone dirty, unsynced, or claimed is
 not planned, and the operator is warned which and why. The document supplies
 only the fact the host cannot derive: a person said yes to these.
 
-**Current limit: registered worktrees.** The acknowledgement path plans an
-approved candidate of a destroy-scoped `worktree_reclaim` class, and that plan
-carries the administrative removal that deregisters the worktree. `storage
+**Registered worktrees.** The acknowledgement path plans an approved candidate
+of a destroy-scoped `worktree_reclaim` class, and that plan carries the
+administrative removal that deregisters the worktree. `storage apply`
+authorises that removal for exactly the candidates an acknowledgement in the
+plan names, and only while all of these hold in the live prescription at apply
+time:
+
+- the class is still destroy-scoped `worktree_reclaim` with eligibility
+  `review`;
+- the class names an `active_claim` document, as `storage auto` requires of a
+  whole-worktree class, so the per-target claim re-check has something to read;
+- the acknowledgement was issued no more than 24 hours before apply. Plan-time
+  expiry alone would let a plan written at hour 23 be applied later;
+- the plan's action on the candidate root targets the device and inode that
+  were approved. The sheet's identity check runs before the plan expands a
+  candidate, so a directory swapped at the same path in between would
+  otherwise be planned under an approval given to another. The plan records
+  each approved identity, `storage plan` refuses to write a plan whose root
+  action targets a different one, and apply compares them again here.
+
+When an acknowledgement in the plan authorises nothing for a candidate, the
+refusal gives that reason rather than reporting the acknowledgement as absent.
+
+Another candidate of the same class, the same path under another class, and a
+recovery action are not authorised by an acknowledgement. Without one, `storage
 apply` authorises an administrative removal only for a class that declares
-`judgment`; for any other class it refuses the plan with
-`plan_worktree_destroy_unsupported`, naming the missing judgment policy.
-`storage apply --dry-run` validates with the same inputs and refuses the same
-way. `storage auto` authorises these actions for a class whose eligibility is
-`auto`. A class that sets `destroy.ephemeral_ttl_reclaim` is outside this
+`judgment`, and otherwise refuses the plan with
+`plan_worktree_destroy_unsupported`, naming what is missing. `storage apply
+--dry-run` validates with the same inputs and refuses the same way. `storage
+auto` takes no acknowledgement; it authorises these actions for a class whose
+eligibility is `auto`. A class that sets `destroy.ephemeral_ttl_reclaim` is
+outside this
 limit: its plan carries no administrative action, so this refusal does not
 apply to it.
 
 The approval is recorded in the frozen plan artifact — class, who acknowledged,
-the document's digest, and the admitted candidate roots — and is therefore
-inside the plan digest. It cannot be attached to a plan afterwards, and cannot
-be stripped from one without invalidating it. The member is omitted entirely
+the document's digest, the admitted candidate roots and the identity each was
+approved as — and is therefore inside the plan digest. It cannot be attached to
+a plan afterwards, and cannot be stripped from one without invalidating it.
+
+What that record is, and is not: apply reads the approval from the plan, bound
+by the plan's digest, and does not re-read the signed document.
+`acknowledged_by` is a statement, not an authenticated identity. The
+acknowledgement path keeps "every rule passed" apart from "a person said yes"
+for an operator, or an agent, that follows the procedure. It is not a control
+against a process that already holds the account's authority and chooses to
+write the approval itself; such a process could as easily change the
+prescription. The member is omitted entirely
 when no review class contributed, so plans built before the mechanism digest
 identically.
 
@@ -1957,9 +1989,11 @@ such action omits the member entirely.
 An adapter may authorise them only when it exposes the `worktree_reclaim`
 capability and the current prescription names the action's class as
 `handler: worktree_reclaim` with `destroy.scope: worktree`. Otherwise apply MUST
-refuse under `plan_worktree_destroy_unsupported`. File-based apply does not
-authorise this scope in the current contract; only the locked in-process `auto`
-invocation that produced the plan may do so.
+refuse under `plan_worktree_destroy_unsupported`. File-based apply authorises
+this scope for a judged class, and for the candidates a current review
+acknowledgement in the plan admits (§11, "The acknowledgement path",
+"Registered worktrees"); the locked in-process `auto` invocation authorises it for a class
+whose eligibility is `auto`.
 
 The worktree gate set is a different conjunction from tree reclaim:
 open handles over the tree *and* the administrative directory, the
@@ -2932,9 +2966,11 @@ never converts retain or uncertainty to reclaim.
 Apply re-reads judgment under the storage lock immediately before the candidate
 safety decision; stale or changed evidence produces `skip_gate`. Explicit apply
 may consume judged worktree plans, subject to the same adapter assurances as
-auto. It refuses an administrative removal or recovery action for a class
-with no judgment policy (`plan_worktree_destroy_unsupported`); `storage auto`
-authorises those for an `auto` class.
+auto. For a class with no judgment policy it authorises an administrative
+removal only for a candidate a current review acknowledgement admits, and
+refuses any other administrative removal and every recovery action
+(`plan_worktree_destroy_unsupported`); `storage auto` authorises those for an
+`auto` class.
 Registered removal still uses `git worktree remove --` without force.
 Git refusing a dirty tree leaves both the tree and administrative state intact;
 judged administrative paths are never separately unlinked, with the one

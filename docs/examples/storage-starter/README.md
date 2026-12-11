@@ -33,6 +33,8 @@ inside a candidate as a protect marker, and carries a no-match exception that
 expires with the prescription. No cleanup is scheduled. Use `hostctl storage review
 --class NAME` to issue an acknowledgement sheet for the candidates a plan holds,
 and `hostctl storage plan --acknowledgement PATH` to plan the ones you approve.
+`hostctl storage apply` then removes them, whole worktrees included: only the
+ones you approved, and only within a day of the sheet being issued.
 
 "Nothing inside changed" is read by walking every entry of the candidate. A
 candidate that cannot be read completely is left alone, because the part the

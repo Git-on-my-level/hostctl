@@ -28,6 +28,7 @@ import (
 	storageeval "hostctl/internal/storage/eval"
 	"hostctl/internal/storage/model"
 	storageplan "hostctl/internal/storage/plan"
+	"hostctl/internal/storage/review"
 	"hostctl/internal/vcs"
 	"hostctl/internal/workspace"
 )
@@ -288,6 +289,7 @@ func (a *App) runStorageApply(request Request, source config.Source, envelope co
 		return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 	}
 
+	acknowledgedCandidates, acknowledgementRefusals := acknowledgedWorktreeCandidates(artifact, source.Storage, false, a.Now())
 	refusals := apply.Validate(artifact, apply.ValidateInput{
 		HostID:         pointerValue(envelope.Host.ID),
 		Class:          "storage",
@@ -308,9 +310,11 @@ func (a *App) runStorageApply(request Request, source config.Source, envelope co
 		// The same classes a mutating `storage apply` accepts, so a plan it
 		// refuses is refused here too. Validating as storage auto would made
 		// the dry run report would_proceed for a plan apply then refused.
-		WorktreeClasses:         applyWorktreeClasses(source.Storage, false),
-		UnjudgedWorktreeClasses: unjudgedWorktreeClasses(source.Storage, false),
-		Now:                     a.Now(),
+		WorktreeClasses:                applyWorktreeClasses(source.Storage, false),
+		UnjudgedWorktreeClasses:        unjudgedWorktreeClasses(source.Storage, false),
+		AcknowledgedWorktreeCandidates: acknowledgedCandidates,
+		AcknowledgementRefusals:        acknowledgementRefusals,
+		Now:                            a.Now(),
 	})
 
 	// SPEC §6: a command that combines config with a host probe re-reads and
@@ -1038,6 +1042,7 @@ func (a *App) admitStorageApply(request Request, source config.Source, artifact 
 	if artifactRequiresStrictWorktreeSafety(artifact, source.Storage) {
 		requiredCapabilities = append(requiredCapabilities, "worktree_reclaim")
 	}
+	acknowledgedCandidates, acknowledgementRefusals := acknowledgedWorktreeCandidates(artifact, source.Storage, automatic, a.Now())
 	refusals := apply.Validate(artifact, apply.ValidateInput{
 		HostID: pointerValue(envelope.Host.ID), Class: "storage",
 		AdapterID: before.AdapterID, AdapterVersion: before.AdapterVersion,
@@ -1048,8 +1053,10 @@ func (a *App) admitStorageApply(request Request, source config.Source, artifact 
 		AllowWorktreeDestroy: supportsWorktreeApply(a.Storage),
 		WorktreeClasses:      applyWorktreeClasses(source.Storage, automatic),
 		// Passed only so the refusal can name its cause.
-		UnjudgedWorktreeClasses: unjudgedWorktreeClasses(source.Storage, automatic),
-		Now:                     a.Now(),
+		UnjudgedWorktreeClasses:        unjudgedWorktreeClasses(source.Storage, automatic),
+		AcknowledgedWorktreeCandidates: acknowledgedCandidates,
+		AcknowledgementRefusals:        acknowledgementRefusals,
+		Now:                            a.Now(),
 	})
 	result.Validation = applyValidation{Passed: len(refusals) == 0, Refusals: renderRefusals(artifact, refusals)}
 	if exit, changed := a.confirmConfigUnchanged(envelope, request, source, "the mutating plan was checked against the host"); changed {
@@ -1669,6 +1676,64 @@ func unjudgedWorktreeClasses(storage *config.Storage, automatic bool) map[string
 		}
 	}
 	return unjudged
+}
+
+// acknowledgedWorktreeCandidates names the whole-worktree candidates an
+// explicit apply may remove because a person approved them: the candidate
+// roots in the plan's review acknowledgements, for each class the live
+// prescription still holds to the conditions below. storage auto takes no
+// sheet, so the set is empty for it.
+//
+// The class must be a destroy-scoped worktree class on review. It must name a
+// claims document, the precondition storage auto sets for removing a whole
+// worktree with nobody watching; apply re-reads that document for each
+// candidate. A class with ephemeral_ttl_reclaim plans no administrative
+// removal and is not this path. The sheet must have been issued within
+// review.Lifetime: a plan's own age limit is prescribed separately and can be
+// longer than the day a signature is good for.
+func acknowledgedWorktreeCandidates(artifact storageplan.Artifact, storage *config.Storage, automatic bool, now time.Time) (admitted map[string]map[string]bool, refused map[string]map[string]string) {
+	admitted, refused = map[string]map[string]bool{}, map[string]map[string]string{}
+	if automatic || storage == nil {
+		return admitted, refused
+	}
+	destroyScoped := destroyScopedWorktreeClasses(storage)
+	for _, acknowledgement := range artifact.ReviewAcknowledgements {
+		class := storage.Classes[acknowledgement.Class]
+		if !destroyScoped[acknowledgement.Class] || class.Eligibility != "review" || class.EphemeralReclaim() {
+			// Not this path. The class is refused, or authorised, on its own terms.
+			continue
+		}
+		reason := ""
+		issued, err := time.Parse(time.RFC3339, acknowledgement.IssuedAt)
+		switch {
+		case class.ActiveClaim == nil || class.ActiveClaim.Document == "":
+			reason = "the class names no active_claim document, which removing a whole worktree requires so that each one is checked for a live session at apply"
+		case err != nil:
+			reason = fmt.Sprintf("the sheet's issue time %q cannot be read", acknowledgement.IssuedAt)
+		case now.Before(issued):
+			reason = fmt.Sprintf("the sheet is dated %s, which is in the future", acknowledgement.IssuedAt)
+		case !now.Before(issued.Add(review.Lifetime)):
+			reason = fmt.Sprintf("the sheet was issued at %s and is good for %s; run storage review again", acknowledgement.IssuedAt, review.Lifetime)
+		}
+		for _, candidate := range acknowledgement.Candidates {
+			why := reason
+			if why == "" {
+				why = storageplan.AcknowledgedIdentityFault(artifact, acknowledgement, candidate)
+			}
+			if why != "" {
+				if refused[acknowledgement.Class] == nil {
+					refused[acknowledgement.Class] = map[string]string{}
+				}
+				refused[acknowledgement.Class][candidate] = why
+				continue
+			}
+			if admitted[acknowledgement.Class] == nil {
+				admitted[acknowledgement.Class] = map[string]bool{}
+			}
+			admitted[acknowledgement.Class][candidate] = true
+		}
+	}
+	return admitted, refused
 }
 
 func destroyScopedWorktreeClasses(storage *config.Storage) map[string]bool {

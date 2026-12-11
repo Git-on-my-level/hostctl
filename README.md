@@ -135,11 +135,11 @@ hostctl storage apply --plan plan.json --config $C
 Every command prints one JSON document. `--plan` and `--acknowledgement` take
 the document inside `result`, which is why the example uses `jq`.
 
-The example removes build output. The starter's whole-worktree class does not
-go this way yet: a signed sheet for `linked-worktrees` produces a plan, but
-`storage apply` refuses it with `plan_worktree_destroy_unsupported`, and so
-does the dry run. Those worktrees are removed by the timer, once the class is
-`auto` and names a claims document ([Going unattended](#going-unattended)).
+The example removes build output. Whole worktrees go the same way with
+`--class linked-worktrees`: `storage apply` removes the worktrees you set to
+`true` on the sheet and no others, through `git worktree remove`. The sheet is
+good for one day, and each approved worktree is checked again at apply, so one
+that has since gone dirty, unpushed or in use is kept.
 
 See [SPEC §9.2](SPEC.md#92-starter-storage-prescription-storage-init) and
 [the committed starter examples](docs/examples/storage-starter/).

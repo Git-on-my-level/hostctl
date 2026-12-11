@@ -133,6 +133,17 @@ type ValidateInput struct {
 	// apply and the class declares no judgment policy. It changes no decision:
 	// it lets the refusal name the actual cause.
 	UnjudgedWorktreeClasses map[string]bool
+	// AcknowledgedWorktreeCandidates names, per class, the whole-worktree
+	// candidate roots a person approved on a review sheet that this plan
+	// carries. The caller derives it from the plan's review acknowledgements
+	// and keeps only what the live prescription still allows. It authorises
+	// the administrative removal of exactly those candidates and nothing
+	// else: not a sibling in the same class, and never a recovery action.
+	AcknowledgedWorktreeCandidates map[string]map[string]bool
+	// AcknowledgementRefusals says, by class and candidate root, why an
+	// acknowledgement the plan carries authorises nothing for that candidate.
+	// It only words the refusal; it authorises nothing.
+	AcknowledgementRefusals map[string]map[string]string
 	// Now is the apply-time clock reading.
 	Now time.Time
 }
@@ -251,10 +262,14 @@ func Validate(artifact storageplan.Artifact, input ValidateInput) []Refusal {
 		// directory lives inside the repository, not under the worktree. Only
 		// the worktree-specific adapter probe plus a destroy-scoped reviewed
 		// prescription can authorise them; ordinary containment remains strict.
-		if (action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != "") && (!input.AllowWorktreeDestroy || !input.WorktreeClasses[action.Class]) {
+		administrative := action.Scope == storageplan.ScopeAdministrative || action.ExpectedAdministrativeRoot != ""
+		authorised := input.AllowWorktreeDestroy && (input.WorktreeClasses[action.Class] || input.AcknowledgedWorktreeCandidates[action.Class][action.CandidateRoot])
+		if administrative && !authorised {
 			message := fmt.Sprintf("action path %q includes administrative removal, but class %q is not authorised by a destroy-scoped worktree prescription and adapter", action.Path, action.Class)
-			if input.AllowWorktreeDestroy && input.UnjudgedWorktreeClasses[action.Class] {
-				message = fmt.Sprintf("action path %q includes administrative removal, but class %q declares no judgment policy: `storage apply` authorises administrative removal only for a judged class, and `storage auto` authorises it for a class whose eligibility is auto", action.Path, action.Class)
+			if reason := input.AcknowledgementRefusals[action.Class][action.CandidateRoot]; input.AllowWorktreeDestroy && reason != "" {
+				message = fmt.Sprintf("action path %q includes administrative removal, and the review acknowledgement in this plan does not authorise it for candidate %q of class %q: %s", action.Path, action.CandidateRoot, action.Class, reason)
+			} else if input.AllowWorktreeDestroy && input.UnjudgedWorktreeClasses[action.Class] {
+				message = fmt.Sprintf("action path %q includes administrative removal, but class %q declares no judgment policy and no current review acknowledgement in this plan admits candidate %q: `storage apply` authorises administrative removal for a judged class, or for a candidate of a review class with active_claim that a sheet signed within the last day admits, and `storage auto` authorises it for a class whose eligibility is auto", action.Path, action.Class, action.CandidateRoot)
 			}
 			addAction(index, ReasonWorktreeDestroyUnsupported, message)
 		}

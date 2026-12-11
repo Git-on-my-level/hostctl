@@ -843,6 +843,27 @@ func TestReviewClassPlansOnlyWhatAPersonApproved(t *testing.T) {
 	if recorded.AcknowledgedBy != "david" || recorded.DocumentDigest == "" || len(recorded.Candidates) != 1 || recorded.Candidates[0] != approved {
 		t.Fatalf("the recorded approval is not the one that was given: %+v", recorded)
 	}
+	// The plan carries the identity that was approved, and its action on the
+	// candidate root targets that identity.
+	if len(recorded.Identities) != 1 || recorded.Identities[0] != (AcknowledgedIdentity{Path: approved, Device: identity.Device, Inode: identity.Inode}) {
+		t.Fatalf("the plan does not record the approved identity: %+v", recorded.Identities)
+	}
+	if fault := AcknowledgedIdentityFault(artifact, recorded, approved); fault != "" {
+		t.Fatalf("the approval does not bind the planned action: %s", fault)
+	}
+
+	// The sheet's identity check runs before a candidate is expanded. A
+	// directory swapped at the same path in between reaches Build as an
+	// approval for one identity and a path that now names another. No plan.
+	swapped := input()
+	swapped.Acknowledgements = map[string]review.Binding{"worktrees": {
+		Class: "worktrees", AcknowledgedBy: "david", IssuedAt: "2026-08-26T11:00:00Z",
+		DocumentDigest: "sha256:bb00000000000000000000000000000000000000000000000000000000000000",
+		Approved:       map[string]review.Identity{approved: {Device: identity.Device, Inode: identity.Inode + "0"}},
+	}}
+	if _, err := Build(swapped); err == nil || !strings.Contains(err.Error(), "named a different directory") {
+		t.Fatalf("a candidate replaced after it was approved was planned: %v", err)
+	}
 
 	// The approval is inside the digest: it cannot be attached to a plan
 	// afterwards, and cannot be stripped from one without invalidating it.
