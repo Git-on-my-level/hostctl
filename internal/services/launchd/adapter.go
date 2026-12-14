@@ -344,7 +344,8 @@ func parse(target, name string, output []byte) (services.Observation, jobFields,
 	if raw, ok, err := fields.single(target, "last exit code"); err != nil {
 		return services.Observation{}, nil, err
 	} else if ok && raw != "(never exited)" {
-		value, err := strconv.Atoi(raw)
+		code, _, _ := strings.Cut(raw, ": ")
+		value, err := strconv.Atoi(code)
 		if err != nil {
 			return services.Observation{}, nil, fmt.Errorf("launchd unit %s reported an unrecognised last exit code: %w", target, services.ErrObservationIncomplete)
 		}

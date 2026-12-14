@@ -363,14 +363,15 @@ func (s *systemAdapter) observeDarwin(st *State, artifacts []Artifact) {
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		if value, found := strings.CutPrefix(strings.TrimSpace(line), "last exit code = "); found {
-			code, err := strconv.Atoi(value)
+			codeText, _, _ := strings.Cut(value, ": ")
+			code, err := strconv.Atoi(codeText)
 			if err != nil {
 				st.Available = false
 				st.Evidence = target + " reported an unreadable last exit code"
 				return
 			}
 			if code != 0 {
-				st.Drift = append(st.Drift, Drift{label, "last_exit_code", "0", value})
+				st.Drift = append(st.Drift, Drift{label, "last_exit_code", "0", codeText})
 			}
 		}
 	}

@@ -84,7 +84,7 @@ func TestTopLevelFieldsRefuseAmbiguousOrForeignBlocks(t *testing.T) {
 		"truncated":         scopedTarget + " = {\n\tstate = running\n\targuments = {\n\t\t/bin/true\n",
 		"trailing-content":  scopedTarget + " = {\n\tstate = running\n}\nsystem/com.example.other = {\n\tstate = running\n}\n",
 		"misindented-field": scopedTarget + " = {\n state = running\n}\n",
-		"unknown-exit-code": scopedTarget + " = {\n\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n}\n",
+		"unknown-exit-code": scopedTarget + " = {\n\tstate = not running\n\tlast exit code = unknown: EX_CONFIG\n}\n",
 		"zero-pid":          scopedTarget + " = {\n\tstate = running\n\tpid = 0\n}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
