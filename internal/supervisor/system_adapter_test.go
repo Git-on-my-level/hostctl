@@ -549,13 +549,21 @@ func TestSystemDarwinFailureRemainsLoadedButRaisesDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := &fakeRunner{replies: map[string]struct {
-		out string
-		err error
-	}{"launchctl print system/dev.hostctl.storage-auto.501": {out: "state = not running\nlast exit code = 78\n"}}}
-	state := ObserveAt(systemAdapterFor(t, "darwin", runner, owner, installedFiles(artifacts)), spec, paths, artifacts, time.Now())
-	if !state.Available || !state.Loaded || !state.Installed || len(state.Drift) != 1 || state.Drift[0].Property != "last_exit_code" {
-		t.Fatalf("native failure not distinguished: %+v", state)
+	for _, tc := range []struct{ name, exit string }{
+		{"bare", "78"},
+		{"named", "78: EX_CONFIG"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &fakeRunner{replies: map[string]struct {
+				out string
+				err error
+			}{"launchctl print system/dev.hostctl.storage-auto.501": {out: "state = not running\nlast exit code = " + tc.exit + "\n"}}}
+			state := ObserveAt(systemAdapterFor(t, "darwin", runner, owner, installedFiles(artifacts)), spec, paths, artifacts, time.Now())
+			if !state.Available || !state.Loaded || !state.Installed || len(state.Drift) != 1 ||
+				state.Drift[0].Property != "last_exit_code" || state.Drift[0].Actual != "78" {
+				t.Fatalf("native failure not distinguished: %+v", state)
+			}
+		})
 	}
 }
 

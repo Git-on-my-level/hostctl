@@ -105,6 +105,29 @@ func TestParseWaitingNonzeroExitIsFailed(t *testing.T) {
 	}
 }
 
+func TestParseNamedLastExitCode(t *testing.T) {
+	const target = "gui/501/com.example.gateway"
+	for _, tc := range []struct {
+		name     string
+		fields   string
+		code     int
+		activity string
+	}{
+		{"running", "\tstate = running\n\tpid = 21430\n\tlast exit code = 75: EX_TEMPFAIL\n", 75, "running"},
+		{"waiting", "\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n", 78, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _, err := parse(target, "com.example.gateway", []byte(target+" = {\n"+tc.fields+"}\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.LastExitCode == nil || *got.LastExitCode != tc.code || got.Activity != tc.activity {
+				t.Fatalf("exit code = %v, activity = %q; want exit code %d and activity %q", got.LastExitCode, got.Activity, tc.code, tc.activity)
+			}
+		})
+	}
+}
+
 func TestParseRefusesUnknownOuterState(t *testing.T) {
 	if _, _, err := parse("gui/501/example", "example", []byte("gui/501/example = {\n\tstate = surprising\n}\n")); err == nil {
 		t.Fatal("expected error")
