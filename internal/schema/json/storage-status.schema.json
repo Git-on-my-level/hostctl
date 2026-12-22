@@ -38,6 +38,7 @@
         "latest_at": {"type": "string", "format": "date-time"},
         "net_burn_bytes_per_day": {"type": "number"},
         "estimated_hours_to_full": {"type": "number", "minimum": 0},
+        "estimated_hours_to_critical": {"type": "number", "minimum": 0},
         "classes": {
           "type": "array", "items": {
             "type": "object", "additionalProperties": false,

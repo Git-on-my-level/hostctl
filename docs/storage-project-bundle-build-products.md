@@ -68,6 +68,22 @@ One sentinel carries either `parent_files_by_candidate` or
 `parent_dirs_by_candidate`. To require a manifest file *and* a bundle, name two
 sentinels and list both in `require_sentinels`; there is no either-or.
 
+The same class shape covers other ignored products inside a worktree. Name the
+directory and the proof beside it:
+
+| Product | `artifact_names` | Proof beside it |
+| --- | --- | --- |
+| Xcode SYMROOT | `build` | `parent_has_dir`: `*.xcodeproj` or `*.xcworkspace` |
+| Project-local DerivedData | `DerivedData` | `parent_has_dir`: `*.xcodeproj` or `*.xcworkspace` |
+| SwiftPM | `.build` | `parent_has_file`: `Package.swift` |
+| Project-local Go build cache | `.gocache` | `parent_has_file`: `go.mod` |
+
+Keep `eligibility: "review"` to observe: `storage preview` shows a row for each
+candidate, and neither `storage plan` nor `storage auto` acts on a review class
+unless a person acknowledges the exact candidate. Only an explicit change to `auto`
+in the reviewed prescription opts in to unattended removal. Add `active_claim`
+where agents share the worktrees, so a claimed worktree keeps its products.
+
 Known limit: this class cannot yet share a root with another staged
 `worktree_artifacts` class, even with mutual literal `exclude_names`. Config
 validation rejects the pair as `config_cross_class_root_overlap`, because the

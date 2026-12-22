@@ -231,6 +231,23 @@ type mutatingApplySummary struct {
 	ToleranceBytes       int64 `json:"reclaim_tolerance_bytes"`
 }
 
+// reclaimedBytes is what this run's own removals freed. The volume's free-space
+// change is not that: any writer active during the run moves it, so a busy host
+// can end a real reclaim with less free space than it started with, and a quiet
+// deletion elsewhere can credit a run that freed almost nothing. When the
+// filesystem answered a private size for applied actions, their sum is the
+// evidence. Without one, or when every answer was zero (clones removed
+// together each report none), a net rise is the only evidence left.
+func (s mutatingApplySummary) reclaimedBytes() int64 {
+	if s.Applied == 0 {
+		return 0
+	}
+	if s.MeasuredPrivateBytes > 0 {
+		return s.MeasuredPrivateBytes
+	}
+	return s.ObservedBytes
+}
+
 type applyEffectiveness struct {
 	FreeBytesBefore       int64 `json:"free_bytes_before"`
 	FreeBytesAfter        int64 `json:"free_bytes_after"`

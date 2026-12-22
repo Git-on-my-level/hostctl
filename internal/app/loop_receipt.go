@@ -11,6 +11,7 @@ import (
 	"github.com/Git-on-my-level/hostctl/internal/contract"
 	"github.com/Git-on-my-level/hostctl/internal/lock"
 	"github.com/Git-on-my-level/hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/storage/growth"
 	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 )
 
@@ -46,7 +47,7 @@ func storageLoopReceipt(envelope contract.Envelope, exit int, before, after *int
 		r.TargetFreeBytes, r.GoalFreeBytes = &result.TargetFreeBytes, &result.GoalFreeBytes
 		r.Items = result.Summary.Applied
 		r.IgnoredDiscardCounts = result.Summary.IgnoredDiscardCounts
-		r.BytesReclaimed = result.Summary.ObservedBytes
+		r.BytesReclaimed = result.Summary.reclaimedBytes()
 		r.NextAction = result.NextAction
 		r.Metrics = map[string]float64{"storage_slo_met": 0}
 		if after != nil {
@@ -82,6 +83,22 @@ func storageLoopReceipt(envelope contract.Envelope, exit int, before, after *int
 		r.Outcome = "acted"
 	}
 	return r
+}
+
+// addRunway records the measured burn and the time left before free space
+// reaches the prescribed critical floor. A figure the history cannot support is
+// absent, never zero: zero hours means the floor is already reached.
+func (r *loopReceipt) addRunway(trend growth.Report) {
+	if trend.BurnPerDay == nil {
+		return
+	}
+	if r.Metrics == nil {
+		r.Metrics = map[string]float64{}
+	}
+	r.Metrics["net_burn_bytes_per_day"] = *trend.BurnPerDay
+	if trend.TimeToCritical != nil {
+		r.Metrics["hours_to_critical"] = *trend.TimeToCritical
+	}
 }
 
 // Admission's independent short lock serializes receipts even for a skipped

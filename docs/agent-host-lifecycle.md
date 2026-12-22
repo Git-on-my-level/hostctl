@@ -179,8 +179,12 @@ cannot overwrite whole-host maintenance freshness.
 `storage doctor` includes maintenance health; when a supervisor is prescribed,
 missing, unfinished, stale or non-progressing maintenance becomes a critical
 finding. A completed no-work run can be healthy. A bounded partial run that
-applied actions and observed positive free-space progress remains healthy while
-its backlog is known, but stays visibly partial. Three consecutive known-backlog
+applied actions and freed measured bytes remains healthy while
+its backlog is known, but stays visibly partial. Progress is what the run's own
+removals freed, not the volume's net change, which other writers move. A small
+reclaim therefore still counts as progress while the host fills up: read the
+`hours_to_critical` metric in the loop receipt, or `estimated_hours_to_critical`
+in `storage status`, for runway. Three consecutive known-backlog
 runs with no observed reclaim progress are not. Freshness is currently 26 hours
 for the existing daily schedule; `supervisor.freshness.max_age_seconds` may override that
 expectation without changing the derived unit schedule. The supervisor capability

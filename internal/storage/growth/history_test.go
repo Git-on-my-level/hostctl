@@ -82,6 +82,29 @@ func TestAnomaliesAndTimeToFull(t *testing.T) {
 	}
 }
 
+func TestForecastCriticalNeedsSustainedBurn(t *testing.T) {
+	at := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
+	// About 31.5 GiB/day with 70 GiB free above a 30 GiB floor: 1.3 days.
+	samples := []Sample{
+		growthSample(at.Add(-day), 101*gib+gib/2, 0), growthSample(at.Add(-12*time.Hour), 85*gib, 0), growthSample(at, 70*gib, 0),
+	}
+	current := growthSample(at, 70*gib, 0)
+	report := Analyze(samples, current)
+	report.ForecastCritical(current.FreeBytes, 30*gib)
+	if report.TimeToCritical == nil || *report.TimeToCritical < 30.4 || *report.TimeToCritical > 30.5 || !strings.Contains(report.Text(), "estimated critical in 30.5 hours") {
+		t.Fatalf("report=%+v text=%q", report, report.Text())
+	}
+	report.ForecastCritical(20*gib, 30*gib)
+	if *report.TimeToCritical != 0 {
+		t.Fatalf("below the floor: %v", *report.TimeToCritical)
+	}
+	unproven := Analyze([]Sample{samples[0], samples[2]}, current)
+	unproven.ForecastCritical(current.FreeBytes, 30*gib)
+	if unproven.TimeToCritical != nil {
+		t.Fatalf("two endpoints produced a runway: %v", *unproven.TimeToCritical)
+	}
+}
+
 func TestRecordAndReadHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime", "storage-growth-history.json")
 	if got, err := Read(path); got != nil || err != nil {

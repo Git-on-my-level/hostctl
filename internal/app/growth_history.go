@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Git-on-my-level/hostctl/internal/config"
 	"github.com/Git-on-my-level/hostctl/internal/contract"
 	"github.com/Git-on-my-level/hostctl/internal/lock"
 	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
@@ -52,13 +53,18 @@ func recordGrowthHistory(envelope *contract.Envelope, observation model.Observat
 	}
 }
 
-func growthHistoryResult(observation model.Observation, now time.Time) (growth.Report, []finding) {
+// growthHistoryResult reads the history without updating it. A nil storage means
+// no ready prescription, so there is no critical floor to forecast against.
+func growthHistoryResult(observation model.Observation, now time.Time, storage *config.Storage) (growth.Report, []finding) {
 	path, err := growthHistoryPath()
 	var samples []growth.Sample
 	if err == nil {
 		samples, err = growth.Read(path)
 	}
 	report := growth.Analyze(samples, growthSample(observation, now))
+	if storage != nil {
+		report.ForecastCritical(observation.FreeBytes, gibBytes(storage.Headroom.CriticalFreeGiB))
+	}
 	if err != nil {
 		report.Status = "unavailable"
 		report.Summary = report.Text()
@@ -71,6 +77,9 @@ func growthHistoryResult(observation model.Observation, now time.Time) (growth.R
 			evidence["class"] = anomaly.Class
 			findings = append(findings, finding{"storage_class_growth_anomaly", "warning", fmt.Sprintf("class %s grew %.1f GiB/day", anomaly.Class, anomaly.BytesPerDay/(1<<30)), evidence})
 		} else {
+			if report.TimeToCritical != nil {
+				evidence["estimated_hours_to_critical"] = *report.TimeToCritical
+			}
 			findings = append(findings, finding{"storage_free_space_drop_anomaly", "warning", fmt.Sprintf("volume free space fell %.1f GiB/day", anomaly.BytesPerDay/(1<<30)), evidence})
 		}
 	}

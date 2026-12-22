@@ -73,6 +73,7 @@
           "minimum": 0
         },
         "observed_bytes": {
+          "description": "Bytes the run's own removals freed: the private bytes of applied actions where the filesystem answered, otherwise the positive free-space change. Zero when nothing was applied.",
           "type": "integer"
         },
         "scope": {

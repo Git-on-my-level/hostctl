@@ -706,7 +706,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			prescription = nil
 		}
 		result := statusResult(second, growth, prescription)
-		history, findings := growthHistoryResult(second, a.Now())
+		history, findings := growthHistoryResult(second, a.Now(), prescription)
 		result["growth_history"] = history
 		for _, item := range findings {
 			envelope.Warnings = append(envelope.Warnings, contract.Warn(item.Code, item.Message, item.Evidence))
@@ -729,7 +729,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		}
 	}
 	result, _ := doctorResult(second, growth, source.Storage, planning.Reports, planLimits)
-	history, growthFindings := growthHistoryResult(second, a.Now())
+	history, growthFindings := growthHistoryResult(second, a.Now(), source.Storage)
 	result["observation"].(map[string]any)["growth_history"] = history
 	result["findings"] = append(result["findings"].([]finding), growthFindings...)
 	a.addJudgmentHealth(result, source, planning.Reports, &envelope)

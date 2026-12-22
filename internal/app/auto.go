@@ -16,6 +16,7 @@ import (
 	"github.com/Git-on-my-level/hostctl/internal/maintenance"
 	"github.com/Git-on-my-level/hostctl/internal/recovery"
 	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
+	"github.com/Git-on-my-level/hostctl/internal/storage/growth"
 	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
 )
 
@@ -63,6 +64,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	var freeBefore, freeAfter *int64
 	eligibility := map[string]classEligibility{}
 	var checkpoint *discoveryCheckpointStats
+	var trend growth.Report
 	defer func() {
 		if result, ok := returned.Result.(autoResult); ok {
 			result.DiscoveryCheckpoint = checkpoint
@@ -75,6 +77,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		}
 		receipt := storageLoopReceipt(returned, returnExit, freeBefore, freeAfter, a.Now())
 		receipt.Eligibility = eligibility
+		receipt.addRunway(trend)
 		// Early ready-config exits (including the held-lock map result) do not
 		// carry an autoResult. Bind every receipt to the resolved prescription,
 		// preserving numeric zero while unknown configuration remains null.
@@ -215,7 +218,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			if result, ok := returned.Result.(autoResult); ok {
 				mutationPossible = result.Mutated || result.MutationUncertain
 				completion.Applied = result.Summary.Applied
-				completion.ObservedBytes = result.Summary.ObservedBytes
+				completion.ObservedBytes = result.Summary.reclaimedBytes()
 				completion.FreeBytesBefore = &result.Effectiveness.FreeBytesBefore
 				completion.FreeBytesAfter = &result.Effectiveness.FreeBytesAfter
 				completion.NextAction = result.NextAction
@@ -263,7 +266,10 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	reports := map[string]storageeval.Report{}
 	// Publish once, under the storage lock, even if evaluated coverage later
 	// refuses cleanup. The sample describes the pre-cleanup observation.
-	defer func() { recordGrowthHistory(&returned, observation, a.Now(), reports) }()
+	defer func() {
+		recordGrowthHistory(&returned, observation, a.Now(), reports)
+		trend, _ = growthHistoryResult(observation, a.Now(), source.Storage)
+	}()
 
 	var skipped []string
 	if goalReached {

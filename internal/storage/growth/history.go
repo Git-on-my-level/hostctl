@@ -138,6 +138,8 @@ type Report struct {
 	Anomalies  []Anomaly    `json:"anomalies"`
 	BurnPerDay *float64     `json:"net_burn_bytes_per_day,omitempty"`
 	TimeToFull *float64     `json:"estimated_hours_to_full,omitempty"`
+	// TimeToCritical is absent until ForecastCritical supplies the floor.
+	TimeToCritical *float64 `json:"estimated_hours_to_critical,omitempty"`
 }
 
 func Analyze(samples []Sample, current Sample) Report {
@@ -208,6 +210,16 @@ func Analyze(samples []Sample, current Sample) Report {
 	return report
 }
 
+// ForecastCritical derives the time until free space reaches floor. It holds
+// itself to TimeToFull's evidence, so the two estimates appear together.
+func (r *Report) ForecastCritical(freeBytes, floor int64) {
+	if r.TimeToFull == nil || r.BurnPerDay == nil {
+		return
+	}
+	hours := float64(max(0, freeBytes-floor)) * 24 / *r.BurnPerDay
+	r.TimeToCritical = &hours
+}
+
 func dailyBaseline(samples []Sample, end time.Time, usable func(Sample) bool) (baseline Sample, found bool) {
 	var bestDistance time.Duration
 	for _, sample := range samples {
@@ -227,6 +239,9 @@ func (r Report) Text() string {
 	}
 	if r.TimeToFull != nil {
 		parts = append(parts, fmt.Sprintf("estimated full in %.1f hours", *r.TimeToFull))
+	}
+	if r.TimeToCritical != nil {
+		parts = append(parts, fmt.Sprintf("estimated critical in %.1f hours", *r.TimeToCritical))
 	}
 	for _, class := range r.Classes {
 		if class.BytesPerDay != nil {

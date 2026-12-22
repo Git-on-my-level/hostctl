@@ -1604,7 +1604,10 @@ least 5 GiB/day of class growth, at least 2 GiB/day with a doubling from a
 positive baseline, or at least
 20 GiB/day of lost free space. A time-to-full estimate requires at least a day
 of comparable capacity and two declining intervals of at least six hours each.
-The estimate assumes the measured net burn continues. Missing or stale history,
+With a ready prescription the same evidence also yields
+`estimated_hours_to_critical`, the time until free space reaches
+`critical_free_gib`, zero when it is already there. Both estimates assume the
+measured net burn continues. Missing or stale history,
 partial class observations and unreadable state remain distinguishable in the
 result and cannot authorise action.
 
@@ -4095,9 +4098,20 @@ time and directory measurement fail closed, but no universal hard wall-clock or
 kernel-I/O-preemption guarantee is made.
 
 A bounded-progress `partial` run with at least one applied action and a positive
-observed free-space delta is healthy for maintenance scheduling while its known
+reclaimed-byte count is healthy for maintenance scheduling while its known
 backlog remains. It stays visibly `partial` and retains the backlog evidence;
 only a partial run without observed progress reaches the no-progress health gate.
+
+A maintenance receipt's `observed_bytes` and a loop receipt's `bytes_reclaimed`
+count what the run's own applied actions freed: the sum of their private bytes
+where the filesystem answered any. The volume's free-space change is not that
+count, because concurrent writers can hide a real reclaim and concurrent cleanup
+can credit an empty one. The positive free-space change is used only when no
+applied action reported private bytes above zero. A run that applied nothing
+reclaimed nothing. `free_bytes_before` and `free_bytes_after` stay beside the
+count, so a run that reclaimed while the volume still lost ground shows both.
+Serial continuation and the `ineffective_reclaim` verdict (§7) still judge the
+volume's observed change.
 
 ### Explicit headless file backing on Darwin
 
@@ -4498,7 +4512,10 @@ capacity and cannot create execution freshness. Native maintenance completions a
 and next action. Scoped receipts never refresh
 whole-host freshness. The `storage_slo_met` receipt metric requires configured
 target headroom, a successful whole-scope run within two hours, and no more than
-two consecutive failed/refused runs. Unknown measurements fail that SLO. An
+two consecutive failed/refused runs. Unknown measurements fail that SLO. When
+storage history supports them, the receipt metrics also carry
+`net_burn_bytes_per_day` and `hours_to_critical`, computed from the pre-cleanup
+observation; an unsupported figure is absent, never zero. An
 external monitor must detect absent/old receipts independently of this process;
 formerly green receipts cannot suppress a prescribed health-SLO page.
 
