@@ -761,12 +761,12 @@ verdict has nothing to assert and exits `4`; it is never `0`.
 ## 8. Output and failure contract
 
 Stdout carries results and nothing else: one line holding one JSON document by
-default. A command that fails without a result writes nothing to stdout. A
-command that fails with one, such as doctor findings, a partial apply or lint
-diagnostics, prints the document on stdout and the error on stderr.
+default. A command that exits nonzero writes nothing to stdout, ever.
 
 Every nonzero exit writes one JSON line of at most 300 bytes to stderr, parse
-failures included, as the last line there:
+failures included, as the last line there. When the failure has a result, such as
+doctor findings, a partial apply or lint diagnostics, the document that carries
+it is the stderr line just before:
 
 ```json
 {"code":"config_not_ready","message":"... (state=absent)","retryable":false,
@@ -795,8 +795,8 @@ The complete normative envelope, which `--verbose` prints, is:
  "limits":{"limited":false,"reason":null}}
 ```
 
-With `--verbose`, a failure without a result prints that envelope on stderr in
-place of the short line. The default document is the same envelope with these
+With `--verbose`, a failure prints that envelope on stderr in place of the
+default lines, so stderr is one JSON document. The default document is the same envelope with these
 members left out, and nothing else changed:
 
 - `null` and empty envelope members, and empty `details`. `limits.limited` is

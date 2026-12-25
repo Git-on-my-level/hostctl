@@ -199,10 +199,11 @@ hostctl storage doctor --config ~/hostctl-host
 ```
 
 Before the units are installed, doctor fails, and that is expected. After the
-manual run in step 4, these are the critical findings:
+manual run in step 4, these are the critical findings. A failure prints to
+stderr, and `--verbose` makes it one JSON document:
 
 ```text
-$ hostctl storage doctor --config ~/hostctl-host | jq -c '.result.findings[] | select(.severity == "critical") | {code, severity}'
+$ hostctl storage doctor --verbose --config ~/hostctl-host 2>&1 | jq -c '.result.findings[] | select(.severity == "critical") | {code, severity}'
 {"code":"claims_publisher_unit_not_loaded","severity":"critical"}
 {"code":"supervisor_unit_drift","severity":"critical"}
 ```

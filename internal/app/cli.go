@@ -7,9 +7,8 @@ import (
 )
 
 // Main runs one argv and returns the process exit code. Stdout carries only a
-// result. Every nonzero exit writes one JSON line to stderr; stdout is then
-// empty unless the command produced a result to go with the failure, such as
-// doctor findings or a partial apply.
+// successful result. Every nonzero exit leaves stdout empty and ends stderr with
+// one JSON error line, or with the complete envelope under --verbose.
 func (a *App) Main(args []string, stdout, stderr io.Writer) int {
 	request, err := a.Parse(args)
 	if err != nil {
@@ -43,7 +42,13 @@ func (a *App) Main(args []string, stdout, stderr io.Writer) int {
 		writeLine(stderr, tick)
 		envelope, exit = a.Run(request)
 	}
-	if envelope.OK || envelope.Result != nil {
+	// A failure never writes to stdout. The result it leaves behind, such as
+	// doctor findings or a partial apply, goes to stderr ahead of the error line.
+	document := stdout
+	if exit != contract.ExitOK {
+		document = stderr
+	}
+	if exit == contract.ExitOK || envelope.Result != nil || request.Verbose {
 		encode := contract.MarshalCompact
 		switch {
 		case request.Output == "text":
@@ -56,22 +61,16 @@ func (a *App) Main(args []string, stdout, stderr io.Writer) int {
 			return encodeFailure(stderr, envelope, err)
 		}
 		if request.Output == "text" {
-			_, _ = stdout.Write(data)
+			_, _ = document.Write(data)
 		} else {
-			writeLine(stdout, data)
+			writeLine(document, data)
 		}
 	}
-	if exit == contract.ExitOK {
-		return exit
+	// With --verbose the envelope already carries the whole error, so stderr
+	// stays one document.
+	if exit != contract.ExitOK && (!request.Verbose || request.Output == "text") {
+		writeLine(stderr, contract.ErrorLineFor(envelope, exit).Marshal())
 	}
-	line := contract.ErrorLineFor(envelope, exit).Marshal()
-	if request.Verbose && envelope.Result == nil {
-		// The complete error envelope, for the details the short line drops.
-		if line, err = contract.Marshal(envelope); err != nil {
-			return encodeFailure(stderr, envelope, err)
-		}
-	}
-	writeLine(stderr, line)
 	return exit
 }
 

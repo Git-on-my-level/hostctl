@@ -242,7 +242,7 @@ func runHostctl(binary, config string, input []byte, args ...string) (commandRes
 	if stdout.overflow || stderr.overflow {
 		return result, errors.New("command output exceeded fixture bound")
 	}
-	// A failure without a result writes its envelope to stderr.
+	// A failure writes its envelope to stderr.
 	document := result.Stdout
 	if len(document) == 0 {
 		document = result.Stderr

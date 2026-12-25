@@ -214,6 +214,34 @@ func TestErrorsAreOneStderrLine(t *testing.T) {
 	}
 }
 
+// TestFailuresWithAResultLeaveStdoutEmpty: the result still reaches the caller,
+// on the stderr line before the error line.
+func TestFailuresWithAResultLeaveStdoutEmpty(t *testing.T) {
+	hostID := "darwin:LIVE"
+	a := &App{Now: fixtureNow, Host: func() contract.Host { return contract.Host{ID: &hostID, Basis: "probe"} }}
+	lint := []string{"config", "lint", "--config", t.TempDir()}
+	out, errs, exit := cli(a, lint...)
+	document, last, _ := strings.Cut(errs, "\n")
+	if out != "" || exit != contract.ExitConfig {
+		t.Fatalf("exit=%d stdout=%q", exit, out)
+	}
+	if line := decodeErrorLine(t, last); line.Code != "config_lint_failed" {
+		t.Fatalf("last line: %+v", line)
+	}
+	if result := decodeObject(t, document+"\n")["result"].(map[string]any); len(result["diagnostics"].([]any)) == 0 {
+		t.Fatalf("diagnostics lost: %s", document)
+	}
+	out, errs, exit = cli(a, append(lint, "--verbose")...)
+	if object := decodeObject(t, errs); out != "" || exit != contract.ExitConfig || object["result"] == nil || object["request_id"] == nil {
+		t.Fatalf("--verbose: exit=%d stdout=%q stderr=%q", exit, out, errs)
+	}
+	out, errs, exit = cli(a, append(lint, "--output", "text")...)
+	lines := strings.SplitAfter(strings.TrimSuffix(errs, "\n"), "\n")
+	if out != "" || exit != contract.ExitConfig || !strings.Contains(errs, "config_file_missing") || decodeErrorLine(t, lines[len(lines)-1]+"\n").Code != "config_lint_failed" {
+		t.Fatalf("text: exit=%d stdout=%q stderr=%q", exit, out, errs)
+	}
+}
+
 func TestManagedFilesStatusListsOnlyExceptions(t *testing.T) {
 	const total = 68
 	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)

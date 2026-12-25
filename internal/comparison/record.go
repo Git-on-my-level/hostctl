@@ -222,7 +222,7 @@ func (e envelope) errorSummary() string {
 // hostctl runs one hostctl subcommand and decodes its envelope.
 func (r *Recorder) hostctl(args ...string) (CommandResult, envelope, error) {
 	// Evidence is the complete envelope. --verbose prints it on stdout, or on
-	// stderr when a failure has no result.
+	// stderr for a failure.
 	argv := append(append([]string{r.Recipe.HostctlBinary}, args...), "--verbose")
 	result := r.exec(ActorHostctl, argv, defaultCommandTimeout)
 	if result.Err != nil {

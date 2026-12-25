@@ -141,7 +141,7 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 
 			started := time.Now()
 			// --verbose prints the complete envelope: on stdout, or on stderr
-			// for a failure that has no result to print.
+			// for a failure.
 			stdout, stderr, exit := harnessRun(t, binary, home, tmp, append(append([]string{}, argv...), "--json", "--verbose"))
 			defaultOut, defaultErr, defaultExit := harnessRun(t, binary, home, tmp, append(append([]string{}, argv...), "--json"))
 			t.Logf("argv=%v exit=%d in %s", argv, exit, time.Since(started).Round(time.Millisecond))
@@ -156,11 +156,16 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 				if stderr != "" || defaultErr != "" {
 					t.Errorf("stderr must be empty on success, got %q and %q", stderr, defaultErr)
 				}
-			} else if line := harnessAssertErrorLine(t, label, defaultErr); line.WriteSent {
-				t.Errorf("read-only command reports write_sent: %+v", line)
-			}
-			if (defaultOut == "") != (stdout == "") {
-				t.Errorf("stdout presence depends on --verbose: %q and %q", defaultOut, stdout)
+			} else {
+				if stdout != "" || defaultOut != "" {
+					t.Errorf("a failure wrote to stdout: %q and %q", stdout, defaultOut)
+				}
+				// The error line is last; a result, if any, is the line before.
+				lines := strings.SplitAfter(strings.TrimSuffix(defaultErr, "\n"), "\n")
+				if line := harnessAssertErrorLine(t, label, lines[len(lines)-1]+"\n"); line.WriteSent {
+					t.Errorf("read-only command reports write_sent: %+v", line)
+				}
+				defaultOut = strings.Join(lines[:len(lines)-1], "")
 			}
 			if defaultOut != "" {
 				harnessAssertCompact(t, resultValidator, testCase.command, []byte(defaultOut), exit, testCase.variant)
@@ -180,8 +185,8 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
 				t.Fatalf("decode envelope: %v", err)
 			}
-			if exit != contract.ExitOK && envelope.Result == nil && defaultOut != "" {
-				t.Errorf("a failure without a result wrote to stdout: %q", defaultOut)
+			if (exit == contract.ExitOK || envelope.Result != nil) != (defaultOut != "") {
+				t.Errorf("result=%v but the default document is %q", envelope.Result, defaultOut)
 			}
 			if harnessSelfDescribing(testCase.command.name) {
 				harnessAssertCompact(t, resultValidator, testCase.command, []byte(stdout), exit, testCase.variant)

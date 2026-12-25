@@ -214,8 +214,9 @@ a wrapper:
   `warnings` and `next_actions`. Empty fields are left out; `--verbose`
   prints the complete envelope, and `--output text` prints plain lines.
 - A failure is one short JSON line on stderr: `code`, `message`, `retryable`,
-  `write_sent` and the `next` command to run. Stdout stays empty unless there
-  is a result to go with the failure, such as doctor findings.
+  `write_sent` and the `next` command to run. Stdout stays empty. If there is
+  a result to go with the failure, such as doctor findings, it is the stderr
+  line before.
 - `status` lists what needs attention and counts the rest. `--all` lists
   everything.
 - `next_actions` carries the exact `argv` of the sensible next command.

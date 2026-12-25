@@ -203,7 +203,7 @@ Global flags:
   --verbose            the complete envelope: provenance, nulls, error details
   --version, --help    identity, or help for the command before it
 
-Output goes to stdout. An error is one JSON line on stderr.
+Results go to stdout. A failure writes only to stderr, error line last.
 Exit: 0 ok, 1 usage, 2 refused, 3 partial, 4 config, 5 operational.
 Next: hostctl COMMAND --help, or hostctl help --all --json for the catalog.
 `

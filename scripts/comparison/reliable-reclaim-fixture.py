@@ -59,7 +59,7 @@ def git(path, *args, expected=(0,)):
 
 def hostctl(*args, expected=(0,)):
     p = run([BINARY, '--config', CONFIG, *args, '--output', 'json', '--verbose'], expected, 600)
-    e = json.loads(p.stdout or p.stderr)  # a failure without a result is on stderr
+    e = json.loads(p.stdout or p.stderr)  # a failure is on stderr
     assert SYNTHETIC.strip() not in p.stdout and SYNTHETIC.strip() not in p.stderr
     return p.returncode, e
 
