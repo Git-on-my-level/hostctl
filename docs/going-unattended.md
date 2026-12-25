@@ -2,7 +2,7 @@
 
 This guide starts from a fresh `hostctl storage init` and ends with storage
 cleanup running on a timer. It then shows how to remove the timer. Every
-command prints a JSON envelope, and `jq` picks out the parts shown here.
+command prints one line of JSON, and `jq` picks out the parts shown here.
 Outputs are trimmed, with the home directory shortened to `~`.
 
 The walk-through was run on macOS against a throwaway home directory.
@@ -119,7 +119,7 @@ jq '.classes["linked-worktrees"] |= (.eligibility = "auto" | .description |= sub
 ## 3. Publish claims once by hand
 
 ```text
-$ hostctl storage publish-claims --config ~/hostctl-host | jq -c '{ok, result: (.result | {published, ttl_seconds, coverage_roots, claims, observation}), warnings: [.warnings[].code]}'
+$ hostctl storage publish-claims --config ~/hostctl-host | jq -c '{ok, result: (.result | {published, ttl_seconds, coverage_roots, claims, observation}), warnings: [.warnings[]?.code]}'
 {"ok":true,"result":{"published":true,"ttl_seconds":180,"coverage_roots":["~/code"],"claims":[],"observation":{"listed":1364,"inspected":1003,"exited":7,"not_visible":354}},"warnings":["claims_processes_not_visible"]}
 ```
 
@@ -184,8 +184,8 @@ and `.timer` under `~/.config/systemd/user/`, with adapter
 scheduler. Without a `previous_authority` they are refused:
 
 ```text
-$ hostctl supervisor plan --operation cutover --config ~/hostctl-host | jq -c .errors
-[{"code":"supervisor_operation_invalid","message":"operation \"cutover\" needs supervisor.previous_authority; this prescription names no previous scheduler, so install and enable are the whole path","details":{}}]
+$ hostctl supervisor plan --operation cutover --config ~/hostctl-host
+{"code":"supervisor_operation_invalid","message":"operation \"cutover\" needs supervisor.previous_authority; this prescription names no previous scheduler, so install and enable are the whole path","retryable":false,"write_sent":false,"next":"hostctl supervisor plan --help"}
 ```
 
 After `enable`, each unit in the apply result's `units` should report

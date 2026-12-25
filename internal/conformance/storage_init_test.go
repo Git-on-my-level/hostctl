@@ -40,9 +40,12 @@ func TestRealBinaryStorageInitFlow(t *testing.T) {
 	}
 	run := func(argv ...string) (contract.Envelope, map[string]any, int) {
 		t.Helper()
-		stdout, stderr, exit := harnessRun(t, binary, home, tmp, argv)
-		if stderr != "" {
-			t.Fatalf("%v: stderr=%q", argv, stderr)
+		stdout, stderr, exit := harnessRun(t, binary, home, tmp, append(append([]string{}, argv...), "--verbose"))
+		if (exit == contract.ExitOK) != (stderr == "") {
+			t.Fatalf("%v: exit=%d stderr=%q", argv, exit, stderr)
+		}
+		if stdout == "" {
+			stdout = stderr
 		}
 		object := harnessAssertSingleJSONObject(t, argv[0], []byte(stdout))
 		var envelope contract.Envelope

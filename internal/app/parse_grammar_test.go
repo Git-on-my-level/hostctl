@@ -177,7 +177,7 @@ func flagArgs(grammar *parseGrammar, command, flag string) []string {
 	values := map[string]string{
 		"--config": "/cfg", "--require": "class_plan.status=supported", "--class": "cache", "--remote": "/r.git",
 		"--ref": "main", "--topic": "storage", "--code": "usage_error", "--plan": "/p.json", "--operation": "install",
-		"--acknowledgement": "/ack.json", "--owner": "agent", "--bytes": "1024", "--output": "json", "--root": "/code",
+		"--acknowledgement": "/ack.json", "--owner": "agent", "--bytes": "1024", "--output": "json", "--root": "/code", "--service": "api",
 	}
 	switch grammar.arity[flag] {
 	case aritySwitch:
@@ -216,7 +216,7 @@ func TestParseEnforcesContractFlagTable(t *testing.T) {
 			continue
 		}
 		for _, flag := range sortedKeys(grammar.arity) {
-			if flag == "--output" || flag == "--json" || grammar.required[name][flag] {
+			if flag == "--output" || flag == "--json" || flag == "--verbose" || flag == "--version" || grammar.required[name][flag] {
 				continue
 			}
 			full := append(append([]string{}, base...), flagArgs(grammar, name, flag)...)
@@ -298,51 +298,28 @@ func TestParseRefusalsNameTheContractCommands(t *testing.T) {
 	}
 }
 
-// TestUsageTextNamesEveryContractCommand holds the hand-grouped usage block to
-// the table: every command's words appear on its family's line, and every word
-// on a line belongs to a command of that family.
-func TestUsageTextNamesEveryContractCommand(t *testing.T) {
+// TestRootHelpNamesEveryContractCommand holds the root page's command list to
+// the table, in both directions.
+func TestRootHelpNamesEveryContractCommand(t *testing.T) {
 	table, _ := loadTestGrammar(t)
-	lines := map[string]map[string]bool{}
-	word := regexp.MustCompile(`[a-z][a-z-]*`)
-	for _, line := range strings.Split(usageText, "\n")[1:] {
-		family, body, ok := strings.Cut(strings.TrimSpace(line), ":")
-		if !ok {
-			continue
-		}
-		lines[family] = map[string]bool{}
-		for _, w := range word.FindAllString(body, -1) {
-			lines[family][w] = true
+	text, ok := HelpText(Request{Command: "help"})
+	if !ok {
+		t.Fatal("no root help")
+	}
+	_, body, _ := strings.Cut(text, "\nCommands:\n")
+	body, _, _ = strings.Cut(body, "\n\n")
+	got := map[string]bool{}
+	for _, line := range strings.Split(body, "\n") {
+		family, verbs, _ := strings.Cut(strings.TrimSpace(line), ":")
+		for _, verb := range strings.Split(verbs, "|") {
+			got[strings.TrimPrefix(family+" "+strings.TrimSpace(verb), "global ")] = true
 		}
 	}
-	used := map[string]map[string]bool{}
-	for _, name := range sortedKeys(table.Commands) {
-		argv := table.Commands[name].Argv
-		family := argv[0]
-		if len(argv) == 1 {
-			family = "global"
-		}
-		if lines[family] == nil {
-			t.Errorf("usage has no line for %s (command %s)", family, name)
-			continue
-		}
-		if used[family] == nil {
-			used[family] = map[string]bool{}
-		}
-		for _, w := range argv {
-			if !lines[family][w] {
-				t.Errorf("usage line %s does not name %q of %s", family, w, name)
-			}
-			used[family][w] = true
-		}
+	want := map[string]bool{}
+	for _, command := range table.Commands {
+		want[strings.Join(command.Argv, " ")] = true
 	}
-	for family, words := range lines {
-		for w := range words {
-			if !used[family][w] && w != "code" {
-				t.Errorf("usage line %s names %q, which no command in that family has", family, w)
-			}
-		}
-	}
+	compareSets(t, "root help commands", got, want)
 }
 
 func TestBuildParseGrammarRefusesAmbiguousTables(t *testing.T) {

@@ -97,10 +97,10 @@ test "$installer_hash" = %s
 if [ "$(uname -s)" = Darwin ]; then /usr/bin/codesign --verify --strict artifact; fi
 sh install.sh --binary "$PWD/artifact" --check >preflight.json
 sh install.sh --binary "$PWD/artifact" --plan >install-plan.txt
-./artifact version
+./artifact version --verbose
 ''' % (q(stage), q(args.sha256), q(args.installer_sha256))
     if activate:
-        script = script.replace('./artifact version', 'sh install.sh --binary "$PWD/artifact" >install-output.txt\n"$HOME/.local/bin/hostctl" version')
+        script = script.replace('./artifact version --verbose', 'sh install.sh --binary "$PWD/artifact" >install-output.txt\n"$HOME/.local/bin/hostctl" version --verbose')
     return script
 
 

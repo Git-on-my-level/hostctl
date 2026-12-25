@@ -17,7 +17,7 @@ import (
 var updateParseGolden = flag.Bool("update-parse-golden", false, "rewrite testdata/parse-characterization.golden from the current parser")
 
 // TestParseCharacterization pins Parse's observable behaviour — the Request it
-// returns or the exact usage text it fails with — over a corpus generated from
+// returns or the exact message it fails with — over a corpus generated from
 // command-contract.json: every command, every declared and undeclared flag in
 // several positions, missing and empty values, duplicates, global flags before,
 // between and after the command words, pairs of flags on a representative
@@ -36,14 +36,6 @@ func TestParseCharacterization(t *testing.T) {
 	a := &App{}
 	corpus := parseCharacterizationCorpus(table)
 
-	// The usage block is identical in every argv parse failure. The golden
-	// pins it verbatim once, on the bare-argv line, and abbreviates it after.
-	_, bareErr := a.Parse([]string{})
-	if bareErr == nil {
-		t.Fatal("bare argv parsed")
-	}
-	usage := strings.TrimSuffix(bareErr.Error(), grammarHint(nil))
-
 	var results []parseOutcome
 	seen := map[string]bool{}
 	for _, argv := range corpus {
@@ -54,12 +46,12 @@ func TestParseCharacterization(t *testing.T) {
 		seen[key] = true
 		request, err := a.Parse(argv)
 		if err != nil {
-			results = append(results, parseOutcome{argv: key, outcome: "ERR " + mustJSON(t, strings.ReplaceAll(err.Error(), usage, "<usage>"))})
+			results = append(results, parseOutcome{argv: key, outcome: "ERR " + mustJSON(t, err.Error())})
 			continue
 		}
 		results = append(results, parseOutcome{argv: key, outcome: "OK " + renderRequest(request)})
 	}
-	got := encodeParseGolden(mustJSON(t, usage), results)
+	got := encodeParseGolden(results)
 
 	path := filepath.Join("testdata", "parse-characterization.golden")
 	if *updateParseGolden {
@@ -75,12 +67,9 @@ func TestParseCharacterization(t *testing.T) {
 	if bytes.Equal(data, got) {
 		return
 	}
-	wantUsage, want, err := decodeParseGolden(data)
+	want, err := decodeParseGolden(data)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if wantUsage != mustJSON(t, usage) {
-		t.Errorf("usage text changed\n want: %s\n  got: %s", wantUsage, mustJSON(t, usage))
 	}
 	wantByArgv := map[string]string{}
 	for _, result := range want {
@@ -148,12 +137,11 @@ type parseOutcome struct {
 	outcome string
 }
 
-// encodeParseGolden writes the usage block, then each distinct error message
+// encodeParseGolden writes each distinct error message
 // once as "E<n> <json>", then one "<argv>\t<OK request | E<n>>" line per case.
 // Interning the messages keeps the file small enough to review.
-func encodeParseGolden(usage string, results []parseOutcome) []byte {
+func encodeParseGolden(results []parseOutcome) []byte {
 	var out bytes.Buffer
-	fmt.Fprintf(&out, "usage %s\n", usage)
 	index := map[string]int{}
 	var messages []string
 	for _, result := range results {
@@ -177,8 +165,7 @@ func encodeParseGolden(usage string, results []parseOutcome) []byte {
 	return out.Bytes()
 }
 
-func decodeParseGolden(data []byte) (string, []parseOutcome, error) {
-	var usage string
+func decodeParseGolden(data []byte) ([]parseOutcome, error) {
 	messages := map[string]string{}
 	var results []parseOutcome
 	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
@@ -190,16 +177,12 @@ func decodeParseGolden(data []byte) (string, []parseOutcome, error) {
 			continue
 		}
 		head, rest, _ := strings.Cut(line, " ")
-		if head == "usage" {
-			usage = rest
-			continue
-		}
 		if !strings.HasPrefix(head, "E") {
-			return "", nil, fmt.Errorf("malformed golden line %q", line)
+			return nil, fmt.Errorf("malformed golden line %q", line)
 		}
 		messages[head] = rest
 	}
-	return usage, results, nil
+	return results, nil
 }
 
 // argvKey renders argv readably and unambiguously: bare tokens stay bare, and
@@ -265,13 +248,15 @@ func parseCharacterizationCorpus(table contractTable) [][]string {
 		{"--operation", "install"}, {"--matched-set"}, {"--acknowledgement", "/ack.json"}, {"--owner", "agent"},
 		{"--bytes", "1024"}, {"--bytes", "0"}, {"--bytes", "-5"}, {"--bytes", "ten"}, {"--overwrite"}, {"--attended"},
 		{"--help"}, {"-h"}, {"--bogus"}, {"-x"}, {"--ref", "apply"}, {"--class", "reverse"}, {"--root", "/code"},
+		{"--all"}, {"--service", "api"}, {"--verbose"}, {"--version"},
 	}
 	flags := []string{
 		"--config", "--output", "--json", "--require", "--class", "--remote", "--ref", "--topic", "--code", "--plan",
 		"--dry-run", "--operation", "--matched-set", "--acknowledgement", "--owner", "--bytes", "--overwrite",
 		"--attended", "--help", "-h", "--bogus", "--root",
+		"--all", "--service", "--verbose", "--version",
 	}
-	valueFlags := []string{"--config", "--output", "--require", "--class", "--remote", "--ref", "--topic", "--code", "--plan", "--operation", "--acknowledgement", "--owner", "--bytes", "--root"}
+	valueFlags := []string{"--config", "--output", "--require", "--class", "--remote", "--ref", "--topic", "--code", "--plan", "--operation", "--acknowledgement", "--owner", "--bytes", "--root", "--service"}
 	globals := []item{{"--config", "/cfg"}, {"--output", "text"}, {"--json"}, {"--output", "json", "--json"}, {"--json", "--output", "text"}, {"--output", "text", "--json"}}
 	requiredValue := map[string][]string{
 		"--owner": {"--owner", "agent"}, "--bytes": {"--bytes", "1024"}, "--remote": {"--remote", "/r.git"},
@@ -306,9 +291,7 @@ func parseCharacterizationCorpus(table contractTable) [][]string {
 		if len(argv) > 1 {
 			corpus = append(corpus, argv[:len(argv)-1], cat(argv[:len(argv)-1], required), argv[1:], cat(argv[1:], argv[:1], required))
 		}
-		for _, alias := range command.Aliases {
-			corpus = append(corpus, alias.Argv, cat(alias.Argv, []string{"--topic", "x"}), cat([]string{"--config", "/cfg"}, alias.Argv), cat(alias.Argv, []string{"extra"}))
-		}
+		corpus = append(corpus, cat([]string{"help"}, argv), cat([]string{"help"}, argv, []string{"--json"}), cat([]string{"help"}, argv, []string{"extra"}))
 		for _, it := range items {
 			corpus = append(corpus, cat(argv, required, it), cat(argv, required, it, it), cat(argv, it))
 		}

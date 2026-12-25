@@ -222,6 +222,12 @@ type Request struct {
 	// Roots are the repeatable `--root DIR` arguments of `storage init`: the
 	// directories that hold git checkouts and linked worktrees.
 	Roots []string
+	// All asks a status command for every row, or help for every command.
+	All bool
+	// Service narrows `services status` to one reference, in full detail.
+	Service string
+	// Verbose prints the complete envelope, and version's full provenance.
+	Verbose bool
 }
 
 // Run dispatches the request, preserves explicit follow-up selections, and
@@ -295,6 +301,19 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 		a.ManagedFilesExclusiveLock = defaultManagedFilesExclusiveLock
 	}
 	now := a.Now()
+	// These answer from the binary alone: they probe no host and read no config.
+	bare := contract.NewEnvelope(request.Command, now, contract.Host{Basis: "unknown"}, contract.Config{})
+	switch request.Command {
+	case "version":
+		bare.Result = versionResult(request.Verbose)
+		return bare, contract.ExitOK
+	case "help":
+		return runHelp(request, bare)
+	case "explain":
+		return runExplain(request, bare)
+	case "schema":
+		return runSchema(bare)
+	}
 	hostIdentity := a.Host()
 	if strings.HasPrefix(request.Command, "config.source.") {
 		return a.runConfigSource(request, hostIdentity, now)
@@ -303,30 +322,12 @@ func (a *App) run(request Request) (contract.Envelope, int) {
 	envelope := contract.NewEnvelope(request.Command, now, hostIdentity, source.Identity)
 	envelope.Warnings = append(envelope.Warnings, sourceStatus.Warnings...)
 	switch request.Command {
-	case "version":
-		envelope.Result = versionResult()
-		return envelope, contract.ExitOK
-	case "help":
-		return runHelp(request, envelope)
-	case "explain":
-		return runExplain(request, envelope)
 	case "doctor":
 		return a.runDoctor(request, envelope)
 	case "install.check":
 		return a.runInstallCheck(request, source, envelope)
 	case "config.lint":
 		return runConfigLint(request, envelope, now)
-	case "schema":
-		entries, err := schema.List()
-		if err != nil {
-			return envelope, envelope.Fail(contract.ExitOperational, "schema_bundle_unavailable", "bundled schemas could not be read", map[string]any{"error": err.Error()})
-		}
-		envelope.Result = map[string]any{
-			"schemas":                  entries,
-			"accepted_schema_versions": map[string]any{"storage": config.AcceptedStorageSchemaVersions(), "secrets": []string{secretconfig.SchemaVersion}, "packages": []string{packageconfig.SchemaVersion}, "managed-files": []string{managedconfig.SchemaVersion}, "services": []string{serviceconfig.SchemaVersion}, "workspace": []string{"1.0"}, "host": []string{"1.0"}},
-			"exit_codes":               exitTable(),
-		}
-		return envelope, contract.ExitOK
 	case "context":
 		executable, _ := os.Executable()
 		envelope.Result = map[string]any{
@@ -710,6 +711,9 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 		result["growth_history"] = history
 		for _, item := range findings {
 			envelope.Warnings = append(envelope.Warnings, contract.Warn(item.Code, item.Message, item.Evidence))
+		}
+		if !request.All {
+			summarizeStorageStatus(result)
 		}
 		envelope.Result = result
 		return envelope, contract.ExitOK
@@ -1343,8 +1347,35 @@ func gibBytes(gib float64) int64 { return int64(gib * float64(uint64(1)<<30)) }
 func exitTable() map[string]int {
 	return map[string]int{"success": 0, "usage": 1, "refusal": 2, "partial": 3, "config": 4, "operational": 5}
 }
-func versionResult() map[string]any {
-	return map[string]any{"provenance": provenance(), "version": Version, "schema_version": contract.SchemaVersion, "go_version": runtime.Version(), "native_keychain": darwinkeychain.NativeAvailable, "target": runtime.GOOS + "/" + runtime.GOARCH, "exit_codes": exitTable()}
+
+// versionResult is the short identity by default. The full form adds the
+// artifact digest, toolchain and exit-code table that release tooling verifies.
+func versionResult(verbose bool) map[string]any {
+	if verbose {
+		return map[string]any{"provenance": provenance(), "version": Version, "schema_version": contract.SchemaVersion, "go_version": runtime.Version(), "native_keychain": darwinkeychain.NativeAvailable, "target": runtime.GOOS + "/" + runtime.GOARCH, "exit_codes": exitTable()}
+	}
+	result := map[string]any{"version": Version, "target": runtime.GOOS + "/" + runtime.GOARCH}
+	source := buildSource()
+	if source.Revision != nil {
+		result["revision"] = (*source.Revision)[:min(12, len(*source.Revision))]
+	}
+	if source.Modified != nil {
+		result["modified"] = *source.Modified
+	}
+	return result
+}
+
+func runSchema(envelope contract.Envelope) (contract.Envelope, int) {
+	entries, err := schema.List()
+	if err != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "schema_bundle_unavailable", "bundled schemas could not be read", map[string]any{"error": err.Error()})
+	}
+	envelope.Result = map[string]any{
+		"schemas":                  entries,
+		"accepted_schema_versions": map[string]any{"storage": config.AcceptedStorageSchemaVersions(), "secrets": []string{secretconfig.SchemaVersion}, "packages": []string{packageconfig.SchemaVersion}, "managed-files": []string{managedconfig.SchemaVersion}, "services": []string{serviceconfig.SchemaVersion}, "workspace": []string{"1.0"}, "host": []string{"1.0"}},
+		"exit_codes":               exitTable(),
+	}
+	return envelope, contract.ExitOK
 }
 
 // ----------------------------------------------------------- self-description
@@ -1363,30 +1394,25 @@ type contractTable struct {
 	Commands         map[string]tableCommand `json:"commands"`
 }
 
-type helpAlias struct {
-	Argv  []string `json:"argv"`
-	Topic string   `json:"topic"`
-}
-
 type tableCommand struct {
-	Aliases []helpAlias `json:"aliases,omitempty"`
-	Argv    []string    `json:"argv"`
-	Flags   []string    `json:"flags"`
+	Summary string   `json:"summary"`
+	Argv    []string `json:"argv"`
+	Flags   []string `json:"flags,omitempty"`
 	// FlagArity is set only for a command that lists a flag the table marks
 	// per_command, and states that flag's arity for this command.
 	FlagArity           map[string]string `json:"flag_arity,omitempty"`
-	RequiredFlags       []string          `json:"required_flags"`
+	RequiredFlags       []string          `json:"required_flags,omitempty"`
 	SideEffectClass     string            `json:"side_effect_class"`
-	PlanSideEffectClass *string           `json:"plan_flag_side_effect_class"`
+	PlanSideEffectClass *string           `json:"plan_flag_side_effect_class,omitempty"`
 	// DryRunSideEffectClass and DryRunResultSchema are the `--dry-run` variant of
 	// the same declaration: `storage apply` is a local operational write, and its
 	// dry run is read-only and has its own result schema.
-	DryRunSideEffectClass *string `json:"dry_run_flag_side_effect_class"`
+	DryRunSideEffectClass *string `json:"dry_run_flag_side_effect_class,omitempty"`
 	RequiresReadyConfig   bool    `json:"requires_ready_config"`
 	AllowedExits          []int   `json:"allowed_exits"`
-	ResultSchema          *string `json:"result_schema"`
-	PlanResultSchema      *string `json:"plan_flag_result_schema"`
-	DryRunResultSchema    *string `json:"dry_run_flag_result_schema"`
+	ResultSchema          *string `json:"result_schema,omitempty"`
+	PlanResultSchema      *string `json:"plan_flag_result_schema,omitempty"`
+	DryRunResultSchema    *string `json:"dry_run_flag_result_schema,omitempty"`
 }
 
 type helpCommand struct {
@@ -1407,47 +1433,6 @@ func loadContractTable() (contractTable, error) {
 		return table, fmt.Errorf("bundled command contract declares no commands")
 	}
 	return table, nil
-}
-
-func runHelp(request Request, envelope contract.Envelope) (contract.Envelope, int) {
-	table, err := loadContractTable()
-	if err != nil {
-		return envelope, envelope.Fail(contract.ExitOperational, "schema_bundle_unavailable", "the bundled command contract could not be read", map[string]any{"error": err.Error()})
-	}
-	names := sortedNames(table.Commands)
-	if request.Topic != "" {
-		selected := []string{}
-		for _, name := range names {
-			if name == request.Topic || strings.HasPrefix(name, request.Topic+".") {
-				selected = append(selected, name)
-			}
-		}
-		if len(selected) == 0 {
-			return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "unknown help topic", map[string]any{"topic": request.Topic, "known_topics": names})
-		}
-		names = selected
-	}
-
-	commands := make([]helpCommand, 0, len(names))
-	for _, name := range names {
-		entry := table.Commands[name]
-		entry.Argv = nonNilStrings(entry.Argv)
-		entry.Flags = nonNilStrings(entry.Flags)
-		entry.RequiredFlags = nonNilStrings(entry.RequiredFlags)
-		commands = append(commands, helpCommand{Name: name, tableCommand: entry})
-	}
-	envelope.Result = map[string]any{
-		"contract_schema_version": table.SchemaVersion,
-		"topic":                   nullableString(request.Topic),
-		"commands":                commands,
-		"global_flags":            nonNilStrings(table.GlobalFlags),
-		"flag_arity":              table.FlagArity,
-		"exit_codes":              exitTable(),
-		"argv_parse_failure":      table.ArgvParseFailure,
-		"output_text":             table.OutputText,
-	}
-	nextContext(&envelope)
-	return envelope, contract.ExitOK
 }
 
 type codeRegistry struct {
@@ -1502,13 +1487,7 @@ func runExplain(request Request, envelope contract.Envelope) (contract.Envelope,
 	}
 	entry, known := registry.Codes[request.Code]
 	if !known {
-		// Deliberately says nothing about the argument beyond the fact that it is
-		// not a registered code: an unknown --code is a caller mistake, not a host
-		// condition, and the registry is enumerable through `hostctl help`.
-		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "the requested code is not in the hostctl code registry", map[string]any{
-			"registered_code_count": len(registry.Codes),
-			"next":                  []string{"hostctl", "help"},
-		})
+		return envelope, envelope.Fail(contract.ExitUsage, "usage_error", "the requested code is not in the hostctl code registry", map[string]any{"code": request.Code})
 	}
 	kinds, err := entry.kinds()
 	if err != nil {
@@ -1538,7 +1517,10 @@ func runConfigLint(request Request, envelope contract.Envelope, now time.Time) (
 		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
 	}
 	if len(report.Diagnostics) != 0 {
-		return envelope, envelope.Fail(contract.ExitConfig, "config_lint_failed", "host prescriptions did not pass off-host validation", map[string]any{"directory": request.ConfigPath, "diagnostics": report.Diagnostics, "documents": report.Documents})
+		exit := envelope.Fail(contract.ExitConfig, "config_lint_failed", "host prescriptions did not pass off-host validation", map[string]any{"directory": request.ConfigPath, "diagnostic_count": len(report.Diagnostics)})
+		// The diagnostics are what was asked for, so they are the result.
+		envelope.Result = map[string]any{"directory": request.ConfigPath, "diagnostics": report.Diagnostics, "documents": report.Documents}
+		return envelope, exit
 	}
 	if len(report.Warnings) != 0 {
 		envelope.Warnings = append(envelope.Warnings, contract.Message{Code: "config_lint_warnings", Message: "host prescriptions are valid as documents but carry lint warnings", Details: map[string]any{"warnings": report.Warnings}})
@@ -1668,8 +1650,12 @@ func (a *App) Parse(args []string) (Request, error) {
 	if err != nil {
 		return Request{}, fmt.Errorf("the bundled command contract could not be read: %v", err)
 	}
+	if asksForHelp(args) {
+		return grammar.helpRequest(args)
+	}
 	request := Request{Output: "json"}
 	var positionals []string
+	versionFlag := false
 	// `--plan` is two different flags in the normative table: a boolean dry-run
 	// switch for `config source init|update`, and the mandatory path of the
 	// frozen plan artifact for `storage apply` (SPEC §5, which forbids a digest,
@@ -1811,13 +1797,30 @@ func (a *App) Parse(args []string) (Request, error) {
 				return Request{}, fmt.Errorf("--root requires one directory")
 			}
 			request.Roots = append(request.Roots, value)
+		case "--all":
+			request.All = true
+		case "--service":
+			if !hasValue || value == "" || request.Service != "" {
+				return Request{}, fmt.Errorf("--service requires exactly one service name")
+			}
+			request.Service = value
+		case "--verbose":
+			request.Verbose = true
+		case "--version":
+			versionFlag = true
 		default:
 			// The table declares a flag this parser has no field for. A test
 			// keeps the two in step; at run time the argv is refused.
 			return Request{}, fmt.Errorf("flag %s is declared by the command contract but not implemented", flag)
 		}
 	}
-	if topic, ok := positionalHelpTopic(positionals); ok {
+	if versionFlag {
+		if len(positionals) != 0 {
+			return Request{}, fmt.Errorf("--version stands alone and takes no command")
+		}
+		positionals = []string{"version"}
+	}
+	if topic, ok := grammar.positionalHelpTopic(positionals); ok {
 		if request.Topic != "" {
 			return Request{}, fmt.Errorf("help accepts one positional topic or --topic, not both")
 		}
@@ -1827,45 +1830,10 @@ func (a *App) Parse(args []string) (Request, error) {
 
 	command, ok := grammar.command(positionals)
 	if !ok {
-		// Bare `hostctl`, `hostctl --help` and `hostctl -h` all land here: the
-		// parse-failure contract (usage on stderr, empty stdout, exit 1) is the
-		// documented no-envelope exception, and `hostctl help` is its structured
-		// counterpart.
-		// Bracketed subsystem groups: the flat single-line form read as though
-		// every verb after a subsystem name were a top-level verb of its own,
-		// which is how `hostctl doctor` came to look like a typo for something
-		// that did not exist. `doctor` really is a top-level verb now, and the
-		// per-subsystem verbs are grouped under the subsystem they belong to.
-		rejected := ""
-		var unknownFlag string
-		var commandWords []string
-		for _, tok := range positionals {
-			if strings.HasPrefix(tok, "-") {
-				if tok != "--help" && tok != "-h" && unknownFlag == "" {
-					unknownFlag = tok
-				}
-				continue
-			}
-			commandWords = append(commandWords, tok)
-		}
-		switch {
-		case unknownFlag != "":
-			if len(commandWords) > 0 && commandWords[0] == "secrets" {
-				// Never echo unrecognized flag-shaped tokens after `secrets`,
-				// which could be a secret value starting with `-`.
-				rejected = "unknown flag for secrets command\n"
-			} else {
-				rejected = "unknown flag " + strconv.Quote(unknownFlag) + "\n"
-			}
-		case len(commandWords) > 0:
-			// Never echo stray trailing arguments after `secrets <verb>`, which
-			// might be a secret value passed on argv by mistake instead of stdin.
-			if commandWords[0] == "secrets" && len(commandWords) > 2 {
-				commandWords = commandWords[:2]
-			}
-			rejected = "unknown command " + strconv.Quote(strings.Join(commandWords, " ")) + "\n"
-		}
-		return Request{}, fmt.Errorf("%s", rejected+usageText+grammarHint(positionals))
+		return Request{}, unknownCommand(positionals)
+	}
+	if command == "help" && !outputSet && !jsonSet {
+		request.Output = "text"
 	}
 	request.Command = command
 	// words is the command as the user typed it, for refusals.
@@ -1971,6 +1939,12 @@ func (a *App) Parse(args []string) (Request, error) {
 	if request.ConfigPath != "" && strings.HasPrefix(command, "config.source.") {
 		return Request{}, fmt.Errorf("--config is not valid for config source commands")
 	}
+	if request.All && !grammar.allows(command, "--all") {
+		return Request{}, fmt.Errorf("--all is valid only for help, storage status, secrets status, packages status, managed-files status, or services status")
+	}
+	if request.Service != "" && !grammar.allows(command, "--service") {
+		return Request{}, fmt.Errorf("--service is valid only for services status")
+	}
 	if request.Topic != "" && !grammar.allows(command, "--topic") {
 		return Request{}, fmt.Errorf("--topic is valid only for help")
 	}
@@ -1987,21 +1961,3 @@ func (a *App) Parse(args []string) (Request, error) {
 	}
 	return request, nil
 }
-
-// usageText is the argv parse-failure usage block (SPEC §8). It groups each
-// subsystem's verbs under that subsystem; a test holds it to the command
-// table so a command cannot be added to one and not the other.
-const usageText = "usage: hostctl [--config DIR] [--output json|text] <command>\n" +
-	"  global:        help | explain --code CODE | context | schema | version | doctor\n" +
-	"  install:       install check\n" +
-	"  capabilities:  capabilities {storage | supervisor | secrets | packages | managed-files | services}\n" +
-	"  storage:       storage {status | init | inventory | doctor | plan | apply | auto | judge | publish-claims | review | activity | census | preview}\n" +
-	"  secrets:       secrets {status | inventory | doctor | set | resolve}\n" +
-	"  packages:      packages {status | inventory | doctor}\n" +
-	"  managed-files: managed-files {status | inventory | doctor | plan | apply | reverse}\n" +
-	"  services:      services {status | inventory | doctor}\n" +
-	"  workspace:     workspace {status | acquire | renew | release}\n" +
-	"  supervisor:    supervisor {plan | apply}\n" +
-	"  config:        config lint | config source {status | init | update | schedule {plan | apply}}\n" +
-	"\n" +
-	"`doctor` alone fans out to every subsystem's read-only doctor on this host."

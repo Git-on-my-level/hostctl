@@ -221,14 +221,20 @@ func (e envelope) errorSummary() string {
 
 // hostctl runs one hostctl subcommand and decodes its envelope.
 func (r *Recorder) hostctl(args ...string) (CommandResult, envelope, error) {
-	argv := append([]string{r.Recipe.HostctlBinary}, args...)
+	// Evidence is the complete envelope. --verbose prints it on stdout, or on
+	// stderr when a failure has no result.
+	argv := append(append([]string{r.Recipe.HostctlBinary}, args...), "--verbose")
 	result := r.exec(ActorHostctl, argv, defaultCommandTimeout)
 	if result.Err != nil {
 		return result, envelope{}, fmt.Errorf("run %s: %w", strings.Join(argv, " "), result.Err)
 	}
 	var decoded envelope
-	if err := json.Unmarshal(result.Stdout, &decoded); err != nil {
-		return result, envelope{}, fmt.Errorf("%s: stdout is not a hostctl envelope: %w", strings.Join(argv, " "), err)
+	document := result.Stdout
+	if len(document) == 0 {
+		document = result.Stderr
+	}
+	if err := json.Unmarshal(document, &decoded); err != nil {
+		return result, envelope{}, fmt.Errorf("%s: output is not a hostctl envelope: %w", strings.Join(argv, " "), err)
 	}
 	if result.ExitCode != 0 || !decoded.OK {
 		return result, decoded, fmt.Errorf("%s exited %d (ok=%t): %s",
@@ -679,6 +685,10 @@ func (r *Recorder) recordStatus(status StatusStep) ([]Field, []string) {
 
 	r.progress("comparing host status (%d fields)", len(status.Fields))
 	arguments := append(append([]string{}, status.HostctlCommand...), "--config", r.Recipe.ConfigPath)
+	if command := status.HostctlCommand; len(command) == 2 && command[1] == "status" && command[0] != "workspace" {
+		// A class status lists only exceptions by default; compare every row.
+		arguments = append(arguments, "--all")
+	}
 	_, statusEnvelope, err := r.hostctl(arguments...)
 	if err != nil {
 		reason := err.Error()

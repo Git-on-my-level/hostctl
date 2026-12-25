@@ -1788,10 +1788,20 @@
       "meaning": "An installed hostctl-owned supervisor artifact differs from the pure derived result.",
       "remediation": "Review a supervisor install plan and apply it explicitly."
     },
+    "output_encode_failed": {
+      "kind": "error",
+      "meaning": "The command ran, but its output could not be encoded, so its result was not printed.",
+      "remediation": "For a command that can write, inspect the host before running it again: `hostctl context`."
+    },
+    "service_reference_unknown": {
+      "kind": "error",
+      "meaning": "`services status --service` named a reference the services prescription does not contain.",
+      "remediation": "Run `hostctl services status --all` to see the prescribed names."
+    },
     "usage_error": {
       "kind": "error",
-      "meaning": "The requested command is not implemented in this build.",
-      "remediation": "Run `hostctl version` and `hostctl schema` to see the commands and exit codes this build supports."
+      "meaning": "The argv names no command, flag or value this build accepts. Nothing ran.",
+      "remediation": "Run the command in the error line's next member, or `hostctl --help`."
     },
     "config_identity_invalid": {
       "kind": "config_diagnostic",

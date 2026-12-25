@@ -5,14 +5,19 @@
   "additionalProperties": false,
   "required": [
     "version",
-    "schema_version",
-    "go_version",
-    "target",
-    "exit_codes"
+    "target"
   ],
   "properties": {
     "version": {
       "type": "string"
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Abbreviated source revision in the default form; --verbose carries it whole under provenance."
+    },
+    "modified": {
+      "type": "boolean"
     },
     "schema_version": {
       "const": "1.0"
@@ -67,11 +72,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "revision",
-        "modified",
         "source",
         "artifact_path",
-        "artifact_sha256",
         "artifact_assurance",
         "artifact_constraint"
       ],

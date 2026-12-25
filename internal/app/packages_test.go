@@ -50,7 +50,7 @@ func TestPackagesStatusAndDoctorProjectOneCompleteSnapshot(t *testing.T) {
 	a := &App{Now: func() time.Time { return now }, Packages: adapter}
 
 	envelope := contract.NewEnvelope("packages.status", now, contract.Host{ID: &hostID, Basis: "probe"}, source.Identity)
-	envelope, exit := a.runPackages(Request{Command: "packages.status", ConfigPath: root}, source, envelope)
+	envelope, exit := a.runPackages(Request{Command: "packages.status", All: true, ConfigPath: root}, source, envelope)
 	if exit != contract.ExitOK || !envelope.OK {
 		t.Fatalf("status exit=%d envelope=%+v", exit, envelope)
 	}

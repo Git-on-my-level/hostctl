@@ -1,7 +1,6 @@
 package contract
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -117,28 +116,14 @@ func UUID() string {
 	return fmt.Sprintf("%s-%s-%s-%s-%s", s[:8], s[8:12], s[12:16], s[16:20], s[20:])
 }
 
+// Marshal encodes the complete envelope, nulls and empty members included. It
+// is what --verbose prints; MarshalCompact is the default. A self-describing
+// command has no host, config or observation time to complete it with.
 func Marshal(e Envelope) ([]byte, error) {
+	if selfDescribing(e.Command) {
+		return MarshalCompact(e)
+	}
 	return json.Marshal(e)
-}
-
-func MarshalText(e Envelope) ([]byte, error) {
-	var out bytes.Buffer
-	fields := []struct {
-		name  string
-		value any
-	}{
-		{"schema_version", e.SchemaVersion}, {"command", e.Command}, {"request_id", e.RequestID}, {"generated_at", e.GeneratedAt},
-		{"host", e.Host}, {"config", e.Config}, {"side_effect_class", e.SideEffectClass}, {"ok", e.OK}, {"result", e.Result},
-		{"warnings", e.Warnings}, {"errors", e.Errors}, {"next_actions", e.NextActions}, {"limits", e.Limits},
-	}
-	for _, field := range fields {
-		encoded, err := json.Marshal(field.value)
-		if err != nil {
-			return nil, err
-		}
-		fmt.Fprintf(&out, "%s: %s\n", field.name, encoded)
-	}
-	return out.Bytes(), nil
 }
 
 func ConfigStateDetails(config Config) map[string]any {

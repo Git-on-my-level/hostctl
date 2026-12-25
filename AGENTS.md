@@ -124,8 +124,10 @@ contract, not the code — update the normative document and the gate together.
   by `TestEnvelopeConformanceMatrix` in `internal/conformance`.
 - **Read-only commands mutate nothing**: `TestRealBinaryReadOnlyCommandsMutateNothing`
   runs the real binary in a sandbox and fails on any created, removed, or
-  changed path. `TestRealBinaryParseFailureEmitsUsageOnly` pins the argv
-  parse-failure exception (usage on stderr, empty stdout, exit 1).
+  changed path. `TestRealBinaryParseFailureEmitsOneErrorLine` pins argv parse
+  failure (one JSON error line on stderr, empty stdout, exit 1), and
+  `TestHelpIsPlainTextOnStdoutAndTouchesNothing` in `internal/app` pins help
+  (plain text on stdout, exit 0, nothing run).
 - **Every emitted code is registered** in `internal/schema/json/codes.json`
   with meaning and remediation, both directions, via
   `TestCodeRegistryIsExhaustive` in `internal/conformance`. New dynamic code

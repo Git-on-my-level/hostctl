@@ -87,7 +87,7 @@ Division of labour with the surrounding roles:
 | [`agentctl`](https://github.com/Git-on-my-level/agentctl) | delegates and observes agent work on a host | yes, on agent executions |
 | `machine-config-<host>` | this host's desired state | data only |
 
-A fleet observer SHOULD consume `hostctl <class> status --output json` instead
+A fleet observer SHOULD consume `hostctl <class> status --all` instead
 of grepping host config files. Replacing inference with a typed read is the
 main reason `hostctl` earns its existence beyond any single host.
 
@@ -760,10 +760,31 @@ verdict has nothing to assert and exits `4`; it is never `0`.
 
 ## 8. Output and failure contract
 
-Stdout contains exactly one JSON document by default, including on failure.
-Diagnostics that cannot be represented because argument parsing failed go to
-stderr; otherwise stderr is empty. `--output text` changes presentation, not
-meaning or exit status. The normative envelope is:
+Stdout carries results and nothing else: one line holding one JSON document by
+default. A command that fails without a result writes nothing to stdout. A
+command that fails with one, such as doctor findings, a partial apply or lint
+diagnostics, prints the document on stdout and the error on stderr.
+
+Every nonzero exit writes one JSON line of at most 300 bytes to stderr, parse
+failures included, as the last line there:
+
+```json
+{"code":"config_not_ready","message":"... (state=absent)","retryable":false,
+ "write_sent":false,"next":"hostctl explain --code config_not_ready"}
+```
+
+`message` names what was wrong and is cut visibly when it would not fit; it never
+repeats a word that may be a secret value. `next` is one command that parses.
+`retryable` is true only for contention, a deadline or a race, where the same
+command can succeed with nothing changed. `write_sent` is false only when
+nothing can have been written. On success stderr is empty, except for commands
+documented as streaming progress there.
+
+`--output text` renders the same result as short plain lines instead of JSON; it
+changes presentation, not meaning or exit status. `--output json`, which `--json`
+abbreviates, is the default. Both are accepted at any position.
+
+The complete normative envelope, which `--verbose` prints, is:
 
 ```json
 {"schema_version":"1.0","command":"storage.status","request_id":"...",
@@ -774,18 +795,48 @@ meaning or exit status. The normative envelope is:
  "limits":{"limited":false,"reason":null}}
 ```
 
+With `--verbose`, a failure without a result prints that envelope on stderr in
+place of the short line. The default document is the same envelope with these
+members left out, and nothing else changed:
+
+- `null` and empty envelope members, and empty `details`. `limits.limited` is
+  always present.
+- For a successful class `status` with a `ready` config: `host`, `request_id`,
+  and every `config` member but `state`. `generated_at` stays, so freshness is
+  always stated. A config that is not `ready` is reported whole.
+- `null` members of results that only observe: context, doctor, status,
+  inventory, capabilities, census, preview, lint and install admission. Frozen
+  plans, review sheets, activity receipts and the results of commands that can
+  write keep every member, because callers save them and hand them back.
+
+An empty array inside a result is always printed: it means "looked and found
+none", which an absent member does not.
+
+`version`, `help`, `schema` and `explain` answer from the binary alone. They read
+no host fact, clock or config, and their document has only `schema_version`,
+`command`, `ok`, `result` and `errors`, with or without `--verbose`.
+
+A class `status` lists exceptions first. By default it prints `counts`, the rows
+that need attention, and `healthy_omitted`, the number of rows left out; `total`
+and every nonzero count are stated. `--all` prints every row and every count.
+`secrets status` states `assurance` once per backing, and a row carries its own
+only where it differs. `services status` leaves inspection and recovery argv to
+`--service NAME` and `--all`. `storage status` leaves out device evidence and
+per-class trends, and counts the trends in `class_trends_omitted`.
+
 `warnings`, `errors`, and `next_actions` are arrays of objects with stable
 `code`, human-readable `message`, and structured `details`; consumers MUST use
-codes, not messages. `result` is a command-specific object or `null` on failure.
-`limits.limited` is true for any item, byte, time, or probe budget that stopped
-work, and says which budget was hit. Unknown fields may be ignored; missing
-required fields are a schema violation. Paths and secret values are redacted
-according to the command schema, never opportunistically.
+codes, not messages. `result` is a command-specific object, or `null` on a
+failure that has none. `limits.limited` is true for any item, byte, time, or probe
+budget that stopped work, and says which budget was hit. Unknown fields may be
+ignored; missing required fields are a schema violation. Paths and secret values
+are redacted according to the command schema, never opportunistically.
 
 `request_id` is a UUID generated in memory for the invocation, and all envelope
 timestamps are UTC RFC 3339. Command schemas state which result fields may be
-`null`; JSON `null`, an absent field, and an empty collection are not
-interchangeable.
+`null`. In a result whose nulls are dropped, an absent field that its schema
+allows to be `null` means `null`; `--verbose` prints it. An empty collection is
+never interchangeable with either.
 
 `context.result.human_gates` is an array of `{id, status, reason, evidence}`.
 Status is `satisfied`, `required`, or `unavailable`. A plan names every human
@@ -809,17 +860,21 @@ crash may prevent an envelope; apply's journal must make the uncertain action
 visible to the next run.
 
 The argv grammar is the bundled command contract, `command-contract.json`,
-which `hostctl help` renders. It lists each command's argv words and the flags
-the command accepts and requires. Its `flag_arity` map says whether each flag
-token consumes the next argv word (`value`), stands alone (`switch`), or
-depends on the command (`per_command`, which each command that lists the flag
+which `hostctl help --all --json` prints. It lists each command's argv words and
+the flags the command accepts and requires. Its `flag_arity` map says whether
+each flag token consumes the next argv word (`value`), stands alone (`switch`),
+or depends on the command (`per_command`, which each command that lists the flag
 resolves in its own `flag_arity`). A token absent from that map is not a flag
-the parser accepts. `--help` and `-h` are absent on purpose: an argv that
-carries either as a word of its own is the parse failure described above, which
-prints usage. A word that a `value` flag consumes is that flag's value, whatever
-it looks like.
+the parser accepts.
 The parser resolves commands and flags from this table, not from a list of its
-own. An argv that matches no entry is the parse failure described above.
+own. An argv that matches no entry is a usage error, and nothing runs.
+
+Asking for help never acts. `--help` or `-h` anywhere in an argv prints help for
+the command or family the argv names, even where a `value` flag would consume
+the word. Help is plain text on stdout with exit `0`: at most 2 KB for the root
+page and 1.5 KB for one command. `hostctl help [WORDS]` prints the same pages.
+Naming an unknown command is a usage error with or without `--help`.
+`hostctl --version` is `hostctl version`.
 
 `hostctl schema` lists bundled normative JSON schemas and their digests. All
 examples in this document are illustrative subsets unless labelled normative.
@@ -942,7 +997,8 @@ freshness as `unknown`.
 `context` MUST include `result.prescriptions`, a fixed-order index of `host`,
 `storage`, `secrets`, `packages`, `managed-files`, `services`, and `workspace`
 documents in the selected host root. Each entry carries `class`, `paths`,
-`state`, and `inspect_argv`. This is presence evidence only: `present` never
+`state`, and `inspect_argv`. `result.service_orientation` lists the prescribed service
+names and expectations with counts, and no argv. This is presence evidence only: `present` never
 means valid, current, available, or healthy. `absent` means the known document
 paths were inspected and absent; multiple storage formats are `ambiguous`;
 inspection errors or non-document objects are `indeterminate`; an unresolved
@@ -964,8 +1020,8 @@ remain outside the fixed layout; this command is not a repository-wide scan.
 
 Successful lint exits `0`; any invalid, ambiguous, inaccessible, or conflicting
 supported document, or a root with no supported documents, exits `4`. Failure
-keeps `result: null` and includes document coverage in `errors[].details.documents`.
-Success includes that coverage in `result.documents`. Entries are `valid`,
+puts the `diagnostics` and the same document coverage in `result`, in place of
+the summary fields. Coverage is `result.documents` either way. Entries are `valid`,
 `invalid`, `absent`, `ambiguous`, `indeterminate`, or `not_inspected` when
 the host root could not be resolved. The original summary fields
 continue to describe storage when present, otherwise the first valid document;
@@ -4242,14 +4298,14 @@ Excluded-entry counts cover only visited entries; pruned descendants are not
 measured and cannot be represented as zero bytes or complete exclusion coverage.
 These diagnostics perform no second walk and do not change eligibility or caps.
 
-`help` accepts the positional topics explicitly declared as aliases in the
-command contract, including command families such as `help config source`.
-`help --topic config.source` selects the same family. Each alias is tested
-against the canonical command and exact topic. Conflicting topic forms fail
-parsing. Invalid commands remain usage errors with empty stdout; stderr may
-include a targeted discovery hint. Help never performs the command it describes.
+`help` accepts the words of any command, or any leading part of one, including
+command families such as `help config source`. `help --topic config.source`
+selects the same family. Conflicting topic forms fail parsing. `help --json`
+lists the command names; with a topic it prints that topic's contract entries,
+and with `--all` the whole catalog. Help never performs the command it describes.
 
-Version and install-admission results expose build revision and tracked-source
+`version` prints the version, target and short revision. `version --verbose` and
+install-admission results expose build revision and tracked-source
 modification state when stamped by the release build or Go build information.
 Unknown provenance stays unknown; the current checkout is never substituted for
 compiled identity. The artifact digest observes the regular file at the reported
@@ -4503,8 +4559,8 @@ external monitor must detect absent/old receipts independently of this process;
 formerly green receipts cannot suppress a prescribed health-SLO page.
 
 Preview has a two-minute total deadline, reserving half for evaluation and half
-for predicted verdicts. It streams discovery events and completed rows on stderr;
-stdout remains one final envelope. Partial evaluation sets `limits.limited` and
+for predicted verdicts. It streams discovery events and completed rows on stderr,
+ahead of any error line; stdout remains one final envelope. Partial evaluation sets `limits.limited` and
 undecided matched paths remain withheld. Preview creates no cursor, fetch, ledger,
 or other filesystem mutation. Kernel filesystem I/O retains the platform's
 cooperative deadline limitations.

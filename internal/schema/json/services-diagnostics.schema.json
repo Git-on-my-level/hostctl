@@ -14,7 +14,7 @@
     "comparison": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["expected", "observed", "state", "evidence"],
+      "required": ["state", "evidence"],
       "properties": {
         "expected": {"type": ["string", "null"]},
         "observed": {"type": ["string", "null"]},
@@ -25,7 +25,7 @@
     "scheduling": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["expected", "configured", "loaded", "state", "source", "evidence"],
+      "required": ["state", "source", "evidence"],
       "properties": {
         "expected": {"type": ["string", "null"]},
         "configured": {"type": ["string", "null"]},
@@ -38,7 +38,7 @@
     "health": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["configured", "url", "state", "status_code", "evidence"],
+      "required": ["configured", "state", "evidence"],
       "properties": {
         "configured": {"type": "boolean"},
         "url": {"type": ["string", "null"]},

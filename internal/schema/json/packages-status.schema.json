@@ -9,6 +9,7 @@
     "manager": {"enum": ["homebrew", "dpkg"]},
     "observed_at": {"type": "string", "format": "date-time"},
     "references": {"type": "array", "items": {"$ref": "#/$defs/reference"}},
+    "healthy_omitted": {"type": "integer", "minimum": 0, "description": "Status only: healthy rows left out of references. --all returns every row and omits this member."},
     "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
     "authority_snapshot_count": {"type": "integer"},
     "capabilities": {"type": "object"}
