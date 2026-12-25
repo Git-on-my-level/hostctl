@@ -48,8 +48,7 @@
         "additionalProperties": false,
         "required": [
           "name",
-          "state",
-          "reason"
+          "state"
         ],
         "properties": {
           "name": {
@@ -91,8 +90,6 @@
         "name",
         "command",
         "state",
-        "exit",
-        "reason",
         "error_codes",
         "warning_codes",
         "config_state",

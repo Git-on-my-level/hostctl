@@ -29,7 +29,7 @@ type serviceReferenceResult struct {
 	SupervisorPID   *int                      `json:"supervisor_pid"`
 	Diagnostics     *serviceDiagnosticsResult `json:"diagnostics,omitempty"`
 	Readiness       *readiness.Result         `json:"readiness,omitempty"`
-	Orientation     serviceOrientationResult  `json:"orientation"`
+	Orientation     *serviceOrientationResult `json:"orientation,omitempty"`
 }
 
 type serviceOrientationResult struct {
@@ -128,6 +128,13 @@ func (a *App) runServices(request Request, source config.Source, envelope contra
 	}
 	defer held.Close()
 	references := serviceconfig.SortedReferences(prescription)
+	if request.Service != "" {
+		reference, ok := prescription.References[request.Service]
+		if !ok {
+			return envelope, envelope.Fail(contract.ExitConfig, "service_reference_unknown", "service reference is not prescribed", map[string]any{"service": request.Service})
+		}
+		references = []serviceconfig.Reference{reference}
+	}
 	uid := ""
 	if current, err := user.Current(); err == nil {
 		uid = current.Uid
@@ -168,6 +175,18 @@ func (a *App) runServices(request Request, source config.Source, envelope contra
 	counts := serviceCounts(results)
 	base := map[string]any{"adapter": a.Services.ID(), "manager": a.Services.Manager(), "observed_at": snapshot.ObservedAt.UTC().Format("2006-01-02T15:04:05Z"), "references": results, "counts": counts}
 	if request.Command == "services.status" {
+		if request.Service != "" {
+			base["service"] = request.Service
+		} else if !request.All {
+			if attention := summarizeStatus(base, results, counts, serviceHealthy); len(attention) > 0 {
+				// Rows stay short: inspection and recovery argv for one unit
+				// are a second read away.
+				for i := range attention {
+					attention[i].Orientation = nil
+				}
+				envelope.NextActions = append(envelope.NextActions, contract.Message{Code: "next_services_status", Message: "inspect one service with its native inspection and recovery argv", Details: map[string]any{"argv": []string{"hostctl", "services", "status", "--service", attention[0].Name}}})
+			}
+		}
 		envelope.Result = base
 		return envelope, contract.ExitOK
 	}
@@ -227,7 +246,9 @@ func projectServices(references []serviceconfig.Reference, snapshot services.Sna
 			value := reference.Authority.Domain
 			domain = &value
 		}
-		result := serviceReferenceResult{Name: reference.Name, AuthorityName: reference.Authority.Name, AuthorityKind: reference.Authority.Kind, AuthorityDomain: domain, Expect: reference.Expect, State: observed.State, Activity: observed.Activity, LastExitCode: observed.LastExitCode, SupervisorPID: observed.SupervisorPID, Satisfied: satisfied, Orientation: projectServiceOrientation(reference, manager, uid)}
+		result := serviceReferenceResult{Name: reference.Name, AuthorityName: reference.Authority.Name, AuthorityKind: reference.Authority.Kind, AuthorityDomain: domain, Expect: reference.Expect, State: observed.State, Activity: observed.Activity, LastExitCode: observed.LastExitCode, SupervisorPID: observed.SupervisorPID, Satisfied: satisfied}
+		orientation := projectServiceOrientation(reference, manager, uid)
+		result.Orientation = &orientation
 		if reference.Diagnostics != nil {
 			result.Diagnostics = projectServiceDiagnostics(reference.Diagnostics, observed)
 		}
@@ -434,6 +455,18 @@ func appendApplicationReadinessFindings(findings *[]finding, result serviceRefer
 			*findings = append(*findings, finding{Code: "application_revision_mismatch", Severity: "critical", Message: "application receipt revision does not match the prescribed expectation", Evidence: evidence})
 		}
 	}
+}
+
+// serviceHealthy is services doctor's own judgement of one row, plus the last
+// exit code: a waiting unit whose last run failed satisfies its expectation and
+// still deserves to be seen.
+func serviceHealthy(row serviceReferenceResult) bool {
+	var findings []finding
+	if row.Diagnostics != nil {
+		appendServiceDiagnosticFindings(&findings, row)
+	}
+	appendApplicationReadinessFindings(&findings, row)
+	return row.Satisfied && len(findings) == 0 && (row.LastExitCode == nil || *row.LastExitCode == 0)
 }
 
 func serviceCounts(results []serviceReferenceResult) map[string]int {

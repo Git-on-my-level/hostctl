@@ -221,7 +221,7 @@ func exercise(hostctl, config, fileRef, sealedRef, filePath, sealedPath string) 
 
 func runHostctl(binary, config string, input []byte, args ...string) (commandResult, error) {
 	argv := append([]string{}, args...)
-	argv = append(argv, "--config", config)
+	argv = append(argv, "--config", config, "--verbose")
 	command := exec.Command(binary, argv...)
 	if input != nil {
 		command.Stdin = bytes.NewReader(input)
@@ -242,7 +242,12 @@ func runHostctl(binary, config string, input []byte, args ...string) (commandRes
 	if stdout.overflow || stderr.overflow {
 		return result, errors.New("command output exceeded fixture bound")
 	}
-	if err := json.Unmarshal(result.Stdout, &result.Envelope); err != nil {
+	// A failure writes its envelope to stderr.
+	document := result.Stdout
+	if len(document) == 0 {
+		document = result.Stderr
+	}
+	if err := json.Unmarshal(document, &result.Envelope); err != nil {
 		return result, errors.New("hostctl output was not an envelope")
 	}
 	if result.ExitCode != 0 || !result.Envelope.OK {

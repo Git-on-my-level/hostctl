@@ -210,11 +210,15 @@ describing the machine is reported instead of trusted.
 `hostctl` has no prompts and no interactive mode. An agent can run it without
 a wrapper:
 
-- One JSON envelope on stdout for every command, including refusals and
-  failures, with stable `code` values in `errors`, `warnings` and
-  `next_actions`. The one exception is a usage error, such as an unknown
-  command or a missing required flag: that prints a message on stderr,
-  nothing on stdout, and exits `1`.
+- One line of JSON on stdout, with stable `code` values in `errors`,
+  `warnings` and `next_actions`. Empty fields are left out; `--verbose`
+  prints the complete envelope, and `--output text` prints plain lines.
+- A failure is one short JSON line on stderr: `code`, `message`, `retryable`,
+  `write_sent` and the `next` command to run. Stdout stays empty. If there is
+  a result to go with the failure, such as doctor findings, it is the stderr
+  line before.
+- `status` lists what needs attention and counts the rest. `--all` lists
+  everything.
 - `next_actions` carries the exact `argv` of the sensible next command.
 - Exit codes mean the same thing everywhere: `0` success, `1` usage error,
   `2` refused for safety with nothing done, `3` partial, `4` config or input
@@ -229,11 +233,10 @@ a wrapper:
 {"schema_version": "1.0", "command": "storage.plan", "ok": true,
  "side_effect_class": "read_only",
  "result": {"actions": [], "digest": "sha256:…"},
- "warnings": [], "errors": [],
  "next_actions": [{"code": "next_storage_apply_dry_run",
    "details": {"argv": ["hostctl", "storage", "apply", "--plan",
      "<saved-plan.json>", "--dry-run", "--config", "/Users/you/.config/hostctl"]}}],
- "limits": {"limited": false, "reason": null}}
+ "limits": {"limited": false}}
 ```
 
 The envelope above is trimmed. [SPEC §8](SPEC.md#8-output-and-failure-contract)
@@ -318,7 +321,8 @@ and system-scope supervisor installation.
 
 - [Operator reference](docs/reference.md): the main commands, config
   selection, release builds and the installer, and the less common storage
-  options. `hostctl help` lists every command and its flags.
+  options. `hostctl --help` lists every command; add `--help` to
+  any command for its flags.
 - [VISION.md](VISION.md): what this is for and where it is going.
 - [SPEC.md](SPEC.md): the contract. [PLAN.md](PLAN.md): the order in which the
   contract gets earned.

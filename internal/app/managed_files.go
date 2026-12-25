@@ -71,6 +71,9 @@ func (a *App) runManagedFiles(request Request, source config.Source, envelope co
 	}
 	base := map[string]any{"adapter": a.ManagedFiles.ID(), "references": results, "counts": counts}
 	if request.Command == "managed-files.status" {
+		if !request.All {
+			summarizeStatus(base, results, counts, func(row managedFileReferenceResult) bool { return row.Observation.State == "current" })
+		}
 		envelope.Result = base
 		if counts["indeterminate"] != 0 {
 			envelope.OK = false

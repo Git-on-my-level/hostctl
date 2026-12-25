@@ -45,10 +45,6 @@ const (
 
 // harnessCommand mirrors one entry of the normative command table.
 type harnessCommand struct {
-	Aliases []struct {
-		Argv  []string `json:"argv"`
-		Topic string   `json:"topic"`
-	} `json:"aliases"`
 	Argv                  []string `json:"argv"`
 	SideEffectClass       string   `json:"side_effect_class"`
 	PlanSideEffectClass   string   `json:"plan_flag_side_effect_class"`
@@ -438,6 +434,69 @@ func harnessAssertDeclaredResultSchema(t *testing.T, validator *schema.Validator
 	if violations := validator.ValidateJSON(id, data); len(violations) != 0 {
 		t.Errorf("%s (variant=%q): result violates %s (%s):\n  %s\n  result=%s", command.name, variant, filename, id, strings.Join(violations, "\n  "), harnessTrim(data))
 	}
+}
+
+// harnessSelfDescribing names the commands that answer from the binary alone.
+func harnessSelfDescribing(command string) bool {
+	return command == "version" || command == "help" || command == "schema" || command == "explain"
+}
+
+// harnessAssertCompact checks the default stdout form of one envelope: one
+// line, valid against the envelope and result schemas, and nothing about the
+// host from a command that never looked at it.
+func harnessAssertCompact(t *testing.T, validator *schema.Validator, command harnessCommand, data []byte, exit int, variant harnessVariant) {
+	t.Helper()
+	object := harnessAssertSingleJSONObject(t, command.name, data)
+	if strings.Contains(strings.TrimSuffix(string(data), "\n"), "\n") {
+		t.Errorf("%s: default output spans lines", command.name)
+	}
+	if violations := validator.ValidateJSON("hostctl/envelope/1.0", data); len(violations) != 0 {
+		t.Errorf("%s: default output violates the envelope schema:\n  %s\n  %s", command.name, strings.Join(violations, "\n  "), harnessTrim(data))
+	}
+	if object["ok"] != (exit == contract.ExitOK) {
+		t.Errorf("%s: default output ok=%v exit=%d", command.name, object["ok"], exit)
+	}
+	for key, value := range object {
+		if value == nil {
+			t.Errorf("%s: default output carries null %q", command.name, key)
+		}
+		if items, ok := value.([]any); ok && len(items) == 0 {
+			t.Errorf("%s: default output carries empty %q", command.name, key)
+		}
+	}
+	if harnessSelfDescribing(command.name) {
+		for _, key := range []string{"host", "config", "request_id", "generated_at"} {
+			if _, ok := object[key]; ok {
+				t.Errorf("%s: default output carries %q", command.name, key)
+			}
+		}
+	} else if object["generated_at"] == nil || object["side_effect_class"] == nil || object["limits"] == nil || object["config"] == nil {
+		t.Errorf("%s: default output lost freshness, side effect, limits or config state: %s", command.name, harnessTrim(data))
+	}
+	harnessAssertDeclaredResultSchema(t, validator, command, contract.Envelope{Result: object["result"]}, variant)
+}
+
+// harnessAssertErrorLine checks the one stderr line of a failing command.
+func harnessAssertErrorLine(t *testing.T, label, stderr string) contract.ErrorLine {
+	t.Helper()
+	line, rest, ended := strings.Cut(stderr, "\n")
+	if !ended || rest != "" || len(line) > contract.ErrorLineLimit {
+		t.Errorf("%s: stderr is not one line of at most %d bytes: %q", label, contract.ErrorLineLimit, stderr)
+	}
+	object := harnessAssertSingleJSONObject(t, label, []byte(line))
+	for _, key := range []string{"code", "message", "retryable", "write_sent", "next"} {
+		if _, ok := object[key]; !ok || len(object) != 5 {
+			t.Errorf("%s: error line members are wrong: %s", label, line)
+		}
+	}
+	var parsed contract.ErrorLine
+	if err := json.Unmarshal([]byte(line), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Code == "" || parsed.Message == "" || !strings.HasPrefix(parsed.Next, "hostctl ") {
+		t.Errorf("%s: error line is incomplete: %s", label, line)
+	}
+	return parsed
 }
 
 // harnessSchemaIDForFile resolves the command table's filename to the schema

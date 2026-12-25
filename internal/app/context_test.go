@@ -75,7 +75,7 @@ func TestContextIndexLeadsToHostRootLint(t *testing.T) {
 	// Existing identity metadata must not let lint overlook another document.
 	write("packages/packages.json", `{malformed`)
 	failed, code := a.Run(Request{Command: "config.lint", ConfigPath: root})
-	if code != contract.ExitConfig || failed.OK || failed.Errors[0].Details["documents"] == nil {
+	if code != contract.ExitConfig || failed.OK || failed.Result.(map[string]any)["documents"] == nil {
 		t.Fatalf("malformed package not reported: %+v", failed)
 	}
 	// The fixed workspace byte bound must also reach the envelope's limits.

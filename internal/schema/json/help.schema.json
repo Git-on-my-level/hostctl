@@ -2,29 +2,19 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "hostctl/help/1.0",
   "title": "hostctl help result",
-  "description": "Rendering of the normative command table. A topic selects an exact command or a dotted command family. Positional help aliases are declared in the same table.",
+  "description": "help --json. A topic selects a command or a command family; --all is the whole catalog; neither lists only the command names.",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "contract_schema_version",
-    "topic",
-    "commands",
-    "global_flags",
-    "flag_arity",
-    "exit_codes",
-    "argv_parse_failure",
-    "output_text"
+    "contract_schema_version"
   ],
   "properties": {
     "contract_schema_version": {
       "const": "1.0"
     },
     "topic": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "description": "The --topic value, or null when the whole table is rendered."
+      "type": "string",
+      "minLength": 1
     },
     "commands": {
       "type": "array",
@@ -42,7 +32,7 @@
     },
     "flag_arity": {
       "type": "object",
-      "description": "How the parser reads each flag token. value: the flag consumes the next argv word as its value. switch: the flag stands alone. per_command: each command that lists the flag states its arity in its own flag_arity. A token absent here is not a flag the parser accepts. --help and -h are absent on purpose: an argv that carries either as a word of its own is the argv parse failure, which prints usage. A word that a value flag consumes is that flag's value, whatever it looks like.",
+      "description": "How the parser reads each flag token. value: the flag consumes the next argv word as its value. switch: the flag stands alone. per_command: each command that lists the flag states its arity in its own flag_arity. --help and -h are absent on purpose: either one anywhere in an argv asks for help, whatever surrounds it.",
       "minProperties": 1,
       "additionalProperties": {
         "enum": [
@@ -101,11 +91,16 @@
           "const": "empty"
         },
         "stderr": {
-          "const": "usage"
+          "const": "json_error_line"
         },
         "rejected_argv": {
           "type": "array",
-          "items": {"type": "array", "items": {"type": "string"}}
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         },
         "note": {
           "type": "string",
@@ -116,6 +111,18 @@
     "output_text": {
       "type": "string",
       "minLength": 1
+    },
+    "command_names": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "catalog": {
+      "type": "string",
+      "minLength": 1
     }
   },
   "$defs": {
@@ -124,20 +131,18 @@
       "additionalProperties": false,
       "required": [
         "name",
+        "summary",
         "argv",
-        "flags",
-        "required_flags",
         "side_effect_class",
         "requires_ready_config",
-        "allowed_exits",
-        "result_schema",
-        "plan_flag_side_effect_class",
-        "plan_flag_result_schema",
-        "dry_run_flag_side_effect_class",
-        "dry_run_flag_result_schema"
+        "allowed_exits"
       ],
       "properties": {
         "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
           "type": "string",
           "minLength": 1
         },
@@ -225,28 +230,6 @@
             "string",
             "null"
           ]
-        },
-        "aliases": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "argv",
-              "topic"
-            ],
-            "properties": {
-              "argv": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "topic": {
-                "type": "string"
-              }
-            }
-          }
         }
       }
     }

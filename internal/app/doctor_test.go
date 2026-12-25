@@ -73,16 +73,13 @@ func TestDoctorIsAnAcceptedTopLevelVerb(t *testing.T) {
 			t.Errorf("parser accepted %v as %q", argv, parsed.Command)
 		}
 	}
-	// The usage text a parse failure prints must group the per-subsystem verbs
-	// under the subsystem they belong to; the flat form is what made `doctor`
-	// look like a top-level verb of every subsystem at once.
-	_, err = a.Parse([]string{"not-a-command"})
-	if err == nil {
-		t.Fatal("an unknown command parsed")
-	}
-	for _, want := range []string{"storage {status", "services {status", "config source {status"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("usage line does not group subsystem verbs (%q missing):\n%s", want, err)
+	// Root help must group the per-subsystem verbs under the subsystem they
+	// belong to; a flat list is what made `doctor` look like a top-level verb
+	// of every subsystem at once.
+	text, _ := HelpText(Request{Command: "help"})
+	for _, want := range []string{"\n  storage:       activity | ", "\n  services:      doctor | inventory | status\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("root help does not group subsystem verbs (%q missing):\n%s", want, text)
 		}
 	}
 }

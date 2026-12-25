@@ -11,7 +11,7 @@
     "constraint": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["value", "basis", "evidence", "evidence_kind"],
+      "required": ["basis", "evidence_kind"],
       "properties": {
         "value": {},
         "basis": {"enum": ["probe", "implementation", "config", "inferred", "unknown"]},
@@ -45,7 +45,7 @@
     "requirement": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["requirement", "matched", "actual", "basis"],
+      "required": ["requirement", "matched"],
       "properties": {
         "requirement": {"type": "string"},
         "matched": {"type": "boolean"},

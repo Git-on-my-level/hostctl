@@ -252,8 +252,6 @@
               "additionalProperties": false,
               "required": [
                 "name",
-                "expected",
-                "actual",
                 "status"
               ],
               "properties": {
@@ -493,7 +491,6 @@
           "additionalProperties": false,
           "required": [
             "status",
-            "consecutive",
             "reason"
           ],
           "properties": {

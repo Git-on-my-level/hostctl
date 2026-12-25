@@ -140,14 +140,38 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 			beforeFixture := harnessSnapshot(t, fixture)
 
 			started := time.Now()
-			stdout, stderr, exit := harnessRun(t, binary, home, tmp, argv)
+			// --verbose prints the complete envelope: on stdout, or on stderr
+			// for a failure.
+			stdout, stderr, exit := harnessRun(t, binary, home, tmp, append(append([]string{}, argv...), "--json", "--verbose"))
+			defaultOut, defaultErr, defaultExit := harnessRun(t, binary, home, tmp, append(append([]string{}, argv...), "--json"))
 			t.Logf("argv=%v exit=%d in %s", argv, exit, time.Since(started).Round(time.Millisecond))
 
 			harnessAssertNoDelta(t, label+" sandbox", beforeSandbox, harnessSnapshot(t, sandbox))
 			harnessAssertNoDelta(t, label+" config fixture", beforeFixture, harnessSnapshot(t, fixture))
 
-			if stderr != "" {
-				t.Errorf("stderr must be empty for an envelope-producing run, got %q", stderr)
+			if defaultExit != exit {
+				t.Errorf("exit=%d with --verbose, %d without", exit, defaultExit)
+			}
+			if exit == contract.ExitOK {
+				if stderr != "" || defaultErr != "" {
+					t.Errorf("stderr must be empty on success, got %q and %q", stderr, defaultErr)
+				}
+			} else {
+				if stdout != "" || defaultOut != "" {
+					t.Errorf("a failure wrote to stdout: %q and %q", stdout, defaultOut)
+				}
+				// The error line is last; a result, if any, is the line before.
+				lines := strings.SplitAfter(strings.TrimSuffix(defaultErr, "\n"), "\n")
+				if line := harnessAssertErrorLine(t, label, lines[len(lines)-1]+"\n"); line.WriteSent {
+					t.Errorf("read-only command reports write_sent: %+v", line)
+				}
+				defaultOut = strings.Join(lines[:len(lines)-1], "")
+			}
+			if defaultOut != "" {
+				harnessAssertCompact(t, resultValidator, testCase.command, []byte(defaultOut), exit, testCase.variant)
+			}
+			if stdout == "" {
+				stdout = stderr
 			}
 			if !testCase.command.exitAllowed(exit) {
 				t.Errorf("exit=%d not in allowed_exits=%v stdout=%s", exit, testCase.command.AllowedExits, harnessTrim([]byte(stdout)))
@@ -161,6 +185,13 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
 				t.Fatalf("decode envelope: %v", err)
 			}
+			if (exit == contract.ExitOK || envelope.Result != nil) != (defaultOut != "") {
+				t.Errorf("result=%v but the default document is %q", envelope.Result, defaultOut)
+			}
+			if harnessSelfDescribing(testCase.command.name) {
+				harnessAssertCompact(t, resultValidator, testCase.command, []byte(stdout), exit, testCase.variant)
+				return
+			}
 			harnessAssertEnvelope(t, testCase.command, envelope, exit, testCase.variant, testCase.command.effectiveResultSchema(testCase.variant) != "")
 			harnessAssertDeclaredResultSchema(t, resultValidator, testCase.command, envelope, testCase.variant)
 			if object["side_effect_class"] != "read_only" {
@@ -170,10 +201,9 @@ func TestRealBinaryReadOnlyCommandsMutateNothing(t *testing.T) {
 	}
 }
 
-// TestRealBinaryParseFailureEmitsUsageOnly pins the one documented exception to
-// "an envelope on stdout": an argv parse failure writes usage to stderr, nothing
-// to stdout, exits 1, and touches no file.
-func TestRealBinaryParseFailureEmitsUsageOnly(t *testing.T) {
+// TestRealBinaryParseFailureEmitsOneErrorLine: an argv parse failure writes one
+// JSON error line to stderr, nothing to stdout, exits 1, and touches no file.
+func TestRealBinaryParseFailureEmitsOneErrorLine(t *testing.T) {
 	binary := harnessBuild(t)
 	table := harnessLoadContract(t)
 	t.Parallel()
@@ -208,8 +238,8 @@ func TestRealBinaryParseFailureEmitsUsageOnly(t *testing.T) {
 		if stdout != "" {
 			t.Errorf("argv %v: stdout must be empty on a parse failure, got %q", argv, stdout)
 		}
-		if strings.TrimSpace(stderr) == "" {
-			t.Errorf("argv %v: parse failure wrote no usage to stderr", argv)
+		if line := harnessAssertErrorLine(t, strings.Join(argv, " "), stderr); line.Code != "usage_error" || line.Retryable || line.WriteSent {
+			t.Errorf("argv %v: %+v", argv, line)
 		}
 	}
 

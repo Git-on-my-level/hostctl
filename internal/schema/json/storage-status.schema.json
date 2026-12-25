@@ -9,7 +9,7 @@
     "capacity": {"$ref": "#/$defs/capacity"},
     "headroom": {
       "type": "object", "additionalProperties": false,
-      "required": ["warn_free_bytes", "critical_free_bytes", "protected_reserve_bytes", "growth_warn_bytes_per_hour"],
+      "required": [],
       "properties": {
         "warn_free_bytes": {"type": ["integer", "null"]},
         "critical_free_bytes": {"type": ["integer", "null"]},
@@ -17,6 +17,7 @@
         "growth_warn_bytes_per_hour": {"type": ["number", "null"]}
       }
     },
+    "class_trends_omitted": {"type": "integer", "minimum": 1, "description": "Class trends left out of growth_history. --all returns them."},
     "growth_history": {"$ref": "#/$defs/growth_history"},
     "growth": {
       "type": "object", "additionalProperties": false,
@@ -72,7 +73,7 @@
     },
     "pool": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "reference", "uuid", "total_bytes", "free_bytes", "members", "evidence"],
+      "required": ["kind", "reference", "members", "evidence"],
       "properties": {
         "kind": {"enum": ["apfs_container", "lvm_volume_group", "lvm_thin_pool", "zfs_pool", "btrfs_filesystem"]},
         "reference": {"type": "string"}, "uuid": {"type": ["string", "null"]},
@@ -82,7 +83,7 @@
     },
     "capacity": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "reference", "uuid", "total_bytes", "free_bytes", "used_bytes", "allocation_unit_bytes", "device_membership", "backing_pool", "evidence"],
+      "required": ["kind", "reference", "total_bytes", "free_bytes", "used_bytes"],
       "properties": {
         "kind": {"enum": ["filesystem", "apfs_container"]}, "reference": {"type": "string"}, "uuid": {"type": ["string", "null"]},
         "total_bytes": {"type": "integer", "minimum": 0}, "free_bytes": {"type": "integer", "minimum": 0},

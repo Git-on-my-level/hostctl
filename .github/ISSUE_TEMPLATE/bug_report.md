@@ -18,7 +18,7 @@ codes: those are what the report needs.
 
 ## Version and host
 
-Output of `hostctl version`:
+Output of `hostctl version --verbose`:
 
 ```json
 ```

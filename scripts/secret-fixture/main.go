@@ -189,7 +189,7 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 				}
 			} else {
 				out.Cleanup = "deleted"
-				status, statusErr := runHostctl(hostctl, config, nil, "secrets", "status")
+				status, statusErr := runHostctl(hostctl, config, nil, "secrets", "status", "--all")
 				if statusErr != nil || leaked(status, values...) || referenceState(status, fixtureReference) != "absent" {
 					out.Cleanup = "unverified"
 					if runErr == nil {
@@ -207,7 +207,7 @@ func exercise(hostctl, fixtureConfig, storageConfig string) (report, error) {
 		return out, runErr
 	}
 
-	preflight, err := runHostctl(hostctl, config, nil, "secrets", "status")
+	preflight, err := runHostctl(hostctl, config, nil, "secrets", "status", "--all")
 	if err != nil || leaked(preflight, values...) {
 		out.LeakDetected = leaked(preflight, values...)
 		return finish(errors.New("fixture preflight failed"))
@@ -283,7 +283,7 @@ func rotateExisting(hostctl, config, reference, account, service string) (rotati
 	if runtime.GOOS != "darwin" || hostctl == "" || !absolute(config) || reference == "" || account == "" || service == "" {
 		return out, errors.New("existing rotation requires Darwin and complete non-empty bindings")
 	}
-	preflight, err := runHostctl(hostctl, config, nil, "secrets", "status")
+	preflight, err := runHostctl(hostctl, config, nil, "secrets", "status", "--all")
 	if err != nil || referenceState(preflight, reference) != "present_unread" {
 		return out, errors.New("existing rotation preflight did not prove presence")
 	}
@@ -423,7 +423,7 @@ func randomValue() ([]byte, error) {
 
 func runHostctl(binary, config string, input []byte, args ...string) (commandResult, error) {
 	argv := append([]string{}, args...)
-	argv = append(argv, "--config", config)
+	argv = append(argv, "--config", config, "--verbose")
 	command := exec.Command(binary, argv...)
 	if input != nil {
 		command.Stdin = bytes.NewReader(input)
@@ -444,7 +444,12 @@ func runHostctl(binary, config string, input []byte, args ...string) (commandRes
 	if stdout.overflow || stderr.overflow {
 		return result, errors.New("command output exceeded fixture bound")
 	}
-	if err := json.Unmarshal(result.Stdout, &result.Envelope); err != nil {
+	// A failure writes its envelope to stderr.
+	document := result.Stdout
+	if len(document) == 0 {
+		document = result.Stderr
+	}
+	if err := json.Unmarshal(document, &result.Envelope); err != nil {
 		return result, errors.New("hostctl output was not an envelope")
 	}
 	if result.ExitCode != 0 || !result.Envelope.OK {
@@ -497,7 +502,7 @@ func referenceState(result commandResult, reference string) string {
 }
 
 func fixturePresent(hostctl, config string) bool {
-	status, err := runHostctl(hostctl, config, nil, "secrets", "status")
+	status, err := runHostctl(hostctl, config, nil, "secrets", "status", "--all")
 	return err == nil && referenceState(status, fixtureReference) == "present_unread"
 }
 

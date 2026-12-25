@@ -4,7 +4,7 @@
   "description": "Observer verdict for one prescribed application-readiness receipt. supervisor state is a different object. ready is true only when verdict is ready.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["configured", "ready", "verdict", "phase", "application_id", "revision", "freshness", "process", "receipt", "signals", "claimed_references"],
+  "required": ["configured", "ready", "verdict", "application_id", "revision", "freshness", "process", "receipt", "signals", "claimed_references"],
   "properties": {
     "configured": {"type": "boolean"},
     "ready": {"type": "boolean"},
@@ -15,7 +15,7 @@
     "freshness": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["updated_at", "age_seconds", "max_age_seconds", "state", "evidence"],
+      "required": ["max_age_seconds", "state", "evidence"],
       "properties": {
         "updated_at": {"type": ["string", "null"]},
         "age_seconds": {"type": ["integer", "null"], "minimum": 0},
@@ -27,7 +27,7 @@
     "process": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["pid", "pid_started_at", "liveness", "evidence"],
+      "required": ["liveness", "evidence"],
       "properties": {
         "pid": {"type": ["integer", "null"], "minimum": 2},
         "pid_started_at": {"type": ["string", "null"]},
@@ -38,7 +38,7 @@
     "receipt": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "state", "schema_version", "evidence"],
+      "required": ["path", "state", "evidence"],
       "properties": {
         "path": {"type": "string", "minLength": 1},
         "state": {"enum": ["present", "missing", "malformed", "indeterminate"]},
@@ -89,7 +89,7 @@
     "comparison": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["expected", "observed", "state", "evidence"],
+      "required": ["state", "evidence"],
       "properties": {
         "expected": {"type": ["string", "null"]},
         "observed": {"type": ["string", "null"]},

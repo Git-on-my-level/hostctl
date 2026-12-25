@@ -142,8 +142,8 @@ func newHarness(t *testing.T, inventories [][]byte, planStdout []byte, incumbent
 
 	versionStdout := okEnvelope(t, map[string]any{"version": "0.3.0-m1"})
 	configPath := recipe.ConfigPath
-	inventoryKey := strings.Join([]string{binaryPath, "storage", "inventory", "--config", configPath}, " ")
-	matchedKey := strings.Join([]string{binaryPath, "storage", "inventory", "--config", configPath, "--class", class, "--matched-set"}, " ")
+	inventoryKey := strings.Join([]string{binaryPath, "storage", "inventory", "--config", configPath, "--verbose"}, " ")
+	matchedKey := strings.Join([]string{binaryPath, "storage", "inventory", "--config", configPath, "--class", class, "--matched-set", "--verbose"}, " ")
 
 	inventoryResults := make([]CommandResult, 0, len(inventories))
 	for _, stdout := range inventories {
@@ -151,7 +151,7 @@ func newHarness(t *testing.T, inventories [][]byte, planStdout []byte, incumbent
 	}
 
 	runner := &scriptedRunner{t: t, responses: map[string][]CommandResult{
-		strings.Join([]string{binaryPath, "version"}, " "): {{Stdout: versionStdout}},
+		strings.Join([]string{binaryPath, "version", "--verbose"}, " "): {{Stdout: versionStdout}},
 		inventoryKey: inventoryResults,
 		matchedKey:   {{Stdout: planStdout}, {Stdout: planStdout}},
 		strings.Join(recipe.Classes[0].IncumbentArgv, " "): {{Stdout: incumbentStdout}},
@@ -566,12 +566,12 @@ func newStatusHarness(t *testing.T, statusStdout, incumbentStdout []byte) *harne
 
 	inventory := okEnvelope(t, inventoryResult(500_000_000_000, 1_000_000_000_000))
 	configPath := recipe.ConfigPath
-	statusArgv := append(append([]string{binaryPath}, recipe.Status.HostctlCommand...), "--config", configPath)
+	statusArgv := append(append([]string{binaryPath}, recipe.Status.HostctlCommand...), "--config", configPath, "--all", "--verbose")
 	runner := &scriptedRunner{t: t, responses: map[string][]CommandResult{
-		strings.Join([]string{binaryPath, "version"}, " "):                                      {{Stdout: okEnvelope(t, map[string]any{"version": "0.3.0-m0"})}},
-		strings.Join([]string{binaryPath, "storage", "inventory", "--config", configPath}, " "): {{Stdout: inventory}},
-		strings.Join(statusArgv, " "):                                                           {{Stdout: statusStdout}},
-		strings.Join(recipe.Status.IncumbentArgv, " "):                                          {{Stdout: incumbentStdout}},
+		strings.Join([]string{binaryPath, "version", "--verbose"}, " "):                                      {{Stdout: okEnvelope(t, map[string]any{"version": "0.3.0-m0"})}},
+		strings.Join([]string{binaryPath, "storage", "inventory", "--config", configPath, "--verbose"}, " "): {{Stdout: inventory}},
+		strings.Join(statusArgv, " "):                  {{Stdout: statusStdout}},
+		strings.Join(recipe.Status.IncumbentArgv, " "): {{Stdout: incumbentStdout}},
 	}}
 
 	clock := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
@@ -662,7 +662,7 @@ func TestRecordStatusOnlyRun(t *testing.T) {
 		byActor[command.Actor] = append(byActor[command.Actor], strings.Join(command.Argv, " "))
 	}
 	hostctlStatus := strings.Join(append(append([]string{harness.recorder.Recipe.HostctlBinary},
-		harness.recorder.Recipe.Status.HostctlCommand...), "--config", harness.recorder.Recipe.ConfigPath), " ")
+		harness.recorder.Recipe.Status.HostctlCommand...), "--config", harness.recorder.Recipe.ConfigPath, "--all", "--verbose"), " ")
 	if !containsCommand(byActor[ActorHostctl], hostctlStatus) {
 		t.Errorf("the hostctl status command is not in commands[] under actor hostctl: %v", byActor[ActorHostctl])
 	}

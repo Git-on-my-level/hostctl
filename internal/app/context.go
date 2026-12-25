@@ -3,7 +3,6 @@ package app
 import (
 	"errors"
 	"os"
-	"os/user"
 	"path/filepath"
 
 	"github.com/Git-on-my-level/hostctl/internal/config"
@@ -28,6 +27,9 @@ func contextPrescriptions(root string) []map[string]any {
 	return rows
 }
 
+// serviceOrientation lists the prescribed services by name and expectation. It
+// reads the prescription only, so it reports no live state; services status
+// observes the supervisor and carries the inspection and recovery argv.
 func serviceOrientation(root string, hostID *string) map[string]any {
 	references := []any{}
 	if root == "" {
@@ -47,22 +49,10 @@ func serviceOrientation(root string, hostID *string) map[string]any {
 	if hostID == nil || decoded.HostID != *hostID {
 		return map[string]any{"state": "indeterminate", "evidence": "services prescription host identity does not match this host", "references": references}
 	}
-	uid := ""
-	if current, err := user.Current(); err == nil {
-		uid = current.Uid
-	}
+	counts := map[string]int{"total": len(decoded.References)}
 	for _, reference := range serviceconfig.SortedReferences(decoded) {
-		var domain any
-		if reference.Authority.Domain != "" {
-			domain = reference.Authority.Domain
-		}
-		references = append(references, map[string]any{
-			"name":             reference.Name,
-			"authority_name":   reference.Authority.Name,
-			"authority_kind":   reference.Authority.Kind,
-			"authority_domain": domain,
-			"orientation":      projectServiceOrientation(reference, decoded.Manager, uid),
-		})
+		counts["expect_"+reference.Expect]++
+		references = append(references, map[string]any{"name": reference.Name, "expect": reference.Expect})
 	}
-	return map[string]any{"state": "present", "evidence": "services prescription decoded; recovery argv was not executed", "references": references}
+	return map[string]any{"state": "present", "evidence": "prescription only; hostctl services status observes live state", "counts": counts, "references": references}
 }

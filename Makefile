@@ -182,7 +182,7 @@ release-darwin:
 		binary="$$stage/hostctl_$(VERSION)_darwin_$(DARWIN_ARCH)"; \
 		CGO_ENABLED=1 GOOS=darwin GOARCH=$(DARWIN_ARCH) $(GO_RUN) build -trimpath -buildvcs=false -ldflags "-s -w -X github.com/Git-on-my-level/hostctl/internal/app.Version=$(VERSION) -X github.com/Git-on-my-level/hostctl/internal/app.BuildRevision=$(BUILD_REVISION) -X github.com/Git-on-my-level/hostctl/internal/app.BuildModified=$(BUILD_MODIFIED)" -o "$$binary" ./cmd/hostctl; \
 		python3 scripts/sign_darwin_release.py --identifier "$$CODESIGN_IDENTIFIER" --identity="$$CODESIGN_IDENTITY" "$$binary"; \
-		"$$binary" version > "$$stage/version.json"; \
+		"$$binary" version --verbose > "$$stage/version.json"; \
 		python3 scripts/check_native_release.py < "$$stage/version.json"; \
 		mv -f "$$binary" "$(DIST_DIR)/"
 

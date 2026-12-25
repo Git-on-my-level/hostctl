@@ -21,7 +21,7 @@ type secretReferenceResult struct {
 	Backing    string                         `json:"backing"`
 	State      string                         `json:"state"`
 	Attributes map[string]any                 `json:"attributes"`
-	Assurance  map[string]contract.Constraint `json:"assurance"`
+	Assurance  map[string]contract.Constraint `json:"assurance,omitempty"`
 	Receipt    string                         `json:"receipt"`
 	Verified   bool                           `json:"verified"`
 	Length     *int                           `json:"value_length"`
@@ -105,7 +105,17 @@ func (a *App) runSecrets(request Request, source config.Source, envelope contrac
 		if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "secret attributes were inspected"); changed {
 			return envelope, exit
 		}
-		envelope.Result = map[string]any{"adapter": a.Secrets.ID(), "references": results, "counts": secretCounts(results)}
+		counts := secretCounts(results)
+		base := map[string]any{"adapter": a.Secrets.ID(), "references": results, "counts": counts}
+		if request.Command == "secrets.status" {
+			base["assurance"] = shareAssurance(results)
+			if !request.All {
+				summarizeStatus(base, results, counts, func(row secretReferenceResult) bool {
+					return row.State == "present_unread" && row.Assurance == nil
+				})
+			}
+		}
+		envelope.Result = base
 		if indeterminate {
 			envelope.OK = false
 			envelope.Errors = append(envelope.Errors, contract.Message{Code: "secret_presence_indeterminate", Message: "one or more prescribed references could not be inspected without interaction"})
@@ -142,6 +152,24 @@ func (a *App) runSecrets(request Request, source config.Source, envelope contrac
 		return envelope, contract.ExitRefusal
 	}
 	return envelope, contract.ExitOK
+}
+
+// shareAssurance moves assurance out of the rows into one entry per backing,
+// which is what determines it. A row that differs from its backing's entry
+// keeps its own, so sharing never misstates a reference.
+func shareAssurance(rows []secretReferenceResult) map[string]map[string]contract.Constraint {
+	shared := map[string]map[string]contract.Constraint{}
+	for i := range rows {
+		common, ok := shared[rows[i].Backing]
+		if !ok {
+			common = rows[i].Assurance
+			shared[rows[i].Backing] = common
+		}
+		if reflect.DeepEqual(common, rows[i].Assurance) {
+			rows[i].Assurance = nil
+		}
+	}
+	return shared
 }
 
 func (a *App) doctorSecrets(envelope contract.Envelope, prescription *secretconfig.Config, refs []secretconfig.Reference, journal secrets.Journal) ([]secretReferenceResult, []finding, int) {

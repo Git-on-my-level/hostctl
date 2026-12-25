@@ -1,20 +1,24 @@
 {
   "schema_version": "1.0",
-  "description": "Normative command contract. Single source for the conformance suite, hostctl schema, and consumers. Every command hostctl accepts appears here; a command absent from this table is a parse failure. Argv parse failures emit no envelope: usage text on stderr, empty stdout, exit 1. Every other outcome emits exactly one JSON envelope on stdout with an empty stderr. Config state unavailable means the source could not be inspected, with config_unavailable warning and diagnostic remediation; it never satisfies requires_ready_config. Malformed is reserved for inspected invalid content or verified provenance mismatch.",
+  "description": "Normative command contract. Single source for the parser, the help text, the conformance suite and consumers. Every command hostctl accepts appears here; a command absent from this table is a usage error. Stdout carries only a result: help is plain text, everything else is one JSON document. Every nonzero exit writes one compact JSON error line to stderr, and stdout is empty unless the command produced a result to go with the failure, such as doctor findings or a partial apply. Config state unavailable means the source could not be inspected, with config_unavailable warning and diagnostic remediation; it never satisfies requires_ready_config. Malformed is reserved for inspected invalid content or verified provenance mismatch.",
   "argv_parse_failure": {
     "exit": 1,
     "stdout": "empty",
-    "stderr": "usage",
-    "rejected_argv": [[], ["--help"], ["-h"]],
-    "note": "An argv that does not match a command in this table is the one outcome that produces no envelope: hostctl writes a single usage line to stderr, nothing to stdout, and exits 1. Bare `hostctl`, `hostctl --help` and `hostctl -h` are all argv parse failures and take this path; the structured, machine-readable form of this table is `hostctl help`."
+    "stderr": "json_error_line",
+    "rejected_argv": [[]],
+    "note": "An argv that matches no command in this table runs nothing: hostctl writes one compact JSON error line of at most 300 bytes to stderr ({code, message, retryable, write_sent, next}), nothing to stdout, and exits 1. A request for help is never a usage error: --help or -h anywhere in the argv, or help followed by any command or command family, prints plain text to stdout, exits 0 and runs nothing."
   },
+  "help_topics": "help accepts the argv words of any command, or of any command family, as positional words; --topic takes the same path joined by dots.",
+  "compact_output": "Default JSON omits empty envelope members, and version, help, schema and explain carry no host, config, request or timestamp members. Successful class status output reduces config to its state. For read-only observations a member whose value is null is omitted from result, so an absent member means not observed; empty arrays are kept, because they mean observed and none found. Plans, review sheets and the results of commands that can write keep every member. --verbose prints the complete envelope, with nulls, and on failure prints it on stderr. A nonzero exit never writes to stdout: a result that goes with a failure is the stderr line before the error line.",
   "global_flags": [
     "--output",
     "--json",
+    "--verbose",
+    "--version",
     "--help",
     "-h"
   ],
-  "output_text": "--output text is presentation only: it renders the same envelope as one 'field: value' line per top-level envelope field, in a fixed order, with each value JSON-encoded. It never adds, removes, or reshapes a field, so a consumer that keys on codes reads the same contract in either mode. --output json remains the default and the machine-readable form. --json is an alias for --output json and is refused together with --output text.",
+  "output_text": "--output text is a short summary for people: one line per scalar, one line per row, with empty members left out. It changes neither meaning nor exit status, and errors are still one JSON line on stderr. Compact JSON is the default and the machine-readable form. --json is an alias for --output json and is refused together with --output text.",
   "flag_arity": {
     "--config": "value",
     "--output": "value",
@@ -34,10 +38,15 @@
     "--bytes": "value",
     "--overwrite": "switch",
     "--attended": "switch",
-    "--root": "value"
+    "--root": "value",
+    "--all": "switch",
+    "--service": "value",
+    "--verbose": "switch",
+    "--version": "switch"
   },
   "commands": {
     "storage.activity": {
+      "summary": "durable auto receipts and latest admission attempts",
       "argv": [
         "storage",
         "activity"
@@ -56,6 +65,7 @@
       "result_schema": "storage-activity.schema.json"
     },
     "version": {
+      "summary": "binary version; --verbose adds full build provenance",
       "argv": [
         "version"
       ],
@@ -70,6 +80,7 @@
       "result_schema": "version.schema.json"
     },
     "schema": {
+      "summary": "bundled JSON schemas and their digests",
       "argv": [
         "schema"
       ],
@@ -85,6 +96,7 @@
       "result_schema": "schema-list.schema.json"
     },
     "context": {
+      "summary": "host identity, config source, locks and prescriptions",
       "argv": [
         "context"
       ],
@@ -99,6 +111,7 @@
       "result_schema": "context.schema.json"
     },
     "doctor": {
+      "summary": "every subsystem's read-only doctor and the worst verdict",
       "argv": [
         "doctor"
       ],
@@ -117,6 +130,7 @@
       "result_schema": "doctor.schema.json"
     },
     "help": {
+      "summary": "this help; --all --json is the full command catalog",
       "argv": [
         "help"
       ],
@@ -128,533 +142,13 @@
         5
       ],
       "flags": [
-        "--topic"
+        "--topic",
+        "--all"
       ],
-      "result_schema": "help.schema.json",
-      "aliases": [
-        {
-          "argv": [
-            "help",
-            "capabilities"
-          ],
-          "topic": "capabilities"
-        },
-        {
-          "argv": [
-            "help",
-            "capabilities",
-            "managed-files"
-          ],
-          "topic": "capabilities.managed-files"
-        },
-        {
-          "argv": [
-            "help",
-            "capabilities",
-            "packages"
-          ],
-          "topic": "capabilities.packages"
-        },
-        {
-          "argv": [
-            "help",
-            "capabilities",
-            "secrets"
-          ],
-          "topic": "capabilities.secrets"
-        },
-        {
-          "argv": [
-            "help",
-            "capabilities",
-            "services"
-          ],
-          "topic": "capabilities.services"
-        },
-        {
-          "argv": [
-            "help",
-            "capabilities",
-            "storage"
-          ],
-          "topic": "capabilities.storage"
-        },
-        {
-          "argv": [
-            "help",
-            "capabilities",
-            "supervisor"
-          ],
-          "topic": "capabilities.supervisor"
-        },
-        {
-          "argv": [
-            "help",
-            "config"
-          ],
-          "topic": "config"
-        },
-        {
-          "argv": [
-            "help",
-            "config",
-            "lint"
-          ],
-          "topic": "config.lint"
-        },
-        {
-          "argv": [
-            "help",
-            "config",
-            "source"
-          ],
-          "topic": "config.source"
-        },
-        {
-          "argv": [
-            "help",
-            "config",
-            "source",
-            "init"
-          ],
-          "topic": "config.source.init"
-        },
-        {
-          "argv": [
-            "help",
-            "config",
-            "source",
-            "schedule"
-          ],
-          "topic": "config.source.schedule"
-        },
-        {
-          "argv": [
-            "help",
-            "config",
-            "source",
-            "schedule",
-            "apply"
-          ],
-          "topic": "config.source.schedule.apply"
-        },
-        {
-          "argv": [
-            "help",
-            "config",
-            "source",
-            "schedule",
-            "plan"
-          ],
-          "topic": "config.source.schedule.plan"
-        },
-        {
-          "argv": [
-            "help",
-            "config",
-            "source",
-            "status"
-          ],
-          "topic": "config.source.status"
-        },
-        {
-          "argv": [
-            "help",
-            "config",
-            "source",
-            "update"
-          ],
-          "topic": "config.source.update"
-        },
-        {
-          "argv": [
-            "help",
-            "context"
-          ],
-          "topic": "context"
-        },
-        {
-          "argv": [
-            "help",
-            "doctor"
-          ],
-          "topic": "doctor"
-        },
-        {
-          "argv": [
-            "help",
-            "explain"
-          ],
-          "topic": "explain"
-        },
-        {
-          "argv": [
-            "help",
-            "help"
-          ],
-          "topic": "help"
-        },
-        {
-          "argv": [
-            "help",
-            "install"
-          ],
-          "topic": "install"
-        },
-        {
-          "argv": [
-            "help",
-            "install",
-            "check"
-          ],
-          "topic": "install.check"
-        },
-        {
-          "argv": [
-            "help",
-            "managed-files"
-          ],
-          "topic": "managed-files"
-        },
-        {
-          "argv": [
-            "help",
-            "managed-files",
-            "apply"
-          ],
-          "topic": "managed-files.apply"
-        },
-        {
-          "argv": [
-            "help",
-            "managed-files",
-            "doctor"
-          ],
-          "topic": "managed-files.doctor"
-        },
-        {
-          "argv": [
-            "help",
-            "managed-files",
-            "inventory"
-          ],
-          "topic": "managed-files.inventory"
-        },
-        {
-          "argv": [
-            "help",
-            "managed-files",
-            "plan"
-          ],
-          "topic": "managed-files.plan"
-        },
-        {
-          "argv": [
-            "help",
-            "managed-files",
-            "reverse"
-          ],
-          "topic": "managed-files.reverse"
-        },
-        {
-          "argv": [
-            "help",
-            "managed-files",
-            "status"
-          ],
-          "topic": "managed-files.status"
-        },
-        {
-          "argv": [
-            "help",
-            "packages"
-          ],
-          "topic": "packages"
-        },
-        {
-          "argv": [
-            "help",
-            "packages",
-            "doctor"
-          ],
-          "topic": "packages.doctor"
-        },
-        {
-          "argv": [
-            "help",
-            "packages",
-            "inventory"
-          ],
-          "topic": "packages.inventory"
-        },
-        {
-          "argv": [
-            "help",
-            "packages",
-            "status"
-          ],
-          "topic": "packages.status"
-        },
-        {
-          "argv": [
-            "help",
-            "schema"
-          ],
-          "topic": "schema"
-        },
-        {
-          "argv": [
-            "help",
-            "secrets"
-          ],
-          "topic": "secrets"
-        },
-        {
-          "argv": [
-            "help",
-            "secrets",
-            "doctor"
-          ],
-          "topic": "secrets.doctor"
-        },
-        {
-          "argv": [
-            "help",
-            "secrets",
-            "inventory"
-          ],
-          "topic": "secrets.inventory"
-        },
-        {
-          "argv": [
-            "help",
-            "secrets",
-            "resolve"
-          ],
-          "topic": "secrets.resolve"
-        },
-        {
-          "argv": [
-            "help",
-            "secrets",
-            "set"
-          ],
-          "topic": "secrets.set"
-        },
-        {
-          "argv": [
-            "help",
-            "secrets",
-            "status"
-          ],
-          "topic": "secrets.status"
-        },
-        {
-          "argv": [
-            "help",
-            "services"
-          ],
-          "topic": "services"
-        },
-        {
-          "argv": [
-            "help",
-            "services",
-            "doctor"
-          ],
-          "topic": "services.doctor"
-        },
-        {
-          "argv": [
-            "help",
-            "services",
-            "inventory"
-          ],
-          "topic": "services.inventory"
-        },
-        {
-          "argv": [
-            "help",
-            "services",
-            "status"
-          ],
-          "topic": "services.status"
-        },
-        {
-          "argv": [
-            "help",
-            "storage"
-          ],
-          "topic": "storage"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "activity"
-          ],
-          "topic": "storage.activity"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "apply"
-          ],
-          "topic": "storage.apply"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "auto"
-          ],
-          "topic": "storage.auto"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "doctor"
-          ],
-          "topic": "storage.doctor"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "inventory"
-          ],
-          "topic": "storage.inventory"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "judge"
-          ],
-          "topic": "storage.judge"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "init"
-          ],
-          "topic": "storage.init"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "publish-claims"
-          ],
-          "topic": "storage.publish-claims"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "plan"
-          ],
-          "topic": "storage.plan"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "review"
-          ],
-          "topic": "storage.review"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "status"
-          ],
-          "topic": "storage.status"
-        },
-        {
-          "argv": [
-            "help",
-            "supervisor"
-          ],
-          "topic": "supervisor"
-        },
-        {
-          "argv": [
-            "help",
-            "supervisor",
-            "apply"
-          ],
-          "topic": "supervisor.apply"
-        },
-        {
-          "argv": [
-            "help",
-            "supervisor",
-            "plan"
-          ],
-          "topic": "supervisor.plan"
-        },
-        {
-          "argv": [
-            "help",
-            "version"
-          ],
-          "topic": "version"
-        },
-        {
-          "argv": [
-            "help",
-            "workspace"
-          ],
-          "topic": "workspace"
-        },
-        {
-          "argv": [
-            "help",
-            "workspace",
-            "acquire"
-          ],
-          "topic": "workspace.acquire"
-        },
-        {
-          "argv": [
-            "help",
-            "workspace",
-            "release"
-          ],
-          "topic": "workspace.release"
-        },
-        {
-          "argv": [
-            "help",
-            "workspace",
-            "renew"
-          ],
-          "topic": "workspace.renew"
-        },
-        {
-          "argv": [
-            "help",
-            "workspace",
-            "status"
-          ],
-          "topic": "workspace.status"
-        },
-        {
-          "argv": [
-            "help",
-            "storage",
-            "census"
-          ],
-          "topic": "storage.census"
-        }
-      ]
+      "result_schema": "help.schema.json"
     },
     "explain": {
+      "summary": "meaning and remediation of one emitted code",
       "argv": [
         "explain"
       ],
@@ -674,6 +168,7 @@
       "result_schema": "explain.schema.json"
     },
     "install.check": {
+      "summary": "whether this binary supports the prescribed secret backings",
       "argv": [
         "install",
         "check"
@@ -693,6 +188,7 @@
       "result_schema": "install-check.schema.json"
     },
     "config.lint": {
+      "summary": "validate every prescription document in one host root",
       "description": "Validate all supported documents in one explicit host root without live-host binding. Reports document coverage, rejects conflicting identities and malformed documents, and warns on expiry. Read-only; no native secret access.",
       "argv": [
         "config",
@@ -713,6 +209,7 @@
       "result_schema": "config-lint.schema.json"
     },
     "capabilities.storage": {
+      "summary": "storage adapter capabilities and assurance",
       "argv": [
         "capabilities",
         "storage"
@@ -733,6 +230,7 @@
       "result_schema": "capabilities.schema.json"
     },
     "capabilities.supervisor": {
+      "summary": "supervisor capability, derived-unit state and last run",
       "argv": [
         "capabilities",
         "supervisor"
@@ -753,6 +251,7 @@
       "result_schema": "supervisor-capabilities.schema.json"
     },
     "capabilities.secrets": {
+      "summary": "secrets adapter capabilities and assurance; reads no value",
       "argv": [
         "capabilities",
         "secrets"
@@ -773,6 +272,7 @@
       "result_schema": "capabilities-nonstorage.schema.json"
     },
     "capabilities.packages": {
+      "summary": "package adapter capabilities and assurance",
       "argv": [
         "capabilities",
         "packages"
@@ -793,6 +293,7 @@
       "result_schema": "capabilities-nonstorage.schema.json"
     },
     "capabilities.managed-files": {
+      "summary": "managed-files adapter capabilities and assurance",
       "argv": [
         "capabilities",
         "managed-files"
@@ -813,6 +314,7 @@
       "result_schema": "capabilities-nonstorage.schema.json"
     },
     "capabilities.services": {
+      "summary": "service observation capabilities and assurance",
       "argv": [
         "capabilities",
         "services"
@@ -833,6 +335,7 @@
       "result_schema": "capabilities-nonstorage.schema.json"
     },
     "secrets.status": {
+      "summary": "counts plus references not known present; reads no value",
       "argv": [
         "secrets",
         "status"
@@ -847,11 +350,13 @@
         5
       ],
       "flags": [
-        "--config"
+        "--config",
+        "--all"
       ],
       "result_schema": "secrets-status.schema.json"
     },
     "secrets.inventory": {
+      "summary": "every secret reference with receipts; reads no value",
       "argv": [
         "secrets",
         "inventory"
@@ -871,6 +376,7 @@
       "result_schema": "secrets-status.schema.json"
     },
     "secrets.doctor": {
+      "summary": "audited non-interactive verification of prescribed secrets",
       "argv": [
         "secrets",
         "doctor"
@@ -890,6 +396,7 @@
       "result_schema": "secrets-doctor.schema.json"
     },
     "secrets.set": {
+      "summary": "store one secret value read from stdin",
       "argv": [
         "secrets",
         "set"
@@ -915,6 +422,7 @@
       "result_schema": "secrets-set.schema.json"
     },
     "packages.status": {
+      "summary": "counts plus absent or outdated packages",
       "argv": [
         "packages",
         "status"
@@ -929,11 +437,13 @@
         5
       ],
       "flags": [
-        "--config"
+        "--config",
+        "--all"
       ],
       "result_schema": "packages-status.schema.json"
     },
     "packages.inventory": {
+      "summary": "every prescribed package plus capabilities",
       "argv": [
         "packages",
         "inventory"
@@ -953,6 +463,7 @@
       "result_schema": "packages-status.schema.json"
     },
     "packages.doctor": {
+      "summary": "fail on absent or outdated packages or unmet coverage",
       "argv": [
         "packages",
         "doctor"
@@ -972,6 +483,7 @@
       "result_schema": "packages-doctor.schema.json"
     },
     "managed-files.status": {
+      "summary": "counts plus references that are not current",
       "argv": [
         "managed-files",
         "status"
@@ -986,11 +498,13 @@
         5
       ],
       "flags": [
-        "--config"
+        "--config",
+        "--all"
       ],
       "result_schema": "managed-files-status.schema.json"
     },
     "managed-files.inventory": {
+      "summary": "every managed-file reference plus capabilities",
       "argv": [
         "managed-files",
         "inventory"
@@ -1010,6 +524,7 @@
       "result_schema": "managed-files-status.schema.json"
     },
     "managed-files.doctor": {
+      "summary": "fail on any managed-file drift or unmet coverage",
       "argv": [
         "managed-files",
         "doctor"
@@ -1029,6 +544,7 @@
       "result_schema": "managed-files-doctor.schema.json"
     },
     "managed-files.plan": {
+      "summary": "freeze the safe managed-file link actions",
       "argv": [
         "managed-files",
         "plan"
@@ -1049,6 +565,7 @@
       "result_schema": "managed-files-plan.schema.json"
     },
     "managed-files.apply": {
+      "summary": "apply one frozen managed-files plan",
       "argv": [
         "managed-files",
         "apply"
@@ -1079,6 +596,7 @@
       "dry_run_flag_result_schema": "managed-files-mutation.schema.json"
     },
     "managed-files.reverse": {
+      "summary": "undo one applied managed-files plan",
       "argv": [
         "managed-files",
         "reverse"
@@ -1108,6 +626,7 @@
       "dry_run_flag_result_schema": "managed-files-mutation.schema.json"
     },
     "services.status": {
+      "summary": "counts plus services needing attention",
       "argv": [
         "services",
         "status"
@@ -1122,11 +641,14 @@
         5
       ],
       "flags": [
-        "--config"
+        "--config",
+        "--all",
+        "--service"
       ],
       "result_schema": "services-status.schema.json"
     },
     "services.inventory": {
+      "summary": "every service reference plus capabilities",
       "argv": [
         "services",
         "inventory"
@@ -1146,6 +668,7 @@
       "result_schema": "services-status.schema.json"
     },
     "services.doctor": {
+      "summary": "fail on any unsatisfied unit or unmet coverage",
       "argv": [
         "services",
         "doctor"
@@ -1165,6 +688,7 @@
       "result_schema": "services-doctor.schema.json"
     },
     "storage.status": {
+      "summary": "capacity, headroom and growth",
       "argv": [
         "storage",
         "status"
@@ -1178,11 +702,13 @@
         5
       ],
       "flags": [
-        "--config"
+        "--config",
+        "--all"
       ],
       "result_schema": "storage-status.schema.json"
     },
     "storage.inventory": {
+      "summary": "capacity and device facts; --matched-set adds candidates",
       "argv": [
         "storage",
         "inventory"
@@ -1203,6 +729,7 @@
       "result_schema": "storage-inventory.schema.json"
     },
     "storage.doctor": {
+      "summary": "judge host storage against its prescription",
       "argv": [
         "storage",
         "doctor"
@@ -1222,6 +749,7 @@
       "result_schema": "storage-doctor.schema.json"
     },
     "storage.review": {
+      "summary": "issue one class's acknowledgement sheet",
       "argv": [
         "storage",
         "review"
@@ -1245,6 +773,7 @@
       "result_schema": "storage-review.schema.json"
     },
     "storage.plan": {
+      "summary": "freeze a bounded storage plan; deletes nothing",
       "argv": [
         "storage",
         "plan"
@@ -1266,6 +795,7 @@
       "result_schema": "storage-plan.schema.json"
     },
     "storage.apply": {
+      "summary": "execute one frozen storage plan",
       "argv": [
         "storage",
         "apply"
@@ -1297,6 +827,7 @@
       "dry_run_flag_result_schema": "storage-apply.schema.json"
     },
     "storage.judge": {
+      "summary": "publish judgment-v1 admissions",
       "argv": [
         "storage",
         "judge"
@@ -1318,6 +849,7 @@
       "result_schema": "storage-judge.schema.json"
     },
     "storage.publish-claims": {
+      "summary": "publish which directories are in use now",
       "argv": [
         "storage",
         "publish-claims"
@@ -1337,6 +869,7 @@
       "result_schema": "storage-publish-claims.schema.json"
     },
     "storage.init": {
+      "summary": "write a starter storage prescription",
       "argv": [
         "storage",
         "init"
@@ -1366,6 +899,7 @@
       "plan_flag_result_schema": "storage-init.schema.json"
     },
     "storage.auto": {
+      "summary": "unattended plan and apply for eligibility:auto classes",
       "argv": [
         "storage",
         "auto"
@@ -1387,6 +921,7 @@
       "result_schema": "storage-auto-result.schema.json"
     },
     "supervisor.plan": {
+      "summary": "freeze a change to the derived supervisor units",
       "argv": [
         "supervisor",
         "plan"
@@ -1409,6 +944,7 @@
       ]
     },
     "supervisor.apply": {
+      "summary": "execute one frozen supervisor plan",
       "argv": [
         "supervisor",
         "apply"
@@ -1434,6 +970,7 @@
       ]
     },
     "config.source.status": {
+      "summary": "managed config source state and provenance",
       "argv": [
         "config",
         "source",
@@ -1449,6 +986,7 @@
       "result_schema": "config-source-status.schema.json"
     },
     "config.source.init": {
+      "summary": "enroll the managed config repository",
       "argv": [
         "config",
         "source",
@@ -1478,6 +1016,7 @@
       "plan_flag_result_schema": "config-source-plan.schema.json"
     },
     "config.source.update": {
+      "summary": "fast-forward the managed config source",
       "argv": [
         "config",
         "source",
@@ -1502,6 +1041,7 @@
       "plan_flag_result_schema": "config-source-plan.schema.json"
     },
     "config.source.schedule.plan": {
+      "summary": "freeze a unit that runs config source update",
       "argv": [
         "config",
         "source",
@@ -1525,6 +1065,7 @@
       ]
     },
     "config.source.schedule.apply": {
+      "summary": "execute one frozen config-update schedule plan",
       "argv": [
         "config",
         "source",
@@ -1551,6 +1092,7 @@
       ]
     },
     "workspace.status": {
+      "summary": "workspace reservations and capacity",
       "argv": [
         "workspace",
         "status"
@@ -1573,6 +1115,7 @@
       "result_schema": "workspace-status.schema.json"
     },
     "workspace.acquire": {
+      "summary": "reserve workspace bytes under an owner",
       "argv": [
         "workspace",
         "acquire"
@@ -1601,6 +1144,7 @@
       "result_schema": "workspace-mutation.schema.json"
     },
     "workspace.renew": {
+      "summary": "extend a reservation",
       "argv": [
         "workspace",
         "renew"
@@ -1627,6 +1171,7 @@
       "result_schema": "workspace-mutation.schema.json"
     },
     "workspace.release": {
+      "summary": "end a reservation and start its retention",
       "argv": [
         "workspace",
         "release"
@@ -1653,6 +1198,7 @@
       "result_schema": "workspace-mutation.schema.json"
     },
     "secrets.resolve": {
+      "summary": "native consumption selectors for one secret; never its value",
       "argv": [
         "secrets",
         "resolve"
@@ -1676,6 +1222,7 @@
       ]
     },
     "storage.census": {
+      "summary": "measure one class without judging it",
       "argv": [
         "storage",
         "census"
@@ -1697,6 +1244,7 @@
       "result_schema": "storage-census.schema.json"
     },
     "storage.preview": {
+      "summary": "what the current rules would decide per candidate, and why",
       "argv": [
         "storage",
         "preview"

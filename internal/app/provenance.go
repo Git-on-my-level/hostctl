@@ -24,7 +24,8 @@ type buildProvenance struct {
 	ArtifactConstraint string  `json:"artifact_constraint"`
 }
 
-func provenance() buildProvenance {
+// buildSource reports the compiled-in revision without touching any file.
+func buildSource() buildProvenance {
 	revision, modified, source := BuildRevision, BuildModified, "unknown"
 	if revision != "" {
 		source = "release_linker"
@@ -49,6 +50,11 @@ func provenance() buildProvenance {
 		value := modified == "true"
 		p.Modified = &value
 	}
+	return p
+}
+
+func provenance() buildProvenance {
+	p := buildSource()
 	path, err := os.Executable()
 	if err != nil {
 		p.ArtifactConstraint = "executable_path_unavailable"

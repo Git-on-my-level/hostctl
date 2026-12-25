@@ -8,13 +8,13 @@
     "class": {"const": "supervisor"},
     "adapter": {"type": "string"},
     "capabilities": {"type": "object", "additionalProperties": false, "required": ["supervisor_state"], "properties": {"supervisor_state": {"$ref": "#/$defs/capability"}}},
-    "requirements": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["requirement", "matched", "actual", "basis"], "properties": {"requirement": {"type": "string"}, "matched": {"type": "boolean"}, "actual": {}, "basis": {"type": ["string", "null"]}}}},
+    "requirements": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["requirement", "matched"], "properties": {"requirement": {"type": "string"}, "matched": {"type": "boolean"}, "actual": {}, "basis": {"type": ["string", "null"]}}}},
     "state": {"$ref": "hostctl/supervisor-state/1.0"}
   },
   "$defs": {
     "constraint": {
       "type": "object", "additionalProperties": false,
-      "required": ["value", "basis", "evidence", "evidence_kind"],
+      "required": ["basis", "evidence_kind"],
       "properties": {
         "value": {},
         "basis": {"enum": ["probe", "implementation", "config", "inferred", "unknown"]},

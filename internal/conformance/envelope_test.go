@@ -40,16 +40,15 @@ func TestParsedGrammarMatchesContractTable(t *testing.T) {
 			t.Errorf("table argv %v parsed to %q, filed under %q", argv, request.Command, name)
 		}
 
-		for _, alias := range command.Aliases {
-			request, err := a.Parse(alias.Argv)
-			if err != nil || request.Command != name || request.Topic != alias.Topic {
-				t.Errorf("alias %v: request=%+v err=%v", alias.Argv, request, err)
+		// help_topics: `help` takes any command, or any leading part of one.
+		for i := range command.Argv {
+			topic := command.Argv[:i+1]
+			argv := append([]string{"help"}, topic...)
+			request, err := a.Parse(argv)
+			if err != nil || request.Command != "help" || request.Topic != strings.Join(topic, ".") {
+				t.Errorf("help topic %v: request=%+v err=%v", argv, request, err)
 			}
-			key := strings.Join(alias.Argv, " ")
-			if _, exists := accepted[key]; exists {
-				t.Errorf("duplicate alias %q", key)
-			}
-			accepted[key] = name
+			accepted[strings.Join(argv, " ")] = "help"
 		}
 		if len(command.RequiredFlags) == 0 {
 			accepted[strings.Join(command.Argv, " ")] = name
@@ -60,11 +59,6 @@ func TestParsedGrammarMatchesContractTable(t *testing.T) {
 	for _, command := range table.Commands {
 		for _, token := range command.Argv {
 			vocabulary[token] = true
-		}
-		for _, alias := range command.Aliases {
-			for _, token := range alias.Argv {
-				vocabulary[token] = true
-			}
 		}
 	}
 	tokens := make([]string, 0, len(vocabulary))
@@ -302,7 +296,13 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 					t.Errorf("config refusal carried a result: %+v", envelope.Result)
 				}
 			}
-			if invocation.state != "" && envelope.Config.State != harnessExpectedConfigState(invocation.state) {
+			// A self-describing command answers from the binary alone, so it
+			// must not claim to have looked at a config source.
+			if harnessSelfDescribing(command.name) {
+				if envelope.Config.State != "" || envelope.Host.ID != nil {
+					t.Errorf("self-describing command reports host or config: %+v %+v", envelope.Host, envelope.Config)
+				}
+			} else if invocation.state != "" && envelope.Config.State != harnessExpectedConfigState(invocation.state) {
 				t.Errorf("config.state=%q want %q", envelope.Config.State, harnessExpectedConfigState(invocation.state))
 			}
 			if envelope.Config.Diagnostics == nil {
@@ -314,7 +314,11 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 				t.Fatalf("marshal envelope: %v", err)
 			}
 			object := harnessAssertSingleJSONObject(t, invocation.label(), data)
-			for _, key := range []string{"schema_version", "command", "request_id", "generated_at", "host", "config", "side_effect_class", "ok", "result", "warnings", "errors", "next_actions", "limits"} {
+			keys := []string{"schema_version", "command", "request_id", "generated_at", "host", "config", "side_effect_class", "ok", "result", "warnings", "errors", "next_actions", "limits"}
+			if harnessSelfDescribing(command.name) {
+				keys = []string{"schema_version", "command", "ok"}
+			}
+			for _, key := range keys {
 				if _, ok := object[key]; !ok {
 					t.Errorf("marshalled envelope is missing %q", key)
 				}
@@ -322,6 +326,11 @@ func TestEnvelopeConformanceMatrix(t *testing.T) {
 			if object["ok"] != (exit == contract.ExitOK) {
 				t.Errorf("marshalled ok=%v exit=%d", object["ok"], exit)
 			}
+			compact, err := contract.MarshalCompact(envelope)
+			if err != nil {
+				t.Fatalf("marshal compact envelope: %v", err)
+			}
+			harnessAssertCompact(t, resultValidator, command, compact, exit, invocation.variant)
 			if previous, clash := requestIDs[envelope.RequestID]; clash {
 				t.Errorf("request_id %s reused by %s and %s", envelope.RequestID, previous, invocation.label())
 			}

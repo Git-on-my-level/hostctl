@@ -35,7 +35,7 @@ hostctl managed-files status|inventory|doctor
 hostctl managed-files plan
 hostctl managed-files apply --plan PATH [--dry-run]
 hostctl managed-files reverse --plan PATH [--dry-run]
-hostctl services status|inventory|doctor
+hostctl services status [--service NAME] | inventory | doctor
 hostctl config source init --remote GIT_URL --ref REF --plan
 hostctl config source init --remote GIT_URL --ref REF
 hostctl config source status
@@ -45,14 +45,16 @@ hostctl config source schedule plan --operation install|enable|disable|remove
 hostctl config source schedule apply --plan PATH
 hostctl config lint --config DIR
 hostctl schema
-hostctl help
+hostctl help [COMMAND]
 hostctl explain --code CODE
 hostctl version
 hostctl install check
 ```
 
-This list is not complete. `hostctl help` prints every command with its flags
-and side-effect class, as JSON. The commands left out above are
+This list is not complete. `hostctl --help` prints every command,
+`hostctl COMMAND --help` its flags, and `hostctl help --all --json` the whole
+catalog. `status` commands list only what needs attention; add `--all` for every
+row. The commands left out above are
 `storage review`, `storage preview`, `storage census`, `storage activity`,
 `storage judge`, `storage publish-claims`, `supervisor plan`,
 `supervisor apply` and `capabilities supervisor`.

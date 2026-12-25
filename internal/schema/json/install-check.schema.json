@@ -45,11 +45,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "revision",
-        "modified",
         "source",
         "artifact_path",
-        "artifact_sha256",
         "artifact_assurance",
         "artifact_constraint"
       ],

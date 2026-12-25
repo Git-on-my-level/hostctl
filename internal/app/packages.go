@@ -82,6 +82,11 @@ func (a *App) runPackages(request Request, source config.Source, envelope contra
 		"counts":      counts,
 	}
 	if request.Command == "packages.status" {
+		if !request.All {
+			summarizeStatus(base, results, counts, func(row packageReferenceResult) bool {
+				return row.State == "present" && row.CatalogState != "outdated"
+			})
+		}
 		envelope.Result = base
 		return envelope, contract.ExitOK
 	}

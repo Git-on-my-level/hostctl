@@ -785,7 +785,6 @@ func TestSuccessfulAgentFacingCommandsOfferOneObviousNextAction(t *testing.T) {
 		command string
 		code    string
 	}{
-		{"help", "next_context"},
 		{"storage.doctor", "next_storage_plan"},
 		{"storage.plan", "next_storage_apply_dry_run"},
 	} {

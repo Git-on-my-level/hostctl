@@ -12,8 +12,8 @@ mode, binary, config, item = sys.argv[1:]
 p = Path(item)
 
 def command(args, value=None):
-    r = subprocess.run([binary, '--config', config] + args, input=value, capture_output=True, timeout=30)
-    e = json.loads(r.stdout)
+    r = subprocess.run([binary, '--config', config, '--verbose'] + args, input=value, capture_output=True, timeout=30)
+    e = json.loads(r.stdout or r.stderr)  # a failure is on stderr
     for v in values:
         assert v not in r.stdout and v not in r.stderr, 'credential appeared in output'
     return r.returncode, e
