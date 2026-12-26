@@ -265,3 +265,34 @@ func TestDiscoveryCheckpointInDirectoryWithGlobMetacharacters(t *testing.T) {
 		t.Fatalf("obsolete part files left in glob-meta dir: found=%d want=%d", partCount, len(loaded.DiscoveryParts))
 	}
 }
+
+func TestCursorMayReferencePartsPreservesPublishedParts(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "cursor.json")
+	staged := []string{"cursor.json.discovery-abc-0.json"}
+
+	if cursorMayReferenceParts(path, staged) {
+		t.Fatal("missing cursor should allow staged part cleanup")
+	}
+	if err := localstate.Write(path, evaluationCursor{DiscoveryParts: []string{"cursor.json.discovery-old-0.json"}}); err != nil {
+		t.Fatal(err)
+	}
+	if cursorMayReferenceParts(path, staged) {
+		t.Fatal("previous cursor referencing old parts should allow staged part cleanup")
+	}
+	if err := localstate.Write(path, evaluationCursor{DiscoveryParts: staged}); err != nil {
+		t.Fatal(err)
+	}
+	if !cursorMayReferenceParts(path, staged) {
+		t.Fatal("published cursor referencing staged parts must preserve staged parts")
+	}
+	if err := os.WriteFile(path, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !cursorMayReferenceParts(path, staged) {
+		t.Fatal("unreadable cursor must conservatively preserve staged parts")
+	}
+}
