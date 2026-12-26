@@ -626,3 +626,14 @@ func TestSharedStagedMemoizesIdenticalRootExclusionsPerItem(t *testing.T) {
 	}
 	assertSharedEquivalent(t, classes)
 }
+
+func TestDiscoveryReadersNonPositiveFallsBackToDefault(t *testing.T) {
+	for _, n := range []int{-5, -1, 0} {
+		if got := (&Schedule{SharedDiscoveryReaders: n}).discoveryReaders(); got != 4 {
+			t.Fatalf("discoveryReaders(%d) = %d, want 4", n, got)
+		}
+	}
+	if got := (&Schedule{SharedDiscoveryReaders: 2}).discoveryReaders(); got != 2 {
+		t.Fatalf("discoveryReaders(2) = %d, want 2", got)
+	}
+}

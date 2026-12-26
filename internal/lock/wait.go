@@ -87,6 +87,9 @@ func AcquireExclusiveWait(ctx context.Context, path string, opts WaitOptions) (*
 	if report.Timeout < 0 {
 		report.Timeout = 0
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, report, fmt.Errorf("%w: %v", ErrLockWaitInterrupted, ctxErr)
+	}
 	start := now()
 	deadline := start.Add(report.Timeout)
 	backoff := lockWaitInitialBackoff
@@ -151,12 +154,12 @@ func probeHolderMode(path string) string {
 		return HolderUnknown
 	}
 	defer file.Close()
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+	if err := flockEINTR(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return HolderExclusive
 		}
 		return HolderUnknown
 	}
-	_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	_ = flockEINTR(int(file.Fd()), syscall.LOCK_UN)
 	return HolderSharedOrReleased
 }

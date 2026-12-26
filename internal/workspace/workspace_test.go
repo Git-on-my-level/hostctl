@@ -153,3 +153,40 @@ func TestLostLedgerAndSafeTombstonePruning(t *testing.T) {
 		t.Fatal("absent released tombstone not pruned")
 	}
 }
+
+func TestProtectionMatchesAcrossSymlinkedAncestorAndRootOverlap(t *testing.T) {
+	if !overlap("/", "/foo") || !overlap("/foo", "/") || !overlap("/", "/") {
+		t.Fatal("root overlap failed")
+	}
+	s, p, h, now := fixture(t)
+	r, err := s.Acquire(h, p, "job-sym", "exec-a", 100, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "root-link")
+	if err := os.Symlink(p.Root, alias); err != nil {
+		t.Fatal(err)
+	}
+	// Candidate addressed via symlinked ancestor must still be protected.
+	if blocked, _ := s.Protection(h, filepath.Join(alias, "job-sym"), now, true); !blocked {
+		t.Fatal("active workspace was not protected when candidate used symlinked ancestor")
+	}
+	if blocked, _ := s.Protection(h, filepath.Join(alias, "job-sym", "nested"), now, true); !blocked {
+		t.Fatal("active workspace child was not protected via symlinked ancestor")
+	}
+	// Symlinked ancestor itself overlaps the active workspace beneath it.
+	if blocked, _ := s.Protection(h, alias, now, true); !blocked {
+		t.Fatal("symlinked ancestor of active workspace was not protected")
+	}
+	// Non-existent descendant beneath symlinked ancestor must also be protected via longest existing prefix.
+	if blocked, _ := s.Protection(h, filepath.Join(alias, "job-sym", "missing", "leaf"), now, true); !blocked {
+		t.Fatal("non-existent child via symlinked ancestor was not protected")
+	}
+	// Acquire refuses non-canonical symlinked roots.
+	pSym := p
+	pSym.Root = alias
+	if _, err := s.Acquire(h, pSym, "job-sym2", "exec-a", 100, now); err == nil {
+		t.Fatal("Acquire accepted symlinked workspace root")
+	}
+	_ = r
+}

@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
@@ -124,13 +126,17 @@ func resolveGitDirContext(ctx context.Context, path string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	info, err := os.Stat(path)
+	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
-	start := path
+	info, err := os.Stat(absPath)
+	if err != nil {
+		return "", err
+	}
+	start := absPath
 	if !info.IsDir() {
-		start = filepath.Dir(path)
+		start = filepath.Dir(absPath)
 	}
 	dir := start
 	for {
@@ -138,25 +144,47 @@ func resolveGitDirContext(ctx context.Context, path string) (string, error) {
 			return "", err
 		}
 		gitPath := filepath.Join(dir, ".git")
-		st, err := os.Stat(gitPath)
+		st, err := os.Lstat(gitPath)
 		if err == nil {
 			if st.IsDir() {
 				return gitPath, nil
 			}
-			data, err := os.ReadFile(gitPath)
-			if err != nil {
-				return "", err
+			if !st.Mode().IsRegular() {
+				return "", fmt.Errorf("unreadable gitdir pointer at %s", gitPath)
 			}
-			line := strings.TrimSpace(string(data))
-			const prefix = "gitdir: "
+			const maxGitFileBytes = 64 << 10
+			if st.Size() > maxGitFileBytes {
+				return "", fmt.Errorf("gitdir pointer at %s exceeds size bound", gitPath)
+			}
+			fd, openErr := syscall.Open(gitPath, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+			if openErr != nil {
+				return "", openErr
+			}
+			f := os.NewFile(uintptr(fd), gitPath)
+			data, readErr := io.ReadAll(io.LimitReader(f, maxGitFileBytes+1))
+			_ = f.Close()
+			if readErr != nil {
+				return "", readErr
+			}
+			if len(data) > maxGitFileBytes {
+				return "", fmt.Errorf("gitdir pointer at %s exceeds size bound", gitPath)
+			}
+			line := strings.TrimRight(string(data), "\r\n")
+			const prefix = "gitdir:"
 			if !strings.HasPrefix(line, prefix) {
 				return "", fmt.Errorf("unreadable gitdir pointer at %s", gitPath)
 			}
-			pointed := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+			pointed := strings.TrimLeft(strings.TrimPrefix(line, prefix), " \t")
+			if pointed == "" {
+				return "", fmt.Errorf("unreadable gitdir pointer at %s", gitPath)
+			}
 			if !filepath.IsAbs(pointed) {
 				pointed = filepath.Join(dir, pointed)
 			}
-			return pointed, nil
+			return filepath.Clean(pointed), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", fmt.Errorf("inspect %s: %w", gitPath, err)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {

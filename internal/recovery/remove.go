@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
@@ -138,16 +139,25 @@ func pinHead(ctx context.Context, recovery, bundle string) error {
 // removeCopied deletes one untracked file only when the bundle's copy exists
 // and both match the manifest digest.
 func removeCopied(bundle, recovery string, file vcs.SalvageFile) error {
-	rel := filepath.Clean(file.Path)
+	rel := filepath.Clean(filepath.FromSlash(file.Path))
 	if filepath.IsAbs(rel) || rel == "." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || rel == ".." {
 		return errors.New("manifest path is not relative to the recovery")
 	}
-	copyDigest, err := fileDigest(filepath.Join(bundle, "untracked", rel))
+	bundleRoot, err := os.OpenRoot(filepath.Join(bundle, "untracked"))
+	if err != nil {
+		return errors.New("bundle copy is missing or differs from the manifest")
+	}
+	defer bundleRoot.Close()
+	copyDigest, err := rootFileDigest(bundleRoot, rel)
 	if err != nil || copyDigest != file.SHA256 {
 		return errors.New("bundle copy is missing or differs from the manifest")
 	}
-	live := filepath.Join(recovery, rel)
-	info, err := os.Lstat(live)
+	recRoot, err := os.OpenRoot(recovery)
+	if err != nil {
+		return err
+	}
+	defer recRoot.Close()
+	info, err := recRoot.Lstat(rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -157,11 +167,35 @@ func removeCopied(bundle, recovery string, file vcs.SalvageFile) error {
 	if !info.Mode().IsRegular() {
 		return errors.New("live file is not a regular file")
 	}
-	liveDigest, err := fileDigest(live)
+	liveDigest, err := rootFileDigest(recRoot, rel)
 	if err != nil || liveDigest != file.SHA256 {
 		return errors.New("live file changed since salvage")
 	}
-	return os.Remove(live)
+	return recRoot.Remove(rel)
+}
+
+func rootFileDigest(root *os.Root, rel string) (string, error) {
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("not a regular file")
+	}
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
+		return "", errors.New("file identity changed before digest")
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func fileDigest(path string) (string, error) {
@@ -172,11 +206,16 @@ func fileDigest(path string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", errors.New("not a regular file")
 	}
-	f, err := os.Open(path)
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return "", err
 	}
+	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
+		return "", errors.New("file identity changed before digest")
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
@@ -190,7 +229,7 @@ func commonDir(ctx context.Context, worktree string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("recovery repository could not be resolved; recovery kept: %w", err)
 	}
-	common := strings.TrimSpace(string(out))
+	common := strings.TrimRight(string(out), "\r\n")
 	if !filepath.IsAbs(common) {
 		return "", errors.New("recovery repository path is not absolute; recovery kept")
 	}

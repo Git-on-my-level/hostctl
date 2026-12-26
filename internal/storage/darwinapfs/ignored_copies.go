@@ -50,10 +50,6 @@ func primaryCopyAllowance(ctx context.Context, candidate string, registration vc
 	}
 }
 
-func ignoredCopyOfPrimary(ctx context.Context, candidate, primary, rel string) bool {
-	return ignoredCopyOfPrimaryWith(ctx, candidate, primary, rel, "", nil)
-}
-
 // afterLocalRead is a private deterministic race seam; production has no hook.
 func ignoredCopyOfPrimaryWith(ctx context.Context, candidate, primary, rel, administrative string, afterLocalRead func()) bool {
 	if ctx.Err() != nil || !filepath.IsLocal(filepath.FromSlash(rel)) {

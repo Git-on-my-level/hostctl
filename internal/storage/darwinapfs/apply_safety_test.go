@@ -2029,3 +2029,15 @@ func TestApplyCapabilityRefusesIncompleteProcessMetadata(t *testing.T) {
 		t.Fatalf("incomplete process metadata was advertised as available: %+v", capability)
 	}
 }
+
+func TestWithinLiteralPathRootMatchesDescendants(t *testing.T) {
+	if !withinLiteralPath("/", "/foo") {
+		t.Fatal("withinLiteralPath(\"/\", \"/foo\") = false, want true")
+	}
+	if !withinLiteralPath("/", "/") {
+		t.Fatal("withinLiteralPath(\"/\", \"/\") = false, want true")
+	}
+	if withinLiteralPath("/foo", "/foobar") {
+		t.Fatal("withinLiteralPath(\"/foo\", \"/foobar\") = true, want false")
+	}
+}

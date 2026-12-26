@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -174,5 +175,28 @@ func TestFileOnlyNeverInvokesSystemd(t *testing.T) {
 	ref := secretconfig.Reference{Backing: "hardware_sealed", Item: secretconfig.Item{Path: filepath.Join(t.TempDir(), "sealed")}}
 	if _, err := a.Presence(ref); !errors.Is(err, secrets.ErrBackingUnsupported) {
 		t.Fatal("unsupported backing accepted")
+	}
+}
+
+func TestSecretOutputConcurrentSnapshotAndDestroy(t *testing.T) {
+	w := &secretOutput{limit: 128}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			_, _ = w.Write([]byte("abcd"))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			_, _ = w.snapshot()
+		}
+	}()
+	wg.Wait()
+	w.destroy()
+	if snap, _ := w.snapshot(); len(snap) != 0 {
+		t.Fatalf("destroy left %d bytes", len(snap))
 	}
 }

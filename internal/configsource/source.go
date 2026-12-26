@@ -760,7 +760,7 @@ func acquireUpdateLock(paths Paths) (func() error, error) {
 		return nil, fmt.Errorf("create config source cache: %w", err)
 	}
 	path := filepath.Join(paths.Base, updateLockName)
-	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open config source update lock: %w", err)
 	}
@@ -775,7 +775,7 @@ func acquireUpdateLock(paths Paths) (func() error, error) {
 		file.Close()
 		return nil, fmt.Errorf("config source update lock is not an owner-only regular file")
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := flockEINTR(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		file.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
 			return nil, &Error{Code: "config_source_update_in_progress", Message: "another config source update holds the overlap lock", Refusal: true, Err: err}
@@ -783,13 +783,22 @@ func acquireUpdateLock(paths Paths) (func() error, error) {
 		return nil, fmt.Errorf("lock config source update: %w", err)
 	}
 	return func() error {
-		unlockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		unlockErr := flockEINTR(int(file.Fd()), syscall.LOCK_UN)
 		closeErr := file.Close()
 		if unlockErr != nil {
 			return unlockErr
 		}
 		return closeErr
 	}, nil
+}
+
+func flockEINTR(fd, how int) error {
+	for {
+		err := syscall.Flock(fd, how)
+		if !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+	}
 }
 
 func updateTimeout(err error) error {

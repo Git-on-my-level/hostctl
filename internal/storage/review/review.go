@@ -67,9 +67,6 @@ const (
 	CodeExpired      = "review_acknowledgement_expired"
 	CodeUnbound      = "review_acknowledgement_unbound"
 	CodeUnattributed = "review_acknowledgement_unattributed"
-	// CodeCandidateChanged is a warning, not a refusal: the rest of the
-	// document is still valid and the changed candidate is simply not planned.
-	CodeCandidateChanged = "review_acknowledgement_candidate_changed"
 )
 
 // Error carries a registered code and populated details to the caller that

@@ -118,9 +118,15 @@ func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now 
 
 	// If the first registry probe was inconclusive, try once more after Git
 	// has resolved the repository. A usable common dir can directly remove
-	// an entry that Git still owns. Only the orphan path uses filesystem removal.
-	if registryErr != nil && common != "" && admin != common {
-		registered, _ = IsRegisteredLinkedContext(ctx, path)
+	// an entry that Git still owns. Only a verified unregistered orphan may
+	// use filesystem removal; an indeterminate registry probe fails closed.
+	if registryErr != nil {
+		if common != "" && admin != common {
+			registered, registryErr = IsRegisteredLinkedContext(ctx, path)
+		}
+		if registryErr != nil {
+			return result, fmt.Errorf("worktree registration could not be determined: %w", registryErr)
+		}
 	}
 	if !registered {
 		admin = "" // A stale pointer may name a different worktree's admin dir.

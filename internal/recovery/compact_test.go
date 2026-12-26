@@ -388,3 +388,24 @@ func TestProofRefusesTreesWithSubmodules(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestCompactRollsBackQuarantineWhenContextCanceledAfterQuarantine(t *testing.T) {
+	fx := newCompactable(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	afterQuarantine = func(string) {
+		cancel()
+	}
+	defer func() { afterQuarantine = nil }()
+
+	err := Compact(ctx, fx.recovery, compactNames, compactNow, 24*time.Hour, false, nil)
+	if err == nil {
+		t.Fatal("compaction succeeded with canceled context")
+	}
+	if _, statErr := os.Lstat(filepath.Join(fx.bundle, CompactingName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("quarantine was stranded after cancellation: %v", statErr)
+	}
+	if _, ok, readErr := ReadRecovery(fx.recovery); readErr != nil || !ok {
+		t.Fatalf("recovery was not restored after cancellation: ok=%v err=%v", ok, readErr)
+	}
+}

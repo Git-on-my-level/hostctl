@@ -902,3 +902,52 @@ type launchdProbeExit int
 
 func (e launchdProbeExit) Error() string { return fmt.Sprintf("exit status %d", e) }
 func (e launchdProbeExit) ExitCode() int { return int(e) }
+
+func TestDecodePlanRejectsTrailingData(t *testing.T) {
+	spec, paths := fixture()
+	plan, err := BuildPlan("install", New("linux", &fakeRunner{}), spec, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodePlan(raw); err != nil {
+		t.Fatalf("valid plan failed DecodePlan: %v", err)
+	}
+	if _, err := DecodePlan(append(append([]byte{}, raw...), []byte(" {}")...)); err == nil {
+		t.Fatal("DecodePlan accepted trailing JSON data")
+	}
+}
+
+func TestOwnedOrAbsentRefusesSymlinkAndDomainWritableRejectsFile(t *testing.T) {
+	dir := t.TempDir()
+	realUnit := filepath.Join(dir, "real.service")
+	if err := os.WriteFile(realUnit, []byte("# "+Marker+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkUnit := filepath.Join(dir, "link.service")
+	if err := os.Symlink(realUnit, linkUnit); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownedOrAbsent(Artifact{Path: linkUnit}); err == nil {
+		t.Fatal("ownedOrAbsent accepted symlinked unit file")
+	}
+	if domainWritable(realUnit) {
+		t.Fatal("domainWritable returned true for a regular file")
+	}
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(dir, "locked")
+		if err := os.Mkdir(locked, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(locked, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		if domainWritable(filepath.Join(locked, "child")) {
+			t.Fatal("domainWritable walked past permission error to writable ancestor")
+		}
+	}
+}

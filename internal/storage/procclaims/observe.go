@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -91,8 +92,13 @@ func (p process) observedPaths() ([]string, error) {
 // skipped only after its directory is confirmed gone or it is a zombie.
 func ObserveProcFS(ctx context.Context, procRoot string, euid int) (Observation, error) {
 	obs := Observation{Processes: []Observed{}}
-	entries, err := os.ReadDir(procRoot)
+	dir, err := os.Open(procRoot)
 	if err != nil {
+		return obs, fmt.Errorf("could not list %s: %w", procRoot, err)
+	}
+	entries, err := dir.ReadDir(boundedfs.MaxEntries + 1)
+	_ = dir.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
 		return obs, fmt.Errorf("could not list %s: %w", procRoot, err)
 	}
 	if len(entries) > boundedfs.MaxEntries {
@@ -180,7 +186,7 @@ func observeProcFSPID(pidDir string, euid int) (Observed, error) {
 // procFSGone reports whether the process no longer exists or is a zombie,
 // whose links read as absent although its directory remains.
 func procFSGone(pidDir string) (bool, error) {
-	stat, err := os.ReadFile(filepath.Join(pidDir, "stat"))
+	stat, err := readMetadata(filepath.Join(pidDir, "stat"))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 		return true, nil
 	}
@@ -194,5 +200,26 @@ func procFSGone(pidDir string) (bool, error) {
 		return false, errors.New("process stat record is malformed")
 	}
 	state := stat[end+2]
-	return state == 'Z' || state == 'X', nil
+	if state != 'Z' && state != 'X' {
+		return false, nil
+	}
+	taskDir, err := os.Open(filepath.Join(pidDir, "task"))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		// On Linux a vanished task dir means the process finished exiting;
+		// synthetic proc fixtures without task/ also fall through here.
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	tasks, readErr := taskDir.ReadDir(2)
+	_ = taskDir.Close()
+	if errors.Is(readErr, fs.ErrNotExist) || errors.Is(readErr, syscall.ESRCH) {
+		return true, nil
+	}
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		return false, readErr
+	}
+	// A zombie leader with surviving sibling threads still shares its descriptors.
+	return len(tasks) == 1 && tasks[0].Name() == filepath.Base(pidDir), nil
 }

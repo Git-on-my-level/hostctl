@@ -382,3 +382,38 @@ func privilegedCaller(a *Adapter) {
 		return nil, nil
 	}
 }
+
+func TestProbeApplySafetyProcessGoneRespectsScanDeadline(t *testing.T) {
+	target := t.TempDir()
+	a := New()
+	a.ProcVisibility = visibleProc
+	privilegedCaller(a)
+	a.Timeout = 40 * time.Millisecond
+	a.ReadDir = func(path string) ([]os.DirEntry, error) {
+		if path == "/proc" {
+			return []os.DirEntry{fakeDir("7")}, nil
+		}
+		return nil, nil
+	}
+	a.ReadLink = func(path string) (string, error) {
+		if path == "/proc/7/cwd" {
+			return "", os.ErrNotExist
+		}
+		return "/unrelated", nil
+	}
+	a.ReadProcFile = func(path string) ([]byte, error) {
+		if path == "/proc/7/stat" {
+			return []byte("7 (worker) S 1 7 7 0 -1 0 0 0\n"), nil
+		}
+		return nil, nil
+	}
+	started := time.Now()
+	verdict := a.ProbeApplySafety(target)
+	elapsed := time.Since(started)
+	if verdict.Safe || verdict.Code != "open_handle_probe_failed" {
+		t.Fatalf("verdict = %+v", verdict)
+	}
+	if elapsed > 250*time.Millisecond {
+		t.Fatalf("processGone outran scan deadline: elapsed=%s (exitSettle=%s)", elapsed, exitSettle)
+	}
+}

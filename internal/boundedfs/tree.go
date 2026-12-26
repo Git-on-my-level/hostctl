@@ -140,35 +140,45 @@ func Walk(ctx context.Context, path string, maxEntries, maxDepth int, fn WalkFun
 			}
 			return callbackErr
 		}
-		dir := os.NewFile(uintptr(fd), current)
-		defer dir.Close()
-		// Read the whole directory before visiting any child, then visit children
-		// in name order. Directory order is filesystem-specific; sorting keeps which
-		// entries fall inside maxEntries, and the StoppedPath of a limit error, the
+		// Read the whole directory before visiting any child and close the
+		// directory descriptor before recursing so deep trees use O(1) FDs
+		// rather than holding up to MaxDepth+1 descriptors open at once.
+		// Directory order is filesystem-specific; sorting keeps which entries
+		// fall inside maxEntries, and the StoppedPath of a limit error, the
 		// same on every host. Memory is bounded by one directory's entry count.
-		var children []fs.DirEntry
-		for {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			batch, readErr := dir.ReadDir(128)
-			children = append(children, batch...)
-			if readErr == io.EOF {
-				break
-			}
-			if readErr != nil {
-				callbackErr := fn(current, entry, readErr)
-				if errors.Is(callbackErr, fs.SkipAll) {
-					return fs.SkipAll
+		children, readErr := func() ([]fs.DirEntry, error) {
+			dir := os.NewFile(uintptr(fd), current)
+			defer dir.Close()
+			var entries []fs.DirEntry
+			for {
+				if err := ctx.Err(); err != nil {
+					return nil, err
 				}
-				if callbackErr == nil && errors.Is(readErr, fs.ErrNotExist) {
-					return nil
+				batch, err := dir.ReadDir(128)
+				entries = append(entries, batch...)
+				if err == io.EOF {
+					return entries, nil
 				}
-				if callbackErr == nil {
-					return readErr
+				if err != nil {
+					return nil, err
 				}
-				return callbackErr
 			}
+		}()
+		if readErr != nil {
+			if ctx.Err() != nil {
+				return readErr
+			}
+			callbackErr := fn(current, entry, readErr)
+			if errors.Is(callbackErr, fs.SkipAll) {
+				return fs.SkipAll
+			}
+			if callbackErr == nil && errors.Is(readErr, fs.ErrNotExist) {
+				return nil
+			}
+			if callbackErr == nil {
+				return readErr
+			}
+			return callbackErr
 		}
 		slices.SortFunc(children, func(a, b fs.DirEntry) int {
 			return strings.Compare(a.Name(), b.Name())
@@ -233,7 +243,7 @@ func MeasureDetail(ctx context.Context, path string, maxEntries int) (Measuremen
 			m.Apparent += info.Size()
 			if m.PrivateKnown {
 				private, ok, perr := PrivateSize(entryPath)
-				if perr != nil || !ok || m.Private > math.MaxInt64-private {
+				if perr != nil || !ok || private < 0 || m.Private > math.MaxInt64-private {
 					m.PrivateKnown, m.Private = false, 0
 				} else {
 					m.Private += private

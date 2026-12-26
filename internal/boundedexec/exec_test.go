@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,5 +68,20 @@ func TestRunRejectsInvalidOutputLimit(t *testing.T) {
 		if _, err := RunWithOutputLimit(context.Background(), "", nil, time.Second, limit, "true"); !errors.Is(err, ErrInvalidOutputLimit) {
 			t.Fatalf("limit %d error=%v", limit, err)
 		}
+	}
+}
+
+func TestWaitDelayDetachedPipeWriterSnapshotIsRaceFree(t *testing.T) {
+	// A descendant in its own session keeps stdout/stderr open past cmd.WaitDelay
+	// while writing, exercising synchronized snapshot reads in both RunWithInput
+	// and RunSeparate under -race.
+	script := `setsid sh -c 'sleep 0.05; printf late-out; printf late-err >&2; sleep 0.5' </dev/null & printf early`
+	out, err := RunWithInput(context.Background(), "", nil, 150*time.Millisecond, 1024, strings.NewReader("in"), "sh", "-c", script)
+	if !strings.Contains(string(out), "early") {
+		t.Fatalf("RunWithInput out=%q err=%v", out, err)
+	}
+	stdout, _, err := RunSeparate(context.Background(), "", nil, 150*time.Millisecond, 1024, "sh", "-c", script)
+	if !strings.Contains(string(stdout), "early") {
+		t.Fatalf("RunSeparate stdout=%q err=%v", stdout, err)
 	}
 }

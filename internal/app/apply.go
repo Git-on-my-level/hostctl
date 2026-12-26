@@ -2389,22 +2389,39 @@ func observeApplyLock(class string, wouldAcquire bool) applyLockObservation {
 	// exactly when nobody holds the lock exclusively, which is the question, and
 	// it is the least disruptive way to ask it. It creates nothing and is
 	// released immediately.
-	file, err := os.OpenFile(path, os.O_RDONLY, 0)
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		observation.Detail = fmt.Sprintf("the lock inode could not be opened for a probe: %v", err)
 		return observation
 	}
+	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() {
+		observation.Detail = "the lock inode changed or is not a regular file"
+		return observation
+	}
+	var flockErr error
+	for {
+		flockErr = syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		if !errors.Is(flockErr, syscall.EINTR) {
+			break
+		}
+	}
+	if flockErr != nil {
+		if errors.Is(flockErr, syscall.EWOULDBLOCK) {
 			observation.State = "held"
 			observation.Detail = "another process holds the class lock; apply would refuse rather than wait"
 			return observation
 		}
-		observation.Detail = fmt.Sprintf("the lock inode could not be probed: %v", err)
+		observation.Detail = fmt.Sprintf("the lock inode could not be probed: %v", flockErr)
 		return observation
 	}
-	_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	for {
+		if !errors.Is(syscall.Flock(int(file.Fd()), syscall.LOCK_UN), syscall.EINTR) {
+			break
+		}
+	}
 	observation.State = "free"
 	observation.Detail = "the lock inode exists and is not held; apply would acquire it exclusively"
 	return observation
@@ -2468,9 +2485,6 @@ type applySafetyVerdict struct {
 	administrativeRoot string
 }
 
-// reclaimableBytes is what the journal should compare to df. A directory inode
-// size is metadata, not the tree. Directory-unit apply must count regular files
-// before removal or ineffective_reclaim fires on every real reclaim.
 // withinTree reports whether path lies strictly beneath root. String prefixes
 // alone would make /a/bc look like a child of /a/b.
 func withinTree(root, path string) bool {
@@ -2478,13 +2492,6 @@ func withinTree(root, path string) bool {
 		return false
 	}
 	return strings.HasPrefix(path, strings.TrimSuffix(root, string(os.PathSeparator))+string(os.PathSeparator))
-}
-
-func reclaimableBytes(path string, info os.FileInfo, directoryUnit bool) int64 {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	value, _ := measureReclaimable(ctx, path, info, directoryUnit)
-	return value
 }
 
 // measureReclaimableDetail adds the private split to measureReclaimable. The

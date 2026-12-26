@@ -1,6 +1,7 @@
 package vcs
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,13 +134,13 @@ func TestSyncedNeverUsesReplacementOrGraftContainment(t *testing.T) {
 	for _, kind := range []string{"replacement", "graft"} {
 		t.Run(kind, func(t *testing.T) {
 			clone, _ := syncedFixture(t)
-			base, err := gitOut(clone, "rev-parse", "HEAD")
+			base, err := gitOutContext(context.Background(), clone, "rev-parse", "HEAD")
 			if err != nil {
 				t.Fatal(err)
 			}
 			gitFixture(t, clone, "checkout", "-q", "--orphan", "unique")
 			gitFixture(t, clone, "commit", "--allow-empty", "-qm", "unpublished orphan")
-			head, err := gitOut(clone, "rev-parse", "HEAD")
+			head, err := gitOutContext(context.Background(), clone, "rev-parse", "HEAD")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,5 +168,20 @@ func TestSymbolicRefFailureIsNotDetached(t *testing.T) {
 	}
 	if v := Synced(clone, "origin"); v.Status != SyncIndeterminate {
 		t.Fatalf("failed symbolic-ref misclassified: %+v", v)
+	}
+}
+
+func TestIsHexOIDRejectsNonOIDText(t *testing.T) {
+	sha1 := "0123456789abcdef0123456789abcdef01234567"
+	sha256 := sha1 + "0123456789abcdef01234567"
+	for _, valid := range []string{sha1, sha256} {
+		if !isHexOID(valid) {
+			t.Fatalf("isHexOID rejected valid OID %q", valid)
+		}
+	}
+	for _, invalid := range []string{"", "Warning:", "012345", sha1[:39] + "g", sha1 + "0"} {
+		if isHexOID(invalid) {
+			t.Fatalf("isHexOID accepted invalid string %q", invalid)
+		}
 	}
 }

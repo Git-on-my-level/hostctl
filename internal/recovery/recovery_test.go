@@ -507,3 +507,41 @@ func TestRemovePinsAnUnreachableHead(t *testing.T) {
 		t.Fatalf("pin %s = %s, want %s", pin, got, head)
 	}
 }
+
+func TestRemoveCopiedRefusesIntermediateSymlinkEscape(t *testing.T) {
+	base := t.TempDir()
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victimContent := []byte("outside-precious-data")
+	victim := filepath.Join(outside, "victim.txt")
+	if err := os.WriteFile(victim, victimContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(base, "bundle")
+	if err := os.MkdirAll(filepath.Join(bundle, "untracked", "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "untracked", "sub", "victim.txt"), victimContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(base, "recovery")
+	if err := os.MkdirAll(rec, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(rec, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	err := removeCopied(bundle, rec, vcs.SalvageFile{
+		Path:   "sub/victim.txt",
+		Size:   int64(len(victimContent)),
+		SHA256: sum(victimContent),
+	})
+	if err == nil {
+		t.Fatal("removeCopied followed intermediate symlink outside recovery")
+	}
+	if got, readErr := os.ReadFile(victim); readErr != nil || string(got) != string(victimContent) {
+		t.Fatalf("outside victim file was disturbed: %q %v", got, readErr)
+	}
+}

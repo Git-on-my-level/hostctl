@@ -164,3 +164,17 @@ func TestObservedPathsRefuseRedactedCargo(t *testing.T) {
 		t.Fatal("redacted Cargo environment was observed as complete")
 	}
 }
+
+func TestObserveProcFSRefusesZombieLeaderWithRemainingTasks(t *testing.T) {
+	proc := writeFakeProc(t, map[string]fakeProc{
+		"23": {noCwd: true, cmdline: "a\x00", stat: "23 (leader) Z 1 1"},
+	})
+	for _, tid := range []string{"23", "24"} {
+		if err := os.MkdirAll(filepath.Join(proc, "23", "task", tid), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ObserveProcFS(context.Background(), proc, os.Geteuid()); err == nil {
+		t.Fatal("zombie leader with live sibling thread was skipped as exited")
+	}
+}

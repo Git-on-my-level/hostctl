@@ -98,3 +98,44 @@ func TestTrackedInspectionRetainsSafetyWithoutClaimingUntrackedAbsence(t *testin
 		t.Fatalf("paused operation lost: %+v", tracked)
 	}
 }
+
+func TestInspectWorksOnRelativePathAndFailsClosedOnUnreadableGitEntry(t *testing.T) {
+	root := t.TempDir()
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run(root, "init", "-q")
+	run(root, "commit", "--allow-empty", "-qm", "initial")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(wd, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state := Inspect(rel); !state.Clean {
+		t.Fatalf("Inspect on relative path %q returned dirty: %+v", rel, state)
+	}
+
+	if os.Geteuid() != 0 {
+		// Unreadable child directory inside an outer repo must fail closed,
+		// not walk up to the outer repo's .git.
+		locked := filepath.Join(root, "locked")
+		if err := os.Mkdir(locked, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(locked, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		if _, err := resolveGitDirContext(context.Background(), locked); err == nil {
+			t.Fatal("resolveGitDirContext walked past EACCES to outer repo")
+		}
+	}
+}

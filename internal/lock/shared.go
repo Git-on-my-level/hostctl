@@ -23,7 +23,7 @@ func AcquireShared() (*Shared, error) {
 	// the already-existing executable inode. This gives process-death release
 	// and creates no path. Before apply exists, a fixed per-class runtime inode
 	// must be pre-provisioned and substituted so exclusive locking spans builds.
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+	if err := flockEINTR(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("shared lock unavailable: %w", err)
 	}
@@ -34,8 +34,9 @@ func (s *Shared) Close() error {
 	if s == nil || s.file == nil {
 		return nil
 	}
-	unlockErr := syscall.Flock(int(s.file.Fd()), syscall.LOCK_UN)
+	unlockErr := flockEINTR(int(s.file.Fd()), syscall.LOCK_UN)
 	closeErr := s.file.Close()
+	s.file = nil
 	if unlockErr != nil {
 		return unlockErr
 	}

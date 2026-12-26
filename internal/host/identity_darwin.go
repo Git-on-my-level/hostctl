@@ -6,13 +6,13 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
 	"syscall"
 	"time"
 	"unsafe"
 
+	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
 
@@ -73,5 +73,5 @@ func nativeHostUUID() (string, error) {
 }
 
 func runIOReg(ctx context.Context) ([]byte, error) {
-	return exec.CommandContext(ctx, "/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
+	return boundedexec.Run(ctx, "", nil, ioregProbeTimeout, "/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice")
 }

@@ -32,7 +32,7 @@ func deliveredGitContext(ctx context.Context, path, remote string) SyncVerdict {
 	tips := map[string]string{}
 	for _, line := range strings.Split(advertisement, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 2 {
+		if len(fields) == 2 && isHexOID(fields[0]) {
 			tips[fields[1]] = fields[0]
 		}
 	}
@@ -118,7 +118,8 @@ func removeDelivered(ctx context.Context, path string, opts SalvageOptions, capt
 	}
 	identity, err := held.Stat()
 	if err != nil {
-		held.Close()
+		_ = held.Close()
+		_ = os.Remove(lockPath)
 		return "", err
 	}
 	if err := held.Close(); err != nil {

@@ -50,7 +50,11 @@ func Observe(ctx context.Context) (Observation, error) {
 			obs.NotVisible++
 			continue
 		}
-		p, live, err := darwinInspect(ctx, proc)
+		p, live, err := darwinInspect(ctx, proc, uid)
+		if errors.Is(err, errOtherUser) {
+			obs.NotVisible++
+			continue
+		}
 		if err != nil {
 			return obs, metadataError(pid, err)
 		}
@@ -71,7 +75,7 @@ func Observe(ctx context.Context) (Observation, error) {
 // darwinInspect reads one process's cwd and argv, retrying once across the
 // exec/exit transitions where kern.procargs2 briefly fails. It reports a
 // process that is verifiably gone as not live; any other failure is an error.
-func darwinInspect(ctx context.Context, proc unix.KinfoProc) (process, bool, error) {
+func darwinInspect(ctx context.Context, proc unix.KinfoProc, uid uint32) (process, bool, error) {
 	pid := int(proc.Proc.P_pid)
 	var err error
 	for range 2 {
@@ -95,9 +99,19 @@ func darwinInspect(ctx context.Context, proc unix.KinfoProc) (process, bool, err
 			}
 		}
 		live, probeErr := unix.SysctlKinfoProcSlice("kern.proc.pid", pid)
-		if probeErr == nil && (len(live) == 0 || live[0].Proc.P_flag&exitingProcess != 0 ||
-			live[0].Proc.P_stat == zombieProcess || live[0].Proc.P_starttime != proc.Proc.P_starttime) {
-			return process{}, false, nil
+		if probeErr == nil {
+			if len(live) == 0 {
+				return process{}, false, nil
+			}
+			if int(live[0].Proc.P_pid) != pid {
+				continue
+			}
+			if live[0].Proc.P_flag&exitingProcess != 0 || live[0].Proc.P_stat == zombieProcess || live[0].Proc.P_starttime != proc.Proc.P_starttime {
+				return process{}, false, nil
+			}
+			if live[0].Proc.P_flag&systemProcess != 0 || (uid != 0 && live[0].Eproc.Ucred.Uid != uid) {
+				return process{}, false, errOtherUser
+			}
 		}
 	}
 	return process{}, false, err

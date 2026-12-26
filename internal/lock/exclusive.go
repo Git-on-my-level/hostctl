@@ -182,7 +182,7 @@ func AcquireSharedClass(class string) (*SharedClass, error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("class lock %s has mode %v: %w", path, info.Mode(), ErrLockInodeInsecure)
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+	if err := flockEINTR(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		_ = file.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, fmt.Errorf("lock class inode %s: %w", path, ErrLockHeld)
@@ -196,7 +196,7 @@ func (s *SharedClass) Close() error {
 	if s == nil || s.file == nil {
 		return nil
 	}
-	unlockErr := syscall.Flock(int(s.file.Fd()), syscall.LOCK_UN)
+	unlockErr := flockEINTR(int(s.file.Fd()), syscall.LOCK_UN)
 	closeErr := s.file.Close()
 	s.file = nil
 	if unlockErr != nil {
@@ -241,7 +241,7 @@ func AcquireExclusiveAt(path string) (*Exclusive, error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("class lock %s has mode %v: %w", path, info.Mode(), ErrLockInodeInsecure)
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := flockEINTR(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = file.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, fmt.Errorf("lock class inode %s: %w", path, ErrLockHeld)
@@ -265,13 +265,22 @@ func (e *Exclusive) Close() error {
 	if e == nil || e.file == nil {
 		return nil
 	}
-	unlockErr := syscall.Flock(int(e.file.Fd()), syscall.LOCK_UN)
+	unlockErr := flockEINTR(int(e.file.Fd()), syscall.LOCK_UN)
 	closeErr := e.file.Close()
 	e.file = nil
 	if unlockErr != nil {
 		return fmt.Errorf("unlock class inode %s: %w", e.path, unlockErr)
 	}
 	return closeErr
+}
+
+func flockEINTR(fd, how int) error {
+	for {
+		err := syscall.Flock(fd, how)
+		if !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+	}
 }
 
 func openLock(path string, flags int) (*os.File, error) {
