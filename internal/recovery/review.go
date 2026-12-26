@@ -222,8 +222,8 @@ func askFor(item Item, otherIgnored []string, subject string) Ask {
 		branch = "detached at " + shortID(item.Head)
 	}
 	title := fmt.Sprintf("Retained worktree %s: reclaim or keep?", branch)
-	if len(title) > 100 {
-		title = title[:97] + "..."
+	if runes := []rune(title); len(runes) > 100 {
+		title = string(runes[:97]) + "..."
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Decision\n\nWhat should happen to the retained worktree for `%s`?\n\n", branch)

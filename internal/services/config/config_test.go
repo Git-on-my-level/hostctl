@@ -85,3 +85,26 @@ func TestDecodeRejectsManagerKindMismatchAndUnknownFields(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeRejectsOutOfRangeHealthPortAndErrorsDeterministically(t *testing.T) {
+	for _, badPort := range []string{"0", "65536", "99999"} {
+		doc := `{"schema_version":"1.0","host_id":"host","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"gw":{"authority":{"name":"com.example.gw","kind":"agent"},"expect":"running","description":"gw","diagnostics":{"health":{"url":"http://127.0.0.1:` + badPort + `/health"}}}},"coverage":{"min_satisfied":1}}`
+		if _, err := Decode([]byte(doc)); err == nil {
+			t.Fatalf("Decode accepted out-of-range port %s", badPort)
+		}
+	}
+	// Multiple invalid references must always report the lexicographically first error deterministically.
+	multiBad := []byte(`{"schema_version":"1.0","host_id":"host","reviewed_at":"2026-08-24T00:00:00Z","valid_until":"2027-08-24T00:00:00Z","manager":"launchd_user","references":{"z_ref":{"authority":{"name":"com.example.z","kind":"agent"},"expect":"bad","description":"z"},"a_ref":{"authority":{"name":"com.example.a","kind":"agent"},"expect":"bad","description":"a"}},"coverage":{"min_satisfied":1}}`)
+	var first string
+	for i := 0; i < 20; i++ {
+		_, err := Decode(multiBad)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if i == 0 {
+			first = err.Error()
+		} else if err.Error() != first {
+			t.Fatalf("non-deterministic decode error: %q vs %q", first, err.Error())
+		}
+	}
+}

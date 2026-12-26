@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -29,6 +30,9 @@ const (
 // and removes the original without relocating it. The caller rechecks claims,
 // keep markers, identity and process activity in beforeRemove after archive IO.
 func RemoveEphemeralWorktreeContext(ctx context.Context, path, root string, now time.Time, beforeRemove func(context.Context, string) error) (SalvageResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var result SalvageResult
 	initial, err := os.Lstat(path)
 	if err != nil {
@@ -225,11 +229,16 @@ func diffEphemeralIndex(ctx context.Context, path, admin string, flagged []byte,
 	if !filepath.IsAbs(admin) {
 		return nil, errors.New("worktree index location unavailable")
 	}
-	index, err := os.Open(filepath.Join(admin, "index"))
+	indexPath := filepath.Join(admin, "index")
+	indexFD, err := syscall.Open(indexPath, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
+	index := os.NewFile(uintptr(indexFD), indexPath)
 	defer index.Close()
+	if st, err := index.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, errors.New("worktree index is not a regular file")
+	}
 	tmp, err := os.MkdirTemp("", "hostctl-ephemeral-index-")
 	if err != nil {
 		return nil, err

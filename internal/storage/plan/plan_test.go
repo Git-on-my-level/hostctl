@@ -430,7 +430,7 @@ func TestRemainingItemCollapseDoesNotRelaxByteBudget(t *testing.T) {
 
 func TestApparentTreeBytesFailsOnIncompleteTraversal(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
-	if _, err := apparentTreeBytes(missing); err == nil {
+	if _, err := apparentTreeBytesContext(context.Background(), missing); err == nil {
 		t.Fatal("an incomplete directory-unit measurement must fail closed")
 	}
 }

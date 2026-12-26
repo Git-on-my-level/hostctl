@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -244,7 +246,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 }
 
 func addBatchBytes(left, right int64) (int64, bool) {
-	if right < 0 || left > int64(^uint64(0)>>1)-right {
+	if left < 0 || right < 0 || left > math.MaxInt64-right {
 		return left, false
 	}
 	return left + right, true
@@ -277,6 +279,10 @@ func deferOverlappingCandidateGroups(artifact Artifact) Artifact {
 		start = end
 	}
 	nested := func(a, b string) bool {
+		if a == "" || b == "" {
+			return false
+		}
+		a, b = filepath.Clean(a), filepath.Clean(b)
 		return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/") || strings.HasPrefix(b, strings.TrimSuffix(a, "/")+"/")
 	}
 	var kept []group

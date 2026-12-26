@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -155,5 +156,30 @@ func TestCleanIsIndeterminateWithoutAnAdminDirectory(t *testing.T) {
 	_, worktree := repoWithWorktree(t)
 	if answer := Clean(worktree, Registration{}, true); answer.Verdict != Indeterminate {
 		t.Fatalf("verdict without an admin directory = %q (%s)", answer.Verdict, answer.Reason)
+	}
+}
+
+func TestRegisteredRejectsSymlinkedGitMarkerAndNilContextGuards(t *testing.T) {
+	_, worktree := repoWithWorktree(t)
+	reg, ans := Registered(worktree)
+	if ans.Verdict != Yes {
+		t.Fatalf("expected valid linked worktree, got %+v", ans)
+	}
+	symWT := filepath.Join(t.TempDir(), "sym-wt")
+	if err := os.MkdirAll(symWT, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(reg.AdminDir, filepath.Join(symWT, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := Registered(symWT); got.Verdict != No {
+		t.Fatalf("Registered accepted symlinked .git marker: %+v", got)
+	}
+	var nilCtx context.Context
+	if got := PrivateStateContext(nilCtx, Registration{}); got.Verdict != Indeterminate {
+		t.Fatalf("PrivateStateContext(nil, empty) = %+v, want Indeterminate", got)
+	}
+	if got := JudgedPrivateStateContext(nilCtx, Registration{}); got.Verdict != Indeterminate {
+		t.Fatalf("JudgedPrivateStateContext(nil, empty) = %+v, want Indeterminate", got)
 	}
 }

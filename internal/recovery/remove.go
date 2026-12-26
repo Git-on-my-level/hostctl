@@ -40,12 +40,21 @@ func RecoveryRoot(path string) (string, bool) {
 // refuse any further marker at or below the target, and fail closed on an
 // unreadable path.
 func CheckTarget(ctx context.Context, target, recovery string, whole bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !canonicalAbsolute(target) || !canonicalAbsolute(recovery) {
+		return errors.New("recovery target and root must be canonical absolute paths")
+	}
 	if whole {
 		if target != recovery {
 			return errors.New("recovery removal target is not the recovery itself")
 		}
-	} else if !strings.HasPrefix(target, recovery+string(os.PathSeparator)) {
-		return errors.New("recovery artifact target is not inside its recovery")
+	} else {
+		rel, err := filepath.Rel(recovery, target)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			return errors.New("recovery artifact target is not inside its recovery")
+		}
 	}
 	root, ok := RecoveryRoot(target)
 	if !ok || root != recovery {
@@ -80,6 +89,9 @@ func walkForMarker(ctx context.Context, target string) error {
 // ordinary patch bundle, still protected from every class except one
 // prescribed to expire bundles by age.
 func Remove(ctx context.Context, recovery string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	bundle := filepath.Dir(recovery)
 	rec, ok, err := readBundle(bundle)
 	if err != nil {
@@ -192,8 +204,12 @@ func rootFileDigest(root *os.Root, rel string) (string, error) {
 		return "", errors.New("file identity changed before digest")
 	}
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	n, err := io.Copy(h, io.LimitReader(f, info.Size()+1))
+	if err != nil {
 		return "", err
+	}
+	if n != info.Size() {
+		return "", errors.New("file size changed during digest")
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -217,8 +233,12 @@ func fileDigest(path string) (string, error) {
 		return "", errors.New("file identity changed before digest")
 	}
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	n, err := io.Copy(h, io.LimitReader(f, info.Size()+1))
+	if err != nil {
 		return "", err
+	}
+	if n != info.Size() {
+		return "", errors.New("file size changed during digest")
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

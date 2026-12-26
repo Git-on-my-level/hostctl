@@ -41,7 +41,7 @@ func Lookup(pid int) (Fact, error) {
 
 func parseDarwinPS(output string) (Fact, error) {
 	fields := strings.Fields(output)
-	if len(fields) < 6 {
+	if len(fields) != 6 {
 		return Fact{}, errShortPS
 	}
 	state := fields[0]

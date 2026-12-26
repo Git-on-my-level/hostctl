@@ -130,6 +130,9 @@ func SyncedContext(ctx context.Context, path, remote string) SyncVerdict {
 }
 
 func resolvableCommitsContext(ctx context.Context, path string, tips map[string]struct{}) ([]string, int, error) {
+	if len(tips) == 0 {
+		return nil, 0, nil
+	}
 	ordered := make([]string, 0, len(tips))
 	for tip := range tips {
 		ordered = append(ordered, tip)

@@ -149,7 +149,10 @@ func parse(name string, data []byte) (services.Observation, error) {
 	fields := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
+		if len(parts) != 2 || parts[0] == "" {
+			return services.Observation{}, services.ErrObservationIncomplete
+		}
+		if _, dup := fields[parts[0]]; dup {
 			return services.Observation{}, services.ErrObservationIncomplete
 		}
 		fields[parts[0]] = parts[1]

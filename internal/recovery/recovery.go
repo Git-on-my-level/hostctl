@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,6 +26,8 @@ import (
 // markerContent is what judged salvage writes into a retained recovery bundle.
 var markerContent = []byte("hostctl-retained-worktree/1\n")
 
+const maxManifestBytes = 16 << 20
+
 // Recovery is one retained worktree inside its salvage bundle.
 type Recovery struct {
 	Bundle   string
@@ -39,6 +42,9 @@ var ErrTooMany = errors.New("salvage root holds more retained recoveries than on
 // bundle whose marker, worktree or manifest is not exactly as salvage writes
 // it is skipped and counted, never treated as a recovery.
 func Enumerate(ctx context.Context, root string) ([]Recovery, int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, 0, nil
@@ -101,7 +107,7 @@ func readBundle(bundle string) (Recovery, bool, error) {
 	if !marker.Mode().IsRegular() {
 		return malformed, true, nil
 	}
-	content, err := os.ReadFile(filepath.Join(bundle, vcs.RetainedRecoveryMarker))
+	content, err := readBoundedRegular(filepath.Join(bundle, vcs.RetainedRecoveryMarker), int64(len(markerContent)))
 	if err != nil || !bytes.Equal(content, markerContent) {
 		return malformed, true, nil
 	}
@@ -119,7 +125,7 @@ func readBundle(bundle string) (Recovery, bool, error) {
 	if err != nil || !info.IsDir() {
 		return malformed, true, nil
 	}
-	data, err := os.ReadFile(filepath.Join(bundle, "manifest.json"))
+	data, err := readBoundedRegular(filepath.Join(bundle, "manifest.json"), maxManifestBytes)
 	if err != nil {
 		return malformed, true, nil
 	}
@@ -130,8 +136,40 @@ func readBundle(bundle string) (Recovery, bool, error) {
 	return Recovery{Bundle: bundle, Path: path, Manifest: manifest}, true, nil
 }
 
+// readBoundedRegular reads a regular file without following symlinks or
+// blocking on FIFOs, bounded to maxBytes.
+func readBoundedRegular(path string, maxBytes int64) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if st.Size() > maxBytes {
+		return nil, fmt.Errorf("%s exceeds %d bytes", path, maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%s exceeds %d bytes", path, maxBytes)
+	}
+	return data, nil
+}
+
 // Bind reads a recovery's live identity and state digest.
 func Bind(ctx context.Context, path string) (Live, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return Live{}, err
@@ -158,6 +196,9 @@ func Bind(ctx context.Context, path string) (Live, error) {
 // stripped: a directory whose basename is prescribed, that Git ignores, and
 // that holds no tracked path. The walk prunes at each match and is bounded.
 func Regenerable(ctx context.Context, recovery string, names []string) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	wanted := map[string]bool{}
 	for _, name := range names {
 		wanted[name] = true
@@ -214,6 +255,9 @@ func Regenerable(ctx context.Context, recovery string, names []string) ([]string
 // Regenerable would have stopped), carries a prescribed name itself, is
 // ignored by Git and holds no tracked path. Any unreadable fact is an error.
 func IsRegenerable(ctx context.Context, recovery, path string, names []string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	wanted := map[string]bool{}
 	for _, name := range names {
 		wanted[name] = true
@@ -254,6 +298,9 @@ func IsRegenerable(ctx context.Context, recovery, path string, names []string) (
 
 // Measure splits a recovery's bytes into regenerable artifacts and the rest.
 func Measure(ctx context.Context, recovery string, regenerable []string) (code, artifacts int64, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	total, err := boundedfs.Measure(ctx, recovery, boundedfs.MaxWorktreeEntries)
 	if err != nil {
 		return 0, 0, err
@@ -297,6 +344,9 @@ const maxOtherIgnored = 20
 // OtherIgnored lists ignored paths outside the regenerable artifacts, as Git
 // reports them (directories collapsed), at most maxOtherIgnored of them.
 func OtherIgnored(ctx context.Context, recovery string, regenerable []string) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	out, err := boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), 30*time.Second, 1<<20, gittool.Path,
 		gittool.ReadArgs("-C", recovery, "status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal")...)
 	if err != nil {

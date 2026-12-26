@@ -185,3 +185,10 @@ func TestIsHexOIDRejectsNonOIDText(t *testing.T) {
 		}
 	}
 }
+
+func TestResolvableCommitsEmptyTipsReturnsNilWithoutError(t *testing.T) {
+	resolvable, unresolvable, err := resolvableCommitsContext(context.Background(), t.TempDir(), map[string]struct{}{})
+	if err != nil || len(resolvable) != 0 || unresolvable != 0 {
+		t.Fatalf("resolvableCommitsContext(empty) = (%v, %d, %v), want (nil, 0, nil)", resolvable, unresolvable, err)
+	}
+}

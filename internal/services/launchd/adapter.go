@@ -148,12 +148,12 @@ func (a *Adapter) ObserveContext(parent context.Context, targets []services.Targ
 		result := a.runner().Run(ctx, "/bin/launchctl", []string{"print", serviceTarget})
 		ctxErr := ctx.Err()
 		cancel()
+		if ctxErr != nil {
+			return services.Snapshot{}, fmt.Errorf("launchd unit %s: %w: %w", name, services.ErrObservationIncomplete, ctxErr)
+		}
 		if result.Err != nil && result.ExitCode == 113 {
 			out[target.Key()] = services.Observation{Name: name, State: "absent", Activity: "not_loaded"}
 			continue
-		}
-		if ctxErr != nil {
-			return services.Snapshot{}, fmt.Errorf("launchd unit %s: %w: %w", name, services.ErrObservationIncomplete, ctxErr)
 		}
 		if result.Err != nil || len(result.Output) > services.MaxOutputBytes {
 			return services.Snapshot{}, fmt.Errorf("launchd unit %s: %w", name, services.ErrObservationIncomplete)
@@ -359,7 +359,7 @@ func parse(target, name string, output []byte) (services.Observation, jobFields,
 }
 
 func processType(path, domain string) string {
-	if path == "" {
+	if !filepath.IsAbs(path) {
 		return ""
 	}
 	root := "/Library/LaunchDaemons"
@@ -371,7 +371,7 @@ func processType(path, domain string) string {
 		root = filepath.Join(home, "Library", "LaunchAgents")
 	}
 	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return ""
 	}
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
@@ -380,7 +380,7 @@ func processType(path, domain string) string {
 	}
 	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() > services.MaxOutputBytes {
 		return ""
 	}
 	data, err := io.ReadAll(io.LimitReader(file, services.MaxOutputBytes+1))

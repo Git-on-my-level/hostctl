@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Git-on-my-level/hostctl/internal/vcs"
 	"github.com/Git-on-my-level/hostctl/internal/vcs/gittool"
@@ -543,5 +544,82 @@ func TestRemoveCopiedRefusesIntermediateSymlinkEscape(t *testing.T) {
 	}
 	if got, readErr := os.ReadFile(victim); readErr != nil || string(got) != string(victimContent) {
 		t.Fatalf("outside victim file was disturbed: %q %v", got, readErr)
+	}
+}
+
+func TestReadBundleAndDocumentRejectSymlinks(t *testing.T) {
+	root := t.TempDir()
+	// Symlinked manifest.json in a recovery bundle must be rejected as malformed.
+	realManifest := filepath.Join(root, "real-manifest.json")
+	manifestBytes, err := json.Marshal(vcs.SalvageManifest{Schema: vcs.SalvageSchema, Head: strings.Repeat("a", 40)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realManifest, manifestBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(root, "bundle")
+	if err := os.MkdirAll(filepath.Join(bundle, "worktree"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, vcs.RetainedRecoveryMarker), markerContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realManifest, filepath.Join(bundle, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok, err := readBundle(bundle)
+	if err != nil || !ok || rec.Path != "" {
+		t.Fatalf("readBundle accepted symlinked manifest.json: rec=%+v ok=%v err=%v", rec, ok, err)
+	}
+
+	// Symlinked review document must be rejected by Read.
+	docPath := filepath.Join(root, "real-doc.json")
+	if err := Write(docPath, Document{Schema: DocumentSchema, Items: []Item{}}); err != nil {
+		t.Fatal(err)
+	}
+	docLink := filepath.Join(root, "link-doc.json")
+	if err := os.Symlink(docPath, docLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(docLink); err == nil {
+		t.Fatal("Read followed symlinked recovery document")
+	}
+}
+
+func TestCheckTargetRejectsNonCanonicalTraversalToRecoveryRoot(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "bundle")
+	rec := filepath.Join(bundle, "worktree")
+	sub := filepath.Join(rec, "sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, vcs.RetainedRecoveryMarker), markerContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTarget(context.Background(), rec+"/sub/..", rec, false); err == nil {
+		t.Fatal("CheckTarget allowed non-canonical sub/.. strip targeting the whole recovery root")
+	}
+	if err := CheckTarget(context.Background(), rec+"/..", rec, false); err == nil {
+		t.Fatal("CheckTarget allowed non-canonical .. traversal outside recovery")
+	}
+	if err := CheckTarget(context.Background(), sub, rec, false); err != nil {
+		t.Fatalf("CheckTarget rejected valid canonical child: %v", err)
+	}
+}
+
+func TestAskForTruncatesLongUTF8BranchCleanly(t *testing.T) {
+	item := Item{
+		Recovery: "/tmp/salvage/bundle/worktree",
+		Head:     strings.Repeat("a", 40),
+		Branch:   strings.Repeat("日本語-", 40),
+	}
+	ask := askFor(item, nil, "subject")
+	if !utf8.ValidString(ask.Title) {
+		t.Fatalf("ask title split UTF-8 sequence: %q", ask.Title)
+	}
+	if runes := []rune(ask.Title); len(runes) > 100 || !strings.HasSuffix(ask.Title, "...") {
+		t.Fatalf("unexpected truncated title (len=%d runes=%d): %q", len(ask.Title), len(runes), ask.Title)
 	}
 }

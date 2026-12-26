@@ -44,6 +44,8 @@ const (
 // is reported as a capped run, never silently truncated.
 const MaxItems = 5000
 
+const maxDocumentBytes = 64 << 20
+
 // Document is the durable record of review requests and the answers they got.
 // It is evidence written by storage judge, not desired state.
 type Document struct {
@@ -77,7 +79,7 @@ type Item struct {
 // Read loads a document strictly. A missing file is an empty document;
 // any other read or validation failure is an error, never an empty answer.
 func Read(path string) (Document, error) {
-	data, err := os.ReadFile(path)
+	data, err := readBoundedRegular(path, maxDocumentBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return Document{Schema: DocumentSchema, Items: []Item{}}, nil
 	}

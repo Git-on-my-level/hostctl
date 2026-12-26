@@ -91,3 +91,16 @@ func contextWithTimeout(t *testing.T) context.Context {
 	t.Cleanup(cancel)
 	return ctx
 }
+
+func TestValidHealthURLRejectsOutOfRangePorts(t *testing.T) {
+	for _, bad := range []string{"http://127.0.0.1:0/health", "http://127.0.0.1:65536/health", "http://[::1]:99999/health"} {
+		if validHealthURL(bad) {
+			t.Fatalf("validHealthURL accepted out-of-range port %q", bad)
+		}
+	}
+	for _, good := range []string{"http://127.0.0.1/health", "http://127.0.0.1:8080/health", "http://[::1]:65535/health"} {
+		if !validHealthURL(good) {
+			t.Fatalf("validHealthURL rejected valid loopback URL %q", good)
+		}
+	}
+}

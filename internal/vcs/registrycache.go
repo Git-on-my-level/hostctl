@@ -2,6 +2,7 @@ package vcs
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 )
 
@@ -48,10 +49,13 @@ func (c *RegistryCache) ContainsContext(ctx context.Context, path string) (bool,
 		return false, nil
 	}
 	present, err := statGitDir(ctx, gitDir)
-	if err != nil || !present {
+	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
+		return false, err
+	}
+	if !present {
 		return false, nil
 	}
 	// Dedup requires the shared administrative directory; a repository that
@@ -71,11 +75,11 @@ func (c *RegistryCache) ContainsContext(ctx context.Context, path string) (bool,
 			select {
 			case <-probe.done:
 				if ctx.Err() != nil {
-					return IsRegisteredLinkedContext(ctx, path)
+					return false, ctx.Err()
 				}
 				continue
 			case <-ctx.Done():
-				return IsRegisteredLinkedContext(ctx, path)
+				return false, ctx.Err()
 			}
 		}
 		probe := &registryProbe{done: make(chan struct{})}
@@ -111,8 +115,8 @@ func (c *RegistryCache) LeftoverContext(ctx context.Context, path string) (bool,
 }
 
 func registryContains(set map[string]struct{}, path string) bool {
-	want := cleanPath(path)
-	wantResolved, err := resolvePath(want)
+	want := filepath.Clean(path)
+	wantResolved, err := filepath.EvalSymlinks(want)
 	if err != nil {
 		wantResolved = want
 	}
@@ -120,7 +124,7 @@ func registryContains(set map[string]struct{}, path string) bool {
 		if got == want {
 			return true
 		}
-		gotResolved, err := resolvePath(got)
+		gotResolved, err := filepath.EvalSymlinks(got)
 		if err != nil {
 			gotResolved = got
 		}
