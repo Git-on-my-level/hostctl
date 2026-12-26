@@ -7,6 +7,7 @@ import (
 
 	"github.com/Git-on-my-level/hostctl/internal/contract"
 	"github.com/Git-on-my-level/hostctl/internal/maintenance"
+	"github.com/Git-on-my-level/hostctl/internal/removalrefusal"
 	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
 	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
@@ -17,7 +18,7 @@ func TestFinalInUseRefusalIsNeutralAndNativeFailureIsStillUncertain(t *testing.T
 	for _, reason := range []string{"open_handle_present: process cwd inside target", "worktree_admin_open_handle_present: fd", "apply_time_active_claim_claimed: owner", "active_claim:claimed: owner"} {
 		result := mutatingApplyResult{}
 		action := mutatingActionReport{}
-		reportRemovalFailure(&result, &action, fmt.Errorf("final gates refused: %w", activityGateError(reason)), "/recovery/bundle")
+		reportRemovalFailure(&result, &action, fmt.Errorf("final gates refused: %w", codedActivityGateError(removalrefusal.GateCode(reason), reason)), "/recovery/bundle")
 		addMutatingSummary(&result.Summary, action)
 		if action.Result != string(apply.ResultSkippedInUse) || result.Summary.SkippedInUse != 1 || result.Summary.Failed != 0 || result.MutationUncertain || !result.Mutated {
 			t.Fatal(reason, result, action)
@@ -32,7 +33,7 @@ func TestFinalInUseRefusalIsNeutralAndNativeFailureIsStillUncertain(t *testing.T
 	for _, reason := range []string{"open_handle_probe_failed: unavailable", "open_handle_probe_timeout: timeout", "apply_time_active_claim_document_stale: stale", "active_claim:indeterminate: unknown"} {
 		result := mutatingApplyResult{}
 		action := mutatingActionReport{}
-		reportRemovalFailure(&result, &action, activityGateError(reason), "")
+		reportRemovalFailure(&result, &action, codedActivityGateError(removalrefusal.GateCode(reason), reason), "")
 		// Unavailable evidence now defers this run without entering the
 		// content ledger. It is a gate skip, never positive in-use evidence.
 		if action.Result != string(apply.ResultSkippedGate) || action.Decision != string(apply.DecisionSkipGate) || result.Mutated || result.MutationUncertain {

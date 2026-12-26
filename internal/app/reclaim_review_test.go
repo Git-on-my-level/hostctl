@@ -98,7 +98,7 @@ func TestSixtyFourDayDetachedArtifactTreeReclaimsActivePathSafely(t *testing.T) 
 		t.Fatalf("missing recovery: %v", err)
 	}
 	recovery := filepath.Join(cl.Destroy.SalvageRoot, entries[0].Name(), "worktree")
-	if registered, err := vcs.IsRegisteredLinked(recovery); err != nil || !registered {
+	if registered, err := vcs.IsRegisteredLinkedContext(context.Background(), recovery); err != nil || !registered {
 		t.Fatalf("recovery registration lost: %v %v", registered, err)
 	}
 	got, err := vcs.HeadCommitContext(context.Background(), recovery)
@@ -320,7 +320,7 @@ func TestApplyRepeatsActivityAndClaimsAfterSalvageIO(t *testing.T) {
 			if exit != contract.ExitOK || r.Summary.SkippedInUse != 1 || r.Summary.Failed != 0 || r.Summary.Applied != 0 || !r.Mutated {
 				t.Fatalf("late %s not caught after publication: %d %+v", kind, exit, r)
 			}
-			if registered, err := vcs.IsRegisteredLinked(path); err != nil || !registered {
+			if registered, err := vcs.IsRegisteredLinkedContext(context.Background(), path); err != nil || !registered {
 				t.Fatalf("late %s lost source registration: %v %v", kind, registered, err)
 			}
 			entries, err := os.ReadDir(cl.Destroy.SalvageRoot)

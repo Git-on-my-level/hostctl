@@ -101,7 +101,12 @@ func recordStorageLoop(scope string, r loopReceipt) error {
 		return err
 	}
 	f := os.NewFile(uintptr(fd), store)
-	defer f.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = f.Close()
+		}
+	}()
 	info, err := f.Stat()
 	if err != nil {
 		return err
@@ -117,7 +122,11 @@ func recordStorageLoop(scope string, r loopReceipt) error {
 	if _, err = f.Write(append(data, '\n')); err != nil {
 		return err
 	}
-	return f.Sync()
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	closed = true
+	return f.Close()
 }
 func maintenanceLoopPath(scope string) (string, error) {
 	store, err := maintenance.ScopedStore(scope)

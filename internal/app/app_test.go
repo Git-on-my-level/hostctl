@@ -135,7 +135,7 @@ func TestV2HostFixturesParseAndEvaluate(t *testing.T) {
 			if source.Identity.State != "ready" || source.Storage == nil {
 				t.Fatalf("fixture did not parse: %+v", source.Identity)
 			}
-			reports := evaluateClasses(source.Storage, now)
+			reports := evaluateClassesContext(context.Background(), source.Storage, now, nil)
 			if len(reports) != len(source.Storage.Classes) {
 				t.Fatalf("evaluated %d classes want %d", len(reports), len(source.Storage.Classes))
 			}
@@ -514,7 +514,7 @@ func TestDoctorReportsObservedCrossClassPathOverlap(t *testing.T) {
 	t.Run("shared path is reported once per class pair", func(t *testing.T) {
 		target, configRoot := overlapFixture(t, now, hostID, "shared-*", "shared-*", 1)
 		source := overlapReadySource(t, configRoot, hostID, now)
-		reports := evaluateClasses(source.Storage, now)
+		reports := evaluateClassesContext(context.Background(), source.Storage, now, nil)
 		result, healthy := doctorResult(observation, growth, source.Storage, reports, nil)
 		if healthy {
 			t.Fatal("observed overlap left doctor healthy")
@@ -550,7 +550,7 @@ func TestDoctorReportsObservedCrossClassPathOverlap(t *testing.T) {
 	t.Run("disjoint matched sets produce no finding", func(t *testing.T) {
 		_, configRoot := overlapFixture(t, now, hostID, "other-*", "shared-*", 1)
 		source := overlapReadySource(t, configRoot, hostID, now)
-		reports := evaluateClasses(source.Storage, now)
+		reports := evaluateClassesContext(context.Background(), source.Storage, now, nil)
 		if reports["broad"].MatchedCandidates == 0 || reports["nested"].MatchedCandidates == 0 {
 			t.Fatalf("fixture classes did not match: broad=%+v nested=%+v", reports["broad"], reports["nested"])
 		}
@@ -567,7 +567,7 @@ func TestDoctorReportsObservedCrossClassPathOverlap(t *testing.T) {
 		count := overlapPathSampleLimit + 4
 		_, configRoot := overlapFixture(t, now, hostID, "shared-*", "shared-*", count)
 		source := overlapReadySource(t, configRoot, hostID, now)
-		reports := evaluateClasses(source.Storage, now)
+		reports := evaluateClassesContext(context.Background(), source.Storage, now, nil)
 		result, healthy := doctorResult(observation, growth, source.Storage, reports, nil)
 		if healthy {
 			t.Fatal("truncated overlap left doctor healthy")

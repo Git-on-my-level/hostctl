@@ -143,7 +143,7 @@ func reflogOnlyCommits(ctx context.Context, path string) ([]string, error) {
 	logOIDs := map[string]bool{}
 	var input bytes.Buffer
 	for _, oid := range strings.Fields(string(logged)) {
-		if !logOIDs[oid] {
+		if isHexOID(oid) && !logOIDs[oid] {
 			logOIDs[oid] = true
 			input.WriteString(oid + "\n")
 		}

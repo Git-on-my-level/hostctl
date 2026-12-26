@@ -38,7 +38,7 @@ func TestWorktreeRegistrationAndRemovalUsePinnedGit(t *testing.T) {
 	// and the destructive removal must therefore use the same pinned executable
 	// that the capability probe inspected, or this test fails before mutation.
 	t.Setenv("PATH", t.TempDir())
-	registered, err := IsRegisteredLinked(linked)
+	registered, err := IsRegisteredLinkedContext(context.Background(), linked)
 	if err != nil || !registered {
 		t.Fatalf("pinned registration check = %v, %v", registered, err)
 	}
@@ -161,7 +161,7 @@ func TestWorktreeListHandlesSpacesAndNewlineInPath(t *testing.T) {
 	run("-C", repo, "commit", "--allow-empty", "-qm", "initial")
 	run("-C", repo, "worktree", "add", "-q", linked, "-b", "topic")
 
-	registered, err := IsRegisteredLinked(linked)
+	registered, err := IsRegisteredLinkedContext(context.Background(), linked)
 	if err != nil || !registered {
 		t.Fatalf("newline/space worktree registration = %v, %v", registered, err)
 	}

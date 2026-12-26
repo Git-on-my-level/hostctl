@@ -34,7 +34,7 @@ func TestFinalGateRefusalCodeSurvivesSalvageAndDeliveredPaths(t *testing.T) {
 			if !errors.Is(err, gate) || removalrefusal.Code(err) != "ignored_credential_marker" || removalrefusal.Transient(removalrefusal.Code(err)) {
 				t.Fatalf("lost final credential code: %v (%s)", err, removalrefusal.Code(err))
 			}
-			if registered, e := IsRegisteredLinked(tree); e != nil || !registered {
+			if registered, e := IsRegisteredLinkedContext(context.Background(), tree); e != nil || !registered {
 				t.Fatalf("refusal damaged registration: %v %v", registered, e)
 			}
 		})

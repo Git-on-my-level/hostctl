@@ -35,9 +35,6 @@ func discoveryQueueKey(name string, class config.Class, root config.Root) string
 	return key
 }
 
-func (s *Schedule) discoverLinked(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
-	return s.discover(ctx, root, class, report)
-}
 func (s *Schedule) discover(ctx context.Context, root config.Root, class config.Class, report *Report) ([]string, error) {
 	key := discoveryQueueKey(report.Name, class, root)
 	s.mu.Lock()

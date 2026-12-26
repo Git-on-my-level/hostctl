@@ -2,7 +2,6 @@ package vcs
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -18,7 +17,7 @@ func UntrackedPathsContext(ctx context.Context, path string) ([]string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 10*time.Second, gittool.Path, "-C", path, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 10*time.Second, gittool.Path, gittool.ReadArgs("-C", path, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")...)
 	if err != nil {
 		return nil, err
 	}

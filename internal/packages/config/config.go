@@ -3,17 +3,22 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
-const SchemaVersion = "1.0"
+const (
+	SchemaVersion        = "1.0"
+	maxPrescriptionBytes = 16 << 20
+)
 
 type Authority struct {
 	Name string `json:"name"`
@@ -55,7 +60,7 @@ func Load(root string, liveHostID *string, now time.Time) (*Config, string, erro
 	if err != nil {
 		return nil, "", err
 	}
-	data, err := os.ReadFile(path)
+	data, err := readPrescriptionFile(path)
 	if err != nil {
 		return nil, path, &Error{Code: "packages_config_unreadable", Path: "/packages", Err: err}
 	}
@@ -124,6 +129,33 @@ func prescriptionFile(root string) (string, error) {
 	return path, nil
 }
 
+func readPrescriptionFile(path string) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("packages prescription is not a regular file")
+	}
+	if info.Size() > maxPrescriptionBytes {
+		return nil, fmt.Errorf("packages prescription exceeds %d bytes", maxPrescriptionBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPrescriptionBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxPrescriptionBytes {
+		return nil, fmt.Errorf("packages prescription exceeds %d bytes", maxPrescriptionBytes)
+	}
+	return data, nil
+}
+
 func validate(config *Config) error {
 	if config.SchemaVersion != SchemaVersion {
 		return &Error{Code: "packages_config_schema_version", Path: "/schema_version", Err: fmt.Errorf("expected %s", SchemaVersion)}
@@ -141,7 +173,13 @@ func validate(config *Config) error {
 		return &Error{Code: "packages_config_coverage_invalid", Path: "/coverage/min_present", Err: errors.New("min_present must be between one and the reference count")}
 	}
 	identities := map[string]string{}
-	for name, reference := range config.References {
+	names := make([]string, 0, len(config.References))
+	for name := range config.References {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		reference := config.References[name]
 		path := "/references/" + name
 		if !safeName(name) {
 			return &Error{Code: "packages_config_reference_invalid", Path: path, Err: errors.New("reference name must be a plain identifier")}

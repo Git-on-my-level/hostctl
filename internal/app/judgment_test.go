@@ -154,7 +154,7 @@ func TestJudgmentDirtyApplyPreservesGitAdministration(t *testing.T) {
 	if err != nil || ledger.Refusals[path].StateDigest == "" {
 		t.Fatalf("content refusal was not sticky: %+v %v; actions=%+v", ledger, err, r.Actions)
 	}
-	if registered, err := vcs.IsRegisteredLinked(path); err != nil || !registered {
+	if registered, err := vcs.IsRegisteredLinkedContext(context.Background(), path); err != nil || !registered {
 		t.Fatalf("failed Git removal damaged registration: %v %v", registered, err)
 	}
 	if _, err := os.Stat(filepath.Join(path, "tracked.txt")); err != nil {

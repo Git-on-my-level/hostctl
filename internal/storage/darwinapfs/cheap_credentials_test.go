@@ -51,13 +51,13 @@ func TestCredentialProbeSkipsDeepGeneratedStore(t *testing.T) {
 	if err := os.MkdirAll(deep, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if v := probeIgnoredDirectory(repo, root); !v.Safe {
+	if v := probeIgnoredDirectoryContext(context.Background(), repo, root); !v.Safe {
 		t.Fatalf("dependency store was walked: %+v", v)
 	}
 	if err := os.WriteFile(filepath.Join(root, "lib", ".env"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if v := probeIgnoredDirectory(repo, root); v.Safe || v.Code != "ignored_credential_marker" {
+	if v := probeIgnoredDirectoryContext(context.Background(), repo, root); v.Safe || v.Code != "ignored_credential_marker" {
 		t.Fatalf("shallow marker was missed: %+v", v)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

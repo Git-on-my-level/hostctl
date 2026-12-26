@@ -355,6 +355,16 @@ func writeExchangeAsks(path string, doc ExchangeAsks) error {
 		return err
 	}
 	data = append(data, '\n')
+	if int64(len(data)) > maxAsksBytes {
+		return fmt.Errorf("review exchange asks exceed %d bytes", maxAsksBytes)
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to replace non-regular review exchange asks %s", path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -383,11 +393,7 @@ func writeExchangeAsks(path string, doc ExchangeAsks) error {
 	if err := os.Rename(name, path); err != nil {
 		return err
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		d.Close()
-	}
-	return nil
+	return syncDir(dir)
 }
 
 // readOwnedPrivate reads a regular file, never through a symlink, owned by

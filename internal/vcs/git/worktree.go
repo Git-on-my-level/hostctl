@@ -72,17 +72,13 @@ func runContext(ctx context.Context, dir string, args ...string) (string, error)
 	return strings.TrimRight(string(out), "\r\n"), nil
 }
 
-// Registered reports whether path is a linked worktree the repository knows,
-// and where its administrative directory lives.
+// RegisteredContext reports whether path is a linked worktree the repository
+// knows, and where its administrative directory lives.
 //
 // A worktree-shaped directory the registry does not know is No, never Yes: by
 // SPEC §11.1 such a directory can never satisfy worktree_registered, and
 // reporting it as registered would let the class destroy something no registry
 // is tracking.
-func Registered(path string) (Registration, Answer) {
-	return RegisteredContext(context.Background(), path)
-}
-
 func RegisteredContext(ctx context.Context, path string) (Registration, Answer) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -143,15 +139,12 @@ var operationMarkers = []string{
 	"REVERT_HEAD", "BISECT_LOG", "sequencer",
 }
 
-// Clean reports whether removing the worktree would destroy no local-only work.
+// CleanContext reports whether removing the worktree would destroy no
+// local-only work.
 //
 // It requires all of: no tracked modifications, no operation in progress, and
 // no worktree-private recorded refs beyond HEAD. Untracked handling is the
 // caller's policy, so untracked entries are reported rather than judged here.
-func Clean(path string, registration Registration, blockUntracked bool) Answer {
-	return CleanContext(context.Background(), path, registration, blockUntracked)
-}
-
 func CleanContext(ctx context.Context, path string, registration Registration, blockUntracked bool) Answer {
 	if ctx == nil {
 		ctx = context.Background()

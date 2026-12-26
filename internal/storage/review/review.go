@@ -39,6 +39,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/user"
@@ -48,7 +49,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
+
+const maxAcknowledgementBytes = 16 << 20
 
 // Protocol is the only acknowledgement schema plan accepts.
 const Protocol = "review-acknowledgement-v1"
@@ -196,11 +201,38 @@ type Binding struct {
 	Approved map[string]Identity
 }
 
+func readAcknowledgementFile(path string) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("acknowledgement path is not a regular file")
+	}
+	if info.Size() > maxAcknowledgementBytes {
+		return nil, fmt.Errorf("acknowledgement exceeds %d bytes", maxAcknowledgementBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxAcknowledgementBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxAcknowledgementBytes {
+		return nil, fmt.Errorf("acknowledgement exceeds %d bytes", maxAcknowledgementBytes)
+	}
+	return data, nil
+}
+
 // Load reads and validates one acknowledgement document, without binding it to
 // a class. Every rejection is fail-closed: a document that cannot be fully
 // trusted authorises nothing rather than authorising the part that parsed.
 func Load(path string) (Document, *Error) {
-	data, err := os.ReadFile(path)
+	data, err := readAcknowledgementFile(path)
 	if err != nil {
 		code, message := CodeUnreadable, "the acknowledgement could not be read"
 		if errors.Is(err, fs.ErrNotExist) {
@@ -209,7 +241,7 @@ func Load(path string) (Document, *Error) {
 		return Document{}, fail(code, message, map[string]any{"acknowledgement": path, "error": err.Error()})
 	}
 	var document Document
-	if err := json.Unmarshal(data, &document); err != nil {
+	if err := strictjson.Decode(data, &document); err != nil {
 		return Document{}, fail(CodeMalformed, "the acknowledgement is not valid JSON", map[string]any{"acknowledgement": path, "defect": err.Error()})
 	}
 	if defect := document.defects(); defect != "" {
@@ -222,12 +254,16 @@ func (d Document) defects() string {
 	if d.Protocol != Protocol {
 		return fmt.Sprintf("declares protocol %q, want %q", d.Protocol, Protocol)
 	}
-	for name, value := range map[string]string{
-		"class": d.Class, "host_id": d.HostID, "prescription_digest": d.PrescriptionDigest,
-		"selector_digest": d.SelectorDigest, "issued_at": d.IssuedAt, "expires_at": d.ExpiresAt,
+	for _, required := range []struct{ name, value string }{
+		{"class", d.Class},
+		{"host_id", d.HostID},
+		{"prescription_digest", d.PrescriptionDigest},
+		{"selector_digest", d.SelectorDigest},
+		{"issued_at", d.IssuedAt},
+		{"expires_at", d.ExpiresAt},
 	} {
-		if strings.TrimSpace(value) == "" {
-			return "omits " + name
+		if strings.TrimSpace(required.value) == "" {
+			return "omits " + required.name
 		}
 	}
 	for _, stamp := range []struct{ name, value string }{{"issued_at", d.IssuedAt}, {"expires_at", d.ExpiresAt}} {

@@ -50,7 +50,7 @@ func TestDiscoveryQueueSurvivesDeadlineAndDoesNotCacheAdmission(t *testing.T) {
 	s := &Schedule{Discovery: map[string]*DiscoveryQueue{key: {Pending: []string{filepath.Join(root, "b"), filepath.Join(root, "c")}, Found: []string{filepath.Join(root, "a")}, Discovered: 1}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if found, err := s.discoverLinked(ctx, r, class, &Report{}); err == nil || len(found) != 0 {
+	if found, err := s.discover(ctx, r, class, &Report{}); err == nil || len(found) != 0 {
 		t.Fatal("partial discovery became actionable", found, err)
 	}
 	// Persist/reload scheduling names, then remove one. Discovery never promotes
@@ -60,7 +60,7 @@ func TestDiscoveryQueueSurvivesDeadlineAndDoesNotCacheAdmission(t *testing.T) {
 	json.Unmarshal(data, &next.Discovery)
 	os.RemoveAll(filepath.Join(root, "b"))
 	report := Report{}
-	found, err := next.discoverLinked(context.Background(), r, class, &report)
+	found, err := next.discover(context.Background(), r, class, &report)
 	if err != nil || !reflect.DeepEqual(found, []string{filepath.Join(root, "a"), filepath.Join(root, "c")}) {
 		t.Fatal(found, err)
 	}
@@ -92,7 +92,7 @@ func TestDiscoveryQueueActuallyMakesProgressBeforeDeadline(t *testing.T) {
 	class := config.Class{HandlerParameters: config.HandlerParameters{Discovery: config.Discovery{Mode: "linked_worktrees", WorktreeMaxDepth: 1}}}
 	r := config.Root{Path: root, MaxDepth: 1}
 	s := &Schedule{}
-	if _, err := s.discoverLinked(&budgetContext{Context: context.Background()}, r, class, &Report{}); err == nil {
+	if _, err := s.discover(&budgetContext{Context: context.Background()}, r, class, &Report{}); err == nil {
 		t.Fatal("deadline missing")
 	}
 	key := discoveryQueueKey("", class, r)
@@ -100,7 +100,7 @@ func TestDiscoveryQueueActuallyMakesProgressBeforeDeadline(t *testing.T) {
 		t.Fatal(s.Discovery[key])
 	}
 	report := Report{}
-	found, err := s.discoverLinked(context.Background(), r, class, &report)
+	found, err := s.discover(context.Background(), r, class, &report)
 	if err != nil || len(found) != 3 || report.DiscoveredCandidates != 3 {
 		t.Fatal(found, err, report)
 	}

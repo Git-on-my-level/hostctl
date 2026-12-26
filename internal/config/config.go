@@ -585,12 +585,9 @@ func ResolveClass(explicit string, liveHostID *string, now time.Time, class stri
 	return Source{Identity: identity, Storage: &storage}
 }
 
-// ResolveWithManaged preserves the explicit path as the highest authority. When no
-// explicit path is supplied, a configured managed source is authoritative and no
-// legacy pointer fallback is allowed for a missing host prescription.
-func ResolveWithManaged(explicit string, liveHostID *string, now time.Time, paths configsource.Paths) (Source, configsource.Status) {
-	return ResolveWithManagedClass(explicit, liveHostID, now, paths, "storage")
-}
+// ResolveWithManagedClass preserves the explicit path as the highest authority.
+// When no explicit path is supplied, a configured managed source is authoritative
+// and no legacy pointer fallback is allowed for a missing host prescription.
 func ResolveWithManagedClass(explicit string, liveHostID *string, now time.Time, paths configsource.Paths, class string) (Source, configsource.Status) {
 	status := configsource.Inspect(paths, liveHostID)
 	if explicit != "" {

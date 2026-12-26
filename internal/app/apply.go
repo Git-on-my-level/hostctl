@@ -1358,10 +1358,6 @@ func (a *App) applyTimeClaimVerdictAwaitingFresh(source config.Source, className
 	return verdict
 }
 
-func applyTimeSyncVerdict(class config.Class, candidate string) applySafetyVerdict {
-	return applyTimeSyncVerdictAt(class, candidate, time.Now())
-}
-
 func applyTimeSyncVerdictAt(class config.Class, candidate string, now time.Time) applySafetyVerdict {
 	if class.EphemeralReclaim() || class.Handler != "worktree_reclaim" || class.Destroy == nil || class.Destroy.Scope != "worktree" {
 		return applySafetyVerdict{safe: true}
@@ -1589,11 +1585,27 @@ func prepareJournalForPlan(path, digest string) (mutatingJournalReport, error) {
 	}
 	report.UncertainPriorActions = len(replay.Uncertain())
 	retained := path + ".previous"
-	if err := os.Remove(retained); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return report, fmt.Errorf("remove superseded apply journal %s: %w", retained, err)
+	if info, err := os.Lstat(retained); err == nil {
+		if !info.Mode().IsRegular() {
+			return report, fmt.Errorf("refusing to overwrite non-regular previous apply journal %s", retained)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return report, fmt.Errorf("inspect previous apply journal %s: %w", retained, err)
 	}
 	if err := os.Rename(path, retained); err != nil {
 		return report, fmt.Errorf("retain previous apply journal as %s: %w", retained, err)
+	}
+	if dir, err := os.Open(filepath.Dir(path)); err != nil {
+		return report, fmt.Errorf("open apply journal directory for sync: %w", err)
+	} else {
+		syncErr := dir.Sync()
+		closeErr := dir.Close()
+		if syncErr != nil {
+			return report, fmt.Errorf("sync apply journal directory: %w", syncErr)
+		}
+		if closeErr != nil {
+			return report, fmt.Errorf("close apply journal directory: %w", closeErr)
+		}
 	}
 	report.Rotated, report.RetainedPath = true, retained
 	return report, nil

@@ -471,7 +471,7 @@ func TestSalvageOfACleanTreeRetainsARegisteredRecovery(t *testing.T) {
 	if _, err := os.Lstat(clean); !os.IsNotExist(err) {
 		t.Fatalf("clean tree still exists: %v", err)
 	}
-	if registered, err := IsRegisteredLinked(filepath.Join(result.Bundle, "worktree")); err != nil || !registered {
+	if registered, err := IsRegisteredLinkedContext(context.Background(), filepath.Join(result.Bundle, "worktree")); err != nil || !registered {
 		t.Fatalf("recovery not registered: %v %v", registered, err)
 	}
 }
@@ -510,7 +510,7 @@ func TestSalvageFinalGateAndRecaptureFailuresKeepSource(t *testing.T) {
 			if err == nil || calls != 1 || result.Bundle == "" {
 				t.Fatalf("late gate/content change accepted: %s %+v %v calls=%d", kind, result, err, calls)
 			}
-			if registered, err := IsRegisteredLinked(path); err != nil || !registered {
+			if registered, err := IsRegisteredLinkedContext(context.Background(), path); err != nil || !registered {
 				t.Fatalf("source lost: %v %v", registered, err)
 			}
 		})
@@ -547,7 +547,7 @@ func TestWritesAfterFinalRecaptureSurviveInRegisteredRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			recovery := filepath.Join(result.Bundle, "worktree")
-			if registered, err := IsRegisteredLinked(recovery); err != nil || !registered {
+			if registered, err := IsRegisteredLinkedContext(context.Background(), recovery); err != nil || !registered {
 				t.Fatalf("recovery not rooted: %v %v", registered, err)
 			}
 			if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -786,5 +786,28 @@ func TestSalvageSeparatesDeletedPathsAndRestoresThem(t *testing.T) {
 				t.Fatalf("edit not restored: %q %v", got, err)
 			}
 		})
+	}
+}
+
+func TestMarshalSalvageManifestEnforcesCapAndTrailingNewline(t *testing.T) {
+	manifest := SalvageManifest{
+		Schema:    SalvageSchema,
+		Worktree:  "/tmp/wt",
+		Head:      strings.Repeat("a", 40),
+		CreatedAt: "2026-10-15T00:00:00Z",
+		Untracked: []SalvageFile{},
+		Restore:   "restore",
+	}
+	encoded, err := marshalSalvageManifest(manifest, MaxManifestBytes)
+	if err != nil {
+		t.Fatalf("marshalSalvageManifest failed for small manifest: %v", err)
+	}
+	if len(encoded) == 0 || encoded[len(encoded)-1] != '\n' {
+		t.Fatalf("manifest missing trailing newline: %q", encoded)
+	}
+	// Enforcing a tighter cap than the encoded payload must fail closed with
+	// errSalvageByteLimit so salvage can never emit an unreadable manifest.
+	if _, err := marshalSalvageManifest(manifest, int64(len(encoded)-1)); !errors.Is(err, errSalvageByteLimit) {
+		t.Fatalf("oversized manifest error = %v, want errSalvageByteLimit", err)
 	}
 }

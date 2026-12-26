@@ -317,7 +317,7 @@ func TestLinuxWorktreeGateRefusesHeldWorktree(t *testing.T) {
 
 func TestLinuxWorktreeGateRefusesHeldAdministrativeDirectory(t *testing.T) {
 	f := newRepoFixture(t)
-	registration, answer := vcsgit.Registered(f.worktree)
+	registration, answer := vcsgit.RegisteredContext(context.Background(), f.worktree)
 	if answer.Verdict != vcsgit.Yes {
 		t.Fatalf("registration = %+v", answer)
 	}

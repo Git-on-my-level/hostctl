@@ -3,7 +3,6 @@ package vcs
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -356,7 +355,7 @@ func writeEphemeralBundle(ctx context.Context, path, root string, manifest *Salv
 			manifest.CaptureNotes = append(manifest.CaptureNotes, "HEAD could not be pinned")
 		}
 	}
-	payload, err := json.MarshalIndent(manifest, "", "  ")
+	payload, err := marshalSalvageManifest(*manifest, MaxManifestBytes)
 	if err != nil {
 		return "", manifest.HeadPin, err
 	}

@@ -951,3 +951,49 @@ func TestOwnedOrAbsentRefusesSymlinkAndDomainWritableRejectsFile(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchdDisableEmptyArtifactsAndSystemdCutoverPrecheckAndSymlinkDrift(t *testing.T) {
+	home := t.TempDir()
+	spec, paths := fixture()
+	paths.Home = home
+	paths.Binary = "/bin/hostctl"
+	paths.Config = "/config"
+
+	// launchd disable with empty artifact slice must return an error, never panic.
+	if err := New("darwin", &fakeRunner{}).Apply("disable", spec, paths, nil); err == nil {
+		t.Fatal("launchd disable accepted empty artifact slice")
+	}
+
+	// systemd cutover must refuse BEFORE disabling the incumbent when derived units are absent.
+	r := &lifecycleRunner{goos: "linux", home: home, incumbent: true}
+	linuxAdapter := New("linux", r)
+	artifacts, err := linuxAdapter.Derive(spec, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := linuxAdapter.Apply("cutover", spec, paths, artifacts); err == nil {
+		t.Fatal("systemd cutover succeeded without installed derived artifacts")
+	}
+	if !r.incumbent {
+		t.Fatal("systemd cutover disabled the incumbent before checking derived artifacts")
+	}
+
+	// drift and requireDerivedInstalled must refuse symlinked unit files.
+	realUnit := filepath.Join(home, "outside.service")
+	if err := os.WriteFile(realUnit, []byte(artifacts[0].Content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(artifacts[0].Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realUnit, artifacts[0].Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireDerivedInstalled([]Artifact{artifacts[0]}); err == nil {
+		t.Fatal("requireDerivedInstalled followed symlinked artifact")
+	}
+	gotDrift := drift([]Artifact{artifacts[0]})
+	if len(gotDrift) != 1 || gotDrift[0].Property != "readable" {
+		t.Fatalf("drift on symlinked artifact = %+v, want readable drift", gotDrift)
+	}
+}

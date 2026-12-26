@@ -254,28 +254,51 @@ func DecodePlan(data []byte) (Plan, error) {
 	return p, nil
 }
 
+const maxUnitArtifactBytes = 1 << 20
+
+func readArtifactBounded(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if info.Size() > maxUnitArtifactBytes {
+		return nil, fmt.Errorf("%s exceeds %d-byte limit", path, maxUnitArtifactBytes)
+	}
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("%s changed or is not a regular file", path)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxUnitArtifactBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxUnitArtifactBytes {
+		return nil, fmt.Errorf("%s exceeds %d-byte limit", path, maxUnitArtifactBytes)
+	}
+	return b, nil
+}
+
 func ownedOrAbsent(a Artifact) error {
-	info, err := os.Lstat(a.Path)
+	b, err := readArtifactBounded(a.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("ownership marker failed for %s: %w", a.Path, err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return fmt.Errorf("ownership marker failed for %s: not a regular file", a.Path)
-	}
-	fd, err := syscall.Open(a.Path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	f := os.NewFile(uintptr(fd), a.Path)
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
-	if err != nil {
-		return err
-	}
-	if len(b) > 1<<20 || !bytes.Contains(b, []byte(Marker)) {
+	if !bytes.Contains(b, []byte(Marker)) {
 		return fmt.Errorf("ownership marker failed for %s", a.Path)
 	}
 	return nil
@@ -330,7 +353,17 @@ func writeArtifact(a Artifact) error {
 		return err
 	}
 	cleanup = false
-	return nil
+	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: dir, Err: err}
+	}
+	d := os.NewFile(uintptr(fd), dir)
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
 }
 func remove(artifacts []Artifact) error {
 	for _, a := range artifacts {
@@ -347,7 +380,7 @@ func remove(artifacts []Artifact) error {
 }
 func requireDerivedInstalled(artifacts []Artifact) error {
 	for _, a := range artifacts {
-		b, err := os.ReadFile(a.Path)
+		b, err := readArtifactBounded(a.Path)
 		if err != nil {
 			return fmt.Errorf("derived artifact %s is not installed: %w", a.Path, err)
 		}
@@ -360,7 +393,7 @@ func requireDerivedInstalled(artifacts []Artifact) error {
 func drift(artifacts []Artifact) []Drift {
 	var out []Drift
 	for _, a := range artifacts {
-		b, err := os.ReadFile(a.Path)
+		b, err := readArtifactBounded(a.Path)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			out = append(out, Drift{a.Name, "exists", "true", "false"})
@@ -827,6 +860,9 @@ func (l *launchd) apply(op string, s config.Supervisor, p Paths, a []Artifact) e
 		}
 		return install(a)
 	case "disable":
+		if len(a) != 1 {
+			return errors.New("derived artifact count")
+		}
 		if err := ownedOrAbsent(a[0]); err != nil {
 			return err
 		}
@@ -936,6 +972,9 @@ func (s *systemd) ApplyReport(op string, c config.Supervisor, p Paths, a []Artif
 	case "cutover":
 		if !previousAuthorityRequired(c) {
 			return nil, errors.New("unsupported operation")
+		}
+		if e := requireDerivedInstalled(a); e != nil {
+			return nil, e
 		}
 		if _, e := s.run.Run("systemctl", "--user", "disable", "--now", c.PreviousAuthority.Unit); e != nil {
 			return nil, e
@@ -1120,6 +1159,8 @@ func restoreIncumbent(path string) error {
 	}
 	if _, err := os.Stat(path); err == nil {
 		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("incumbent unit not observed: %w", err)
 	}
 	return os.Rename(path+".hostctl-cutover-disabled", path)
 }

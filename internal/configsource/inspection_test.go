@@ -140,3 +140,52 @@ func TestReadStateRejectsTrailingJSONSymlinkAndNonUTCTimestamp(t *testing.T) {
 		t.Fatalf("InspectContext(nil) = %+v, want absent", got)
 	}
 }
+
+func TestWriteStateBoundsAndInitRollsBackCheckoutOnStateWriteFailure(t *testing.T) {
+	base := t.TempDir()
+	paths := testPaths(base)
+	oversized := State{
+		SchemaVersion: StateSchemaVersion,
+		Remote:        strings.Repeat("a", maxStateBytes),
+		Ref:           "main",
+		AppliedCommit: strings.Repeat("b", 40),
+		AppliedAt:     "2026-09-08T00:00:00Z",
+	}
+	if err := WriteState(paths, oversized); err == nil {
+		t.Fatal("WriteState accepted state exceeding maxStateBytes")
+	}
+
+	// Symlinked destination must be refused by WriteState.
+	target := filepath.Join(base, "target.json")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, paths.State); err != nil {
+		t.Fatal(err)
+	}
+	valid := State{
+		SchemaVersion: StateSchemaVersion,
+		Remote:        "/tmp/r",
+		Ref:           "main",
+		AppliedCommit: strings.Repeat("b", 40),
+		AppliedAt:     "2026-09-08T00:00:00Z",
+	}
+	if err := WriteState(paths, valid); err == nil {
+		t.Fatal("WriteState replaced symlinked state.json")
+	}
+
+	// If WriteState fails after checkout activation in Init, checkout must be
+	// rolled back so retries are not wedged on config_source_checkout_exists.
+	failBase := filepath.Join(t.TempDir(), "managed")
+	failPaths := Paths{
+		Base:     failBase,
+		Checkout: filepath.Join(failBase, "checkout"),
+		State:    filepath.Join(failBase, "missing-dir", "state.json"),
+	}
+	if _, err := Init(failPaths, newRemote(t, "linux:ONE"), "main", time.Now()); err == nil {
+		t.Fatal("Init succeeded despite unwritable state destination")
+	}
+	if _, err := os.Lstat(failPaths.Checkout); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed Init left orphaned checkout behind: %v", err)
+	}
+}

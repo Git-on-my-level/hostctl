@@ -530,7 +530,7 @@ func TestPlanningUsesCompleteSuppliedEvaluationWithoutRediscovery(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	reports := evaluateClasses(storage, fixture.now)
+	reports := evaluateClassesContext(context.Background(), storage, fixture.now, nil)
 	before := reports["targets"].MatchedCandidates
 	late := filepath.Join(fixture.targets, "late-candidate")
 	if err := os.Mkdir(late, 0700); err != nil {

@@ -489,13 +489,9 @@ func (a *App) runStorageJudge(request Request, source config.Source, envelope co
 	return envelope, publisherExit
 }
 
-// collectPassEvidence gathers host evidence for pass with a bounded worker
-// pool. Workers keep draining jobs after cancellation so the sender cannot
-// block forever on an unbuffered channel once every receiver has exited.
-func collectPassEvidence(ctx context.Context, collector *judgment.Collector, pass []string, remote string) []judgment.Evidence {
-	return collectPassEvidenceWithPrevious(ctx, collector, pass, remote, nil)
-}
-
+// collectPassEvidenceWithPrevious gathers host evidence for pass with a bounded
+// worker pool. Workers keep draining jobs after cancellation so the sender
+// cannot block forever on an unbuffered channel once every receiver has exited.
 func collectPassEvidenceWithPrevious(ctx context.Context, collector *judgment.Collector, pass []string, remote string, previous map[string]judgment.Verdict) []judgment.Evidence {
 	return collectPassEvidenceUsing(ctx, pass, remote, previous, collector.WithFetchContext(ctx).CollectRemote, judgment.Snapshot)
 }

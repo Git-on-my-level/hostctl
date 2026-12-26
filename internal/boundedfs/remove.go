@@ -24,6 +24,9 @@ func RemoveTree(ctx context.Context, path string, expected os.FileInfo) error {
 	if !filepath.IsAbs(path) || path == "/" {
 		return &os.PathError{Op: "remove tree", Path: path, Err: unix.EINVAL}
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

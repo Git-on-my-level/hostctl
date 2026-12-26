@@ -36,6 +36,11 @@ const SalvageSchema = "hostctl-salvage/1"
 // failing closed; unique work of that size is not debris.
 const MaxSalvageBytes = 64 << 20
 
+// MaxManifestBytes bounds the encoded manifest.json written into a salvage or
+// ephemeral bundle and read back by internal/recovery. Sharing one constant
+// ensures salvage can never publish a bundle that recovery rejects as oversized.
+const MaxManifestBytes = 16 << 20
+
 // maxSalvageGitOutput bounds one Git transcript, and so the tracked patch:
 // the bounded executor's ceiling. A larger diff fails closed.
 const maxSalvageGitOutput = 4 << 20
@@ -304,7 +309,7 @@ func checkSalvageFilters(ctx context.Context, path string) error {
 	if err != nil || len(listing) == 0 {
 		return err
 	}
-	attributes, err := boundedexec.RunWithInput(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 60*time.Second, maxSalvageGitOutput, bytes.NewReader(listing), gittool.Path, "-c", "core.fsmonitor=false", "-C", path, "check-attr", "-z", "--stdin", "filter")
+	attributes, err := boundedexec.RunWithInput(ctx, "", gittool.ReadEnv(), 60*time.Second, maxSalvageGitOutput, bytes.NewReader(listing), gittool.Path, gittool.ReadArgs("-C", path, "check-attr", "-z", "--stdin", "filter")...)
 	if err != nil {
 		return fmt.Errorf("cannot verify tracked content filters: %w", err)
 	}
@@ -558,6 +563,18 @@ func digestHex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func marshalSalvageManifest(manifest SalvageManifest, maxBytes int64) ([]byte, error) {
+	encoded, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	encoded = append(encoded, '\n')
+	if int64(len(encoded)) > maxBytes {
+		return nil, fmt.Errorf("salvage manifest exceeds the %d-byte limit: %w", maxBytes, errSalvageByteLimit)
+	}
+	return encoded, nil
+}
+
 func writeSynced(path string, data []byte) error {
 	return writeSalvageSynced(path, data, (*os.File).Sync)
 }
@@ -750,11 +767,10 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 		restoreSteps = append(restoreSteps, "cp -R ignored/. <dir>/")
 	}
 	manifest.Restore += " Run from this bundle directory, replacing <dir> with a shell-quoted absolute destination:\n" + strings.Join(restoreSteps, " && ")
-	encoded, err := json.MarshalIndent(manifest, "", "  ")
+	encoded, err := marshalSalvageManifest(manifest, MaxManifestBytes)
 	if err != nil {
 		return "", capture, err
 	}
-	encoded = append(encoded, '\n')
 	if err := writeSalvageSynced(filepath.Join(tmp, "manifest.json"), encoded, syncFile); err != nil {
 		return "", capture, err
 	}

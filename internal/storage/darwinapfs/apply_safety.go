@@ -144,22 +144,6 @@ func (a *Adapter) probeContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), timeout)
 }
 
-// openHandleContext gives a directory-scope lsof walk a longer deadline than a
-// point probe. `lsof +D` stats every entry of the subtree, so its runtime
-// scales with the tree being reclaimed — and the biggest trees, the ones
-// reclaim exists for, are exactly the ones a 5-second deadline times out on.
-// The probe still fails closed on the deadline; nothing is removed on timeout.
-func (a *Adapter) openHandleContext(directory bool) (context.Context, context.CancelFunc) {
-	if !directory {
-		return a.probeContext()
-	}
-	timeout := a.DirectoryProbeTimeout
-	if timeout <= 0 {
-		timeout = 60 * time.Second
-	}
-	return context.WithTimeout(context.Background(), timeout)
-}
-
 type applyToolState struct {
 	status     string
 	executable bool
@@ -741,12 +725,6 @@ func (a *Adapter) probeWorktreeIgnoredContentDisposable(ctx context.Context, pat
 	return model.ApplySafety{Safe: true, Detail: "ignored-content admission completed", AdministrativeRoot: registration.AdminDir}
 }
 
-func (a *Adapter) probeOpenHandles(path string, directory bool) model.ApplySafety {
-	ctx, cancel := a.openHandleContext(directory)
-	defer cancel()
-	return a.probeOpenHandlesWithContext(ctx, path, directory)
-}
-
 func (a *Adapter) probeOpenHandlesContext(parent context.Context, path string, directory bool) model.ApplySafety {
 	if parent == nil {
 		parent = context.Background()
@@ -1127,14 +1105,11 @@ func probeIgnoredParentContext(ctx context.Context, repo, rel string, allow igno
 	return verdict
 }
 
-// probeIgnoredDirectory inspects a generated root's entries and the entries of
-// its direct child directories (depth two). Deeper generated stores are outside
-// this probe's assurance, not an incomplete traversal. Required reads and entry
-// budgets still fail closed. Non-generated directories retain the full probe.
-func probeIgnoredDirectory(repo, root string) model.ApplySafety {
-	return probeIgnoredDirectoryContext(context.Background(), repo, root)
-}
-
+// probeIgnoredDirectoryContext inspects a generated root's entries and the
+// entries of its direct child directories (depth two). Deeper generated stores
+// are outside this probe's assurance, not an incomplete traversal. Required
+// reads and entry budgets still fail closed. Non-generated directories retain
+// the full probe.
 func probeIgnoredDirectoryContext(ctx context.Context, repo, root string) model.ApplySafety {
 	return probeIgnoredDirectoryAllowing(ctx, repo, root, nil)
 }
@@ -1229,12 +1204,8 @@ func generatedLocalProperties(full string) bool {
 	if filepath.Base(full) != "local.properties" {
 		return false
 	}
-	info, err := os.Lstat(full)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
-		return false
-	}
-	data, err := os.ReadFile(full)
-	if err != nil {
+	data, ok := boundedRegular(full, 64<<10)
+	if !ok {
 		return false
 	}
 	for _, line := range strings.Split(string(data), "\n") {
@@ -1440,20 +1411,15 @@ func dotTmpScratch(full string) bool {
 	// global size cap are the proof; secret text never carries Mach-O magic.
 	// An ar archive opening on __.PKGDEF is go build's package archive
 	// output (compiled objects), same regenerable class.
-	info, err := os.Lstat(full)
-	if err == nil && info.Mode().IsRegular() && info.Size() >= 4 && info.Size() <= 128<<20 {
-		if f, err := os.Open(full); err == nil {
-			var magic [17]byte
-			n, readErr := f.Read(magic[:])
-			closer := func() { f.Close() }
-			isMacho := n >= 4 && (readErr == nil || readErr == io.EOF) && machoOrFatMagic(magic[:n])
-			isPkgArchive := n >= 17 && (readErr == nil || readErr == io.EOF) &&
-				bytes.HasPrefix(magic[:], []byte("!<arch>\n")) && bytes.HasPrefix(magic[8:], []byte("__.PKGDEF"))
-			if isMacho || isPkgArchive {
-				closer()
-				return true
-			}
-			closer()
+	if f, _, ok := openBoundedRegular(full, 4, 128<<20); ok {
+		var magic [17]byte
+		n, readErr := f.Read(magic[:])
+		_ = f.Close()
+		isMacho := n >= 4 && (readErr == nil || readErr == io.EOF) && machoOrFatMagic(magic[:n])
+		isPkgArchive := n >= 17 && (readErr == nil || readErr == io.EOF) &&
+			bytes.HasPrefix(magic[:], []byte("!<arch>\n")) && bytes.HasPrefix(magic[8:], []byte("__.PKGDEF"))
+		if isMacho || isPkgArchive {
+			return true
 		}
 	}
 	// Go's module cache and test fixtures embed the standard testcert PEM
@@ -1498,12 +1464,8 @@ func builtHostctlBinary(full string) bool {
 	if filepath.Base(full) != "hostctl" {
 		return false
 	}
-	info, err := os.Lstat(full)
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 4 || info.Size() > 128<<20 {
-		return false
-	}
-	f, err := os.Open(full)
-	if err != nil {
+	f, _, ok := openBoundedRegular(full, 4, 128<<20)
+	if !ok {
 		return false
 	}
 	defer f.Close()
@@ -1524,12 +1486,8 @@ func vendoredActionlint(full string) bool {
 	if filepath.Base(full) != "actionlint" || filepath.Base(filepath.Dir(full)) != ".bin" {
 		return false
 	}
-	info, err := os.Lstat(full)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 64<<20 {
-		return false
-	}
-	f, err := os.Open(full)
-	if err != nil {
+	f, info, ok := openBoundedRegular(full, 1, 64<<20)
+	if !ok {
 		return false
 	}
 	defer f.Close()
@@ -1542,7 +1500,7 @@ func vendoredActionlint(full string) bool {
 	if bytes.IndexByte(prefix, 0) >= 0 {
 		return true
 	}
-	rest, err := io.ReadAll(io.LimitReader(f, info.Size()))
+	rest, err := io.ReadAll(io.LimitReader(f, info.Size()-int64(n)+1))
 	if err != nil || int64(n+len(rest)) != info.Size() {
 		return false
 	}
@@ -1557,12 +1515,8 @@ func stagedResourceNode(full string) bool {
 	if filepath.Base(full) != "node" || filepath.Base(filepath.Dir(full)) != "Resources" {
 		return false
 	}
-	info, err := os.Lstat(full)
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 4 || info.Size() > 256<<20 {
-		return false
-	}
-	f, err := os.Open(full)
-	if err != nil {
+	f, _, ok := openBoundedRegular(full, 4, 256<<20)
+	if !ok {
 		return false
 	}
 	defer f.Close()
@@ -1631,12 +1585,31 @@ func versionedVirtualenvRootFile(full string) bool {
 	}
 }
 
-func boundedRegular(full string, maxSize int64) ([]byte, bool) {
+func openBoundedRegular(full string, minSize, maxSize int64) (*os.File, fs.FileInfo, bool) {
 	info, err := os.Lstat(full)
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > maxSize {
+	if err != nil || !info.Mode().IsRegular() || info.Size() < minSize || info.Size() > maxSize {
+		return nil, nil, false
+	}
+	fd, err := syscall.Open(full, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, false
+	}
+	f := os.NewFile(uintptr(fd), full)
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) || opened.Size() < minSize || opened.Size() > maxSize {
+		_ = f.Close()
+		return nil, nil, false
+	}
+	return f, opened, true
+}
+
+func boundedRegular(full string, maxSize int64) ([]byte, bool) {
+	f, info, ok := openBoundedRegular(full, 0, maxSize)
+	if !ok {
 		return nil, false
 	}
-	data, err := os.ReadFile(full)
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, info.Size()+1))
 	if err != nil || int64(len(data)) != info.Size() {
 		return nil, false
 	}

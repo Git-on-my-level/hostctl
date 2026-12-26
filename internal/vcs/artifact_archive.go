@@ -3,6 +3,7 @@
 package vcs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -95,7 +96,7 @@ func archiveArtifact(ctx context.Context, path, bundle, rel string, captured sal
 		return err
 	}
 	data, err := readSalvageFile(ctx, filepath.Join(bundle, "removed-artifacts"), rel, MaxSalvageBytes, nil)
-	if err != nil || string(data) != string(captured.untracked[filepath.ToSlash(rel)]) {
+	if err != nil || !bytes.Equal(data, captured.untracked[filepath.ToSlash(rel)]) {
 		// Restore without clobbering an entry created at the old name. The archived
 		// inode remains protected even when restoration is refused.
 		_ = unix.Linkat(int(destination.Fd()), leaf, int(source.Fd()), leaf, 0)

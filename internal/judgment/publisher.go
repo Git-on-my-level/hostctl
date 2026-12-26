@@ -1064,9 +1064,12 @@ func writeDocument(path string, d Document, rename func(string, string) error, s
 	if closeErr != nil {
 		return closeErr
 	}
-	if st, err := os.Lstat(path); err == nil && (!st.Mode().IsRegular() || st.Mode() != 0600) {
-		return errors.New("refusing unsafe judgment destination")
-	} else if err != nil && !os.IsNotExist(err) {
+	if st, err := os.Lstat(path); err == nil {
+		stat, ok := st.Sys().(*syscall.Stat_t)
+		if !st.Mode().IsRegular() || st.Mode() != 0600 || !ok || int(stat.Uid) != os.Geteuid() {
+			return errors.New("refusing unsafe judgment destination")
+		}
+	} else if !os.IsNotExist(err) {
 		return err
 	}
 	if err = rename(tmp, path); err != nil {

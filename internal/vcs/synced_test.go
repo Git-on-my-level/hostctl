@@ -124,7 +124,7 @@ func TestInspectReportsUntrackedWithoutDirtying(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(clone, "scratch.txt"), []byte("private"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	state := Inspect(clone)
+	state := InspectContext(context.Background(), clone)
 	if !state.Clean || !state.Untracked {
 		t.Fatalf("untracked file should leave the tree clean but be reported: %+v", state)
 	}

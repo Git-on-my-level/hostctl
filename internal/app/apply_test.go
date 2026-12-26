@@ -423,7 +423,7 @@ func TestApplyTimeClaimRecheckFailsClosedWhenAuthorityIsUnavailable(t *testing.T
 
 func TestApplyTimeWorktreeSyncRecheckFailsClosedWithoutRemote(t *testing.T) {
 	class := config.Class{Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree"}}
-	verdict := applyTimeSyncVerdict(class, t.TempDir())
+	verdict := applyTimeSyncVerdictAt(class, t.TempDir(), time.Now())
 	if verdict.safe || !strings.Contains(verdict.reason, "apply_time_vcs_synced_indeterminate") {
 		t.Fatalf("missing apply-time remote did not fail closed: %+v", verdict)
 	}
@@ -2090,5 +2090,37 @@ func TestStorageApplyHonorsLateWorktreeKeepMarkerWithRetention(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(target, "payload")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPrepareJournalForPlanRefusesSymlinkedPrevious(t *testing.T) {
+	dir := t.TempDir()
+	journalPath := filepath.Join(dir, "storage.journal")
+	j, err := apply.OpenJournal(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := apply.StartedRecord("sha256:"+strings.Repeat("a", 64), 0, storageplan.Action{Path: "/tmp/x", Operation: "remove_file"}, time.Date(2026, 9, 8, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Append(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, journalPath+".previous"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareJournalForPlan(journalPath, "sha256:"+strings.Repeat("b", 64)); err == nil {
+		t.Fatal("prepareJournalForPlan overwrote symlinked .previous journal")
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != "keep" {
+		t.Fatalf("victim disturbed: %q %v", got, err)
 	}
 }

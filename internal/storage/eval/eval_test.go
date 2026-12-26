@@ -197,11 +197,11 @@ func TestAgeExclusionCoversTheExcludedDirectorysSubtree(t *testing.T) {
 	}
 	report := Report{State: "healthy", EvidenceSample: []Evidence{}, vanishedPaths: map[string]struct{}{}}
 
-	plain, plainSize, err := ageAndSizeContext(context.Background(), tree, config.AgePolicy{Source: "recursive", ExcludeGlobs: []string{}}, &report)
+	plain, plainSize, _, err := measureAgeAndSize(context.Background(), tree, config.AgePolicy{Source: "recursive", ExcludeGlobs: []string{}}, &report)
 	if err != nil {
 		t.Fatal(err)
 	}
-	excluded, excludedSize, err := ageAndSizeContext(context.Background(), tree, config.AgePolicy{Source: "recursive_excluding", ExcludeGlobs: []string{".git"}}, &report)
+	excluded, excludedSize, _, err := measureAgeAndSize(context.Background(), tree, config.AgePolicy{Source: "recursive_excluding", ExcludeGlobs: []string{".git"}}, &report)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1691,7 +1691,7 @@ func TestAgeAndSizeEntryLimitIsIncompleteNotError(t *testing.T) {
 	previous := maxTraversalEntries
 	maxTraversalEntries = 1
 	t.Cleanup(func() { maxTraversalEntries = previous })
-	newest, size, err := ageAndSizeContext(context.Background(), root, config.AgePolicy{Source: "self", MinAgeHours: 0}, &Report{})
+	newest, size, _, err := measureAgeAndSize(context.Background(), root, config.AgePolicy{Source: "self", MinAgeHours: 0}, &Report{})
 	if err != nil {
 		t.Fatalf("entry limit must not withhold measurement: %v", err)
 	}

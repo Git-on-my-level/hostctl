@@ -244,3 +244,28 @@ func TestCollectorGitReaderDoesNotSerializeRemoteReads(t *testing.T) {
 	close(proceed)
 	wg.Wait()
 }
+
+func TestCollectorDoesNotCacheCancelledGitObservation(t *testing.T) {
+	calls := 0
+	readGit := func(ctx context.Context, _ string, _ ...string) (string, error) {
+		calls++
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return "ref: refs/heads/main\tHEAD\n" + strings.Repeat("a", 40) + "\tHEAD", nil
+	}
+	c := NewCollector()
+	reader := c.gitReaderWith("repo", readGit, nil)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := reader(cancelled, "/tree", "ls-remote", "--symref", "--quiet", "origin", "refs/heads/*", "HEAD"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled call err = %v, want context.Canceled", err)
+	}
+	got, err := reader(context.Background(), "/tree", "ls-remote", "--symref", "--quiet", "origin", "refs/heads/*", "HEAD")
+	if err != nil || !strings.Contains(got, strings.Repeat("a", 40)) {
+		t.Fatalf("subsequent live call was poisoned by cancelled caller: got=%q err=%v", got, err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+}

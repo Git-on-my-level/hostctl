@@ -118,16 +118,12 @@ func submoduleGitDir(path string) bool {
 	return lastMod > lastWt
 }
 
-// IsRegisteredLinked asks the repository named by path's .git pointer whether
-// this exact path is a registered linked worktree. An unreadable pointer or
-// missing gitdir is unregistered, not an error: that is worktree_unregistered.
-// A failure to enumerate a readable registry is an error (indeterminate).
-func IsRegisteredLinked(path string) (bool, error) {
-	return IsRegisteredLinkedContext(context.Background(), path)
-}
-
-// IsRegisteredLinkedContext performs the registry probe under the caller's
-// class or invocation context and the bounded Git subprocess limit.
+// IsRegisteredLinkedContext asks the repository named by path's .git pointer
+// whether this exact path is a registered linked worktree, under the caller's
+// class or invocation context and the bounded Git subprocess limit. An
+// unreadable pointer or missing gitdir is unregistered, not an error: that is
+// worktree_unregistered. A failure to enumerate a readable registry is an error
+// (indeterminate).
 func IsRegisteredLinkedContext(ctx context.Context, path string) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -221,12 +217,8 @@ func UnregisteredLeftoverContext(ctx context.Context, path string) (bool, error)
 	return !registered, nil
 }
 
-// AdminDir is the worktree-private administrative directory named by path's
-// .git pointer. Plan expands it after the working tree.
-func AdminDir(path string) (string, error) {
-	return AdminDirContext(context.Background(), path)
-}
-
+// AdminDirContext is the worktree-private administrative directory named by
+// path's .git pointer. Plan expands it after the working tree.
 func AdminDirContext(ctx context.Context, path string) (string, error) {
 	return resolveGitDirContext(ctx, path)
 }

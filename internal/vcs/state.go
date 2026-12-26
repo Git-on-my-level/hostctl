@@ -40,13 +40,10 @@ var inProgressMarkers = []string{
 	"sequencer",
 }
 
-// Inspect walks from path to the enclosing Git directory and reports whether
-// removal would destroy private recorded state. A mid-rebase worktree with an
-// empty status is not clean.
-func Inspect(path string) State { return InspectContext(context.Background(), path) }
-
-// InspectContext is Inspect with a caller-owned class or invocation context.
-// The git status subprocess also has its own shorter authority bound.
+// InspectContext walks from path to the enclosing Git directory under a
+// caller-owned class or invocation context and reports whether removal would
+// destroy private recorded state. A mid-rebase worktree with an empty status is
+// not clean. The git status subprocess also has its own shorter authority bound.
 func InspectContext(ctx context.Context, path string) State {
 	return inspectContext(ctx, path, true)
 }
@@ -90,7 +87,7 @@ func inspectContext(ctx context.Context, path string, includeUntracked bool) Sta
 	if includeUntracked {
 		untrackedMode = "--untracked-files=normal"
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), 10*time.Second, gittool.Path, "-C", path, "status", "--porcelain", untrackedMode)
+	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 10*time.Second, gittool.Path, gittool.ReadArgs("-C", path, "status", "--porcelain", untrackedMode)...)
 	if err != nil {
 		return State{Clean: false, Reason: fmt.Sprintf("vcs_indeterminate:git status: %v", err), GitDir: gitDir}
 	}

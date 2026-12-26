@@ -45,10 +45,10 @@ func TestOpenHandleProbeSelectsFileAndDirectoryLsofModes(t *testing.T) {
 		calls = append(calls, append([]string(nil), args...))
 		return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
 	})
-	if verdict := a.probeOpenHandles("/tmp/candidate-file", false); !verdict.Safe {
+	if verdict := a.probeOpenHandlesContext(context.Background(), "/tmp/candidate-file", false); !verdict.Safe {
 		t.Fatalf("closed file verdict = %+v", verdict)
 	}
-	if verdict := a.probeOpenHandles("/tmp/candidate-dir", true); !verdict.Safe {
+	if verdict := a.probeOpenHandlesContext(context.Background(), "/tmp/candidate-dir", true); !verdict.Safe {
 		t.Fatalf("closed directory verdict = %+v", verdict)
 	}
 	if got := strings.Join(calls[0], " "); strings.Contains(got, "+D") || !strings.Contains(got, "-- /tmp/candidate-file") {
@@ -67,7 +67,7 @@ func TestOpenHandleProbeSkipsRecursiveLsofOnEmptyDirectory(t *testing.T) {
 		calls = append(calls, append([]string(nil), args...))
 		return ApplyProbeOutput{ExitCode: 1}, errors.New("lsof found no matching handles")
 	})
-	if verdict := a.probeOpenHandles(empty, true); !verdict.Safe {
+	if verdict := a.probeOpenHandlesContext(context.Background(), empty, true); !verdict.Safe {
 		t.Fatalf("empty directory verdict = %+v", verdict)
 	}
 	if len(calls) != 1 {
@@ -95,7 +95,7 @@ func TestLsofDirectoryFlagUsageErrorOnRegularFileIsNeverSafe(t *testing.T) {
 	a.ApplyRunner = applyRunnerFunc(func(context.Context, string, ...string) (ApplyProbeOutput, error) {
 		return out, err
 	})
-	if verdict := a.probeOpenHandles(file, false); verdict.Safe || verdict.Code != "open_handle_probe_ambiguous" {
+	if verdict := a.probeOpenHandlesContext(context.Background(), file, false); verdict.Safe || verdict.Code != "open_handle_probe_ambiguous" {
 		t.Fatalf("usage error was treated as safe: %+v", verdict)
 	}
 }
@@ -108,10 +108,10 @@ func TestLsofClosedRegularFileAndDirectoryAreBothProvenClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newQuiet()
-	if verdict := a.probeOpenHandles(file, false); !verdict.Safe || verdict.Code != "open_handle_probe_clear" {
+	if verdict := a.probeOpenHandlesContext(context.Background(), file, false); !verdict.Safe || verdict.Code != "open_handle_probe_clear" {
 		t.Fatalf("closed regular file verdict = %+v", verdict)
 	}
-	if verdict := a.probeOpenHandles(directory, true); !verdict.Safe || verdict.Code != "open_handle_probe_clear" {
+	if verdict := a.probeOpenHandlesContext(context.Background(), directory, true); !verdict.Safe || verdict.Code != "open_handle_probe_clear" {
 		t.Fatalf("closed directory verdict = %+v", verdict)
 	}
 }
@@ -127,11 +127,11 @@ func TestOpenHandleProbeRejectsLiveFileHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer handle.Close()
-	verdict := New().probeOpenHandles(file, false)
+	verdict := New().probeOpenHandlesContext(context.Background(), file, false)
 	if verdict.Safe || verdict.Code != "open_handle_present" {
 		t.Fatalf("open file verdict = %+v", verdict)
 	}
-	verdict = New().probeOpenHandles(filepath.Dir(file), true)
+	verdict = New().probeOpenHandlesContext(context.Background(), filepath.Dir(file), true)
 	if verdict.Safe || verdict.Code != "open_handle_present" {
 		t.Fatalf("directory subtree with open file verdict = %+v", verdict)
 	}
@@ -162,7 +162,7 @@ func TestOpenHandleProbeFailuresAreClosedAndDistinct(t *testing.T) {
 			a := newQuiet()
 			a.Timeout = time.Millisecond
 			a.ApplyRunner = test.run
-			verdict := a.probeOpenHandles("/tmp/closed", false)
+			verdict := a.probeOpenHandlesContext(context.Background(), "/tmp/closed", false)
 			if verdict.Safe || verdict.Code != test.code {
 				t.Fatalf("verdict = %+v, want closed %s", verdict, test.code)
 			}
@@ -1222,7 +1222,7 @@ func TestWorktreeApplySafetyRefusesContentPatchSalvageCannotPreserve(t *testing.
 func TestWorktreeApplySafetyChecksAdministrativeDirectoryHandles(t *testing.T) {
 	requireDarwinProbeTools(t)
 	worktree := newLinkedWorktreeProbeFixture(t)
-	registration, answer := vcsgit.Registered(worktree)
+	registration, answer := vcsgit.RegisteredContext(context.Background(), worktree)
 	if answer.Verdict != vcsgit.Yes {
 		t.Fatalf("registration = %+v", answer)
 	}
@@ -1409,14 +1409,14 @@ func TestUnreadableIgnoredFilePassesButAnUnwalkableSubtreeDoesNot(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(sealed, "inside.txt"), []byte("fine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if verdict := probeIgnoredDirectory(repo, sealed); !verdict.Safe {
+	if verdict := probeIgnoredDirectoryContext(context.Background(), repo, sealed); !verdict.Safe {
 		t.Fatalf("a walkable subtree of ordinary files was refused: %+v", verdict)
 	}
 	if err := os.Chmod(sealed, 0); err != nil {
 		t.Fatal(err)
 	}
 	defer os.Chmod(sealed, 0o755)
-	verdict := probeIgnoredDirectory(repo, sealed)
+	verdict := probeIgnoredDirectoryContext(context.Background(), repo, sealed)
 	if verdict.Safe || verdict.Code != "credential_probe_partial" {
 		t.Fatalf("unwalkable subtree verdict = %+v", verdict)
 	}
@@ -1506,7 +1506,7 @@ func TestProbeApplySafetyAllowsRegisteredLinkedWorktree(t *testing.T) {
 func TestProbeApplySafetyRejectsSpotlessWorktreeWithPausedOperation(t *testing.T) {
 	requireDarwinProbeTools(t)
 	_, linked := linkedWorktreeFixture(t)
-	admin, err := vcs.AdminDir(linked)
+	admin, err := vcs.AdminDirContext(context.Background(), linked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1525,7 +1525,7 @@ func TestProbeApplySafetyRejectsSpotlessWorktreeWithPausedOperation(t *testing.T
 func TestProbeApplySafetyRejectsSpotlessWorktreeWithPrivateRef(t *testing.T) {
 	requireDarwinProbeTools(t)
 	_, linked := linkedWorktreeFixture(t)
-	admin, err := vcs.AdminDir(linked)
+	admin, err := vcs.AdminDirContext(context.Background(), linked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2039,5 +2039,57 @@ func TestWithinLiteralPathRootMatchesDescendants(t *testing.T) {
 	}
 	if withinLiteralPath("/foo", "/foobar") {
 		t.Fatal("withinLiteralPath(\"/foo\", \"/foobar\") = true, want false")
+	}
+}
+
+func TestOpenBoundedRegularAndToolArtifactProbesRefuseSymlinks(t *testing.T) {
+	root := t.TempDir()
+	realProps := filepath.Join(root, "real-props")
+	if err := os.WriteFile(realProps, []byte("sdk.dir=/tmp/sdk\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkProps := filepath.Join(root, "local.properties")
+	if err := os.Symlink(realProps, linkProps); err != nil {
+		t.Fatal(err)
+	}
+	if generatedLocalProperties(linkProps) {
+		t.Fatal("generatedLocalProperties followed symlink")
+	}
+	if _, ok := boundedRegular(linkProps, 64<<10); ok {
+		t.Fatal("boundedRegular followed symlink")
+	}
+
+	realMacho := filepath.Join(root, "real-macho")
+	if err := os.WriteFile(realMacho, []byte{0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkBin := filepath.Join(root, "hostctl")
+	if err := os.Symlink(realMacho, linkBin); err != nil {
+		t.Fatal(err)
+	}
+	if builtHostctlBinary(linkBin) {
+		t.Fatal("builtHostctlBinary followed symlink")
+	}
+	resDir := filepath.Join(root, "Resources")
+	if err := os.MkdirAll(resDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkNode := filepath.Join(resDir, "node")
+	if err := os.Symlink(realMacho, linkNode); err != nil {
+		t.Fatal(err)
+	}
+	if stagedResourceNode(linkNode) {
+		t.Fatal("stagedResourceNode followed symlink")
+	}
+	binDir := filepath.Join(root, ".bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkLint := filepath.Join(binDir, "actionlint")
+	if err := os.Symlink(realMacho, linkLint); err != nil {
+		t.Fatal(err)
+	}
+	if vendoredActionlint(linkLint) {
+		t.Fatal("vendoredActionlint followed symlink")
 	}
 }

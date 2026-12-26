@@ -144,7 +144,7 @@ func TestDeliveredIgnoredArchiveReverifiedBeforeRemoval(t *testing.T) {
 					if readErr != nil || !bytes.Equal(data, payload) {
 						t.Fatalf("original scratch lost: %v", readErr)
 					}
-					if registered, err := IsRegisteredLinked(tree); err != nil || !registered {
+					if registered, err := IsRegisteredLinkedContext(context.Background(), tree); err != nil || !registered {
 						t.Fatalf("tree registration lost: %v %v", registered, err)
 					}
 				}

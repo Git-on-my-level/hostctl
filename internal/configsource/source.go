@@ -176,29 +176,36 @@ func Init(paths Paths, remote, ref string, now time.Time) (Status, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return Status{}, err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), UpdateTimeout)
+	defer cancel()
 	tmp, err := os.MkdirTemp(paths.Base, ".checkout-")
 	if err != nil {
 		return Status{}, fmt.Errorf("create staged checkout: %w", err)
 	}
 	defer os.RemoveAll(tmp)
-	if err := runGit(context.Background(), "", "init", "--", tmp); err != nil {
+	if err := runGit(ctx, "", "init", "--", tmp); err != nil {
 		return Status{}, fmt.Errorf("initialize config source: %w", err)
 	}
-	if err := runGit(context.Background(), tmp, "remote", "add", "--", "origin", remote); err != nil {
+	if err := runGit(ctx, tmp, "remote", "add", "--", "origin", remote); err != nil {
 		return Status{}, fmt.Errorf("configure config source remote: %w", err)
 	}
-	commit, err := fetchRef(context.Background(), tmp, ref)
+	commit, err := fetchRef(ctx, tmp, ref)
 	if err != nil {
 		return Status{}, err
 	}
-	if err := runGit(context.Background(), tmp, "checkout", "--detach", commit); err != nil {
+	if err := runGit(ctx, tmp, "checkout", "--detach", commit); err != nil {
 		return Status{}, fmt.Errorf("checkout reviewed ref: %w", err)
 	}
 	if err := os.Rename(tmp, paths.Checkout); err != nil {
 		return Status{}, fmt.Errorf("activate staged checkout: %w", err)
 	}
+	if err := syncDir(paths.Base); err != nil {
+		_ = os.RemoveAll(paths.Checkout)
+		return Status{}, fmt.Errorf("sync config source cache: %w", err)
+	}
 	state := State{SchemaVersion: StateSchemaVersion, Remote: remote, Ref: ref, AppliedCommit: commit, AppliedAt: now.UTC().Format(time.RFC3339Nano)}
 	if err := WriteState(paths, state); err != nil {
+		_ = os.RemoveAll(paths.Checkout)
 		return Status{}, err
 	}
 	return Inspect(paths, nil), nil
@@ -592,6 +599,17 @@ func WriteState(paths Paths, state State) error {
 	if err != nil {
 		return err
 	}
+	data = append(data, '\n')
+	if int64(len(data)) > maxStateBytes {
+		return fmt.Errorf("config source state exceeds %d-byte limit", maxStateBytes)
+	}
+	if info, err := os.Lstat(paths.State); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("config source state is not a regular file")
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	tmp, err := os.CreateTemp(paths.Base, ".state-")
 	if err != nil {
 		return fmt.Errorf("stage config source state: %w", err)
@@ -602,7 +620,7 @@ func WriteState(paths Paths, state State) error {
 		tmp.Close()
 		return err
 	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -616,15 +634,21 @@ func WriteState(paths Paths, state State) error {
 	if err := os.Rename(name, paths.State); err != nil {
 		return fmt.Errorf("activate config source state: %w", err)
 	}
-	syncDirBestEffort(paths.Base)
-	return nil
+	return syncDir(paths.Base)
 }
 
-func syncDirBestEffort(dir string) {
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
+func syncDir(dir string) error {
+	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: dir, Err: err}
 	}
+	d := os.NewFile(uintptr(fd), dir)
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
 }
 
 func fetchRef(ctx context.Context, checkout, ref string) (string, error) {

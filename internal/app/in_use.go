@@ -25,9 +25,6 @@ type inUseGateError struct {
 
 func (e *inUseGateError) Unwrap() error { return e.cause }
 func (e *inUseGateError) Error() string { return e.reason }
-func activityGateError(reason string) error {
-	return codedActivityGateError(removalrefusal.GateCode(reason), reason)
-}
 func codedActivityGateError(code, reason string) error {
 	return activityRefusal(removalrefusal.New(code, reason))
 }

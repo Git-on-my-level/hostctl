@@ -910,5 +910,5 @@ func releaseGitPath(ctx context.Context, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(strings.TrimSpace(string(out)))
+	return filepath.EvalSymlinks(strings.TrimRight(string(out), "\r\n"))
 }

@@ -1,12 +1,15 @@
 package claims
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
 	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims"
 )
 
@@ -268,5 +271,36 @@ func TestProcessPublicationMapsSymlinkedClassRootBelowCoverage(t *testing.T) {
 	probe = Probe{Answering: true, Document: doc, ExpectedAuthority: ProcessAuthorityID}
 	if v := probe.Evaluate(filepath.Join(later, "job")); v.Verdict != Claimed {
 		t.Fatalf("work under a class root created later read as %s: %+v", v.Verdict, doc)
+	}
+}
+
+func TestBuildProcessDocumentAlignsIndentedSizeCapWithLocalState(t *testing.T) {
+	roots, _, pub := publisherFixture(t)
+	// Construct claims whose compact JSON fits under 4 MiB while the indented
+	// JSON that localstate.Write emits exceeds localstate.MaxBytes.
+	var procs []procclaims.Observed
+	pad := strings.Repeat("a", 80)
+	for i := 0; i < 20000; i++ {
+		procs = append(procs, procclaims.Observed{
+			PID:   1000 + i,
+			Paths: []string{filepath.Join(roots, fmt.Sprintf("%s-%05d", pad, i))},
+		})
+	}
+	doc, state, _, err := BuildProcessDocument(pub, procclaims.Observation{Processes: procs}, ObservedState{}, time.Now())
+	if err == nil {
+		indented, merr := marshalIndented(doc)
+		if merr != nil {
+			t.Fatal(merr)
+		}
+		if len(indented) > localstate.MaxBytes {
+			t.Fatalf("BuildProcessDocument returned %d-byte indented doc above localstate.MaxBytes=%d", len(indented), localstate.MaxBytes)
+		}
+		if err := WriteProcessPublication(pub.Document, doc, state); err != nil {
+			t.Fatalf("BuildProcessDocument succeeded but WriteProcessPublication failed: %v", err)
+		}
+		return
+	}
+	if !strings.Contains(err.Error(), "4 MiB") {
+		t.Fatalf("unexpected cap error: %v", err)
 	}
 }

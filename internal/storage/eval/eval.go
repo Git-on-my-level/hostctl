@@ -415,10 +415,6 @@ func Evaluate(name string, class config.Class, now time.Time) Report {
 	return EvaluateContext(context.Background(), name, class, now, nil)
 }
 
-func EvaluateWithPressure(name string, class config.Class, now time.Time, pressure PressureEvidence) Report {
-	return EvaluateContext(context.Background(), name, class, now, &pressure)
-}
-
 // EvaluateContext evaluates one class under a class-wide deadline. Individual
 // authority calls and filesystem walks retain their own shorter bounds, so a
 // caller cannot accidentally reset the class deadline for every candidate.
@@ -2359,11 +2355,6 @@ func gitContext(ctx context.Context, path string, args ...string) ([]byte, int, 
 		return out, -1, explainBoundError("git probe", err)
 	}
 	return out, -1, err
-}
-
-func ageAndSizeContext(ctx context.Context, path string, policy config.AgePolicy, report *Report) (time.Time, int64, error) {
-	newest, size, _, err := measureAgeAndSize(ctx, path, policy, report)
-	return newest, size, err
 }
 
 // measureAgeAndSize also reports whether the walk reached every entry. A walk
