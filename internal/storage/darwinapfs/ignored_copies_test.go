@@ -245,7 +245,7 @@ func TestIgnoredCopyLargerRuntimeBoundIsStillAnExactPreservationProof(t *testing
 		}
 		writeFixtureFile(t, filepath.Join(path, "node"), strings.Repeat("a", 2<<20))
 	}
-	if !ignoredCopyOfPrimary(context.Background(), candidate, primary, "node") {
+	if !ignoredCopyOfPrimaryWith(context.Background(), candidate, primary, "node", "", nil) {
 		t.Fatal("independent >1MiB matching copy refused")
 	}
 	file, err := os.OpenFile(filepath.Join(candidate, "node"), os.O_WRONLY, 0)
@@ -256,7 +256,7 @@ func TestIgnoredCopyLargerRuntimeBoundIsStillAnExactPreservationProof(t *testing
 		t.Fatal(err)
 	}
 	file.Close()
-	if ignoredCopyOfPrimary(context.Background(), candidate, primary, "node") {
+	if ignoredCopyOfPrimaryWith(context.Background(), candidate, primary, "node", "", nil) {
 		t.Fatal("changed large bytes waived")
 	}
 	file, err = os.OpenFile(filepath.Join(candidate, "node"), os.O_WRONLY, 0)
@@ -267,7 +267,7 @@ func TestIgnoredCopyLargerRuntimeBoundIsStillAnExactPreservationProof(t *testing
 		t.Fatal(err)
 	}
 	file.Close()
-	if ignoredCopyOfPrimary(context.Background(), candidate, primary, "node") {
+	if ignoredCopyOfPrimaryWith(context.Background(), candidate, primary, "node", "", nil) {
 		t.Fatal("oversized runtime waived")
 	}
 }

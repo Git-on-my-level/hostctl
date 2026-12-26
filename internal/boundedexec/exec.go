@@ -55,13 +55,17 @@ func RunWithInput(ctx context.Context, dir string, env []string, timeout time.Du
 	out := &limitedWriter{limit: maxOutput, cancel: cancel}
 	cmd.Stdout, cmd.Stderr = out, out
 	err := cmd.Run()
-	if out.overflow {
-		return out.data, ErrOutputLimit
+	out.mu.Lock()
+	overflow := out.overflow
+	data := append([]byte(nil), out.data...)
+	out.mu.Unlock()
+	if overflow {
+		return data, ErrOutputLimit
 	}
 	if ctx.Err() != nil {
-		return out.data, fmt.Errorf("authority deadline/cancellation: %w", ctx.Err())
+		return data, fmt.Errorf("authority deadline/cancellation: %w", ctx.Err())
 	}
-	return out.data, err
+	return data, err
 }
 
 // RunSeparate is the bounded runner for adapters whose protocol keeps stdout
@@ -87,13 +91,18 @@ func RunSeparate(ctx context.Context, dir string, env []string, timeout time.Dur
 	cmd.Stdout = separateStream{output: output, stderr: false}
 	cmd.Stderr = separateStream{output: output, stderr: true}
 	err := cmd.Run()
-	if output.overflow {
-		return output.stdout.Bytes(), output.stderr.Bytes(), ErrOutputLimit
+	output.mu.Lock()
+	overflow := output.overflow
+	stdout := append([]byte(nil), output.stdout.Bytes()...)
+	stderr := append([]byte(nil), output.stderr.Bytes()...)
+	output.mu.Unlock()
+	if overflow {
+		return stdout, stderr, ErrOutputLimit
 	}
 	if ctx.Err() != nil {
-		return output.stdout.Bytes(), output.stderr.Bytes(), fmt.Errorf("authority deadline/cancellation: %w", ctx.Err())
+		return stdout, stderr, fmt.Errorf("authority deadline/cancellation: %w", ctx.Err())
 	}
-	return output.stdout.Bytes(), output.stderr.Bytes(), err
+	return stdout, stderr, err
 }
 
 type separateOutput struct {

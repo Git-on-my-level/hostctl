@@ -10,6 +10,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/canonical"
@@ -171,10 +172,11 @@ var ErrJournalInodeInsecure = errors.New("journal inode is not owner-only")
 
 // OpenJournal opens (creating if needed) an owner-only append-only journal.
 func OpenJournal(path string) (*Journal, error) {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	fd, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open apply journal %s: %w", path, err)
 	}
+	file := os.NewFile(uintptr(fd), path)
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
@@ -184,7 +186,8 @@ func OpenJournal(path string) (*Journal, error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("apply journal %s is not a regular file", path)
 	}
-	if info.Mode().Perm()&^fs.FileMode(0o600) != 0 {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if info.Mode().Perm()&^fs.FileMode(0o600) != 0 || !ok || int(st.Uid) != os.Geteuid() {
 		_ = file.Close()
 		return nil, fmt.Errorf("apply journal %s has mode %#o: %w", path, info.Mode().Perm(), ErrJournalInodeInsecure)
 	}
@@ -284,11 +287,19 @@ func (r Replay) Uncertain() []ActionState {
 // survive can land in the middle of a write. Truncation anywhere else is
 // corruption and fails closed.
 func ReplayJournal(path string) (Replay, error) {
-	file, err := os.Open(path)
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return Replay{}, fmt.Errorf("open apply journal %s: %w", path, err)
 	}
+	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return Replay{}, fmt.Errorf("stat apply journal %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return Replay{}, fmt.Errorf("apply journal %s is not a regular file", path)
+	}
 
 	var replay Replay
 	states := map[int]*ActionState{}
@@ -318,6 +329,9 @@ func ReplayJournal(path string) (Replay, error) {
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&record); err != nil {
 			return replay, fmt.Errorf("apply journal %s line %d is corrupt: %w", path, line, err)
+		}
+		if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+			return replay, fmt.Errorf("apply journal %s line %d has trailing data", path, line)
 		}
 		if err := record.Validate(); err != nil {
 			return replay, fmt.Errorf("apply journal %s line %d: %w", path, line, err)

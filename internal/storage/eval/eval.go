@@ -22,6 +22,7 @@ import (
 
 	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
+	"github.com/Git-on-my-level/hostctl/internal/changestamp"
 	"github.com/Git-on-my-level/hostctl/internal/claims"
 	"github.com/Git-on-my-level/hostctl/internal/config"
 	"github.com/Git-on-my-level/hostctl/internal/judgment"
@@ -2360,10 +2361,6 @@ func gitContext(ctx context.Context, path string, args ...string) ([]byte, int, 
 	return out, -1, err
 }
 
-func ageAndSize(path string, policy config.AgePolicy, report *Report) (time.Time, int64, error) {
-	return ageAndSizeContext(context.Background(), path, policy, report)
-}
-
 func ageAndSizeContext(ctx context.Context, path string, policy config.AgePolicy, report *Report) (time.Time, int64, error) {
 	newest, size, _, err := measureAgeAndSize(ctx, path, policy, report)
 	return newest, size, err
@@ -2381,13 +2378,13 @@ func measureAgeAndSize(ctx context.Context, path string, policy config.AgePolicy
 	}
 	newest := info.ModTime()
 	if policy.Source == "self" && !info.IsDir() {
-		if changed := changeTime(info); changed.After(newest) {
+		if changed := changestamp.ChangeTime(info); changed.After(newest) {
 			newest = changed
 		}
 		return newest, info.Size(), true, nil
 	}
 	selfAge := newest
-	if changed := changeTime(info); changed.After(selfAge) {
+	if changed := changestamp.ChangeTime(info); changed.After(selfAge) {
 		selfAge = changed
 	}
 	var size int64

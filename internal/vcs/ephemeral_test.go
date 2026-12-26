@@ -225,3 +225,22 @@ func TestEphemeralReclaimRefusesPostCaptureEdits(t *testing.T) {
 		t.Fatalf("worktree with post-capture untracked edit was removed: %+v, %v", got, err)
 	}
 }
+
+func TestEphemeralReclaimFailsClosedOnIndeterminateRegistryProbe(t *testing.T) {
+	root, repo, git := salvageFixture(t)
+	git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+	wt := filepath.Join(root, "wt")
+	git("-C", repo, "worktree", "add", "--detach", wt)
+
+	// A canceled context makes the registry probe indeterminate. Removal must
+	// fail closed rather than falling back to orphan filesystem deletion.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	got, err := RemoveEphemeralWorktreeContext(ctx, wt, filepath.Join(root, "archive"), time.Now(), func(context.Context, string) error { return nil })
+	if err == nil || got.Removed {
+		t.Fatalf("indeterminate registry probe removed worktree: %+v, %v", got, err)
+	}
+	if _, statErr := os.Stat(wt); statErr != nil {
+		t.Fatalf("worktree disappeared after fail-closed refusal: %v", statErr)
+	}
+}

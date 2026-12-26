@@ -1199,7 +1199,7 @@ func safeApply() model.ApplySafety {
 
 func withinLiteralPath(candidate, path string) bool {
 	candidate, path = filepath.ToSlash(filepath.Clean(candidate)), filepath.ToSlash(filepath.Clean(path))
-	return path == candidate || strings.HasPrefix(path, candidate+"/")
+	return path == candidate || strings.HasPrefix(path, strings.TrimSuffix(candidate, "/")+"/")
 }
 
 func generatedArtifactPath(path string) bool {

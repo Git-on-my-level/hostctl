@@ -435,7 +435,7 @@ func readReceipt(path string) ([]byte, *readFailure) {
 	if info.Size() > MaxReceiptBytes {
 		return nil, &readFailure{State: "malformed", Evidence: "receipt file exceeds the bounded read"}
 	}
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		switch {
 		case errors.Is(err, syscall.ENOENT):

@@ -155,16 +155,26 @@ func publishDiscoveryCursor(path string, cursor evaluationCursor, data []byte, s
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
 	}
-	prefix := filepath.Base(path) + ".discovery-" + hex.EncodeToString(nonce[:]) + "-"
+	dir := filepath.Dir(path)
+	base := filepath.Base(path)
+	prefix := base + ".discovery-" + hex.EncodeToString(nonce[:]) + "-"
 	cursor.Discovery = nil
 	cursor.DiscoveryParts = nil
+	published := false
+	defer func() {
+		if !published {
+			for _, name := range cursor.DiscoveryParts {
+				_ = os.Remove(filepath.Join(dir, name))
+			}
+		}
+	}()
 	for start := 0; start < len(data); start += discoveryPartBytes {
 		end := start + discoveryPartBytes
 		if end > len(data) {
 			end = len(data)
 		}
 		name := fmt.Sprintf("%s%d.json", prefix, len(cursor.DiscoveryParts))
-		if err := localstate.Write(filepath.Join(filepath.Dir(path), name), data[start:end]); err != nil {
+		if err := localstate.Write(filepath.Join(dir, name), data[start:end]); err != nil {
 			return err
 		}
 		cursor.DiscoveryParts = append(cursor.DiscoveryParts, name)
@@ -172,22 +182,26 @@ func publishDiscoveryCursor(path string, cursor evaluationCursor, data []byte, s
 	if err := localstate.Write(path, cursor); err != nil {
 		return err
 	}
+	published = true
 	for _, target := range stats {
 		*target = cursor.DiscoveryStats
 	}
 	// Under the same scheduling lock, remove only our derived obsolete parts,
 	// including any abandoned before an interrupted manifest publication.
+	// Use ReadDir rather than filepath.Glob so metacharacters in dir cannot fail.
 	keep := map[string]bool{}
 	for _, name := range cursor.DiscoveryParts {
 		keep[name] = true
 	}
-	names, err := filepath.Glob(path + ".discovery-*.json")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		if !keep[filepath.Base(name)] {
-			_ = os.Remove(name)
+	partPrefix := base + ".discovery-"
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, partPrefix) && strings.HasSuffix(name, ".json") && !keep[name] {
+			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}
 	return nil

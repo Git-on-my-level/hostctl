@@ -232,3 +232,36 @@ func TestDiscoveryCheckpointFailedPublicationPreservesPrevious(t *testing.T) {
 		t.Fatal("orphan parts survived successful retry")
 	}
 }
+
+func TestDiscoveryCheckpointInDirectoryWithGlobMetacharacters(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dir[0] *? space")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "cursor.json")
+	first := evaluationCursor{Discovery: map[string]*storageeval.DiscoveryQueue{"a": {Pending: []string{"/one"}}}}
+	if err := writeEvaluationCursor(path, first); err != nil {
+		t.Fatal(err)
+	}
+	second := evaluationCursor{Discovery: map[string]*storageeval.DiscoveryQueue{"a": {Pending: []string{"/two"}}}}
+	if err := writeEvaluationCursor(path, second); err != nil {
+		t.Fatal(err)
+	}
+	var loaded evaluationCursor
+	if err := localstate.Read(path, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partCount := 0
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) == ".json" && e.Name() != "cursor.json" {
+			partCount++
+		}
+	}
+	if partCount != len(loaded.DiscoveryParts) {
+		t.Fatalf("obsolete part files left in glob-meta dir: found=%d want=%d", partCount, len(loaded.DiscoveryParts))
+	}
+}

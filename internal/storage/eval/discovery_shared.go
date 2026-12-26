@@ -292,7 +292,7 @@ func RunScheduledClasses(ctx context.Context, classes map[string]config.Class, n
 }
 
 func (s *Schedule) discoveryReaders() int {
-	if s.SharedDiscoveryReaders == 0 {
+	if s.SharedDiscoveryReaders <= 0 {
 		return 4
 	}
 	return s.SharedDiscoveryReaders

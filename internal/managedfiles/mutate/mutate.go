@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/lock"
@@ -225,6 +226,9 @@ func recheck(root *os.Root, base string, action managedplan.Action, direction st
 	if err != nil {
 		return err
 	}
+	if action.Prior.Identity == nil || action.Prior.LinkText == nil {
+		return errors.New("prior symlink binding is incomplete")
+	}
 	if !managedplan.SameIdentity(identity, *action.Prior.Identity) {
 		return errors.New("prior symlink identity changed")
 	}
@@ -249,6 +253,9 @@ func recheckTerminal(root *os.Root, base string, action managedplan.Action, dire
 			return err
 		}
 		return errors.New("reversed target is not absent")
+	}
+	if action.Prior.LinkText == nil {
+		return errors.New("prior symlink binding is incomplete")
 	}
 	link, err := root.Readlink(base)
 	if err != nil {
@@ -284,6 +291,9 @@ func mutate(root *os.Root, base string, action managedplan.Action, direction, di
 	}
 	if action.Prior.State == "absent" {
 		return root.Remove(base)
+	}
+	if action.Prior.LinkText == nil {
+		return errors.New("prior symlink binding is incomplete")
 	}
 	return replaceLink(root, base, tempName(digest, action.Name), *action.Prior.LinkText)
 }
@@ -364,14 +374,19 @@ func readReceipt(path string) ([]byte, error) {
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&^fs.FileMode(0o600) != 0 || info.Size() > 256*1024 {
 		return nil, errors.New("receipt is not a bounded owner-only regular file")
 	}
-	file, err := os.Open(path)
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
+	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(info, opened) {
 		return nil, errors.New("receipt identity changed while opening")
+	}
+	st, ok := opened.Sys().(*syscall.Stat_t)
+	if !opened.Mode().IsRegular() || opened.Mode().Perm()&^fs.FileMode(0o600) != 0 || !ok || int(st.Uid) != os.Geteuid() {
+		return nil, errors.New("receipt is not a bounded owner-only regular file")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 256*1024+1))
 	if err != nil {
@@ -427,11 +442,18 @@ func saveReceipt(path string, receipt Receipt) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(filepath.Join(runtimeDir, "receipts"), 0o700); err != nil {
-		return err
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return err
+	for _, sub := range []string{filepath.Join(runtimeDir, "receipts"), dir} {
+		subInfo, err := os.Lstat(sub)
+		if err != nil {
+			return err
+		}
+		st, ok := subInfo.Sys().(*syscall.Stat_t)
+		if subInfo.Mode()&os.ModeSymlink != 0 || !subInfo.IsDir() || !ok || int(st.Uid) != os.Geteuid() {
+			return fmt.Errorf("receipt directory %s is not an owned real directory", sub)
+		}
+		if err := os.Chmod(sub, 0o700); err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(receipt)
 	if err != nil {

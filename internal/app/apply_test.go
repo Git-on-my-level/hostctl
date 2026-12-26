@@ -1912,11 +1912,11 @@ func TestReclaimableBytesCountsDirectoryTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reclaimableBytes(root, info, false); got != info.Size() {
-		t.Fatalf("file-unit should journal inode size, got %d want %d", got, info.Size())
+	if got, err := measureReclaimable(context.Background(), root, info, false); err != nil || got != info.Size() {
+		t.Fatalf("file-unit should journal inode size, got %d err=%v want %d", got, err, info.Size())
 	}
-	if got := reclaimableBytes(root, info, true); got != 20 {
-		t.Fatalf("directory-unit should journal file bytes, got %d", got)
+	if got, err := measureReclaimable(context.Background(), root, info, true); err != nil || got != 20 {
+		t.Fatalf("directory-unit should journal file bytes, got %d err=%v", got, err)
 	}
 }
 

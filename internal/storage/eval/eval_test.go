@@ -197,11 +197,11 @@ func TestAgeExclusionCoversTheExcludedDirectorysSubtree(t *testing.T) {
 	}
 	report := Report{State: "healthy", EvidenceSample: []Evidence{}, vanishedPaths: map[string]struct{}{}}
 
-	plain, plainSize, err := ageAndSize(tree, config.AgePolicy{Source: "recursive", ExcludeGlobs: []string{}}, &report)
+	plain, plainSize, err := ageAndSizeContext(context.Background(), tree, config.AgePolicy{Source: "recursive", ExcludeGlobs: []string{}}, &report)
 	if err != nil {
 		t.Fatal(err)
 	}
-	excluded, excludedSize, err := ageAndSize(tree, config.AgePolicy{Source: "recursive_excluding", ExcludeGlobs: []string{".git"}}, &report)
+	excluded, excludedSize, err := ageAndSizeContext(context.Background(), tree, config.AgePolicy{Source: "recursive_excluding", ExcludeGlobs: []string{".git"}}, &report)
 	if err != nil {
 		t.Fatal(err)
 	}

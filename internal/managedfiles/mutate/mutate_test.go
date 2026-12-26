@@ -164,3 +164,57 @@ func runtimeDirectory() (string, error) {
 	state := os.Getenv("XDG_STATE_HOME")
 	return filepath.Join(state, "hostctl", "runtime"), nil
 }
+
+func TestMutateRefusesSymlinkedReceiptAndNilWrongLinkPrior(t *testing.T) {
+	artifact, _ := fixtureArtifact(t, "absent", "")
+	receiptPath, err := ReceiptPath(artifact.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Symlinked receipts directory must be refused.
+	realDir := filepath.Join(t.TempDir(), "real-receipts")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(filepath.Dir(receiptPath)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, filepath.Dir(receiptPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(artifact, "forward", false, time.Now()); err == nil {
+		t.Fatal("Execute wrote into symlinked receipts directory")
+	}
+	if err := os.Remove(filepath.Dir(receiptPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Symlinked receipt file must be refused.
+	realFile := filepath.Join(t.TempDir(), "real.json")
+	if err := os.WriteFile(realFile, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realFile, receiptPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(artifact, "forward", false, time.Now()); err == nil {
+		t.Fatal("Execute forward followed symlinked receipt file")
+	}
+	if _, err := Execute(artifact, "reverse", true, time.Now()); err == nil {
+		t.Fatal("Execute reverse followed symlinked receipt file")
+	}
+
+	// Malformed wrong_link action with nil Prior.LinkText / Prior.Identity must return error, not panic.
+	bad, _ := fixtureArtifact(t, "wrong_link", "/prior")
+	bad.Actions[0].Prior.LinkText = nil
+	bad.Actions[0].Prior.Identity = nil
+	bad.Digest, err = managedplan.Digest(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(bad, "forward", true, time.Now()); err == nil {
+		t.Fatal("malformed wrong_link with nil prior fields succeeded")
+	}
+}

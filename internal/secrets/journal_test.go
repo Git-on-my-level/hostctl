@@ -49,3 +49,35 @@ func TestJournalRecordsAccessAndReceiptWithoutValue(t *testing.T) {
 		t.Fatal("changed value satisfied the receipt")
 	}
 }
+
+func TestJournalRefusesSymlinkedFileAndDirectory(t *testing.T) {
+	dir := t.TempDir()
+	realFile := filepath.Join(dir, "real.jsonl")
+	if err := os.WriteFile(realFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkFile := filepath.Join(dir, "link.jsonl")
+	if err := os.Symlink(realFile, linkFile); err != nil {
+		t.Fatal(err)
+	}
+	j := Journal{Path: linkFile, Now: func() time.Time { return time.Unix(1, 0) }}
+	if err := j.RecordAccess("example", "verify", "started", "secrets.doctor", "req"); err == nil {
+		t.Fatal("RecordAccess followed symlinked journal file")
+	}
+	if _, err := j.LatestReceipt("example"); err == nil {
+		t.Fatal("LatestReceipt followed symlinked journal file")
+	}
+
+	realDir := filepath.Join(dir, "realdir")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(dir, "linkdir")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	jDir := Journal{Path: filepath.Join(linkDir, "secrets.access.jsonl"), Now: func() time.Time { return time.Unix(1, 0) }}
+	if err := jDir.RecordAccess("example", "verify", "started", "secrets.doctor", "req"); err == nil {
+		t.Fatal("RecordAccess wrote into symlinked journal directory")
+	}
+}

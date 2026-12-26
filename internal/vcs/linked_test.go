@@ -141,3 +141,49 @@ func TestUnregisteredLeftoverIsGitdirFileNotNestedClone(t *testing.T) {
 		t.Fatalf("nested clone must not be leftover ok=%v err=%v", ok, err)
 	}
 }
+
+func TestWorktreeListHandlesSpacesAndNewlineInPath(t *testing.T) {
+	if _, err := os.Stat(gittool.Path); err != nil {
+		t.Skipf("pinned Git is unavailable: %v", err)
+	}
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo with space ")
+	linked := filepath.Join(root, "wt with space\nand line")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(gittool.Path, args...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	run("-C", repo, "init", "-q", "-b", "main")
+	run("-C", repo, "commit", "--allow-empty", "-qm", "initial")
+	run("-C", repo, "worktree", "add", "-q", linked, "-b", "topic")
+
+	registered, err := IsRegisteredLinked(linked)
+	if err != nil || !registered {
+		t.Fatalf("newline/space worktree registration = %v, %v", registered, err)
+	}
+	paths, err := ListRegisteredContext(context.Background(), filepath.Join(repo, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(linked)
+	if err != nil {
+		want = filepath.Clean(linked)
+	}
+	found := false
+	for _, p := range paths {
+		if p == linked || p == want {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("ListRegisteredContext did not preserve newline/space path: got=%q want=%q", paths, linked)
+	}
+}

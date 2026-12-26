@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -243,6 +245,9 @@ func DecodePlan(data []byte) (Plan, error) {
 	if err := d.Decode(&p); err != nil {
 		return p, err
 	}
+	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return p, errors.New("supervisor plan contains trailing data")
+	}
 	if p.SchemaVersion != "1.0" || p.Digest != planDigest(p) {
 		return p, errors.New("supervisor plan digest mismatch")
 	}
@@ -250,14 +255,27 @@ func DecodePlan(data []byte) (Plan, error) {
 }
 
 func ownedOrAbsent(a Artifact) error {
-	b, err := os.ReadFile(a.Path)
+	info, err := os.Lstat(a.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if !bytes.Contains(b, []byte(Marker)) {
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("ownership marker failed for %s: not a regular file", a.Path)
+	}
+	fd, err := syscall.Open(a.Path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), a.Path)
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > 1<<20 || !bytes.Contains(b, []byte(Marker)) {
 		return fmt.Errorf("ownership marker failed for %s", a.Path)
 	}
 	return nil
@@ -270,17 +288,48 @@ func install(artifacts []Artifact) error {
 		}
 	}
 	for _, a := range artifacts {
-		if err := os.MkdirAll(filepath.Dir(a.Path), 0o755); err != nil {
-			return err
-		}
-		tmp := a.Path + ".hostctl-new"
-		if err := os.WriteFile(tmp, []byte(a.Content), 0o600); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, a.Path); err != nil {
+		if err := writeArtifact(a); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+func writeArtifact(a Artifact) error {
+	dir := filepath.Dir(a.Path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "."+filepath.Base(a.Path)+".hostctl-new-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.WriteString(a.Content); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, a.Path); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 func remove(artifacts []Artifact) error {
@@ -328,11 +377,17 @@ func domainWritable(path string) bool {
 	for {
 		info, err := os.Stat(path)
 		if err == nil {
+			if !info.IsDir() {
+				return false
+			}
 			perm := info.Mode().Perm()
 			if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) == os.Geteuid() {
 				return perm&0o200 != 0
 			}
 			return perm&0o002 != 0
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false
 		}
 		parent := filepath.Dir(path)
 		if parent == path {

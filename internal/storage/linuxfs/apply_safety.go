@@ -182,7 +182,7 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 		if err := checkDeadline(pidDir); err != nil {
 			return "", 0, err
 		}
-		detail, err := a.inspectProcess(pidDir, targets, checkDeadline)
+		detail, err := a.inspectProcess(pidDir, targets, deadline, checkDeadline)
 		if err != nil {
 			var probeErr *procProbeError
 			if errors.As(err, &probeErr) && probeErr.permission {
@@ -195,7 +195,7 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 				// procfs then denies its descriptors even to a privileged
 				// reader of its own user. That is churn, not a process nobody
 				// looked at, so it is skipped once it is verifiably gone.
-				vanished, _, verifyErr := a.processGone(pidDir)
+				vanished, _, verifyErr := a.processGone(pidDir, deadline, checkDeadline)
 				if verifyErr != nil {
 					return "", 0, verifyErr
 				}
@@ -222,7 +222,7 @@ func (a *Adapter) scanProcessReferencesSync(targets []string, timeout time.Durat
 // build destinations. A non-empty detail names a reference at or below a
 // target. An error means the process was not fully read; a vanished or exited
 // process returns neither.
-func (a *Adapter) inspectProcess(pidDir string, targets []string, checkDeadline func(string) error) (string, error) {
+func (a *Adapter) inspectProcess(pidDir string, targets []string, deadline time.Time, checkDeadline func(string) error) (string, error) {
 	processVanished := false
 	var cwd string
 	for _, suffix := range []string{"cwd", "root"} {
@@ -237,7 +237,7 @@ func (a *Adapter) inspectProcess(pidDir string, targets []string, checkDeadline 
 		if linkErr != nil {
 			seen := ""
 			if procEntryAbsent(linkErr) {
-				vanished, observed, verifyErr := a.processGone(pidDir)
+				vanished, observed, verifyErr := a.processGone(pidDir, deadline, checkDeadline)
 				seen = observed
 				if verifyErr != nil {
 					return "", verifyErr
@@ -269,7 +269,7 @@ func (a *Adapter) inspectProcess(pidDir string, targets []string, checkDeadline 
 	if fdErr != nil {
 		seen := ""
 		if procEntryAbsent(fdErr) {
-			vanished, observed, verifyErr := a.processGone(pidDir)
+			vanished, observed, verifyErr := a.processGone(pidDir, deadline, checkDeadline)
 			seen = observed
 			if verifyErr != nil {
 				return "", verifyErr
@@ -301,7 +301,7 @@ func (a *Adapter) inspectProcess(pidDir string, targets []string, checkDeadline 
 			}
 			seen := ""
 			if errors.Is(linkErr, syscall.ESRCH) {
-				vanished, observed, verifyErr := a.processGone(pidDir)
+				vanished, observed, verifyErr := a.processGone(pidDir, deadline, checkDeadline)
 				seen = observed
 				if verifyErr != nil {
 					return "", verifyErr
@@ -331,7 +331,7 @@ func (a *Adapter) inspectProcess(pidDir string, targets []string, checkDeadline 
 	if mapsErr != nil {
 		seen := ""
 		if procEntryAbsent(mapsErr) {
-			vanished, observed, verifyErr := a.processGone(pidDir)
+			vanished, observed, verifyErr := a.processGone(pidDir, deadline, checkDeadline)
 			seen = observed
 			if verifyErr != nil {
 				return "", verifyErr
@@ -351,7 +351,7 @@ func (a *Adapter) inspectProcess(pidDir string, targets []string, checkDeadline 
 			return "", deadlineErr
 		}
 		if err != nil {
-			vanished, seen, verifyErr := a.processGone(pidDir)
+			vanished, seen, verifyErr := a.processGone(pidDir, deadline, checkDeadline)
 			if verifyErr != nil {
 				return "", verifyErr
 			}
@@ -502,21 +502,43 @@ const (
 // Both it and a process still running are re-checked for at most exitSettle
 // in case they are mid-exit, and stay indeterminate after that; any read
 // error is indeterminate.
-func (a *Adapter) processGone(pidDir string) (bool, string, error) {
+func (a *Adapter) processGone(pidDir string, deadline time.Time, checkDeadline func(string) error) (bool, string, error) {
 	started := a.probeNow()
 	for {
+		if checkDeadline != nil {
+			if err := checkDeadline(pidDir); err != nil {
+				return false, "", err
+			}
+		}
 		gone, live, observed, err := a.processGoneOnce(pidDir)
 		if gone || err != nil {
 			return gone, "", err
 		}
-		waited := a.probeNow().Sub(started)
+		now := a.probeNow()
+		waited := now.Sub(started)
 		if !live {
 			return false, "; it is " + observed, nil
 		}
 		if waited >= exitSettle {
 			return false, fmt.Sprintf("; it was still %s after %s", observed, waited.Round(time.Millisecond)), nil
 		}
-		time.Sleep(exitSettlePoll)
+		if checkDeadline != nil {
+			if err := checkDeadline(pidDir); err != nil {
+				return false, "", err
+			}
+		}
+		pause := exitSettlePoll
+		if !deadline.IsZero() {
+			if remaining := deadline.Sub(now); remaining <= 0 {
+				if checkDeadline != nil {
+					return false, "", checkDeadline(pidDir)
+				}
+				return false, fmt.Sprintf("; it was still %s after %s", observed, waited.Round(time.Millisecond)), nil
+			} else if remaining < pause {
+				pause = remaining
+			}
+		}
+		time.Sleep(pause)
 	}
 }
 

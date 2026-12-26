@@ -493,7 +493,7 @@ func captureUniqueCommits(ctx context.Context, path, remote string) (commitCaptu
 	var defaultHead string
 	for _, line := range strings.Split(string(symref), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[1] == "HEAD" && len(fields[0]) >= 40 {
+		if len(fields) == 2 && fields[1] == "HEAD" && isHexOID(fields[0]) {
 			defaultHead = fields[0]
 		}
 	}
@@ -507,7 +507,7 @@ func captureUniqueCommits(ctx context.Context, path, remote string) (commitCaptu
 	tips := map[string]struct{}{}
 	for _, line := range strings.Split(string(advertised), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 2 {
+		if len(fields) >= 2 && isHexOID(fields[0]) {
 			tips[fields[0]] = struct{}{}
 		}
 	}
@@ -521,13 +521,12 @@ func captureUniqueCommits(ctx context.Context, path, remote string) (commitCaptu
 	if len(resolvable) == 0 {
 		return commitCapture{}, errors.New("no advertised branch or tag resolves locally; unique committed work cannot be bounded")
 	}
-	args := append([]string{"rev-list", "HEAD", "--not"}, resolvable...)
-	unique, err := salvageGit(ctx, path, args...)
+	unique, err := revListUncontained(ctx, path, false, resolvable)
 	if err != nil {
 		return commitCapture{}, err
 	}
 	var commits []string
-	for _, line := range strings.Split(strings.TrimSpace(string(unique)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(unique), "\n") {
 		// Apple Git leaks graft-deprecation advice onto stdout; accept only
 		// object-identity lines so the manifest never records noise.
 		if len(line) == 40 || len(line) == 64 {
@@ -667,7 +666,7 @@ func salvageWithSync(ctx context.Context, path, root string, now time.Time, sync
 	if err != nil {
 		return "", capture, err
 	}
-	common := strings.TrimSpace(string(commonOut))
+	common := strings.TrimRight(string(commonOut), "\r\n")
 	if !filepath.IsAbs(common) || strings.ContainsAny(common, "\r\n\x00") {
 		return "", capture, errors.New("salvage restore repository path is ambiguous")
 	}

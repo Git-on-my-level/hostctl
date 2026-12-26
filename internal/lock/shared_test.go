@@ -34,3 +34,16 @@ func TestSharedLocksCreateNoArtifact(t *testing.T) {
 		t.Fatalf("shared locking created an artifact: before=%v after=%v", before, after)
 	}
 }
+
+func TestSharedCloseIsIdempotent(t *testing.T) {
+	held, err := AcquireShared()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatalf("first close: %v", err)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatalf("second close: %v", err)
+	}
+}

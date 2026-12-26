@@ -172,3 +172,26 @@ func TestAcquireExclusiveWaitZeroTimeoutIsSingleAttempt(t *testing.T) {
 		t.Fatalf("err=%v sleeps=%v report=%+v", err, clock.sleeps, report)
 	}
 }
+
+func TestAcquireExclusiveWaitCanceledBeforeFirstAttemptDoesNotAcquire(t *testing.T) {
+	path := provision(t, t.TempDir(), "storage")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	clock := &fakeWaitClock{now: time.Unix(1_700_000_000, 0)}
+	held, report, err := AcquireExclusiveWait(ctx, path, WaitOptions{Timeout: time.Minute, Now: clock.Now, Sleep: clock.Sleep})
+	if held != nil || !errors.Is(err, ErrLockWaitInterrupted) {
+		if held != nil {
+			_ = held.Close()
+		}
+		t.Fatalf("held=%v err=%v", held, err)
+	}
+	if report.Attempts != 0 || len(clock.sleeps) != 0 {
+		t.Fatalf("canceled wait attempted acquisition: report=%+v sleeps=%v", report, clock.sleeps)
+	}
+	// Lock remains free for an uncanceled caller.
+	live, err := AcquireExclusiveAt(path)
+	if err != nil {
+		t.Fatalf("lock unexpectedly busy after canceled wait: %v", err)
+	}
+	_ = live.Close()
+}

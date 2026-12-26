@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,6 +35,16 @@ func (systemRunner) Run(ctx context.Context, argv []string, stdin io.Reader, std
 	}
 	command := exec.CommandContext(ctx, path, argv[1:]...)
 	command.WaitDelay = time.Second
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error {
+		if command.Process == nil {
+			return os.ErrProcessDone
+		}
+		if err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
+		return os.ErrProcessDone
+	}
 	command.Stdin = stdin
 	command.Stdout = stdout
 	command.Stderr = io.Discard
@@ -200,10 +211,12 @@ func (a *Adapter) Get(ref secretconfig.Reference) (*secrets.Value, error) {
 	out := &secretOutput{limit: secrets.MaxValueBytes, cancel: cancel}
 	defer out.destroy()
 	err = a.runner().Run(ctx, []string{"systemd-creds", "decrypt", "--name=" + ref.Name, "-", "-"}, io.LimitReader(file, secrets.MaxValueBytes+(64<<10)+1), out)
-	if err != nil || out.overflow {
+	data, overflow := out.snapshot()
+	defer zero(data)
+	if err != nil || overflow {
 		return nil, fmt.Errorf("unseal failed or exceeded capacity: %w", secrets.ErrIndeterminate)
 	}
-	return secrets.NewValue(out.data), nil
+	return secrets.NewValue(data), nil
 }
 
 func (a *Adapter) Set(ref secretconfig.Reference, value *secrets.Value, overwrite bool) error {
@@ -225,28 +238,27 @@ func (a *Adapter) Set(ref secretconfig.Reference, value *secrets.Value, overwrit
 		return fmt.Errorf("stage secret item")
 	}
 	stagePath := stage.Name()
-	_ = stage.Close()
 	defer os.Remove(stagePath)
-	if err := os.Chmod(stagePath, 0o600); err != nil {
+	if err := stage.Chmod(0o600); err != nil {
+		_ = stage.Close()
 		return fmt.Errorf("secure staged secret item")
 	}
 	if ref.Backing == "file" {
-		file, err := os.OpenFile(stagePath, os.O_WRONLY|os.O_TRUNC, 0o600)
-		if err != nil {
-			return fmt.Errorf("open staged secret item")
-		}
-		if _, err := file.Write(value.Bytes()); err != nil {
-			_ = file.Close()
+		if _, err := stage.Write(value.Bytes()); err != nil {
+			_ = stage.Close()
 			return fmt.Errorf("write staged secret item")
 		}
-		if err := file.Sync(); err != nil {
-			_ = file.Close()
+		if err := stage.Sync(); err != nil {
+			_ = stage.Close()
 			return fmt.Errorf("sync staged secret item")
 		}
-		if err := file.Close(); err != nil {
+		if err := stage.Close(); err != nil {
 			return fmt.Errorf("close staged secret item")
 		}
 	} else if ref.Backing == "hardware_sealed" {
+		if err := stage.Close(); err != nil {
+			return fmt.Errorf("close staged secret item")
+		}
 		if !a.sealedAvailable() {
 			return secrets.ErrBackingUnsupported
 		}
@@ -256,10 +268,24 @@ func (a *Adapter) Set(ref secretconfig.Reference, value *secrets.Value, overwrit
 		if err != nil {
 			return fmt.Errorf("seal secret item: %w", secrets.ErrIndeterminate)
 		}
-		if err := os.Chmod(stagePath, 0o600); err != nil {
+		sealedFD, err := syscall.Open(stagePath, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+		if err != nil {
+			return fmt.Errorf("open sealed secret item for sync")
+		}
+		sealedFile := os.NewFile(uintptr(sealedFD), stagePath)
+		if err := sealedFile.Chmod(0o600); err != nil {
+			_ = sealedFile.Close()
 			return fmt.Errorf("secure sealed secret item")
 		}
+		if err := sealedFile.Sync(); err != nil {
+			_ = sealedFile.Close()
+			return fmt.Errorf("sync sealed secret item")
+		}
+		if err := sealedFile.Close(); err != nil {
+			return fmt.Errorf("close sealed secret item")
+		}
 	} else {
+		_ = stage.Close()
 		return secrets.ErrBackingUnsupported
 	}
 	if overwrite {
@@ -304,10 +330,13 @@ func (a *Adapter) sealedAvailable() bool {
 	defer cancel()
 	out := &secretOutput{limit: 4096, cancel: cancel}
 	defer out.destroy()
-	if err := a.runner().Run(ctx, []string{"systemd-creds", "has-tpm2"}, nil, out); err != nil || out.overflow {
+	err := a.runner().Run(ctx, []string{"systemd-creds", "has-tpm2"}, nil, out)
+	data, overflow := out.snapshot()
+	defer zero(data)
+	if err != nil || overflow {
 		return false
 	}
-	return bytes.HasPrefix(bytes.TrimSpace(out.data), []byte("yes"))
+	return bytes.HasPrefix(bytes.TrimSpace(data), []byte("yes"))
 }
 
 func (a *Adapter) runner() Runner {
@@ -359,6 +388,7 @@ func zero(value []byte) {
 // secretOutput refuses overflow without ever retaining more than limit bytes.
 // The caller owns and clears the buffer on both success and every failure.
 type secretOutput struct {
+	mu       sync.Mutex
 	data     []byte
 	limit    int
 	overflow bool
@@ -366,12 +396,26 @@ type secretOutput struct {
 }
 
 func (w *secretOutput) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if len(p) > w.limit-len(w.data) {
 		w.overflow = true
-		w.cancel()
+		if w.cancel != nil {
+			w.cancel()
+		}
 		return 0, secrets.ErrIndeterminate
 	}
 	w.data = append(w.data, p...)
 	return len(p), nil
 }
-func (w *secretOutput) destroy() { zero(w.data); w.data = nil }
+func (w *secretOutput) snapshot() ([]byte, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]byte(nil), w.data...), w.overflow
+}
+func (w *secretOutput) destroy() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	zero(w.data)
+	w.data = nil
+}

@@ -469,3 +469,47 @@ func TestJournalRecordsMatchTheBundledSchema(t *testing.T) {
 }
 
 const journalSchemaID = "hostctl/apply-journal/1.0"
+
+func TestJournalRefusesSymlinkAndTrailingJSONTokens(t *testing.T) {
+	dir := t.TempDir()
+	realPath := filepath.Join(dir, "real.journal")
+	j, err := OpenJournal(realPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 8, 19, 12, 15, 0, 0, time.UTC)
+	started, err := StartedRecord(testPlanDigest, 0, plannedFile(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Append(started); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	linkPath := filepath.Join(dir, "link.journal")
+	if err := os.Symlink(realPath, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenJournal(linkPath); err == nil {
+		t.Fatal("OpenJournal followed symlink")
+	}
+	if _, err := ReplayJournal(linkPath); err == nil {
+		t.Fatal("ReplayJournal followed symlink")
+	}
+
+	// Trailing JSON tokens on a journal line must fail closed.
+	raw, err := os.ReadFile(realPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSuffix(string(raw), "\n")
+	if err := os.WriteFile(realPath, []byte(line+" {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReplayJournal(realPath); err == nil {
+		t.Fatal("ReplayJournal accepted trailing JSON tokens on a record line")
+	}
+}

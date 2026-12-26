@@ -315,15 +315,25 @@ func Compact(ctx context.Context, recovery string, regenerableNames []string, no
 	if err != nil {
 		return err
 	}
-	worktreeGit := func(args ...string) error {
-		out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 5*time.Minute, gittool.Path,
+	worktreeGitWith := func(runCtx context.Context, timeout time.Duration, args ...string) error {
+		out, err := boundedexec.Run(runCtx, "", gittool.ReadEnv(), timeout, gittool.Path,
 			gittool.ReadArgs(append([]string{"--git-dir", common, "worktree"}, args...)...)...)
 		if err != nil {
 			return fmt.Errorf("%w\n%s", err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}
+	worktreeGit := func(args ...string) error {
+		return worktreeGitWith(ctx, 5*time.Minute, args...)
+	}
 	quarantine := filepath.Join(bundle, CompactingName)
+	rollbackMove := func() error {
+		// Use a bounded non-cancelled context so an interrupted compaction
+		// still restores worktree/ rather than stranding it in quarantine.
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		return worktreeGitWith(rollbackCtx, 30*time.Second, "move", "--", quarantine, recovery)
+	}
 	if _, err := os.Lstat(quarantine); !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("compaction quarantine %s already exists; recovery kept", quarantine)
 	}
@@ -340,14 +350,14 @@ func Compact(ctx context.Context, recovery string, regenerableNames []string, no
 		err = fmt.Errorf("%d reflog-only commits appeared after pinning", len(again))
 	}
 	if err != nil {
-		if backErr := worktreeGit("move", "--", quarantine, recovery); backErr != nil {
+		if backErr := rollbackMove(); backErr != nil {
 			return fmt.Errorf("the tree changed during compaction (%v) and could not be moved back; it is kept at %s: %w", err, quarantine, backErr)
 		}
 		return fmt.Errorf("the tree changed during compaction; recovery kept: %w", err)
 	}
 	if beforeRemove != nil {
 		if err := beforeRemove(quarantine); err != nil {
-			if backErr := worktreeGit("move", "--", quarantine, recovery); backErr != nil {
+			if backErr := rollbackMove(); backErr != nil {
 				return fmt.Errorf("the tree is in use (%v) and could not be moved back; it is kept at %s: %w", err, quarantine, backErr)
 			}
 			return fmt.Errorf("the tree is in use; recovery kept: %w", err)

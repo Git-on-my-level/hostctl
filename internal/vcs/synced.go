@@ -90,7 +90,7 @@ func SyncedContext(ctx context.Context, path, remote string) SyncVerdict {
 	tips := map[string]struct{}{}
 	for _, line := range strings.Split(advertised, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		if len(fields) < 2 || !isHexOID(fields[0]) {
 			continue
 		}
 		tips[fields[0]] = struct{}{}
@@ -109,8 +109,7 @@ func SyncedContext(ctx context.Context, path, remote string) SyncVerdict {
 		return SyncVerdict{SyncIndeterminate, fmt.Sprintf("advertised refs could not be resolved locally: %v", err)}
 	}
 	if len(resolvable) > 0 {
-		args := append([]string{"rev-list", "--max-count=1", "HEAD", "--not"}, resolvable...)
-		out, err := gitOutContext(ctx, path, args...)
+		out, err := revListUncontained(ctx, path, true, resolvable)
 		if err != nil {
 			return SyncVerdict{SyncIndeterminate, fmt.Sprintf("containment could not be computed: %v", err)}
 		}
@@ -168,8 +167,43 @@ func resolvableCommitsContext(ctx context.Context, path string, tips map[string]
 	return resolvable, unresolvable, nil
 }
 
-func gitOut(path string, args ...string) (string, error) {
-	return gitOutContext(context.Background(), path, args...)
+func isHexOID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// revListUncontained feeds exclusion commits on stdin so repositories with
+// thousands of advertised refs never hit OS ARG_MAX (E2BIG).
+func revListUncontained(ctx context.Context, path string, maxOne bool, exclude []string) (string, error) {
+	var input strings.Builder
+	input.WriteString("HEAD\n")
+	for _, oid := range exclude {
+		input.WriteByte('^')
+		input.WriteString(oid)
+		input.WriteByte('\n')
+	}
+	args := []string{"-C", path, "rev-list"}
+	if maxOne {
+		args = append(args, "--max-count=1")
+	}
+	args = append(args, "--stdin")
+	out, err := boundedexec.RunWithInput(ctx, "", gittool.ReadEnv(), remoteQueryTimeout, boundedexec.MaxOutput, strings.NewReader(input.String()), gittool.Path, gittool.ReadArgs(args...)...)
+	if err != nil {
+		detail := strings.TrimSpace(string(out))
+		if detail == "" {
+			return "", fmt.Errorf("git rev-list: %w", err)
+		}
+		return "", fmt.Errorf("git rev-list: %s: %w", detail, err)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func gitOutContext(ctx context.Context, path string, args ...string) (string, error) {

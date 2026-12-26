@@ -287,10 +287,12 @@ func (s Store) Acquire(held *lock.Exclusive, p Policy, id, owner string, reserve
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
+		_ = os.Remove(path)
 		return Record{}, err
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
+		_ = os.Remove(path)
 		return Record{}, errors.New("workspace identity unavailable")
 	}
 	record := Record{ID: id, Owner: owner, Path: path, Root: p.Root, Device: uint64(st.Dev), Inode: uint64(st.Ino), ReservedBytes: reserved, State: "active", AcquiredAt: timestamp(now), ExpiresAt: timestamp(now.Add(time.Duration(p.LeaseSeconds) * time.Second)), RetentionSeconds: p.RetentionSeconds}
@@ -345,7 +347,48 @@ func (s Store) Release(held *lock.Exclusive, id, owner string, now time.Time) (R
 func overlap(a, b string) bool {
 	a = filepath.Clean(a)
 	b = filepath.Clean(b)
-	return a == b || strings.HasPrefix(a, b+string(filepath.Separator)) || strings.HasPrefix(b, a+string(filepath.Separator))
+	sep := string(filepath.Separator)
+	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, sep)+sep) || strings.HasPrefix(b, strings.TrimSuffix(a, sep)+sep)
+}
+
+func resolveCandidatePaths(candidate string) []string {
+	clean := filepath.Clean(candidate)
+	paths := []string{clean}
+	if !filepath.IsAbs(clean) {
+		return paths
+	}
+	if resolved, err := resolveExistingPrefix(clean); err == nil && resolved != clean {
+		paths = append(paths, resolved)
+	}
+	return paths
+}
+
+func resolveExistingPrefix(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return filepath.Clean(resolved), nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	var suffix []string
+	cur := path
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+		if base, evalErr := filepath.EvalSymlinks(cur); evalErr == nil {
+			for i := len(suffix) - 1; i >= 0; i-- {
+				base = filepath.Join(base, suffix[i])
+			}
+			return filepath.Clean(base), nil
+		} else if !errors.Is(evalErr, os.ErrNotExist) {
+			return "", evalErr
+		}
+	}
 }
 
 // Protection runs under the same storage lock as allocation. Missing state is
@@ -361,6 +404,7 @@ func (s Store) Protection(held *lock.Exclusive, candidate string, now time.Time,
 	if err != nil {
 		return true, "workspace ownership state unavailable: " + err.Error()
 	}
+	candidates := resolveCandidatePaths(candidate)
 	keys := make([]string, 0, len(state.Records))
 	for id := range state.Records {
 		keys = append(keys, id)
@@ -368,7 +412,20 @@ func (s Store) Protection(held *lock.Exclusive, candidate string, now time.Time,
 	sort.Strings(keys)
 	for _, id := range keys {
 		r := state.Records[id]
-		if !overlap(candidate, r.Path) {
+		recordPaths := resolveCandidatePaths(r.Path)
+		matched := false
+		for _, c := range candidates {
+			for _, rp := range recordPaths {
+				if overlap(c, rp) {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
 			continue
 		}
 		if r.State == "active" {

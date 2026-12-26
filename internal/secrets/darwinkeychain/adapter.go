@@ -3,10 +3,12 @@ package darwinkeychain
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -148,54 +150,70 @@ func (*Adapter) Get(ref secretconfig.Reference) (*secrets.Value, error) {
 	command.Stdin = nil
 	command.Stderr = io.Discard
 	command.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + os.Getenv("HOME")}
-	output := &boundedOutput{limit: secrets.MaxValueBytes}
+	// security -w appends one trailing LF, so allow MaxValueBytes+1 on the wire
+	// and enforce MaxValueBytes after stripping that terminator.
+	output := &boundedOutput{limit: secrets.MaxValueBytes + 1, cancel: cancel}
 	command.Stdout = output
-	if err := command.Run(); err != nil {
-		output.zero()
-		if errorsIsDeadline(ctx.Err()) {
+	defer output.zero()
+	err = command.Run()
+	data, overflow := output.snapshot()
+	defer clear(data)
+	if overflow {
+		return nil, fmt.Errorf("keychain value exceeds verified capacity: %w", secrets.ErrIndeterminate)
+	}
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("keychain read timed out: %w", secrets.ErrIndeterminate)
 		}
 		return nil, secrets.ErrWouldPrompt
 	}
-	if output.overflow {
-		output.zero()
+	if len(data) > 0 && data[len(data)-1] == '\n' {
+		data = data[:len(data)-1]
+	}
+	if len(data) > secrets.MaxValueBytes {
 		return nil, fmt.Errorf("keychain value exceeds verified capacity: %w", secrets.ErrIndeterminate)
 	}
-	if len(output.bytes) > 0 && output.bytes[len(output.bytes)-1] == '\n' {
-		output.bytes = output.bytes[:len(output.bytes)-1]
-	}
-	value := secrets.NewValue(output.bytes)
-	output.zero()
-	return value, nil
+	return secrets.NewValue(data), nil
 }
 
 type boundedOutput struct {
+	mu       sync.Mutex
 	bytes    []byte
 	limit    int
 	overflow bool
+	cancel   context.CancelFunc
 }
 
 func (w *boundedOutput) Write(value []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	remaining := w.limit - len(w.bytes)
 	if remaining <= 0 || len(value) > remaining {
 		if remaining > 0 {
 			w.bytes = append(w.bytes, value[:remaining]...)
 		}
 		w.overflow = true
+		if w.cancel != nil {
+			w.cancel()
+		}
 		return len(value), nil
 	}
 	w.bytes = append(w.bytes, value...)
 	return len(value), nil
 }
 
-func (w *boundedOutput) zero() {
-	for index := range w.bytes {
-		w.bytes[index] = 0
-	}
-	w.bytes = nil
+func (w *boundedOutput) snapshot() ([]byte, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]byte(nil), w.bytes...), w.overflow
 }
 
-func errorsIsDeadline(err error) bool { return err == context.DeadlineExceeded }
+func (w *boundedOutput) zero() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	clear(w.bytes)
+	w.bytes = nil
+}
 
 func (a *Adapter) Set(ref secretconfig.Reference, value *secrets.Value, overwrite bool) error {
 	if ref.Backing != "os_keychain" {

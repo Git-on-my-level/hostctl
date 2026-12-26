@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -155,5 +156,43 @@ func TestEntryBudgetStopsAtSameNameRegardlessOfCreationOrder(t *testing.T) {
 	}
 	if got := filepath.Base(limit.StoppedPath); got != "charlie" {
 		t.Fatalf("stopped at %q, want the name-ordered third entry charlie", got)
+	}
+}
+
+func TestWalkClosesDirectoryFDsBeforeRecursing(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("FD count probe uses /proc/self/fd on Linux")
+	}
+	root := t.TempDir()
+	cur := root
+	const depth = 40
+	for i := 0; i < depth; i++ {
+		cur = filepath.Join(cur, "d")
+		if err := os.Mkdir(cur, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cur, "leaf"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	countFDs := func() int {
+		entries, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	baseline := countFDs()
+	peakDelta := 0
+	if err := Walk(context.Background(), root, MaxEntries, MaxDepth, func(string, fs.DirEntry, error) error {
+		if delta := countFDs() - baseline; delta > peakDelta {
+			peakDelta = delta
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if peakDelta > 8 {
+		t.Fatalf("Walk held %d extra FDs for depth %d; directories must close before recursing", peakDelta, depth)
 	}
 }

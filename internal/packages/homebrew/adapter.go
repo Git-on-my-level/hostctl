@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -242,18 +243,6 @@ func setCatalogState(observed map[packages.Identity]packages.Observed, identity 
 	}
 }
 
-func reflectVersionsEqual(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
-}
-
 func reconcileCatalogIdentity(output []byte, kind string, observed map[packages.Identity]packages.Observed) (map[string]packages.Identity, map[packages.Identity][]packages.Identity, error) {
 	records, err := parseInfoInstalled(output, kind)
 	if err != nil {
@@ -439,7 +428,7 @@ func versionsEqual(listVersions, catalogVersions []string) bool {
 	right := append([]string(nil), catalogVersions...)
 	sort.Strings(left)
 	sort.Strings(right)
-	return reflectVersionsEqual(left, right)
+	return slices.Equal(left, right)
 }
 
 func parseList(output []byte, kind string, destination map[packages.Identity]packages.Observed) error {

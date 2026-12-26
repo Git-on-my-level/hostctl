@@ -149,20 +149,20 @@ func enumerateRegistry(ctx context.Context, gitDir string) (map[string]struct{},
 }
 
 func enumerateRegistryAt(ctx context.Context, dir string) (map[string]struct{}, error) {
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", dir, "worktree", "list", "--porcelain")
+	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 10*time.Second, gittool.Path, gittool.ReadArgs("--git-dir", dir, "worktree", "list", "--porcelain", "-z")...)
 	if err != nil {
 		return nil, err
 	}
 	set := map[string]struct{}{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, record := range strings.Split(string(out), "\x00") {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		const prefix = "worktree "
-		if !strings.HasPrefix(line, prefix) {
+		if !strings.HasPrefix(record, prefix) {
 			continue
 		}
-		set[filepath.Clean(strings.TrimPrefix(line, prefix))] = struct{}{}
+		set[filepath.Clean(strings.TrimPrefix(record, prefix))] = struct{}{}
 	}
 	return set, nil
 }
@@ -206,11 +206,11 @@ func commonGitDirContext(ctx context.Context, gitDir string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", gitDir, "rev-parse", "--git-common-dir")
+	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 10*time.Second, gittool.Path, gittool.ReadArgs("--git-dir", gitDir, "rev-parse", "--git-common-dir")...)
 	if err != nil {
 		return "", err
 	}
-	common := strings.TrimSpace(string(out))
+	common := strings.TrimRight(string(out), "\r\n")
 	if common == "" {
 		return "", fmt.Errorf("empty git-common-dir")
 	}
@@ -238,17 +238,17 @@ func ListRegisteredContext(ctx context.Context, gitDir string) ([]string, error)
 	if err != nil {
 		common = gitDir
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), 10*time.Second, gittool.Path, "--git-dir", common, "worktree", "list", "--porcelain")
+	out, err := boundedexec.Run(ctx, "", gittool.ReadEnv(), 10*time.Second, gittool.Path, gittool.ReadArgs("--git-dir", common, "worktree", "list", "--porcelain", "-z")...)
 	if err != nil {
 		return nil, err
 	}
 	var paths []string
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, record := range strings.Split(string(out), "\x00") {
 		const prefix = "worktree "
-		if !strings.HasPrefix(line, prefix) {
+		if !strings.HasPrefix(record, prefix) {
 			continue
 		}
-		paths = append(paths, filepath.Clean(strings.TrimPrefix(line, prefix)))
+		paths = append(paths, filepath.Clean(strings.TrimPrefix(record, prefix)))
 	}
 	return paths, nil
 }
