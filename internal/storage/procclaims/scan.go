@@ -83,8 +83,9 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // process under a reused PID, or now runs as another user (where the listing
 // rule above applies). Otherwise its metadata is re-read within RetryWindow and
 // a persistent failure refuses. A verified claim anywhere in the table wins
-// over another process's failure, since both refuse and the claim is the more
-// specific answer.
+// over another process's failure or a caller deadline expiring during that
+// completed metadata read, since both refuse and the verified holder is the
+// more specific answer.
 //
 // An empty target verifies the mechanism instead: the table can be listed,
 // lists this process, and this process's working directory and arguments are

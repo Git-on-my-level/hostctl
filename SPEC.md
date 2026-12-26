@@ -1642,9 +1642,10 @@ processes: the process table must list the calling process and its own
 metadata must be readable. Another process's state at that instant is not a
 capability; the per-target gate refuses for it. When a required capability's
 live probe timed out or was partial, apply refuses with
-`plan_capability_unsatisfactory` naming the incomplete probe, and does not
-report `plan_capability_mismatch`: a probe that did not finish observed nothing
-to compare.
+`plan_capability_unsatisfactory` naming the incomplete probe; if the live
+capability digest also differs from the plan, apply still reports
+`plan_capability_mismatch` alongside it (noting the incomplete probe) so an
+incomplete probe cannot mask a real capability change.
 
 Storage history records pre-cleanup capacity and any class sizes already
 measured during a locked automatic evaluation. A frozen-plan apply records
@@ -2234,12 +2235,15 @@ platform stamps file times from, read before the observation, is at least one
 timestamp granule past the leaf's ctime. mtime is caller-settable, and a
 kernel or filesystem that stamps from a coarse clock gives a same-size rewrite
 with a restored mtime made within the same granule an identical ctime, so an
-equality recheck of a younger observation proves nothing. The granule is the
-platform floor widened to the coarsest decimal granule the stamp's
-sub-second digits are consistent with, and to two seconds for whole-second
-stamps. A too-young leaf is re-observed once after a bounded wait on that
-clock; a leaf that is still too young, a ctime ahead of the stamping clock, an
-unreadable stamping clock or a missing ctime refuses the read as changed.
+equality recheck of a younger observation proves nothing. The granule is
+derived once per filesystem (from the filesystem type and, where needed, a
+kernel-stamped ctime on that filesystem) and floored at the platform floor;
+when a filesystem cannot be classified, it falls back to the coarsest decimal
+granule the stamp's sub-second digits are consistent with, and to two seconds
+for whole-second stamps. A too-young leaf is re-observed once after a bounded
+wait on that clock; a leaf that is still too young, a ctime ahead of the
+stamping clock, an unreadable stamping clock or a missing ctime refuses the
+read as changed.
 Quiescent files are bound without waiting. Times stamped by another machine's
 clock (network filesystems) are trusted only as far as that clock agrees with
 this host's.

@@ -18,17 +18,16 @@ import (
 )
 
 const (
-	SchemaVersion    = "1"
-	SchemaName       = "hostctl.application_readiness/v1"
-	MaxReceiptBytes  = 64 * 1024
-	StartTolerance   = 2 * time.Second
-	FutureSkew       = 2 * time.Second
-	maxSignals       = 8
-	maxReferences    = 8
-	maxTokenLength   = 128
-	maxReasonLength  = 256
-	maxSummaryLength = 256
-	maxPathLength    = 4096
+	SchemaVersion   = "1"
+	SchemaName      = "hostctl.application_readiness/v1"
+	MaxReceiptBytes = 64 * 1024
+	StartTolerance  = 2 * time.Second
+	FutureSkew      = 2 * time.Second
+	maxSignals      = 8
+	maxReferences   = 8
+	maxTokenLength  = 128
+	maxReasonLength = 256
+	maxPathLength   = 4096
 )
 
 // Spec is the prescribed receipt, not a second desired-state store.

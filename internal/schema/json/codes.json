@@ -1476,7 +1476,7 @@
     },
     "plan_capability_mismatch": {
       "kind": "refusal",
-      "meaning": "The stable capability projection digest at apply time differs from the one the plan bound. Not reported when a required capability's live probe timed out or was partial; that refuses as plan_capability_unsatisfactory instead.",
+      "meaning": "The stable capability projection digest at apply time differs from the one the plan bound. When a required capability's live probe timed out or was partial, reported alongside plan_capability_unsatisfactory (noting the incomplete probe) so an incomplete probe cannot mask a real capability change.",
       "remediation": "Re-run `hostctl capabilities storage` to see what changed, then regenerate the plan."
     },
     "plan_capability_unsatisfactory": {

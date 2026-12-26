@@ -19,7 +19,7 @@ func disposalAllowance(ctx context.Context, path string, next ignoredCopyAllowan
 	}
 	seen := map[string]bool{}
 	return func(rel string) bool {
-		f, ok := openIgnoredDisposalMetadata(path, rel)
+		f, ok := openIgnoredDisposalMetadata(ctx, path, rel)
 		if !ok {
 			if ignoredCredentialMarker(rel) != "" {
 				*failure = unsafeApply("credential_probe_partial", "ignored disposable credential metadata could not be inspected")
@@ -83,7 +83,7 @@ func DiscardNativeIgnoredDisposable(ctx context.Context, path string, copies boo
 		if err := ctx.Err(); err != nil {
 			return counts, err
 		}
-		f, ok := openIgnoredDisposalMetadata(path, rel)
+		f, ok := openIgnoredDisposalMetadata(ctx, path, rel)
 		if !ok {
 			return counts, removalrefusal.New("credential_probe_partial", "an admitted disposable ignored entry could not be re-opened before discard")
 		}

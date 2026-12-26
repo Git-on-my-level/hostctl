@@ -13,7 +13,6 @@ const MaxOutputBytes = 4 * 1024 * 1024
 var (
 	ErrAuthorityUnavailable = errors.New("package authority is unavailable")
 	ErrSnapshotIncomplete   = errors.New("package authority snapshot is incomplete")
-	ErrManagerMismatch      = errors.New("package prescription manager does not match the adapter")
 )
 
 type Identity struct {

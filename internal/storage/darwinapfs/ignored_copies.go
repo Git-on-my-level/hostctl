@@ -59,7 +59,7 @@ func ignoredCopyOfPrimaryWith(ctx context.Context, candidate, primary, rel, admi
 	if ctx.Err() != nil || !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return false
 	}
-	local, ok := openIgnoredCopy(candidate, rel)
+	local, ok := openIgnoredCopy(ctx, candidate, rel)
 	if !ok {
 		return false
 	}
@@ -94,7 +94,7 @@ func ignoredCopyOfPrimaryWith(ctx context.Context, candidate, primary, rel, admi
 	if !local.before.Mode().IsRegular() || local.before.Size() < 0 || local.before.Size() > maxIgnoredCopyBytes {
 		return false
 	}
-	reference, ok := openIgnoredCopy(primary, rel)
+	reference, ok := openIgnoredCopy(ctx, primary, rel)
 	if !ok {
 		return false
 	}
@@ -146,17 +146,17 @@ func (f *ignoredCopyFile) close() {
 // Each component is opened relative to an already-held root and checked after
 // opening. os.Root confines traversal; final O_NOFOLLOW/nonblocking flags also
 // prevent a replaced link or FIFO from becoming a followed/blocking read.
-func openIgnoredCopy(rootPath, rel string) (*ignoredCopyFile, bool) {
-	return openIgnoredCopyBounded(rootPath, rel, maxIgnoredCopyBytes)
+func openIgnoredCopy(ctx context.Context, rootPath, rel string) (*ignoredCopyFile, bool) {
+	return openIgnoredCopyBounded(ctx, rootPath, rel, maxIgnoredCopyBytes)
 }
-func openIgnoredCopyBounded(rootPath, rel string, maxBytes int64) (*ignoredCopyFile, bool) {
-	return openIgnoredCopyHandle(rootPath, rel, maxBytes, false)
+func openIgnoredCopyBounded(ctx context.Context, rootPath, rel string, maxBytes int64) (*ignoredCopyFile, bool) {
+	return openIgnoredCopyHandle(ctx, rootPath, rel, maxBytes, false)
 }
-func openIgnoredDisposalMetadata(rootPath, rel string) (*ignoredCopyFile, bool) {
-	return openIgnoredCopyHandle(rootPath, rel, 0, true)
+func openIgnoredDisposalMetadata(ctx context.Context, rootPath, rel string) (*ignoredCopyFile, bool) {
+	return openIgnoredCopyHandle(ctx, rootPath, rel, 0, true)
 }
-func openIgnoredCopyHandle(rootPath, rel string, maxBytes int64, metadataOnly bool) (_ *ignoredCopyFile, ok bool) {
-	if !filepath.IsAbs(rootPath) || !filepath.IsLocal(filepath.FromSlash(rel)) {
+func openIgnoredCopyHandle(ctx context.Context, rootPath, rel string, maxBytes int64, metadataOnly bool) (_ *ignoredCopyFile, ok bool) {
+	if ctx.Err() != nil || !filepath.IsAbs(rootPath) || !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return nil, false
 	}
 	rootInfo, err := os.Lstat(rootPath)
@@ -199,8 +199,8 @@ func openIgnoredCopyHandle(rootPath, rel string, maxBytes int64, metadataOnly bo
 	// Every later stable() recheck trusts ctime to expose a same-size rewrite
 	// with a restored mtime. That holds only once the bound ctime is a full
 	// timestamp granule old, so a just-changed leaf is waited out (at most one
-	// granule) or refused.
-	result.before, err = changestamp.Settle(context.Background(), func() (fs.FileInfo, error) { return result.parent.Lstat(result.name) })
+	// granule, bounded by ctx) or refused.
+	result.before, err = changestamp.Settle(ctx, func() (fs.FileInfo, error) { return result.parent.Lstat(result.name) })
 	if err != nil {
 		return nil, false
 	}
@@ -222,7 +222,7 @@ func openIgnoredCopyHandle(rootPath, rel string, maxBytes int64, metadataOnly bo
 }
 
 func sameIgnoredCopyState(before, after fs.FileInfo) bool {
-	beforeChange, afterChange := ignoredCopyChangeTime(before), ignoredCopyChangeTime(after)
+	beforeChange, afterChange := changestamp.ChangeTime(before), changestamp.ChangeTime(after)
 	beforeStat, beforeOK := before.Sys().(*syscall.Stat_t)
 	afterStat, afterOK := after.Sys().(*syscall.Stat_t)
 	if !beforeOK || !afterOK || beforeStat.Blocks != afterStat.Blocks || beforeStat.Nlink != afterStat.Nlink {

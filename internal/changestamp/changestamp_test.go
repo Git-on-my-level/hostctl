@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -143,6 +144,22 @@ func TestSettlePassesStatErrorsAndCancellationThrough(t *testing.T) {
 	if _, err := settle(ctx, clock.clock(), observed(t, ctime)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled settle: %v", err)
 	}
+	// A caller deadline that expires while waiting for a whole-second fallback
+	// must cancel the wait instead of sleeping for the full granule.
+	deadlineCtx, deadlineCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer deadlineCancel()
+	wholeSec := time.Unix(1_700_000_000, 0)
+	realWait := Clock{
+		Now:   func() (time.Time, error) { return wholeSec, nil },
+		Sleep: sleepContext,
+	}
+	start := time.Now()
+	if _, err := settle(deadlineCtx, realWait, observed(t, wholeSec)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline during wait: err=%v, want DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("deadline wait slept %v instead of stopping near 20ms", elapsed)
+	}
 }
 
 type fakeInfo struct{ fs.FileInfo }
@@ -163,15 +180,129 @@ func TestGranuleWidensForCoarseStamps(t *testing.T) {
 			t.Errorf("nsec %d: granule %v, want %v", tc.nsec, got, tc.want)
 		}
 	}
-	stat := observed(t, time.Unix(1_700_000_000, 0))
-	info, _ := stat()
-	if GranuleFor(info) != max(minGranule, 2*time.Second) {
-		t.Fatalf("whole-second change time kept granule %v", GranuleFor(info))
-	}
 	if pollStep <= 0 || pollStep > time.Second {
 		t.Fatalf("implausible stamping-clock step %v", pollStep)
 	}
 	t.Logf("stamping-clock step on this host: %v", pollStep)
+}
+
+func TestFilesystemGranuleAvoidsBoundaryOverWaitAndCachesPerDevice(t *testing.T) {
+	baseInfo, err := os.Lstat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	probes := map[uint64]int{}
+	cache := newGranuleCache(func(dev uint64) fsGranuleResult {
+		probes[dev]++
+		switch dev {
+		case 10:
+			return fsGranuleResult{mode: fsGranuleFixed, granule: time.Nanosecond}
+		case 11:
+			return fsGranuleResult{mode: fsGranuleFixed, granule: time.Second}
+		case 12:
+			return fsGranuleResult{mode: fsGranuleSubsecondProvesNano, granule: time.Second}
+		case 13:
+			return fsGranuleResult{mode: fsGranuleObserved}
+		default:
+			return fsGranuleResult{mode: fsGranuleFallback}
+		}
+	})
+
+	wholeSec := time.Unix(1_700_000_000, 0)
+	hundredMs := time.Unix(1_700_000_000, 100_000_000)
+	oneMs := time.Unix(1_700_000_000, 123_000_000)
+
+	// Fixed 1ns filesystem (e.g. APFS, tmpfs, xfs, ext4-256B): a stamp landing
+	// on an exact second or 100ms boundary never over-waits 2s/100ms, and the
+	// filesystem is probed only once.
+	fixedFile := withDevice(baseInfo, 10)
+	for _, ts := range []time.Time{wholeSec, hundredMs, oneMs} {
+		if got := cache.forFile(fixedFile, ts); got != minGranule {
+			t.Fatalf("fixed 1ns fs at %v: got %v, want %v", ts, got, minGranule)
+		}
+	}
+	if probes[10] != 1 {
+		t.Fatalf("fixed fs probed %d times, want 1", probes[10])
+	}
+
+	// Settle on that fixed filesystem with a whole-second ctime waits only one
+	// poll step, not wholeSecondGranule (2s).
+	fc := &fakeClock{now: []time.Time{wholeSec, wholeSec, wholeSec.Add(time.Millisecond)}}
+	clk := fc.clock()
+	clk.granules = cache
+	if _, err := settle(context.Background(), clk, func() (fs.FileInfo, error) {
+		return withChangeTime(fixedFile, wholeSec), nil
+	}); err != nil {
+		t.Fatalf("settle on fixed fs at second boundary: %v", err)
+	}
+	if len(fc.sleeps) != 1 || fc.sleeps[0] != max(minGranule, pollStep) {
+		t.Fatalf("fixed fs at second boundary slept %v, want [%v]", fc.sleeps, max(minGranule, pollStep))
+	}
+
+	// Fixed 1s filesystem (HFS+/ext3) keeps its 1s granule even for sub-second synthetic stamps.
+	if got := cache.forFile(withDevice(baseInfo, 11), oneMs); got != time.Second {
+		t.Fatalf("fixed 1s fs: got %v, want 1s", got)
+	}
+
+	// SubsecondProvesNano (ext4 with whole-second mountpoint): starts at 1s,
+	// promotes to 1ns once any kernel-stamped ctime carries non-zero nanoseconds.
+	ext4File := withDevice(baseInfo, 12)
+	if got := cache.forFile(ext4File, wholeSec); got != time.Second {
+		t.Fatalf("unproven ext4 at whole-second: got %v, want 1s", got)
+	}
+	if got := cache.forFile(ext4File, oneMs); got != minGranule {
+		t.Fatalf("ext4 on first sub-second stamp: got %v, want %v", got, minGranule)
+	}
+	if got := cache.forFile(ext4File, wholeSec); got != minGranule {
+		t.Fatalf("proven ext4 at subsequent whole-second: got %v, want %v", got, minGranule)
+	}
+
+	// Observed (unlisted local overlay layer on a 1ms-tick kernel): once a 1ms
+	// stamp is observed, subsequent 100ms and whole-second stamps on the same
+	// device use 1ms instead of 100ms or 2s.
+	obsFile := withDevice(baseInfo, 13)
+	if got := cache.forFile(obsFile, oneMs); got != max(minGranule, time.Millisecond) {
+		t.Fatalf("observed fs at 1ms stamp: got %v", got)
+	}
+	if got := cache.forFile(obsFile, hundredMs); got != max(minGranule, time.Millisecond) {
+		t.Fatalf("observed fs at 100ms boundary: got %v, want 1ms", got)
+	}
+	if got := cache.forFile(obsFile, wholeSec); got != max(minGranule, time.Millisecond) {
+		t.Fatalf("observed fs at second boundary: got %v, want 1ms", got)
+	}
+
+	// Fallback (remote/unclassified filesystem) never narrows across files.
+	fbFile := withDevice(baseInfo, 14)
+	if got := cache.forFile(fbFile, ctime); got != minGranule {
+		t.Fatalf("fallback fs at ns stamp: got %v", got)
+	}
+	if got := cache.forFile(fbFile, wholeSec); got != wholeSecondGranule {
+		t.Fatalf("fallback fs narrowed across files: got %v, want %v", got, wholeSecondGranule)
+	}
+
+	// Missing Stat_t or dev==0 falls back without probing.
+	if got := cache.forFile(fakeInfo{baseInfo}, wholeSec); got != wholeSecondGranule {
+		t.Fatalf("missing Stat_t: got %v, want %v", got, wholeSecondGranule)
+	}
+	if got := cache.forFile(withDevice(baseInfo, 0), wholeSec); got != wholeSecondGranule {
+		t.Fatalf("dev 0: got %v, want %v", got, wholeSecondGranule)
+	}
+	if probes[0] != 0 {
+		t.Fatalf("dev 0 was probed %d times", probes[0])
+	}
+
+	// Concurrent lookups on the same device are race-free.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, ts := range []time.Time{oneMs, hundredMs, wholeSec} {
+				_ = cache.forFile(obsFile, ts)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 type statInfo struct {

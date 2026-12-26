@@ -288,7 +288,7 @@ func TestIgnoredCopyContextReaderStopsBetweenChunks(t *testing.T) {
 func TestIgnoredCopyGrowingFileDoesNotExpandReadBudget(t *testing.T) {
 	root := t.TempDir()
 	writeFixtureFile(t, filepath.Join(root, "entry"), "x")
-	opened, ok := openIgnoredCopy(root, "entry")
+	opened, ok := openIgnoredCopy(context.Background(), root, "entry")
 	if !ok {
 		t.Fatal("open failed")
 	}
@@ -300,6 +300,21 @@ func TestIgnoredCopyGrowingFileDoesNotExpandReadBudget(t *testing.T) {
 	position, err := opened.file.Seek(0, io.SeekCurrent)
 	if err != nil || position != 2 {
 		t.Fatalf("read exceeded initial size plus one: %d %v", position, err)
+	}
+}
+
+func TestOpenIgnoredCopyHonoursCallerContext(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureFile(t, filepath.Join(root, "entry"), "x")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if opened, ok := openIgnoredCopy(ctx, root, "entry"); ok {
+		opened.close()
+		t.Fatal("cancelled openIgnoredCopy succeeded")
+	}
+	if opened, ok := openIgnoredDisposalMetadata(ctx, root, "entry"); ok {
+		opened.close()
+		t.Fatal("cancelled openIgnoredDisposalMetadata succeeded")
 	}
 }
 

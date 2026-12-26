@@ -558,16 +558,36 @@ func TestValidateRejectionTable(t *testing.T) {
 			},
 			want: []string{ReasonCapabilityUnsatisfactory},
 		},
-		// A probe that timed out did not observe the capability. Its degraded
-		// projection is "did not look", not a capability change, so the
-		// refusal names the incomplete probe rather than a digest mismatch.
+		// A probe that timed out did not finish observing, so it refuses as
+		// unsatisfactory naming the incomplete probe; the digest mismatch is
+		// still reported alongside so an incomplete probe cannot mask a genuine
+		// capability change elsewhere in the projection.
 		"probe timed out and its projection changed": {
 			mutate: func(_ *testing.T, _ *storageplan.Artifact, in *ValidateInput) {
 				capability := in.Capabilities["class_apply"]
 				capability.Status, capability.Executable, capability.ProbeState = "unavailable", false, "timeout"
 				in.Capabilities["class_apply"] = capability
 			},
-			want: []string{ReasonCapabilityUnsatisfactory},
+			want: []string{ReasonCapabilityMismatch, ReasonCapabilityUnsatisfactory},
+		},
+		"probe timed out while another capability also changed": {
+			mutate: func(_ *testing.T, _ *storageplan.Artifact, in *ValidateInput) {
+				capability := in.Capabilities["class_apply"]
+				capability.ProbeState = "timeout"
+				in.Capabilities["class_apply"] = capability
+				other := in.Capabilities["free_space"]
+				other.Constraints = map[string]contract.Constraint{}
+				in.Capabilities["free_space"] = other
+			},
+			want: []string{ReasonCapabilityMismatch, ReasonCapabilityUnsatisfactory},
+		},
+		"probe was partial and its projection changed": {
+			mutate: func(_ *testing.T, _ *storageplan.Artifact, in *ValidateInput) {
+				capability := in.Capabilities["class_apply"]
+				capability.Status, capability.ProbeState = "degraded", "partial"
+				in.Capabilities["class_apply"] = capability
+			},
+			want: []string{ReasonCapabilityMismatch, ReasonCapabilityUnsatisfactory},
 		},
 		// A probe that completed and found the capability gone is a real change.
 		"probe completed and found the capability unavailable": {
@@ -857,6 +877,45 @@ func TestCapabilityDigestExcludesProbeClocks(t *testing.T) {
 	}
 	if third == first {
 		t.Fatal("a status change did not move the stable capability digest")
+	}
+}
+
+func TestValidateCapabilityMismatchNotesIncompleteProbeOnlyWhenIncomplete(t *testing.T) {
+	artifact := fixtureArtifact(t)
+
+	// Incomplete probe + unrelated real capability change: mismatch is reported
+	// alongside unsatisfactory and notes the incomplete capability.
+	incomplete := fixtureInput()
+	applyCap := incomplete.Capabilities["class_apply"]
+	applyCap.ProbeState = "timeout"
+	incomplete.Capabilities["class_apply"] = applyCap
+	freeCap := incomplete.Capabilities["free_space"]
+	freeCap.Constraints = map[string]contract.Constraint{}
+	incomplete.Capabilities["free_space"] = freeCap
+	var mismatchMsg string
+	for _, r := range Validate(artifact, incomplete) {
+		if r.Code == ReasonCapabilityMismatch {
+			mismatchMsg = r.Message
+		}
+	}
+	if !strings.Contains(mismatchMsg, "incomplete live probe for class_apply") {
+		t.Fatalf("mismatch message %q did not note incomplete probe for class_apply", mismatchMsg)
+	}
+
+	// Completed probe that found capability unavailable: mismatch does not claim
+	// an incomplete probe.
+	failed := fixtureInput()
+	applyCap = failed.Capabilities["class_apply"]
+	applyCap.Status, applyCap.Executable, applyCap.ProbeState = "unavailable", false, "failed"
+	failed.Capabilities["class_apply"] = applyCap
+	mismatchMsg = ""
+	for _, r := range Validate(artifact, failed) {
+		if r.Code == ReasonCapabilityMismatch {
+			mismatchMsg = r.Message
+		}
+	}
+	if mismatchMsg == "" || strings.Contains(mismatchMsg, "incomplete live probe") {
+		t.Fatalf("completed-probe mismatch message = %q", mismatchMsg)
 	}
 }
 

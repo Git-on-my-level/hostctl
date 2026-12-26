@@ -429,7 +429,7 @@ func readSalvageFile(ctx context.Context, candidate, rel string, remaining int64
 }
 
 func sameSalvageFileState(before, after fs.FileInfo) bool {
-	beforeChange, afterChange := salvageChangeTime(before), salvageChangeTime(after)
+	beforeChange, afterChange := changestamp.ChangeTime(before), changestamp.ChangeTime(after)
 	return after.Mode().IsRegular() && os.SameFile(before, after) && before.Size() == after.Size() && before.Mode() == after.Mode() && before.ModTime().Equal(after.ModTime()) && !beforeChange.IsZero() && beforeChange.Equal(afterChange)
 }
 

@@ -42,7 +42,7 @@ func salvageAllowance(ctx context.Context, path string, primary ignoredCopyAllow
 		// Primary-copy credentials retain their original proof; credentials never
 		// enter the archive, including ones that happen to be byte-identical.
 		if ignoredCredentialMarker(rel) != "" {
-			f, ok := openIgnoredCopy(path, rel)
+			f, ok := openIgnoredCopy(ctx, path, rel)
 			if !ok {
 				return false
 			}
@@ -52,7 +52,7 @@ func salvageAllowance(ctx context.Context, path string, primary ignoredCopyAllow
 			}
 			return primary.covers(rel) && f.stable()
 		}
-		f, ok := openIgnoredCopyBounded(path, rel, policy.MaxBytes-total)
+		f, ok := openIgnoredCopyBounded(ctx, path, rel, policy.MaxBytes-total)
 		if !ok {
 			*failure = unsafeApply("ignored_content_not_allowlisted", "ignored salvage byte cap exceeded or entry is not an inspectable regular file with no symlink components")
 			return false
