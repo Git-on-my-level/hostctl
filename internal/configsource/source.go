@@ -210,8 +210,7 @@ func Init(paths Paths, remote, ref string, now time.Time) (Status, error) {
 		// disk, so a visible state file never points at a deleted checkout.
 		if _, statErr := os.Lstat(paths.State); errors.Is(statErr, os.ErrNotExist) {
 			_ = os.RemoveAll(paths.Checkout)
-		} else if rmErr := os.Remove(paths.State); rmErr == nil {
-			_ = syncDir(filepath.Dir(paths.State))
+		} else if rmErr := os.Remove(paths.State); rmErr == nil && syncDir(filepath.Dir(paths.State)) == nil {
 			_ = os.RemoveAll(paths.Checkout)
 		}
 		return Status{}, err
