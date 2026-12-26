@@ -166,3 +166,15 @@ func readyJSON(started, updated time.Time) []byte {
 func bytesRepeat(n int) []byte {
 	return make([]byte, n)
 }
+
+func TestFreshnessIndeterminateSignalTakesPrecedenceOverStale(t *testing.T) {
+	now := time.Date(2026, 10, 8, 16, 0, 30, 0, time.UTC)
+	staleSig := Signal{Name: "old", UpdatedAt: now.Add(-10 * time.Minute).Format(time.RFC3339Nano), State: "stale"}
+	futureSig := Signal{Name: "future", UpdatedAt: now.Add(10 * time.Minute).Format(time.RFC3339Nano), State: "indeterminate"}
+	for _, order := range [][]Signal{{staleSig, futureSig}, {futureSig, staleSig}} {
+		got := freshness(now, now, time.Minute, order)
+		if got.State != "indeterminate" {
+			t.Fatalf("freshness(%+v) = %+v, want indeterminate", order, got)
+		}
+	}
+}

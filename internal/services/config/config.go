@@ -3,19 +3,25 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
-const SchemaVersion = "1.0"
+const (
+	SchemaVersion        = "1.0"
+	maxPrescriptionBytes = 16 << 20
+)
 
 type Authority struct {
 	Name   string `json:"name"`
@@ -98,7 +104,7 @@ func Load(root string, liveHostID *string, now time.Time) (*Config, string, erro
 	if err != nil {
 		return nil, "", err
 	}
-	data, err := os.ReadFile(path)
+	data, err := readPrescriptionFile(path)
 	if err != nil {
 		return nil, path, &Error{Code: "services_config_unreadable", Path: "/services", Err: err}
 	}
@@ -173,6 +179,33 @@ func prescriptionFile(root string) (string, error) {
 	return path, nil
 }
 
+func readPrescriptionFile(path string) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("services prescription is not a regular file")
+	}
+	if info.Size() > maxPrescriptionBytes {
+		return nil, fmt.Errorf("services prescription exceeds %d bytes", maxPrescriptionBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPrescriptionBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxPrescriptionBytes {
+		return nil, fmt.Errorf("services prescription exceeds %d bytes", maxPrescriptionBytes)
+	}
+	return data, nil
+}
+
 func validate(config *Config) error {
 	if config.SchemaVersion != SchemaVersion {
 		return &Error{Code: "services_config_schema_version", Path: "/schema_version", Err: fmt.Errorf("expected %s", SchemaVersion)}
@@ -190,7 +223,13 @@ func validate(config *Config) error {
 		return &Error{Code: "services_config_coverage_invalid", Path: "/coverage/min_satisfied", Err: errors.New("min_satisfied must be between one and the reference count")}
 	}
 	units := map[string]string{}
-	for name, reference := range config.References {
+	names := make([]string, 0, len(config.References))
+	for name := range config.References {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		reference := config.References[name]
 		path := "/references/" + name
 		if !safeName(name) {
 			return &Error{Code: "services_config_reference_invalid", Path: path, Err: errors.New("reference name must be a plain identifier")}
@@ -270,12 +309,12 @@ func validateDiagnostics(diagnostics *Diagnostics, manager, path string) error {
 	if diagnostics.ExpectedIdentity == "" && diagnostics.ExpectedVersion == "" && diagnostics.ExpectedProcessType == "" && diagnostics.Health == nil {
 		return &Error{Code: "services_config_diagnostics_empty", Path: path, Err: errors.New("diagnostics must contain an expectation or health URL")}
 	}
-	for field, value := range map[string]string{
-		"expected_identity": diagnostics.ExpectedIdentity,
-		"expected_version":  diagnostics.ExpectedVersion,
+	for _, pair := range [][2]string{
+		{"expected_identity", diagnostics.ExpectedIdentity},
+		{"expected_version", diagnostics.ExpectedVersion},
 	} {
-		if value != "" && !diagnosticToken(value) {
-			return &Error{Code: "services_config_diagnostic_value_invalid", Path: path + "/" + field, Err: errors.New("diagnostic value must be non-empty, at most 128 characters, and contain no control characters")}
+		if pair[1] != "" && !diagnosticToken(pair[1]) {
+			return &Error{Code: "services_config_diagnostic_value_invalid", Path: path + "/" + pair[0], Err: errors.New("diagnostic value must be non-empty, at most 128 characters, and contain no control characters")}
 		}
 	}
 	if diagnostics.ExpectedProcessType != "" {
@@ -297,9 +336,12 @@ func validateDiagnostics(diagnostics *Diagnostics, manager, path string) error {
 		} else if diagnostics.Health.ExpectedStatus < 100 || diagnostics.Health.ExpectedStatus > 599 {
 			return &Error{Code: "services_config_health_status_invalid", Path: path + "/health/expected_status", Err: errors.New("expected_status must be an HTTP status from 100 through 599")}
 		}
-		for field, value := range map[string]string{"identity_field": diagnostics.Health.IdentityField, "version_field": diagnostics.Health.VersionField} {
-			if value != "" && !healthFieldName(value) {
-				return &Error{Code: "services_config_health_field_invalid", Path: path + "/health/" + field, Err: errors.New("health field must be a top-level JSON object key of at most 64 ASCII letters, digits, hyphens, or underscores")}
+		for _, pair := range [][2]string{
+			{"identity_field", diagnostics.Health.IdentityField},
+			{"version_field", diagnostics.Health.VersionField},
+		} {
+			if pair[1] != "" && !healthFieldName(pair[1]) {
+				return &Error{Code: "services_config_health_field_invalid", Path: path + "/health/" + pair[0], Err: errors.New("health field must be a top-level JSON object key of at most 64 ASCII letters, digits, hyphens, or underscores")}
 			}
 		}
 	}
@@ -319,9 +361,12 @@ func validateReadiness(readiness *Readiness, path string) error {
 	if readiness.MaxAgeSeconds < 1 || readiness.MaxAgeSeconds > 86400 {
 		return &Error{Code: "services_config_readiness_age_invalid", Path: path + "/max_age_seconds", Err: errors.New("max_age_seconds must be from 1 through 86400")}
 	}
-	for field, value := range map[string]string{"expected_application_id": readiness.ExpectedApplicationID, "expected_revision": readiness.ExpectedRevision} {
-		if value != "" && !diagnosticToken(value) {
-			return &Error{Code: "services_config_readiness_value_invalid", Path: path + "/" + field, Err: errors.New("readiness value must be non-empty, at most 128 characters, and contain no control characters")}
+	for _, pair := range [][2]string{
+		{"expected_application_id", readiness.ExpectedApplicationID},
+		{"expected_revision", readiness.ExpectedRevision},
+	} {
+		if pair[1] != "" && !diagnosticToken(pair[1]) {
+			return &Error{Code: "services_config_readiness_value_invalid", Path: path + "/" + pair[0], Err: errors.New("readiness value must be non-empty, at most 128 characters, and contain no control characters")}
 		}
 	}
 	return nil
@@ -422,10 +467,9 @@ func validateHealthURL(raw string) error {
 		return errors.New("health URL host must be a literal loopback IP address")
 	}
 	if port := u.Port(); port != "" {
-		for _, r := range port {
-			if r < '0' || r > '9' {
-				return errors.New("health URL port must be numeric")
-			}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("health URL port must be a valid TCP port from 1 through 65535")
 		}
 	}
 	return nil

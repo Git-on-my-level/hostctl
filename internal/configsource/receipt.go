@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -127,6 +128,7 @@ func writeLastAttempt(paths Paths, attempt LastAttempt) error {
 	if err := os.Rename(name, dest); err != nil {
 		return fmt.Errorf("activate config source last-attempt receipt: %w", err)
 	}
+	syncDirBestEffort(paths.Base)
 	return nil
 }
 
@@ -170,7 +172,7 @@ func validateLastAttempt(attempt LastAttempt) error {
 
 func parseAttemptTime(value, name string) error {
 	parsed, err := time.Parse(time.RFC3339Nano, value)
-	if err != nil || parsed.Location() != time.UTC {
+	if err != nil || !strings.HasSuffix(value, "Z") || parsed.Location() != time.UTC {
 		return fmt.Errorf("config source last-attempt %s is not UTC RFC 3339", name)
 	}
 	return nil

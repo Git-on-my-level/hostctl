@@ -42,7 +42,7 @@ func TestWorktreeRegistrationAndRemovalUsePinnedGit(t *testing.T) {
 	if err != nil || !registered {
 		t.Fatalf("pinned registration check = %v, %v", registered, err)
 	}
-	if err := RemoveLinked(linked); err == nil {
+	if _, err := RemoveLinkedDeliveredContext(context.Background(), linked, SalvageOptions{Remote: "origin"}); err == nil {
 		t.Fatal("unretained tree was deleted")
 	}
 	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), linked, filepath.Join(root, "salvage"), time.Now(), SalvageOptions{}); err != nil {
@@ -88,22 +88,19 @@ func TestRemoveLinkedJudgedNeverForcesWithoutRecovery(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dirty, "tracked.txt"), []byte("local\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveLinked(untracked); err == nil {
-		t.Fatal("no-force remove deleted an untracked leftover")
-	}
-	if err := RemoveLinkedJudgedContext(context.Background(), untracked); err == nil {
+	if _, err := RemoveLinkedDeliveredContext(context.Background(), untracked, SalvageOptions{Remote: "origin"}); err == nil {
 		t.Fatal("untracked content removed without recovery")
 	}
 	if _, err := os.Stat(filepath.Join(untracked, "scratch.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
+	if _, err := RemoveLinkedDeliveredContext(context.Background(), dirty, SalvageOptions{Remote: "origin"}); err == nil {
 		t.Fatal("judged remove forced a tracked dirty tree")
 	}
 	if _, err := os.Stat(filepath.Join(dirty, "tracked.txt")); err != nil {
 		t.Fatal("tracked dirty content lost")
 	}
-	if err := RemoveLinkedJudgedContext(context.Background(), clean); err == nil {
+	if _, err := RemoveLinkedDeliveredContext(context.Background(), clean, SalvageOptions{Remote: "origin"}); err == nil {
 		t.Fatal("clean tree removed without recovery destination")
 	}
 }
@@ -185,5 +182,77 @@ func TestWorktreeListHandlesSpacesAndNewlineInPath(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("ListRegisteredContext did not preserve newline/space path: got=%q want=%q", paths, linked)
+	}
+}
+
+func TestStatGitDirFailsClosedOnUnreadableParentAndCachePropagatesError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses chmod 000 permission denial")
+	}
+	root := t.TempDir()
+	locked := filepath.Join(root, "locked")
+	admin := filepath.Join(locked, "admin")
+	if err := os.MkdirAll(admin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(root, "wt")
+	if err := os.Mkdir(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+admin+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if _, err := os.Stat(admin); err == nil {
+		t.Skip("host does not enforce chmod 000 permission denial")
+	}
+	if _, err := IsRegisteredLinkedContext(context.Background(), wt); err == nil {
+		t.Fatal("IsRegisteredLinkedContext collapsed unreadable gitdir parent into unregistered")
+	}
+	if _, err := UnregisteredLeftoverContext(context.Background(), wt); err == nil {
+		t.Fatal("UnregisteredLeftoverContext classified unreadable gitdir as unregistered leftover")
+	}
+	cache := NewRegistryCache()
+	if _, err := cache.ContainsContext(context.Background(), wt); err == nil {
+		t.Fatal("RegistryCache.ContainsContext swallowed statGitDir permission error")
+	}
+	if _, err := cache.LeftoverContext(context.Background(), wt); err == nil {
+		t.Fatal("RegistryCache.LeftoverContext classified unreadable gitdir as leftover")
+	}
+}
+
+func TestWorktreeGitFilePreservesTrailingSpaceAndRejectsSymlink(t *testing.T) {
+	root := t.TempDir()
+	subDir := filepath.Join(root, "sub")
+	if err := os.Mkdir(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Trailing space in submodule gitdir path must be preserved.
+	subGitDir := filepath.Join(root, ".git", "modules", "mod with trailing ")
+	if err := os.MkdirAll(subGitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, ".git"), []byte("gitdir: "+subGitDir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked, sub, err := WorktreeGitFileContext(context.Background(), subDir)
+	if err != nil || linked || !sub {
+		t.Fatalf("WorktreeGitFileContext(trailing space submodule) = (%v, %v, %v), want (false, true, nil)", linked, sub, err)
+	}
+
+	// Symlinked .git marker is not a linked worktree file.
+	symWT := filepath.Join(root, "symwt")
+	if err := os.Mkdir(symWT, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(subDir, ".git"), filepath.Join(symWT, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	linked, sub, err = WorktreeGitFileContext(context.Background(), symWT)
+	if err != nil || linked || sub {
+		t.Fatalf("WorktreeGitFileContext(symlink .git) = (%v, %v, %v), want (false, false, nil)", linked, sub, err)
 	}
 }

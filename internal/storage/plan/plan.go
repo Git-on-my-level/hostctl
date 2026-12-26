@@ -659,10 +659,13 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 					break
 				}
 			}
-			if classBytes+expansionBytes > artifact.Limits.MaxActionBytes {
+			if expansionBytes > artifact.Limits.MaxActionBytes-classBytes {
 				limitClass(&artifact, className, "max_action_bytes")
 				countDeferredCandidates(&artifact, className, "max_action_bytes", orderedPaths[pathIndex:], candidatePaths)
 				break
+			}
+			if artifact.Limits.PlannedActionBytes > math.MaxInt64-expansionBytes {
+				return Artifact{}, fmt.Errorf("class %s target %s planned byte total overflow", className, path)
 			}
 			artifact.Actions = append(artifact.Actions, actions...)
 			artifact.Limits.PlannedActionBytes += expansionBytes
@@ -696,15 +699,21 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			}
 			actions[0].Scope = target.Scope
 			bytes := actions[0].Metadata.SizeBytes
+			if bytes < 0 {
+				return Artifact{}, fmt.Errorf("class %s recovery %s has negative byte size", className, target.Path)
+			}
 			if classItems+1 > artifact.Limits.MaxActionItems {
 				limitClass(&artifact, className, "max_action_items")
 				countRecoveriesDeferred(&artifact, className, len(recoveries)-targetIndex)
 				break
 			}
-			if classBytes+bytes > artifact.Limits.MaxActionBytes {
+			if bytes > artifact.Limits.MaxActionBytes-classBytes {
 				limitClass(&artifact, className, "max_action_bytes")
 				countRecoveriesDeferred(&artifact, className, 1)
 				continue
+			}
+			if artifact.Limits.PlannedActionBytes > math.MaxInt64-bytes {
+				return Artifact{}, fmt.Errorf("class %s recovery %s planned byte total overflow", className, target.Path)
 			}
 			artifact.Actions = append(artifact.Actions, actions...)
 			artifact.Limits.PlannedActionBytes += bytes
@@ -856,10 +865,6 @@ func expandRootContextUsing(ctx context.Context, class, root string, report *eva
 	}}, nil
 }
 
-func apparentTreeBytes(root string) (int64, error) {
-	return apparentTreeBytesContext(context.Background(), root)
-}
-
 // Tests lower this to prove an incomplete measurement cannot undercharge
 // the automatic byte budget.
 var directoryUnitMeasureLimit = boundedfs.MaxWorktreeEntries
@@ -964,7 +969,10 @@ func retainedSubActionsContext(ctx context.Context, root string, subActions []co
 			if path == root {
 				return nil
 			}
-			rel, _ := filepath.Rel(root, path)
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
 			for _, pattern := range action.RelativeGlobs {
 				matched, err := filepath.Match(pattern, rel)
 				if err != nil {

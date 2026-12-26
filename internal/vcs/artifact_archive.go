@@ -19,16 +19,19 @@ func artifactParent(ctx context.Context, base, rel string, expected fs.FileInfo)
 	if !filepath.IsLocal(rel) || filepath.Clean(rel) != rel {
 		return nil, errors.New("invalid artifact path")
 	}
-	root, err := os.OpenRoot(base)
+	parent, err := os.OpenRoot(base)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
-	info, err := root.Stat(".")
+	defer func() {
+		if parent != nil {
+			_ = parent.Close()
+		}
+	}()
+	info, err := parent.Stat(".")
 	if err != nil || expected != nil && !os.SameFile(info, expected) {
 		return nil, errors.New("artifact root identity changed")
 	}
-	parent := root
 	for _, part := range strings.Split(filepath.Dir(rel), string(filepath.Separator)) {
 		if part == "." {
 			continue
@@ -44,11 +47,12 @@ func artifactParent(ctx context.Context, base, rel string, expected fs.FileInfo)
 		if err != nil {
 			return nil, err
 		}
-		defer next.Close()
 		after, err := next.Stat(".")
 		if err != nil || !os.SameFile(before, after) {
+			_ = next.Close()
 			return nil, errors.New("artifact parent identity changed")
 		}
+		_ = parent.Close()
 		parent = next
 	}
 	return parent.Open(".")

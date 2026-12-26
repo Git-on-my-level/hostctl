@@ -6,11 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
@@ -50,6 +50,9 @@ type PinPrune struct {
 // deletion is compare-and-swap on the commit read, applied in atomic batches;
 // a pin that moved is left for the next run. dryRun counts without deleting.
 func PrunePins(ctx context.Context, gitDir, remote string, maxAge time.Duration, now time.Time, dryRun bool) (PinPrune, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	result := PinPrune{Repository: gitDir}
 	git := func(limit int, args ...string) ([]byte, error) {
 		return boundedexec.RunWithOutputLimit(ctx, "", localOnlyEnv(), 2*time.Minute, limit, gittool.Path,
@@ -174,10 +177,23 @@ func liveDefaultTip(ctx context.Context, gitDir, remote string) (commit, ref str
 			commit = fields[0]
 		}
 	}
-	if ref == "" || len(commit) < 40 {
+	if ref == "" || !isHexOID(commit) {
 		return "", ""
 	}
 	return commit, ref
+}
+
+func isHexOID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 // localOnlyEnv forbids a partial clone from fetching a missing object, so
@@ -208,14 +224,20 @@ func isPin(ref string) bool {
 // "<old> <new> <ident> <unix-seconds> <tz>\t<message>". ok is false when the
 // reflog is absent or empty, or its first entry carries no timestamp.
 func pinCreated(path string) (time.Time, bool, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if errors.Is(err, syscall.ENOENT) {
 		return time.Time{}, false, nil
 	}
 	if err != nil {
-		return time.Time{}, false, err
+		return time.Time{}, false, &os.PathError{Op: "open", Path: path, Err: err}
 	}
+	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return time.Time{}, false, err
+	} else if !info.Mode().IsRegular() {
+		return time.Time{}, false, fmt.Errorf("pin reflog %s is not a regular file", path)
+	}
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
 	if !scanner.Scan() {

@@ -133,3 +133,16 @@ func TestParseRefusesUnknownOuterState(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestObserveContextCancellationWinsOverExit113(t *testing.T) {
+	runner := &recordingRunner{results: []Result{
+		{Err: context.Canceled, ExitCode: 113},
+	}}
+	adapter := &Adapter{Runner: runner, UID: "501", Now: func() time.Time { return time.Unix(0, 0).UTC() }}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := adapter.ObserveContext(ctx, []services.Target{{Name: "com.example.cancelled", Domain: "gui"}})
+	if !errors.Is(err, services.ErrObservationIncomplete) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled observe with exit 113 returned %v, want ErrObservationIncomplete+Canceled", err)
+	}
+}

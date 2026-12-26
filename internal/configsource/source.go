@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -23,11 +24,13 @@ import (
 )
 
 const (
-	StateSchemaVersion = "1.0"
-	UpdateTimeout      = 120 * time.Second
-	updateLockName     = "update.lock"
-	reviewedRef        = "refs/hostctl/reviewed"
-	legacyReviewedRef  = "refs/remotes/origin/hostctl-reviewed"
+	StateSchemaVersion   = "1.0"
+	UpdateTimeout        = 120 * time.Second
+	updateLockName       = "update.lock"
+	reviewedRef          = "refs/hostctl/reviewed"
+	legacyReviewedRef    = "refs/remotes/origin/hostctl-reviewed"
+	maxStateBytes        = 64 << 10
+	maxPrescriptionBytes = 16 << 20
 )
 
 type Paths struct {
@@ -159,6 +162,15 @@ func Init(paths Paths, remote, ref string, now time.Time) (Status, error) {
 		return Status{}, err
 	}
 	defer release()
+	if existing, err := ReadState(paths); err == nil {
+		status := Inspect(paths, nil)
+		if existing.Remote == remote && existing.Ref == ref && status.State == "ready" && status.InSync {
+			return status, nil
+		}
+		return Status{}, &Error{Code: "config_source_already_configured", Message: "a different or unhealthy config source is already configured", Refusal: true}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Status{}, err
+	}
 	if _, err := os.Lstat(paths.Checkout); err == nil {
 		return Status{}, &Error{Code: "config_source_checkout_exists", Message: "checkout exists without valid source state; refusing to adopt or overwrite it", Refusal: true}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -278,6 +290,9 @@ func Inspect(paths Paths, liveHostID *string) Status {
 }
 
 func InspectContext(ctx context.Context, paths Paths, liveHostID *string) Status {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	result := Status{State: "absent", RemoteFreshness: "unknown", CheckoutRefRelation: "unknown", Paths: paths, Diagnostics: []string{}}
 	state, err := readStateContext(ctx, paths)
 	if err != nil {
@@ -420,7 +435,7 @@ func PrescriptionMatches(checkout, hostID string) ([]string, error) {
 			}
 		}
 		for _, path := range paths {
-			data, err := os.ReadFile(path)
+			data, err := readRegularFileBounded(path, maxPrescriptionBytes, false)
 			if err != nil {
 				return nil, err
 			}
@@ -473,10 +488,13 @@ func ReadState(paths Paths) (State, error) {
 }
 
 func readStateContext(ctx context.Context, paths Paths) (State, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return State{}, err
 	}
-	data, err := os.ReadFile(paths.State)
+	data, err := readRegularFileBounded(paths.State, maxStateBytes, true)
 	if err != nil {
 		return State{}, err
 	}
@@ -486,10 +504,13 @@ func readStateContext(ctx context.Context, paths Paths) (State, error) {
 	if err := decoder.Decode(&state); err != nil {
 		return State{}, fmt.Errorf("decode config source state: %w", err)
 	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return State{}, fmt.Errorf("decode config source state: unexpected trailing JSON token")
+	}
 	if state.SchemaVersion != StateSchemaVersion || state.Remote == "" || state.Ref == "" || state.AppliedCommit == "" || state.AppliedAt == "" {
 		return State{}, fmt.Errorf("config source state is incomplete or unsupported")
 	}
-	if state.Ref == "" || strings.HasPrefix(state.Ref, "-") {
+	if strings.HasPrefix(state.Ref, "-") {
 		return State{}, fmt.Errorf("config source ref is invalid")
 	}
 	if err := runGit(ctx, "", "check-ref-format", "--allow-onelevel", state.Ref); err != nil {
@@ -503,7 +524,7 @@ func readStateContext(ctx context.Context, paths Paths) (State, error) {
 		return State{}, fmt.Errorf("config source applied commit is invalid")
 	}
 	appliedAt, err := time.Parse(time.RFC3339Nano, state.AppliedAt)
-	if err != nil || appliedAt.Location() != time.UTC {
+	if err != nil || !strings.HasSuffix(state.AppliedAt, "Z") || appliedAt.Location() != time.UTC {
 		return State{}, fmt.Errorf("config source applied time is not UTC RFC 3339")
 	}
 	return state, nil
@@ -557,10 +578,16 @@ func jsonHostID(data []byte) (string, error) {
 	if _, err := decoder.Token(); err != nil {
 		return "", err
 	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return "", fmt.Errorf("unexpected trailing JSON token")
+	}
 	return hostID, nil
 }
 
 func WriteState(paths Paths, state State) error {
+	if paths.Base == "" {
+		return fmt.Errorf("config source base path is empty")
+	}
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
@@ -589,7 +616,15 @@ func WriteState(paths Paths, state State) error {
 	if err := os.Rename(name, paths.State); err != nil {
 		return fmt.Errorf("activate config source state: %w", err)
 	}
+	syncDirBestEffort(paths.Base)
 	return nil
+}
+
+func syncDirBestEffort(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
 }
 
 func fetchRef(ctx context.Context, checkout, ref string) (string, error) {
@@ -811,13 +846,59 @@ func updateTimeout(err error) error {
 	return err
 }
 
-func fileSHA256(path string) (string, error) {
-	data, err := os.ReadFile(path)
+func readRegularFileBounded(path string, maxBytes int64, noFollow bool) ([]byte, error) {
+	flags := syscall.O_RDONLY | syscall.O_NONBLOCK | syscall.O_CLOEXEC
+	if noFollow {
+		flags |= syscall.O_NOFOLLOW
+	}
+	fd, err := syscall.Open(path, flags, 0)
 	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if st.IsDir() {
+		return nil, &os.PathError{Op: "read", Path: path, Err: syscall.EISDIR}
+	}
+	if !st.Mode().IsRegular() {
+		return nil, &os.PathError{Op: "read", Path: path, Err: syscall.EINVAL}
+	}
+	if st.Size() > maxBytes {
+		return nil, fmt.Errorf("%s exceeds %d-byte limit", path, maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%s exceeds %d-byte limit", path, maxBytes)
+	}
+	return data, nil
+}
+
+func fileSHA256(path string) (string, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return "", &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if !st.Mode().IsRegular() {
+		return "", &os.PathError{Op: "read", Path: path, Err: syscall.EINVAL}
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func ptr[T any](value T) *T { return &value }

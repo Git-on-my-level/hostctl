@@ -166,9 +166,6 @@ func Evaluate(spec Spec, now time.Time, lookup procfact.Inspector) Result {
 		result.Receipt.State = failure.State
 		result.Receipt.Evidence = failure.Evidence
 		result.Verdict = failure.State
-		if failure.State == "missing" {
-			result.Verdict = "missing"
-		}
 		return result
 	}
 	var document receiptDocument
@@ -295,17 +292,21 @@ func freshness(updated, now time.Time, maxAge time.Duration, signals []Signal) F
 		out.Evidence = "receipt updated_at is older than the prescribed maximum age"
 		return out
 	}
+	var staleSignal string
 	for _, signal := range signals {
-		if signal.State == "stale" {
-			out.State = "stale"
-			out.Evidence = "receipt signal " + signal.Name + " is older than the prescribed maximum age"
-			return out
-		}
 		if signal.State == "indeterminate" {
 			out.State = "indeterminate"
 			out.Evidence = "receipt signal " + signal.Name + " timestamp could not be trusted"
 			return out
 		}
+		if signal.State == "stale" && staleSignal == "" {
+			staleSignal = signal.Name
+		}
+	}
+	if staleSignal != "" {
+		out.State = "stale"
+		out.Evidence = "receipt signal " + staleSignal + " is older than the prescribed maximum age"
+		return out
 	}
 	out.State = "fresh"
 	out.Evidence = "receipt updated_at and signals are within the prescribed maximum age"

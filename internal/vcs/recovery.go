@@ -45,6 +45,9 @@ func CheckRetainedRecoveryContext(ctx context.Context, path string) error {
 // CheckRetainedRecoveryWithContext is CheckRetainedRecoveryContext with the
 // narrow bundle-expiry admission of check.
 func CheckRetainedRecoveryWithContext(ctx context.Context, path string, check RecoveryCheck) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -114,8 +117,13 @@ func checkExpirablePatchBundle(bundle string) error {
 	if err != nil {
 		return fmt.Errorf("salvage bundle marker cannot be read: %w", err)
 	}
+	opened, statErr := f.Stat()
+	if statErr != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		_ = f.Close()
+		return errors.New("salvage bundle marker is not as salvage writes it; bundle kept")
+	}
 	content, err := io.ReadAll(io.LimitReader(f, int64(len(retainedRecoveryMarkerContent))+1))
-	f.Close()
+	_ = f.Close()
 	if err != nil || !bytes.Equal(content, retainedRecoveryMarkerContent) {
 		return errors.New("salvage bundle marker is not as salvage writes it; bundle kept")
 	}

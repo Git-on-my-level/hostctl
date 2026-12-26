@@ -3,6 +3,7 @@
 package procfact
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -65,7 +66,7 @@ func startUnix(boot time.Time, ticks, hz int64) time.Time {
 
 func parseProcStat(data string) (string, int64, error) {
 	end := strings.LastIndex(data, ")")
-	if end < 0 || end+2 >= len(data) {
+	if end < 0 || end+2 >= len(data) || data[end+1] != ' ' {
 		return "", 0, errors.New("proc stat has no command field")
 	}
 	fields := strings.Fields(data[end+2:])
@@ -81,19 +82,31 @@ func parseProcStat(data string) (string, int64, error) {
 }
 
 func bootTime() (time.Time, error) {
-	data, err := readBounded("/proc/stat")
+	file, err := os.Open("/proc/stat")
 	if err != nil {
 		return time.Time{}, err
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		if !strings.HasPrefix(line, "btime ") {
-			continue
+	defer file.Close()
+	return parseBootTime(io.LimitReader(file, 4<<20))
+}
+
+func parseBootTime(r io.Reader) (time.Time, error) {
+	reader := bufio.NewReader(r)
+	for {
+		line, err := reader.ReadString('\n')
+		if strings.HasPrefix(line, "btime ") {
+			seconds, convErr := strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line, "btime ")), 10, 64)
+			if convErr != nil || seconds <= 0 {
+				return time.Time{}, errors.New("proc stat btime is invalid")
+			}
+			return time.Unix(seconds, 0).UTC(), nil
 		}
-		seconds, convErr := strconv.ParseInt(strings.TrimPrefix(line, "btime "), 10, 64)
-		if convErr != nil {
-			return time.Time{}, convErr
+		if errors.Is(err, io.EOF) {
+			break
 		}
-		return time.Unix(seconds, 0).UTC(), nil
+		if err != nil {
+			return time.Time{}, err
+		}
 	}
 	return time.Time{}, errors.New("proc stat omitted btime")
 }

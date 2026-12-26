@@ -89,3 +89,19 @@ func TestUnknownCommitSurvivesErrorWrapping(t *testing.T) {
 		t.Fatal("nil is not a negative proof")
 	}
 }
+
+func TestPullRequestsRejectsInvalidRepoOrHead(t *testing.T) {
+	validOID := strings.Repeat("a", 40)
+	cases := [][2]string{
+		{"../evil", validOID},
+		{"owner/repo?x=1", validOID},
+		{"owner/..", validOID},
+		{"owner/repo", "not-a-sha"},
+		{"owner/repo", strings.Repeat("g", 40)},
+	}
+	for _, tc := range cases {
+		if _, err := PullRequests(context.Background(), tc[0], tc[1]); err == nil || !strings.Contains(err.Error(), "invalid") {
+			t.Fatalf("PullRequests(%q, %q) = %v, want invalid parameters error", tc[0], tc[1], err)
+		}
+	}
+}

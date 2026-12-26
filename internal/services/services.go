@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,12 +167,14 @@ func ProbeHealth(parent context.Context, spec DiagnosticSpec, serviceRunning boo
 	if err != nil {
 		return &HealthObservation{URL: spec.HealthURL, State: "unavailable", Evidence: "health request could not be constructed"}
 	}
+	transport := &http.Transport{
+		Proxy:             nil,
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
-		Timeout: HealthTimeout,
-		Transport: &http.Transport{
-			Proxy:             nil,
-			DisableKeepAlives: true,
-		},
+		Timeout:   HealthTimeout,
+		Transport: transport,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return fmt.Errorf("redirects are not allowed for local health probes")
 		},
@@ -233,7 +236,16 @@ func validHealthURL(raw string) bool {
 		return false
 	}
 	ip := net.ParseIP(u.Hostname())
-	return ip != nil && ip.IsLoopback()
+	if ip == nil || !ip.IsLoopback() {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return true
 }
 
 func diagnosticValue(value string) bool {

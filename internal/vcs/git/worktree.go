@@ -69,7 +69,7 @@ func runContext(ctx context.Context, dir string, args ...string) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimRight(string(out), "\r\n"), nil
 }
 
 // Registered reports whether path is a linked worktree the repository knows,
@@ -110,6 +110,9 @@ func RegisteredContext(ctx context.Context, path string) (Registration, Answer) 
 	}
 	if markerInfo.IsDir() {
 		return Registration{}, Answer{Verdict: No, Reason: fmt.Sprintf("%s holds a repository rather than being a linked worktree of one", path), Evidence: "git-worktree-probe@1"}
+	}
+	if !markerInfo.Mode().IsRegular() {
+		return Registration{}, Answer{Verdict: No, Reason: fmt.Sprintf("%s/.git is not a regular linked-worktree pointer file", path), Evidence: "git-worktree-probe@1"}
 	}
 
 	adminDir, err := runContext(ctx, path, "rev-parse", "--absolute-git-dir")
@@ -190,6 +193,9 @@ func CleanContext(ctx context.Context, path string, registration Registration, b
 // blocking private state, and requires an adapter to report which case holds.
 // Nothing reports it in the capability projection yet.
 func PrivateStateContext(ctx context.Context, registration Registration) Answer {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if registration.AdminDir == "" {
 		return indeterminate("the worktree's administrative directory is unknown, so what removal would destroy cannot be enumerated")
 	}
@@ -256,6 +262,9 @@ func PrivateStateContext(ctx context.Context, registration Registration) Answer 
 // JudgedPrivateStateContext adds explicit administrative lock checks for the
 // admission path that is allowed to bypass clean/synced predicates.
 func JudgedPrivateStateContext(ctx context.Context, registration Registration) Answer {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if registration.AdminDir == "" {
 		return indeterminate("worktree administrative directory is unknown")
 	}

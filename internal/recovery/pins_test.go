@@ -114,3 +114,22 @@ func TestPrunePinsUsesLiveRemoteNotStaleTrackingRef(t *testing.T) {
 		t.Fatalf("stale tracking ref pruned a pin: %+v %v", got, err)
 	}
 }
+
+func TestPinCreatedRejectsSymlinkReflogAndValidatesHexOID(t *testing.T) {
+	dir := t.TempDir()
+	realLog := filepath.Join(dir, "real.log")
+	line := strings.Repeat("0", 40) + " " + strings.Repeat("a", 40) + " t <t@example.invalid> 1700000000 +0000\tpin\n"
+	if err := os.WriteFile(realLog, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkLog := filepath.Join(dir, "link.log")
+	if err := os.Symlink(realLog, linkLog); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := pinCreated(linkLog); err == nil {
+		t.Fatal("pinCreated followed symlinked reflog")
+	}
+	if isHexOID(strings.Repeat("z", 40)) || isHexOID("short") || !isHexOID(strings.Repeat("a", 40)) || !isHexOID(strings.Repeat("b", 64)) {
+		t.Fatal("isHexOID misclassified test OIDs")
+	}
+}

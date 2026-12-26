@@ -258,11 +258,8 @@ func TestSalvageAndJudgedRemovalRefuseHiddenTrackedChanges(t *testing.T) {
 			if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now(), SalvageOptions{}); err == nil {
 				t.Fatal("hidden change bypassed clean salvage fast-path")
 			}
-			if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
-				t.Fatal("hidden change bypassed final judged remover")
-			}
-			if err := RemoveLinkedContext(context.Background(), dirty); err == nil {
-				t.Fatal("hidden change bypassed ordinary non-force remover")
+			if _, err := RemoveLinkedDeliveredContext(context.Background(), dirty, SalvageOptions{Remote: "origin"}); err == nil {
+				t.Fatal("hidden change bypassed delivered remover")
 			}
 			if _, err := os.Stat(filepath.Join(dirty, "tracked.txt")); err != nil {
 				t.Fatal("source was not kept")
@@ -308,8 +305,8 @@ func TestSalvageAndJudgedRemovalKeepDistinctStagedContent(t *testing.T) {
 		if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now(), SalvageOptions{}); err == nil || !strings.Contains(err.Error(), "staged") {
 			t.Fatalf("distinct staged content was not refused: %v", err)
 		}
-		if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
-			t.Fatal("distinct staged content bypassed final judged remover")
+		if _, err := RemoveLinkedDeliveredContext(context.Background(), dirty, SalvageOptions{Remote: "origin"}); err == nil {
+			t.Fatal("distinct staged content bypassed delivered remover")
 		}
 		if got := run("-C", dirty, "show", ":tracked.txt"); got != "staged A\n" {
 			t.Fatal("refusal changed the staged content")
@@ -333,11 +330,8 @@ func TestSalvageAndJudgedRemovalRefuseTrackedFiltersBeforeExecution(t *testing.T
 	if _, err := RemoveLinkedJudgedSalvagingContext(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now(), SalvageOptions{}); err == nil || !strings.Contains(err.Error(), "filter") {
 		t.Fatalf("tracked filter was not refused: %v", err)
 	}
-	if err := RemoveLinkedJudgedContext(context.Background(), dirty); err == nil {
-		t.Fatal("tracked filter bypassed final judged remover")
-	}
-	if err := RemoveLinkedContext(context.Background(), dirty); err == nil {
-		t.Fatal("tracked filter bypassed ordinary non-force remover")
+	if _, err := RemoveLinkedDeliveredContext(context.Background(), dirty, SalvageOptions{Remote: "origin"}); err == nil {
+		t.Fatal("tracked filter bypassed delivered remover")
 	}
 	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
 		t.Fatalf("configured filter executed during preservation admission: %v", err)
@@ -361,7 +355,7 @@ func TestSalvageDisablesFSMonitorAndKeepsNativeGitStdoutSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_TRACE", "1")
-	bundle, _, err := salvage(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now())
+	bundle, _, err := salvageWithSync(context.Background(), dirty, filepath.Join(root, "salvage"), time.Now(), (*os.File).Sync, SalvageOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -755,7 +749,7 @@ func TestSalvageSeparatesDeletedPathsAndRestoresThem(t *testing.T) {
 			if err := os.Mkdir(bundleRoot, 0700); err != nil {
 				t.Fatal(err)
 			}
-			bundle, _, err := salvage(context.Background(), repo, bundleRoot, time.Now())
+			bundle, _, err := salvageWithSync(context.Background(), repo, bundleRoot, time.Now(), (*os.File).Sync, SalvageOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

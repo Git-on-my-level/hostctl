@@ -90,3 +90,53 @@ func TestPrescriptionMatchesIgnoresHostDirectoryDocumentation(t *testing.T) {
 		t.Fatalf("matches=%v err=%v", got, err)
 	}
 }
+
+func TestReadStateRejectsTrailingJSONSymlinkAndNonUTCTimestamp(t *testing.T) {
+	base := t.TempDir()
+	paths := testPaths(base)
+	valid := fmt.Sprintf(`{"schema_version":"1.0","remote":"/tmp/r","ref":"main","applied_commit":"%s","applied_at":"2026-09-08T00:00:00Z"}`, strings.Repeat("a", 40))
+
+	// Trailing JSON token must be rejected.
+	if err := os.WriteFile(paths.State, []byte(valid+` {"extra":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadState(paths); err == nil {
+		t.Fatal("ReadState accepted trailing JSON token")
+	}
+
+	// Non-Z UTC offset (+00:00) must be rejected consistently across timezones.
+	nonZ := strings.ReplaceAll(valid, "2026-09-08T00:00:00Z", "2026-09-08T00:00:00+00:00")
+	if err := os.WriteFile(paths.State, []byte(nonZ), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadState(paths); err == nil {
+		t.Fatal("ReadState accepted non-Z timestamp")
+	}
+
+	// Symlinked state.json must be rejected.
+	realState := filepath.Join(base, "real-state.json")
+	if err := os.WriteFile(realState, []byte(valid), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(paths.State); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realState, paths.State); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadState(paths); err == nil {
+		t.Fatal("ReadState followed symlinked state.json")
+	}
+
+	// jsonHostID must reject trailing tokens.
+	if _, err := jsonHostID([]byte(`{"host_id":"linux:ONE"} {"extra":1}`)); err == nil {
+		t.Fatal("jsonHostID accepted trailing JSON token")
+	}
+
+	// InspectContext must tolerate a nil context without panicking.
+	absent := testPaths(filepath.Join(base, "absent"))
+	var nilCtx context.Context
+	if got := InspectContext(nilCtx, absent, nil); got.State != "absent" {
+		t.Fatalf("InspectContext(nil) = %+v, want absent", got)
+	}
+}

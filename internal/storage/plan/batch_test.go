@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,5 +269,36 @@ func TestPromoteBoundedBatchRecoveryOnlyProgressAndLargestOrder(t *testing.T) {
 	}
 	if len(batch.Actions) != 1 || batch.Actions[0].Scope != ScopeRecoveryArtifact || batch.Limits.PlannedActionBytes != 9 {
 		t.Fatal(batch)
+	}
+}
+
+func TestAddBatchBytesAndNestedEdgeCases(t *testing.T) {
+	if _, ok := addBatchBytes(-1, 10); ok {
+		t.Fatal("addBatchBytes accepted negative left")
+	}
+	if _, ok := addBatchBytes(10, -1); ok {
+		t.Fatal("addBatchBytes accepted negative right")
+	}
+	if _, ok := addBatchBytes(math.MaxInt64, 1); ok {
+		t.Fatal("addBatchBytes did not detect overflow")
+	}
+	if got, ok := addBatchBytes(10, 20); !ok || got != 30 {
+		t.Fatalf("addBatchBytes(10, 20) = (%d, %v)", got, ok)
+	}
+	// Empty candidate root must never be treated as overlapping with every absolute path.
+	art := Artifact{
+		Actions: []Action{
+			{Class: "a", CandidateRoot: "", Path: "/x", Metadata: Metadata{SizeBytes: 1}},
+			{Class: "b", CandidateRoot: "/tmp/real", Path: "/tmp/real", Metadata: Metadata{SizeBytes: 2}},
+		},
+		ClassCounts: map[string]ClassCounts{
+			"a": {PlannedActions: 1, PlannedCandidates: 1},
+			"b": {PlannedActions: 1, PlannedCandidates: 1},
+		},
+		Limits: Limits{PlannedActionItems: 2, PlannedActionBytes: 3},
+	}
+	got := deferOverlappingCandidateGroups(art)
+	if len(got.Actions) != 2 {
+		t.Fatalf("empty root falsely overlapped real root: actions=%+v", got.Actions)
 	}
 }

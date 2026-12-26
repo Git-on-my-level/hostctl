@@ -529,10 +529,8 @@ func captureUniqueCommits(ctx context.Context, path, remote string) (commitCaptu
 	for _, line := range strings.Split(strings.TrimSpace(unique), "\n") {
 		// Apple Git leaks graft-deprecation advice onto stdout; accept only
 		// object-identity lines so the manifest never records noise.
-		if len(line) == 40 || len(line) == 64 {
-			if _, err := hex.DecodeString(line); err == nil {
-				commits = append(commits, line)
-			}
+		if isHexOID(line) {
+			commits = append(commits, line)
 		}
 	}
 	if len(commits) == 0 {
@@ -592,15 +590,6 @@ func verifySalvageFile(ctx context.Context, root, rel, want string, size int64) 
 		return fmt.Errorf("salvage file %s failed read-back verification", rel)
 	}
 	return nil
-}
-
-// Salvage writes a verified bundle of the worktree's unique local content into
-// root and returns its directory. The bundle is assembled in a private temporary
-// directory and renamed into place only after every file reads back with the
-// digest that was written. The caller must re-check the worktree against the
-// returned capture before destroying it (see RemoveLinkedJudgedSalvagingContext).
-func salvage(ctx context.Context, path, root string, now time.Time) (string, salvageCapture, error) {
-	return salvageWithSync(ctx, path, root, now, (*os.File).Sync, SalvageOptions{})
 }
 
 // syncFile is operation-local so tests can prove every durability refusal keeps
@@ -883,7 +872,12 @@ func syncSalvageDirectory(path string, syncFile func(*os.File) error) error {
 	if err != nil {
 		return fmt.Errorf("open salvage directory for sync: %w", err)
 	}
-	defer f.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = f.Close()
+		}
+	}()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(before, opened) {
 		return errors.New("salvage directory changed before sync")
@@ -895,6 +889,7 @@ func syncSalvageDirectory(path string, syncFile func(*os.File) error) error {
 	if err != nil || !current.IsDir() || !os.SameFile(before, current) {
 		return errors.New("salvage directory changed during sync")
 	}
+	closed = true
 	return f.Close()
 }
 

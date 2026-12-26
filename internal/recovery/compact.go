@@ -37,6 +37,9 @@ var ErrTooNew = errors.New("salvage is younger than compact_after_hours")
 // coverage of the tracked patch and untracked files. Ignored files must also
 // be covered unless the prescription explicitly makes them disposable.
 func ProveCompaction(ctx context.Context, rec Recovery, regenerableNames []string, now time.Time, minAge time.Duration, disposableIgnored bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	_, err := proveAt(ctx, rec, regenerableNames, now, minAge, disposableIgnored)
 	return err
 }
@@ -218,7 +221,11 @@ func proveIgnoredCovered(ctx context.Context, rec Recovery, regenerableNames []s
 		if entry == "" {
 			continue
 		}
-		path := filepath.Join(rec.Path, filepath.FromSlash(entry))
+		local := filepath.FromSlash(entry)
+		if !filepath.IsLocal(local) {
+			return fmt.Errorf("ignored entry %q escapes the recovery", entry)
+		}
+		path := filepath.Join(rec.Path, local)
 		if !strings.HasPrefix(path, rec.Path+string(os.PathSeparator)) {
 			return fmt.Errorf("ignored entry %q escapes the recovery", entry)
 		}
@@ -285,6 +292,9 @@ func insideAny(path string, dirs map[string]bool) bool {
 // descriptor opened after its earlier check still refuses. What it cannot
 // see is a descriptor opened in the instant between that probe and removal.
 func Compact(ctx context.Context, recovery string, regenerableNames []string, now time.Time, minAge time.Duration, disposableIgnored bool, beforeRemove func(string) error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	bundle := filepath.Dir(recovery)
 	rec, ok, err := readBundle(bundle)
 	if err != nil {

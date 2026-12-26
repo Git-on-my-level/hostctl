@@ -149,6 +149,20 @@ func resolveGitDirContext(ctx context.Context, path string) (string, error) {
 			if st.IsDir() {
 				return gitPath, nil
 			}
+			if st.Mode()&os.ModeSymlink != 0 {
+				resolved, evalErr := filepath.EvalSymlinks(gitPath)
+				if evalErr != nil {
+					return "", fmt.Errorf("resolve gitdir symlink at %s: %w", gitPath, evalErr)
+				}
+				target, statErr := os.Stat(resolved)
+				if statErr != nil {
+					return "", fmt.Errorf("inspect gitdir symlink at %s: %w", gitPath, statErr)
+				}
+				if target.IsDir() {
+					return filepath.Clean(resolved), nil
+				}
+				return "", fmt.Errorf("unreadable gitdir pointer at %s", gitPath)
+			}
 			if !st.Mode().IsRegular() {
 				return "", fmt.Errorf("unreadable gitdir pointer at %s", gitPath)
 			}
@@ -161,6 +175,15 @@ func resolveGitDirContext(ctx context.Context, path string) (string, error) {
 				return "", openErr
 			}
 			f := os.NewFile(uintptr(fd), gitPath)
+			fst, fstatErr := f.Stat()
+			if fstatErr != nil {
+				_ = f.Close()
+				return "", fstatErr
+			}
+			if !fst.Mode().IsRegular() {
+				_ = f.Close()
+				return "", fmt.Errorf("unreadable gitdir pointer at %s", gitPath)
+			}
 			data, readErr := io.ReadAll(io.LimitReader(f, maxGitFileBytes+1))
 			_ = f.Close()
 			if readErr != nil {

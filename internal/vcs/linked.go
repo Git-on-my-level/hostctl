@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
@@ -42,18 +44,48 @@ func WorktreeGitFileContext(ctx context.Context, path string) (linked, submodule
 	}
 	// Git paths fit well within this bound. Leave malformed oversized files
 	// to the existing leftover classification.
-	if info.Size() > 64<<10 {
+	const maxGitFileBytes = 64 << 10
+	if info.Size() > maxGitFileBytes {
 		return true, false, nil
 	}
-	data, err := os.ReadFile(marker)
-	if err != nil {
-		return false, false, err
+	fd, openErr := syscall.Open(marker, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if openErr != nil {
+		if errors.Is(openErr, syscall.ENOENT) {
+			return false, false, nil
+		}
+		return false, false, openErr
 	}
-	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	f := os.NewFile(uintptr(fd), marker)
+	fst, fstatErr := f.Stat()
+	if fstatErr != nil {
+		_ = f.Close()
+		return false, false, fstatErr
+	}
+	if !fst.Mode().IsRegular() {
+		_ = f.Close()
+		return false, false, nil
+	}
+	if fst.Size() > maxGitFileBytes {
+		_ = f.Close()
+		return true, false, nil
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, maxGitFileBytes+1))
+	_ = f.Close()
+	if readErr != nil {
+		return false, false, readErr
+	}
+	if len(data) > maxGitFileBytes {
+		return true, false, nil
+	}
+	line := strings.TrimRight(string(data), "\r\n")
+	gitdir, ok := strings.CutPrefix(line, "gitdir:")
 	if !ok {
 		return true, false, nil
 	}
-	gitdir = strings.TrimSpace(gitdir)
+	gitdir = strings.TrimLeft(gitdir, " \t")
+	if gitdir == "" {
+		return true, false, nil
+	}
 	if !filepath.IsAbs(gitdir) {
 		gitdir = filepath.Join(path, gitdir)
 	}
@@ -131,7 +163,10 @@ func statGitDir(ctx context.Context, gitDir string) (bool, error) {
 		return false, err
 	}
 	if _, err := os.Stat(gitDir); err != nil {
-		return false, nil
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect gitdir %s: %w", gitDir, err)
 	}
 	return true, nil
 }
@@ -166,9 +201,6 @@ func enumerateRegistryAt(ctx context.Context, dir string) (map[string]struct{}, 
 	}
 	return set, nil
 }
-
-func cleanPath(path string) string            { return filepath.Clean(path) }
-func resolvePath(path string) (string, error) { return filepath.EvalSymlinks(path) }
 
 // UnregisteredLeftover is a linked-worktree-shaped directory (`.git` is a
 // file) that the live registry does not claim. A nested clone whose `.git`
@@ -218,19 +250,6 @@ func commonGitDirContext(ctx context.Context, gitDir string) (string, error) {
 		common = filepath.Join(gitDir, common)
 	}
 	return filepath.Clean(common), nil
-}
-
-// RemoveLinked keeps the legacy API and removes only status-clean trees whose
-// HEAD is preserved by the live remote. Native non-force removal checks content.
-func RemoveLinked(path string) error { return RemoveLinkedContext(context.Background(), path) }
-func RemoveLinkedContext(ctx context.Context, path string) error {
-	_, err := RemoveLinkedDeliveredContext(ctx, path, SalvageOptions{Remote: "origin"})
-	return err
-}
-
-// Judged admission never authorizes force-removal of an unbundled tree.
-func RemoveLinkedJudgedContext(ctx context.Context, path string) error {
-	return RemoveLinkedContext(ctx, path)
 }
 
 func ListRegisteredContext(ctx context.Context, gitDir string) ([]string, error) {

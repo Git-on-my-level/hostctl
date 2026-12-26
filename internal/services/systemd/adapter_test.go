@@ -1,6 +1,11 @@
 package systemd
 
-import "testing"
+import (
+	"errors"
+	"testing"
+
+	"github.com/Git-on-my-level/hostctl/internal/services"
+)
 
 func TestParseStates(t *testing.T) {
 	got, err := parse("example.service", []byte("LoadState=loaded\nActiveState=active\nSubState=running\nResult=success\n"))
@@ -16,5 +21,12 @@ func TestParseStates(t *testing.T) {
 func TestParseRefusesPartial(t *testing.T) {
 	if _, err := parse("example.service", []byte("LoadState=loaded\n")); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestParseRejectsDuplicatePropertyKeys(t *testing.T) {
+	_, err := parse("example.service", []byte("LoadState=loaded\nLoadState=not-found\nActiveState=active\n"))
+	if !errors.Is(err, services.ErrObservationIncomplete) {
+		t.Fatalf("duplicate property key returned %v, want ErrObservationIncomplete", err)
 	}
 }

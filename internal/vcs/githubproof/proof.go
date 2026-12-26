@@ -37,11 +37,17 @@ func Repository(remote string) (string, bool) {
 		path = strings.TrimPrefix(u.Path, "/")
 	}
 	path = strings.TrimSuffix(path, ".git")
-	parts := strings.Split(path, "/")
-	if len(parts) != 2 || !repositoryPart.MatchString(parts[0]) || !repositoryPart.MatchString(parts[1]) || parts[0] == "." || parts[0] == ".." || parts[1] == "." || parts[1] == ".." {
+	if !validRepository(path) {
 		return "", false
 	}
 	return path, true
+}
+
+func validRepository(repo string) bool {
+	parts := strings.Split(repo, "/")
+	return len(parts) == 2 &&
+		repositoryPart.MatchString(parts[0]) && repositoryPart.MatchString(parts[1]) &&
+		parts[0] != "." && parts[0] != ".." && parts[1] != "." && parts[1] != ".."
 }
 
 type PullRequest struct {
@@ -53,6 +59,9 @@ type PullRequest struct {
 }
 
 func PullRequests(ctx context.Context, repo, head string) ([]PullRequest, error) {
+	if !validRepository(repo) || !objectID(head) {
+		return nil, errors.New("GitHub metadata request parameters are invalid")
+	}
 	gh, err := ghPath()
 	if err != nil {
 		return nil, errors.New("GitHub reader gh is unavailable")

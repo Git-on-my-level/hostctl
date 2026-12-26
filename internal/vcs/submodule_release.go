@@ -3,7 +3,6 @@ package vcs
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -171,7 +170,7 @@ func (r *SubmoduleRelease) Release(ctx context.Context) (mutated bool, err error
 		return false, err
 	}
 	for _, sub := range again.populated {
-		current, err := os.ReadFile(sub.gitfile)
+		current, err := readRegularBounded(sub.gitfile, 4096, sub.info)
 		if err != nil || !bytes.Equal(current, sub.content) {
 			return mutated, fmt.Errorf("submodule link %s changed before release", sub.gitfile)
 		}
@@ -437,7 +436,7 @@ func (r *SubmoduleRelease) discoverPopulated(ctx context.Context, dir string, kn
 		if !info.Mode().IsRegular() || info.Size() > 4096 {
 			return fmt.Errorf("submodule link %s is not a small regular file", rel)
 		}
-		content, err := os.ReadFile(gitfile)
+		content, err := readRegularBounded(gitfile, 4096, info)
 		if err != nil {
 			return fmt.Errorf("submodule link %s: %w", rel, err)
 		}
@@ -614,7 +613,7 @@ func (r *SubmoduleRelease) advertisement(ctx context.Context, module string) ([]
 			return nil, fmt.Errorf("live advertisement of remote %s unavailable: %w", name, err)
 		}
 		for _, line := range strings.Split(string(out), "\n") {
-			if fields := strings.Fields(line); len(fields) == 2 && objectID(fields[0]) {
+			if fields := strings.Fields(line); len(fields) == 2 && isHexOID(fields[0]) {
 				oids = append(oids, fields[0])
 			}
 		}
@@ -700,7 +699,7 @@ func presentObjects(ctx context.Context, module string, oids []string) ([]string
 	var present []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) != 2 || !objectID(fields[0]) {
+		if len(fields) != 2 || !isHexOID(fields[0]) {
 			return nil, errors.New("advertised objects could not be checked locally")
 		}
 		if fields[1] == "commit" || fields[1] == "tag" {
@@ -738,7 +737,7 @@ func proveModuleCommits(ctx context.Context, module string, advertised []string)
 			continue
 		}
 		fields := strings.SplitN(line, " ", 3)
-		if len(fields) != 3 || !objectID(fields[0]) {
+		if len(fields) != 3 || !isHexOID(fields[0]) {
 			return errors.New("local refs could not be parsed")
 		}
 		oid, kind, name := fields[0], fields[1], fields[2]
@@ -779,7 +778,7 @@ func proveModuleCommits(ctx context.Context, module string, advertised []string)
 			return fmt.Errorf("reflog of %s could not be read: %w", name, err)
 		}
 		for _, oid := range strings.Fields(string(out)) {
-			if !objectID(oid) {
+			if !isHexOID(oid) {
 				return fmt.Errorf("reflog of %s could not be parsed", name)
 			}
 			tips = append(tips, oid)
@@ -855,7 +854,7 @@ func unbornHeadReflog(module string) ([]string, error) {
 		// The new value is what `git reflog show --format=%H` would emit.
 		head, _, _ := strings.Cut(line, "\t")
 		fields := strings.Fields(head)
-		if len(fields) < 2 || len(fields[0]) != len(fields[1]) || !objectID(fields[0]) || !objectID(fields[1]) {
+		if len(fields) < 2 || len(fields[0]) != len(fields[1]) || !isHexOID(fields[0]) || !isHexOID(fields[1]) {
 			return nil, errors.New("reflog of HEAD could not be parsed")
 		}
 		if strings.Trim(fields[1], "0") == "" {
@@ -866,12 +865,28 @@ func unbornHeadReflog(module string) ([]string, error) {
 	return oids, nil
 }
 
-func objectID(value string) bool {
-	if len(value) != 40 && len(value) != 64 {
-		return false
+func readRegularBounded(path string, maxBytes int64, expected fs.FileInfo) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
 	}
-	_, err := hex.DecodeString(value)
-	return err == nil
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() || st.Size() > maxBytes || (expected != nil && !os.SameFile(expected, st)) {
+		return nil, errors.New("file is not the expected bounded regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, errors.New("file exceeds byte limit")
+	}
+	return data, nil
 }
 
 func releaseGit(ctx context.Context, args ...string) ([]byte, error) {

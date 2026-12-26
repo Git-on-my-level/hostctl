@@ -24,3 +24,9 @@ func TestParseDarwinPS(t *testing.T) {
 		t.Fatal("expected a short ps line to fail the look")
 	}
 }
+
+func TestParseDarwinPSRejectsExtraFields(t *testing.T) {
+	if _, err := parseDarwinPS("S Thu Oct  8 23:48:08 2026 extra\n"); err == nil {
+		t.Fatal("expected extra ps fields to fail the look")
+	}
+}
