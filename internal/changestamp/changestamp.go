@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"sync"
 	"time"
 )
 
@@ -49,15 +50,112 @@ const wholeSecondGranule = 2 * time.Second
 // only by a file changed within that window; beyond it the file is refused.
 const waitSlack = 50 * time.Millisecond
 
+type fsGranuleMode uint8
+
+const (
+	// fsGranuleFallback means the filesystem could not be classified safely
+	// (e.g. network/FUSE mount or unreadable mount table), so each observation
+	// falls back to the trailing-zero heuristic on its own ctime.
+	fsGranuleFallback fsGranuleMode = iota
+	// fsGranuleFixed means the filesystem type (or a proven local superblock
+	// property) unconditionally determines its timestamp granule.
+	fsGranuleFixed
+	// fsGranuleSubsecondProvesNano covers local filesystems with only two
+	// possible granules — 1s or 1ns (specifically Linux ext4 with 128-byte vs
+	// 256-byte inodes). Any non-zero nanosecond kernel-stamped ctime on the
+	// device proves 1ns.
+	fsGranuleSubsecondProvesNano
+	// fsGranuleObserved covers an unlisted local per-layer device (e.g. a
+	// Linux overlayfs upperdir pseudo-device). Kernel-stamped ctimes observed
+	// on that device monotonically narrow its upper-bound granule.
+	fsGranuleObserved
+)
+
+type fsGranuleResult struct {
+	mode    fsGranuleMode
+	granule time.Duration
+}
+
+type granuleCache struct {
+	probe   func(dev uint64) fsGranuleResult
+	mu      sync.Mutex
+	entries map[uint64]fsGranuleResult
+}
+
+func newGranuleCache(probe func(dev uint64) fsGranuleResult) *granuleCache {
+	return &granuleCache{probe: probe, entries: map[uint64]fsGranuleResult{}}
+}
+
+func (c *granuleCache) forFile(info fs.FileInfo, ctime time.Time) time.Duration {
+	if c == nil || c.probe == nil {
+		return granuleOf(ctime)
+	}
+	dev, ok := deviceOf(info)
+	if !ok {
+		return granuleOf(ctime)
+	}
+	c.mu.Lock()
+	entry, cached := c.entries[dev]
+	if cached {
+		granule := c.resolveLocked(dev, entry, ctime)
+		c.mu.Unlock()
+		return granule
+	}
+	c.mu.Unlock()
+
+	probed := c.probe(dev)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if existing, ok := c.entries[dev]; ok {
+		entry = existing
+	} else {
+		entry = probed
+		c.entries[dev] = entry
+	}
+	return c.resolveLocked(dev, entry, ctime)
+}
+
+func (c *granuleCache) resolveLocked(dev uint64, entry fsGranuleResult, ctime time.Time) time.Duration {
+	switch entry.mode {
+	case fsGranuleFixed:
+		if entry.granule > 0 {
+			return max(minGranule, entry.granule)
+		}
+		return granuleOf(ctime)
+	case fsGranuleSubsecondProvesNano:
+		if ctime.Nanosecond() != 0 {
+			c.entries[dev] = fsGranuleResult{mode: fsGranuleFixed, granule: time.Nanosecond}
+			return max(minGranule, time.Nanosecond)
+		}
+		if entry.granule > 0 {
+			return max(minGranule, entry.granule)
+		}
+		return granuleOf(ctime)
+	case fsGranuleObserved:
+		g := granuleOf(ctime)
+		if entry.granule == 0 || g < entry.granule {
+			entry.granule = g
+			c.entries[dev] = entry
+		}
+		return max(minGranule, entry.granule)
+	default:
+		return granuleOf(ctime)
+	}
+}
+
 // Clock is the time source Settle reads. Tests replace it to force the racy
 // case deterministically.
 type Clock struct {
 	// Now reads the clock the platform stamps file times from.
-	Now   func() (time.Time, error)
-	Sleep func(context.Context, time.Duration) error
+	Now      func() (time.Time, error)
+	Sleep    func(context.Context, time.Duration) error
+	granules *granuleCache
 }
 
-var systemClock = Clock{Now: StampNow, Sleep: sleepContext}
+var systemGranules = newGranuleCache(probeFilesystemGranule)
+
+var systemClock = Clock{Now: StampNow, Sleep: sleepContext, granules: systemGranules}
 
 func sleepContext(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
@@ -68,14 +166,6 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
-}
-
-// GranuleFor returns the timestamp granule that bounds info's change time: the
-// platform floor, widened to the coarsest decimal granule the stamp's
-// nanoseconds are consistent with (a stamp ending in 000 may come from a
-// microsecond filesystem), and to two seconds for whole-second stamps.
-func GranuleFor(info fs.FileInfo) time.Duration {
-	return granuleOf(ChangeTime(info))
 }
 
 func granuleOf(ctime time.Time) time.Duration {
@@ -89,6 +179,13 @@ func granuleOf(ctime time.Time) time.Duration {
 		granule *= 10
 	}
 	return max(minGranule, granule)
+}
+
+func (c Clock) granuleFor(info fs.FileInfo, ctime time.Time) time.Duration {
+	if c.granules != nil {
+		return c.granules.forFile(info, ctime)
+	}
+	return granuleOf(ctime)
 }
 
 // Settle observes a file with stat and returns that observation only when the
@@ -119,14 +216,15 @@ func settle(ctx context.Context, clock Clock, stat func() (fs.FileInfo, error)) 
 		if ctime.IsZero() {
 			return nil, ErrNoChangeTime
 		}
-		settledAt := ctime.Add(granuleOf(ctime))
+		granule := clock.granuleFor(info, ctime)
+		settledAt := ctime.Add(granule)
 		if !observedAt.Before(settledAt) {
 			return info, nil
 		}
 		if attempt > 0 {
 			return nil, ErrUnsettled
 		}
-		if err := waitUntil(ctx, clock, settledAt, granuleOf(ctime)+waitSlack); err != nil {
+		if err := waitUntil(ctx, clock, settledAt, granule+waitSlack); err != nil {
 			return nil, err
 		}
 	}

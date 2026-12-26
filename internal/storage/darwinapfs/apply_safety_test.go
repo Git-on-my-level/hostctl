@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/contract"
+	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims"
 	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims/proctest"
 	"github.com/Git-on-my-level/hostctl/internal/vcs"
 	vcsgit "github.com/Git-on-my-level/hostctl/internal/vcs/git"
@@ -27,7 +28,7 @@ import (
 // descriptor) and assert only that it refuses, which holds on any host.
 func newQuiet() *Adapter {
 	a := New()
-	a.UseProcessTable(proctest.Quiet())
+	a.processClaims = procclaims.Scanner{Table: proctest.Quiet()}.Scan
 	return a
 }
 

@@ -19,7 +19,6 @@ import (
 	"github.com/Git-on-my-level/hostctl/internal/lock"
 	"github.com/Git-on-my-level/hostctl/internal/schema"
 	"github.com/Git-on-my-level/hostctl/internal/storage/apply"
-	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
 	"github.com/Git-on-my-level/hostctl/internal/storage/linuxfs"
 	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
@@ -315,13 +314,11 @@ func TestStorageApplyRejectsContentTrackedBetweenPlanAndAction(t *testing.T) {
 	storage := app.Storage.(*supportedApplyStorage)
 	switch runtime.GOOS {
 	case "darwin":
-		probe := quietDarwinAdapter()
 		// This integration test proves apply-time tracked-content recheck. Real lsof
 		// is covered without flake in darwinapfs apply_safety_test.go; a hermetic
 		// closed-world open-handle answer keeps transient fixture handles from racing
 		// the production git safety path this test owns.
-		probe.ApplyRunner = clearLsofApplyRunner{}
-		storage.safety = probe.ProbeApplySafety
+		storage.safety = fixtureDarwinGates().ProbeApplySafety
 	case "linux":
 		// The Linux adapter runs the same shared Git gates over the live /proc.
 		storage.safety = linuxfs.New().ProbeApplySafety
@@ -1921,15 +1918,6 @@ func TestReclaimableBytesCountsDirectoryTree(t *testing.T) {
 	if got := reclaimableBytes(root, info, true); got != 20 {
 		t.Fatalf("directory-unit should journal file bytes, got %d", got)
 	}
-}
-
-type clearLsofApplyRunner struct{}
-
-func (clearLsofApplyRunner) Run(ctx context.Context, name string, args ...string) (darwinapfs.ApplyProbeOutput, error) {
-	if name == "/usr/sbin/lsof" {
-		return darwinapfs.ApplyProbeOutput{ExitCode: 1}, errors.New("no handles")
-	}
-	return darwinapfs.ExecApplyProbeRunner{}.Run(ctx, name, args...)
 }
 
 func TestStorageApplyRechecksDirectoryIdentityAfterMeasurement(t *testing.T) {

@@ -252,5 +252,5 @@ func (r snapshotContextReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 func snapshotSameFile(a, b fs.FileInfo) bool {
-	return b.Mode().IsRegular() && os.SameFile(a, b) && a.Size() == b.Size() && a.Mode() == b.Mode() && a.ModTime().Equal(b.ModTime()) && snapshotCtime(a).Equal(snapshotCtime(b))
+	return b.Mode().IsRegular() && os.SameFile(a, b) && a.Size() == b.Size() && a.Mode() == b.Mode() && a.ModTime().Equal(b.ModTime()) && changestamp.ChangeTime(a).Equal(changestamp.ChangeTime(b))
 }

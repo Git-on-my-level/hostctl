@@ -4,7 +4,6 @@ package procclaims
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -43,5 +42,3 @@ func TestObserveFindsALiveChildWorkingDirectory(t *testing.T) {
 	}
 	t.Fatalf("child %d in %s not observed among %d processes", cmd.Process.Pid, dir, len(obs.Processes))
 }
-
-var _ = os.Getpid

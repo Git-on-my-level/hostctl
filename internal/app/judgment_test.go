@@ -165,9 +165,7 @@ func TestJudgmentDirtyApplyPreservesGitAdministration(t *testing.T) {
 type judgmentTestStorage struct{ autoReclaimStorage }
 
 func (s *judgmentTestStorage) ProbeJudgedWorktreeApplySafety(path string) model.ApplySafety {
-	a := quietDarwinAdapter()
-	a.ApplyRunner = autoReclaimRunner{}
-	return a.ProbeJudgedWorktreeApplySafety(path)
+	return fixtureDarwinGates().ProbeJudgedWorktreeApplySafety(path)
 }
 
 func TestJudgeCapsRotatesAndDoesNotHoldApplyLock(t *testing.T) {

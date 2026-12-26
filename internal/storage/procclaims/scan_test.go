@@ -284,6 +284,34 @@ func TestScanHonoursTheCallerDeadlineWhileRetrying(t *testing.T) {
 	}
 }
 
+type cancelOnCwdTable struct {
+	*proctest.Table
+	cancelPID int
+	cancel    context.CancelFunc
+}
+
+func (t cancelOnCwdTable) Cwd(pid int) (string, error) {
+	cwd, err := t.Table.Cwd(pid)
+	if pid == t.cancelPID {
+		t.cancel()
+	}
+	return cwd, err
+}
+
+func TestScanReportsVerifiedHolderWhenDeadlineExpiresDuringRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	base := proctest.Quiet()
+	base.Entries = append(base.Entries, proctest.Entry{
+		Process: own(77, "bash"),
+		Cwd:     target + "/src",
+		Argv:    []string{"bash"},
+	})
+	scan := procclaims.Scanner{Table: cancelOnCwdTable{Table: base, cancelPID: 77, cancel: cancel}}
+	if claimed, err := scan.Scan(ctx, target); !claimed || err != nil {
+		t.Fatalf("claimed=%t err=%v, want verified holder reported even when ctx expires during the completed read", claimed, err)
+	}
+}
+
 func TestMechanismProbeInspectsOnlyThisProcess(t *testing.T) {
 	table := newScripted(proctest.Entry{Process: own(77, "bash"), CwdErr: syscall.EINVAL})
 	clock := &fakeClock{now: time.Unix(0, 0)}

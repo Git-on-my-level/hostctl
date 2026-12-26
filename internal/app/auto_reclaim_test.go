@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Git-on-my-level/hostctl/internal/contract"
-	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
 	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 	"github.com/Git-on-my-level/hostctl/internal/storage/linuxfs"
 	"github.com/Git-on-my-level/hostctl/internal/storage/model"
@@ -236,9 +235,7 @@ func autoReclaimGates() autoReclaimGateSet {
 	if runtime.GOOS == "linux" {
 		return linuxfs.New()
 	}
-	a := quietDarwinAdapter()
-	a.ApplyRunner = autoReclaimRunner{}
-	return a
+	return fixtureDarwinGates()
 }
 
 func (s *autoReclaimStorage) ProbeWorktreeIgnoredContent(ctx context.Context, path string, copies bool) model.ApplySafety {
@@ -271,15 +268,6 @@ func (s *autoReclaimStorage) ProbeWorktreeApplySafety(path, remote string) model
 }
 func (s *autoReclaimStorage) ProbeLeftoverWorktreeApplySafety(path string) model.ApplySafety {
 	return autoReclaimGates().ProbeLeftoverWorktreeApplySafety(path)
-}
-
-type autoReclaimRunner struct{}
-
-func (autoReclaimRunner) Run(ctx context.Context, name string, args ...string) (darwinapfs.ApplyProbeOutput, error) {
-	if name == "/usr/sbin/lsof" {
-		return darwinapfs.ApplyProbeOutput{ExitCode: 1}, fmt.Errorf("fixture has no open handles")
-	}
-	return (darwinapfs.ExecApplyProbeRunner{}).Run(ctx, name, args...)
 }
 
 func TestStorageAutoEphemeralReclaimsAnUnregisteredTreeAndKeepsAnOpenTree(t *testing.T) {

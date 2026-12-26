@@ -21,7 +21,7 @@ type fixtureProofTestStorage struct {
 }
 
 func (s *fixtureProofTestStorage) ProbeGeneratedFixtureCredentials(ctx context.Context, path string, proofs []config.GeneratedFixtureProof) model.ApplySafety {
-	return quietDarwinAdapter().ProbeGeneratedFixtureCredentials(ctx, path, proofs)
+	return fixtureDarwinGates().ProbeGeneratedFixtureCredentials(ctx, path, proofs)
 }
 func (s *fixtureProofTestStorage) ProbeApplySafetyWithGeneratedFixtures(ctx context.Context, path string, proofs []config.GeneratedFixtureProof) model.ApplySafety {
 	s.finalCalls++

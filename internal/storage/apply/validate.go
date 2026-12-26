@@ -719,18 +719,22 @@ func validateCapabilities(artifact storageplan.Artifact, input ValidateInput) []
 	names := append([]string(nil), input.RequiredCapabilities...)
 	sort.Strings(names)
 	// A required capability whose live probe timed out or was partial was not
-	// observed: its live projection records that the probe did not finish, not
-	// that the capability changed. Comparing digests would report "did not
-	// look" as a capability change, so the refusal names the incomplete probe
-	// instead. It still refuses.
-	incomplete := false
+	// observed completely, so it refuses as unsatisfactory naming the incomplete
+	// probe. If the live digest also differs from the plan, still report the
+	// mismatch alongside (noting the incomplete probe) so a transient probe
+	// failure cannot mask a genuine capability change elsewhere in the set.
+	var incompleteNames []string
 	for _, name := range names {
 		if capability, present := input.Capabilities[name]; present && incompleteProbe(capability.ProbeState) {
-			incomplete = true
+			incompleteNames = append(incompleteNames, name)
 		}
 	}
-	if live != artifact.CapabilityDigest && !incomplete {
-		refusals = append(refusals, Refusal{Code: ReasonCapabilityMismatch, Message: fmt.Sprintf("capability digest %s is not the live %s", artifact.CapabilityDigest, live)})
+	if live != artifact.CapabilityDigest {
+		message := fmt.Sprintf("capability digest %s is not the live %s", artifact.CapabilityDigest, live)
+		if len(incompleteNames) > 0 {
+			message += fmt.Sprintf(" (incomplete live probe for %s; re-probe to distinguish a transient probe failure from a capability change)", strings.Join(incompleteNames, ", "))
+		}
+		refusals = append(refusals, Refusal{Code: ReasonCapabilityMismatch, Message: message})
 	}
 	for _, name := range names {
 		capability, present := input.Capabilities[name]

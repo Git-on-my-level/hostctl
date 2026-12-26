@@ -22,7 +22,6 @@ import (
 	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
-	"github.com/Git-on-my-level/hostctl/internal/storage/procclaims/proctest"
 	"github.com/Git-on-my-level/hostctl/internal/storage/review"
 )
 
@@ -268,24 +267,29 @@ func prepareHostFixture(t *testing.T, root, fixture string) {
 	}
 }
 
-// quietDarwinAdapter is the production Darwin adapter reading a closed-world
-// process table. App tests fake lsof where they mean a closed world; the
-// process-claim gate and the capability's mechanism probe read the same closed
-// world, so neither the live process table nor its churn on a busy host
-// decides a test whose subject is something else.
-func quietDarwinAdapter() *darwinapfs.Adapter {
-	adapter := darwinapfs.New()
-	adapter.UseProcessTable(proctest.Quiet())
-	return adapter
+// fixtureDarwinGates is a test-only Darwin gate fixture whose open-handle probe
+// answers closed-world and whose process-claim scan is unset, so live process
+// table churn on a busy host never decides tests whose subject is something
+// else. Production Darwin adapters come from darwinapfs.New and run both lsof
+// and the live kernel process scan.
+func fixtureDarwinGates() *darwinapfs.Adapter {
+	return &darwinapfs.Adapter{
+		ApplyRunner:           darwinapfs.ExecApplyProbeRunner{},
+		ApplyToolProbe:        func(context.Context, string) error { return nil },
+		Now:                   time.Now,
+		Timeout:               30 * time.Second,
+		DirectoryProbeTimeout: 60 * time.Second,
+		OpenHandleProbe: func(context.Context, string, bool) model.ApplySafety {
+			return model.ApplySafety{Safe: true, Code: "open_handle_probe_clear", Detail: "fixture has no open handles"}
+		},
+	}
 }
 
 func (f *fakeStorage) Growth(start, end model.Observation) (model.Growth, error) {
-	return quietDarwinAdapter().Growth(start, end)
+	return darwinapfs.New().Growth(start, end)
 }
 func (f *fakeStorage) Capabilities(o *model.Observation, err error, now time.Time) contract.CapabilitySet {
-	adapter := quietDarwinAdapter()
-	adapter.ApplyToolProbe = func(context.Context, string) error { return nil }
-	return adapter.Capabilities(o, err, now)
+	return fixtureDarwinGates().Capabilities(o, err, now)
 }
 
 // TestDoctorStatesWhenAPoolBehindTheCapacityWasNotMeasured covers the case that

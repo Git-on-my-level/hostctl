@@ -158,3 +158,123 @@ func TestLiveDarwinMechanismAndVanishedProcessAnswers(t *testing.T) {
 		}
 	}
 }
+
+type staleListLiveDarwinTable struct {
+	LiveDarwinTable
+	snapshot []Process
+}
+
+func (t staleListLiveDarwinTable) List() ([]Process, error) { return t.snapshot, nil }
+
+// TestLiveDarwinScanSkipsUnreapedChildAndClaimsLiveHolder pins the live kernel
+// skip policy through Scan itself: a child that held a directory and exited
+// unreaped (zombie) produces no claim — both when skipped from the live process
+// list and when inspected from a pre-exit snapshot via live Lookup — while a
+// live child holding another directory still claims.
+func TestLiveDarwinScanSkipsUnreapedChildAndClaimsLiveHolder(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitedDir := filepath.Join(base, "exited")
+	heldDir := filepath.Join(base, "held")
+	for _, dir := range []string{exitedDir, heldDir} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	holder := exec.Command("/bin/sleep", "30")
+	holder.Dir = heldDir
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Process.Kill(); _ = holder.Wait() }()
+
+	exited := exec.Command("/bin/sh", "-c", "read _")
+	exited.Dir = exitedDir
+	stdin, err := exited.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := exited.Start(); err != nil {
+		_ = stdin.Close()
+		t.Fatal(err)
+	}
+	reaped := false
+	defer func() {
+		_ = stdin.Close()
+		if !reaped {
+			_ = exited.Process.Kill()
+			_ = exited.Wait()
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// Wait until both live children are observed in their working directories.
+	waitClaim := func(dir string) {
+		t.Helper()
+		for range 100 {
+			claimed, err := ScanDarwin(ctx, dir)
+			if err != nil {
+				t.Fatalf("ScanDarwin(%s): %v", dir, err)
+			}
+			if claimed {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("live child in %s was never observed by ScanDarwin", dir)
+	}
+	waitClaim(heldDir)
+	waitClaim(exitedDir)
+
+	table := LiveDarwinTable{}
+	selfRow, found, err := table.Lookup(table.Self())
+	if err != nil || !found {
+		t.Fatalf("self lookup: found=%t err=%v", found, err)
+	}
+	preExitRow, found, err := table.Lookup(exited.Process.Pid)
+	if err != nil || !found || preExitRow.Zombie || preExitRow.Exiting {
+		t.Fatalf("pre-exit child lookup: found=%t err=%v proc=%+v", found, err, preExitRow)
+	}
+
+	// Let the child exit without reaping it so the kernel retains a zombie.
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		proc, found, err := table.Lookup(exited.Process.Pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found || proc.Zombie || proc.Exiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("exited child never became zombie/exiting: %+v", proc)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Live ScanDarwin skips the unreaped zombie and returns no claim.
+	if claimed, err := ScanDarwin(ctx, exitedDir); claimed || err != nil {
+		t.Fatalf("ScanDarwin on unreaped child dir: claimed=%t err=%v, want false, nil", claimed, err)
+	}
+	// Feeding the pre-exit live row through List() forces inspect() to fail its
+	// metadata read and verify zombie state through the live kernel Lookup.
+	staleScan := Scanner{Table: staleListLiveDarwinTable{snapshot: []Process{selfRow, preExitRow}}}
+	if claimed, err := staleScan.Scan(ctx, exitedDir); claimed || err != nil {
+		t.Fatalf("stale-snapshot live Scan on unreaped child: claimed=%t err=%v, want false, nil", claimed, err)
+	}
+	// Meanwhile the real live holder still claims its directory.
+	if claimed, err := ScanDarwin(ctx, heldDir); !claimed || err != nil {
+		t.Fatalf("ScanDarwin on live holder dir: claimed=%t err=%v, want true, nil", claimed, err)
+	}
+
+	_ = exited.Wait()
+	reaped = true
+}
