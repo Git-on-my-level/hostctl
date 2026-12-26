@@ -163,7 +163,7 @@ func TestJudgedRootUnitRequiresCapabilityAndExactNativeRegistration(t *testing.T
 			if _, err := os.Stat(path); err != nil {
 				t.Fatalf("refused tree lost: %v", err)
 			}
-			if registered, err := vcs.IsRegisteredLinked(path); err != nil || !registered {
+			if registered, err := vcs.IsRegisteredLinkedContext(context.Background(), path); err != nil || !registered {
 				t.Fatalf("refused registration lost: %v %v", registered, err)
 			}
 		})

@@ -255,8 +255,13 @@ func BuildProcessDocument(p ProcessPublication, observation procclaims.Observati
 	}
 	if data, defect := encodeAndDecode(document); defect != "" {
 		return Document{}, ObservedState{}, PublishResult{}, fmt.Errorf("derived document is invalid: %s", defect)
-	} else if len(data) > 4<<20 {
+	} else if len(data) > localstate.MaxBytes {
 		return Document{}, ObservedState{}, PublishResult{}, errors.New("derived document exceeds 4 MiB")
+	}
+	if stateBytes, err := marshalIndented(next); err != nil {
+		return Document{}, ObservedState{}, PublishResult{}, fmt.Errorf("derived linger state is invalid: %w", err)
+	} else if len(stateBytes) > localstate.MaxBytes {
+		return Document{}, ObservedState{}, PublishResult{}, errors.New("derived linger state exceeds 4 MiB")
 	}
 	return document, next, PublishResult{Document: document, Running: running, Lingering: lingering}, nil
 }
@@ -292,8 +297,16 @@ func WriteProcessPublication(path string, document Document, state ObservedState
 	return nil
 }
 
+func marshalIndented(value any) ([]byte, error) {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
 func encodeAndDecode(document Document) ([]byte, string) {
-	data, err := json.Marshal(document)
+	data, err := marshalIndented(document)
 	if err != nil {
 		return nil, err.Error()
 	}

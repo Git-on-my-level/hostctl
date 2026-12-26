@@ -34,13 +34,13 @@ func TestResolveWithManagedSelectsHostAndPreservesExplicitOverride(t *testing.T)
 	if err := configsource.WriteState(paths, configsource.State{SchemaVersion: configsource.StateSchemaVersion, Remote: "example.invalid/repo", Ref: "main", AppliedCommit: commit, AppliedAt: now.Format(time.RFC3339)}); err != nil {
 		t.Fatal(err)
 	}
-	source, status := ResolveWithManaged("", &live, now, paths)
+	source, status := ResolveWithManagedClass("", &live, now, paths, "storage")
 	if source.Identity.State != "ready" || source.Identity.Commit == nil || *source.Identity.Commit != commit || source.Identity.Clean == nil || !*source.Identity.Clean || status.PrescriptionPath == nil {
 		t.Fatalf("managed source=%+v status=%+v", source.Identity, status)
 	}
 
 	missing := "darwin:MISSING"
-	source, _ = ResolveWithManaged("", &missing, now, paths)
+	source, _ = ResolveWithManagedClass("", &missing, now, paths, "storage")
 	if source.Identity.State != "host_mismatch" || len(source.Identity.Diagnostics) != 1 || source.Identity.Diagnostics[0].Code != "config_host_not_enrolled" || !strings.Contains(source.Identity.Diagnostics[0].Message, missing) {
 		t.Fatalf("missing source=%+v", source.Identity)
 	}
@@ -52,7 +52,7 @@ func TestResolveWithManagedSelectsHostAndPreservesExplicitOverride(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, _ = ResolveWithManaged(explicit, &live, now, paths)
+	source, _ = ResolveWithManagedClass(explicit, &live, now, paths, "storage")
 	if source.Identity.Source == nil || *source.Identity.Source != want || source.Identity.State != "ready" {
 		t.Fatalf("explicit did not win: %+v want %s", source.Identity, want)
 	}
@@ -77,7 +77,7 @@ func TestResolveWithManagedRejectsCleanUnappliedCommit(t *testing.T) {
 	}
 	gitRun(t, paths.Checkout, "add", ".")
 	gitRun(t, paths.Checkout, "-c", "user.name=hostctl-test", "-c", "user.email=hostctl@example.invalid", "commit", "-qm", "unapplied")
-	source, status := ResolveWithManaged("", &live, now, paths)
+	source, status := ResolveWithManagedClass("", &live, now, paths, "storage")
 	if status.CheckoutClean == nil || !*status.CheckoutClean || status.State != "unapplied_checkout" || source.Identity.State != "malformed" || source.Identity.Diagnostics[0].Code != "config_source_unapplied_checkout" {
 		t.Fatalf("source=%+v status=%+v", source.Identity, status)
 	}
@@ -93,7 +93,7 @@ func TestResolveWithManagedTreatsMalformedStateAsConfigured(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := "darwin:LIVE"
-	source, status := ResolveWithManaged("", &live, time.Now(), paths)
+	source, status := ResolveWithManagedClass("", &live, time.Now(), paths, "storage")
 	if !status.Configured || status.State != "malformed" || source.Identity.State != "malformed" || source.Identity.Diagnostics[0].Code != "config_source_state_invalid" {
 		t.Fatalf("source=%+v status=%+v", source.Identity, status)
 	}
@@ -1271,7 +1271,7 @@ func TestUnreadableSourceIsUnavailable(t *testing.T) {
 func TestManagedInspectionFailureDoesNotFallBack(t *testing.T) {
 	base := t.TempDir()
 	paths := configsource.Paths{Base: base, Checkout: filepath.Join(base, "checkout"), State: base}
-	source, status := ResolveWithManaged("", nil, time.Now(), paths)
+	source, status := ResolveWithManagedClass("", nil, time.Now(), paths, "storage")
 	if status.State != "unavailable" || source.Identity.State != "unavailable" || source.Identity.Diagnostics[0].Code != "config_source_inspection_unavailable" {
 		t.Fatalf("source=%+v status=%+v", source.Identity, status)
 	}
@@ -1292,13 +1292,13 @@ func TestLegacyReviewedRefMismatchRetainsConfigDiagnostic(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The legacy ref now points to an older main commit, as after the incident.
-	source, status := ResolveWithManaged("", &live, now, paths)
+	source, status := ResolveWithManagedClass("", &live, now, paths, "storage")
 	if source.Identity.State != "malformed" || status.InSync || status.CheckoutRefRelation != "ahead_of_reviewed_ref" || len(source.Identity.Diagnostics) != 1 || source.Identity.Diagnostics[0].Code != "config_source_reviewed_ref_mismatch" {
 		t.Fatalf("legacy mismatch hidden: source=%+v status=%+v", source.Identity, status)
 	}
 	// Once private provenance exists, the colliding tracking ref is only a warning.
 	gitRun(t, paths.Checkout, "update-ref", "refs/hostctl/reviewed", applied)
-	source, status = ResolveWithManaged("", &live, now, paths)
+	source, status = ResolveWithManagedClass("", &live, now, paths, "storage")
 	if source.Identity.State != "ready" || !status.InSync {
 		t.Fatalf("private provenance not authoritative: source=%+v status=%+v", source.Identity, status)
 	}

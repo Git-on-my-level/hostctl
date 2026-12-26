@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/strictjson"
@@ -160,6 +161,16 @@ func Write(path string, doc Document) error {
 		return err
 	}
 	data = append(data, '\n')
+	if int64(len(data)) > maxDocumentBytes {
+		return fmt.Errorf("recovery review document exceeds %d bytes", maxDocumentBytes)
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to replace non-regular recovery review document %s", path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -188,11 +199,21 @@ func Write(path string, doc Document) error {
 	if err := os.Rename(name, path); err != nil {
 		return err
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		d.Close()
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: dir, Err: err}
 	}
-	return nil
+	d := os.NewFile(uintptr(fd), dir)
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
 }
 
 // Live is a recovery's current binding, read immediately before use.

@@ -63,7 +63,7 @@ func repoWithWorktree(t *testing.T) (repo, worktree string) {
 func TestRegistered(t *testing.T) {
 	repo, worktree := repoWithWorktree(t)
 
-	registration, answer := Registered(worktree)
+	registration, answer := RegisteredContext(context.Background(), worktree)
 	if answer.Verdict != Yes {
 		t.Fatalf("linked worktree verdict = %q (%s)", answer.Verdict, answer.Reason)
 	}
@@ -73,7 +73,7 @@ func TestRegistered(t *testing.T) {
 
 	// The primary worktree is not a linked one, and must not be treated as a
 	// candidate for a class that removes linked worktrees.
-	if _, answer := Registered(repo); answer.Verdict != No {
+	if _, answer := RegisteredContext(context.Background(), repo); answer.Verdict != No {
 		t.Fatalf("primary worktree verdict = %q (%s)", answer.Verdict, answer.Reason)
 	}
 
@@ -83,40 +83,40 @@ func TestRegistered(t *testing.T) {
 	if err := os.MkdirAll(plain, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, answer := Registered(plain); answer.Verdict != No {
+	if _, answer := RegisteredContext(context.Background(), plain); answer.Verdict != No {
 		t.Fatalf("unregistered directory verdict = %q (%s)", answer.Verdict, answer.Reason)
 	}
 }
 
 func TestCleanAcceptsAQuietWorktree(t *testing.T) {
 	_, worktree := repoWithWorktree(t)
-	registration, _ := Registered(worktree)
-	if answer := Clean(worktree, registration, true); answer.Verdict != Yes {
+	registration, _ := RegisteredContext(context.Background(), worktree)
+	if answer := CleanContext(context.Background(), worktree, registration, true); answer.Verdict != Yes {
 		t.Fatalf("quiet worktree verdict = %q (%s)", answer.Verdict, answer.Reason)
 	}
 }
 
 func TestCleanRejectsTrackedModifications(t *testing.T) {
 	_, worktree := repoWithWorktree(t)
-	registration, _ := Registered(worktree)
+	registration, _ := RegisteredContext(context.Background(), worktree)
 	if err := os.WriteFile(filepath.Join(worktree, "f"), []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if answer := Clean(worktree, registration, false); answer.Verdict != No {
+	if answer := CleanContext(context.Background(), worktree, registration, false); answer.Verdict != No {
 		t.Fatalf("modified worktree verdict = %q (%s)", answer.Verdict, answer.Reason)
 	}
 }
 
 func TestCleanTreatsUntrackedAsPolicy(t *testing.T) {
 	_, worktree := repoWithWorktree(t)
-	registration, _ := Registered(worktree)
+	registration, _ := RegisteredContext(context.Background(), worktree)
 	if err := os.WriteFile(filepath.Join(worktree, "scratch.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if answer := Clean(worktree, registration, true); answer.Verdict != No {
+	if answer := CleanContext(context.Background(), worktree, registration, true); answer.Verdict != No {
 		t.Fatalf("blocking class accepted untracked content: %q (%s)", answer.Verdict, answer.Reason)
 	}
-	if answer := Clean(worktree, registration, false); answer.Verdict != Yes {
+	if answer := CleanContext(context.Background(), worktree, registration, false); answer.Verdict != Yes {
 		t.Fatalf("permitting class rejected untracked content: %q (%s)", answer.Verdict, answer.Reason)
 	}
 }
@@ -127,7 +127,7 @@ func TestCleanTreatsUntrackedAsPolicy(t *testing.T) {
 // nowhere else, in the administrative directory deregistration removes.
 func TestCleanRejectsAPausedRebaseWithASpotlessTree(t *testing.T) {
 	_, worktree := repoWithWorktree(t)
-	registration, _ := Registered(worktree)
+	registration, _ := RegisteredContext(context.Background(), worktree)
 
 	if err := os.WriteFile(filepath.Join(worktree, "f"), []byte("topic"), 0o600); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestCleanRejectsAPausedRebaseWithASpotlessTree(t *testing.T) {
 	if status != "" {
 		t.Fatalf("precondition failed: the tree was expected to look pristine, got %q", status)
 	}
-	answer := Clean(worktree, registration, true)
+	answer := CleanContext(context.Background(), worktree, registration, true)
 	if answer.Verdict != No {
 		t.Fatalf("a worktree paused mid-rebase was reported clean: %q (%s)", answer.Verdict, answer.Reason)
 	}
@@ -154,14 +154,14 @@ func TestCleanRejectsAPausedRebaseWithASpotlessTree(t *testing.T) {
 
 func TestCleanIsIndeterminateWithoutAnAdminDirectory(t *testing.T) {
 	_, worktree := repoWithWorktree(t)
-	if answer := Clean(worktree, Registration{}, true); answer.Verdict != Indeterminate {
+	if answer := CleanContext(context.Background(), worktree, Registration{}, true); answer.Verdict != Indeterminate {
 		t.Fatalf("verdict without an admin directory = %q (%s)", answer.Verdict, answer.Reason)
 	}
 }
 
 func TestRegisteredRejectsSymlinkedGitMarkerAndNilContextGuards(t *testing.T) {
 	_, worktree := repoWithWorktree(t)
-	reg, ans := Registered(worktree)
+	reg, ans := RegisteredContext(context.Background(), worktree)
 	if ans.Verdict != Yes {
 		t.Fatalf("expected valid linked worktree, got %+v", ans)
 	}
@@ -172,7 +172,7 @@ func TestRegisteredRejectsSymlinkedGitMarkerAndNilContextGuards(t *testing.T) {
 	if err := os.Symlink(reg.AdminDir, filepath.Join(symWT, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	if _, got := Registered(symWT); got.Verdict != No {
+	if _, got := RegisteredContext(context.Background(), symWT); got.Verdict != No {
 		t.Fatalf("Registered accepted symlinked .git marker: %+v", got)
 	}
 	var nilCtx context.Context

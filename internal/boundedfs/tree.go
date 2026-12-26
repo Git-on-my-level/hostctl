@@ -85,6 +85,9 @@ func Walk(ctx context.Context, path string, maxEntries, maxDepth int, fn WalkFun
 	if fn == nil {
 		return errors.New("nil boundedfs walk callback")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

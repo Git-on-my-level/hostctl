@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,7 +35,7 @@ func TestJudgedWorktreeIsOneRootActionWithConservativeAdministrativeCharge(t *te
 	run("-C", main, "add", "source")
 	run("-C", main, "commit", "-qm", "base")
 	run("-C", main, "worktree", "add", "-qb", "task", tree)
-	admin, err := vcs.AdminDir(tree)
+	admin, err := vcs.AdminDirContext(context.Background(), tree)
 	if err != nil {
 		t.Fatal(err)
 	}

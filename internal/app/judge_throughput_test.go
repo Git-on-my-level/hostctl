@@ -30,7 +30,7 @@ func TestCollectPassEvidenceDoesNotHangAfterCancellation(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() {
-		collectPassEvidence(ctx, judgment.NewCollector(), pass, "origin")
+		collectPassEvidenceWithPrevious(ctx, judgment.NewCollector(), pass, "origin", nil)
 		close(done)
 	}()
 	select {

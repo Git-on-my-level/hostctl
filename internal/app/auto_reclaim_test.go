@@ -59,13 +59,13 @@ func TestApplyTimeSyncAcceptsOnlyVerifiedUnregisteredLeftover(t *testing.T) {
 		t.Fatal(err)
 	}
 	class := config.Class{Handler: "worktree_reclaim", Destroy: &config.Destroy{Scope: "worktree"}, VcsSynced: &config.VcsSynced{Remote: "origin"}}
-	if v := applyTimeSyncVerdict(class, root); !v.safe {
+	if v := applyTimeSyncVerdictAt(class, root, time.Now()); !v.safe {
 		t.Fatalf("leftover required origin sync: %+v", v)
 	}
 	if err := os.Remove(filepath.Join(root, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	if v := applyTimeSyncVerdict(class, root); v.safe {
+	if v := applyTimeSyncVerdictAt(class, root, time.Now()); v.safe {
 		t.Fatalf("ordinary directory accepted as leftover: %+v", v)
 	}
 }

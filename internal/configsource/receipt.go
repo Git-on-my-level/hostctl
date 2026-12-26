@@ -128,8 +128,7 @@ func writeLastAttempt(paths Paths, attempt LastAttempt) error {
 	if err := os.Rename(name, dest); err != nil {
 		return fmt.Errorf("activate config source last-attempt receipt: %w", err)
 	}
-	syncDirBestEffort(paths.Base)
-	return nil
+	return syncDir(paths.Base)
 }
 
 func validateLastAttempt(attempt LastAttempt) error {

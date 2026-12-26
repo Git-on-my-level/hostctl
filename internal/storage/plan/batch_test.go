@@ -64,7 +64,7 @@ func boundedBatchFixture(t *testing.T, reason string) (Artifact, *config.Storage
 		Actions: []Action{{Class: "cache", CandidateRoot: selected, Path: selected, Operation: "remove_directory"}},
 		Limits:  Limits{MaxActionItems: 1, MaxActionBytes: 1024, PlannedActionItems: 1, Truncated: true, Reasons: []string{reason}},
 	}
-	digest, err := digestWithoutArtifactDigest(artifact)
+	digest, err := Digest(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestPromoteBoundedBatchDefersNestedCandidateOfAnotherClass(t *testing.T) {
 		Limits: Limits{MaxActionItems: 2, MaxActionBytes: 1024, PlannedActionItems: 3, PlannedActionBytes: 115, Truncated: true, Reasons: []string{"max_action_items"}},
 	}
 	artifact.selectionOrder = selectionOrderLargest
-	digest, err := digestWithoutArtifactDigest(artifact)
+	digest, err := Digest(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestPromoteBoundedBatchKeepsRecoveryActions(t *testing.T) {
 	artifact.ClassCounts["cache"] = counts
 	artifact.Limits.PlannedActionItems++
 	artifact.Limits.PlannedActionBytes += 9
-	digest, err := digestWithoutArtifactDigest(artifact)
+	digest, err := Digest(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestPromoteBoundedBatchAcceptsAClassTruncatedOnlyByRecoveries(t *testing.T)
 	artifact.Actions = append(artifact.Actions, Action{Class: "worktrees", CandidateRoot: tree, Path: tree, Operation: "remove_directory", Metadata: Metadata{SizeBytes: 3}})
 	artifact.Limits.PlannedActionItems++
 	artifact.Limits.PlannedActionBytes += 3
-	digest, err := digestWithoutArtifactDigest(artifact)
+	digest, err := Digest(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}

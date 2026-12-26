@@ -26,8 +26,6 @@ import (
 // markerContent is what judged salvage writes into a retained recovery bundle.
 var markerContent = []byte("hostctl-retained-worktree/1\n")
 
-const maxManifestBytes = 16 << 20
-
 // Recovery is one retained worktree inside its salvage bundle.
 type Recovery struct {
 	Bundle   string
@@ -125,7 +123,7 @@ func readBundle(bundle string) (Recovery, bool, error) {
 	if err != nil || !info.IsDir() {
 		return malformed, true, nil
 	}
-	data, err := readBoundedRegular(filepath.Join(bundle, "manifest.json"), maxManifestBytes)
+	data, err := readBoundedRegular(filepath.Join(bundle, "manifest.json"), vcs.MaxManifestBytes)
 	if err != nil {
 		return malformed, true, nil
 	}

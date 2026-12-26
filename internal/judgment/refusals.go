@@ -106,7 +106,7 @@ func UpdateRefusal(path string, refusal *Refusal) error {
 			oldest, oldestAt := "", time.Time{}
 			for p, r := range ledger.Refusals {
 				at, _ := time.Parse(time.RFC3339Nano, r.At)
-				if oldest == "" || at.Before(oldestAt) {
+				if oldest == "" || at.Before(oldestAt) || (at.Equal(oldestAt) && p < oldest) {
 					oldest, oldestAt = p, at
 				}
 			}

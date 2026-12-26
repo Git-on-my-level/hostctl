@@ -752,7 +752,7 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			}
 		}
 	}
-	artifact.Digest, err = digestWithoutArtifactDigest(artifact)
+	artifact.Digest, err = Digest(artifact)
 	if err != nil {
 		return Artifact{}, fmt.Errorf("canonicalize plan: %w", err)
 	}
@@ -1013,8 +1013,6 @@ func Digest(artifact Artifact) (string, error) {
 	artifact.Digest = ""
 	return digest(artifact)
 }
-
-func digestWithoutArtifactDigest(artifact Artifact) (string, error) { return Digest(artifact) }
 
 func limitClass(artifact *Artifact, className, reason string) {
 	limit(&artifact.Limits, reason)

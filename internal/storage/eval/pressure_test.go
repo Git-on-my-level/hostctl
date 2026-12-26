@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -91,7 +92,7 @@ func TestEvaluateWithPressureBindsEvidenceToReport(t *testing.T) {
 		CriticalFreeGiB:   10,
 		CriticalFreeBytes: 10 * (1 << 30),
 	}
-	report := EvaluateWithPressure("fixture", class, time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC), pressure)
+	report := EvaluateContext(context.Background(), "fixture", class, time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC), &pressure)
 	if report.Pressure == nil || report.Pressure.Tier != PressureTierCritical {
 		t.Fatalf("report pressure=%+v", report.Pressure)
 	}

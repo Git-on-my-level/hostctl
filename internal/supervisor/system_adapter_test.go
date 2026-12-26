@@ -567,6 +567,22 @@ func TestSystemDarwinFailureRemainsLoadedButRaisesDrift(t *testing.T) {
 	}
 }
 
+func TestSystemDarwinNeverExitedIsHealthyWithoutDrift(t *testing.T) {
+	spec, paths, owner := systemFixture("/Users/alice", 501)
+	artifacts, err := DeriveSystemStorage("darwin", spec, paths, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{replies: map[string]struct {
+		out string
+		err error
+	}{"launchctl print system/dev.hostctl.storage-auto.501": {out: "state = not running\nlast exit code = (never exited)\n"}}}
+	state := ObserveAt(systemAdapterFor(t, "darwin", runner, owner, installedFiles(artifacts)), spec, paths, artifacts, time.Now())
+	if !state.Available || !state.Loaded || !state.Installed || len(state.Drift) != 0 {
+		t.Fatalf("(never exited) misclassified as failure or drift: %+v", state)
+	}
+}
+
 func TestSystemEmptyDriftRemainsJSONArray(t *testing.T) {
 	spec, paths, owner := systemFixture("/Users/alice", 501)
 	artifacts, err := DeriveSystemStorage("darwin", spec, paths, owner)

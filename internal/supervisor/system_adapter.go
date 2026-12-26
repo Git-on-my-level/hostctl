@@ -363,6 +363,10 @@ func (s *systemAdapter) observeDarwin(st *State, artifacts []Artifact) {
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		if value, found := strings.CutPrefix(strings.TrimSpace(line), "last exit code = "); found {
+			value = strings.TrimSpace(value)
+			if value == "(never exited)" {
+				continue
+			}
 			codeText, _, _ := strings.Cut(value, ": ")
 			code, err := strconv.Atoi(codeText)
 			if err != nil {

@@ -623,3 +623,53 @@ func TestAskForTruncatesLongUTF8BranchCleanly(t *testing.T) {
 		t.Fatalf("unexpected truncated title (len=%d runes=%d): %q", len(ask.Title), len(runes), ask.Title)
 	}
 }
+
+func TestReadBundleRejectsOversizedManifestAndWritesRefuseSymlinks(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "bundle")
+	if err := os.MkdirAll(filepath.Join(bundle, "worktree"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, vcs.RetainedRecoveryMarker), markerContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(bundle, "manifest.json")
+	f, err := os.OpenFile(manifestPath, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(vcs.MaxManifestBytes + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok, err := readBundle(bundle)
+	if err != nil || !ok || rec.Path != "" {
+		t.Fatalf("readBundle accepted oversized manifest.json: rec=%+v ok=%v err=%v", rec, ok, err)
+	}
+
+	// Write and writeExchangeAsks must refuse to replace symlink destinations.
+	victim := filepath.Join(root, "victim.json")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docLink := filepath.Join(root, "review-link.json")
+	if err := os.Symlink(victim, docLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(docLink, Document{Schema: DocumentSchema, Items: []Item{}}); err == nil {
+		t.Fatal("Write replaced symlinked review document")
+	}
+	asksLink := filepath.Join(root, "asks-link.json")
+	if err := os.Symlink(victim, asksLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeExchangeAsks(asksLink, ExchangeAsks{Schema: AsksSchema, Asker: ExchangeAsker, Asks: []ExchangeAsk{}}); err == nil {
+		t.Fatal("writeExchangeAsks replaced symlinked asks file")
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != "keep" {
+		t.Fatalf("victim disturbed: %q %v", got, err)
+	}
+}

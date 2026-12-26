@@ -111,7 +111,7 @@ func goldenArtifact() Artifact {
 // TestPlanDigestGolden pins the exact digest of a fixed artifact. It is the
 // canonical-bytes contract, not just an internal consistency check.
 func TestPlanDigestGolden(t *testing.T) {
-	got, err := digestWithoutArtifactDigest(goldenArtifact())
+	got, err := Digest(goldenArtifact())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestPlanDigestGolden(t *testing.T) {
 	}
 	// Recomputation is stable across calls (map iteration order must not leak).
 	for i := 0; i < 32; i++ {
-		again, err := digestWithoutArtifactDigest(goldenArtifact())
+		again, err := Digest(goldenArtifact())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +141,7 @@ func TestPlanDigestExcludesItsOwnMember(t *testing.T) {
 	withWrongDigest.Digest = "sha256:deadbeef"
 
 	for name, artifact := range map[string]Artifact{"bare": bare, "self": withDigest, "wrong": withWrongDigest} {
-		got, err := digestWithoutArtifactDigest(artifact)
+		got, err := Digest(artifact)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -161,12 +161,12 @@ func TestPressureEvidenceAndAgeSelectionAreDigestBound(t *testing.T) {
 	artifact.AgeSelections = map[string]eval.AgeSelection{
 		"cache": {IdleMinAgeHours: 24, CriticalMinAgeHours: &criticalAge, SelectedMinAgeHours: 6, Source: "critical_pressure"},
 	}
-	baseline, err := digestWithoutArtifactDigest(artifact)
+	baseline, err := Digest(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
 	artifact.Pressure.FreeBytes++
-	pressureChanged, err := digestWithoutArtifactDigest(artifact)
+	pressureChanged, err := Digest(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestPressureEvidenceAndAgeSelectionAreDigestBound(t *testing.T) {
 	}
 	artifact.Pressure.FreeBytes--
 	artifact.AgeSelections["cache"] = eval.AgeSelection{IdleMinAgeHours: 24, CriticalMinAgeHours: &criticalAge, SelectedMinAgeHours: 7, Source: "critical_pressure"}
-	ageChanged, err := digestWithoutArtifactDigest(artifact)
+	ageChanged, err := Digest(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestPlanDigestBindsEveryField(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			artifact := goldenArtifact()
 			mutate(&artifact)
-			got, err := digestWithoutArtifactDigest(artifact)
+			got, err := Digest(artifact)
 			if err != nil {
 				t.Fatal(err)
 			}

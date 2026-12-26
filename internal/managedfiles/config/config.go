@@ -3,21 +3,24 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
 const (
-	SchemaVersion  = "1.0"
-	MaxReferences  = 256
-	MaxSourceBytes = 4 * 1024 * 1024
+	SchemaVersion        = "1.0"
+	MaxReferences        = 256
+	MaxSourceBytes       = 4 * 1024 * 1024
+	maxPrescriptionBytes = 16 << 20
 )
 
 type Authority struct {
@@ -95,7 +98,7 @@ func Load(root string, liveHostID *string, now time.Time) (*Config, string, erro
 	if err != nil {
 		return nil, "", err
 	}
-	data, err := os.ReadFile(path)
+	data, err := readPrescriptionFile(path)
 	if err != nil {
 		return nil, path, &Error{Code: "managed_files_config_unreadable", Path: "/managed-files", Err: err}
 	}
@@ -168,6 +171,33 @@ func prescriptionFile(root string) (string, error) {
 	return path, nil
 }
 
+func readPrescriptionFile(path string) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("managed-files prescription is not a regular file")
+	}
+	if info.Size() > maxPrescriptionBytes {
+		return nil, fmt.Errorf("managed-files prescription exceeds %d bytes", maxPrescriptionBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPrescriptionBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxPrescriptionBytes {
+		return nil, fmt.Errorf("managed-files prescription exceeds %d bytes", maxPrescriptionBytes)
+	}
+	return data, nil
+}
+
 func validate(config *Config) error {
 	if config.SchemaVersion != SchemaVersion {
 		return configError("managed_files_config_schema_version", "/schema_version", fmt.Errorf("expected %s", SchemaVersion))
@@ -179,7 +209,13 @@ func validate(config *Config) error {
 		return configError("managed_files_config_authorities_invalid", "/authorities", errors.New("one to 32 authorities are required"))
 	}
 	roots := map[string]string{}
-	for name, authority := range config.Authorities {
+	authorityNames := make([]string, 0, len(config.Authorities))
+	for name := range config.Authorities {
+		authorityNames = append(authorityNames, name)
+	}
+	sort.Strings(authorityNames)
+	for _, name := range authorityNames {
+		authority := config.Authorities[name]
 		path := "/authorities/" + name
 		if !safeName(name) || authority.Kind != "directory" || !cleanAbsolute(authority.Root) {
 			return configError("managed_files_config_authority_invalid", path, errors.New("authority requires a plain name, directory kind, and clean absolute root"))
@@ -196,7 +232,13 @@ func validate(config *Config) error {
 		return configError("managed_files_config_coverage_invalid", "/coverage/min_current", errors.New("min_current must be between one and the reference count"))
 	}
 	targets := map[string]string{}
-	for name, reference := range config.References {
+	refNames := make([]string, 0, len(config.References))
+	for name := range config.References {
+		refNames = append(refNames, name)
+	}
+	sort.Strings(refNames)
+	for _, name := range refNames {
+		reference := config.References[name]
 		path := "/references/" + name
 		if !safeName(name) {
 			return configError("managed_files_config_reference_invalid", path, errors.New("reference name must be a plain identifier"))

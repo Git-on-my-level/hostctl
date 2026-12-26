@@ -196,3 +196,29 @@ func TestWalkClosesDirectoryFDsBeforeRecursing(t *testing.T) {
 		t.Fatalf("Walk held %d extra FDs for depth %d; directories must close before recursing", peakDelta, depth)
 	}
 }
+
+func TestWalkAndRemoveTreeAcceptNilContext(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "leaf")
+	if err := os.WriteFile(file, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var nilCtx context.Context
+	visited := 0
+	if err := Walk(nilCtx, root, MaxEntries, MaxDepth, func(string, fs.DirEntry, error) error {
+		visited++
+		return nil
+	}); err != nil || visited != 2 {
+		t.Fatalf("Walk(nil) visited=%d err=%v", visited, err)
+	}
+	info, err := os.Lstat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveTree(nilCtx, file, info); err != nil {
+		t.Fatalf("RemoveTree(nil) err=%v", err)
+	}
+	if _, err := os.Lstat(file); !os.IsNotExist(err) {
+		t.Fatalf("file still exists after RemoveTree(nil): %v", err)
+	}
+}

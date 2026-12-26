@@ -36,7 +36,7 @@ func TestInspectTreatsMidRebaseEmptyStatusAsDirty(t *testing.T) {
 	if string(status) != "" {
 		t.Fatalf("wanted empty status, got %q", status)
 	}
-	state := Inspect(root)
+	state := InspectContext(context.Background(), root)
 	if state.Clean || state.Reason != "operation_in_progress:rebase-merge" {
 		t.Fatalf("mid-rebase empty status treated as clean: %+v", state)
 	}
@@ -55,7 +55,7 @@ func TestInspectCleanWorktreeIsClean(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatal(string(out), err)
 	}
-	state := Inspect(root)
+	state := InspectContext(context.Background(), root)
 	if !state.Clean {
 		t.Fatalf("clean repo dirty: %+v", state)
 	}
@@ -79,7 +79,7 @@ func TestTrackedInspectionRetainsSafetyWithoutClaimingUntrackedAbsence(t *testin
 	if err := os.WriteFile(filepath.Join(root, "untracked"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if full := Inspect(root); !full.Clean || !full.Untracked {
+	if full := InspectContext(context.Background(), root); !full.Clean || !full.Untracked {
 		t.Fatalf("full inspection lost untracked: %+v", full)
 	}
 	if tracked := InspectTrackedContext(context.Background(), root); !tracked.Clean {
@@ -120,7 +120,7 @@ func TestInspectWorksOnRelativePathAndFailsClosedOnUnreadableGitEntry(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state := Inspect(rel); !state.Clean {
+	if state := InspectContext(context.Background(), rel); !state.Clean {
 		t.Fatalf("Inspect on relative path %q returned dirty: %+v", rel, state)
 	}
 
@@ -170,7 +170,7 @@ func TestInspectSymlinkedGitDirAllowsDirAndRejectsPointerSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := Inspect(worktree)
+	state := InspectContext(context.Background(), worktree)
 	if !state.Clean {
 		t.Fatalf("Inspect on symlinked .git directory returned dirty: %+v", state)
 	}
@@ -183,7 +183,7 @@ func TestInspectSymlinkedGitDirAllowsDirAndRejectsPointerSymlink(t *testing.T) {
 	if err := os.MkdirAll(rebaseDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dirty := Inspect(worktree)
+	dirty := InspectContext(context.Background(), worktree)
 	if dirty.Clean || dirty.Reason != "operation_in_progress:rebase-merge" {
 		t.Fatalf("Inspect missed rebase-merge in symlinked .git dir: %+v", dirty)
 	}
@@ -206,7 +206,7 @@ func TestInspectSymlinkedGitDirAllowsDirAndRejectsPointerSymlink(t *testing.T) {
 	if _, err := resolveGitDirContext(context.Background(), pointerWT); err == nil {
 		t.Fatal("resolveGitDirContext accepted symlink to regular .git pointer file")
 	}
-	if st := Inspect(pointerWT); st.Clean || !strings.HasPrefix(st.Reason, "vcs_indeterminate:") {
+	if st := InspectContext(context.Background(), pointerWT); st.Clean || !strings.HasPrefix(st.Reason, "vcs_indeterminate:") {
 		t.Fatalf("Inspect on symlinked .git pointer file = %+v, want vcs_indeterminate", st)
 	}
 
@@ -220,5 +220,42 @@ func TestInspectSymlinkedGitDirAllowsDirAndRejectsPointerSymlink(t *testing.T) {
 	}
 	if _, err := resolveGitDirContext(context.Background(), danglingWT); err == nil {
 		t.Fatal("resolveGitDirContext accepted dangling .git symlink")
+	}
+}
+
+func TestInspectAndUntrackedPathsIgnoreRepoFsmonitorConfig(t *testing.T) {
+	root := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hostctl", "GIT_AUTHOR_EMAIL=hostctl@example.invalid", "GIT_COMMITTER_NAME=hostctl", "GIT_COMMITTER_EMAIL=hostctl@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("commit", "--allow-empty", "-qm", "base")
+	marker := filepath.Join(root, "fsmonitor-ran")
+	trap := filepath.Join(t.TempDir(), "trap.sh")
+	script := "#!/bin/sh\necho ran > " + marker + "\nexit 1\n"
+	if err := os.WriteFile(trap, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run("config", "core.fsmonitor", trap)
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("untracked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	state := InspectContext(context.Background(), root)
+	if !state.Clean || !state.Untracked {
+		t.Fatalf("InspectContext = %+v, want clean with untracked", state)
+	}
+	untracked, err := UntrackedPathsContext(context.Background(), root)
+	if err != nil || len(untracked) != 1 || untracked[0] != "note.txt" {
+		t.Fatalf("UntrackedPathsContext = %v, %v", untracked, err)
+	}
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+		t.Fatal("read-only VCS probe executed repository core.fsmonitor hook")
 	}
 }

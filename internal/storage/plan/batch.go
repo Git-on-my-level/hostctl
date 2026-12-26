@@ -237,7 +237,7 @@ func PromoteBoundedBatch(artifact Artifact, storage *config.Storage, reports map
 		artifact.ClassCounts[name] = counts
 	}
 	artifact.Digest = ""
-	digest, err := digestWithoutArtifactDigest(artifact)
+	digest, err := Digest(artifact)
 	if err != nil {
 		return Artifact{}, fmt.Errorf("canonicalize bounded batch: %w", err)
 	}

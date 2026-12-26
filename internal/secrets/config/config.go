@@ -3,18 +3,23 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
-const SchemaVersion = "1.0"
+const (
+	SchemaVersion        = "1.0"
+	maxPrescriptionBytes = 16 << 20
+)
 
 type Audit struct {
 	RecordAccesses bool `json:"record_accesses"`
@@ -70,7 +75,7 @@ func Load(root string, liveHostID *string, now time.Time) (*Config, string, erro
 	if err != nil {
 		return nil, "", err
 	}
-	data, err := os.ReadFile(path)
+	data, err := readPrescriptionFile(path)
 	if err != nil {
 		return nil, path, &Error{Code: "secrets_config_unreadable", Path: "/secrets", Err: err}
 	}
@@ -114,7 +119,13 @@ func Decode(data []byte) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, ref := range out.References {
+	names := make([]string, 0, len(out.References))
+	for name := range out.References {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		ref := out.References[name]
 		if ref.Item.Account == "current_user" {
 			current, err := user.Current()
 			if err != nil || current.Username == "" {
@@ -158,6 +169,33 @@ func prescriptionFile(root string) (string, error) {
 	return path, nil
 }
 
+func readPrescriptionFile(path string) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("secrets prescription is not a regular file")
+	}
+	if info.Size() > maxPrescriptionBytes {
+		return nil, fmt.Errorf("secrets prescription exceeds %d bytes", maxPrescriptionBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPrescriptionBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxPrescriptionBytes {
+		return nil, fmt.Errorf("secrets prescription exceeds %d bytes", maxPrescriptionBytes)
+	}
+	return data, nil
+}
+
 func validate(config *Config) error {
 	if config.SchemaVersion != SchemaVersion {
 		return &Error{Code: "secrets_config_schema_version", Path: "/schema_version", Err: fmt.Errorf("expected %s", SchemaVersion)}
@@ -174,7 +212,13 @@ func validate(config *Config) error {
 	if config.Coverage.MinPresent < 1 || config.Coverage.MinPresent > len(config.References) {
 		return &Error{Code: "secrets_config_coverage_invalid", Path: "/coverage/min_present", Err: errors.New("min_present must be between one and the reference count")}
 	}
-	for name, ref := range config.References {
+	names := make([]string, 0, len(config.References))
+	for name := range config.References {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		ref := config.References[name]
 		path := "/references/" + name
 		if !safeName(name) {
 			return &Error{Code: "secrets_config_reference_invalid", Path: path, Err: errors.New("reference name must be a plain identifier")}
@@ -206,7 +250,12 @@ func validate(config *Config) error {
 		if ref.Verify != "never" && ref.Verify != "non_interactive" {
 			return &Error{Code: "secrets_config_verify_invalid", Path: path + "/verify", Err: errors.New("verify must be never or non_interactive")}
 		}
+		requireKeys := make([]string, 0, len(ref.Require))
 		for key := range ref.Require {
+			requireKeys = append(requireKeys, key)
+		}
+		sort.Strings(requireKeys)
+		for _, key := range requireKeys {
 			if key != "hardware_backed" && key != "encrypted_at_rest" && key != "access_control" {
 				return &Error{Code: "secrets_config_requirement_invalid", Path: path + "/require/" + key, Err: errors.New("unknown assurance requirement")}
 			}

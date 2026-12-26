@@ -17,7 +17,10 @@ import (
 	managedplan "github.com/Git-on-my-level/hostctl/internal/managedfiles/plan"
 )
 
-const receiptSchemaVersion = "1.0"
+const (
+	receiptSchemaVersion = "1.0"
+	maxReceiptBytes      = 256 * 1024
+)
 
 type ActionReceipt struct {
 	Name      string `json:"name"`
@@ -371,7 +374,7 @@ func readReceipt(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&^fs.FileMode(0o600) != 0 || info.Size() > 256*1024 {
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&^fs.FileMode(0o600) != 0 || info.Size() > maxReceiptBytes {
 		return nil, errors.New("receipt is not a bounded owner-only regular file")
 	}
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
@@ -388,11 +391,11 @@ func readReceipt(path string) ([]byte, error) {
 	if !opened.Mode().IsRegular() || opened.Mode().Perm()&^fs.FileMode(0o600) != 0 || !ok || int(st.Uid) != os.Geteuid() {
 		return nil, errors.New("receipt is not a bounded owner-only regular file")
 	}
-	data, err := io.ReadAll(io.LimitReader(file, 256*1024+1))
+	data, err := io.ReadAll(io.LimitReader(file, maxReceiptBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > 256*1024 {
+	if len(data) > maxReceiptBytes {
 		return nil, errors.New("receipt exceeds byte bound")
 	}
 	after, err := file.Stat()
@@ -459,6 +462,17 @@ func saveReceipt(path string, receipt Receipt) error {
 	if err != nil {
 		return err
 	}
+	data = append(data, '\n')
+	if len(data) > maxReceiptBytes {
+		return errors.New("receipt exceeds byte bound")
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("refusing to replace non-regular receipt")
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	file, err := os.CreateTemp(dir, ".receipt-*")
 	if err != nil {
 		return err
@@ -474,7 +488,7 @@ func saveReceipt(path string, receipt Receipt) error {
 		_ = file.Close()
 		return err
 	}
-	if _, err := file.Write(append(data, '\n')); err != nil {
+	if _, err := file.Write(data); err != nil {
 		_ = file.Close()
 		return err
 	}

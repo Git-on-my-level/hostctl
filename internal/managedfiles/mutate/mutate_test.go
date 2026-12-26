@@ -218,3 +218,39 @@ func TestMutateRefusesSymlinkedReceiptAndNilWrongLinkPrior(t *testing.T) {
 		t.Fatal("malformed wrong_link with nil prior fields succeeded")
 	}
 }
+
+func TestSaveReceiptRejectsOversizedAndSymlinkedTarget(t *testing.T) {
+	artifact, _ := fixtureArtifact(t, "absent", "")
+	receiptPath, err := ReceiptPath(artifact.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oversized := Receipt{
+		SchemaVersion: receiptSchemaVersion,
+		PlanDigest:    artifact.Digest,
+		Actions: map[string]ActionReceipt{
+			strings.Repeat("x", maxReceiptBytes): {Name: "doc", State: "applied", UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		},
+	}
+	if err := saveReceipt(receiptPath, oversized); err == nil {
+		t.Fatal("saveReceipt accepted receipt exceeding maxReceiptBytes")
+	}
+
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(t.TempDir(), "victim.json")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, receiptPath); err != nil {
+		t.Fatal(err)
+	}
+	valid := Receipt{SchemaVersion: receiptSchemaVersion, PlanDigest: artifact.Digest, Actions: map[string]ActionReceipt{}}
+	if err := saveReceipt(receiptPath, valid); err == nil {
+		t.Fatal("saveReceipt replaced symlinked receipt")
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != "keep" {
+		t.Fatalf("victim disturbed: %q %v", got, err)
+	}
+}

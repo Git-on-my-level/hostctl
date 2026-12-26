@@ -1240,14 +1240,6 @@ func classEvaluationWorkers(storage *config.Storage) int {
 	return defaultClassEvaluationWorkers
 }
 
-func evaluateClasses(storage *config.Storage, now time.Time) map[string]storageeval.Report {
-	return evaluateClassesWithPressure(storage, now, nil)
-}
-
-func evaluateClassesWithPressure(storage *config.Storage, now time.Time, pressure *storageeval.PressureEvidence) map[string]storageeval.Report {
-	return evaluateClassesContext(context.Background(), storage, now, pressure)
-}
-
 func evaluateClassesContext(parent context.Context, storage *config.Storage, now time.Time, pressure *storageeval.PressureEvidence, adapters ...StorageAdapter) map[string]storageeval.Report {
 	if storage == nil {
 		return map[string]storageeval.Report{}

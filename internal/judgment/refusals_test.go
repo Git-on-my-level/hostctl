@@ -2,6 +2,7 @@ package judgment
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,5 +211,36 @@ func TestRefusalActiveRetryWindow(t *testing.T) {
 	p.Refusals = map[string]Refusal{"/tree": {StateDigest: "same", At: now.Add(-7 * time.Hour).Format(time.RFC3339Nano)}}
 	if p.RefusalActive("/tree", "same") {
 		t.Fatal("missing document lost refusal clock")
+	}
+}
+
+func TestUpdateRefusalEvictionTieBreaksDeterministically(t *testing.T) {
+	path := refusalTestHome(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stamp := "2026-11-03T12:00:00Z"
+	seed := RefusalLedger{SchemaVersion: RefusalSchema, Refusals: make(map[string]Refusal, maxRefusals)}
+	for i := 0; i < maxRefusals; i++ {
+		p := fmt.Sprintf("/work/%05d", i)
+		seed.Refusals[p] = Refusal{StateDigest: "d", Code: "unique_local_content", Detail: "d", At: stamp}
+	}
+	for round := 0; round < 5; round++ {
+		if err := localstate.Write(path, seed); err != nil {
+			t.Fatal(err)
+		}
+		if err := UpdateRefusal("/work/zzzzz", &Refusal{StateDigest: "d", Code: "unique_local_content", Detail: "d", At: stamp}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ReadRefusals()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := got.Refusals["/work/00000"]; exists {
+			t.Fatalf("round %d: expected lexicographically smallest tie /work/00000 to be evicted", round)
+		}
+		if _, exists := got.Refusals["/work/00001"]; !exists {
+			t.Fatalf("round %d: expected /work/00001 to remain", round)
+		}
 	}
 }

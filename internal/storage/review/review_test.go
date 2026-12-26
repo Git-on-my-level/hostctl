@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -286,5 +287,33 @@ func TestRoundTripThroughDisk(t *testing.T) {
 	restricted, dropped := binding.Restrict([]string{candidate})
 	if len(restricted.Approved) != 1 || len(dropped) != 0 {
 		t.Fatalf("approved=%d dropped=%+v", len(restricted.Approved), dropped)
+	}
+}
+
+func TestLoadStrictJSONAndDeterministicDefects(t *testing.T) {
+	base := `{"protocol":"review-acknowledgement-v1","class":"c","host_id":"h","prescription_digest":"d","selector_digest":"s","issued_at":"2026-08-26T12:00:00Z","expires_at":"2026-08-27T12:00:00Z","candidates":[]}`
+	for _, tc := range []struct{ name, body string }{
+		{"unknown field", strings.Replace(base, `"candidates":[]`, `"extra":true,"candidates":[]`, 1)},
+		{"trailing token", base + ` {"extra":1}`},
+		{"duplicate key", strings.Replace(base, `"class":"c"`, `"class":"c","class":"c"`, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "ack.json")
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); err == nil || err.Code != CodeMalformed {
+				t.Fatalf("Load(%s) = %v, want %s", tc.name, err, CodeMalformed)
+			}
+		})
+	}
+	if _, err := Load(t.TempDir()); err == nil || err.Code != CodeUnreadable {
+		t.Fatalf("Load(dir) = %v, want %s", err, CodeUnreadable)
+	}
+	empty := Document{Protocol: Protocol, Candidates: []Candidate{}}
+	for i := 0; i < 20; i++ {
+		if got := empty.defects(); got != "omits class" {
+			t.Fatalf("iter %d: defects() = %q, want deterministic %q", i, got, "omits class")
+		}
 	}
 }

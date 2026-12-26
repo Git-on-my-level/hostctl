@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Git-on-my-level/hostctl/internal/localstate"
 	"github.com/Git-on-my-level/hostctl/internal/strictjson"
 )
 
@@ -313,11 +314,11 @@ func readDocument(path string) ([]byte, error) {
 		return nil, err
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !ok || int(owner.Uid) != os.Geteuid() || info.Size() > 4<<20 {
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !ok || int(owner.Uid) != os.Geteuid() || info.Size() > localstate.MaxBytes {
 		return nil, errors.New("claims document is not an owned mode-0600 bounded regular file")
 	}
-	data, err := io.ReadAll(io.LimitReader(f, (4<<20)+1))
-	if len(data) > 4<<20 {
+	data, err := io.ReadAll(io.LimitReader(f, localstate.MaxBytes+1))
+	if len(data) > localstate.MaxBytes {
 		return nil, errors.New("claims document exceeds 4 MiB")
 	}
 	return data, err

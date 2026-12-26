@@ -106,7 +106,9 @@ func (c *Collector) fetchOnce(ctx context.Context, path, remote, repositoryKey s
 	go func() {
 		err := fetchRemote(fetchCtx, path, remote)
 		c.mu.Lock()
-		c.fetched[repositoryKey] = err
+		if fetchCtx.Err() == nil {
+			c.fetched[repositoryKey] = err
+		}
 		call.err = err
 		delete(c.fetching, repositoryKey)
 		close(call.done)
@@ -191,13 +193,13 @@ func (c *Collector) gitReaderWith(repository string, readGit func(context.Contex
 	return func(ctx context.Context, path string, args ...string) (string, error) {
 		if len(args) == 6 && args[0] == "ls-remote" && args[1] == "--symref" && args[4] == "refs/heads/*" && args[5] == "HEAD" {
 			key := repository + ":" + args[3]
-			return c.gitObservation(c.defaults, key, func() (string, error) {
+			return c.gitObservation(ctx, c.defaults, key, func() (string, error) {
 				return readGit(ctx, path, args...)
 			})
 		}
 		if len(args) == 4 && args[0] == "ls-remote" && args[1] == "--quiet" && remoteName.MatchString(args[2]) && exactRef(args[3]) {
 			key := repository + ":" + args[2] + ":" + args[3]
-			return c.gitObservation(c.refAdvertisements, key, func() (string, error) {
+			return c.gitObservation(ctx, c.refAdvertisements, key, func() (string, error) {
 				if pullRefName.MatchString(args[3]) {
 					return c.pullRefAdvertisement(ctx, path, repository, args[2], args[3], readPullRefs)
 				}
@@ -208,7 +210,7 @@ func (c *Collector) gitReaderWith(repository string, readGit func(context.Contex
 	}
 }
 
-func (c *Collector) gitObservation(cache map[string]gitObservation, key string, load func() (string, error)) (string, error) {
+func (c *Collector) gitObservation(ctx context.Context, cache map[string]gitObservation, key string, load func() (string, error)) (string, error) {
 	c.mu.Lock()
 	if r, ok := cache[key]; ok {
 		c.mu.Unlock()
@@ -216,6 +218,9 @@ func (c *Collector) gitObservation(cache map[string]gitObservation, key string, 
 	}
 	c.mu.Unlock()
 	text, err := load()
+	if ctx != nil && ctx.Err() != nil {
+		return text, err
+	}
 	c.mu.Lock()
 	if r, ok := cache[key]; ok {
 		c.mu.Unlock()
@@ -240,13 +245,15 @@ func (c *Collector) pullRefAdvertisement(ctx context.Context, path, repository, 
 			err = errors.New("pull request reference advertisement unavailable or exceeded its bounds")
 		}
 		refs.err = err
-		c.mu.Lock()
-		if existing, exists := c.pullRefs[remoteKey]; exists {
-			refs = existing
-		} else {
-			c.pullRefs[remoteKey] = refs
+		if ctx == nil || ctx.Err() == nil {
+			c.mu.Lock()
+			if existing, exists := c.pullRefs[remoteKey]; exists {
+				refs = existing
+			} else {
+				c.pullRefs[remoteKey] = refs
+			}
+			c.mu.Unlock()
 		}
-		c.mu.Unlock()
 	}
 	if refs.err != nil {
 		return "", refs.err
@@ -308,6 +315,9 @@ func (c *Collector) pullReader(ctx context.Context, repo, head string) ([]pullRe
 	}
 	c.mu.Unlock()
 	rows, err := githubPullRequests(ctx, repo, head)
+	if ctx != nil && ctx.Err() != nil {
+		return rows, err
+	}
 	c.mu.Lock()
 	if r, ok := c.pulls[key]; ok {
 		cached := append([]pullRequestProof{}, r.rows...)
