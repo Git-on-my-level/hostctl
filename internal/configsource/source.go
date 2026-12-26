@@ -205,7 +205,15 @@ func Init(paths Paths, remote, ref string, now time.Time) (Status, error) {
 	}
 	state := State{SchemaVersion: StateSchemaVersion, Remote: remote, Ref: ref, AppliedCommit: commit, AppliedAt: now.UTC().Format(time.RFC3339Nano)}
 	if err := WriteState(paths, state); err != nil {
-		_ = os.RemoveAll(paths.Checkout)
+		// Roll back state first if the rename already committed (e.g. post-rename
+		// dir-sync error). Only remove the checkout when no state file remains on
+		// disk, so a visible state file never points at a deleted checkout.
+		if _, statErr := os.Lstat(paths.State); errors.Is(statErr, os.ErrNotExist) {
+			_ = os.RemoveAll(paths.Checkout)
+		} else if rmErr := os.Remove(paths.State); rmErr == nil {
+			_ = syncDir(filepath.Dir(paths.State))
+			_ = os.RemoveAll(paths.Checkout)
+		}
 		return Status{}, err
 	}
 	return Inspect(paths, nil), nil
