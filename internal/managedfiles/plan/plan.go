@@ -228,6 +228,10 @@ func Read(path string) (Artifact, error) {
 	if err != nil {
 		return Artifact{}, err
 	}
+	data, err = contract.UnwrapPlanEnvelope(data, "managed-files.plan")
+	if err != nil {
+		return Artifact{}, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var artifact Artifact
