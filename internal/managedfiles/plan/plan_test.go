@@ -36,6 +36,31 @@ func TestBuildBindsAbsentTargetAndDigest(t *testing.T) {
 	if got, err := Digest(artifact); err != nil || got != artifact.Digest {
 		t.Fatalf("digest=%s err=%v want=%s", got, err, artifact.Digest)
 	}
+	// Read accepts both a bare artifact and a hostctl managed-files.plan CLI envelope.
+	barePath := filepath.Join(t.TempDir(), "bare.json")
+	bareBytes, err := json.Marshal(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(barePath, bareBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(barePath); err != nil || got.Digest != artifact.Digest {
+		t.Fatalf("Read(bare) digest=%s err=%v", got.Digest, err)
+	}
+	env := contract.NewEnvelope("managed-files.plan", time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC), contract.Host{ID: &host, Basis: "probe"}, contract.Config{State: "ready"})
+	env.Result = artifact
+	envBytes, err := contract.MarshalCompact(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envPath := filepath.Join(t.TempDir(), "envelope.json")
+	if err := os.WriteFile(envPath, envBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(envPath); err != nil || got.Digest != artifact.Digest {
+		t.Fatalf("Read(envelope) digest=%s err=%v", got.Digest, err)
+	}
 	artifact.Actions[0].TargetPath += "-tampered"
 	if got, _ := Digest(artifact); got == artifact.Digest {
 		t.Fatal("target tamper did not move digest")

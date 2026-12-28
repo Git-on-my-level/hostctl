@@ -22,6 +22,7 @@ import (
 
 	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 	"github.com/Git-on-my-level/hostctl/internal/config"
+	"github.com/Git-on-my-level/hostctl/internal/contract"
 	"github.com/Git-on-my-level/hostctl/internal/maintenance"
 )
 
@@ -239,8 +240,12 @@ func planDigest(p Plan) string {
 }
 
 func DecodePlan(data []byte) (Plan, error) {
+	unwrapped, err := contract.UnwrapPlanEnvelope(data, "supervisor.plan", "config.source.schedule.plan")
+	if err != nil {
+		return Plan{}, err
+	}
 	var p Plan
-	d := json.NewDecoder(bytes.NewReader(data))
+	d := json.NewDecoder(bytes.NewReader(unwrapped))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&p); err != nil {
 		return p, err

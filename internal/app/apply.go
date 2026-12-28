@@ -2292,8 +2292,12 @@ func applyReadiness(result applyResult, capabilities contract.CapabilitySet) (bo
 // plan, and guessing at them would mean validating something other than what the
 // file says.
 func decodePlanArtifact(data []byte) (storageplan.Artifact, error) {
+	unwrapped, err := contract.UnwrapPlanEnvelope(data, "storage.plan")
+	if err != nil {
+		return storageplan.Artifact{}, err
+	}
 	var artifact storageplan.Artifact
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder := json.NewDecoder(strings.NewReader(string(unwrapped)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&artifact); err != nil {
 		return storageplan.Artifact{}, err
