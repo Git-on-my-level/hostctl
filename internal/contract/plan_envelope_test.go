@@ -45,12 +45,37 @@ func TestUnwrapPlanEnvelope(t *testing.T) {
 	}
 
 	// Partial managed-files.plan with managed_file_reference_refused and matching refusals is allowed.
+	refusals := []any{map[string]any{"name": "x", "state": "collision"}}
 	partial := NewEnvelope("managed-files.plan", now, Host{Basis: "probe"}, Config{State: "ready"})
 	partial.OK = false
-	partial.Errors = []Message{{Code: "managed_file_reference_refused", Message: "deferred"}}
-	partial.Result = map[string]any{"schema_version": "1.0", "digest": "sha256:abc", "refusals": []any{map[string]any{"name": "x"}}}
+	partial.Errors = []Message{{
+		Code:    "managed_file_reference_refused",
+		Message: "deferred",
+		Details: map[string]any{"refusal_count": 1, "references": refusals},
+	}}
+	partial.Result = map[string]any{"schema_version": "1.0", "digest": "sha256:abc", "refusals": refusals}
 	if _, err := UnwrapPlanEnvelope(mustMarshalCompact(t, partial), "managed-files.plan"); err != nil {
 		t.Fatalf("partial managed-files envelope rejected: %v", err)
+	}
+
+	// Partial managed-files.plan with mismatched refusal_count or references is rejected.
+	mismatch := partial
+	mismatch.Errors = []Message{{
+		Code:    "managed_file_reference_refused",
+		Message: "deferred",
+		Details: map[string]any{"refusal_count": 2, "references": refusals},
+	}}
+	if _, err := UnwrapPlanEnvelope(mustMarshalCompact(t, mismatch), "managed-files.plan"); err == nil {
+		t.Fatal("expected mismatched refusal_count to be rejected")
+	}
+	mismatchRefs := partial
+	mismatchRefs.Errors = []Message{{
+		Code:    "managed_file_reference_refused",
+		Message: "deferred",
+		Details: map[string]any{"refusal_count": 1, "references": []any{map[string]any{"name": "other", "state": "collision"}}},
+	}}
+	if _, err := UnwrapPlanEnvelope(mustMarshalCompact(t, mismatchRefs), "managed-files.plan"); err == nil {
+		t.Fatal("expected mismatched references to be rejected")
 	}
 
 	// Unsuccessful envelopes with other errors or without refusals are rejected.

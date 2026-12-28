@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/Git-on-my-level/hostctl/internal/strictjson"
@@ -27,21 +28,28 @@ type planEnvelope struct {
 }
 
 func isAllowedPartialManagedFilesEnvelope(env planEnvelope, result []byte) bool {
-	if env.Command != "managed-files.plan" || len(env.Errors) == 0 {
+	if env.Command != "managed-files.plan" || len(env.Errors) != 1 {
 		return false
 	}
-	for _, msg := range env.Errors {
-		if msg.Code != "managed_file_reference_refused" {
-			return false
-		}
+	msg := env.Errors[0]
+	if msg.Code != "managed_file_reference_refused" || msg.Details == nil {
+		return false
 	}
 	var partial struct {
-		Refusals []json.RawMessage `json:"refusals"`
+		Refusals []any `json:"refusals"`
 	}
-	if err := json.Unmarshal(result, &partial); err != nil {
+	if err := json.Unmarshal(result, &partial); err != nil || len(partial.Refusals) == 0 {
 		return false
 	}
-	return len(partial.Refusals) > 0
+	count, ok := msg.Details["refusal_count"].(float64)
+	if !ok || int(count) != len(partial.Refusals) || float64(int(count)) != count {
+		return false
+	}
+	refs, ok := msg.Details["references"].([]any)
+	if !ok || !reflect.DeepEqual(refs, partial.Refusals) {
+		return false
+	}
+	return true
 }
 
 // UnwrapPlanEnvelope extracts the frozen plan artifact from a hostctl CLI JSON
