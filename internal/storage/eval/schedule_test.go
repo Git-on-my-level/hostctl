@@ -226,3 +226,63 @@ func TestObservedSizesIgnoreDescendantsEvaluatedBeforeTheirParent(t *testing.T) 
 		t.Fatalf("observed byte count=%d complete=%t", report.ObservedBytes, report.ObservedSizeComplete)
 	}
 }
+
+func TestFlatDiscoveryBatchesDrainAndRotate(t *testing.T) {
+	previous := maxTraversalEntries
+	maxTraversalEntries = 3
+	t.Cleanup(func() { maxTraversalEntries = previous })
+	for _, all := range []bool{true, false} {
+		root := t.TempDir()
+		class := basicClass(root)
+		class.Roots[0].AllChildren = all
+		if !all {
+			class.NameGlobs = []string{"item-*"}
+		}
+		for i := 0; i < 5; i++ {
+			if err := os.Mkdir(filepath.Join(root, fmt.Sprintf("item-%d", i)), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run := func(s *Schedule) Report {
+			r := EvaluateContext(WithSchedule(context.Background(), s), "flat", class, time.Now())
+			if r.State != "healthy" || r.EligibleCandidates != r.DiscoveredCandidates || r.DiscoveredCandidates > maxTraversalEntries {
+				t.Fatalf("batch = %+v", r)
+			}
+			return r
+		}
+		first := &Schedule{}
+		r := run(first)
+		if !first.Deferred || !r.Truncated || r.Roots[0].DiscoveryComplete || r.Roots[0].Budget == nil || r.EligibleCandidates != 3 {
+			t.Fatalf("missing bounded coverage: %+v", r)
+		}
+		// A retained or unmatched prefix must not hide the tail forever.
+		data, err := json.Marshal(first.Discovery)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second := &Schedule{}
+		if err := json.Unmarshal(data, &second.Discovery); err != nil {
+			t.Fatal(err)
+		}
+		tail := run(second)
+		if !second.Deferred || !tail.Truncated || tail.EligibleCandidates != 2 || len(second.Discovery) != 0 {
+			t.Fatalf("tail = %+v", tail)
+		}
+		for _, c := range tail.Candidates {
+			for _, seen := range r.Candidates {
+				if c.Path == seen.Path {
+					t.Fatal("tail repeated a prefix entry")
+				}
+			}
+			if err := os.Remove(c.Path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A now stale offset beyond EOF restarts on the smaller directory.
+		last := &Schedule{Discovery: first.Discovery}
+		drained := run(last)
+		if last.Deferred || drained.Truncated || !drained.Roots[0].DiscoveryComplete || drained.EligibleCandidates != 3 || len(last.Discovery) != 0 {
+			t.Fatalf("drained = %+v", drained)
+		}
+	}
+}

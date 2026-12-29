@@ -811,3 +811,41 @@ func TestStickyAdmissionEnforcesEligibleFloor(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageAutoDrainsOversizedFlatRoot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("creates 100001 directory entries")
+	}
+	fixture := newApplyFixture(t)
+	// All but four entries are out of scope. Whatever the directory order,
+	// at least three candidates fit before the one-entry lookahead.
+	for i := 0; i < boundedfs.MaxEntries-3; i++ {
+		if err := os.WriteFile(filepath.Join(fixture.targets, fmt.Sprintf("other-%d", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := strings.Replace(classJSON(t, fixture.targets, "auto", 1), `"exclude_names":[]`, `"exclude_names":[],"exclude_globs":["other-*"]`, 1)
+	app := fixture.mutatingApp()
+	provisionApplyLock(t)
+	req := Request{Command: "storage.auto", ConfigPath: fixture.configDir}
+	recursive := strings.Replace(class, `"max_depth":1`, `"max_depth":2`, 1)
+	writeCommittedStorageConfig(t, fixture, 500, fmt.Sprintf(`"targets":%s`, recursive))
+	if e, exit := app.Run(req); exit != contract.ExitRefusal || len(e.Errors) == 0 || e.Errors[0].Code != "storage_class_not_plannable" {
+		t.Fatalf("recursive overflow: exit=%d errors=%v", exit, e.Errors)
+	}
+	writeCommittedStorageConfig(t, fixture, 500, fmt.Sprintf(`"targets":%s`, class))
+	e, exit := app.Run(req)
+	if exit != contract.ExitOK {
+		t.Fatalf("flat overflow: exit=%d errors=%v", exit, e.Errors)
+	}
+	result := autoResultOf(t, e)
+	assertAutoResultMatchesSchema(t, result)
+	root := result.Eligibility["targets"].Roots[0]
+	if !e.Limits.Limited || root.DiscoveryComplete || root.Budget == nil || result.Maintenance == nil || !result.Maintenance.Last.BacklogRemaining || result.Summary.Applied < 3 {
+		t.Fatalf("missing progress or backlog: root=%+v applied=%d limits=%+v", root, result.Summary.Applied, e.Limits)
+	}
+	entries, err := os.ReadDir(fixture.targets)
+	if err != nil || len(entries) >= boundedfs.MaxEntries || len(entries) < boundedfs.MaxEntries-3 {
+		t.Fatalf("after batch: %d entries, err=%v", len(entries), err)
+	}
+}

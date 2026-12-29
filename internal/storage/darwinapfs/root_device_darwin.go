@@ -24,3 +24,18 @@ func statfsRootDevice(path string) (string, error) {
 	}
 	return string(device), nil
 }
+
+func snapshotMount(path string) (string, error) {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(path, &stat); err != nil {
+		return "", err
+	}
+	var name []byte
+	for _, ch := range stat.Mntonname {
+		if ch == 0 {
+			break
+		}
+		name = append(name, byte(ch))
+	}
+	return string(name), nil
+}
