@@ -135,9 +135,10 @@ type App struct {
 	ApplyBeforeAction func(int, storageplan.Action)
 	// ApplyMeasure and ApplyRemoveDirectory are test seams for directory-unit
 	// measurement and recursive removal. Production leaves them nil.
-	// PlanMeasure is the matching planning-accounting seam; nil in production.
-	PlanMeasure  func(context.Context, string) (int64, error)
-	ApplyMeasure func(context.Context, string, os.FileInfo, bool) (int64, error)
+	// Planning seams for ownership and measurement. Production leaves both nil.
+	planEffectiveUID func() int
+	PlanMeasure      func(context.Context, string) (int64, error)
+	ApplyMeasure     func(context.Context, string, os.FileInfo, bool) (int64, error)
 	// RecoveryAuthority is a test seam for the retained-recovery review
 	// authority; production uses the shipped anx reader.
 	RecoveryAuthority    func(config.RecoveryReview) recovery.Authority
@@ -641,7 +642,7 @@ func (a *App) runStorage(request Request, source config.Source, envelope contrac
 			return envelope, envelope.Fail(contract.ExitOperational, "capability_schema_invalid", "adapter capability projection violated its assurance schema", map[string]any{"error": validationErr.Error()})
 		}
 		pressure := storageeval.SelectPressure(first, storage)
-		planning = projectStoragePlan(storageplan.BuildInput{MeasureDirectory: a.PlanMeasure, HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements, a.Storage)
+		planning = projectStoragePlan(storageplan.BuildInput{EffectiveUID: a.planEffectiveUID, MeasureDirectory: a.PlanMeasure, HostID: pointerValue(envelope.Host.ID), AdapterID: first.AdapterID, AdapterVersion: first.AdapterVersion, HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure}, acknowledgements, a.Storage)
 		envelope.Warnings = append(envelope.Warnings, planning.RecoveryWarnings...)
 		if planning.AckErr != nil {
 			return envelope, acknowledgementRefusal(&envelope, planning.AckErr)
@@ -845,6 +846,10 @@ func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[strin
 		input.Recoveries, projection.RecoveryWarnings = recoveryTargets(input.Storage, input.Now)
 	}
 	artifact, err := storageplan.Build(input)
+	if errors.Is(err, storageplan.ErrAdmissionCoverage) {
+		// Surface the updated class report through the usual coverage refusal.
+		return projection
+	}
 	projection.Artifact, projection.Err = artifact, err
 	if err != nil {
 		return projection

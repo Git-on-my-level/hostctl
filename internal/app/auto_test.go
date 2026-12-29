@@ -689,3 +689,125 @@ func TestStorageAutoMeasurementOverflowDefersOnlyOversizedSibling(t *testing.T) 
 		}
 	}
 }
+
+func TestStorageAutoStickyExclusionsRestoreFreshness(t *testing.T) {
+	f := newApplyFixture(t)
+	a := f.mutatingApp()
+	provisionApplyLock(t)
+	for _, name := range []string{"keep", "gone", "swapped", "blocked"} {
+		path := filepath.Join(f.targets, name)
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("payload"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(f.targets, os.ModeSticky|0777); err != nil {
+		t.Fatal(err)
+	}
+	store, err := maintenance.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := lock.AcquireExclusive("storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := f.now.Add(-time.Hour)
+	if err := store.Begin(held, "previous", "digest", before); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := store.Finish(held, "previous", maintenance.Completion{ExitCode: contract.ExitOperational}, before)
+	held.Close()
+	if err != nil || previous.ConsecutiveFailures != 1 {
+		t.Fatal(previous, err)
+	}
+	a.planEffectiveUID = func() int { return os.Geteuid() + 1 }
+	request := Request{Command: "storage.auto", ConfigPath: f.configDir}
+	envelope, exit := a.Run(request)
+	if exit != contract.ExitOK {
+		t.Fatal(exit, envelope.Errors)
+	}
+	result := autoResultOf(t, envelope)
+	assertAutoResultMatchesSchema(t, result)
+	counts := result.Plan.ClassCounts["targets"]
+	if item := result.Eligibility["targets"]; item.Eligible != 0 || item.BlockingReasons["sticky_directory_ownership"] != 4 {
+		t.Fatalf("eligibility=%+v", item)
+	}
+	if counts.AdmissionRejections["sticky_directory_ownership"] != 4 || counts.EligibleCandidates != 0 || len(result.Plan.Actions) != 0 || len(result.Actions) != 0 {
+		t.Fatalf("counts=%+v actions=%+v", counts, result.Actions)
+	}
+	state, err := store.Read()
+	if err != nil || state.LastSuccessAt != f.now.UTC().Format(time.RFC3339Nano) || state.ConsecutiveFailures != 0 {
+		t.Fatal(state, err)
+	}
+}
+
+func TestStorageAutoUnexpectedUnlinkFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory write permissions")
+	}
+	f := newApplyFixture(t)
+	a := f.mutatingApp()
+	provisionApplyLock(t)
+	path := filepath.Join(f.targets, "blocked")
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("payload"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.ApplyRemove = func(path string) error {
+		if err := os.Chmod(f.targets, 0555); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(f.targets, 0755)
+		return os.Remove(path)
+	}
+	envelope, exit := a.Run(Request{Command: "storage.auto", ConfigPath: f.configDir})
+	if exit != contract.ExitPartial {
+		t.Fatal(exit, envelope.Errors)
+	}
+	result := autoResultOf(t, envelope)
+	for _, action := range result.Actions {
+		if action.Path == path && action.Result == "failed" && result.Summary.Failed == 1 {
+			return
+		}
+	}
+	t.Fatal(result.Actions)
+}
+
+func TestStickyAdmissionEnforcesEligibleFloor(t *testing.T) {
+	f := newApplyFixture(t)
+	a := f.mutatingApp()
+	provisionApplyLock(t)
+	a.planEffectiveUID = func() int { return os.Geteuid() + 1 }
+	if err := os.Chmod(f.targets, os.ModeSticky|0777); err != nil {
+		t.Fatal(err)
+	}
+	class := strings.Replace(classJSON(t, f.targets, "auto", 4), `"coverage":{`, `"coverage":{"min_eligible_items":1,`, 1)
+	writeCommittedStorageConfig(t, f, 500, `"targets":`+class)
+	for _, command := range []string{"storage.plan", "storage.auto"} {
+		envelope, exit := a.Run(Request{Command: command, ConfigPath: f.configDir})
+		if exit != contract.ExitRefusal || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "storage_class_not_plannable" {
+			t.Fatalf("%s exit=%d errors=%+v", command, exit, envelope.Errors)
+		}
+		report := envelope.Errors[0].Details["report"].(storageeval.Report)
+		if report.State != "drift" || report.EligibleCandidates != 0 || report.AdmissionRejections["sticky_directory_ownership"] != 4 {
+			t.Fatalf("%s report=%+v", command, report)
+		}
+		floors := 0
+		for _, assertion := range report.Assertions {
+			if assertion.Name == "min_eligible_items" {
+				floors++
+				if assertion.Status != "failed" || assertion.Actual != 0 || assertion.Expected != 1 {
+					t.Fatal(assertion)
+				}
+			}
+		}
+		if floors != 1 {
+			t.Fatal(report.Assertions)
+		}
+	}
+}

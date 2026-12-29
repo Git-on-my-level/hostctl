@@ -312,6 +312,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 	}
 	planning := projectStoragePlan(storageplan.BuildInput{
+		EffectiveUID:     a.planEffectiveUID,
 		MeasureDirectory: a.PlanMeasure,
 		HostID:           pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
 		HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure, Reports: reports,
@@ -322,6 +323,15 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	envelope.Warnings = append(envelope.Warnings, planning.RecoveryWarnings...)
 	if planning.Err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be projected", map[string]any{"error": planning.Err.Error()})
+	}
+	for name, report := range planning.Reports {
+		if rejected := report.AdmissionRejections[storageplan.StickyOwnership]; rejected > 0 {
+			item := eligibility[name]
+			item.Eligible, item.State = report.EligibleCandidates, report.State
+			item.BlockingReasons[storageplan.StickyOwnership] += rejected
+			limitBlockingReasons(item.BlockingReasons)
+			eligibility[name] = item
+		}
 	}
 	for name, report := range planning.Reports {
 		if report.State != "healthy" {
