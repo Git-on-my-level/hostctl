@@ -2,6 +2,8 @@ package app
 
 import (
 	"io"
+	"os"
+	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/contract"
 )
@@ -20,6 +22,11 @@ func (a *App) Main(args []string, stdout, stderr io.Writer) int {
 			_, _ = io.WriteString(stdout, text)
 			return contract.ExitOK
 		}
+	}
+	// One budget covers config resolution, lock waits and every continuation.
+	if request.Command == "storage.auto" {
+		deadline := storageAutoDeadline(3 * time.Hour)
+		defer deadline.Stop()
 	}
 	envelope, exit := a.Run(request)
 	expiryRetries := 0
@@ -85,4 +92,22 @@ func encodeFailure(stderr io.Writer, envelope contract.Envelope, err error) int 
 	exit := envelope.Fail(contract.ExitOperational, "output_encode_failed", "the command ran but its output could not be encoded", map[string]any{"error": err.Error()})
 	writeLine(stderr, contract.ErrorLineFor(envelope, exit).Marshal())
 	return exit
+}
+
+// A stalled filesystem call may never observe context cancellation. Exit the
+// process so the kernel releases the flock. Never race the mutator by closing
+// its lock or writing a completion from the timer goroutine. The next Begin
+// accounts for the interrupted run under that same lock.
+func storageAutoDeadline(limit time.Duration) *time.Timer {
+	return time.AfterFunc(limit, func() {
+		// Even the supervisor log may be on a stalled filesystem.
+		time.AfterFunc(time.Second, func() { os.Exit(contract.ExitPartial) })
+		writeLine(os.Stderr, contract.ErrorLine{
+			Code:      "storage_auto_deadline",
+			Message:   "storage auto interrupted at the " + limit.String() + " wall limit, mutations may be incomplete",
+			WriteSent: true,
+			Next:      "hostctl explain --code storage_auto_deadline",
+		}.Marshal())
+		os.Exit(contract.ExitPartial)
+	})
 }

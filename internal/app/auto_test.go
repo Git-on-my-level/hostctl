@@ -689,3 +689,60 @@ func TestStorageAutoMeasurementOverflowDefersOnlyOversizedSibling(t *testing.T) 
 		}
 	}
 }
+
+func TestStorageAutoDeadlineInterruptsLockedEvaluation(t *testing.T) {
+	// TestMain isolates each process. Share only this test's runtime.
+	home, child := os.LookupEnv("HOSTCTL_TEST_STALL_AUTO")
+	if !child {
+		home = t.TempDir()
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", home)
+	store, err := maintenance.ScopedStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child {
+		held, err := lock.AcquireExclusive("storage")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer held.Close()
+		if err := store.Begin(held, "stalled", "digest", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Phase(held, "stalled", "", "evaluate", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		storageAutoDeadline(20 * time.Millisecond)
+		select {}
+	}
+
+	provisionApplyLock(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStorageAutoDeadlineInterruptsLockedEvaluation$")
+	cmd.Env = append(os.Environ(), "HOSTCTL_TEST_STALL_AUTO="+home, "TMPDIR="+home)
+	output, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	var line contract.ErrorLine
+	if !errors.As(err, &exit) || exit.ExitCode() != contract.ExitPartial || json.Unmarshal(output, &line) != nil || line.Code != "storage_auto_deadline" || !line.WriteSent || line.Retryable {
+		t.Fatalf("deadline exit=%v output=%s", err, output)
+	}
+	held, err := lock.AcquireExclusive("storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	state, err := store.Read()
+	if err != nil || state.Last.Phase != "evaluate" || state.Last.Outcome != "running" {
+		t.Fatalf("lost unfinished evidence: %+v %v", state, err)
+	}
+	if err := store.Begin(held, "next", "digest", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	state, err = store.Read()
+	if err != nil || state.InterruptedRuns != 1 || state.ConsecutiveFailures != 1 {
+		t.Fatalf("interruption: %+v %v", state, err)
+	}
+}
