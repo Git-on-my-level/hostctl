@@ -367,6 +367,13 @@ Apply MUST re-probe and require (1) the stable digest still matches, (2) live
 probes are unexpired at apply time, (3) status remains satisfactory. Apply is
 not implemented in this milestone; this is the contract it will have to keep.
 
+Before applying planning quotas, `bounded_tree` MUST exclude a removal target
+whose immediate parent has the sticky bit set when the effective UID is
+nonzero and owns neither the parent nor the entry. Count these exclusions in
+the plan's class `admission_rejections.sticky_directory_ownership`. They consume
+no actions or deferred batch slots. Apply still rechecks planned targets and
+reports unexpected unlink failures as `failed`.
+
 Directory units are the default reclaim representation. An eligible directory
 candidate for `bounded_tree`, `worktree_artifacts`, and the tree half of
 `worktree_reclaim` MUST be planned as a single `remove_directory` action whose

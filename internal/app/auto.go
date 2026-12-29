@@ -312,6 +312,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 	}
 	planning := projectStoragePlan(storageplan.BuildInput{
+		EffectiveUID:     a.planEffectiveUID,
 		MeasureDirectory: a.PlanMeasure,
 		HostID:           pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
 		HostctlVersion: Version, Now: a.Now(), Source: source.Identity, Storage: storage, Capabilities: capabilities, Pressure: &pressure, Reports: reports,

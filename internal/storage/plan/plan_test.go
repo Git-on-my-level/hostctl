@@ -1033,3 +1033,64 @@ func TestPlanningTimeoutPreservesDefaultAndParentCancellation(t *testing.T) {
 		t.Fatalf("parent cancellation lost or partial artifact escaped: %+v %v", artifact, err)
 	}
 }
+
+func TestStickyOwnershipConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		uid, dir, entry uint32
+		want            bool
+	}{
+		{"root", 0, 10, 20, false},
+		{"directory owner", 10, 10, 20, false},
+		{"entry owner", 20, 10, 20, false},
+		{"foreign entry", 30, 10, 20, true},
+		{"directory and entry both root owned", 30, 0, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stickyOwnershipConflict(tc.uid, tc.dir, tc.entry); got != tc.want {
+				t.Fatalf("conflict=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStickyTargetsExcludedBeforeBatchLimit(t *testing.T) {
+	root := t.TempDir()
+	uid := os.Geteuid() + 1
+	var candidates []eval.Candidate
+	for _, name := range []string{"a", "b", "c"} {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		mode := os.FileMode(0777)
+		if name == "c" {
+			mode |= os.ModeSticky
+		}
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "file")
+		if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		candidates = append(candidates, eval.Candidate{Path: path, SizeBytes: 4})
+	}
+	storage := &config.Storage{Classes: map[string]config.Class{"files": {Eligibility: "auto", Handler: "bounded_tree"}}}
+	storage.Automatic.MaxItems = 1
+	storage.Automatic.MaxBytesGiB = 1
+	storage.Plans.MaxAgeMinutes = 30
+	source, digest := "/config", "sha256:"+strings.Repeat("a", 64)
+	reports := map[string]eval.Report{"files": {State: "healthy", Candidates: candidates, EligibleCandidates: 3, MatchedCandidates: 3}}
+	artifact, err := Build(BuildInput{EffectiveUID: func() int { return uid }, HostID: "linux:test", Now: time.Now(), Source: contract.Config{Source: &source, Digest: &digest}, Storage: storage, Reports: reports})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := PromoteBoundedBatch(artifact, storage, reports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.Batch == nil || batch.Batch.Classes["files"].DeferredCandidates != 1 || batch.ClassCounts["files"].AdmissionRejections["sticky_directory_ownership"] != 1 || len(batch.Actions) != 1 || batch.Actions[0].Path != candidates[0].Path {
+		t.Fatalf("batch=%+v counts=%+v actions=%+v", batch.Batch, batch.ClassCounts, batch.Actions)
+	}
+}

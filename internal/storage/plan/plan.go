@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -313,6 +315,8 @@ type Artifact struct {
 }
 
 type BuildInput struct {
+	// EffectiveUID supplies the planning identity in tests. Production uses os.Geteuid.
+	EffectiveUID func() int
 	// MeasureDirectory is a deterministic accounting test seam; production uses
 	// the bounded streaming measurement below. It never supplies a safety verdict.
 	MeasureDirectory func(context.Context, string) (int64, error)
@@ -355,6 +359,10 @@ func Build(input BuildInput) (Artifact, error) {
 func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 	if parent == nil {
 		parent = context.Background()
+	}
+	uid := os.Geteuid()
+	if input.EffectiveUID != nil {
+		uid = input.EffectiveUID()
 	}
 	measure := input.MeasureDirectory
 	if measure == nil {
@@ -480,6 +488,14 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 		classItems := 0
 		classBytes := int64(0)
 		orderedPaths := unique(paths)
+		if class.Handler == "bounded_tree" && uid != 0 {
+			counts := artifact.ClassCounts[className]
+			orderedPaths, err = filterStickyTargets(ctx, orderedPaths, candidatePaths, &report, &counts, uint32(uid))
+			if err != nil {
+				return Artifact{}, fmt.Errorf("class %s sticky ownership: %w", className, err)
+			}
+			artifact.ClassCounts[className] = counts
+		}
 		for pathIndex, path := range orderedPaths {
 			var actions []Action
 			var err error
@@ -824,6 +840,67 @@ func selectionSizesUsing(ctx context.Context, candidates []eval.Candidate, class
 		sizes[candidate.Path] = size
 	}
 	return sizes, nil
+}
+
+// Check whole removal targets before the first budget cutoff. Bounded batch
+// promotion counts every remaining report candidate as selected or deferred.
+func filterStickyTargets(ctx context.Context, paths []string, candidates map[string]struct{}, report *eval.Report, counts *ClassCounts, uid uint32) ([]string, error) {
+	skipped := map[string]bool{}
+	kept := paths[:0]
+	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		conflict, err := stickyConflict(path, uid)
+		// Leave disappeared targets to expansion's vanished-candidate accounting.
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if conflict {
+			skipped[path] = true
+			if _, ok := candidates[path]; ok {
+				counts.EligibleCandidates--
+				delete(candidates, path)
+			}
+			continue
+		}
+		kept = append(kept, path)
+	}
+	if len(skipped) > 0 {
+		counts.AdmissionRejections = maps.Clone(counts.AdmissionRejections)
+		if counts.AdmissionRejections == nil {
+			counts.AdmissionRejections = map[string]int{}
+		}
+		counts.AdmissionRejections["sticky_directory_ownership"] += len(skipped)
+		report.AdmissionRejections = counts.AdmissionRejections
+		report.Candidates = slices.DeleteFunc(slices.Clone(report.Candidates), func(c eval.Candidate) bool { return skipped[c.Path] })
+		report.EligibleCandidates = len(report.Candidates)
+	}
+	return kept, nil
+}
+
+func stickyConflict(path string, uid uint32) (bool, error) {
+	parent, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return false, err
+	}
+	if parent.Mode()&os.ModeSticky == 0 {
+		return false, nil
+	}
+	entry, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	dir, dirOK := parent.Sys().(*syscall.Stat_t)
+	stat, entryOK := entry.Sys().(*syscall.Stat_t)
+	if !dirOK || !entryOK {
+		return false, fmt.Errorf("ownership unavailable for %s", path)
+	}
+	return stickyOwnershipConflict(uid, dir.Uid, stat.Uid), nil
+}
+
+func stickyOwnershipConflict(uid, dirOwner, entryOwner uint32) bool {
+	return uid != 0 && uid != dirOwner && uid != entryOwner
 }
 
 func expandRootContextUsing(ctx context.Context, class, root string, report *eval.Report, measure func(context.Context, string) (int64, error)) ([]Action, error) {
