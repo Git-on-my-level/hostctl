@@ -1848,6 +1848,11 @@
       "meaning": "The exclusive storage lock stayed held past storage auto's bounded wait, so this run skipped without cleanup. The skip is recorded in the admission receipt with how long it waited and the holder mode; it never refreshes maintenance freshness.",
       "remediation": "One contended run is a normal race. If it repeats, find what holds the storage lock for minutes at the auto cadence (a long per-class storage apply, storage judge, or another reader) and move or shorten it; storage doctor reports storage_auto_lock_starved when the streak persists."
     },
+    "storage_auto_deadline": {
+      "kind": "error",
+      "meaning": "Storage auto exceeded the three-hour process deadline across all batches. Mutation may be incomplete.",
+      "remediation": "Inspect the last maintenance phase and operational journal before retrying. The next start in the same scope counts an unfinished run as interrupted."
+    },
     "storage_auto_lock_starved": {
       "kind": "finding",
       "meaning": "Unscoped storage auto has recorded consecutive storage-lock contention skips at or above the threshold since its last admission. Critical while unattended auto is prescribed and the newest skip is inside the freshness window (cleanup is not running even though each skip exited 0); information otherwise (stale or unscheduled evidence).",

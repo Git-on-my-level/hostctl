@@ -4154,6 +4154,14 @@ maintenance success. Current freshness is 26 hours. Bounds on subprocess output,
 time and directory measurement fail closed, but no universal hard wall-clock or
 kernel-I/O-preemption guarantee is made.
 
+The `storage auto` CLI has a three-hour process deadline across all batches,
+including retries and scoped runs. On expiry it attempts a `storage_auto_deadline`
+JSON error line on stderr (also in verbose mode) and exits 3 because mutation
+may be incomplete. A blocked diagnostic gets at most one second of grace.
+Process exit releases the kernel lock. Any unfinished maintenance record retains
+its last phase. The next start in that scope counts it in `interrupted_runs`.
+The deadline does not guarantee preemption of uninterruptible kernel I/O.
+
 A bounded-progress `partial` run with at least one applied action and a positive
 observed free-space delta is healthy for maintenance scheduling while its known
 backlog remains. It stays visibly `partial` and retains the backlog evidence;
