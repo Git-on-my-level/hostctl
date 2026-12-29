@@ -21,6 +21,7 @@ import (
 	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
+	"github.com/Git-on-my-level/hostctl/internal/testhome"
 )
 
 const autoResultID = "hostctl/storage-auto-result/1.0"
@@ -691,13 +692,28 @@ func TestStorageAutoMeasurementOverflowDefersOnlyOversizedSibling(t *testing.T) 
 }
 
 func TestStorageAutoDeadlineInterruptsLockedEvaluation(t *testing.T) {
-	// TestMain isolates each process. Share only this test's runtime.
-	home, child := os.LookupEnv("HOSTCTL_TEST_STALL_AUTO")
-	if !child {
-		home = t.TempDir()
+	// Only reuse a home validated by TestMain. The child signal never
+	// supplies a filesystem path for the test to write to.
+	home := os.Getenv(testhome.Marker)
+	if home == "" || home != os.Getenv("HOME") {
+		t.Fatal("missing isolated test home")
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_STATE_HOME", home)
+	child := os.Getenv("HOSTCTL_TEST_STALL_AUTO") == home
+	if !child {
+		// Give each invocation fresh maintenance counters, even with -count.
+		dir, err := os.MkdirTemp(home, testhome.Prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Error(err)
+			}
+		})
+		home = dir
+		t.Setenv("HOME", home)
+		t.Setenv(testhome.Marker, home)
+	}
 	store, err := maintenance.ScopedStore("")
 	if err != nil {
 		t.Fatal(err)
@@ -722,7 +738,7 @@ func TestStorageAutoDeadlineInterruptsLockedEvaluation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStorageAutoDeadlineInterruptsLockedEvaluation$")
-	cmd.Env = append(os.Environ(), "HOSTCTL_TEST_STALL_AUTO="+home, "TMPDIR="+home)
+	cmd.Env = append(os.Environ(), "HOSTCTL_TEST_STALL_AUTO="+home)
 	output, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	var line contract.ErrorLine
