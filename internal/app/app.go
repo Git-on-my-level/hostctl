@@ -846,6 +846,10 @@ func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[strin
 		input.Recoveries, projection.RecoveryWarnings = recoveryTargets(input.Storage, input.Now)
 	}
 	artifact, err := storageplan.Build(input)
+	if errors.Is(err, storageplan.ErrAdmissionCoverage) {
+		// Surface the updated class report through the usual coverage refusal.
+		return projection
+	}
 	projection.Artifact, projection.Err = artifact, err
 	if err != nil {
 		return projection

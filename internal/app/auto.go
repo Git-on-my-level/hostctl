@@ -325,6 +325,15 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, envelope.Fail(contract.ExitOperational, "storage_plan_failed", "a frozen storage plan could not be projected", map[string]any{"error": planning.Err.Error()})
 	}
 	for name, report := range planning.Reports {
+		if rejected := report.AdmissionRejections[storageplan.StickyOwnership]; rejected > 0 {
+			item := eligibility[name]
+			item.Eligible, item.State = report.EligibleCandidates, report.State
+			item.BlockingReasons[storageplan.StickyOwnership] += rejected
+			limitBlockingReasons(item.BlockingReasons)
+			eligibility[name] = item
+		}
+	}
+	for name, report := range planning.Reports {
 		if report.State != "healthy" {
 			return envelope, envelope.Fail(contract.ExitRefusal, "storage_class_not_plannable", "class evaluation did not satisfy its coverage and safety contract", unplannableClassDetails(name, report))
 		}

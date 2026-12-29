@@ -732,6 +732,9 @@ func TestStorageAutoStickyExclusionsRestoreFreshness(t *testing.T) {
 	result := autoResultOf(t, envelope)
 	assertAutoResultMatchesSchema(t, result)
 	counts := result.Plan.ClassCounts["targets"]
+	if item := result.Eligibility["targets"]; item.Eligible != 0 || item.BlockingReasons["sticky_directory_ownership"] != 4 {
+		t.Fatalf("eligibility=%+v", item)
+	}
 	if counts.AdmissionRejections["sticky_directory_ownership"] != 4 || counts.EligibleCandidates != 0 || len(result.Plan.Actions) != 0 || len(result.Actions) != 0 {
 		t.Fatalf("counts=%+v actions=%+v", counts, result.Actions)
 	}
@@ -773,4 +776,38 @@ func TestStorageAutoUnexpectedUnlinkFailure(t *testing.T) {
 		}
 	}
 	t.Fatal(result.Actions)
+}
+
+func TestStickyAdmissionEnforcesEligibleFloor(t *testing.T) {
+	f := newApplyFixture(t)
+	a := f.mutatingApp()
+	provisionApplyLock(t)
+	a.planEffectiveUID = func() int { return os.Geteuid() + 1 }
+	if err := os.Chmod(f.targets, os.ModeSticky|0777); err != nil {
+		t.Fatal(err)
+	}
+	class := strings.Replace(classJSON(t, f.targets, "auto", 4), `"coverage":{`, `"coverage":{"min_eligible_items":1,`, 1)
+	writeCommittedStorageConfig(t, f, 500, `"targets":`+class)
+	for _, command := range []string{"storage.plan", "storage.auto"} {
+		envelope, exit := a.Run(Request{Command: command, ConfigPath: f.configDir})
+		if exit != contract.ExitRefusal || len(envelope.Errors) != 1 || envelope.Errors[0].Code != "storage_class_not_plannable" {
+			t.Fatalf("%s exit=%d errors=%+v", command, exit, envelope.Errors)
+		}
+		report := envelope.Errors[0].Details["report"].(storageeval.Report)
+		if report.State != "drift" || report.EligibleCandidates != 0 || report.AdmissionRejections["sticky_directory_ownership"] != 4 {
+			t.Fatalf("%s report=%+v", command, report)
+		}
+		floors := 0
+		for _, assertion := range report.Assertions {
+			if assertion.Name == "min_eligible_items" {
+				floors++
+				if assertion.Status != "failed" || assertion.Actual != 0 || assertion.Expected != 1 {
+					t.Fatal(assertion)
+				}
+			}
+		}
+		if floors != 1 {
+			t.Fatal(report.Assertions)
+		}
+	}
 }

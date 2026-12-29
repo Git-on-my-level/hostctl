@@ -2520,9 +2520,19 @@ func coverageAssertions(class config.Class, now time.Time, report *Report) {
 	} else {
 		addAssertion(report, "min_matched_items", class.Coverage.MinMatchedItems, report.MatchedCandidates)
 	}
-	if class.Coverage.MinEligibleItems > 0 {
-		addAssertion(report, "min_eligible_items", class.Coverage.MinEligibleItems, report.EligibleCandidates)
+	report.CheckEligibleFloor(class.Coverage.MinEligibleItems)
+}
+
+// CheckEligibleFloor replaces the original assertion when plan admission
+// narrows the evaluated set. Keep the supplied evaluation's slice unchanged.
+func (report *Report) CheckEligibleFloor(minimum int) {
+	if minimum <= 0 {
+		return
 	}
+	if i := slices.IndexFunc(report.Assertions, func(a Assertion) bool { return a.Name == "min_eligible_items" }); i >= 0 {
+		report.Assertions = slices.Delete(slices.Clone(report.Assertions), i, i+1)
+	}
+	addAssertion(report, "min_eligible_items", minimum, report.EligibleCandidates)
 }
 
 func addAssertion(report *Report, name string, expected, actual any) {

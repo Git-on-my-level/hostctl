@@ -28,6 +28,11 @@ import (
 
 const SchemaVersion = "2.0"
 
+const StickyOwnership = "sticky_directory_ownership"
+
+// ErrAdmissionCoverage leaves the failed assertion in BuildInput.Reports.
+var ErrAdmissionCoverage = errors.New("plan admission failed class coverage")
+
 // CandidateMeasurementOverflow defers an unknown-size directory unit without
 // blocking a bounded batch of completely measured siblings. A unit is of
 // unknown size when its walk overflows the entry limit or its own measurement
@@ -494,6 +499,13 @@ func BuildContext(parent context.Context, input BuildInput) (Artifact, error) {
 			if err != nil {
 				return Artifact{}, fmt.Errorf("class %s sticky ownership: %w", className, err)
 			}
+			if report.EligibleCandidates != input.Reports[className].EligibleCandidates {
+				report.CheckEligibleFloor(class.Coverage.MinEligibleItems)
+				if report.State == "drift" {
+					input.Reports[className] = report
+					return Artifact{}, fmt.Errorf("class %s: %w", className, ErrAdmissionCoverage)
+				}
+			}
 			artifact.ClassCounts[className] = counts
 		}
 		for pathIndex, path := range orderedPaths {
@@ -871,7 +883,7 @@ func filterStickyTargets(ctx context.Context, paths []string, candidates map[str
 		if counts.AdmissionRejections == nil {
 			counts.AdmissionRejections = map[string]int{}
 		}
-		counts.AdmissionRejections["sticky_directory_ownership"] += len(skipped)
+		counts.AdmissionRejections[StickyOwnership] += len(skipped)
 		report.AdmissionRejections = counts.AdmissionRejections
 		report.Candidates = slices.DeleteFunc(slices.Clone(report.Candidates), func(c eval.Candidate) bool { return skipped[c.Path] })
 		report.EligibleCandidates = len(report.Candidates)
