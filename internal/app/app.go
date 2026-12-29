@@ -31,6 +31,7 @@ import (
 	"github.com/Git-on-my-level/hostctl/internal/services"
 	serviceconfig "github.com/Git-on-my-level/hostctl/internal/services/config"
 	"github.com/Git-on-my-level/hostctl/internal/services/procfact"
+	"github.com/Git-on-my-level/hostctl/internal/storage/darwinapfs"
 	storageeval "github.com/Git-on-my-level/hostctl/internal/storage/eval"
 	"github.com/Git-on-my-level/hostctl/internal/storage/model"
 	storageplan "github.com/Git-on-my-level/hostctl/internal/storage/plan"
@@ -810,9 +811,13 @@ type storagePlanningProjection struct {
 // class's own plan budget, then projects the artifact's candidate-root and
 // literal-action plan counts back into the doctor reports.
 func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[string]review.Document, adapters ...StorageAdapter) storagePlanningProjection {
+	return projectStoragePlanContext(context.Background(), input, acknowledgements, adapters...)
+}
+
+func projectStoragePlanContext(ctx context.Context, input storageplan.BuildInput, acknowledgements map[string]review.Document, adapters ...StorageAdapter) storagePlanningProjection {
 	reports := input.Reports
 	if reports == nil {
-		reports = evaluateClassesContext(context.Background(), input.Storage, input.Now, input.Pressure, adapters...)
+		reports = evaluateClassesContext(ctx, input.Storage, input.Now, input.Pressure, adapters...)
 	} else {
 		// Auto already completed class evaluation under its storage lock.
 		// Freeze that observation rather than traversing the forest twice.
@@ -845,7 +850,7 @@ func projectStoragePlan(input storageplan.BuildInput, acknowledgements map[strin
 	if input.Recoveries == nil {
 		input.Recoveries, projection.RecoveryWarnings = recoveryTargets(input.Storage, input.Now)
 	}
-	artifact, err := storageplan.Build(input)
+	artifact, err := storageplan.BuildContext(ctx, input)
 	if errors.Is(err, storageplan.ErrAdmissionCoverage) {
 		// Surface the updated class report through the usual coverage refusal.
 		return projection
@@ -1245,6 +1250,13 @@ func classEvaluationWorkers(storage *config.Storage) int {
 	return defaultClassEvaluationWorkers
 }
 
+func storageProbeBatch(adapter StorageAdapter) StorageAdapter {
+	if native, ok := adapter.(*darwinapfs.Adapter); ok {
+		return native.WithOpenHandleBatch()
+	}
+	return adapter
+}
+
 func evaluateClassesContext(parent context.Context, storage *config.Storage, now time.Time, pressure *storageeval.PressureEvidence, adapters ...StorageAdapter) map[string]storageeval.Report {
 	if storage == nil {
 		return map[string]storageeval.Report{}
@@ -1276,8 +1288,9 @@ func evaluateClassesContext(parent context.Context, storage *config.Storage, now
 	var ignoredGate storageeval.WorktreeIgnoredContentGate
 	var activityGate storageeval.WorktreeActivityGate
 	if len(adapters) != 0 {
+		adapter := storageProbeBatch(adapters[0])
 		activityGate = func(ctx context.Context, path string) (bool, string) {
-			verdict := ephemeralWorktreeActivity(ctx, adapters[0], path, "")
+			verdict := ephemeralWorktreeActivity(ctx, adapter, path, "")
 			return verdict.safe, verdict.reason
 		}
 		if prober, supported := adapters[0].(StorageGeneratedFixtureProber); supported {

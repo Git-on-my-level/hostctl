@@ -589,7 +589,12 @@ func evaluateContextWithGates(parent context.Context, name string, class config.
 				// huge root hide every healthy sibling on every run. Depth
 				// overflow still refuses the class, and judged evaluation
 				// still stops on report.Truncated.
-				rr.Status, report.Truncated = "truncated", true
+				report.Truncated = true
+				// Auto reports presence separately from discovery coverage.
+				// Its root schema carries the limit in Budget and DiscoveryComplete.
+				if scheduleFrom(parent) == nil {
+					rr.Status = "truncated"
+				}
 			} else {
 				rr.Status, report.State = "indeterminate", "indeterminate"
 			}

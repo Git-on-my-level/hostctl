@@ -286,3 +286,65 @@ func Measure(ctx context.Context, path string, maxEntries int) (int64, error) {
 	})
 	return total, err
 }
+
+// ReadFlatBatch reads at most limit direct children plus one lookahead. A
+// directory position is a scheduling hint only. Entries can move between
+// passes, so wrap at EOF and never infer complete coverage from a later page.
+// Recursive walks and measurements must use Walk instead.
+func ReadFlatBatch(ctx context.Context, path string, skip, limit int) ([]fs.DirEntry, int, error) {
+	if limit <= 0 || limit > MaxEntries || skip < 0 {
+		return nil, 0, ErrLimit
+	}
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	dir := os.NewFile(uintptr(fd), path)
+	defer dir.Close()
+	// Portable directory streams cannot seek by entry number. Discard only
+	// names in small chunks under the caller's discovery deadline.
+	var omitted string
+	for left := skip; left > 0; {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		names, err := dir.Readdirnames(min(left, 128))
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		omitted = names[0]
+		left -= len(names)
+	}
+	var entries []fs.DirEntry
+	for len(entries) <= limit {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		batch, err := dir.ReadDir(min(128, limit+1-len(entries)))
+		entries = append(entries, batch...)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	if skip > 0 && len(entries) == 0 {
+		// The previous batch drained the tail. Recheck from the beginning.
+		return ReadFlatBatch(ctx, path, 0, limit)
+	}
+	next := 0
+	if len(entries) > limit {
+		omitted = entries[limit].Name()
+		entries = entries[:limit]
+		next = skip + limit
+	}
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	if omitted != "" {
+		return entries, next, &LimitError{Kind: "entries", Limit: limit, Consumed: limit + 1, TraversalUnit: path, StoppedPath: filepath.Join(path, omitted)}
+	}
+	return entries, 0, nil
+}

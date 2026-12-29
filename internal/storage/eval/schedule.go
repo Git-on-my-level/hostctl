@@ -23,6 +23,7 @@ type Schedule struct {
 	Window           int
 	Discovery        map[string]*DiscoveryQueue
 	DiscoveryLimited bool
+	flatLimited      bool
 	Deferred         bool
 	// Reader bound is configured before workers start. Group results are
 	// published under mu and read only after the corresponding group job joins.
@@ -154,6 +155,9 @@ func (s *Schedule) MarkDiscoveryLimited() {
 func (s *Schedule) LimitReason(ctx context.Context) string {
 	if ctx.Err() != nil {
 		return "whole-run evaluation window exhausted; next run resumes from the persisted cursor"
+	}
+	if s.flatLimited {
+		return "flat directory discovery reached the entry limit; remaining entries deferred to a later pass"
 	}
 	if s.DiscoveryLimited {
 		return "class discovery budget exhausted; next run resumes from the persisted cursor"

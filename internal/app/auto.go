@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/config"
 	"github.com/Git-on-my-level/hostctl/internal/contract"
@@ -57,6 +58,36 @@ type autoCapabilityEvidence struct {
 	ProbedAt    string                         `json:"probed_at"`
 	ValidUntil  string                         `json:"valid_until"`
 	Constraints map[string]contract.Constraint `json:"constraints"`
+}
+
+// A kernel filesystem call can outlive every cooperative deadline. Keep the
+// watchdog independent of the storage lock, the journal and the run's clock.
+// Hard exit leaves the begun maintenance record and journal intact for recovery.
+func startAutoWatchdog(timeout, grace time.Duration, exit func(int)) (context.Context, func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	finished := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-ctx.Done()
+		if ctx.Err() != context.DeadlineExceeded {
+			return
+		}
+		timer := time.NewTimer(grace)
+		defer timer.Stop()
+		// Even stderr may be stalled. Never put its write on the exit path.
+		go fmt.Fprintln(os.Stderr, "storage auto exceeded its wall-clock deadline; forcing exit if shutdown stalls")
+		select {
+		case <-finished:
+		case <-timer.C:
+			exit(contract.ExitOperational)
+		}
+	}()
+	return ctx, func() {
+		close(finished)
+		cancel()
+		<-stopped
+	}
 }
 
 func (a *App) runStorageAuto(request Request, source config.Source, envelope contract.Envelope) (returned contract.Envelope, returnExit int) {
@@ -179,6 +210,8 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		return envelope, envelope.Fail(contract.ExitRefusal, "apply_lock_unavailable", lockMessage, map[string]any{"error": err.Error(), "path": path})
 	}
 	admissionOutcome = "admitted"
+	runCtx, stopWatchdog := startAutoWatchdog(automaticEvaluationTimeout(storage)+10*time.Minute, 15*time.Second, os.Exit)
+	defer stopWatchdog() // disarm only after the storage lock has been released
 	defer func() {
 		// This is registered before the completion recorder, so completion is
 		// durable first. Scoped runs also report the actual released lock state.
@@ -273,7 +306,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		empty.Classes = map[string]config.Class{}
 		storage = &empty
 	} else {
-		evalCtx, cancelEval := context.WithTimeout(context.Background(), automaticEvaluationTimeout(storage))
+		evalCtx, cancelEval := context.WithTimeout(runCtx, automaticEvaluationTimeout(storage))
 		defer cancelEval()
 		if err := phase("evaluate"); err != nil {
 			return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
@@ -311,7 +344,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 	if err := phase("plan"); err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 	}
-	planning := projectStoragePlan(storageplan.BuildInput{
+	planning := projectStoragePlanContext(runCtx, storageplan.BuildInput{
 		EffectiveUID:     a.planEffectiveUID,
 		MeasureDirectory: a.PlanMeasure,
 		HostID:           pointerValue(envelope.Host.ID), AdapterID: observation.AdapterID, AdapterVersion: observation.AdapterVersion,
@@ -354,6 +387,9 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		envelope.Limits = contract.Limits{Limited: true, Reason: &reason}
 	}
 
+	if runCtx.Err() != nil {
+		return envelope, envelope.Fail(contract.ExitOperational, "apply_operation_timeout", "storage auto exceeded its wall-clock deadline before apply", nil)
+	}
 	if err := phase("apply"); err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "maintenance_state_unavailable", "maintenance phase could not be recorded", nil)
 	}
@@ -363,7 +399,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 		// plan deliberately names no evaluated classes and can authorize no act.
 		applyRequest.Class = ""
 	}
-	envelope, exit := a.applyStorageArtifact(storageApplyInput{Request: applyRequest, Source: source, Envelope: envelope, Artifact: planning.Artifact, Caller: automaticStorageApply{ClassLock: held}})
+	envelope, exit := a.applyStorageArtifact(storageApplyInput{Context: runCtx, Request: applyRequest, Source: source, Envelope: envelope, Artifact: planning.Artifact, Caller: automaticStorageApply{ClassLock: held}})
 	result := autoResultFrom(planning.Artifact, envelope.Result, capabilities)
 	result.TargetFreeBytes = gibBytes(source.Storage.Headroom.TargetFreeGiB)
 	result.GoalFreeBytes = goalFreeBytes
@@ -377,7 +413,7 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 			}
 		}
 	}
-	if !result.DryRun && (exit == contract.ExitOK || exit == contract.ExitPartial) && !result.MutationUncertain {
+	if runCtx.Err() == nil && !result.DryRun && (exit == contract.ExitOK || exit == contract.ExitPartial) && !result.MutationUncertain {
 		var pinWarnings []contract.Message
 		result.PinRetention, pinWarnings = prunePrescribedPins(source.Storage, a.Now())
 		envelope.Warnings = append(envelope.Warnings, pinWarnings...)

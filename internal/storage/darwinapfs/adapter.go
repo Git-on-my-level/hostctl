@@ -36,6 +36,7 @@ type Observation = model.Observation
 type Growth = model.Growth
 
 type Adapter struct {
+	snapshot       *openSnapshot
 	Runner         Runner
 	ApplyRunner    ApplyProbeRunner
 	ApplyToolProbe func(context.Context, string) error

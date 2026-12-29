@@ -387,6 +387,7 @@ func (a *App) runMutatingStorageApply(request Request, source config.Source, env
 
 // storageApplyInput is one mutating apply of a decoded plan artifact.
 type storageApplyInput struct {
+	Context  context.Context
 	Request  Request
 	Source   config.Source
 	Envelope contract.Envelope
@@ -427,6 +428,9 @@ func (automaticStorageApply) storageApplyCaller() {}
 // re-checks, gates (candidateSafetyVerdict), journals and removes each action,
 // and the final classification (storageApplyExit, finishMutatingApply).
 func (a *App) applyStorageArtifact(input storageApplyInput) (contract.Envelope, int) {
+	batch := *a
+	batch.Storage = storageProbeBatch(a.Storage)
+	a = &batch
 	request, source, envelope, artifact := input.Request, input.Source, input.Envelope, input.Artifact
 	// origin, automatic and held are the caller's facts as the phases read
 	// them. held is the lock auto already holds, or nil until apply takes it.
@@ -474,7 +478,7 @@ func (a *App) applyStorageArtifact(input storageApplyInput) (contract.Envelope, 
 	if applyRemaining < 0 {
 		applyRemaining = 0
 	}
-	applyParent, cancelApply := context.WithTimeout(context.Background(), applyRemaining)
+	applyParent, cancelApply := applyDeadlineContext(input.Context, applyRemaining)
 	defer cancelApply()
 	// A directory unit is one remove_directory action whose path is the
 	// candidate root and which stands for the whole tree beneath it. Apply may

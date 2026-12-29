@@ -765,6 +765,14 @@ func (a *Adapter) probeOpenHandlesWithContext(ctx context.Context, path string, 
 		if emptyErr == nil && empty {
 			args = append(args, "--", path)
 		} else {
+			if emptyErr == nil && a.snapshot != nil && a.processClaims != nil {
+				if present, known := a.snapshot.lookup(ctx, a.ApplyRunner, path); known {
+					if present {
+						return unsafeApply("open_handle_present", "lsof reported an open handle at or below the exact target")
+					}
+					return a.checkProcessClaims(ctx, path)
+				}
+			}
 			args = append(args, "+D", path)
 		}
 	} else {
@@ -797,22 +805,29 @@ func (a *Adapter) probeOpenHandlesWithContext(ctx context.Context, path string, 
 		}
 		return unsafeApply("open_handle_present", "lsof reported an open handle at or below the exact target")
 	case out.ExitCode == 1 && len(out.Stdout) == 0:
-		if a.processClaims != nil {
-			claimed, err := a.processClaims(ctx, path)
-			if err != nil {
-				if ctx.Err() != nil {
-					return unsafeApply("open_handle_probe_timeout", "process metadata inspection exceeded the open-handle deadline")
-				}
-				return unsafeApply("open_handle_probe_failed", err.Error())
-			}
-			if claimed {
-				return unsafeApply("open_handle_present", "a process working directory or explicit build target is at or below the exact target")
-			}
-		}
-		return model.ApplySafety{Safe: true, Code: "open_handle_probe_clear", Detail: "lsof completed with no open handle"}
+		return a.checkProcessClaims(ctx, path)
 	default:
 		return unsafeApply("open_handle_probe_ambiguous", fmt.Sprintf("lsof returned exit %d with an unexpected output shape", out.ExitCode))
 	}
+}
+
+func (a *Adapter) checkProcessClaims(ctx context.Context, path string) model.ApplySafety {
+	if a.processClaims != nil {
+		claimed, err := a.processClaims(ctx, path)
+		if err != nil {
+			if ctx.Err() != nil {
+				return unsafeApply("open_handle_probe_timeout", "process metadata inspection exceeded the open-handle deadline")
+			}
+			return unsafeApply("open_handle_probe_failed", err.Error())
+		}
+		if claimed {
+			return unsafeApply("open_handle_present", "a process working directory or explicit build target is at or below the exact target")
+		}
+	}
+	if ctx.Err() != nil {
+		return unsafeApply("open_handle_probe_timeout", "open-handle inspection exceeded its deadline")
+	}
+	return model.ApplySafety{Safe: true, Code: "open_handle_probe_clear", Detail: "lsof completed with no open handle"}
 }
 
 func gitExit128Failure(verdict model.ApplySafety) bool {
