@@ -24,18 +24,42 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  build-darwin:
+  resolve:
     if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.ref.outputs.tag }}
+      sha: ${{ steps.ref.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+      - id: ref
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid release tag format: $TAG (expected vX.Y.Z)"
+            exit 1
+          fi
+          SHA="$(git rev-parse HEAD^{commit})"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Resolved $TAG -> $SHA"
+
+  build-darwin:
+    needs: [resolve]
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.resolve.outputs.sha }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -68,8 +92,8 @@ jobs:
           rm -f "$P12_PATH"
       - name: Build and sign darwin/arm64 release
         env:
-          VERSION: ${{ inputs.tag || github.ref_name }}
-          BUILD_REVISION: ${{ github.sha }}
+          VERSION: ${{ needs.resolve.outputs.tag }}
+          BUILD_REVISION: ${{ needs.resolve.outputs.sha }}
           BUILD_MODIFIED: "false"
           DARWIN_ARCH: arm64
           CODESIGN_IDENTIFIER: dev.hostctl.hostctl
@@ -90,20 +114,20 @@ jobs:
           if-no-files-found: error
 
   build-linux:
-    if: ${{ !github.event.repository.private }}
+    needs: [resolve]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.resolve.outputs.sha }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build linux/amd64 release
         env:
-          VERSION: ${{ inputs.tag || github.ref_name }}
-          BUILD_REVISION: ${{ github.sha }}
+          VERSION: ${{ needs.resolve.outputs.tag }}
+          BUILD_REVISION: ${{ needs.resolve.outputs.sha }}
           BUILD_MODIFIED: "false"
         run: |
           make release-linux VERSION="$VERSION" BUILD_REVISION="$BUILD_REVISION" BUILD_MODIFIED="$BUILD_MODIFIED"
@@ -114,7 +138,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build-darwin, build-linux]
+    needs: [resolve, build-darwin, build-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -125,8 +149,8 @@ jobs:
       - name: Compute SHA256SUMS and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag || github.ref_name }}
-          SHA: ${{ github.sha }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           cd dist
           sha256sum hostctl_*_darwin_arm64 hostctl_*_linux_amd64 > SHA256SUMS
