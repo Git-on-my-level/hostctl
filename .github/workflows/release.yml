@@ -1,0 +1,141 @@
+# Automated signed tag releases for hostctl (darwin/arm64 + linux/amd64).
+# Triggered on pushing a v* tag (or manual workflow_dispatch).
+#
+# Required repository secrets for Developer ID signing on macos-latest:
+#   - APPLE_DEVELOPER_ID_P12_BASE64: base64-encoded .p12 containing the
+#     "Developer ID Application" identity (team JVMXE5G542).
+#   - APPLE_DEVELOPER_ID_P12_PASSWORD: password protecting the .p12 bundle.
+#
+# Until those secrets are configured, local releases can still be cut on the
+# designated release-publisher Mac (`make release && gh release create ...`).
+name: Release
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.5.37)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-darwin:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check signing secrets
+        env:
+          P12_B64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          P12_PASS: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          if [ -z "$P12_B64" ] || [ -z "$P12_PASS" ]; then
+            echo "::error::APPLE_DEVELOPER_ID_P12_BASE64 and APPLE_DEVELOPER_ID_P12_PASSWORD must be configured for signed CI releases."
+            exit 1
+          fi
+      - name: Import Developer ID certificate into ephemeral keychain
+        env:
+          P12_B64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          P12_PASS: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          KC_PATH="$RUNNER_TEMP/hostctl-signing.keychain-db"
+          KC_PASS="$(openssl rand -hex 24)"
+          echo "KC_PATH=$KC_PATH" >> "$GITHUB_ENV"
+          echo "::add-mask::$KC_PASS"
+          P12_PATH="$RUNNER_TEMP/devid.p12"
+          printf '%s' "$P12_B64" | base64 --decode > "$P12_PATH"
+          security create-keychain -p "$KC_PASS" "$KC_PATH"
+          security set-keychain-settings -lut 21600 "$KC_PATH"
+          security unlock-keychain -p "$KC_PASS" "$KC_PATH"
+          security import "$P12_PATH" -P "$P12_PASS" -A -t cert -f pkcs12 -k "$KC_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH"
+          security list-keychains -d user -s "$KC_PATH" login.keychain-db
+          rm -f "$P12_PATH"
+      - name: Build and sign darwin/arm64 release
+        env:
+          VERSION: ${{ inputs.tag || github.ref_name }}
+          BUILD_REVISION: ${{ github.sha }}
+          BUILD_MODIFIED: "false"
+          DARWIN_ARCH: arm64
+          CODESIGN_IDENTIFIER: dev.hostctl.hostctl
+          CODESIGN_IDENTITY: auto
+        run: |
+          make release-darwin VERSION="$VERSION" BUILD_REVISION="$BUILD_REVISION" BUILD_MODIFIED="$BUILD_MODIFIED" DARWIN_ARCH="$DARWIN_ARCH"
+      - name: Cleanup ephemeral keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/devid.p12"
+          if [ -n "${KC_PATH:-}" ] && [ -f "$KC_PATH" ]; then
+            security delete-keychain "$KC_PATH" || rm -f "$KC_PATH"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hostctl-darwin-arm64
+          path: dist/hostctl_*_darwin_arm64
+          if-no-files-found: error
+
+  build-linux:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build linux/amd64 release
+        env:
+          VERSION: ${{ inputs.tag || github.ref_name }}
+          BUILD_REVISION: ${{ github.sha }}
+          BUILD_MODIFIED: "false"
+        run: |
+          make release-linux VERSION="$VERSION" BUILD_REVISION="$BUILD_REVISION" BUILD_MODIFIED="$BUILD_MODIFIED"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hostctl-linux-amd64
+          path: dist/hostctl_*_linux_amd64
+          if-no-files-found: error
+
+  publish:
+    needs: [build-darwin, build-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Compute SHA256SUMS and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          cd dist
+          sha256sum hostctl_*_darwin_arm64 hostctl_*_linux_amd64 > SHA256SUMS
+          cat SHA256SUMS
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" hostctl_*_darwin_arm64 hostctl_*_linux_amd64 SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" hostctl_*_darwin_arm64 hostctl_*_linux_amd64 SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" \
+              --notes "Developer ID signed Darwin arm64 + Linux amd64 release from ${SHA}."
+          fi
