@@ -125,6 +125,9 @@ func TestUpdateRecoversLegacyInterruptedActivationWithoutJournal(t *testing.T) {
 	to := advanceRemote(t, remote, "next")
 	fetchReviewed(t, paths, to)
 	git(t, paths.Checkout, "checkout", to, "--", ".")
+	if head := refValue(t, paths.Checkout, "HEAD"); head != from {
+		t.Fatalf("fixture moved HEAD to %s want %s", head, from)
+	}
 	headLock := writeGitLock(t, paths.Checkout, "HEAD.lock", staleGitLockAge+time.Minute)
 
 	updated, err := Update(paths, now.Add(2*time.Hour))
