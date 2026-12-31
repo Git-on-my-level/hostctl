@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestConfigSourceDerivedArgvIsEnrolledUpdateOnly(t *testing.T) {
 					t.Fatalf("derived unit contains %q:\n%s", forbidden, joined)
 				}
 			}
-			if !strings.Contains(joined, "120") {
+			if !strings.Contains(joined, strconv.Itoa(ConfigSourceTimeoutSeconds)) {
 				t.Fatal("derived unit omitted the finite timeout")
 			}
 			if strings.Contains(joined, "dev.hostctl.storage-auto") || strings.Contains(joined, "hostctl-storage-auto") {
