@@ -362,7 +362,7 @@ func activationContent(ctx context.Context, checkout string, journal activationJ
 // (exists=false, nil); lookup errors and non-blob entries are errors so
 // recovery never mistakes an unverified path for a deletion.
 func blobAt(ctx context.Context, checkout, commit, path string) (string, bool, error) {
-	out, err := gitCombined(ctx, checkout, "ls-tree", "-z", "--full-tree", commit, "--", path)
+	out, err := gitCombined(ctx, checkout, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", path)
 	if err != nil {
 		return "", false, err
 	}
