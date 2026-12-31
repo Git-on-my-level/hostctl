@@ -179,6 +179,34 @@ func TestUpdateRefusesHumanEditOnActivationPath(t *testing.T) {
 	}
 }
 
+func TestUpdateRefusesTruncatedActivationPath(t *testing.T) {
+	now := time.Date(2026, 12, 31, 8, 0, 0, 0, time.UTC)
+	remote := newRemote(t, "linux:ONE")
+	paths := testPaths(filepath.Join(t.TempDir(), "managed"))
+	initial, err := Init(paths, remote, "main", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := *initial.AppliedCommit
+	to := advanceRemote(t, remote, "next")
+	fetchReviewed(t, paths, to)
+	writeTestActivationJournal(t, paths, from, to)
+	edited := filepath.Join(paths.Checkout, "hosts", "fixture", "storage", "ephemeral.json")
+	if err := os.WriteFile(edited, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = Update(paths, now.Add(2*time.Hour))
+	var sourceErr *Error
+	if !errors.As(err, &sourceErr) || sourceErr.Code != "config_source_checkout_dirty" || !sourceErr.Refusal {
+		t.Fatalf("truncated path err=%T %v", err, err)
+	}
+	data, readErr := os.ReadFile(edited)
+	if readErr != nil || len(data) != 0 {
+		t.Fatalf("truncated file changed: %q %v", data, readErr)
+	}
+}
+
 func TestUpdateClearsStaleHEADLockOnCleanCheckout(t *testing.T) {
 	now := time.Date(2026, 12, 31, 8, 0, 0, 0, time.UTC)
 	remote := newRemote(t, "linux:ONE")

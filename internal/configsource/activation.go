@@ -306,14 +306,17 @@ func activationProvenanceMatches(ctx context.Context, checkout string, journal a
 	return sawDirty, nil
 }
 
-// activationContent reports whether the working-tree state of path is one an
-// interrupted From->To checkout could have produced: absent, the From blob,
-// or a prefix of the To blob (git writes files front to back).
+// activationContent reports whether the working-tree state of path is exactly
+// the From or To tree state (including absence). Anything else, including an
+// empty or truncated file, is indistinguishable from a human edit and stays
+// refused.
 func activationContent(ctx context.Context, checkout string, journal activationJournal, path string) (bool, error) {
 	full := filepath.Join(checkout, filepath.FromSlash(path))
 	info, err := os.Lstat(full)
 	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil
+		_, fromExists := blobAt(ctx, checkout, journal.From, path)
+		_, toExists := blobAt(ctx, checkout, journal.To, path)
+		return !fromExists || !toExists, nil
 	}
 	if err != nil {
 		return false, err
@@ -335,8 +338,10 @@ func activationContent(ctx context.Context, checkout string, journal activationJ
 	if from, ok := blobAt(ctx, checkout, journal.From, path); ok && string(content) == from {
 		return true, nil
 	}
-	to, ok := blobAt(ctx, checkout, journal.To, path)
-	return ok && strings.HasPrefix(to, string(content)), nil
+	if to, ok := blobAt(ctx, checkout, journal.To, path); ok && string(content) == to {
+		return true, nil
+	}
+	return false, nil
 }
 
 func blobAt(ctx context.Context, checkout, commit, path string) (string, bool) {
