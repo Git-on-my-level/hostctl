@@ -314,8 +314,14 @@ func activationContent(ctx context.Context, checkout string, journal activationJ
 	full := filepath.Join(checkout, filepath.FromSlash(path))
 	info, err := os.Lstat(full)
 	if errors.Is(err, fs.ErrNotExist) {
-		_, fromExists := blobAt(ctx, checkout, journal.From, path)
-		_, toExists := blobAt(ctx, checkout, journal.To, path)
+		_, fromExists, err := blobAt(ctx, checkout, journal.From, path)
+		if err != nil {
+			return false, err
+		}
+		_, toExists, err := blobAt(ctx, checkout, journal.To, path)
+		if err != nil {
+			return false, err
+		}
 		return !fromExists || !toExists, nil
 	}
 	if err != nil {
@@ -335,21 +341,53 @@ func activationContent(ctx context.Context, checkout string, journal activationJ
 	if err != nil {
 		return false, err
 	}
-	if from, ok := blobAt(ctx, checkout, journal.From, path); ok && string(content) == from {
+	from, fromExists, err := blobAt(ctx, checkout, journal.From, path)
+	if err != nil {
+		return false, err
+	}
+	if fromExists && string(content) == from {
 		return true, nil
 	}
-	if to, ok := blobAt(ctx, checkout, journal.To, path); ok && string(content) == to {
+	to, toExists, err := blobAt(ctx, checkout, journal.To, path)
+	if err != nil {
+		return false, err
+	}
+	if toExists && string(content) == to {
 		return true, nil
 	}
 	return false, nil
 }
 
-func blobAt(ctx context.Context, checkout, commit, path string) (string, bool) {
-	out, err := gitCombined(ctx, checkout, "cat-file", "blob", commit+":"+path)
+// blobAt resolves an exact path in a commit tree. A missing tree entry is
+// (exists=false, nil); lookup errors and non-blob entries are errors so
+// recovery never mistakes an unverified path for a deletion.
+func blobAt(ctx context.Context, checkout, commit, path string) (string, bool, error) {
+	out, err := gitCombined(ctx, checkout, "ls-tree", "-z", "--full-tree", commit, "--", path)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
-	return out, true
+	for _, entry := range strings.Split(out, "\x00") {
+		if entry == "" {
+			continue
+		}
+		tab := strings.IndexByte(entry, '\t')
+		if tab < 0 || entry[tab+1:] != path {
+			continue
+		}
+		meta := strings.Fields(entry[:tab])
+		if len(meta) != 3 {
+			return "", false, fmt.Errorf("unexpected ls-tree entry for %s", path)
+		}
+		if meta[1] != "blob" {
+			return "", false, fmt.Errorf("path %s is a %s, not a blob", path, meta[1])
+		}
+		content, err := gitCombined(ctx, checkout, "cat-file", "blob", meta[2])
+		if err != nil {
+			return "", false, err
+		}
+		return content, true, nil
+	}
+	return "", false, nil
 }
 
 func hasStaleGitLock(checkout string, now time.Time) (bool, error) {
