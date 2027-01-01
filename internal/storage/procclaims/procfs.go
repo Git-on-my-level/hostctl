@@ -22,7 +22,7 @@ func ProcFSClaims(pidDir, cwd string, targets []string) (bool, error) {
 		return false, err
 	}
 	if len(argv) == 0 {
-		return false, errors.New("process argument list is empty")
+		return false, ErrNoArguments
 	}
 	rawEnv, err := readMetadata(filepath.Join(pidDir, "environ"))
 	if err != nil {
