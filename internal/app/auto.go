@@ -253,7 +253,11 @@ func (a *App) runStorageAuto(request Request, source config.Source, envelope con
 				completion.FreeBytesAfter = &result.Effectiveness.FreeBytesAfter
 				completion.NextAction = result.NextAction
 				completion.BacklogKnown = backlogCoverageComplete && result.Validation.Passed
-				completion.BacklogRemaining = evaluationDeferred || (result.Plan.Batch != nil && result.Plan.Batch.BacklogRemaining) || result.Summary.SkippedGate > 0 || result.Summary.SkippedInUse > 0 || result.Summary.Failed > 0 || result.Summary.Uncertain > 0
+				// Positive live-use skips (SkippedInUse) are neutral, matching
+				// autoOutcomeDetails and effectiveness evaluation: an active
+				// process holding an eligible path is not a stalled reclaim
+				// backlog. Unavailable probes stay in SkippedGate.
+				completion.BacklogRemaining = evaluationDeferred || (result.Plan.Batch != nil && result.Plan.Batch.BacklogRemaining) || result.Summary.SkippedGate > 0 || result.Summary.Failed > 0 || result.Summary.Uncertain > 0
 			}
 			state, err := store.Finish(held, envelope.RequestID, completion, a.Now())
 			if err != nil {

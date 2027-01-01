@@ -187,13 +187,16 @@ func deriveDarwinSystemStorage(spec config.Supervisor, paths Paths, owner System
 	if err != nil {
 		return nil, err
 	}
-	binary, err := xmlEscape(paths.Binary)
-	if err != nil {
-		return nil, err
-	}
-	configPath, err := xmlEscape(paths.Config)
-	if err != nil {
-		return nil, err
+	argv := storageAutoArgv(spec, paths)
+	var xmlArgs strings.Builder
+	for _, arg := range argv {
+		escaped, err := xmlEscape(arg)
+		if err != nil {
+			return nil, err
+		}
+		xmlArgs.WriteString("<string>")
+		xmlArgs.WriteString(escaped)
+		xmlArgs.WriteString("</string>")
 	}
 	user, err := xmlEscape(owner.Name)
 	if err != nil {
@@ -209,7 +212,7 @@ func deriveDarwinSystemStorage(spec config.Supervisor, paths Paths, owner System
 <!-- %s -->
 <key>Label</key><string>%s</string>
 <key>UserName</key><string>%s</string>
-<key>ProgramArguments</key><array><string>%s</string><string>--config</string><string>%s</string><string>storage</string><string>auto</string></array>
+<key>ProgramArguments</key><array>%s</array>
 <key>StartCalendarInterval</key><dict><key>Hour</key><integer>%d</integer><key>Minute</key><integer>%d</integer></dict>
 <key>WorkingDirectory</key><string>%s</string>
 <key>EnvironmentVariables</key><dict><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string><key>HOME</key><string>%s</string></dict>
@@ -217,7 +220,7 @@ func deriveDarwinSystemStorage(spec config.Supervisor, paths Paths, owner System
 <key>LowPriorityIO</key><true/>
 <key>StandardOutPath</key><string>%s/storage-auto.log</string><key>StandardErrorPath</key><string>%s/storage-auto.err.log</string>
 </dict></plist>
-`, Marker, label, user, binary, configPath, spec.Schedule.Hour, spec.Schedule.Minute, home, home, logs, logs)
+`, Marker, label, user, xmlArgs.String(), spec.Schedule.Hour, spec.Schedule.Minute, home, home, logs, logs)
 	if spec.ResourcePriority != nil && *spec.ResourcePriority == "normal" {
 		c = strings.Replace(c, "<key>ProcessType</key><string>Background</string>\n<key>LowPriorityIO</key><true/>", "<key>ProcessType</key><string>Standard</string>\n<key>LowPriorityIO</key><false/>", 1)
 	}
@@ -274,9 +277,18 @@ func deriveLinuxSystemStorage(spec config.Supervisor, paths Paths, owner SystemO
 	if err != nil {
 		return nil, fmt.Errorf("standard error: %w", err)
 	}
+	var execParts []string
+	for _, arg := range spec.WrapperArgv {
+		escaped, err := systemdEscape(arg)
+		if err != nil {
+			return nil, fmt.Errorf("wrapper argv: %w", err)
+		}
+		execParts = append(execParts, escaped)
+	}
+	execParts = append(execParts, binary, "--config", configPath, "storage", "auto")
 	serviceName := systemStorageService(owner.UID)
 	timerName := systemStorageTimer(owner.UID)
-	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nUser=%s\nGroup=%s\nEnvironment=%s\nWorkingDirectory=%s\nExecStart=%s --config %s storage auto\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, user, group, systemdQuote("HOME="+owner.Home), home, binary, configPath, stdout, stderr)
+	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nUser=%s\nGroup=%s\nEnvironment=%s\nWorkingDirectory=%s\nExecStart=%s\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, user, group, systemdQuote("HOME="+owner.Home), home, strings.Join(execParts, " "), stdout, stderr)
 	if spec.ResourcePriority != nil && *spec.ResourcePriority == "normal" {
 		service = strings.Replace(service, "Nice=10\nIOSchedulingClass=idle\n", "Nice=0\nIOSchedulingClass=best-effort\nIOSchedulingPriority=4\n", 1)
 	}

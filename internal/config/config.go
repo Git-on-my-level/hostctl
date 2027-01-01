@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 	"github.com/Git-on-my-level/hostctl/internal/configsource"
@@ -392,6 +393,7 @@ type Supervisor struct {
 	ResourcePriority  *string           `json:"resource_priority,omitempty"`
 	Scope             *string           `json:"scope,omitempty"`
 	Owner             *string           `json:"owner,omitempty"`
+	WrapperArgv       []string          `json:"wrapper_argv,omitempty"`
 	Schedule          Schedule          `json:"schedule"`
 	PreviousAuthority PreviousAuthority `json:"previous_authority,omitzero"`
 	Freshness         *Freshness        `json:"freshness,omitempty"`
@@ -886,7 +888,10 @@ func validateConfigShape(value any) []contract.ConfigDiagnostic {
 			c.add("config_type_invalid", "supervisor must be an object", "/supervisor", safeValue(raw))
 		} else {
 			requireKeys(c, sup, "/supervisor", "schedule")
-			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority", "freshness", "resource_priority", "scope", "owner")
+			rejectUnknown(c, sup, "/supervisor", "schedule", "previous_authority", "freshness", "resource_priority", "scope", "owner", "wrapper_argv")
+			if value, present := sup["wrapper_argv"]; present {
+				validateSupervisorWrapperArgv(c, value, "/supervisor/wrapper_argv")
+			}
 			if value, present := sup["scope"]; present {
 				if scope, ok := value.(string); !ok {
 					c.add("config_type_invalid", "supervisor scope must be a string", "/supervisor/scope", safeValue(value))
@@ -1513,6 +1518,7 @@ func validateStorage(s *Storage) []contract.ConfigDiagnostic {
 			check(s.Supervisor.Freshness.MaxAgeSeconds > math.MaxInt64/int64(time.Second), "config_value_out_of_range", "supervisor freshness max_age_seconds is too large", "/supervisor/freshness/max_age_seconds", s.Supervisor.Freshness.MaxAgeSeconds)
 		}
 		validateSupervisorPlacementStruct(check, s.Supervisor)
+		validateSupervisorWrapperArgvStruct(check, s.Supervisor.WrapperArgv)
 	}
 	if goal := s.Headroom.GoalFreeGiB; goal != nil {
 		check(*goal < 0 || *goal > 8_388_607, "config_value_out_of_range", "goal_free_gib must be between 0 and 8388607", "/headroom/goal_free_gib", *goal)
@@ -2244,6 +2250,72 @@ func validateSupervisorPlacementStruct(check func(bool, string, string, string, 
 		}
 		check(!posixAccountName(*spec.Owner), "config_name_invalid", "supervisor owner must be a non-root POSIX account name", "/supervisor/owner", *spec.Owner)
 	}
+}
+
+func validateSupervisorWrapperArgv(c *diagnosticCollector, raw any, ptr string) {
+	items, ok := raw.([]any)
+	if !ok {
+		c.add("config_type_invalid", "supervisor wrapper_argv must be an array of strings", ptr, safeValue(raw))
+		return
+	}
+	if len(items) < 1 || len(items) > 16 {
+		c.add("config_value_out_of_range", "supervisor wrapper_argv must contain between 1 and 16 entries", ptr, len(items))
+		return
+	}
+	for i, item := range items {
+		itemPtr := fmt.Sprintf("%s/%d", ptr, i)
+		arg, ok := item.(string)
+		if !ok {
+			c.add("config_type_invalid", "supervisor wrapper_argv entries must be strings", itemPtr, safeValue(item))
+			return
+		}
+		if arg == "" {
+			c.add("config_value_required", "supervisor wrapper_argv entries must be non-empty", itemPtr, arg)
+			continue
+		}
+		if !validSupervisorWrapperArg(arg) {
+			c.add("config_value_invalid", "supervisor wrapper_argv entries must be printable ASCII without surrounding whitespace, quotes, commas, semicolons, backslashes, or systemd specifiers", itemPtr, safeValue(arg))
+		}
+		if i == 0 && (!filepath.IsAbs(arg) || filepath.Clean(arg) != arg) {
+			c.add("config_value_invalid", "supervisor wrapper_argv[0] must be a canonical absolute path", itemPtr, arg)
+		}
+	}
+}
+
+func validateSupervisorWrapperArgvStruct(check func(bool, string, string, string, any), argv []string) {
+	if len(argv) == 0 {
+		return
+	}
+	check(len(argv) > 16, "config_value_out_of_range", "supervisor wrapper_argv must contain between 1 and 16 entries", "/supervisor/wrapper_argv", len(argv))
+	for i, arg := range argv {
+		itemPtr := fmt.Sprintf("/supervisor/wrapper_argv/%d", i)
+		if arg == "" {
+			check(true, "config_value_required", "supervisor wrapper_argv entries must be non-empty", itemPtr, arg)
+			continue
+		}
+		if !validSupervisorWrapperArg(arg) {
+			check(true, "config_value_invalid", "supervisor wrapper_argv entries must be printable ASCII without surrounding whitespace, quotes, commas, semicolons, backslashes, or systemd specifiers", itemPtr, safeValue(arg))
+		}
+		if i == 0 && (!filepath.IsAbs(arg) || filepath.Clean(arg) != arg) {
+			check(true, "config_value_invalid", "supervisor wrapper_argv[0] must be a canonical absolute path", itemPtr, arg)
+		}
+	}
+}
+
+func validSupervisorWrapperArg(s string) bool {
+	if s == "" || s[0] == ' ' || s[len(s)-1] == ' ' {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r > 0x7e || unicode.IsControl(r) {
+			return false
+		}
+		switch r {
+		case '"', '\'', '`', '$', '%', ',', ';', '\\':
+			return false
+		}
+	}
+	return true
 }
 
 // posixAccountName validates a portable POSIX login name shape. Account
