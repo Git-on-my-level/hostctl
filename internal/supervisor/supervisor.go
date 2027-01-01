@@ -1438,8 +1438,8 @@ func systemdExecStartMatches(execStart string, want []string) bool {
 	if len(want) == 0 || !strings.HasPrefix(prefix, "{ path=") {
 		return false
 	}
-	executable, valid := splitSupervisorWords(strings.TrimSpace(strings.TrimPrefix(prefix, "{ path=")))
-	if !valid || len(executable) != 1 || executable[0] != want[0] {
+	rawExec := strings.TrimSpace(strings.TrimPrefix(prefix, "{ path="))
+	if unquoted, valid := splitSupervisorWords(rawExec); rawExec != want[0] && (!valid || len(unquoted) != 1 || unquoted[0] != want[0]) {
 		return false
 	}
 	argv := execStart[start+len(sep):]

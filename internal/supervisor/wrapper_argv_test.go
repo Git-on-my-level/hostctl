@@ -97,13 +97,20 @@ func TestSupervisorWrapperArgvSystemdAndSystemDerivation(t *testing.T) {
 	if !systemdExecStartMatches(execProp, wantArgv) {
 		t.Fatalf("systemdExecStartMatches failed for wrapped argv %v", wantArgv)
 	}
-	// Literal wrapper executable or argument containing "argv[]=" must still match.
+	// Literal wrapper executable or argument containing "argv[]=" or spaces must still match.
 	specEq := spec
 	specEq.WrapperArgv = []string{"/opt/argv[]=runner", "--flag=argv[]=x"}
 	wantEq := storageAutoArgv(specEq, paths)
 	execPropEq := "{ path=/opt/argv[]=runner ; argv[]=/opt/argv[]=runner --flag=argv[]=x /usr/local/bin/hostctl --config /etc/hostctl/hosts/node-01 storage auto ; ignore_errors=no }"
 	if !systemdExecStartMatches(execPropEq, wantEq) {
 		t.Fatalf("systemdExecStartMatches failed for argv[]= token in wrapper: %v", wantEq)
+	}
+	specSpace := spec
+	specSpace.WrapperArgv = []string{"/opt/My Tools/runner", "--"}
+	wantSpace := storageAutoArgv(specSpace, paths)
+	execPropSpace := `{ path=/opt/My Tools/runner ; argv[]="/opt/My Tools/runner" -- /usr/local/bin/hostctl --config /etc/hostctl/hosts/node-01 storage auto ; ignore_errors=no }`
+	if !systemdExecStartMatches(execPropSpace, wantSpace) {
+		t.Fatalf("systemdExecStartMatches failed for unquoted spaced path in wrapper: %v", wantSpace)
 	}
 
 	// System derivation (darwin + linux)
