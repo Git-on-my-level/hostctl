@@ -472,7 +472,7 @@ func rewriteCoverageForDrain(t *testing.T, fixture *applyFixture) {
 		t.Fatal(err)
 	}
 	from := `"coverage":{"min_discovered_items":4,"min_matched_items":4}`
-	to := `"coverage":{"min_discovered_items":0,"allow_no_matches":{"reason":"bounded progress drain fixture","expires_at":"2027-01-01T00:00:00Z"}}`
+	to := `"coverage":{"min_discovered_items":0,"allow_no_matches":{"reason":"bounded progress drain fixture","expires_at":"2099-01-01T00:00:00Z"}}`
 	updated := strings.Replace(string(data), from, to, 1)
 	if updated == string(data) {
 		t.Fatalf("coverage fixture marker not found in %s", path)

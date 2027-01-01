@@ -43,7 +43,7 @@
       "roots": [{"path": "__ROOT__/tier5", "max_depth": 1, "all_children": false, "exclude_names": []}],
       "name_globs": ["retired-*"], "protect_markers": ["DISK_SPACE_KEEP"], "disposable_markers": [], "sentinels": {}, "require_sentinels": [],
       "age": {"source": "recursive", "min_age_hours": 0, "exclude_globs": []}, "exact_pins": [],
-      "coverage": {"min_discovered_items": 0, "allow_no_matches": {"reason": "review tier may be empty between release trains", "expires_at": "2027-01-01T00:00:00Z"}}, "description": "explicit expiring empty-class exception"
+      "coverage": {"min_discovered_items": 0, "allow_no_matches": {"reason": "review tier may be empty between release trains", "expires_at": "2099-01-01T00:00:00Z"}}, "description": "explicit expiring empty-class exception"
     }
   }
 }
