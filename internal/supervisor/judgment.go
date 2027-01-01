@@ -21,6 +21,7 @@ func judgmentSpec(s config.Supervisor) config.Supervisor {
 	s.Schedule = config.Schedule{IntervalMinutes: &interval}
 	s.PreviousAuthority = config.PreviousAuthority{}
 	s.Freshness = &config.Freshness{MaxAgeSeconds: 21600}
+	s.WrapperArgv = nil
 	return s
 }
 func (j *judgmentAdapter) parts(s config.Supervisor, p Paths) ([]Artifact, []Artifact, error) {

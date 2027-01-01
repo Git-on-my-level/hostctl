@@ -116,4 +116,43 @@ func TestSupervisorWrapperArgvSystemdAndSystemDerivation(t *testing.T) {
 	if !strings.Contains(linuxSys[0].Content, wantExec) {
 		t.Fatalf("linux system service missing wrapped ExecStart:\n%s", linuxSys[0].Content)
 	}
+
+	// User systemd rejects systemd specifiers/backslashes in wrapper_argv.
+	badSpec := spec
+	badSpec.WrapperArgv = []string{"/usr/bin/python3", "%h/fleet-run"}
+	if _, err := sysAdapter.Derive(badSpec, paths); err == nil {
+		t.Fatalf("expected systemd user Derive to reject %% specifier in wrapper_argv")
+	}
+
+	// Claims publisher and judgment units must NOT inherit storage-auto's wrapper_argv
+	// (nor rewrite wrapper args containing "storage-auto").
+	wrappedSpec := config.Supervisor{
+		Schedule:    config.Schedule{Hour: 4, Minute: 15},
+		WrapperArgv: []string{"/usr/bin/python3", "/opt/fleet-run/fleet-run", "m1.hostctl.storage-auto", "--"},
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		base := New(goos, &fakeRunner{})
+		claimsUnits, err := WithClaimsPublisher(base, base, 5).Derive(wrappedSpec, paths)
+		if err != nil {
+			t.Fatalf("%s claims Derive: %v", goos, err)
+		}
+		for _, u := range claimsUnits {
+			if strings.Contains(u.Name, "storage-claims") && strings.Contains(u.Content, "fleet-run") {
+				t.Fatalf("%s claims unit leaked wrapper_argv:\n%s", goos, u.Content)
+			}
+			if strings.Contains(u.Name, "storage-auto") && !strings.Contains(u.Name, ".timer") && !strings.Contains(u.Content, "m1.hostctl.storage-auto") {
+				t.Fatalf("%s storage-auto unit missing wrapper_argv:\n%s", goos, u.Content)
+			}
+		}
+
+		judgeUnits, err := WithJudgment(base, false).Derive(wrappedSpec, paths)
+		if err != nil {
+			t.Fatalf("%s judgment Derive: %v", goos, err)
+		}
+		for _, u := range judgeUnits {
+			if strings.Contains(u.Name, "storage-judge") && strings.Contains(u.Content, "fleet-run") {
+				t.Fatalf("%s judge unit leaked wrapper_argv:\n%s", goos, u.Content)
+			}
+		}
+	}
 }

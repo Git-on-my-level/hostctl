@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Git-on-my-level/hostctl/internal/boundedexec"
 	"github.com/Git-on-my-level/hostctl/internal/configsource"
@@ -2272,8 +2273,8 @@ func validateSupervisorWrapperArgv(c *diagnosticCollector, raw any, ptr string) 
 			c.add("config_value_required", "supervisor wrapper_argv entries must be non-empty", itemPtr, arg)
 			continue
 		}
-		if hasControlChars(arg) {
-			c.add("config_value_invalid", "supervisor wrapper_argv entries must not contain control characters", itemPtr, safeValue(arg))
+		if hasControlChars(arg) || strings.ContainsAny(arg, `%$\`) || strings.TrimSpace(arg) != arg || strings.HasSuffix(arg, ",") {
+			c.add("config_value_invalid", "supervisor wrapper_argv entries must not contain control characters, systemd specifiers, surrounding whitespace, or trailing commas", itemPtr, safeValue(arg))
 		}
 		if i == 0 && (!filepath.IsAbs(arg) || filepath.Clean(arg) != arg) {
 			c.add("config_value_invalid", "supervisor wrapper_argv[0] must be a canonical absolute path", itemPtr, arg)
@@ -2292,8 +2293,8 @@ func validateSupervisorWrapperArgvStruct(check func(bool, string, string, string
 			check(true, "config_value_required", "supervisor wrapper_argv entries must be non-empty", itemPtr, arg)
 			continue
 		}
-		if hasControlChars(arg) {
-			check(true, "config_value_invalid", "supervisor wrapper_argv entries must not contain control characters", itemPtr, safeValue(arg))
+		if hasControlChars(arg) || strings.ContainsAny(arg, `%$\`) || strings.TrimSpace(arg) != arg || strings.HasSuffix(arg, ",") {
+			check(true, "config_value_invalid", "supervisor wrapper_argv entries must not contain control characters, systemd specifiers, surrounding whitespace, or trailing commas", itemPtr, safeValue(arg))
 		}
 		if i == 0 && (!filepath.IsAbs(arg) || filepath.Clean(arg) != arg) {
 			check(true, "config_value_invalid", "supervisor wrapper_argv[0] must be a canonical absolute path", itemPtr, arg)
@@ -2303,7 +2304,7 @@ func validateSupervisorWrapperArgvStruct(check func(bool, string, string, string
 
 func hasControlChars(s string) bool {
 	for _, r := range s {
-		if r < 32 || r == 127 {
+		if unicode.IsControl(r) {
 			return true
 		}
 	}

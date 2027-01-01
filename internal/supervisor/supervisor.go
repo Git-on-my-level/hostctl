@@ -616,13 +616,17 @@ func launchdXMLArgs(argv []string) string {
 	return b.String()
 }
 
-func systemdExecStartLine(wrapper []string, binary, configPath string) string {
+func systemdExecStartLine(wrapper []string, binary, configPath string) (string, error) {
 	parts := make([]string, 0, len(wrapper)+5)
 	for _, arg := range wrapper {
-		parts = append(parts, systemdQuote(arg))
+		escaped, err := systemdEscape(arg)
+		if err != nil {
+			return "", fmt.Errorf("wrapper argv: %w", err)
+		}
+		parts = append(parts, escaped)
 	}
 	parts = append(parts, systemdQuote(binary), "--config", systemdQuote(configPath), "storage", "auto")
-	return strings.Join(parts, " ")
+	return strings.Join(parts, " "), nil
 }
 
 type launchd struct{ run Runner }
@@ -949,7 +953,11 @@ func (s *systemd) Derive(c config.Supervisor, p Paths) ([]Artifact, error) {
 	if err != nil {
 		return nil, fmt.Errorf("standard error: %w", err)
 	}
-	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nWorkingDirectory=%s\nExecStart=%s\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, home, systemdExecStartLine(c.WrapperArgv, p.Binary, p.Config), stdout, stderr)
+	execStart, err := systemdExecStartLine(c.WrapperArgv, p.Binary, p.Config)
+	if err != nil {
+		return nil, err
+	}
+	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nWorkingDirectory=%s\nExecStart=%s\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, home, execStart, stdout, stderr)
 	if c.ResourcePriority != nil && *c.ResourcePriority == "normal" {
 		service = strings.Replace(service, "Nice=10\nIOSchedulingClass=idle\n", "Nice=0\nIOSchedulingClass=best-effort\nIOSchedulingPriority=4\n", 1)
 	}

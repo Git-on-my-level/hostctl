@@ -32,6 +32,7 @@ func claimsSpec(s config.Supervisor, refreshMinutes int) config.Supervisor {
 	s.PreviousAuthority = config.PreviousAuthority{}
 	// Publisher freshness is the claims document's own TTL, read by doctor.
 	s.Freshness = nil
+	s.WrapperArgv = nil
 	return s
 }
 
