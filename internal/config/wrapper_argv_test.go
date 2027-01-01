@@ -114,6 +114,18 @@ func TestSupervisorWrapperArgvValidation(t *testing.T) {
 			schemaValid: false,
 		},
 		{
+			name:        "single-quoted-arg",
+			patch:       `["/usr/bin/python3","'x'"]`,
+			valid:       false,
+			schemaValid: false,
+		},
+		{
+			name:        "backtick-arg",
+			patch:       `["/usr/bin/python3","` + "`abc`" + `"]`,
+			valid:       false,
+			schemaValid: false,
+		},
+		{
 			name:        "semicolon-arg",
 			patch:       `["/usr/bin/python3","a;b"]`,
 			valid:       false,

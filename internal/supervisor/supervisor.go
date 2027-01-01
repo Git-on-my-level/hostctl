@@ -1427,28 +1427,28 @@ func requireSystemdLoadedAssociation(r Runner, spec config.Supervisor, artifacts
 }
 
 func systemdExecStartMatches(execStart string, want []string) bool {
-	const marker = "argv[]="
-	start := strings.Index(execStart, marker)
+	const sep = " ; argv[]="
+	start := strings.Index(execStart, sep)
 	if start < 0 {
 		return false
 	}
 	// systemd can set argv[0] independently of the executable (the @ prefix).
 	// Verify the executable path as well as the ordered argument vector.
 	prefix := strings.TrimSpace(execStart[:start])
-	if len(want) == 0 || !strings.HasPrefix(prefix, "{ path=") || !strings.HasSuffix(prefix, ";") {
+	if len(want) == 0 || !strings.HasPrefix(prefix, "{ path=") {
 		return false
 	}
-	executable, valid := splitSupervisorWords(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(prefix, "{ path="), ";")))
+	executable, valid := splitSupervisorWords(strings.TrimSpace(strings.TrimPrefix(prefix, "{ path=")))
 	if !valid || len(executable) != 1 || executable[0] != want[0] {
 		return false
 	}
-	argv := execStart[start+len(marker):]
+	argv := execStart[start+len(sep):]
 	tail := ""
 	if end := strings.Index(argv, " ;"); end >= 0 {
 		tail = argv[end:]
 		argv = argv[:end]
 	}
-	if strings.Contains(tail, marker) || strings.Contains(tail, "{ path=") {
+	if strings.Contains(tail, "argv[]=") || strings.Contains(tail, "{ path=") {
 		return false
 	}
 	got, ok := splitSupervisorWords(strings.TrimSpace(argv))

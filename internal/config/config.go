@@ -2311,7 +2311,7 @@ func validSupervisorWrapperArg(s string) bool {
 			return false
 		}
 		switch r {
-		case '"', '$', '%', ',', ';', '\\':
+		case '"', '\'', '`', '$', '%', ',', ';', '\\':
 			return false
 		}
 	}
