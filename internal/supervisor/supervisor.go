@@ -599,6 +599,32 @@ func stringPointer(value string) *string {
 	return &value
 }
 
+func storageAutoArgv(s config.Supervisor, p Paths) []string {
+	argv := make([]string, 0, len(s.WrapperArgv)+5)
+	argv = append(argv, s.WrapperArgv...)
+	argv = append(argv, p.Binary, "--config", p.Config, "storage", "auto")
+	return argv
+}
+
+func launchdXMLArgs(argv []string) string {
+	var b strings.Builder
+	for _, arg := range argv {
+		b.WriteString("<string>")
+		b.WriteString(xml(arg))
+		b.WriteString("</string>")
+	}
+	return b.String()
+}
+
+func systemdExecStartLine(wrapper []string, binary, configPath string) string {
+	parts := make([]string, 0, len(wrapper)+5)
+	for _, arg := range wrapper {
+		parts = append(parts, systemdQuote(arg))
+	}
+	parts = append(parts, systemdQuote(binary), "--config", systemdQuote(configPath), "storage", "auto")
+	return strings.Join(parts, " ")
+}
+
 type launchd struct{ run Runner }
 
 func (l *launchd) ID() string { return "supervisor/launchd-user" }
@@ -613,7 +639,7 @@ func (l *launchd) Derive(s config.Supervisor, p Paths) ([]Artifact, error) {
 <plist version="1.0"><dict>
 <!-- %s -->
 <key>Label</key><string>dev.hostctl.storage-auto</string>
-<key>ProgramArguments</key><array><string>%s</string><string>--config</string><string>%s</string><string>storage</string><string>auto</string></array>
+<key>ProgramArguments</key><array>%s</array>
 <key>StartCalendarInterval</key><dict><key>Hour</key><integer>%d</integer><key>Minute</key><integer>%d</integer></dict>
 <key>WorkingDirectory</key><string>%s</string>
 <key>EnvironmentVariables</key><dict><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
@@ -621,7 +647,7 @@ func (l *launchd) Derive(s config.Supervisor, p Paths) ([]Artifact, error) {
 <key>LowPriorityIO</key><true/>
 <key>StandardOutPath</key><string>%s/storage-auto.log</string><key>StandardErrorPath</key><string>%s/storage-auto.err.log</string>
 </dict></plist>
-`, Marker, xml(p.Binary), xml(p.Config), s.Schedule.Hour, s.Schedule.Minute, xml(p.Home), xml(logs), xml(logs))
+`, Marker, launchdXMLArgs(storageAutoArgv(s, p)), s.Schedule.Hour, s.Schedule.Minute, xml(p.Home), xml(logs), xml(logs))
 	if s.ResourcePriority != nil && *s.ResourcePriority == "normal" {
 		c = strings.Replace(c, "<key>ProcessType</key><string>Background</string>\n<key>LowPriorityIO</key><true/>", "<key>ProcessType</key><string>Standard</string>\n<key>LowPriorityIO</key><false/>", 1)
 	}
@@ -923,7 +949,7 @@ func (s *systemd) Derive(c config.Supervisor, p Paths) ([]Artifact, error) {
 	if err != nil {
 		return nil, fmt.Errorf("standard error: %w", err)
 	}
-	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nWorkingDirectory=%s\nExecStart=%s --config %s storage auto\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, home, systemdQuote(p.Binary), systemdQuote(p.Config), stdout, stderr)
+	service := fmt.Sprintf("# %s\n[Unit]\nDescription=hostctl storage scheduled one-shot\n[Service]\nType=oneshot\nWorkingDirectory=%s\nExecStart=%s\nNice=10\nIOSchedulingClass=idle\nStandardOutput=append:%s\nStandardError=append:%s\n", Marker, home, systemdExecStartLine(c.WrapperArgv, p.Binary, p.Config), stdout, stderr)
 	if c.ResourcePriority != nil && *c.ResourcePriority == "normal" {
 		service = strings.Replace(service, "Nice=10\nIOSchedulingClass=idle\n", "Nice=0\nIOSchedulingClass=best-effort\nIOSchedulingPriority=4\n", 1)
 	}
@@ -1058,7 +1084,7 @@ func (s *systemd) apply(op string, c config.Supervisor, p Paths, a []Artifact) e
 		if err := requireSystemdPreviousAuthorityAbsent(s.run, c); err != nil {
 			return err
 		}
-		if err := requireSystemdLoadedAssociation(s.run, a, p); err != nil {
+		if err := requireSystemdLoadedAssociation(s.run, c, a, p); err != nil {
 			return err
 		}
 		// Queue under systemd ownership; never wait for cleanup in the caller.
@@ -1246,10 +1272,13 @@ func requireLaunchdLoadedAssociation(r Runner, unit string, artifact Artifact, p
 	if association.SpawnFailed {
 		return errors.New("derived storage unit reports spawn failure")
 	}
-	if association.Path != artifact.Path || association.Program != paths.Binary {
+	want, ok := launchdProgramArguments(artifact.Content)
+	if !ok {
+		return errors.New("derived storage artifact has no program arguments")
+	}
+	if association.Path != artifact.Path || association.Program != want[0] {
 		return errors.New("loaded storage unit does not match the derived path or program")
 	}
-	want := []string{paths.Binary, "--config", paths.Config, "storage", "auto"}
 	if len(association.Arguments) != len(want) {
 		return errors.New("loaded storage unit arguments differ from the derived invocation")
 	}
@@ -1359,7 +1388,7 @@ func launchdPrintValue(value string) string {
 	return value
 }
 
-func requireSystemdLoadedAssociation(r Runner, artifacts []Artifact, paths Paths) error {
+func requireSystemdLoadedAssociation(r Runner, spec config.Supervisor, artifacts []Artifact, paths Paths) error {
 	if len(artifacts) != 2 {
 		return errors.New("derived storage unit set is incomplete")
 	}
@@ -1382,7 +1411,7 @@ func requireSystemdLoadedAssociation(r Runner, artifacts []Artifact, paths Paths
 		return errors.New("derived storage service is not an exact loaded unit")
 	}
 	execStart := service["ExecStart"]
-	want := []string{paths.Binary, "--config", paths.Config, "storage", "auto"}
+	want := storageAutoArgv(spec, paths)
 	if !systemdExecStartMatches(execStart, want) {
 		return errors.New("loaded storage service arguments differ from the derived invocation")
 	}
