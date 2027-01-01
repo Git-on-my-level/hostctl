@@ -350,6 +350,15 @@ func (a *Adapter) inspectProcess(pidDir string, targets []string, deadline time.
 		if deadlineErr := checkDeadline(pidDir); deadlineErr != nil {
 			return "", deadlineErr
 		}
+		// A kernel thread has no arguments or environment to verify. Its cwd,
+		// root, descriptors and mappings were compared above like any other
+		// process's. Only the kernel's own flag admits this: an empty argv
+		// alone is also what an exiting process looks like.
+		if errors.Is(err, procclaims.ErrNoArguments) {
+			if stat, statErr := a.readProcFile(filepath.Join(pidDir, "stat")); statErr == nil && procclaims.KernelThread(stat) {
+				return "", nil
+			}
+		}
 		if err != nil {
 			vanished, seen, verifyErr := a.processGone(pidDir, deadline, checkDeadline)
 			if verifyErr != nil {
@@ -642,7 +651,7 @@ func (a *Adapter) applyCapabilities(probed, valid string) (contract.Capability, 
 		if _, _, err := a.scanProcessReferences(nil); err != nil {
 			unknown := contract.Constraint{Value: nil, Basis: "unknown", EvidenceKind: "unknown"}
 			applyConstraints["open_handle_probe"], worktreeConstraints["open_handle_probe"] = unknown, unknown
-			status, state, reason, evidence = "unavailable", "failed", "proc_visibility_incomplete", "linux-proc-open-handle@7"
+			status, state, reason, evidence = "unavailable", "failed", "proc_visibility_incomplete", "linux-proc-open-handle@8"
 		}
 	}
 	if status != "supported" {
@@ -659,12 +668,12 @@ func linuxOpenHandleConstraint() contract.Constraint {
 		"mechanism":        "proc_cwd_root_fd_maps_argv_build_env_plus_systemd_private_name",
 		"file_scope":       "exact_path_or_ancestor",
 		"directory_scope":  "whole_subtree",
-		"process_scope":    "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_unreadable_pids_refuse_for_privileged_caller",
+		"process_scope":    "every_pid_in_proc_one_snapshot_vanished_or_exited_single_task_pids_skipped_kernel_threads_by_task_flag_have_no_argv_or_environ_unreadable_pids_refuse_for_privileged_caller",
 		"unreadable_scope": "unprivileged_caller_skips_pids_the_kernel_denies_it_known_build_tool_refuses_privileged_caller_inspects_all",
 		"path_namespace":   "paths_as_resolved_in_hostctl_mount_namespace",
 		"proc_visibility":  "hidepid_restricted_proc_refuses",
 		"failure_mode":     "closed",
-	}, "implementation", "linux-proc-open-handle@7", "guarantee")
+	}, "implementation", "linux-proc-open-handle@8", "guarantee")
 }
 
 func linuxApplyBaselineConstraints() map[string]contract.Constraint {

@@ -1619,7 +1619,11 @@ directory inside a candidate is therefore not seen by an unprivileged caller.
 A process that is exiting has released its memory map, and procfs then denies
 its descriptors; a process that denied a read is skipped once it has
 verifiably exited, under the same rule as any other vanished process, whoever
-the caller is. A `/proc` mounted
+the caller is. A kernel thread has no user memory, so it has no arguments or
+environment: for a process the kernel's own task flag in `/proc/<pid>/stat`
+identifies as one, an empty argument list is a complete answer. Its working
+directory, root, descriptors and mappings are still checked. Any other live
+process with an empty argument list refuses. A `/proc` mounted
 with `hidepid` hides processes the caller cannot ptrace, and whether a
 capability lifts that for every process cannot be proved from procfs; such a
 view is incomplete whoever the caller is, so every scan refuses and

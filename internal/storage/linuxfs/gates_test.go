@@ -572,7 +572,7 @@ func TestLinuxApplyCapabilitiesFollowGitAndProc(t *testing.T) {
 			if mechanism := c.Constraints["tracked_content_probe"].Value.(map[string]any)["mechanism"]; mechanism != "git_ls-files_literal_pathspec_nul" {
 				t.Fatalf("%s tracked mechanism = %v", name, mechanism)
 			}
-			if evidence := *c.Constraints["open_handle_probe"].Evidence; evidence != "linux-proc-open-handle@7" {
+			if evidence := *c.Constraints["open_handle_probe"].Evidence; evidence != "linux-proc-open-handle@8" {
 				t.Fatalf("%s open-handle evidence = %s", name, evidence)
 			}
 		}

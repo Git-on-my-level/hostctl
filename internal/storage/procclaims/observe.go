@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
+	"time"
 
 	"github.com/Git-on-my-level/hostctl/internal/boundedfs"
 )
@@ -114,7 +114,7 @@ func ObserveProcFS(ctx context.Context, procRoot string, euid int) (Observation,
 		}
 		obs.Listed++
 		pidDir := filepath.Join(procRoot, entry.Name())
-		observed, err := observeProcFSPID(pidDir, euid)
+		observed, err := observeProcFSPID(ctx, pidDir, euid)
 		switch {
 		case err == nil:
 			obs.Inspected++
@@ -133,7 +133,16 @@ func ObserveProcFS(ctx context.Context, procRoot string, euid int) (Observation,
 
 var errVanished = errors.New("process exited")
 
-func observeProcFSPID(pidDir string, euid int) (Observed, error) {
+// exitSettle bounds how long a process whose metadata read as absent may take
+// to finish exiting. It releases its memory before it becomes a zombie, so a
+// read in that gap fails while its state still looks live. After the bound the
+// process is unreadable, not exited.
+const (
+	exitSettle     = 500 * time.Millisecond
+	exitSettlePoll = 5 * time.Millisecond
+)
+
+func observeProcFSPID(ctx context.Context, pidDir string, euid int) (Observed, error) {
 	classify := func(err error) error {
 		// The kernel denies an unprivileged caller another user's process,
 		// and also its own when that process is non-dumpable or holds a
@@ -143,12 +152,21 @@ func observeProcFSPID(pidDir string, euid int) (Observed, error) {
 		if errors.Is(err, fs.ErrPermission) && euid != 0 {
 			return errOtherUser
 		}
-		if gone, verifyErr := procFSGone(pidDir); verifyErr != nil {
-			return verifyErr
-		} else if gone {
-			return errVanished
+		for deadline := time.Now().Add(exitSettle); ; {
+			if gone, verifyErr := procFSGone(pidDir); verifyErr != nil {
+				return verifyErr
+			} else if gone {
+				return errVanished
+			}
+			if !processAbsent(err) || !time.Now().Before(deadline) {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(exitSettlePoll):
+			}
 		}
-		return err
 	}
 	cwd, err := os.Readlink(filepath.Join(pidDir, "cwd"))
 	if err != nil {
@@ -167,6 +185,13 @@ func observeProcFSPID(pidDir string, euid int) (Observed, error) {
 		return Observed{}, err
 	}
 	rawEnv, err := readMetadata(filepath.Join(pidDir, "environ"))
+	if err != nil && len(argv) == 0 && processAbsent(err) {
+		// Newer kernels answer ESRCH for a kernel thread's environ, where
+		// older ones return an empty one. Both mean it has none.
+		if stat, statErr := readMetadata(filepath.Join(pidDir, "stat")); statErr == nil && KernelThread(stat) {
+			rawEnv, err = nil, nil
+		}
+	}
 	if err != nil {
 		return Observed{}, classify(err)
 	}
@@ -187,7 +212,7 @@ func observeProcFSPID(pidDir string, euid int) (Observed, error) {
 // whose links read as absent although its directory remains.
 func procFSGone(pidDir string) (bool, error) {
 	stat, err := readMetadata(filepath.Join(pidDir, "stat"))
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+	if processAbsent(err) {
 		return true, nil
 	}
 	if err != nil {
@@ -204,7 +229,7 @@ func procFSGone(pidDir string) (bool, error) {
 		return false, nil
 	}
 	taskDir, err := os.Open(filepath.Join(pidDir, "task"))
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+	if processAbsent(err) {
 		// On Linux a vanished task dir means the process finished exiting;
 		// synthetic proc fixtures without task/ also fall through here.
 		return true, nil
@@ -214,7 +239,7 @@ func procFSGone(pidDir string) (bool, error) {
 	}
 	tasks, readErr := taskDir.ReadDir(2)
 	_ = taskDir.Close()
-	if errors.Is(readErr, fs.ErrNotExist) || errors.Is(readErr, syscall.ESRCH) {
+	if processAbsent(readErr) {
 		return true, nil
 	}
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
