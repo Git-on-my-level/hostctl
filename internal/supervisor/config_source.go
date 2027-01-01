@@ -12,11 +12,15 @@ import (
 // Binary-contract cadence for the config-source one-shot. This is behaviour,
 // not a second desired-state store: remote and ref stay in enrolled source
 // state, and hosts that do not install this unit never fetch.
+//
+// ConfigSourceTimeoutSeconds leaves 360s for a 120s outer deadline, a 120s
+// activation bound and a 60s finish-record bound, so a slow checkout under
+// idle I/O finishes instead of being killed mid-write.
 const (
 	ConfigSourceLabel           = "dev.hostctl.config-source-update"
 	ConfigSourceService         = "hostctl-config-source-update.service"
 	ConfigSourceTimer           = "hostctl-config-source-update.timer"
-	ConfigSourceTimeoutSeconds  = 120
+	ConfigSourceTimeoutSeconds  = 360
 	ConfigSourceHour            = 3
 	ConfigSourceMinute          = 30
 	ConfigSourceIntervalMinutes = 60

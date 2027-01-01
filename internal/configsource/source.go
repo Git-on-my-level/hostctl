@@ -254,6 +254,16 @@ func updateHeld(ctx context.Context, paths Paths, now time.Time) (Status, error)
 	if err := updateTimeout(ctx.Err()); err != nil {
 		return Status{}, err
 	}
+	recovered, err := reconcileActivation(ctx, paths, &state, status, now)
+	if err != nil {
+		return Status{}, updateTimeout(err)
+	}
+	if recovered {
+		status = InspectContext(ctx, paths, nil)
+		if err := updateTimeout(ctx.Err()); err != nil {
+			return Status{}, err
+		}
+	}
 	if status.CheckoutClean == nil || !*status.CheckoutClean {
 		return Status{}, &Error{Code: "config_source_checkout_dirty", Message: "managed checkout is dirty; inspect and restore it instead of clobbering local edits", Refusal: true}
 	}
@@ -277,9 +287,15 @@ func updateHeld(ctx context.Context, paths Paths, now time.Time) (Status, error)
 		return Status{}, &Error{Code: "config_source_non_fast_forward", Message: "reviewed ref does not fast-forward the managed checkout", Refusal: true, Err: err}
 	}
 	if commit != *status.CheckoutCommit {
-		if err := runGit(ctx, paths.Checkout, "checkout", "--detach", commit); err != nil {
+		if err := activate(ctx, paths, *status.CheckoutCommit, commit); err != nil {
 			return Status{}, updateTimeout(fmt.Errorf("activate fetched commit: %w", err))
 		}
+		// The checkout now holds the new commit. Finish recording and verifying
+		// it even if the caller's deadline passed meanwhile; the activation
+		// journal also lets a later run recover a process killed here.
+		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activationFinishTimeout)
+		defer cancel()
+		ctx = finishCtx
 	}
 	if err := updateTimeout(ctx.Err()); err != nil {
 		return Status{}, err
@@ -287,6 +303,9 @@ func updateHeld(ctx context.Context, paths Paths, now time.Time) (Status, error)
 	state.AppliedCommit = commit
 	state.AppliedAt = now.UTC().Format(time.RFC3339Nano)
 	if err := WriteState(paths, state); err != nil {
+		return Status{}, err
+	}
+	if err := clearActivationJournal(paths); err != nil {
 		return Status{}, err
 	}
 	result := InspectContext(ctx, paths, nil)
@@ -807,11 +826,15 @@ func gitCombined(ctx context.Context, dir string, args ...string) (string, error
 }
 
 func execGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return execGitBounded(ctx, 30*time.Second, dir, args...)
+}
+
+func execGitBounded(ctx context.Context, bound time.Duration, dir string, args ...string) (string, error) {
 	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
 	if dir != "" {
 		base = append(base, "-C", dir)
 	}
-	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), 30*time.Second, gittool.Path, append(base, args...)...)
+	out, err := boundedexec.Run(ctx, "", append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), bound, gittool.Path, append(base, args...)...)
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
