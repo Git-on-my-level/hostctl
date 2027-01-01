@@ -1428,9 +1428,6 @@ func requireSystemdLoadedAssociation(r Runner, spec config.Supervisor, artifacts
 
 func systemdExecStartMatches(execStart string, want []string) bool {
 	const marker = "argv[]="
-	if strings.Count(execStart, marker) != 1 {
-		return false
-	}
 	start := strings.Index(execStart, marker)
 	if start < 0 {
 		return false
@@ -1446,8 +1443,13 @@ func systemdExecStartMatches(execStart string, want []string) bool {
 		return false
 	}
 	argv := execStart[start+len(marker):]
+	tail := ""
 	if end := strings.Index(argv, " ;"); end >= 0 {
+		tail = argv[end:]
 		argv = argv[:end]
+	}
+	if strings.Contains(tail, marker) || strings.Contains(tail, "{ path=") {
+		return false
 	}
 	got, ok := splitSupervisorWords(strings.TrimSpace(argv))
 	if !ok || len(got) != len(want) {

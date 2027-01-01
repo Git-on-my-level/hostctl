@@ -97,6 +97,14 @@ func TestSupervisorWrapperArgvSystemdAndSystemDerivation(t *testing.T) {
 	if !systemdExecStartMatches(execProp, wantArgv) {
 		t.Fatalf("systemdExecStartMatches failed for wrapped argv %v", wantArgv)
 	}
+	// Literal wrapper argument containing "argv[]=" must still match.
+	specEq := spec
+	specEq.WrapperArgv = []string{"/usr/bin/python3", "--flag=argv[]=x"}
+	wantEq := storageAutoArgv(specEq, paths)
+	execPropEq := "{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 --flag=argv[]=x /usr/local/bin/hostctl --config /etc/hostctl/hosts/node-01 storage auto ; ignore_errors=no }"
+	if !systemdExecStartMatches(execPropEq, wantEq) {
+		t.Fatalf("systemdExecStartMatches failed for argv[]= token in wrapper: %v", wantEq)
+	}
 
 	// System derivation (darwin + linux)
 	owner := SystemOwner{Name: "omibot", UID: 503, GID: 20, Home: home}

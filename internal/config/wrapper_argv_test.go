@@ -102,6 +102,36 @@ func TestSupervisorWrapperArgvValidation(t *testing.T) {
 			schemaValid: false,
 		},
 		{
+			name:        "standalone-comma",
+			patch:       `["/usr/bin/python3",","]`,
+			valid:       false,
+			schemaValid: false,
+		},
+		{
+			name:        "double-quoted-arg",
+			patch:       `["/usr/bin/python3","\"foo\""]`,
+			valid:       false,
+			schemaValid: false,
+		},
+		{
+			name:        "semicolon-arg",
+			patch:       `["/usr/bin/python3","a;b"]`,
+			valid:       false,
+			schemaValid: false,
+		},
+		{
+			name:        "unicode-nbsp",
+			patch:       `["/usr/bin/python3","\u00a0arg"]`,
+			valid:       false,
+			schemaValid: false,
+		},
+		{
+			name:        "flag-with-equals",
+			patch:       `["/usr/bin/python3","--flag=argv[]=x"]`,
+			valid:       true,
+			schemaValid: true,
+		},
+		{
 			name:        "non-string-arg",
 			patch:       `["/usr/bin/python3",123]`,
 			valid:       false,
@@ -133,7 +163,7 @@ func TestSupervisorWrapperArgvValidation(t *testing.T) {
 				t.Fatalf("expected schema invalid, got zero findings")
 			}
 			if tc.valid {
-				if storage.Supervisor == nil || len(storage.Supervisor.WrapperArgv) != 4 {
+				if storage.Supervisor == nil || len(storage.Supervisor.WrapperArgv) == 0 {
 					t.Fatalf("wrapper_argv not decoded: %+v", storage.Supervisor)
 				}
 			}
