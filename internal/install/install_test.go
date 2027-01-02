@@ -475,3 +475,39 @@ func TestExplicitCandidateCheckDoesNotProvision(t *testing.T) {
 		t.Fatal("accepted conflicting modes")
 	}
 }
+
+func TestInstallerRefusesLockSymlink(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "scripts", "install.sh")
+	binary := fakeBinary(t, t.TempDir(), "hostctl", "v1.0.0")
+	runtimeDir := filepath.Join(t.TempDir(), "runtime")
+	lockPath := filepath.Join(runtimeDir, "locks", "storage.lock")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "keep")
+	if err := os.WriteFile(target, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, lockPath); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runExpect(t, script, "--binary", binary, "--prefix", filepath.Join(t.TempDir(), "prefix"), "--runtime-dir", runtimeDir)
+	if err == nil || !strings.Contains(out, "symlinked runtime path") {
+		t.Fatalf("err=%v out=%s", err, out)
+	}
+	after, err := os.Stat(target)
+	if err != nil || after.Mode() != before.Mode() || readFile(t, target) != "keep" {
+		t.Fatalf("symlink target changed: %v %v", after, err)
+	}
+	if info, err := os.Lstat(lockPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("lock path is no longer the symlink: %v %v", info, err)
+	}
+}

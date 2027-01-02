@@ -251,7 +251,7 @@ func (a *App) doctorSecrets(envelope contract.Envelope, prescription *secretconf
 			findings = append(findings, finding{Code: "secret_length_below_minimum", Severity: "critical", Message: "retrieved value is shorter than the configured minimum", Evidence: map[string]any{"reference": ref.Name}})
 			result.Verified = false
 		}
-		if !secrets.VerifyReceipt(latest, value) {
+		if ref.Receipt != "none" && (latest == nil || latest.Mode != ref.Receipt || !secrets.VerifyReceipt(latest, value)) {
 			findings = append(findings, finding{Code: "secret_integrity_drift", Severity: "critical", Message: "retrieved value does not match its write receipt", Evidence: map[string]any{"reference": ref.Name}})
 			result.Verified = false
 		}
@@ -326,6 +326,9 @@ func (a *App) runSecretSet(request Request, source config.Source, envelope contr
 	}
 	if exit, changed := a.confirmConfigUnchanged(&envelope, request, source, "the secret write was admitted but not performed"); changed {
 		return envelope, exit
+	}
+	if err := held.Verify(); err != nil {
+		return envelope, envelope.Fail(contract.ExitRefusal, "secret_lock_unavailable", "secrets class advisory lock no longer verifies; store was not changed", map[string]any{"error": err.Error()})
 	}
 	setErr := a.Secrets.Set(ref, value, request.Overwrite)
 	outcome := "succeeded"

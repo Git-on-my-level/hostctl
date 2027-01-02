@@ -254,3 +254,90 @@ func TestSaveReceiptRejectsOversizedAndSymlinkedTarget(t *testing.T) {
 		t.Fatalf("victim disturbed: %q %v", got, err)
 	}
 }
+
+func TestAbsentTargetIsNotReplaced(t *testing.T) {
+	artifact, target := fixtureArtifact(t, "absent", "")
+	testBeforeMutate = func(managedplan.Action) {
+		if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { testBeforeMutate = nil }()
+	if _, err := Execute(artifact, "forward", false, time.Now()); err == nil {
+		t.Fatal("apply replaced a new file")
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || string(data) != "keep" {
+		t.Fatalf("target=%q err=%v", data, err)
+	}
+}
+
+func TestRenameErrorRestoresReceipt(t *testing.T) {
+	artifact, _ := fixtureArtifact(t, "wrong_link", "/prior/one")
+	parent := t.TempDir()
+	target := filepath.Join(parent, "second")
+	if err := os.Symlink("/prior/two", target); err != nil {
+		t.Fatal(err)
+	}
+	parentIdentity, err := managedplan.InspectParent(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := managedplan.InspectSymlink(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "/prior/two"
+	second := artifact.Actions[0]
+	second.Name, second.TargetPath, second.Parent = "second", target, parentIdentity
+	second.Prior = managedplan.PriorTarget{State: "wrong_link", LinkText: &link, Identity: &identity}
+	artifact.Actions, artifact.ReferenceCount = append(artifact.Actions, second), 2
+	if artifact.Digest, err = managedplan.Digest(artifact); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testBeforeMutate = func(action managedplan.Action) {
+		if action.Name == "second" {
+			if err := os.Chmod(parent, 0o500); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	defer func() { testBeforeMutate = nil }()
+	defer os.Chmod(parent, original.Mode().Perm())
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	result, err := Execute(artifact, "forward", false, time.Now())
+	if err == nil {
+		t.Fatal("second action succeeded")
+	}
+	receipt, err := loadReceipt(result.ReceiptPath, artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, recorded := receipt.Actions["second"]; recorded || receipt.Actions["doc"].State != "applied" {
+		t.Fatalf("receipt=%+v", receipt.Actions)
+	}
+	testBeforeMutate = nil
+	if err := os.Chmod(parent, original.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
+	// Reversing immediately after a partial apply (both dry-run and real) rolls
+	// back the applied first action without choking on the unapplied second action.
+	if _, err := Execute(artifact, "reverse", true, time.Now()); err != nil {
+		t.Fatalf("dry-run reverse after partial apply: %v", err)
+	}
+	if _, err := Execute(artifact, "reverse", false, time.Now()); err != nil {
+		t.Fatalf("reverse after partial apply: %v", err)
+	}
+	if got, err := os.Readlink(artifact.Actions[0].TargetPath); err != nil || got != "/prior/one" {
+		t.Fatalf("first link after immediate reverse=%q err=%v", got, err)
+	}
+	if got, err := os.Readlink(target); err != nil || got != "/prior/two" {
+		t.Fatalf("second link after immediate reverse=%q err=%v", got, err)
+	}
+}

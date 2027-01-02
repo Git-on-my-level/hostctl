@@ -72,8 +72,25 @@ func Execute(artifact managedplan.Artifact, direction string, dryRun bool, now t
 		}
 		for _, index := range order(len(artifact.Actions), direction) {
 			action := artifact.Actions[index]
-			if direction == "reverse" && receipt.Actions[action.Name].State != "applied" {
-				return result, fmt.Errorf("action %s cannot reverse from receipt state %q", action.Name, receipt.Actions[action.Name].State)
+			if direction == "reverse" {
+				state := receipt.Actions[action.Name].State
+				if state == "reversed" || (state == "" && hasRecordedOutcome(receipt)) {
+					root, base, err := openActionRoot(action)
+					if err != nil {
+						return result, fmt.Errorf("action %s: %w", action.Name, err)
+					}
+					err = recheckTerminal(root, base, action, "reverse")
+					_ = root.Close()
+					if err != nil {
+						return result, fmt.Errorf("action %s was not applied but host disagrees: %w", action.Name, err)
+					}
+					result.Unchanged++
+					result.Actions = append(result.Actions, ActionReport{Name: action.Name, TargetPath: action.TargetPath, Operation: operation(direction, action.Prior.State), Result: "already_done", Reason: "action was never applied or already reversed"})
+					continue
+				}
+				if state != "applied" {
+					return result, fmt.Errorf("action %s cannot reverse from receipt state %q", action.Name, state)
+				}
 			}
 			root, base, err := openActionRoot(action)
 			if err != nil {
@@ -109,7 +126,7 @@ func Execute(artifact managedplan.Artifact, direction string, dryRun bool, now t
 	for _, index := range order(len(artifact.Actions), direction) {
 		action := artifact.Actions[index]
 		current := receipt.Actions[action.Name]
-		if (direction == "forward" && current.State == "applied") || (direction == "reverse" && current.State == "reversed") {
+		if (direction == "forward" && current.State == "applied") || (direction == "reverse" && (current.State == "reversed" || (current.State == "" && hasRecordedOutcome(receipt)))) {
 			root, base, err := openActionRoot(action)
 			if err != nil {
 				return result, fmt.Errorf("action %s: %w", action.Name, err)
@@ -120,7 +137,11 @@ func Execute(artifact managedplan.Artifact, direction string, dryRun bool, now t
 				return result, fmt.Errorf("action %s recorded %s but host disagrees: %w", action.Name, current.State, err)
 			}
 			result.Unchanged++
-			result.Actions = append(result.Actions, ActionReport{Name: action.Name, TargetPath: action.TargetPath, Operation: operation(direction, action.Prior.State), Result: "already_done", Reason: "durable receipt and target agree"})
+			reason := "durable receipt and target agree"
+			if direction == "reverse" && current.State == "" {
+				reason = "action was never applied"
+			}
+			result.Actions = append(result.Actions, ActionReport{Name: action.Name, TargetPath: action.TargetPath, Operation: operation(direction, action.Prior.State), Result: "already_done", Reason: reason})
 			continue
 		}
 		if direction == "reverse" && current.State != "applied" {
@@ -150,12 +171,30 @@ func Execute(artifact managedplan.Artifact, direction string, dryRun bool, now t
 		if direction == "reverse" {
 			intent = "reversing"
 		}
+		previous, recorded := receipt.Actions[action.Name]
 		receipt.Actions[action.Name] = ActionReceipt{Name: action.Name, State: intent, UpdatedAt: now.UTC().Format(time.RFC3339Nano)}
 		if err := saveReceipt(receiptPath, receipt); err != nil {
 			_ = root.Close()
 			return result, fmt.Errorf("record action %s intent: %w", action.Name, err)
 		}
 		if err := mutate(root, base, action, direction, artifact.Digest); err != nil {
+			// A failure that left the target as this call found it is a
+			// known outcome, so the intent is withdrawn. A diverged target
+			// keeps it and blocks retry.
+			opposite := "reverse"
+			if direction == "reverse" {
+				opposite = "forward"
+			}
+			if recheckTerminal(root, base, action, opposite) == nil {
+				if recorded {
+					receipt.Actions[action.Name] = previous
+				} else {
+					delete(receipt.Actions, action.Name)
+				}
+				if saveErr := saveReceipt(receiptPath, receipt); saveErr != nil {
+					err = errors.Join(err, fmt.Errorf("restore action %s receipt: %w", action.Name, saveErr))
+				}
+			}
 			_ = root.Close()
 			return result, fmt.Errorf("action %s mutation after durable intent: %w", action.Name, err)
 		}
@@ -175,6 +214,15 @@ func Execute(artifact managedplan.Artifact, direction string, dryRun bool, now t
 		result.Actions = append(result.Actions, ActionReport{Name: action.Name, TargetPath: action.TargetPath, Operation: operation(direction, action.Prior.State), Result: terminal, Reason: "atomic target mutation and durable receipt completed"})
 	}
 	return result, nil
+}
+
+func hasRecordedOutcome(receipt Receipt) bool {
+	for _, action := range receipt.Actions {
+		if action.State == "applied" || action.State == "reversed" {
+			return true
+		}
+	}
+	return false
 }
 
 func ReceiptPath(digest string) (string, error) {
@@ -288,11 +336,24 @@ func recheckCurrent(root *os.Root, base string, action managedplan.Action) error
 	return nil
 }
 
+// testBeforeMutate lets a test change the host between recheck and mutation.
+var testBeforeMutate func(managedplan.Action)
+
 func mutate(root *os.Root, base string, action managedplan.Action, direction, digest string) error {
+	if testBeforeMutate != nil {
+		testBeforeMutate(action)
+	}
 	if direction == "forward" {
+		if action.Prior.State == "absent" {
+			// Symlink fails on an existing name, where Rename would replace it.
+			return root.Symlink(action.DesiredLinkText, base)
+		}
 		return replaceLink(root, base, tempName(digest, action.Name), action.DesiredLinkText)
 	}
 	if action.Prior.State == "absent" {
+		if err := recheckCurrent(root, base, action); err != nil {
+			return err
+		}
 		return root.Remove(base)
 	}
 	if action.Prior.LinkText == nil {

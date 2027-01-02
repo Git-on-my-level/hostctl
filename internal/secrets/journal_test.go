@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,6 +64,8 @@ func TestJournalRefusesSymlinkedFileAndDirectory(t *testing.T) {
 	j := Journal{Path: linkFile, Now: func() time.Time { return time.Unix(1, 0) }}
 	if err := j.RecordAccess("example", "verify", "started", "secrets.doctor", "req"); err == nil {
 		t.Fatal("RecordAccess followed symlinked journal file")
+	} else if !errors.Is(err, ErrInsecureStore) {
+		t.Fatalf("symlinked journal file error=%v", err)
 	}
 	if _, err := j.LatestReceipt("example"); err == nil {
 		t.Fatal("LatestReceipt followed symlinked journal file")
@@ -79,5 +82,18 @@ func TestJournalRefusesSymlinkedFileAndDirectory(t *testing.T) {
 	jDir := Journal{Path: filepath.Join(linkDir, "secrets.access.jsonl"), Now: func() time.Time { return time.Unix(1, 0) }}
 	if err := jDir.RecordAccess("example", "verify", "started", "secrets.doctor", "req"); err == nil {
 		t.Fatal("RecordAccess wrote into symlinked journal directory")
+	} else if !errors.Is(err, ErrInsecureStore) {
+		t.Fatalf("symlinked journal directory error=%v", err)
+	}
+}
+
+func TestNilReceiptDoesNotVerify(t *testing.T) {
+	value := NewValue([]byte("value"))
+	defer value.Destroy()
+	if VerifyReceipt(nil, value) {
+		t.Fatal("absent receipt verified")
+	}
+	if !VerifyReceipt(&Receipt{Mode: "none"}, value) {
+		t.Fatal("none receipt did not verify")
 	}
 }

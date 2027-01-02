@@ -918,6 +918,14 @@ func (a *App) applyStorageArtifact(input storageApplyInput) (contract.Envelope, 
 								refusalDigest = snap.StateDigest
 							}
 						}
+						if err := held.Verify(); err != nil {
+							if cancelRemove != nil {
+								cancelRemove()
+							}
+							report.Decision, report.Result = string(apply.DecisionSkipGate), string(apply.ResultSkippedGate)
+							report.Reason = "class lock no longer verifies; nothing removed: " + err.Error()
+							break
+						}
 						removeErr := removalrefusal.Wrap(removalrefusal.Unknown, doRemove(action.Path))
 						if cancelRemove != nil {
 							cancelRemove()

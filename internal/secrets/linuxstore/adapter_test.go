@@ -53,7 +53,8 @@ func (truncatingRunner) Run(_ context.Context, argv []string, stdin io.Reader, s
 		if len(data) > 128 {
 			data = data[:128]
 		}
-		return os.WriteFile(argv[len(argv)-1], data, 0o600)
+		_, err := stdout.Write(data)
+		return err
 	}
 	if len(argv) >= 3 && argv[1] == "decrypt" {
 		data, err := io.ReadAll(stdin)
@@ -198,5 +199,49 @@ func TestSecretOutputConcurrentSnapshotAndDestroy(t *testing.T) {
 	w.destroy()
 	if snap, _ := w.snapshot(); len(snap) != 0 {
 		t.Fatalf("destroy left %d bytes", len(snap))
+	}
+}
+
+// swappingRunner replaces the stage name with a symlink while sealing.
+type swappingRunner struct{ dir, victim string }
+
+func (r swappingRunner) Run(ctx context.Context, argv []string, stdin io.Reader, stdout io.Writer) error {
+	if len(argv) >= 2 && argv[1] == "encrypt" {
+		stages, err := filepath.Glob(filepath.Join(r.dir, ".hostctl-secret-stage-*"))
+		if err != nil || len(stages) != 1 {
+			return errors.New("stage not found")
+		}
+		if err := os.Remove(stages[0]); err != nil {
+			return err
+		}
+		if err := os.Symlink(r.victim, stages[0]); err != nil {
+			return err
+		}
+	}
+	return (truncatingRunner{}).Run(ctx, argv, stdin, stdout)
+}
+
+func TestSetDoesNotFollowReplacedStage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(dir, "keep")
+	if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref := secretconfig.Reference{Name: "api", Backing: "hardware_sealed", Item: secretconfig.Item{Path: filepath.Join(dir, "api.cred")}}
+	adapter := &Adapter{Runner: swappingRunner{dir: dir, victim: victim}}
+	value := secrets.NewValue([]byte("secret-bytes"))
+	defer value.Destroy()
+	if err := adapter.Set(ref, value, false); err == nil {
+		t.Fatal("set succeeded with a replaced stage")
+	}
+	data, err := os.ReadFile(victim)
+	if err != nil || string(data) != "keep" {
+		t.Fatalf("victim=%q err=%v", data, err)
+	}
+	if info, err := os.Stat(victim); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("victim mode changed: %v %v", info, err)
 	}
 }

@@ -745,8 +745,8 @@ func (l *launchd) ApplyReport(op string, s config.Supervisor, p Paths, a []Artif
 				return nil, e
 			}
 		}
-		if _, e := l.run.Run("launchctl", "print", s.PreviousAuthority.Unit); e == nil {
-			return nil, errors.New("incumbent remained active")
+		if e := requireLaunchdPreviousAuthorityAbsent(l.run, s); e != nil {
+			return nil, e
 		}
 		if e := persistDisableIncumbent(s.PreviousAuthority.Path); e != nil {
 			return nil, e
@@ -765,10 +765,8 @@ func (l *launchd) enable(s config.Supervisor, p Paths, a []Artifact) ([]UnitOutc
 	if e := requireDerivedInstalled(a); e != nil {
 		return nil, e
 	}
-	if previousAuthorityRequired(s) {
-		if st := l.Observe(s, p, a); st.Incumbent.Enabled {
-			return nil, errors.New("previous authority is still enabled")
-		}
+	if err := requireLaunchdPreviousAuthorityAbsent(l.run, s); err != nil {
+		return nil, err
 	}
 	if len(a) != 1 {
 		return nil, errors.New("derived artifact count")
@@ -1018,8 +1016,8 @@ func (s *systemd) ApplyReport(op string, c config.Supervisor, p Paths, a []Artif
 		if _, e := s.run.Run("systemctl", "--user", "disable", "--now", c.PreviousAuthority.Unit); e != nil {
 			return nil, e
 		}
-		if _, e := s.run.Run("systemctl", "--user", "is-active", c.PreviousAuthority.Unit); e == nil {
-			return nil, errors.New("incumbent remained active")
+		if e := requireSystemdPreviousAuthorityAbsent(s.run, c); e != nil {
+			return nil, e
 		}
 		return s.enable(c, p, a)
 	}
@@ -1035,10 +1033,8 @@ func (s *systemd) enable(c config.Supervisor, p Paths, a []Artifact) ([]UnitOutc
 	if e := requireDerivedInstalled(a); e != nil {
 		return nil, e
 	}
-	if previousAuthorityRequired(c) {
-		if st := s.Observe(c, p, a); st.Incumbent.Enabled {
-			return nil, errors.New("previous authority is still enabled")
-		}
+	if err := requireSystemdPreviousAuthorityAbsent(s.run, c); err != nil {
+		return nil, err
 	}
 	timer, ok := systemdTimerArtifact(a)
 	if !ok {

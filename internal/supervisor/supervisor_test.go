@@ -379,7 +379,7 @@ func TestEnableRefusesObservedIncumbent(t *testing.T) {
 		t.Fatalf("incumbent state=%+v", state.Incumbent)
 	}
 	err := a.Apply("enable", spec, paths, artifacts)
-	if err == nil || !strings.Contains(err.Error(), "still enabled") {
+	if err == nil || !strings.Contains(err.Error(), "remains loaded") {
 		t.Fatalf("err=%v", err)
 	}
 	for _, call := range r.calls {
@@ -621,9 +621,15 @@ func (r *lifecycleRunner) Run(name string, args ...string) ([]byte, error) {
 				return []byte("active count = 0\nstate = not running"), nil
 			}
 		}
-		return nil, errors.New("not loaded")
+		return nil, launchdProbeExit(113)
 	}
 	if strings.Contains(joined, "previous.timer") {
+		if strings.HasPrefix(joined, "--user show ") {
+			if r.incumbent {
+				return []byte("LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n"), nil
+			}
+			return []byte("LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n"), nil
+		}
 		if strings.Contains(joined, "enable --now") {
 			r.incumbent = true
 			return nil, nil
@@ -995,5 +1001,62 @@ func TestLaunchdDisableEmptyArtifactsAndSystemdCutoverPrecheckAndSymlinkDrift(t 
 	gotDrift := drift([]Artifact{artifacts[0]})
 	if len(gotDrift) != 1 || gotDrift[0].Property != "readable" {
 		t.Fatalf("drift on symlinked artifact = %+v, want readable drift", gotDrift)
+	}
+}
+
+func TestEnableRefusesAmbiguousIncumbent(t *testing.T) {
+	for _, platform := range []string{"darwin", "linux"} {
+		t.Run(platform, func(t *testing.T) {
+			runner, err := applyWithAmbiguousIncumbent(t, platform, "enable")
+			if err == nil || !strings.Contains(err.Error(), "could not be verified") {
+				t.Fatalf("err=%v", err)
+			}
+			assertNothingStarted(t, runner.calls)
+		})
+	}
+}
+
+func TestCutoverDoesNotEnableWhenIncumbentProbeIsAmbiguous(t *testing.T) {
+	for _, platform := range []string{"darwin", "linux"} {
+		t.Run(platform, func(t *testing.T) {
+			runner, err := applyWithAmbiguousIncumbent(t, platform, "cutover")
+			if err == nil || !strings.Contains(err.Error(), "could not be verified") {
+				t.Fatalf("err=%v", err)
+			}
+			assertNothingStarted(t, runner.calls)
+		})
+	}
+}
+
+func applyWithAmbiguousIncumbent(t *testing.T, platform, op string) (*fakeRunner, error) {
+	t.Helper()
+	spec, paths := fixture()
+	paths.Home = t.TempDir()
+	artifacts, err := New(platform, &fakeRunner{}).Derive(spec, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := install(artifacts); err != nil {
+		t.Fatal(err)
+	}
+	key := "launchctl print " + spec.PreviousAuthority.Unit
+	if platform == "linux" {
+		key = "systemctl --user show " + spec.PreviousAuthority.Unit + " --property=LoadState,ActiveState,UnitFileState --no-pager"
+	}
+	replies := runNativeReplies(platform, spec, paths, artifacts)
+	replies[key] = struct {
+		out string
+		err error
+	}{err: errors.New("operation not permitted")}
+	runner := &fakeRunner{replies: replies}
+	return runner, New(platform, runner).Apply(op, spec, paths, artifacts)
+}
+
+func assertNothingStarted(t *testing.T, calls []string) {
+	t.Helper()
+	for _, call := range calls {
+		if strings.Contains(call, " bootstrap ") || strings.Contains(call, "enable --now") {
+			t.Fatalf("started beside an unverified incumbent: %v", calls)
+		}
 	}
 }
