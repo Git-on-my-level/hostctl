@@ -326,9 +326,18 @@ func TestRenameErrorRestoresReceipt(t *testing.T) {
 	if err := os.Chmod(parent, original.Mode().Perm()); err != nil {
 		t.Fatal(err)
 	}
-	for _, direction := range []string{"forward", "reverse"} {
-		if _, err := Execute(artifact, direction, false, time.Now()); err != nil {
-			t.Fatalf("%s after restore: %v", direction, err)
-		}
+	// Reversing immediately after a partial apply (both dry-run and real) rolls
+	// back the applied first action without choking on the unapplied second action.
+	if _, err := Execute(artifact, "reverse", true, time.Now()); err != nil {
+		t.Fatalf("dry-run reverse after partial apply: %v", err)
+	}
+	if _, err := Execute(artifact, "reverse", false, time.Now()); err != nil {
+		t.Fatalf("reverse after partial apply: %v", err)
+	}
+	if got, err := os.Readlink(artifact.Actions[0].TargetPath); err != nil || got != "/prior/one" {
+		t.Fatalf("first link after immediate reverse=%q err=%v", got, err)
+	}
+	if got, err := os.Readlink(target); err != nil || got != "/prior/two" {
+		t.Fatalf("second link after immediate reverse=%q err=%v", got, err)
 	}
 }

@@ -146,9 +146,13 @@ func pinHead(ctx context.Context, recovery, bundle string) error {
 	return nil
 }
 
+var testBeforeQuarantine func(rel string)
+
 // removeCopied deletes untracked files only when every one of them has a
 // bundle copy and both match the manifest digest. All are verified before the
-// first unlink, and a failed unlink restores the ones already removed.
+// first unlink, each file is quarantined and inode-checked before unlinking so
+// a replacement inode is never removed, and a failed unlink restores the ones
+// already removed.
 func removeCopied(bundle, recovery string, files ...vcs.SalvageFile) error {
 	if len(files) == 0 {
 		return nil
@@ -159,8 +163,8 @@ func removeCopied(bundle, recovery string, files ...vcs.SalvageFile) error {
 	}
 	defer recRoot.Close()
 	type verified struct {
-		path, rel string
-		info      fs.FileInfo
+		path, rel, sha256 string
+		info              fs.FileInfo
 	}
 	var live []verified
 	for _, file := range files {
@@ -169,17 +173,14 @@ func removeCopied(bundle, recovery string, files ...vcs.SalvageFile) error {
 			return fmt.Errorf("untracked %s: %w; recovery kept", file.Path, err)
 		}
 		if info != nil {
-			live = append(live, verified{file.Path, rel, info})
+			live = append(live, verified{file.Path, rel, file.SHA256, info})
 		}
 	}
 	for i, file := range live {
-		info, err := recRoot.Lstat(file.rel)
-		if err == nil && !os.SameFile(info, file.info) {
-			err = errors.New("live file changed since salvage")
+		if testBeforeQuarantine != nil {
+			testBeforeQuarantine(file.rel)
 		}
-		if err == nil {
-			err = recRoot.Remove(file.rel)
-		}
+		err := removeVerifiedInode(recRoot, file.rel, file.info, file.sha256, i)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			err = fmt.Errorf("untracked %s: %w; recovery kept", file.path, err)
 			for _, removed := range live[:i] {
@@ -191,6 +192,41 @@ func removeCopied(bundle, recovery string, files ...vcs.SalvageFile) error {
 		}
 	}
 	return nil
+}
+
+// removeVerifiedInode moves rel to a private sibling quarantine name, verifies
+// the moved file is still the exact verified inode AND still hashes to the
+// salvaged digest, and only then unlinks it. If another file raced into place
+// or the file was edited in place before the rename, it is moved back intact.
+func removeVerifiedInode(recRoot *os.Root, rel string, expected fs.FileInfo, expectedSHA256 string, index int) error {
+	dir := filepath.Dir(rel)
+	name := fmt.Sprintf(".hostctl-remove-%d-%d-%d", os.Getpid(), time.Now().UnixNano(), index)
+	quarantine := name
+	if dir != "." {
+		quarantine = filepath.Join(dir, name)
+	}
+	if err := recRoot.Rename(rel, quarantine); err != nil {
+		return err
+	}
+	info, err := recRoot.Lstat(quarantine)
+	if err != nil {
+		_ = recRoot.Rename(quarantine, rel)
+		return err
+	}
+	changed := !os.SameFile(info, expected)
+	if !changed {
+		digest, opened, digestErr := rootFileDigest(recRoot, quarantine)
+		if digestErr != nil || !os.SameFile(opened, expected) || digest != expectedSHA256 {
+			changed = true
+		}
+	}
+	if changed {
+		if restoreErr := recRoot.Rename(quarantine, rel); restoreErr != nil {
+			return errors.Join(errors.New("live file changed since salvage"), fmt.Errorf("restore replaced file from %s: %w", quarantine, restoreErr))
+		}
+		return errors.New("live file changed since salvage")
+	}
+	return recRoot.Remove(quarantine)
 }
 
 // verifyCopied returns the live file's identity, or nil when it is already gone.

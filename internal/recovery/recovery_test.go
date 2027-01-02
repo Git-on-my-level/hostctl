@@ -710,3 +710,109 @@ func TestRemoveKeepsEarlierUntrackedFileWhenLaterDigestMismatches(t *testing.T) 
 		t.Fatalf("earlier file lost: %q %v", brief, err)
 	}
 }
+
+func TestRemovePreservesSwappedInodeAndRestoresEarlierFiles(t *testing.T) {
+	fx := newRecovery(t)
+	notes := []byte("notes\n")
+	notesPath := filepath.Join(fx.recovery, "notes.txt")
+	for _, path := range []string{notesPath, filepath.Join(fx.bundle, "untracked", "notes.txt")} {
+		if err := os.WriteFile(path, notes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifestPath := filepath.Join(fx.bundle, "manifest.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest vcs.SalvageManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Untracked = append(manifest.Untracked, vcs.SalvageFile{Path: "notes.txt", Size: int64(len(notes)), SHA256: sum(notes)})
+	if data, err = json.Marshal(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// After all digests are verified and .brief.md is removed, replace notes.txt
+	// with a brand-new inode before its quarantine rename.
+	testBeforeQuarantine = func(rel string) {
+		if rel != "notes.txt" {
+			return
+		}
+		tmp := filepath.Join(fx.recovery, ".replacement-tmp")
+		if err := os.WriteFile(tmp, []byte("replacement\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, notesPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { testBeforeQuarantine = nil }()
+
+	err = Remove(context.Background(), fx.recovery)
+	if err == nil || !strings.Contains(err.Error(), "live file changed since salvage") {
+		t.Fatalf("err=%v", err)
+	}
+	gotNotes, err := os.ReadFile(notesPath)
+	if err != nil || string(gotNotes) != "replacement\n" {
+		t.Fatalf("replacement inode disturbed: %q %v", gotNotes, err)
+	}
+	brief, err := os.ReadFile(filepath.Join(fx.recovery, ".brief.md"))
+	if err != nil || string(brief) != "agent brief\n" {
+		t.Fatalf("earlier removed file not restored: %q %v", brief, err)
+	}
+}
+
+func TestRemovePreservesInPlaceEditedFileAndRestoresEarlierFiles(t *testing.T) {
+	fx := newRecovery(t)
+	notes := []byte("notes\n")
+	notesPath := filepath.Join(fx.recovery, "notes.txt")
+	for _, path := range []string{notesPath, filepath.Join(fx.bundle, "untracked", "notes.txt")} {
+		if err := os.WriteFile(path, notes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifestPath := filepath.Join(fx.bundle, "manifest.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest vcs.SalvageManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Untracked = append(manifest.Untracked, vcs.SalvageFile{Path: "notes.txt", Size: int64(len(notes)), SHA256: sum(notes)})
+	if data, err = json.Marshal(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// After preflight verification and .brief.md removal, overwrite notes.txt in
+	// place (keeping the exact same inode) before quarantine.
+	testBeforeQuarantine = func(rel string) {
+		if rel != "notes.txt" {
+			return
+		}
+		if err := os.WriteFile(notesPath, []byte("in-place-edit\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { testBeforeQuarantine = nil }()
+
+	err = Remove(context.Background(), fx.recovery)
+	if err == nil || !strings.Contains(err.Error(), "live file changed since salvage") {
+		t.Fatalf("err=%v", err)
+	}
+	gotNotes, err := os.ReadFile(notesPath)
+	if err != nil || string(gotNotes) != "in-place-edit\n" {
+		t.Fatalf("in-place edited file disturbed: %q %v", gotNotes, err)
+	}
+	brief, err := os.ReadFile(filepath.Join(fx.recovery, ".brief.md"))
+	if err != nil || string(brief) != "agent brief\n" {
+		t.Fatalf("earlier removed file not restored: %q %v", brief, err)
+	}
+}
