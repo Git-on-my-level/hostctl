@@ -289,3 +289,39 @@ func startLockHolder(t *testing.T, path string) (*exec.Cmd, <-chan struct{}) {
 	}()
 	return cmd, announced
 }
+
+func TestVerifyFailsAfterInodeReplacement(t *testing.T) {
+	dir := t.TempDir()
+	path := provision(t, dir, "storage")
+	first, err := AcquireExclusiveAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	provision(t, dir, "storage")
+	if err := first.Verify(); !errors.Is(err, ErrLockInodeInsecure) {
+		t.Fatalf("Verify after replacement=%v", err)
+	}
+	second, err := AcquireExclusiveAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = second.Close()
+}
+
+func TestAcquireExclusiveRefusesGroupWritableParent(t *testing.T) {
+	dir := t.TempDir()
+	path := provision(t, dir, "storage")
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	held, err := AcquireExclusiveAt(path)
+	if !errors.Is(err, ErrLockInodeInsecure) {
+		_ = held.Close()
+		t.Fatalf("err=%v", err)
+	}
+}

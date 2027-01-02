@@ -241,6 +241,17 @@ func AcquireExclusiveAt(path string) (*Exclusive, error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("class lock %s has mode %v: %w", path, info.Mode(), ErrLockInodeInsecure)
 	}
+	// A parent others can write lets them swap the inode under the holder.
+	parent, err := os.Lstat(filepath.Dir(path))
+	if err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("stat class lock directory of %s: %w", path, err)
+	}
+	st, ok := parent.Sys().(*syscall.Stat_t)
+	if !parent.IsDir() || !ok || int(st.Uid) != os.Geteuid() || parent.Mode().Perm()&0o022 != 0 {
+		_ = file.Close()
+		return nil, fmt.Errorf("class lock directory of %s has mode %v: %w", path, parent.Mode(), ErrLockInodeInsecure)
+	}
 	if err := flockEINTR(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = file.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {

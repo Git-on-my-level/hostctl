@@ -673,3 +673,40 @@ func TestReadBundleRejectsOversizedManifestAndWritesRefuseSymlinks(t *testing.T)
 		t.Fatalf("victim disturbed: %q %v", got, err)
 	}
 }
+
+func TestRemoveKeepsEarlierUntrackedFileWhenLaterDigestMismatches(t *testing.T) {
+	fx := newRecovery(t)
+	notes := []byte("notes\n")
+	for _, path := range []string{filepath.Join(fx.recovery, "notes.txt"), filepath.Join(fx.bundle, "untracked", "notes.txt")} {
+		if err := os.WriteFile(path, notes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifestPath := filepath.Join(fx.bundle, "manifest.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest vcs.SalvageManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Untracked = append(manifest.Untracked, vcs.SalvageFile{Path: "notes.txt", Size: int64(len(notes)), SHA256: sum(notes)})
+	if data, err = json.Marshal(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx.recovery, "notes.txt"), []byte("edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = Remove(context.Background(), fx.recovery)
+	if err == nil || !strings.Contains(err.Error(), "recovery kept") {
+		t.Fatalf("err=%v", err)
+	}
+	brief, err := os.ReadFile(filepath.Join(fx.recovery, ".brief.md"))
+	if err != nil || string(brief) != "agent brief\n" {
+		t.Fatalf("earlier file lost: %q %v", brief, err)
+	}
+}

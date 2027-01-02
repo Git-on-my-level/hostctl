@@ -150,12 +150,30 @@ func Execute(artifact managedplan.Artifact, direction string, dryRun bool, now t
 		if direction == "reverse" {
 			intent = "reversing"
 		}
+		previous, recorded := receipt.Actions[action.Name]
 		receipt.Actions[action.Name] = ActionReceipt{Name: action.Name, State: intent, UpdatedAt: now.UTC().Format(time.RFC3339Nano)}
 		if err := saveReceipt(receiptPath, receipt); err != nil {
 			_ = root.Close()
 			return result, fmt.Errorf("record action %s intent: %w", action.Name, err)
 		}
 		if err := mutate(root, base, action, direction, artifact.Digest); err != nil {
+			// A failure that left the target as this call found it is a
+			// known outcome, so the intent is withdrawn. A diverged target
+			// keeps it and blocks retry.
+			opposite := "reverse"
+			if direction == "reverse" {
+				opposite = "forward"
+			}
+			if recheckTerminal(root, base, action, opposite) == nil {
+				if recorded {
+					receipt.Actions[action.Name] = previous
+				} else {
+					delete(receipt.Actions, action.Name)
+				}
+				if saveErr := saveReceipt(receiptPath, receipt); saveErr != nil {
+					err = errors.Join(err, fmt.Errorf("restore action %s receipt: %w", action.Name, saveErr))
+				}
+			}
 			_ = root.Close()
 			return result, fmt.Errorf("action %s mutation after durable intent: %w", action.Name, err)
 		}
@@ -288,11 +306,24 @@ func recheckCurrent(root *os.Root, base string, action managedplan.Action) error
 	return nil
 }
 
+// testBeforeMutate lets a test change the host between recheck and mutation.
+var testBeforeMutate func(managedplan.Action)
+
 func mutate(root *os.Root, base string, action managedplan.Action, direction, digest string) error {
+	if testBeforeMutate != nil {
+		testBeforeMutate(action)
+	}
 	if direction == "forward" {
+		if action.Prior.State == "absent" {
+			// Symlink fails on an existing name, where Rename would replace it.
+			return root.Symlink(action.DesiredLinkText, base)
+		}
 		return replaceLink(root, base, tempName(digest, action.Name), action.DesiredLinkText)
 	}
 	if action.Prior.State == "absent" {
+		if err := recheckCurrent(root, base, action); err != nil {
+			return err
+		}
 		return root.Remove(base)
 	}
 	if action.Prior.LinkText == nil {

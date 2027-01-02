@@ -243,50 +243,36 @@ func (a *Adapter) Set(ref secretconfig.Reference, value *secrets.Value, overwrit
 		_ = stage.Close()
 		return fmt.Errorf("secure staged secret item")
 	}
-	if ref.Backing == "file" {
-		if _, err := stage.Write(value.Bytes()); err != nil {
-			_ = stage.Close()
-			return fmt.Errorf("write staged secret item")
-		}
-		if err := stage.Sync(); err != nil {
-			_ = stage.Close()
-			return fmt.Errorf("sync staged secret item")
-		}
-		if err := stage.Close(); err != nil {
-			return fmt.Errorf("close staged secret item")
-		}
-	} else if ref.Backing == "hardware_sealed" {
-		if err := stage.Close(); err != nil {
-			return fmt.Errorf("close staged secret item")
-		}
+	payload := value.Bytes()
+	if ref.Backing == "hardware_sealed" {
 		if !a.sealedAvailable() {
+			_ = stage.Close()
 			return secrets.ErrBackingUnsupported
 		}
+		var sealed bytes.Buffer
 		ctx, cancel := context.WithTimeout(context.Background(), a.timeout())
-		err := a.runner().Run(ctx, []string{"systemd-creds", "encrypt", "--with-key=tpm2", "--name=" + ref.Name, "-", stagePath}, bytes.NewReader(value.Bytes()), io.Discard)
+		err := a.runner().Run(ctx, []string{"systemd-creds", "encrypt", "--with-key=tpm2", "--name=" + ref.Name, "-", "-"}, bytes.NewReader(value.Bytes()), &sealed)
 		cancel()
 		if err != nil {
+			_ = stage.Close()
 			return fmt.Errorf("seal secret item: %w", secrets.ErrIndeterminate)
 		}
-		sealedFD, err := syscall.Open(stagePath, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-		if err != nil {
-			return fmt.Errorf("open sealed secret item for sync")
-		}
-		sealedFile := os.NewFile(uintptr(sealedFD), stagePath)
-		if err := sealedFile.Chmod(0o600); err != nil {
-			_ = sealedFile.Close()
-			return fmt.Errorf("secure sealed secret item")
-		}
-		if err := sealedFile.Sync(); err != nil {
-			_ = sealedFile.Close()
-			return fmt.Errorf("sync sealed secret item")
-		}
-		if err := sealedFile.Close(); err != nil {
-			return fmt.Errorf("close sealed secret item")
-		}
-	} else {
+		payload = sealed.Bytes()
+	} else if ref.Backing != "file" {
 		_ = stage.Close()
 		return secrets.ErrBackingUnsupported
+	}
+	// Write only through the descriptor: the stage path could be swapped.
+	if _, err := stage.Write(payload); err != nil {
+		_ = stage.Close()
+		return fmt.Errorf("write staged secret item")
+	}
+	if err := stage.Sync(); err != nil {
+		_ = stage.Close()
+		return fmt.Errorf("sync staged secret item")
+	}
+	if err := stage.Close(); err != nil {
+		return fmt.Errorf("close staged secret item")
 	}
 	if overwrite {
 		if err := os.Rename(stagePath, ref.Item.Path); err != nil {

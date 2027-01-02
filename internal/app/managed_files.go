@@ -262,6 +262,11 @@ func (a *App) runManagedFilesMutation(request Request, source config.Source, env
 			}
 		}
 	}
+	if verifier, ok := held.(interface{ Verify() error }); ok {
+		if err := verifier.Verify(); err != nil {
+			return envelope, envelope.Fail(contract.ExitRefusal, "managed_file_lock_unavailable", "managed-files exclusive lock no longer verifies", map[string]any{"error": err.Error()})
+		}
+	}
 	result, err := mutate.Execute(artifact, directionForManagedCommand(request.Command), false, a.Now())
 	if err != nil {
 		return envelope, envelope.Fail(contract.ExitOperational, "managed_file_mutation_failed", "managed-files mutation did not complete", map[string]any{"error": err.Error()})

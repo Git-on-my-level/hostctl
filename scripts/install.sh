@@ -139,21 +139,42 @@ fi
 # existing lock inode, because truncating it would not release anyone's flock but
 # would change the file another process is holding.
 provision_runtime() {
-  mkdir -p "$lockdir"
-  chmod 0700 "$runtime_dir"
-  chmod 0700 "$lockdir"
-  if [ ! -e "$storage_lock" ]; then
-    : > "$storage_lock"
-  fi
-  chmod 0600 "$storage_lock"
-  if [ ! -e "$secrets_lock" ]; then
-    : > "$secrets_lock"
-  fi
-  chmod 0600 "$secrets_lock"
-  if [ ! -e "$managed_files_lock" ]; then
-    : > "$managed_files_lock"
-  fi
-  chmod 0600 "$managed_files_lock"
+  python3 - "$runtime_dir" "$lockdir" "$storage_lock" "$secrets_lock" "$managed_files_lock" <<'HOSTCTL_RUNTIME_PY'
+import os
+import stat
+import sys
+
+runtime_dir, lockdir, *locks = sys.argv[1:]
+
+
+def refuse_symlink(path):
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(mode):
+        print(f"install: refusing symlinked runtime path: {path}", file=sys.stderr)
+        sys.exit(2)
+
+
+for path in (runtime_dir, lockdir, *locks):
+    refuse_symlink(path)
+os.makedirs(lockdir, exist_ok=True)
+for path in (runtime_dir, lockdir):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    os.fchmod(fd, 0o700)
+    os.close(fd)
+for path in locks:
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            print(f"install: lock path is not a regular file: {path}", file=sys.stderr)
+            sys.exit(2)
+    os.fchmod(fd, 0o600)
+    os.close(fd)
+HOSTCTL_RUNTIME_PY
 }
 
 # Kept inline so the reviewed installer checksum also covers reload behavior.

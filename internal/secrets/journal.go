@@ -148,7 +148,10 @@ func (j Journal) LatestReceipt(reference string) (*Receipt, error) {
 }
 
 func VerifyReceipt(receipt *Receipt, value *Value) bool {
-	if receipt == nil || receipt.Mode == "none" {
+	if receipt == nil || value == nil {
+		return false
+	}
+	if receipt.Mode == "none" {
 		return true
 	}
 	if receipt.Length != value.Len() {
@@ -176,19 +179,31 @@ func (j Journal) append(record journalRecord) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create secrets journal directory: %w", err)
 	}
-	dirInfo, err := os.Lstat(dir)
+	dirFD, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+			return fmt.Errorf("secrets journal directory is not a real directory: %w", ErrInsecureStore)
+		}
+		return fmt.Errorf("open secrets journal directory: %w", err)
+	}
+	directory := os.NewFile(uintptr(dirFD), dir)
+	defer directory.Close()
+	dirInfo, err := directory.Stat()
 	if err != nil {
 		return fmt.Errorf("stat secrets journal directory: %w", err)
 	}
 	dirStat, ok := dirInfo.Sys().(*syscall.Stat_t)
-	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() || !ok || int(dirStat.Uid) != os.Geteuid() {
-		return fmt.Errorf("secrets journal directory is not an owned real directory: %w", ErrInsecureStore)
+	if !ok || int(dirStat.Uid) != os.Geteuid() {
+		return fmt.Errorf("secrets journal directory owner differs from current user: %w", ErrInsecureStore)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := directory.Chmod(0o700); err != nil {
 		return fmt.Errorf("secure secrets journal directory: %w", err)
 	}
 	fd, err := syscall.Open(j.Path, syscall.O_CREAT|syscall.O_APPEND|syscall.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return fmt.Errorf("secrets journal is a symlink: %w", ErrInsecureStore)
+		}
 		return fmt.Errorf("open secrets journal: %w", err)
 	}
 	file := os.NewFile(uintptr(fd), j.Path)

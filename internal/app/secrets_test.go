@@ -122,3 +122,33 @@ func TestReceiptUpgradesOnlyRecordedSecretAssurance(t *testing.T) {
 		t.Fatal("base assurance was mutated")
 	}
 }
+
+func TestDoctorAbsentReceiptIsNotVerified(t *testing.T) {
+	for receipt, verified := range map[string]bool{"salted_digest": false, "none": true} {
+		t.Run(receipt, func(t *testing.T) {
+			a := &App{Secrets: &presentSecretsAdapter{fakeSecretsAdapter{stored: []byte("value")}}}
+			journal := secrets.Journal{Path: filepath.Join(t.TempDir(), "journal.jsonl")}
+			ref := secretconfig.Reference{Name: "api", Backing: "file", Receipt: receipt, Verify: "non_interactive"}
+			rows, findings, _ := a.doctorSecrets(contract.Envelope{Command: "secrets.doctor"}, nil, []secretconfig.Reference{ref}, journal)
+			if len(rows) != 1 || rows[0].Verified != verified {
+				t.Fatalf("rows=%+v", rows)
+			}
+			drift := false
+			for _, f := range findings {
+				drift = drift || f.Code == "secret_integrity_drift"
+			}
+			if drift == verified {
+				t.Fatalf("findings=%+v", findings)
+			}
+		})
+	}
+}
+
+type presentSecretsAdapter struct{ fakeSecretsAdapter }
+
+func (*presentSecretsAdapter) Presence(secretconfig.Reference) (secrets.Presence, error) {
+	return secrets.Presence{State: "present_unread"}, nil
+}
+func (*presentSecretsAdapter) Assurance(secretconfig.Reference) map[string]contract.Constraint {
+	return map[string]contract.Constraint{}
+}

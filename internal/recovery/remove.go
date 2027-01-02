@@ -103,10 +103,8 @@ func Remove(ctx context.Context, recovery string) error {
 	if err := pinHead(ctx, recovery, bundle); err != nil {
 		return err
 	}
-	for _, file := range rec.Manifest.Untracked {
-		if err := removeCopied(bundle, recovery, file); err != nil {
-			return fmt.Errorf("untracked %s: %w; recovery kept", file.Path, err)
-		}
+	if err := removeCopied(bundle, recovery, rec.Manifest.Untracked...); err != nil {
+		return err
 	}
 	status, err := boundedexec.RunWithOutputLimit(ctx, "", gittool.ReadEnv(), 30*time.Second, 64<<10, gittool.Path,
 		gittool.ReadArgs("-C", recovery, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")...)
@@ -148,70 +146,130 @@ func pinHead(ctx context.Context, recovery, bundle string) error {
 	return nil
 }
 
-// removeCopied deletes one untracked file only when the bundle's copy exists
-// and both match the manifest digest.
-func removeCopied(bundle, recovery string, file vcs.SalvageFile) error {
-	rel := filepath.Clean(filepath.FromSlash(file.Path))
-	if filepath.IsAbs(rel) || rel == "." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || rel == ".." {
-		return errors.New("manifest path is not relative to the recovery")
-	}
-	bundleRoot, err := os.OpenRoot(filepath.Join(bundle, "untracked"))
-	if err != nil {
-		return errors.New("bundle copy is missing or differs from the manifest")
-	}
-	defer bundleRoot.Close()
-	copyDigest, err := rootFileDigest(bundleRoot, rel)
-	if err != nil || copyDigest != file.SHA256 {
-		return errors.New("bundle copy is missing or differs from the manifest")
+// removeCopied deletes untracked files only when every one of them has a
+// bundle copy and both match the manifest digest. All are verified before the
+// first unlink, and a failed unlink restores the ones already removed.
+func removeCopied(bundle, recovery string, files ...vcs.SalvageFile) error {
+	if len(files) == 0 {
+		return nil
 	}
 	recRoot, err := os.OpenRoot(recovery)
 	if err != nil {
 		return err
 	}
 	defer recRoot.Close()
+	type verified struct {
+		path, rel string
+		info      fs.FileInfo
+	}
+	var live []verified
+	for _, file := range files {
+		rel, info, err := verifyCopied(bundle, recRoot, file)
+		if err != nil {
+			return fmt.Errorf("untracked %s: %w; recovery kept", file.Path, err)
+		}
+		if info != nil {
+			live = append(live, verified{file.Path, rel, info})
+		}
+	}
+	for i, file := range live {
+		info, err := recRoot.Lstat(file.rel)
+		if err == nil && !os.SameFile(info, file.info) {
+			err = errors.New("live file changed since salvage")
+		}
+		if err == nil {
+			err = recRoot.Remove(file.rel)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			err = fmt.Errorf("untracked %s: %w; recovery kept", file.path, err)
+			for _, removed := range live[:i] {
+				if restoreErr := restoreCopied(bundle, recRoot, removed.rel, removed.info.Mode().Perm()); restoreErr != nil {
+					err = errors.Join(err, fmt.Errorf("untracked %s was not restored, its copy is in the bundle: %w", removed.path, restoreErr))
+				}
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// verifyCopied returns the live file's identity, or nil when it is already gone.
+func verifyCopied(bundle string, recRoot *os.Root, file vcs.SalvageFile) (string, fs.FileInfo, error) {
+	rel := filepath.Clean(filepath.FromSlash(file.Path))
+	if filepath.IsAbs(rel) || rel == "." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || rel == ".." {
+		return "", nil, errors.New("manifest path is not relative to the recovery")
+	}
+	bundleRoot, err := os.OpenRoot(filepath.Join(bundle, "untracked"))
+	if err != nil {
+		return "", nil, errors.New("bundle copy is missing or differs from the manifest")
+	}
+	defer bundleRoot.Close()
+	copyDigest, _, err := rootFileDigest(bundleRoot, rel)
+	if err != nil || copyDigest != file.SHA256 {
+		return "", nil, errors.New("bundle copy is missing or differs from the manifest")
+	}
 	info, err := recRoot.Lstat(rel)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return rel, nil, nil
 	}
+	if err != nil {
+		return "", nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, errors.New("live file is not a regular file")
+	}
+	liveDigest, opened, err := rootFileDigest(recRoot, rel)
+	if err != nil || liveDigest != file.SHA256 {
+		return "", nil, errors.New("live file changed since salvage")
+	}
+	return rel, opened, nil
+}
+
+func restoreCopied(bundle string, recRoot *os.Root, rel string, mode fs.FileMode) error {
+	bundleRoot, err := os.OpenRoot(filepath.Join(bundle, "untracked"))
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return errors.New("live file is not a regular file")
+	defer bundleRoot.Close()
+	source, err := bundleRoot.Open(rel)
+	if err != nil {
+		return err
 	}
-	liveDigest, err := rootFileDigest(recRoot, rel)
-	if err != nil || liveDigest != file.SHA256 {
-		return errors.New("live file changed since salvage")
+	defer source.Close()
+	target, err := recRoot.OpenFile(rel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
 	}
-	return recRoot.Remove(rel)
+	_, copyErr := io.Copy(target, source)
+	return errors.Join(copyErr, target.Close())
 }
 
-func rootFileDigest(root *os.Root, rel string) (string, error) {
+func rootFileDigest(root *os.Root, rel string) (string, fs.FileInfo, error) {
 	info, err := root.Lstat(rel)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.New("not a regular file")
+		return "", nil, errors.New("not a regular file")
 	}
 	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
-		return "", errors.New("file identity changed before digest")
+		return "", nil, errors.New("file identity changed before digest")
 	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, info.Size()+1))
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if n != info.Size() {
-		return "", errors.New("file size changed during digest")
+		return "", nil, errors.New("file size changed during digest")
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), opened, nil
 }
 
 func fileDigest(path string) (string, error) {
